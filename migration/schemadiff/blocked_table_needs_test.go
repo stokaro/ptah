@@ -385,10 +385,14 @@ func TestCompareWithDatabaseInfo_ComparesATypeTheDesiredSchemaNames(t *testing.T
 
 // heldExpressionNeeds is a PostgreSQL read of public where u has a column of
 // the domain posint, a default drawing from the standalone sequence useq, a
-// default drawing from t2_id_seq, which t2 owns, a default calling dflt and a
-// check calling pos, which has two overloads. Beside them are the domain
-// other_dom, the sequence other_seq and the function other_call, which no
-// table kept needs.
+// default drawing from t2_id_seq, which t2 owns, a default calling dflt, a
+// default calling the quoted "Fn", a default whose string constant spells a
+// call of lit, a generated column calling gen in upper case, which a bare
+// name folds to, and a check calling pos, which has two overloads. Beside them
+// are the domain other_dom, the sequence other_seq, and the functions
+// other_call, fn, lit and audit.dflt, which no table kept needs: PostgreSQL
+// keeps "Fn" and fn apart, a name in a string constant calls nothing, and
+// public.dflt() calls no function of audit.
 func heldExpressionNeeds() *catalog.Database {
 	return &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(
@@ -403,6 +407,9 @@ func heldExpressionNeeds() *catalog.Database {
 				{Name: "s", DataType: "bigint", ColumnDefault: new("nextval('public.useq'::regclass)")},
 				{Name: "s2", DataType: "integer", ColumnDefault: new(`nextval('"t2_id_seq"'::regclass)`)},
 				{Name: "f", DataType: "integer", ColumnDefault: new("public.dflt()")},
+				{Name: "q", DataType: "integer", ColumnDefault: new(`public."Fn"()`)},
+				{Name: "l", DataType: "text", ColumnDefault: new("'call public.lit() later'::text")},
+				{Name: "g", DataType: "integer", GeneratedExpression: new("PUBLIC.GEN(c)")},
 			}},
 			{Schema: "public", Name: "t2", Columns: intColumns("id")},
 			{Schema: "public", Name: "v", Columns: intColumns("id")},
@@ -417,9 +424,14 @@ func heldExpressionNeeds() *catalog.Database {
 		},
 		Functions: []catalog.Function{
 			{Schema: "public", Name: "dflt", Returns: "integer", Language: "sql", Body: "SELECT 1", IdentityArguments: new("")},
+			{Schema: "audit", Name: "dflt", Returns: "integer", Language: "sql", Body: "SELECT 6", IdentityArguments: new("")},
 			{Schema: "public", Name: "pos", Parameters: "x integer", Returns: "boolean", Language: "sql", Body: "SELECT x > 0", IdentityArguments: new("x integer")},
 			{Schema: "public", Name: "pos", Parameters: "x bigint", Returns: "boolean", Language: "sql", Body: "SELECT x > 0", IdentityArguments: new("x bigint")},
 			{Schema: "public", Name: "other_call", Returns: "integer", Language: "sql", Body: "SELECT 2", IdentityArguments: new("")},
+			{Schema: "public", Name: "Fn", Returns: "integer", Language: "sql", Body: "SELECT 3", IdentityArguments: new("")},
+			{Schema: "public", Name: "fn", Returns: "integer", Language: "sql", Body: "SELECT 4", IdentityArguments: new("")},
+			{Schema: "public", Name: "lit", Returns: "integer", Language: "sql", Body: "SELECT 5", IdentityArguments: new("")},
+			{Schema: "public", Name: "gen", Parameters: "x integer", Returns: "integer", Language: "sql", Body: "SELECT x", IdentityArguments: new("x integer")},
 		},
 	}
 }
@@ -440,14 +452,16 @@ func TestCompareWithDatabaseInfo_KeepsWhatTheColumnsOfABlockedTableName(t *testi
 	c.Assert(diff.RemovalsBlocked, qt.DeepEquals, []difftypes.BlockedRemoval{
 		{Kind: difftypes.BlockedTable, Name: "public.u", BlockedBy: blocker},
 		{Kind: difftypes.BlockedDomain, Name: "public.posint", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedFunction, Name: "public.Fn", BlockedBy: blocker, NeededBy: "public.u"},
 		{Kind: difftypes.BlockedFunction, Name: "public.dflt", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedFunction, Name: "public.gen", BlockedBy: blocker, NeededBy: "public.u"},
 		{Kind: difftypes.BlockedFunction, Name: "public.pos", BlockedBy: blocker, NeededBy: "public.u"},
 		{Kind: difftypes.BlockedSequence, Name: "public.useq", BlockedBy: blocker, NeededBy: "public.u"},
 		{Kind: difftypes.BlockedTable, Name: "public.t2", BlockedBy: blocker, NeededBy: "public.u"},
 	})
 	c.Assert(diff.TablesRemoved, qt.HasLen, 0)
 	c.Assert(diff.SequencesRemoved.Names(), qt.DeepEquals, []string{"public.other_seq"})
-	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"public.other_call"})
+	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"audit.dflt", "public.fn", "public.lit", "public.other_call"})
 	c.Assert(featureChangeNames(diff), qt.DeepEquals, []string{"other_dom"})
 }
 
@@ -471,7 +485,7 @@ func TestCompareWithDatabaseInfo_ComparesWhatTheDesiredSchemaNamesForAColumn(t *
 	for _, removal := range diff.RemovalsBlocked {
 		names = append(names, removal.Name)
 	}
-	c.Assert(names, qt.DeepEquals, []string{"public.u", "public.pos", "public.t2"})
+	c.Assert(names, qt.DeepEquals, []string{"public.u", "public.Fn", "public.gen", "public.pos", "public.t2"})
 	c.Assert(diff.SequencesAdded, qt.HasLen, 0)
 	c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
 }

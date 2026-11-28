@@ -235,3 +235,42 @@ func TestPostgreSQLBlockedTableKeepsWhatItNeedsE2E(t *testing.T) {
 		})
 	}
 }
+
+// PostgreSQL keeps the quoted "Fn" apart from fn, and a name inside a string
+// constant calls nothing. u's default calls "Fn" and another default holds the
+// text of a call of lit, so the diff keeps "Fn" and drops fn and lit, and what
+// it prints runs: matched without regard to case, or inside the string, the
+// call would keep fn and lit as well.
+func TestPostgreSQLBlockedTableKeepsOnlyTheFunctionItsDefaultCallsE2E(t *testing.T) {
+	c := qt.New(t)
+	db, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.PostgreSQL))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(db) })
+	schema := scratchPostgresSchema(c, db)
+	for _, statement := range []string{
+		`CREATE FUNCTION %s."Fn"() RETURNS int LANGUAGE sql AS 'SELECT 1'`,
+		`CREATE FUNCTION %s.fn() RETURNS int LANGUAGE sql AS 'SELECT 2'`,
+		`CREATE FUNCTION %s.lit() RETURNS int LANGUAGE sql AS 'SELECT 3'`,
+		`CREATE TABLE %[1]s.u (id int PRIMARY KEY, c int, q int DEFAULT %[1]s."Fn"(), l text DEFAULT 'call %[1]s.lit() later')`,
+		`CREATE TABLE %s.v (id int PRIMARY KEY)`,
+		`INSERT INTO %s.u (id, c) VALUES (1, 42)`,
+	} {
+		_, err := db.ExecContext(c.Context(), fmt.Sprintf(statement, schema))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	root := c.TempDir()
+	file := writeFile(c, root, "schema.sql", schema,
+		"CREATE SCHEMA <database>;\nCREATE TABLE <database>.v (id int PRIMARY KEY, w int);\n")
+
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root}, "schema", "diff",
+		"--from", dbtarget.URL(c, dbtarget.PostgreSQL), "--to", file, "--schemas", schema, "--exclude", schema+".u.c")
+
+	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
+	c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(`warning: cannot drop function "%[1]s.Fn": table "%[1]s.u" needs it`, schema))
+	replay(c, db, result.Stdout)
+	functions := "SELECT COUNT(*) FROM pg_proc WHERE proname = '%s' AND pronamespace = '" + schema + "'::regnamespace"
+	c.Assert(rowValue(c, db, fmt.Sprintf(functions, "Fn")), qt.Equals, 1)
+	c.Assert(rowValue(c, db, fmt.Sprintf(functions, "fn")), qt.Equals, 0)
+	c.Assert(rowValue(c, db, fmt.Sprintf(functions, "lit")), qt.Equals, 0)
+	c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM "+schema+".u"), qt.Equals, 1)
+}

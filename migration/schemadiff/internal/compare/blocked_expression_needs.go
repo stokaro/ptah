@@ -81,12 +81,16 @@ func (w *neededWalk) holdSequence(owner keptTable, sequence catalog.Sequence) (k
 // not say which overload they reach. PostgreSQL refuses to drop a function
 // while such an expression depends on it.
 func (w *neededWalk) calledFunctions(owner keptTable) {
-	texts := w.expressionsOf(owner)
-	if len(texts) == 0 {
+	var calls []expressionCall
+	for _, text := range w.expressionsOf(owner) {
+		calls = append(calls, expressionCalls(text, w.dialect)...)
+	}
+	if len(calls) == 0 {
 		return
 	}
+	names := routineNamesOf(w.dialect)
 	for _, function := range w.database.Functions {
-		if slices.ContainsFunc(texts, callPattern(function).MatchString) {
+		if slices.ContainsFunc(calls, func(call expressionCall) bool { return call.calls(function, names) }) {
 			w.holdFunction(owner, function, w.needs.called)
 		}
 	}
@@ -109,18 +113,6 @@ func (w *neededWalk) expressionsOf(owner keptTable) []string {
 		}
 	}
 	return texts
-}
-
-// callPattern matches a call of function in an expression: its name, bare or
-// quoted, optionally after its schema, then an opening parenthesis, where no
-// identifier character or dot comes before it. A function without a schema
-// matches its name after any schema.
-func callPattern(function catalog.Function) *regexp.Regexp {
-	schema := `[A-Za-z0-9_$"]+`
-	if function.Schema != "" {
-		schema = identifierPattern(function.Schema)
-	}
-	return regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_$".])(?:` + schema + `\s*\.\s*)?` + identifierPattern(function.Name) + `\s*\(`)
 }
 
 // columnDomains keeps each domain a column of owner is declared with, which
@@ -208,12 +200,6 @@ func schemamodelSequenceNames(desired *schemamodel.Database) []string {
 		names = append(names, sequence.Name)
 	}
 	return names
-}
-
-// identifierPattern matches name written bare or in double quotes.
-func identifierPattern(name string) string {
-	quoted := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-	return `(?:` + regexp.QuoteMeta(name) + `|` + regexp.QuoteMeta(quoted) + `)`
 }
 
 // splitQualifiedName splits a dot-separated name, any part of which may be
