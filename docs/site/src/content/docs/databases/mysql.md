@@ -1626,6 +1626,13 @@ name is the role's. The read names the mandatory roles apart from the
 memberships instead, and `ptah db read` prints a note naming them. The reach
 rules skip every role.
 
+MySQL has no grantee every account holds. `PUBLIC` in a `GRANT` names a role of
+that name, and the server answers a grant to it with ERROR 1410 where no such
+role exists, after the statements before it ran. So Ptah refuses a declared
+grant to `PUBLIC` on MySQL before it changes anything, unless the schema
+declares `CREATE ROLE PUBLIC` or the server holds a role of that name. Measured
+on 8.4.13 and 26.10.0.
+
 A declared revoke on a table then counts each mandatory role as held by every
 account. It is refused where a mandatory role's grant covers the table, or
 where a mandatory role holds an account the read does not read in full, and
@@ -1927,13 +1934,19 @@ Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
 A `REVOKE` on a function or a procedure takes only a privilege granted on that
 routine, as one on a table does, and the server answers a revoke of a
 privilege the role does not hold there with ERROR 1403. A declared revoke on a
-routine the plan creates therefore has no statement. A grant on the routine's
-database (``GRANT EXECUTE ON * TO `r` ``), on every database, or on the routine
-itself to a role the role holds or to `PUBLIC` keeps the privilege, so Ptah
-refuses a declared revoke on a routine, existing or created, that such a grant
-keeps, and names the grant, as it does for a table. A grant on the function of
-the name keeps nothing on the procedure. Measured on MySQL 8.4.13 and MariaDB
-11.8.9.
+routine the plan creates therefore has no statement. Measured on MySQL 8.4.13
+and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+
+A grant on the routine's database (``GRANT EXECUTE ON * TO `r` ``), on a
+database name pattern that matches it (``GRANT EXECUTE ON `d%`.* TO `r` ``), on
+every database (`ON *.*`), or on the routine itself to a role the role holds or
+on MariaDB to `PUBLIC` keeps the privilege. So Ptah refuses a declared revoke
+on a routine, existing or created, that such a grant keeps, and names the
+grant, as it does for a table. A grant on the function of the name keeps
+nothing on the procedure. The read takes `EXECUTE` and `ALTER ROUTINE` from the
+grants on every database and on a pattern. Where the account cannot read them,
+a revoke on a routine the plan creates is planned, and the server answers for
+the role.
 
 A routine whose body changes is replaced with `DROP` and `CREATE`. Under the
 default `automatic_sp_privileges=1` the `DROP` deletes every privilege on the

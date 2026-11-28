@@ -122,6 +122,35 @@ func TestTableRevokeTakesOnlyTableGrants(t *testing.T) {
 	}
 }
 
+// Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3: a REVOKE
+// on a routine takes only a grant on the routine, and fails where there is
+// none. Oracle answers false because Ptah renders no grant on a routine there.
+func TestRoutineRevokeTakesOnlyRoutineGrants(t *testing.T) {
+	c := qt.New(t)
+
+	for _, dialect := range []string{"mysql", "mariadb", "maria"} {
+		c.Assert(platform.RoutineRevokeTakesOnlyRoutineGrants(dialect), qt.IsTrue, qt.Commentf("dialect %q", dialect))
+	}
+	for _, dialect := range []string{
+		"oracle", "postgres", "cockroachdb", "yugabytedb", "clickhouse", "sqlite", "sqlserver", "bogus",
+	} {
+		c.Assert(platform.RoutineRevokeTakesOnlyRoutineGrants(dialect), qt.IsFalse, qt.Commentf("dialect %q", dialect))
+	}
+}
+
+// Measured on MySQL 8.4.13 and 26.10.0: a grant to PUBLIC names a role of that
+// name, and fails where there is none. MariaDB has a PUBLIC grantee.
+func TestPublicNamesARole(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(platform.PublicNamesARole("mysql"), qt.IsTrue)
+	for _, dialect := range []string{
+		"mariadb", "maria", "oracle", "postgres", "cockroachdb", "yugabytedb", "clickhouse", "sqlite", "sqlserver", "bogus",
+	} {
+		c.Assert(platform.PublicNamesARole(dialect), qt.IsFalse, qt.Commentf("dialect %q", dialect))
+	}
+}
+
 // Measured on MySQL 8.4.11 and 26.7.0 and MariaDB 11.8.9 and 12.3.3: the grant
 // option belongs to the grantee at the object, not to the privilege.
 func TestGrantOptionIsPerObject(t *testing.T) {

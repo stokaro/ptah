@@ -28,9 +28,11 @@ func executeOn(kind string) schemamodel.Grant {
 // procedure nothing, and a procedure the plan creates beside an existing
 // function of its name is a created routine. A grant on the database keeps
 // the privilege, and a read that does not say whether one exists cannot
-// tell, so the revoke is planned there and the server answers for the role. PostgreSQL gives PUBLIC EXECUTE
-// on a routine it creates and takes a revoke of a privilege nobody holds, so
-// it plans every revoke.
+// tell, so the revoke is planned there and the server answers for the role.
+// PostgreSQL gives PUBLIC EXECUTE on a routine it creates and takes a revoke
+// of a privilege nobody holds, so it plans every revoke. Oracle plans it too:
+// its renderer refuses a revoke on a routine, and one left out of the plan
+// would apply in silence.
 func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 	routines := []schemamodel.Function{{Name: "x"}, {Name: "x", Kind: schemamodel.FunctionKindProcedure}}
 	executeOnDatabase := catalog.Grant{Role: "app", Privilege: "EXECUTE", ObjectType: "SCHEMA", ObjectName: "d1"}
@@ -38,16 +40,14 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 	tests := []struct {
 		name        string
 		dialect     string
-		onlyOnTable bool
 		desired     schemamodel.Database
 		database    catalog.Database
 		wantAdded   []plannedGrant
 		wantRemoved []plannedGrant
 	}{
 		{
-			name:        "a procedure the plan creates beside a granted function of its name plans no revoke",
-			dialect:     platform.MySQL,
-			onlyOnTable: true,
+			name:    "a procedure the plan creates beside a granted function of its name plans no revoke",
+			dialect: platform.MySQL,
 			desired: schemamodel.Database{
 				Functions: routines, Grants: []schemamodel.Grant{executeOn("FUNCTION")},
 				RevokedGrants: []schemamodel.Grant{executeOn("PROCEDURE")},
@@ -56,16 +56,14 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 			wantAdded: []plannedGrant{{Role: "app", Privilege: "EXECUTE", ObjectType: "FUNCTION", ObjectName: "x"}},
 		},
 		{
-			name:        "nor does a function the plan creates",
-			dialect:     platform.MariaDB,
-			onlyOnTable: true,
-			desired:     schemamodel.Database{Functions: routines[:1], RevokedGrants: []schemamodel.Grant{executeOn("FUNCTION")}},
-			database:    readNoWideGrants(),
+			name:     "nor does a function the plan creates",
+			dialect:  platform.MariaDB,
+			desired:  schemamodel.Database{Functions: routines[:1], RevokedGrants: []schemamodel.Grant{executeOn("FUNCTION")}},
+			database: readNoWideGrants(),
 		},
 		{
 			name:        "a procedure the plan creates beside an existing function of its name is a created routine",
 			dialect:     platform.MySQL,
-			onlyOnTable: true,
 			desired:     schemamodel.Database{Functions: routines, RevokedGrants: []schemamodel.Grant{executeOn("PROCEDURE")}},
 			database:    catalog.Database{Functions: []catalog.Function{{Name: "x", Kind: "function"}}},
 			wantRemoved: revokedProcedure,
@@ -73,7 +71,6 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 		{
 			name:        "a grant on the database keeps the privilege and plans the revoke",
 			dialect:     platform.MySQL,
-			onlyOnTable: true,
 			desired:     schemamodel.Database{Functions: routines, RevokedGrants: []schemamodel.Grant{executeOn("PROCEDURE")}},
 			database:    readNoWideGrants(executeOnDatabase),
 			wantRemoved: revokedProcedure,
@@ -81,7 +78,6 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 		{
 			name:        "a read that does not say which grants cover every routine plans the revoke",
 			dialect:     platform.MySQL,
-			onlyOnTable: true,
 			desired:     schemamodel.Database{Functions: routines, RevokedGrants: []schemamodel.Grant{executeOn("PROCEDURE")}},
 			wantRemoved: revokedProcedure,
 		},
@@ -95,6 +91,13 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 			database:    readNoWideGrants(),
 			wantRemoved: []plannedGrant{{Role: "app", Privilege: "EXECUTE", ObjectType: "PROCEDURE", ObjectName: "p"}},
 		},
+		{
+			name:        "Oracle plans the revoke on a function it creates, for its renderer to refuse",
+			dialect:     platform.Oracle,
+			desired:     schemamodel.Database{Functions: routines[:1], RevokedGrants: []schemamodel.Grant{executeOn("FUNCTION")}},
+			database:    readNoWideGrants(),
+			wantRemoved: []plannedGrant{{Role: "app", Privilege: "EXECUTE", ObjectType: "FUNCTION", ObjectName: "x"}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -104,8 +107,10 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 
 			compare.GrantsWithOptions(&test.desired, &test.database, diff, identifier.ForDialect(test.dialect),
 				compare.GrantOptions{
-					TableRevokesTakeOnlyTableGrants: test.onlyOnTable, AllPrivileges: target.AllPrivileges,
-					RoutineKindsApart: target.Grammar.Statements.RoutineGrantsByName,
+					TableRevokesTakeOnlyTableGrants:     platform.TableRevokeTakesOnlyTableGrants(test.dialect),
+					RoutineRevokesTakeOnlyRoutineGrants: platform.RoutineRevokeTakesOnlyRoutineGrants(test.dialect),
+					AllPrivileges:                       target.AllPrivileges,
+					RoutineKindsApart:                   target.Grammar.Statements.RoutineGrantsByName,
 				})
 
 			c.Assert(plannedGrants(diff.GrantsAdded), qt.DeepEquals, test.wantAdded)

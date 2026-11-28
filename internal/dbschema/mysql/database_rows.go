@@ -190,13 +190,15 @@ func mariaDBDatabaseRowQuery(grantee string, databaseColumns []globalTablePrivil
 		ORDER BY role_name, granted.object_schema, granted.privilege`
 }
 
-// patternGrants are the table privileges each role holds on each of databases
-// through a row on another name that reaches it, one grant per privilege,
-// reported as wide on the database it reaches: a REVOKE on one table takes
-// none of it. Measured on MySQL 8.4.13 and MariaDB 11.8.9, after GRANT SELECT
-// ON `wc%`.*, a member reads wc1.t and REVOKE SELECT ON wc1.t fails with Error
-// 1147. A privilege no grant on a table names, such as EVENT, is left out, as
-// [Reader.readWideGrants] leaves it out.
+// patternGrants are the table and routine privileges each role holds on each
+// of databases through a row on another name that reaches it, one grant per
+// privilege, reported as wide on the database it reaches: a REVOKE on one
+// table or one routine takes none of it. Measured on MySQL 8.4.13 and MariaDB
+// 11.8.9, after GRANT SELECT ON `wc%`.*, a member reads wc1.t and REVOKE
+// SELECT ON wc1.t fails with Error 1147; after GRANT EXECUTE ON `rvp%`.*,
+// REVOKE EXECUTE ON FUNCTION rvp1.f fails with Error 1403 and the role keeps
+// executing f. A privilege no grant on a table or a routine names, such as
+// EVENT, is left out, as [Reader.readWideGrants] leaves it out.
 //
 // Every row that reaches the database is reported, including one the server
 // does not apply because another row shadows it: the refusal must not plan a
@@ -218,7 +220,7 @@ func (d *databaseRows) patternGrants(databases []string) []catalog.WideGrant {
 					continue
 				}
 				for _, privilege := range d.held[role][name] {
-					if namesATablePrivilege(privilege) {
+					if coversOneObject(privilege) {
 						grants = append(grants, catalog.WideGrant{
 							Role: role, Privilege: privilege, Grant: privilege + " ON " + quoteMySQLIdentifier(name) + ".*", Schema: database,
 						})

@@ -139,12 +139,35 @@ func TestValidate_FailurePathRoutine(t *testing.T) {
 }
 
 // TestValidate_HappyPathRoutine accepts a revoke on the procedure x where the
-// role holds EXECUTE on the function x alone, which is another routine.
+// role holds EXECUTE on the function x alone, which is another routine. On
+// Oracle it leaves a revoke on a routine alone even where a grant on every
+// routine would keep the privilege: Ptah renders no grant on a routine there,
+// and the renderer's refusal names that, where this one would name a cover.
 func TestValidate_HappyPathRoutine(t *testing.T) {
-	c := qt.New(t)
-	desired := &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "PROCEDURE")}}
+	tests := []struct {
+		name    string
+		dialect string
+		desired *schemamodel.Database
+		current *catalog.Database
+	}{
+		{
+			name: "a grant on the function of the name", dialect: "mysql",
+			desired: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "PROCEDURE")}},
+			current: selecting(routineGrant("r2", "EXECUTE", "FUNCTION")),
+		},
+		{
+			name: "a grant on every routine on Oracle", dialect: "oracle",
+			desired: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "FUNCTION")}},
+			current: readHolding(nil, catalog.WideGrant{Role: "R2", Privilege: "EXECUTE", Grant: "EXECUTE ANY PROCEDURE"}),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	err := validate("mysql", desired, selecting(routineGrant("r2", "EXECUTE", "FUNCTION")))
+			err := validate(test.dialect, test.desired, test.current)
 
-	c.Assert(err, qt.IsNil)
+			c.Assert(err, qt.IsNil)
+		})
+	}
 }

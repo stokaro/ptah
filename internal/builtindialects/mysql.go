@@ -60,6 +60,13 @@ func mysql() descriptor.Dialect {
 		// 1147: measured on 8.4.13, also under a grant on the database or on
 		// *.*.
 		TableRevokeTakesOnlyTableGrants: true,
+		// So does a REVOKE on a routine, with Error 1403: measured on 8.4.13
+		// and 26.10.0, also under a grant on the database, on *.* or on a
+		// database pattern.
+		RoutineRevokeTakesOnlyRoutineGrants: true,
+		// PUBLIC names a role of that name, and a grant to it fails with
+		// Error 1410 where none exists: measured on 8.4.13.
+		PublicNamesARole: true,
 		// lower_case_table_names decides it per server; a connection reads
 		// it into catalog.ServerInfo.NameFolding.
 		NamesFoldBySetting: true,

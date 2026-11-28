@@ -89,6 +89,40 @@ func TableRevokeTakesOnlyTableGrants(dialect string) bool {
 	return found && target.TableRevokeTakesOnlyTableGrants
 }
 
+// RoutineRevokeTakesOnlyRoutineGrants reports whether a REVOKE on a function
+// or a procedure, on this target, takes only a privilege granted on that
+// routine and fails where the grantee holds the privilege nowhere on the
+// routine. The answer is the descriptor's
+// RoutineRevokeTakesOnlyRoutineGrants; see [Lookup]. A spelling no descriptor
+// claims answers false.
+//
+// Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3. A
+// REVOKE of a privilege the grantee holds nowhere on the routine fails with
+// Error 1403. It fails the same way where `GRANT EXECUTE ON d.*`, `GRANT
+// EXECUTE ON *.*` or a grant on a database name pattern that matches d gives
+// the grantee the privilege, and a member of the grantee keeps executing the
+// routine. Oracle answers false: Ptah renders no grant on a routine there.
+// PostgreSQL answers false: a REVOKE of a privilege nobody holds succeeds
+// there.
+func RoutineRevokeTakesOnlyRoutineGrants(dialect string) bool {
+	target, found := described(dialect)
+	return found && target.RoutineRevokeTakesOnlyRoutineGrants
+}
+
+// PublicNamesARole reports whether PUBLIC, in a GRANT on this target, names
+// only a role of that name rather than a grantee every account holds. The
+// answer is the descriptor's PublicNamesARole; see [Lookup]. A spelling no
+// descriptor claims answers false.
+//
+// Measured on MySQL 8.4.13: `GRANT SELECT ON t1 TO PUBLIC` fails with Error
+// 1410 where no role is named PUBLIC, and succeeds once `CREATE ROLE PUBLIC`
+// made one. MariaDB answers false: PUBLIC is every account's grantee there,
+// from 10.11 on.
+func PublicNamesARole(dialect string) bool {
+	target, found := described(dialect)
+	return found && target.PublicNamesARole
+}
+
 // NamesFoldBySetting reports whether this target compares database and table
 // names by a setting each server is started with, rather than by one rule for
 // every server. The answer is the descriptor's NamesFoldBySetting; see

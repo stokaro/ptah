@@ -604,15 +604,11 @@ func joinWideGrants(everywhere, patterns []catalog.WideGrant) (joined []catalog.
 	return append(append(joined, everywhere...), patterns...), everywhere == nil || patterns == nil
 }
 
-// namesATablePrivilege reports whether privilege is one a GRANT on a table
-// names, as [globalTablePrivileges] lists them.
-func namesATablePrivilege(privilege string) bool {
-	for _, held := range globalTablePrivileges {
-		if held.privilege == privilege {
-			return true
-		}
-	}
-	return false
+// coversOneObject reports whether privilege is one a GRANT on a table or on
+// a routine names, as [wideGrantPrivileges] lists them: one a REVOKE on a
+// single object may name, and a wider grant of it keeps.
+func coversOneObject(privilege string) bool {
+	return slices.ContainsFunc(wideGrantPrivileges, func(held globalTablePrivilege) bool { return held.privilege == privilege })
 }
 
 // granteeMatchesAccount matches a privilege view's account to mysql.user's
@@ -642,15 +638,34 @@ var globalTablePrivileges = []globalTablePrivilege{
 	{column: "Delete_history_priv", privilege: "DELETE HISTORY", optional: true},
 }
 
-// globalTablePrivilege is one entry of [globalTablePrivileges].
+// globalRoutinePrivileges pairs each privilege column of mysql.user with the
+// privilege a GRANT on a function or a procedure names the same way. Held
+// globally, each covers every routine, and a REVOKE on one routine cannot
+// take it: measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and
+// 12.3.3, after `GRANT EXECUTE ON *.* TO r`, `REVOKE EXECUTE ON FUNCTION d.f
+// FROM r` fails with Error 1403 and r keeps executing f. CREATE ROUTINE is
+// not here: a GRANT or a REVOKE on a routine cannot name it, which is Error
+// 1144, so a grant of it keeps nothing a revoke on one object takes.
+var globalRoutinePrivileges = []globalTablePrivilege{
+	{column: "Execute_priv", privilege: "EXECUTE"}, {column: "Alter_routine_priv", privilege: "ALTER ROUTINE"},
+}
+
+// wideGrantPrivileges are the privilege columns [Reader.readWideGrants]
+// reads: those of [globalTablePrivileges], then those of
+// [globalRoutinePrivileges].
+var wideGrantPrivileges = slices.Concat(globalTablePrivileges, globalRoutinePrivileges)
+
+// globalTablePrivilege is one entry of [globalTablePrivileges] or
+// [globalRoutinePrivileges].
 type globalTablePrivilege struct {
 	column, privilege string
 	optional          bool
 }
 
-// readWideGrants reads the table privileges each account [readGrantee] names
-// holds on every database, the `GRANT SELECT ON *.*` kind, one row per
-// privilege: every role, and every login on host %.
+// readWideGrants reads the table and routine privileges each account
+// [readGrantee] names holds on every database, the `GRANT SELECT ON *.*` and
+// `GRANT EXECUTE ON *.*` kind, one row per privilege: every role, and every
+// login on host %.
 //
 // The columns of mysql.user are read rather than
 // information_schema.USER_PRIVILEGES, which on MariaDB lists no role.
@@ -667,7 +682,7 @@ func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]cata
 	}
 	var columns []string
 	var privileges []string
-	for _, held := range globalTablePrivileges {
+	for _, held := range wideGrantPrivileges {
 		switch {
 		case present[strings.ToLower(held.column)]:
 			columns = append(columns, held.column)
@@ -711,7 +726,7 @@ func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]cata
 // wideGrantQuery projects, for each account grantee names holding one of the
 // columns, its user and whether it holds each column, in order. grantee is a
 // predicate over mysql.user aliased u ([readGrantee]). The columns are names
-// from [globalTablePrivileges], never input.
+// from [wideGrantPrivileges], never input.
 func wideGrantQuery(grantee string, columns []string) string {
 	held := make([]string, len(columns))
 	for index, column := range columns {
