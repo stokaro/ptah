@@ -126,9 +126,9 @@ claim. Separate passes, failures, and checks not run. For a blocked check,
 give the concrete blocker and the existing CI job or companion repository
 that must supply the evidence. Name any unverified success condition.
 
-Inspect CI results for the current PR head. Use existing results, and wait
-for pending jobs with one blocking watch
+Inspect CI results for the current PR head. Wait for pending jobs with one
+blocking watch, restarted after each push
 ([validation policy](../../references/validation.md#local-runs-and-ci-waits)),
-not a loop of status reads or repeated log downloads. Do not describe an older
-head's pass, a skipped job, compilation, or lint as proof of behavior it did
-not exercise.
+not a loop of status reads or log downloads. Do not describe an older head's
+pass, a skipped job, compilation, or lint as proof of behavior it did not
+exercise.

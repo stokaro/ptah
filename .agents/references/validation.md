@@ -41,18 +41,30 @@ check must enforce a meaningful floor. An empty or partial run cannot pass.
 
 ### Local runs and CI waits
 
-- Locally, run the packages the change touches, the regression and its engine
-  test, and lint on the changed packages in both build-tag contours. The pull
-  request's CI runs the complete unit, lint, and integration contours; repeat
-  one locally only to diagnose a failure it reported.
-- Wait for a pull request's checks with one blocking command that returns when
-  they finish, started in the background: `gh pr checks <number> --watch` or
-  `gh run watch <run-id> --exit-status`. A loop of status reads spends a turn
-  on every reading and finishes no sooner.
+- Locally, run the regression, the packages the change touches, its engine
+  test when that engine is available, the three linters of `make lint` on the
+  changed packages in both build-tag contours, and the policy and docs scripts
+  the workflows run for the touched files. Leave the complete contours that
+  `scripts/ci-diff-scope.sh` selects to the pull request's CI. Repeat one
+  locally only to diagnose a failure it reported.
+- Wait for a pull request's checks with one blocking command, started in the
+  background with its output discarded:
+  `gh pr checks <number> --watch --interval 60 >/dev/null 2>&1`. It exits 0
+  when every check passes and 1 when one fails. Then read the failures once:
+  `gh pr checks <number> --json name,bucket,link -q '.[] | select(.bucket == "fail")'`.
+  Without a terminal, a watch appends its whole table on every refresh, which
+  is why its output is discarded. Start a new watch after every push; `gh run
+  watch` follows one fixed run and keeps reporting on the old head.
+- A loop of status reads spends a turn on every reading and finishes no sooner.
 - Agents on one host share one `GOCACHE`. The Go build cache is safe for
-  concurrent use, and a private cache per agent multiplies disk use on a shared
-  machine without making a build faster. Run several `golangci-lint` processes
-  at once with `--allow-parallel-runners`.
+  concurrent invocations of the go command on a local file system. A private
+  cache per agent starts cold and stores another copy on disk. Never trim or
+  clean the shared cache while another agent builds; a build failure that names
+  a missing file under `GOCACHE` is an eviction, not a code defect.
+- golangci-lint holds a per-user lock. A second run waits a few seconds, then
+  exits 3 with `parallel golangci-lint is running`, which is not a lint result.
+  To lint in parallel, call `golangci-lint run --allow-parallel-runners`
+  directly; `make lint` does not pass the flag.
 
 ### Pull-request scoping
 

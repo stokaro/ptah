@@ -7,47 +7,54 @@ description: Review a Ptah change or prepare its pull request or issue. Use for 
 
 ## Review the whole change
 
-1. Read the request or issue and the current description. Compare the complete
-   diff against the actual base, including generated files and module pins.
-   Keep work from other agents separate from the intended change.
-2. Trace the changed behavior through its production caller. Check the owning
+1. List the issues the PR closes with
+   `gh pr view <number> --json closingIssuesReferences` and compare that list
+   with the issues it means to close. GitHub also closes an issue named after a
+   closing keyword in a negated sentence, such as "does not fix #N". For each
+   issue, confirm the diff covers every item in its body and in later
+   maintainer comments. Report an item that is only partly fixed; as the
+   author, finish it or drop the closing keyword.
+2. Read the current description. Compare the complete diff against the actual
+   base, including generated files and module pins. Keep work from other
+   agents separate from the intended change.
+3. Trace the changed behavior through its production caller. Check the owning
    boundary and affected consumers; a helper's own tests do not prove it runs.
-3. Look for lost schema information, mistaken deletion intent, partial or
+4. Look for lost schema information, mistaken deletion intent, partial or
    uncertain execution, retry safety, error identity, and cleanup where those
    risks apply. Use the schema or provider skill for a changed contract.
-4. Check native, default compatibility, and strict behavior when they share
+5. Check native, default compatibility, and strict behavior when they share
    the path. Declare `GENERAL CAPABILITY` or `COMPATIBILITY ADAPTER` for
    compat additions as the compatibility policy requires.
-5. Compare each claim with its evidence. Confirm the regression fails for the
+6. Compare each claim with its evidence. Confirm the regression fails for the
    original defect and passes with the fix. Separate host-contract evidence
    from live engine evidence, and compilation from runtime behavior.
-6. Inspect remaining risk rather than launching broad tests again. Use
+7. Inspect remaining risk rather than launching broad tests again. Use
    [validation](../ptah-validation/SKILL.md) for required checks and current-head
    CI status. Treat a required failure or missing result as unresolved.
 
-## Check the request first
+## Look for defects that recur
 
-Before the live review, read each issue the change closes and confirm the diff
-addresses every item it lists. Finish an item that is only partly fixed, or
-drop that issue's closing keyword. Then review on live servers.
+These defects have reached review in this repository repeatedly. Check the
+ones the change touches:
 
-## Look for the defects that recur here
-
-These defects have reached review here repeatedly. Check the ones the change
-touches:
-
-- An object the selection keeps, or refuses to drop, keeps what it needs:
-  foreign-key targets, trigger functions, the types and domains its columns
-  use, and the sequences and functions its defaults and checks call.
-- Every name comparison follows the server's rule: letter case under
-  `lower_case_table_names`, the collation on SQL Server. All selectors of one
-  command follow the same rule.
-- An exemption does not admit the objects it was written to refuse.
-- What the comparison restores, the dev-database rehearsal restores too.
+- When include, exclude, or schema scoping keeps an object or protects it from
+  a drop, what it depends on stays too, where the engine has it: foreign-key
+  targets, trigger functions, the types and domains its columns use, and the
+  sequences and functions its defaults, generated columns, and checks call.
+- Each name comparison follows the engine's rule for that kind of name. On
+  MySQL and MariaDB, `lower_case_table_names` governs database and table names,
+  while column, index, and routine names are case-insensitive. On SQL Server,
+  the database collation governs object names. All selectors of one command
+  use the same rule.
+- A new exemption from a refusal is no wider than its case. A test shows that
+  an object the refusal exists for is still refused.
+- The dev-database rehearsal starts from the state the plan was computed
+  against, including the objects a scope keeps.
 - A presence check verifies the layout of what it found, not only its name,
   so another tool's table with the same name is not taken for Ptah's.
 - A refusal of an unmatched selector applies to every command that drops data.
-- A fix that accepts a case also moves the test rows that pinned its refusal.
+- A fix that accepts a case moves the rows that pinned its refusal from the
+  failure-path test to the happy-path test.
 - A claim that a reported command now succeeds comes from running that command.
 - Engines that answer differently each get a live test row.
 
