@@ -17,6 +17,7 @@ func TestFrom(t *testing.T) {
 		ctx           context.Context
 		schemaFlag    string
 		engineSetting string
+		repairNote    string
 	}{
 		{
 			name:          "no surface",
@@ -35,6 +36,7 @@ func TestFrom(t *testing.T) {
 			ctx:           clisurface.With(context.Background(), clisurface.Compat),
 			schemaFlag:    "--revisions-schema",
 			engineSetting: "PTAH_MIGRATIONS_ENGINE",
+			repairNote:    "; ptah-compat has no repair verb, so run the repair with the ptah binary",
 		},
 	}
 	for _, test := range tests {
@@ -43,6 +45,7 @@ func TestFrom(t *testing.T) {
 			surface := clisurface.From(test.ctx)
 			c.Assert(surface.SchemaFlag(), qt.Equals, test.schemaFlag)
 			c.Assert(surface.EngineSetting(), qt.Equals, test.engineSetting)
+			c.Assert(surface.RepairNote(), qt.Equals, test.repairNote)
 		})
 	}
 }

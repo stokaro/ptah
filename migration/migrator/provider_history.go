@@ -18,9 +18,20 @@ func (m *Migrator) providerHistoryTable() dbschema.HistoryTable {
 	}
 	return dbschema.HistoryTable{Schema: m.metadataTableSchemaName(), Name: m.migrationsTableName(), Format: format}
 }
+
+// providerEngineRefusal refuses a named engine for a history a provider keeps:
+// the provider creates its own tables, and a host SQL engine clause means
+// nothing there.
+func providerEngineRefusal(engine string) error {
+	if engine == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: provider history does not accept a host SQL storage engine clause", ptaherr.ErrUnsupportedFeature)
+}
+
 func (m *Migrator) initializeProviderHistory(ctx context.Context, store dbschema.HistoryStore) error {
-	if m.migrationsEngine != "" {
-		return fmt.Errorf("%w: provider history does not accept a host SQL storage engine clause", ptaherr.ErrUnsupportedFeature)
+	if err := providerEngineRefusal(m.migrationsEngine); err != nil {
+		return err
 	}
 	dry := m.conn.Writer().IsDryRun()
 	available := true

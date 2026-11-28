@@ -1,0 +1,162 @@
+package migrator_test
+
+import (
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/dbschema"
+	"ptah.run/internal/clisurface"
+	"ptah.run/migration/migrator"
+)
+
+// compatRepairNote is what a refusal adds, on ptah-compat, after the `ptah
+// migrations repair` command it names.
+const compatRepairNote = "; ptah-compat has no repair verb, so run the repair with the ptah binary"
+
+// TestMigrateUpAllowDirty_NamesWhoRunsTheRepair resumes a dirty revision whose
+// recorded failure leaves the resume to a repair. Under the compatibility
+// surface the refusal says the ptah binary runs the repair it names; under
+// the native surface it ends at the command.
+func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
+	tests := []struct {
+		name    string
+		surface clisurface.Surface
+		failure string
+		applied int
+		want    string
+	}{
+		{
+			name:    "an unknown outcome, ptah-compat",
+			surface: clisurface.Compat,
+			failure: "statement execution outcome is unknown after process interruption",
+			applied: 1,
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown after an ` +
+				`interrupted run; inspect the database, then use 'ptah migrations repair --version 2 --force'` +
+				compatRepairNote + `$`,
+		},
+		{
+			name:    "an unknown outcome, ptah",
+			surface: clisurface.Native,
+			failure: "statement execution outcome is unknown after process interruption",
+			applied: 1,
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown after an ` +
+				`interrupted run; inspect the database, then use 'ptah migrations repair --version 2 --force'$`,
+		},
+		{
+			name:    "a rollback that left statements, ptah-compat",
+			surface: clisurface.Compat,
+			failure: "the rollback of the migration's transaction left some statements in place and undid others",
+			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction left some ` +
+				`statements in place and undid others; inspect the database, then use ` +
+				`'ptah migrations repair --version 2 --force'` + compatRepairNote + `$`,
+		},
+		{
+			name:    "a rollback that left statements, ptah",
+			surface: clisurface.Native,
+			failure: "the rollback of the migration's transaction left some statements in place and undid others",
+			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction left some ` +
+				`statements in place and undid others; inspect the database, then use ` +
+				`'ptah migrations repair --version 2 --force'$`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbPath := filepath.Join(c.TempDir(), "dirty.db")
+			conn, failing := newDirtyRetryMigrator(
+				c, dbPath, dirtyRetryFailingUp, migrator.MigrationTxModeFile, migrator.RevisionTableFormatPtah,
+			)
+			c.Assert(failing.MigrateUp(c.Context()), qt.IsNotNil)
+			_, err := conn.ExecContext(c.Context(),
+				`UPDATE schema_migrations SET error = ?, applied = ? WHERE version = 2`, test.failure, test.applied)
+			c.Assert(err, qt.IsNil)
+			_, fixed := newDirtyRetryMigrator(
+				c, dbPath, dirtyRetryFixedUp, migrator.MigrationTxModeFile, migrator.RevisionTableFormatPtah,
+			)
+
+			err = fixed.MigrateUpWithOptions(clisurface.With(c.Context(), test.surface),
+				migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+		})
+	}
+}
+
+// TestRepeatableRefusals_NameWhoRunsTheRepair covers the two refusals that
+// name `ptah migrations repair --repeatable`: a dirty record no file carries,
+// and a rollback over recorded repeatable migrations. Under the compatibility
+// surface each says the ptah binary runs the repair.
+func TestRepeatableRefusals_NameWhoRunsTheRepair(t *testing.T) {
+	t.Run("a dirty record no file carries, ptah-compat", func(t *testing.T) {
+		c := qt.New(t)
+		dbPath := filepath.Join(c.TempDir(), "app.db")
+		_, err := runRepeatableUp(c, dbPath, repeatableFiles(map[string]string{"R__user_names.sql": repeatableFailingUp}),
+			migrator.MigrateUpOptions{})
+		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableMigrationError))
+		_, mig := openRepeatableMigrator(c, dbPath, repeatableFiles(map[string]string{"R__other.sql": repeatableAuditUp}))
+
+		err = mig.MigrateUpWithOptions(clisurface.With(c.Context(), clisurface.Compat),
+			migrator.MigrateUpOptions{AllowDirty: true})
+
+		c.Assert(err, qt.ErrorAs, new(*migrator.DirtyRepeatableError))
+		c.Assert(err, qt.ErrorMatches, `(?s)repeatable migrations did not finish: user_names .*`+
+			`remove its row from "schema_migrations_repeatable" with 'ptah migrations repair --repeatable user_names'`+
+			compatRepairNote+`$`)
+		c.Assert(repeatableAudit(c, dbPath), qt.HasLen, 0)
+	})
+
+	t.Run("a rollback over recorded repeatables, ptah-compat", func(t *testing.T) {
+		c := qt.New(t)
+		dbPath := filepath.Join(c.TempDir(), "app.db")
+		_, err := runRepeatableUp(c, dbPath, repeatableFiles(map[string]string{"R__user_names.sql": repeatableViewUp}),
+			migrator.MigrateUpOptions{})
+		c.Assert(err, qt.IsNil)
+		_, mig := openRepeatableMigrator(c, dbPath, repeatableFiles(nil))
+
+		err = mig.MigrateDownTo(clisurface.With(c.Context(), clisurface.Compat), 0)
+
+		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
+		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
+			`'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead`+
+			compatRepairNote+`$`)
+		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+	})
+}
+
+// TestMigrateUpOwnTransactions_UnknownOutcome_NamesWhoRunsTheRepair is
+// [TestMigrateUpOwnTransactions_UnknownOutcome_FailurePath] under the
+// compatibility surface: the advice for a directory written for a runner that
+// wraps nothing ends with the repair, and then with who runs it.
+func TestMigrateUpOwnTransactions_UnknownOutcome_NamesWhoRunsTheRepair(t *testing.T) {
+	c := qt.New(t)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+filepath.Join(c.TempDir(), "own.db"))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+	files := fstest.MapFS{
+		"0000000001_users.up.sql":   {Data: []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n")},
+		"0000000001_users.down.sql": {Data: []byte("DROP TABLE users;\n")},
+		"0000000002_pets.up.sql": {
+			Data: []byte("CREATE TABLE pets (id INTEGER PRIMARY KEY);\nINSERT INTO missing VALUES (1);\n"),
+		},
+		"0000000002_pets.down.sql": {Data: []byte("DROP TABLE pets;\n")},
+	}
+	failing, err := migrator.NewFSMigrator(conn, files, migrator.WithOwnTransactions())
+	c.Assert(err, qt.IsNil)
+	c.Assert(failing.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*no such table: missing.*`)
+	markStatementOutcomeUnknown(c, conn, 2)
+	markAppliedStatements(c, conn, 2, 1)
+	retry, err := migrator.NewFSMigrator(conn, files, migrator.WithOwnTransactions())
+	c.Assert(err, qt.IsNil)
+
+	err = retry.MigrateUpWithOptions(clisurface.With(c.Context(), clisurface.Compat),
+		migrator.MigrateUpOptions{AllowDirty: true})
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is `+
+		`unknown after an interrupted run; inspect the database: if it took effect, nothing is left to run; if it `+
+		`did not, run statements 2 to 2 by hand; then record the migration applied with `+
+		`'ptah migrations repair --version 2 --force'`+compatRepairNote+`$`)
+}

@@ -21,8 +21,11 @@ import (
 // PTAH_MIGRATIONS_ENGINE alone.
 
 // TestMigrationsEngineSQLiteRefusesANamedEngineE2E names InnoDB for a SQLite
-// target through each spelling each binary takes. The run is refused, names
-// the setting of its binary, and creates no table.
+// target through each spelling each binary takes, and on each path of `ptah
+// migrations tag`, which reads and writes the tag table beside the history.
+// The run is refused, names the setting of its binary, and creates no table.
+// Without the refusal on the tag paths, a tag at a named version is recorded
+// under an engine the tag at the version reached refuses.
 func TestMigrationsEngineSQLiteRefusesANamedEngineE2E(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -46,6 +49,33 @@ func TestMigrationsEngineSQLiteRefusesANamedEngineE2E(t *testing.T) {
 			name:     "ptah through the flag",
 			target:   clirun.Ptah,
 			args:     []string{"migrations", "up", "--db-url", "{url}", "--migrations-dir", "{dir}", "--migrations-engine", "InnoDB"},
+			exitCode: 2,
+			setting:  "--migrations-engine or PTAH_MIGRATIONS_ENGINE",
+			absent:   "near",
+		},
+		{
+			name:     "ptah tag at the version reached",
+			target:   clirun.Ptah,
+			env:      []string{"PTAH_MIGRATIONS_ENGINE=InnoDB"},
+			args:     []string{"migrations", "tag", "v1", "--db-url", "{url}"},
+			exitCode: 2,
+			setting:  "--migrations-engine or PTAH_MIGRATIONS_ENGINE",
+			absent:   "near",
+		},
+		{
+			name:     "ptah tag at a named version",
+			target:   clirun.Ptah,
+			env:      []string{"PTAH_MIGRATIONS_ENGINE=InnoDB"},
+			args:     []string{"migrations", "tag", "v1", "--version", "1", "--db-url", "{url}"},
+			exitCode: 2,
+			setting:  "--migrations-engine or PTAH_MIGRATIONS_ENGINE",
+			absent:   "Tagged",
+		},
+		{
+			name:     "ptah tag list",
+			target:   clirun.Ptah,
+			env:      []string{"PTAH_MIGRATIONS_ENGINE=InnoDB"},
+			args:     []string{"migrations", "tag", "--db-url", "{url}"},
 			exitCode: 2,
 			setting:  "--migrations-engine or PTAH_MIGRATIONS_ENGINE",
 			absent:   "near",

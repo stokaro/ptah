@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/clisurface"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -330,15 +331,22 @@ type DirtyRepeatableError struct {
 	Records []RepeatableRecord
 	// Table is the quoted name of the table that records them.
 	Table string
+	// surface is the binary the caller ran, which says who runs the repair
+	// an orphaned record names.
+	surface clisurface.Surface
 }
 
 // Error names each dirty repeatable migration and what its record says.
 func (e *DirtyRepeatableError) Error() string {
 	parts := make([]string, 0, len(e.Records))
+	note := ""
 	for _, record := range e.Records {
 		parts = append(parts, describeDirtyRepeatable(record, e.Table))
+		if record.Orphaned {
+			note = e.surface.RepairNote()
+		}
 	}
-	return "repeatable migrations did not finish: " + strings.Join(parts, "; ")
+	return "repeatable migrations did not finish: " + strings.Join(parts, "; ") + note
 }
 
 // describeDirtyRepeatable is one dirty record as a sentence. table is where
@@ -429,6 +437,8 @@ type RepeatableRollbackError struct {
 	Identities []string
 	// Table is the quoted name of the table that records them.
 	Table string
+	// surface is the binary the caller ran, which says who runs the repair.
+	surface clisurface.Surface
 }
 
 // Error names the repeatable migrations and the record that has to go first.
@@ -436,8 +446,8 @@ func (e *RepeatableRollbackError) Error() string {
 	return fmt.Sprintf(
 		"cannot roll back: this database records repeatable migrations %s, which have no rollback and were written "+
 			"against the latest schema; drop what they created and remove their rows from %s with "+
-			"'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead",
-		strings.Join(e.Identities, ", "), e.Table)
+			"'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead%s",
+		strings.Join(e.Identities, ", "), e.Table, e.surface.RepairNote())
 }
 
 // RepeatableMigrationError reports a repeatable migration whose body or

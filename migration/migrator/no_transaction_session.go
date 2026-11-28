@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
@@ -352,6 +353,7 @@ func (m *Migrator) RevisionFailedStatementRunsSeveral(revision MigrationRevision
 // A body that opens its own transactions resumes after the transactions that
 // committed, and is not read here.
 func (m *Migrator) refusePartlyCommittedRerun(
+	ctx context.Context,
 	migration *Migration,
 	txMode MigrationTxMode,
 	own ownTransactionRun,
@@ -366,6 +368,7 @@ func (m *Migrator) refusePartlyCommittedRerun(
 		statement: plan.resumeFrom,
 		total:     m.migrationStatementCount(migration.UpSQL),
 		selection: m.recoverySelection(),
+		surface:   clisurface.From(ctx),
 	}
 }
 
@@ -379,6 +382,8 @@ type partlyCommittedResumeError struct {
 	statement, total int
 	// selection makes the repair it names read this directory and table.
 	selection repaircommand.Selection
+	// surface is the binary the caller ran, which says who runs the repair.
+	surface clisurface.Surface
 }
 
 func (e *partlyCommittedResumeError) Error() string {
@@ -391,8 +396,8 @@ func (e *partlyCommittedResumeError) Error() string {
 	return fmt.Sprintf(
 		"migration %s cannot resume automatically: statement %d runs several statements outside a transaction, "+
 			"and some of them may have committed before it failed, so running it again could repeat them; "+
-			"inspect the database and finish what statement %d left undone, then use %s",
-		e.version, e.statement, e.statement, next,
+			"inspect the database and finish what statement %d left undone, then use %s%s",
+		e.version, e.statement, e.statement, next, e.surface.RepairNote(),
 	)
 }
 

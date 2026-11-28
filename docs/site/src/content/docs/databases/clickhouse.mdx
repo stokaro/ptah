@@ -1829,7 +1829,9 @@ Whichever command creates the table decides its engine, so both of these hold:
   ClickHouse and the MySQL family take an engine clause, so on PostgreSQL,
   CockroachDB, YugabyteDB, SQLite, SQL Server and Oracle any engine is refused.
   The refusal happens first because MySQL DDL commits: rejecting the table
-  afterwards would leave one Ptah will neither use nor recreate.
+  afterwards would leave one Ptah will neither use nor recreate. Every path of
+  `migrations tag` refuses it too, `--version` included, since the tag table
+  stands beside the revision table.
 
 ## Atlas revision metadata
 

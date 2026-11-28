@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/filetx"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/repaircommand"
@@ -586,13 +587,15 @@ type unknownOutcomeError struct {
 	runner repaircommand.Runner
 	// selection makes the repair it names read this directory and table.
 	selection repaircommand.Selection
+	// surface is the binary the caller ran, which says who runs the repair.
+	surface clisurface.Surface
 }
 
 func (e *unknownOutcomeError) Error() string {
 	return fmt.Sprintf(
 		"migration %s cannot resume automatically: the outcome of statement %d is unknown after an interrupted run; "+
-			"inspect the database, then use %s",
-		e.version, e.statement, repaircommand.Reconciled(e.version, e.runner, e.selection))
+			"inspect the database, then use %s%s",
+		e.version, e.statement, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
 }
 
 // rollbackLeftUnknownResumeError refuses to resume a migration whose transaction
@@ -605,13 +608,15 @@ type rollbackLeftUnknownResumeError struct {
 	runner repaircommand.Runner
 	// selection makes the repair it names read this directory and table.
 	selection repaircommand.Selection
+	// surface is the binary the caller ran, which says who runs the repair.
+	surface clisurface.Surface
 }
 
 func (e *rollbackLeftUnknownResumeError) Error() string {
 	return fmt.Sprintf(
 		"migration %s cannot resume automatically: the rollback of its transaction left some statements in place and "+
-			"undid others; inspect the database, then use %s",
-		e.version, repaircommand.Reconciled(e.version, e.runner, e.selection))
+			"undid others; inspect the database, then use %s%s",
+		e.version, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
 }
 
 // describeUnknownOutcome rewrites a refusal to resume after an unknown outcome
@@ -635,7 +640,8 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 		}
 		return fmt.Sprintf("run statements %d to %d by hand", from, total)
 	}
-	record := repaircommand.Reconciled(unknown.version, unknown.runner, unknown.selection)
+	// The repair ends each message, so the note on who runs it follows it.
+	record := repaircommand.Reconciled(unknown.version, unknown.runner, unknown.selection) + unknown.surface.RepairNote()
 	first := unknown.statement - 1
 	closing, inside := r.transactions.Closing(first)
 	if opened, _ := r.transactions.Opening(first); !inside || opened != first {

@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/filetx"
 )
 
@@ -167,13 +168,15 @@ func TestNoTransactionResumeAction_ReadsWhatATransactSQLStatementRuns(t *testing
 
 // TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun pins the
 // refusal's commands: the resume after the failed statement where one is left,
-// and the forced record in both cases. The refusal is unexported, and the
-// e2e tests that reach it through `ptah migrations up --allow-dirty` match only
-// its first clause.
+// and the forced record in both cases, and on ptah-compat, which has no repair
+// verb, that the ptah binary runs it. The refusal is unexported, and the e2e
+// tests that reach it through `ptah migrations up --allow-dirty` match only its
+// first clause.
 func TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun(t *testing.T) {
 	tests := []struct {
 		name      string
 		statement int
+		surface   clisurface.Surface
 		want      string
 	}{
 		{
@@ -191,11 +194,19 @@ func TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun(t *testing.
 				"inspect the database and finish what statement 3 left undone, then use " +
 				"'ptah migrations repair --version 1 --force'",
 		},
+		{
+			name: "the last statement, on ptah-compat", statement: 3, surface: clisurface.Compat,
+			want: "migration 1 cannot resume automatically: statement 3 runs several statements outside a transaction, " +
+				"and some of them may have committed before it failed, so running it again could repeat them; " +
+				"inspect the database and finish what statement 3 left undone, then use " +
+				"'ptah migrations repair --version 1 --force'; ptah-compat has no repair verb, so run the repair " +
+				"with the ptah binary",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := &partlyCommittedResumeError{version: "1", statement: test.statement, total: 3}
+			err := &partlyCommittedResumeError{version: "1", statement: test.statement, total: 3, surface: test.surface}
 			c.Assert(err.Error(), qt.Equals, test.want)
 		})
 	}
