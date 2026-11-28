@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -152,6 +153,76 @@ func TestMigrationsCheckpointCarriesAFunctionAndAProcedureOfOneNameE2E(t *testin
 				"GRANT EXECUTE ON PROCEDURE `" + replayName + "`.`x` TO `" + role + "`",
 				"GRANT USAGE ON *.* TO `" + role + "`",
 			})
+		})
+	}
+}
+
+// An apply into a database that holds none of the routines creates them, and
+// a REVOKE on a routine the plan creates has nothing to take there: MySQL and
+// MariaDB answer it with Error 1403. The plan leaves it out, the apply
+// succeeds, and the next plan finds nothing to change. In want, %[1]s is the
+// database and %[2]s the role.
+func TestSchemaApplyMySQLFamilyRevokeOnARoutineThePlanCreatesE2E(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		want     []string
+	}{
+		{
+			name:     "a procedure beside a granted function of its name",
+			declared: routineKindGrants + "REVOKE EXECUTE ON PROCEDURE x FROM %[1]s;\n",
+			want:     []string{"GRANT EXECUTE ON FUNCTION `%[1]s`.`x` TO `%[2]s`", "GRANT USAGE ON *.* TO `%[2]s`"},
+		},
+		{
+			name: "a function",
+			declared: routineKindRoutines + "CREATE ROLE %[1]s;\nGRANT SELECT ON t1 TO %[1]s;\n" +
+				"REVOKE EXECUTE ON FUNCTION x FROM %[1]s;\n",
+			want: []string{"GRANT SELECT ON `%[1]s`.`t1` TO `%[2]s`", "GRANT USAGE ON *.* TO `%[2]s`"},
+		},
+	}
+	for _, engine := range mysqlServerEngines {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				run := newColumnGrantRunIn(c, engine.admin, "rk_new", "DO 0", nil)
+				want := make([]string, 0, len(test.want))
+				for _, line := range test.want {
+					want = append(want, fmt.Sprintf(line, run.database, run.role))
+				}
+
+				applied := run.apply(c, test.declared, "--auto-approve")
+
+				c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+				c.Assert(applied.Stdout, qt.Not(qt.Contains), "REVOKE")
+				c.Assert(roleGrantLines(c, run.scratch.admin, run.role), qt.DeepEquals, want)
+
+				again := run.apply(c, test.declared, "--dry-run")
+
+				c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+				c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+			})
+		}
+	}
+}
+
+// A REVOKE on a function cannot take EXECUTE that a grant on the database
+// gives: MySQL and MariaDB keep the grant on the database whatever a revoke on
+// the routine says. The apply refuses before it changes anything, rather than
+// grant on the database, report the schema synced, and leave the role
+// executing the function.
+func TestSchemaApplyMySQLFamilyRefusesARoutineRevokeADatabaseGrantKeepsE2E(t *testing.T) {
+	for _, engine := range mysqlServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newColumnGrantRunIn(c, engine.admin, "rk_cover", routineKindRoutines, nil)
+
+			applied := run.apply(c, routineKindRoutines+"CREATE ROLE %[1]s;\nGRANT EXECUTE ON * TO %[1]s;\n"+
+				"REVOKE EXECUTE ON FUNCTION x FROM %[1]s;\n", "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Contains, "the schema grants EXECUTE ON "+run.database+".* to role \""+run.role+
+				"\", which covers function x, so a revoke on the function cannot take it")
+			c.Assert(roleGrantLines(c, run.scratch.admin, run.role), qt.DeepEquals, []string{"GRANT USAGE ON *.* TO `" + run.role + "`"})
 		})
 	}
 }

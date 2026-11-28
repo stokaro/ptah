@@ -1095,16 +1095,31 @@ type createdGrants struct {
 // there: Error 1147 on MySQL and MariaDB, ORA-01927 on Oracle. Such a revoke
 // is left out. It is planned when a grant on the table's database or on every
 // table keeps the privilege, held or declared, by the grantee, by PUBLIC or by
-// a role either holds, or when the read does not say whether one does. The server then answers for the role, where
-// a revoke left out would leave the privilege in place with a plan that reads
-// as synced.
+// a role either holds, or when the read does not say whether one does. The
+// server then answers for the role, where a revoke left out would leave the
+// privilege in place with a plan that reads as synced.
+//
+// A function or a procedure the plan creates is the same on those targets: it
+// holds no grant before a GRANT in the plan gives it one, and MySQL and
+// MariaDB answer a REVOKE on it with Error 1403. A grant on a routine of the
+// other kind, which shares the name, is no grant on it. PostgreSQL gives
+// PUBLIC EXECUTE on a function it creates and takes a revoke of a privilege
+// nobody holds, so there every revoke is planned.
 func (g createdGrants) needsRevoke(ref difftypes.GrantRef) bool {
-	if !g.tablesTakeOnlyTableGrants || ref.ObjectType != "TABLE" {
+	if !g.tablesTakeOnlyTableGrants {
 		return true
 	}
-	covers, known := grantcover.Find(g.desired, g.database, ref.Role, []string{ref.Privilege}, ref.ObjectName, grantcover.Target{
-		AllPrivileges: g.all, Semantics: g.semantics, Memberships: g.memberships,
-	})
+	target := grantcover.Target{AllPrivileges: g.all, Semantics: g.semantics, Memberships: g.memberships}
+	var covers []grantcover.Cover
+	var known bool
+	switch kind := strings.ToUpper(ref.ObjectType); kind {
+	case "TABLE":
+		covers, known = grantcover.Find(g.desired, g.database, ref.Role, []string{ref.Privilege}, ref.ObjectName, target)
+	case "FUNCTION", "PROCEDURE":
+		covers, known = grantcover.FindOnRoutine(g.desired, g.database, ref.Role, []string{ref.Privilege}, kind, ref.ObjectName, target)
+	default:
+		return true
+	}
 	return !known || len(covers) > 0
 }
 
@@ -1380,7 +1395,11 @@ func sortGrantRefs(refs []difftypes.GrantRef) {
 //
 // Tables and routines are the targets that can hold a privilege the moment
 // they exist; a schema or a sequence created by the plan holds none a
-// declaration could revoke.
+// declaration could revoke. A routine is matched by its kind as well, since a
+// revoke on PROCEDURE x is about the procedure alone: the MySQL family holds a
+// function and a procedure of one name as two routines, and a plan that
+// creates the procedure beside an existing function creates the revoke's
+// target. ROUTINE names a routine of either kind.
 func revokedTargetCreated(
 	ref difftypes.GrantRef,
 	desired *schemamodel.Database,
@@ -1394,11 +1413,11 @@ func revokedTargetCreated(
 		arguments := routineargs.InputTypes(ref.Arguments)
 		declared := slices.ContainsFunc(desired.Functions, func(function schemamodel.Function) bool {
 			return newQualifiedTableIdentity(function.Name, semantics) == target &&
-				routineargs.InputTypes(function.Parameters) == arguments
+				routineargs.InputTypes(function.Parameters) == arguments && revokeNamesKind(objectType, function.Kind)
 		})
 		present := slices.ContainsFunc(database.Functions, func(function catalog.Function) bool {
 			return newQualifiedTableIdentity(function.QualifiedName(), semantics) == target &&
-				routineargs.InputTypes(function.Signature()) == arguments
+				routineargs.InputTypes(function.Signature()) == arguments && revokeNamesKind(objectType, function.Kind)
 		})
 		return declared && !present
 	case objectType == "TABLE":
@@ -1411,5 +1430,20 @@ func revokedTargetCreated(
 		return declared && !present
 	default:
 		return false
+	}
+}
+
+// revokeNamesKind reports whether a revoke on objectType, FUNCTION, PROCEDURE
+// or ROUTINE, names a routine of kind, the model's "function" or "procedure"
+// and a function where empty.
+func revokeNamesKind(objectType, kind string) bool {
+	procedure := strings.EqualFold(strings.TrimSpace(kind), schemamodel.FunctionKindProcedure)
+	switch objectType {
+	case "FUNCTION":
+		return !procedure
+	case "PROCEDURE":
+		return procedure
+	default:
+		return true
 	}
 }

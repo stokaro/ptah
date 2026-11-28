@@ -157,9 +157,8 @@ func TestGrantsWithOptions_TableRevokesTakeOnlyTableGrants(t *testing.T) {
 			wantRemoved: revokedSelect,
 		},
 		{
-			name:        "a routine the plan creates is revoked all the same",
-			dialect:     platform.Postgres,
-			onlyOnTable: true,
+			name:    "a routine the plan creates on PostgreSQL is revoked all the same",
+			dialect: platform.Postgres,
 			desired: schemamodel.Database{
 				Functions:     []schemamodel.Function{{Name: "purge", Parameters: "p_id uuid"}},
 				RevokedGrants: []schemamodel.Grant{publicExecute("purge", "uuid")},

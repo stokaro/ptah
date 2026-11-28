@@ -1924,6 +1924,17 @@ refused before anything runs, each with the spelling to use:
 
 Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
 
+A `REVOKE` on a function or a procedure takes only a privilege granted on that
+routine, as one on a table does, and the server answers a revoke of a
+privilege the role does not hold there with ERROR 1403. A declared revoke on a
+routine the plan creates therefore has no statement. A grant on the routine's
+database (``GRANT EXECUTE ON * TO `r` ``), on every database, or on the routine
+itself to a role the role holds or to `PUBLIC` keeps the privilege, so Ptah
+refuses a declared revoke on a routine, existing or created, that such a grant
+keeps, and names the grant, as it does for a table. A grant on the function of
+the name keeps nothing on the procedure. Measured on MySQL 8.4.13 and MariaDB
+11.8.9.
+
 A routine whose body changes is replaced with `DROP` and `CREATE`. Under the
 default `automatic_sp_privileges=1` the `DROP` deletes every privilege on the
 routine, whoever holds it, measured on MySQL 8.4 and MariaDB 11.8. So the read
