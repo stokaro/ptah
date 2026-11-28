@@ -1014,7 +1014,21 @@ func (w *PostgreSQLWriter) collectAllObjects(
 		return nil, fmt.Errorf("failed to query schema objects: %w", err)
 	}
 	defer rows.Close()
+	objects, err := scanCleanupObjects(rows, w.caps)
+	if err != nil {
+		return nil, err
+	}
+	// The default privileges are taken back after every drop.
+	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
+	if err != nil {
+		return nil, err
+	}
+	return append(objects, privileges...), nil
+}
 
+// scanCleanupObjects reads the objects the cleanup query lists, building the
+// statement of each object the query gives none.
+func scanCleanupObjects(rows *sql.Rows, caps capability.Capabilities) ([]postgresCleanupObject, error) {
 	var objects []postgresCleanupObject
 	for rows.Next() {
 		var object postgresCleanupObject
@@ -1025,7 +1039,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 		object.Qualifier = qualifier.String
 		object.Statement = statement.String
 		if object.Statement == "" {
-			built, err := buildCleanupStatement(object, w.caps)
+			built, err := buildCleanupStatement(object, caps)
 			if err != nil {
 				return nil, err
 			}
@@ -1036,12 +1050,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate schema objects: %w", err)
 	}
-	// The default privileges are taken back after every drop.
-	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
-	if err != nil {
-		return nil, err
-	}
-	return append(objects, privileges...), nil
+	return objects, nil
 }
 
 // collectDefaultPrivilegeStatements returns what a cleanup does to the default

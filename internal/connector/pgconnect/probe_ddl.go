@@ -43,7 +43,7 @@ func (Service) TakeBackProbeDDL(ctx context.Context, tx *sql.Tx, info catalog.Se
 	if err := tx.QueryRowContext(ctx, "SELECT pg_my_temp_schema()::oid").Scan(&schema); err != nil {
 		return nil, fmt.Errorf("read the session's temporary schema: %w", err)
 	}
-	held := map[temporaryObjectKey]struct{}{}
+	held := make(map[temporaryObjectKey]struct{})
 	if schema == 0 {
 		made, err := makeTemporarySchema(ctx, tx)
 		if err != nil || !made {

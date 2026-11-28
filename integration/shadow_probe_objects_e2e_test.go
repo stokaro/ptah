@@ -49,7 +49,7 @@ func TestShadowReplayLeavesNoProbeObjectsE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(admin.Close(), qt.IsNil) })
 	suffix := time.Now().UnixNano()
-	databases := map[string]string{}
+	databases := make(map[string]string)
 	for _, role := range []string{"target", "shadow"} {
 		name := fmt.Sprintf("ptah_shadow_probe_%s_%d", role, suffix)
 		createE2EDatabase(c, ctx, admin, name)

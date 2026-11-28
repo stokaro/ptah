@@ -96,7 +96,7 @@ func TestReadSchemaContext_DependenciesHappyPath(t *testing.T) {
 			name:    "nothing recorded",
 			dialect: platform.Postgres,
 			caps:    capability.Postgres18(),
-			want:    map[catalog.DependencyObject][]catalog.DependencyObject{},
+			want:    make(map[catalog.DependencyObject][]catalog.DependencyObject),
 		},
 	}
 	for _, test := range tests {

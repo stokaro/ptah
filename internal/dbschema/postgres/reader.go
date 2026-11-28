@@ -298,15 +298,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
-	if r.caps.Has(capability.Sequences) {
-		// Read standalone sequences (PostgreSQL-specific)
-		sequences, err := r.readSequences(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read sequences: %w", err)
-		}
-		schema.Sequences = sequences
+	if err := r.readSequencesInto(ctx, schema); err != nil {
+		return nil, err
 	}
-	keepColumnSequencesOnly(schema.Tables, schema.Sequences)
 	if err := r.readDependencies(ctx, schema); err != nil {
 		return nil, err
 	}
@@ -333,6 +327,21 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	r.enhanceTablesWithIndexes(schema.Tables, schema.Indexes)
 
 	return schema, nil
+}
+
+// readSequencesInto reads the standalone sequences into schema where the
+// server has sequences, and leaves a column of schema owning none of them
+// ([keepColumnSequencesOnly]).
+func (r *Reader) readSequencesInto(ctx context.Context, schema *catalog.Database) error {
+	if r.caps.Has(capability.Sequences) {
+		sequences, err := r.readSequences(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read sequences: %w", err)
+		}
+		schema.Sequences = sequences
+	}
+	keepColumnSequencesOnly(schema.Tables, schema.Sequences)
+	return nil
 }
 
 // readPublicationsAndUnmodeled reads the publications, which belong to the

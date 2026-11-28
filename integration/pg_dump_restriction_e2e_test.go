@@ -5,9 +5,11 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	_ "embed" // The dump is embedded, so the test needs no path to it.
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,26 +19,29 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
-// testdata/pg-dump-18/schema.sql is `pg_dump --schema-only --no-owner
-// --no-privileges` of a small database, written by pg_dump 18.7 and left as it
-// wrote it: a `\restrict key` line opens it and an `\unrestrict key` line ends
-// it. Both are psql meta-commands. A migration holding the dump runs its
-// statements and sends neither line to the server, under `migrations up`,
-// under the dev replay of `migrations validate` and under the shadow replay of
-// `migrations generate`. Sent, the first line fails the migration with
-// `syntax error at or near "\"` (SQLSTATE 42601).
+// pgDump18Schema is `pg_dump --schema-only --no-owner --no-privileges` of a
+// small database, written by pg_dump 18.7 and left as it wrote it: a
+// `\restrict key` line opens it and an `\unrestrict key` line ends it. Both
+// are psql meta-commands.
+//
+//go:embed testdata/pg-dump-18/schema.sql
+var pgDump18Schema []byte
+
+// A migration holding the dump runs its statements and sends neither line to
+// the server, under `migrations up`, under the dev replay of `migrations
+// validate` and under the shadow replay of `migrations generate`. Sent, the
+// first line fails the migration with `syntax error at or near "\"` (SQLSTATE
+// 42601).
 func TestPgDump18RestrictLinesE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 	defer cancel()
-	dump, err := os.ReadFile(filepath.Join("testdata", "pg-dump-18", "schema.sql"))
-	c.Assert(err, qt.IsNil)
 	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	admin, err := sql.Open("pgx", postgresFamilyDriverURL(c, adminURL))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(admin.Close(), qt.IsNil) })
 	suffix := time.Now().UnixNano()
-	databases := map[string]string{}
+	databases := make(map[string]string)
 	for _, role := range []string{"target", "dev", "shadow"} {
 		name := fmt.Sprintf("ptah_pg_dump_restrict_%s_%d", role, suffix)
 		createE2EDatabase(c, ctx, admin, name)
@@ -46,10 +51,10 @@ func TestPgDump18RestrictLinesE2E(t *testing.T) {
 	dir := c.TempDir()
 	migrations := filepath.Join(dir, "migrations")
 	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_dump.up.sql"), dump, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_dump.up.sql"), pgDump18Schema, 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_dump.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 	desired := filepath.Join(dir, "desired.sql")
-	c.Assert(os.WriteFile(desired, append(dump, "CREATE TABLE public.extra (id integer PRIMARY KEY);\n"...), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(desired, append(slices.Clip(pgDump18Schema), "CREATE TABLE public.extra (id integer PRIMARY KEY);\n"...), 0o600), qt.IsNil)
 
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
 		"migrations", "up", "--db-url", databases["target"], "--migrations-dir", migrations)
