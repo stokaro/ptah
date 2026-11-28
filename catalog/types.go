@@ -82,6 +82,19 @@ type Database struct {
 	Views       []View             `json:"views"`     // Database views
 	MatViews    []MaterializedView `json:"matviews"`  // Database materialized views
 
+	// Dependencies maps an object to the routines, types and sequences the
+	// database records that it depends on. Each key and each value names an
+	// object in a schema the read describes. A comparison that keeps a
+	// table reads here what the table needs, whatever text names it: a call
+	// in an index expression, a partial-index predicate or a policy, a cast
+	// in a default, or the check and the base type of a domain.
+	//
+	// A nil map means the read did not ask the database, and a consumer
+	// then reads names in the expressions the read holds. An empty map means
+	// the database records no such dependency. The map is not serialized: it
+	// indexes the objects the read describes and adds no object of its own.
+	Dependencies map[DependencyObject][]DependencyObject `json:"-"`
+
 	Triggers    []Trigger   `json:"triggers"`     // Database triggers
 	RLSPolicies []RLSPolicy `json:"rls_policies"` // PostgreSQL RLS policies
 	Roles       []Role      `json:"roles"`        // PostgreSQL roles

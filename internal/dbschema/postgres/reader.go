@@ -307,6 +307,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		schema.Sequences = sequences
 	}
 	keepColumnSequencesOnly(schema.Tables, schema.Sequences)
+	if err := r.readDependencies(ctx, schema); err != nil {
+		return nil, err
+	}
 
 	if err := r.readRowSecurityWhereItExists(ctx, schema); err != nil {
 		return nil, err

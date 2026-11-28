@@ -66,3 +66,16 @@ type ColumnTypeRebuild interface {
 	// column changes, and creates the new one after them where there is one.
 	AroundColumnChanges() ChangeValue
 }
+
+// ExpressionHolder is implemented by a captured value whose stored
+// definition holds SQL expressions the server evaluates, as a row-level
+// security policy's USING and WITH CHECK clauses do. A server refuses to drop
+// a routine such an expression calls. A host that keeps the table the value
+// belongs to reads the expressions to keep the routines they call, where the
+// read recorded no dependencies, without knowing the value's model.
+type ExpressionHolder interface {
+	Value
+	// Expressions returns the text of each expression the definition holds,
+	// as the catalog reported it, and none for a definition that holds none.
+	Expressions() []string
+}

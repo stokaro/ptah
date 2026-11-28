@@ -74,12 +74,13 @@ func (w *neededWalk) holdSequence(owner keptTable, sequence catalog.Sequence) (k
 	return keptTable{}, false
 }
 
-// calledFunctions keeps each function a column default, a generated column
-// or a check constraint of owner calls, every overload of its name: the
-// catalog records no reference from such an expression to the function it
-// calls, so the name in the text is all there is, and the arguments in it do
-// not say which overload they reach. PostgreSQL refuses to drop a function
-// while such an expression depends on it.
+// calledFunctions keeps each function an expression of owner calls
+// ([neededWalk.expressionsOf]), every overload of its name. It serves a read
+// that recorded no dependencies, where the name in the text is all there is,
+// and the arguments in it do not say which overload they reach. The server
+// refuses to drop a function while such an expression depends on it:
+// CockroachDB v26.4.1 refuses each one with SQLSTATE 2BP01 and records none
+// of them in pg_depend.
 func (w *neededWalk) calledFunctions(owner keptTable) {
 	var calls []expressionCall
 	for _, text := range w.expressionsOf(owner) {
@@ -96,8 +97,12 @@ func (w *neededWalk) calledFunctions(owner keptTable) {
 	}
 }
 
-// expressionsOf is the text of each column default, generated column and
-// check constraint of owner, in scope or out of it.
+// expressionsOf is the text of each column default, generated column, check
+// constraint and index of owner, in scope or out of it, and of each
+// expression a captured value of owner holds, such as a policy's
+// ([schemaext.ExpressionHolder]). An index gives its definition, which holds
+// its key expressions and its predicate, and its predicate, for a read whose
+// definition leaves it out.
 func (w *neededWalk) expressionsOf(owner keptTable) []string {
 	var texts []string
 	for _, column := range owner.table.Columns {
@@ -110,6 +115,30 @@ func (w *neededWalk) expressionsOf(owner keptTable) []string {
 	for _, constraint := range slices.Concat(w.database.Constraints, w.database.OutOfScope.Constraints) {
 		if strings.EqualFold(constraint.Type, "CHECK") && constraint.CheckClause != nil && w.owns(owner, constraint.Schema, constraint.TableName) {
 			texts = append(texts, *constraint.CheckClause)
+		}
+	}
+	for _, index := range slices.Concat(w.database.Indexes, w.database.OutOfScope.Indexes) {
+		if w.owns(owner, index.Schema, index.TableName) {
+			texts = append(texts, index.Definition, index.Condition)
+		}
+	}
+	return append(texts, w.heldExpressions(owner)...)
+}
+
+// heldExpressions is the text of each expression a captured value on owner
+// holds.
+func (w *neededWalk) heldExpressions(owner keptTable) []string {
+	var texts []string
+	for _, ref := range w.database.FeatureObjects.Refs() {
+		if ref.Parent.Source == "" || !w.owns(owner, ref.Schema.Source, ref.Parent.Source) {
+			continue
+		}
+		object, found, err := w.database.FeatureObjects.Get(ref)
+		if err != nil || !found {
+			continue
+		}
+		if holder, ok := object.Value.(schemaext.ExpressionHolder); ok {
+			texts = append(texts, holder.Expressions()...)
 		}
 	}
 	return texts
@@ -146,24 +175,31 @@ type definedDomain struct {
 	ref objectidentity.ID
 }
 
-// definedDomains are the objects of objects that define a domain, as
-// [schemaext.TypeDefiner] reports it, so no owner is named here.
+// definedDomains are the objects of objects that define a domain.
 func definedDomains(objects schemaext.Objects) []definedDomain {
 	var domains []definedDomain
+	for _, defined := range definedTypes(objects) {
+		if defined.ID.Kind == objectidentity.KindDomain {
+			domains = append(domains, defined)
+		}
+	}
+	return domains
+}
+
+// definedTypes are the objects of objects that define a type, as
+// [schemaext.TypeDefiner] reports it, so no owner is named here.
+func definedTypes(objects schemaext.Objects) []definedDomain {
+	var types []definedDomain
 	for _, ref := range objects.Refs() {
 		object, found, err := objects.Get(ref)
 		if err != nil || !found {
 			continue
 		}
-		definer, ok := object.Value.(schemaext.TypeDefiner)
-		if !ok {
-			continue
-		}
-		if defined := definer.DefinedType(ref); defined.ID.Kind == objectidentity.KindDomain {
-			domains = append(domains, definedDomain{DefinedType: defined, ref: ref})
+		if definer, ok := object.Value.(schemaext.TypeDefiner); ok {
+			types = append(types, definedDomain{DefinedType: definer.DefinedType(ref), ref: ref})
 		}
 	}
-	return domains
+	return types
 }
 
 // sameDomain reports whether id is the domain column is declared with. A
@@ -186,6 +222,19 @@ func schemamodelDomainNames(desired *schemamodel.Database) []string {
 		if defined.ID.Kind == objectidentity.KindDomain {
 			names = append(names, defined.ID.Name.Source)
 		}
+	}
+	return names
+}
+
+// schemamodelDefinedTypeNames are the names of the types the feature objects
+// of desired define: domains, composite types and range types.
+func schemamodelDefinedTypeNames(desired *schemamodel.Database) []string {
+	if desired == nil {
+		return nil
+	}
+	var names []string
+	for _, defined := range schemaext.DefinedTypes(desired.FeatureObjects) {
+		names = append(names, defined.ID.Name.Source)
 	}
 	return names
 }

@@ -274,3 +274,142 @@ func TestPostgreSQLBlockedTableKeepsOnlyTheFunctionItsDefaultCallsE2E(t *testing
 	c.Assert(rowValue(c, db, fmt.Sprintf(functions, "lit")), qt.Equals, 0)
 	c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM "+schema+".u"), qt.Equals, 1)
 }
+
+// expressionNeed is an object the blocked u needs that no column names: a
+// function an expression of u calls, or a type a domain of u needs.
+type expressionNeed struct {
+	name string
+	// before creates what u needs, columns are u's own, and after creates
+	// what of u needs it once u exists. Each is formatted with the schema.
+	before  []string
+	columns string
+	after   string
+	// warnings name the objects u needs, and kept counts the deepest one
+	// in the schema, formatted with the schema.
+	warnings []string
+	kept     string
+}
+
+// routineCount counts the routines called name in the schema it is formatted
+// with.
+func routineCount(name string) string {
+	return "SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace " +
+		"WHERE n.nspname = '%[1]s' AND p.proname = '" + name + "'"
+}
+
+// expressionNeeds are the needs only a server's dependency records give.
+// PostgreSQL 18 refuses each drop the diff would print without them:
+// `cannot drop function idxfn(integer) because other objects depend on it`
+// for the function of an expression index, a partial-index predicate, a
+// policy or a domain's check, and `cannot drop type d1 because other objects
+// depend on it` for the base of a domain u's column has.
+var expressionNeeds = []expressionNeed{
+	{
+		name:     "function of an expression index",
+		before:   []string{"CREATE FUNCTION %s.idxfn(i int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT i + 1'"},
+		after:    "CREATE INDEX u_idx ON %[1]s.u ((%[1]s.idxfn(c)))",
+		warnings: []string{`warning: cannot drop function "%[1]s.idxfn": table "%[1]s.u" needs it`},
+		kept:     routineCount("idxfn"),
+	},
+	{
+		name:     "function of a partial-index predicate",
+		before:   []string{"CREATE FUNCTION %s.predfn(i int) RETURNS boolean IMMUTABLE LANGUAGE sql AS 'SELECT i > 0'"},
+		after:    "CREATE INDEX u_pidx ON %[1]s.u (c) WHERE %[1]s.predfn(c)",
+		warnings: []string{`warning: cannot drop function "%[1]s.predfn": table "%[1]s.u" needs it`},
+		kept:     routineCount("predfn"),
+	},
+	{
+		name:     "function of a policy",
+		before:   []string{"CREATE FUNCTION %s.polfn() RETURNS boolean STABLE LANGUAGE sql AS 'SELECT true'"},
+		after:    "CREATE POLICY u_pol ON %[1]s.u USING (%[1]s.polfn())",
+		warnings: []string{`warning: cannot drop function "%[1]s.polfn": table "%[1]s.u" needs it`},
+		kept:     routineCount("polfn"),
+	},
+	{
+		name: "function of a domain's check",
+		before: []string{
+			"CREATE FUNCTION %s.domchk(i int) RETURNS boolean IMMUTABLE LANGUAGE sql AS 'SELECT i > 0'",
+			"CREATE DOMAIN %[1]s.d3 AS int CHECK (%[1]s.domchk(VALUE))",
+		},
+		columns: ", d %[1]s.d3",
+		warnings: []string{
+			`warning: cannot drop domain "%[1]s.d3": table "%[1]s.u" needs it`,
+			`warning: cannot drop function "%[1]s.domchk": table "%[1]s.u" needs it`,
+		},
+		kept: routineCount("domchk"),
+	},
+	{
+		name:    "base of a domain",
+		before:  []string{"CREATE DOMAIN %s.d1 AS int", "CREATE DOMAIN %[1]s.d2 AS %[1]s.d1"},
+		columns: ", d %[1]s.d2",
+		warnings: []string{
+			`warning: cannot drop domain "%[1]s.d2": table "%[1]s.u" needs it`,
+			`warning: cannot drop domain "%[1]s.d1": table "%[1]s.u" needs it`,
+		},
+		kept: "SELECT COUNT(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = '%[1]s' AND t.typname = 'd1'",
+	},
+}
+
+// expressionNeedEngines are the engines each need is asked of. PostgreSQL and
+// YugabyteDB record every need in pg_depend; CockroachDB records none of them
+// and has no domains, so its read finds the functions by the names its index
+// and policy expressions call.
+var expressionNeedEngines = []struct {
+	name   string
+	engine dbtarget.Engine
+	needs  []expressionNeed
+}{
+	{name: "PostgreSQL", engine: dbtarget.PostgreSQL, needs: expressionNeeds},
+	{name: "YugabyteDB", engine: dbtarget.YugabyteDB, needs: expressionNeeds},
+	{name: "CockroachDB", engine: dbtarget.CockroachDB, needs: expressionNeeds[:3]},
+}
+
+// TestPostgreSQLFamilyBlockedTableKeepsWhatItsExpressionsNeedE2E gives the
+// blocked u one more object it needs per row, one no column of u names, and
+// diffs the schema: the diff withholds the drop, warns about it, and what it
+// prints runs. The object is still there after the replay.
+func TestPostgreSQLFamilyBlockedTableKeepsWhatItsExpressionsNeedE2E(t *testing.T) {
+	for _, engine := range expressionNeedEngines {
+		for _, need := range engine.needs {
+			t.Run(engine.name+"/"+need.name, func(t *testing.T) {
+				c := qt.New(t)
+				server := dbtarget.URL(c, engine.engine)
+				db, err := dbschema.ConnectToDatabase(c.Context(), server)
+				c.Assert(err, qt.IsNil)
+				c.Cleanup(func() { dbschema.CloseAndWarn(db) })
+				schema := scratchPostgresSchema(c, db)
+				statements := slices.Concat(
+					[]string{"CREATE TABLE %s.t (id int PRIMARY KEY)"},
+					need.before,
+					[]string{
+						"CREATE TABLE %[1]s.u (id int PRIMARY KEY, c int, t_id int CONSTRAINT fk_ut REFERENCES %[1]s.t (id)" + need.columns + ")",
+						"CREATE TABLE %s.v (id int PRIMARY KEY)",
+						need.after,
+						"INSERT INTO %s.t VALUES (1)",
+						"INSERT INTO %s.u (id, c, t_id) VALUES (1, 42, 1)",
+					},
+				)
+				for _, statement := range slices.DeleteFunc(statements, func(statement string) bool { return statement == "" }) {
+					_, err := db.ExecContext(c.Context(), fmt.Sprintf(statement, schema))
+					c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+				}
+				root := c.TempDir()
+				file := writeFile(c, root, "schema.sql", schema,
+					"CREATE SCHEMA <database>;\nCREATE TABLE <database>.v (id int PRIMARY KEY, w int);\n")
+
+				result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root}, "schema", "diff",
+					"--from", server, "--to", file, "--schemas", schema, "--exclude", schema+".u.c")
+
+				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
+				for _, warning := range need.warnings {
+					c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(warning, schema))
+				}
+				c.Assert(result.Stdout, qt.Not(qt.Contains), "DROP")
+				replay(c, db, result.Stdout)
+				c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = '"+schema+
+					"' AND table_name = 'v' AND column_name = 'w'"), qt.Equals, 1)
+				c.Assert(rowValue(c, db, fmt.Sprintf(need.kept, schema)), qt.Equals, 1)
+			})
+		}
+	}
+}
