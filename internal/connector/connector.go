@@ -116,6 +116,12 @@ type Service interface {
 	// KeepDDLInTransaction prepares tx, a transaction that will be rolled
 	// back, so that DDL run inside it stays inside it.
 	KeepDDLInTransaction(ctx context.Context, tx *sql.Tx, info catalog.ServerInfo) error
+	// TakeBackProbeDDL prepares tx, a transaction that will be rolled back,
+	// on an engine whose rollback leaves DDL in place. It runs before any
+	// savepoint of tx, and returns the function that drops, inside tx, what
+	// the statements run after this call created. A nil function means the
+	// rollback takes those objects back by itself.
+	TakeBackProbeDDL(ctx context.Context, tx *sql.Tx, info catalog.ServerInfo) (func(context.Context) error, error)
 	// PinTextReading sets, for the rest of tx, every session setting that
 	// decides how the server reads the text of a statement to the value
 	// ptah.run/internal/probetext checks declared text under, so that a
@@ -255,6 +261,12 @@ func (Base) OutsideTransaction(context.Context, *sql.Conn) bool { return false }
 
 // KeepDDLInTransaction does nothing.
 func (Base) KeepDDLInTransaction(context.Context, *sql.Tx, catalog.ServerInfo) error { return nil }
+
+// TakeBackProbeDDL returns no function: the rollback takes back what the
+// statements created.
+func (Base) TakeBackProbeDDL(context.Context, *sql.Tx, catalog.ServerInfo) (func(context.Context) error, error) {
+	return nil, nil
+}
 
 // PinTextReading does nothing: the engine reads statement text one way only.
 func (Base) PinTextReading(context.Context, *sql.Tx) error { return nil }
