@@ -26,10 +26,12 @@ The drop-in rule has two directions and they are not symmetric. `ptah-compat`
 must never exit `0` where the pinned Atlas community binary exits `1`
 over a mistake in the invocation; that direction is a correctness failure and
 there are no entries for it. Where the binary fails for a reason the invocation
-does not cause, there are two entries:
-[A YDB database URL](#a-ydb-database-url), an engine it has no driver for, and
+does not cause, there are three entries:
+[A YDB database URL](#a-ydb-database-url), an engine it has no driver for,
 [A golang-migrate file that runs its own transaction](#a-golang-migrate-file-that-runs-its-own-transaction),
-a file it nests in a transaction of its own. The other direction — `ptah-compat` exits `1` where that binary exits `0` — is a
+a file it nests in a transaction of its own, and
+[A pg_dump file with restrict lines](#a-pg_dump-file-with-restrict-lines), two
+psql commands it sends to the server. The other direction — `ptah-compat` exits `1` where that binary exits `0` — is a
 usability failure for a drop-in replacement, and it is allowed only where the
 refusal is more useful than the acceptance.
 
@@ -160,6 +162,7 @@ own measurement conditions.
 | [A YDB database URL](#a-ydb-database-url) | serves it through the YDB provider in the default profile, and refuses it in the binary's words under `PTAH_ATLAS_STRICT_COMPAT=1` | has no YDB driver: `sql/sqlclient: unknown driver "ydb"` |
 | [A realm beside one database on a dev server](#a-realm-beside-one-database-on-a-dev-server) | refuses the pair on `schema diff`, with the binary's own `schema apply` sentence for it | plans databases the one-database side never read |
 | [A golang-migrate file that runs its own transaction](#a-golang-migrate-file-that-runs-its-own-transaction) | runs it as golang-migrate does, outside the migrator's transaction, and exits `0` | nests it in a transaction of its own and exits `1` with `pq: unexpected transaction status idle` |
+| [A pg_dump file with restrict lines](#a-pg_dump-file-with-restrict-lines) | skips the `\restrict` and `\unrestrict` lines in both profiles and applies the dump, exit `0` | sends the `\restrict` line to the server, which refuses it, exit `1` |
 | [A `txmode none` file that controls its own transaction](#a-txmode-none-file-that-controls-its-own-transaction) | lint reports `transaction/explicit-transaction` (Atlas `TX201`) for each such block, and apply refuses the run before it applies the first file, exit `1` | lint reports nothing, and apply runs the file as written, exit `0` |
 | [A file its transaction would refuse](#a-file-its-transaction-would-refuse) | refuses the run before it applies the first file, in a dry run too, exit `1` | applies the files before it and exits `1` with PostgreSQL's error; its dry run exits `0` |
 | [A file that controls the transaction it runs in](#a-file-that-controls-the-transaction-it-runs-in) | refuses the run before it applies the first file, in a dry run too, exit `1` | applies the files before it and exits `1` with the engine's error; its dry run exits `0` |
@@ -1845,6 +1848,33 @@ binaries; [Transactions in a golang-migrate directory](../migrate-commands/#tran
 has the rules.
 
 **Evidence.** [`stokaro/ptah#4962`](https://github.com/stokaro/ptah/issues/4962)
+
+## A pg_dump file with restrict lines
+
+**Type.** Divergence: a defect not copied
+
+**Current boundary.** `pg_dump` 17.6 and 18 open a plain dump with a
+`\restrict key` line and end it with `\unrestrict key`. Both are psql commands
+that declare nothing. `ptah-compat migrate apply` skips the two lines and runs
+the rest of the file, in the default profile and under
+`PTAH_ATLAS_STRICT_COMPAT=1`, as native `ptah migrations up` and the SQL schema
+reader do. Any other psql command still reaches the server and is refused. The
+pinned community binary sends the `\restrict` line to the server together
+with the statement after it, and PostgreSQL refuses it. Strict mode keeps the
+skip: the failure comes from two lines that carry no schema, not from anything
+the file asks for.
+
+Measured on PostgreSQL 18.7 with an unedited
+`pg_dump --schema-only --no-owner --no-privileges` file written by pg_dump
+18.7, as the one migration of a directory each binary hashed itself:
+
+| Run | Binary v1.3.0 | `ptah-compat` |
+| --- | --- | --- |
+| `migrate apply --url postgres://...` | `pq: syntax error at or near "\" at position 1:1 (42601)`, then `write revision: ... (25P02)`, exit `1` | applies the 24 statements, exit `0` |
+| the same under `PTAH_ATLAS_STRICT_COMPAT=1` | not applicable | applies the 24 statements, exit `0` |
+
+**Evidence.** [`stokaro/ptah#6734`](https://github.com/stokaro/ptah/issues/6734),
+`integration/pg_dump_restriction_compat_e2e_test.go`
 
 ## A `txmode none` file that controls its own transaction
 
