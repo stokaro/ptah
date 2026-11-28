@@ -1626,13 +1626,6 @@ name is the role's. The read names the mandatory roles apart from the
 memberships instead, and `ptah db read` prints a note naming them. The reach
 rules skip every role.
 
-MySQL has no grantee every account holds. `PUBLIC` in a `GRANT` names a role of
-that name, and the server answers a grant to it with ERROR 1410 where no such
-role exists, after the statements before it ran. So Ptah refuses a declared
-grant to `PUBLIC` on MySQL before it changes anything, unless the schema
-declares `CREATE ROLE PUBLIC` or the server holds a role of that name. Measured
-on 8.4.13 and 26.10.0.
-
 A declared revoke on a table then counts each mandatory role as held by every
 account. It is refused where a mandatory role's grant covers the table, or
 where a mandatory role holds an account the read does not read in full, and
@@ -1641,6 +1634,15 @@ holding `SELECT` on the table's database, such a revoke otherwise succeeds and
 a session that runs `SET ROLE ALL` still reads the table. With the mandatory
 role holding `SELECT` on another database alone, the revoke is applied and the
 session is refused the table.
+
+MySQL has no grantee every account holds. `PUBLIC` in a `GRANT` names a role of
+that name, and the server answers a grant to it with ERROR 1410 where no such
+role exists, after the statements before it ran. So Ptah refuses a declared
+grant to `PUBLIC` on MySQL before it changes anything, unless the schema
+declares `CREATE ROLE PUBLIC` or the server holds a role of that name. The name
+is compared in capitals, as the server compares role names by case: a role
+named `public` does not receive a grant to `PUBLIC`. Measured on 8.4.13 and
+26.10.0.
 
 Each role is read with the grants it holds itself, the ones `SHOW GRANTS FOR`
 lists under its name, and not with what it holds through the roles granted to
@@ -1944,9 +1946,17 @@ on MariaDB to `PUBLIC` keeps the privilege. So Ptah refuses a declared revoke
 on a routine, existing or created, that such a grant keeps, and names the
 grant, as it does for a table. A grant on the function of the name keeps
 nothing on the procedure. The read takes `EXECUTE` and `ALTER ROUTINE` from the
-grants on every database and on a pattern. Where the account cannot read them,
-a revoke on a routine the plan creates is planned, and the server answers for
-the role.
+grants on every database and on a pattern.
+
+Where the account cannot read those privileges, a revoke on a routine has no
+known cover, and one on a routine the plan creates is planned. Like every
+revoke on MySQL and MariaDB, it runs before the `CREATE`. There it takes a
+privilege that a dropped routine of the name left behind under
+`automatic_sp_privileges=0`, and where the role holds nothing on the routine
+the server answers with ERROR 1403 before anything is created. An account
+without the grant option gets ERROR 1370 from the revoke, before the `CREATE`
+or after it. The grants on every table stay known. Measured on MySQL 8.4.13
+and MariaDB 11.8.9.
 
 A routine whose body changes is replaced with `DROP` and `CREATE`. Under the
 default `automatic_sp_privileges=1` the `DROP` deletes every privilege on the

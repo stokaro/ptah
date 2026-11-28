@@ -171,3 +171,25 @@ func TestValidate_HappyPathRoutine(t *testing.T) {
 		})
 	}
 }
+
+// TestFindOnRoutine_RoutineGrantsUnread reports the routine grants a read
+// established and says it does not know the rest, where the read saw the
+// grants on every table and not those on every routine. A revoke on a table
+// stays known on that read.
+func TestFindOnRoutine_RoutineGrantsUnread(t *testing.T) {
+	c := qt.New(t)
+	current := readHolding(nil,
+		catalog.WideGrant{Role: "r2", Privilege: "EXECUTE", Grant: "EXECUTE ON *.*"},
+		catalog.WideGrant{Role: "r2", Privilege: "SELECT", Grant: "SELECT ON *.*"},
+	)
+	current.RoutineWideGrantsUnread = true
+	target := grantcover.Target{AllPrivileges: listsOf("mysql")}
+
+	covers, known := grantcover.FindOnRoutine(nil, current, "r2", []string{"EXECUTE"}, "FUNCTION", "x", target)
+	onTable, tableKnown := grantcover.Find(nil, current, "r2", []string{"SELECT"}, "t3", target)
+
+	c.Assert(known, qt.IsFalse)
+	c.Assert(covers, qt.DeepEquals, []grantcover.Cover{{Grantee: "r2", Grant: "EXECUTE ON *.*"}})
+	c.Assert(tableKnown, qt.IsTrue)
+	c.Assert(onTable, qt.DeepEquals, []grantcover.Cover{{Grantee: "r2", Grant: "SELECT ON *.*"}})
+}

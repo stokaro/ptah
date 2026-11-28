@@ -126,7 +126,9 @@ func Find(
 // than role holds, or desired declares for one. ALL in privileges names what
 // ALL grants on a routine of that kind. The routine's name compares without
 // regard to case, as the MySQL family compares a routine's name, and a grant
-// on ROUTINE names a routine of either kind.
+// on ROUTINE names a routine of either kind. known is also false where the
+// read established the grants on every table and not those on every routine
+// ([catalog.Database.RoutineWideGrantsUnread]).
 func FindOnRoutine(
 	desired *schemamodel.Database, current *catalog.Database, role string, privileges []string, kind, routine string, target Target,
 ) (covers []Cover, known bool) {
@@ -173,7 +175,8 @@ func find(
 	} else {
 		covers = append(covers, routineCovers(desired, current, privileges, object.kind, table, spelled, scope, others)...)
 	}
-	return covers, current.WideGrants != nil && !current.WideGrantsPartial
+	known = current.WideGrants != nil && !current.WideGrantsPartial
+	return covers, known && (object.kind == tableKind || !current.RoutineWideGrantsUnread)
 }
 
 // tableKind is the object kind of a revoke on a table or a view.

@@ -3,7 +3,8 @@
 // a comparison plans it. There no grantee stands for every account, and the
 // GRANT fails once the plan runs, after the statements before it applied.
 // The comparison calls [Validate] with the database it compares against, so a
-// role named PUBLIC that the database holds keeps the grant valid.
+// role named PUBLIC that the database holds keeps the grant valid. Role names
+// compare by case there, so `public` is another role.
 package publicgrantee
 
 import (
@@ -17,36 +18,39 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
-// public is the grantee name a declaration uses for every account.
+// public is the grantee a GRANT renders for every account. The SQL schema
+// parser spells a grantee PUBLIC so in any case.
 const public = "PUBLIC"
 
-// Validate refuses each grant desired declares to PUBLIC, in any case, on a
-// target where PUBLIC names only a role, unless desired declares a role named
-// PUBLIC or current holds one ([catalog.Database.PublicIsRole]). It returns
-// nil on every other target, and where desired is nil.
+// Validate refuses each grant desired declares to PUBLIC on a target where
+// PUBLIC names only a role, unless desired declares a role named PUBLIC or
+// current holds one. The names compare exactly, as the target compares role
+// names: a role named `public` is another role. It returns nil on every other
+// target, and where desired is nil. A read that does not list the roles holds
+// none for this purpose, so the grant is refused there too.
 //
 // Measured on MySQL 8.4.13: `GRANT EXECUTE ON FUNCTION f TO PUBLIC` and
 // `GRANT SELECT ON t1 TO PUBLIC` fail with Error 1410 where no role is named
-// PUBLIC, after the plan created the objects before them, and succeed once
-// `CREATE ROLE PUBLIC` made one.
+// PUBLIC, after the plan created the objects before them, also where a role
+// named `public` exists, and succeed once `CREATE ROLE PUBLIC` made one.
 func Validate(dialect string, desired *schemamodel.Database, current *catalog.Database) error {
 	if !platform.PublicNamesARole(dialect) || desired == nil {
 		return nil
 	}
-	if current != nil && current.PublicIsRole {
+	if current != nil && slices.ContainsFunc(current.Roles, func(role catalog.Role) bool { return role.Name == public }) {
 		return nil
 	}
-	if slices.ContainsFunc(desired.Roles, func(role schemamodel.Role) bool { return isPublic(role.Name) }) {
+	if slices.ContainsFunc(desired.Roles, func(role schemamodel.Role) bool { return role.Name == public }) {
 		return nil
 	}
 	var problems []error
 	for _, grant := range desired.Grants {
-		if !isPublic(grant.Role) {
+		if grant.Role != public {
 			continue
 		}
 		problems = append(problems, fmt.Errorf(
 			"the schema grants %s on %s to %s, and %s has no PUBLIC role that every account holds: "+
-				"the GRANT fails unless a role named PUBLIC exists; declare CREATE ROLE PUBLIC to grant to that role, "+
+				"the GRANT fails unless a role named PUBLIC, in capitals, exists; declare CREATE ROLE PUBLIC to grant to that role, "+
 				"or grant to each role that needs the privilege",
 			strings.Join(grant.Privileges, ", "), target(grant), grant.Role, dialect))
 	}
@@ -65,9 +69,4 @@ func target(grant schemamodel.Grant) string {
 		return kind + " " + routine
 	}
 	return grant.TargetKey()
-}
-
-// isPublic reports whether name is PUBLIC, in any case.
-func isPublic(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), public)
 }

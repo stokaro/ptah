@@ -352,15 +352,16 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	schema.RoleMemberships = memberships
 	mandatory.addTo(schema)
 
-	everywhere, err := r.readWideGrants(ctx, source)
+	everywhere, routinesUnread, err := r.readWideGrants(ctx, source)
 	if err != nil {
 		if !isRoleReadDenied(err) {
 			return fmt.Errorf("failed to read global privileges: %w", err)
 		}
 		// Left nil: a declared revoke on a table is then planned, and the
 		// server says whether the role held the privilege on it.
-		everywhere = nil
+		everywhere, routinesUnread = nil, false
 	}
+	schema.RoutineWideGrantsUnread = routinesUnread
 	rows, err := r.readDatabaseRows(ctx, source)
 	if err != nil {
 		if !isRoleReadDenied(err) {
@@ -650,9 +651,9 @@ var globalRoutinePrivileges = []globalTablePrivilege{
 	{column: "Execute_priv", privilege: "EXECUTE"}, {column: "Alter_routine_priv", privilege: "ALTER ROUTINE"},
 }
 
-// wideGrantPrivileges are the privilege columns [Reader.readWideGrants]
-// reads: those of [globalTablePrivileges], then those of
-// [globalRoutinePrivileges].
+// wideGrantPrivileges are the privileges a grant wider than one table or one
+// routine keeps from a revoke on that object: those of
+// [globalTablePrivileges], then those of [globalRoutinePrivileges].
 var wideGrantPrivileges = slices.Concat(globalTablePrivileges, globalRoutinePrivileges)
 
 // globalTablePrivilege is one entry of [globalTablePrivileges] or
@@ -672,17 +673,22 @@ type globalTablePrivilege struct {
 // Measured on MariaDB 10.11.19 and 11.8.9, a role holding `SELECT ON *.*` has
 // no row there and Select_priv = 'Y' in mysql.user. PUBLIC is a role row on
 // MariaDB, so a grant to it is read as well. Delete_history_priv, which MySQL
-// lacks, is left out where the server has none. Where any other column is
-// missing the account sees only part of mysql.user, and the read returns nil:
-// it does not establish the grants on every database.
-func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]catalog.WideGrant, error) {
+// lacks, is left out where the server has none.
+//
+// Where any other column of [globalTablePrivileges] is missing, the account
+// sees only part of mysql.user, and the read returns nil: it does not
+// establish the grants on every database. Where a column of
+// [globalRoutinePrivileges] is missing and every table column is there, the
+// read returns the grants it read and reports routinesUnread: the grants on
+// every table are established, and those on every routine are not.
+func (r *Reader) readWideGrants(ctx context.Context, source grantSource) (grants []catalog.WideGrant, routinesUnread bool, err error) {
 	present, err := r.userColumns(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var columns []string
 	var privileges []string
-	for _, held := range wideGrantPrivileges {
+	for _, held := range globalTablePrivileges {
 		switch {
 		case present[strings.ToLower(held.column)]:
 			columns = append(columns, held.column)
@@ -692,12 +698,20 @@ func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]cata
 			// so a missing one says the account sees part of mysql.user. A
 			// read of the rest cannot say no role holds the privilege
 			// everywhere.
-			return nil, nil
+			return nil, false, nil
 		}
+	}
+	for _, held := range globalRoutinePrivileges {
+		if !present[strings.ToLower(held.column)] {
+			routinesUnread = true
+			continue
+		}
+		columns = append(columns, held.column)
+		privileges = append(privileges, held.privilege)
 	}
 	rows, err := r.db.QueryContext(ctx, wideGrantQuery(readGrantee(source), columns))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	everywhere := make([]catalog.WideGrant, 0)
@@ -709,7 +723,7 @@ func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]cata
 			targets = append(targets, &held[index])
 		}
 		if err := rows.Scan(targets...); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for index, privilege := range privileges {
 			if held[index] {
@@ -718,9 +732,9 @@ func (r *Reader) readWideGrants(ctx context.Context, source grantSource) ([]cata
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return everywhere, nil
+	return everywhere, routinesUnread, nil
 }
 
 // wideGrantQuery projects, for each account grantee names holding one of the

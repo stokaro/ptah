@@ -57,6 +57,7 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 				ConnectedRole:           "app",
 				ConnectedRoleSuperuser:  true,
 				PublicIsRole:            true,
+				RoutineWideGrantsUnread: true,
 				UnreadRoles:             []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}},
 				EveryAccountHoldsUnread: &catalog.EveryAccountUnread{Roles: []string{"mand"}, Cause: "the read could not read it"},
 				PlanningContextObjects:  contextObjects,
@@ -78,6 +79,7 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 			c.Assert(got.ConnectedRole, qt.Equals, "app")
 			c.Assert(got.ConnectedRoleSuperuser, qt.IsTrue)
 			c.Assert(got.PublicIsRole, qt.IsTrue)
+			c.Assert(got.RoutineWideGrantsUnread, qt.IsTrue)
 			c.Assert(got.UnreadRoles, qt.DeepEquals, []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}})
 			c.Assert(got.EveryAccountHoldsUnread, qt.DeepEquals, &catalog.EveryAccountUnread{Roles: []string{"mand"}, Cause: "the read could not read it"})
 			c.Assert(got.PlanningContextObjects.Equal(contextObjects), qt.IsTrue)

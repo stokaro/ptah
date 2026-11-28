@@ -177,6 +177,13 @@ type Database struct {
 	// from it may be held too.
 	WideGrantsPartial bool `json:"-"`
 
+	// RoutineWideGrantsUnread reports a read that established the grants on
+	// every table WideGrants describes and not the ones on every routine: a
+	// MySQL or MariaDB account that may read the table privilege columns of
+	// mysql.user and not EXECUTE or ALTER ROUTINE. The routine privileges
+	// WideGrants holds are held, and one missing from it may be held too.
+	RoutineWideGrantsUnread bool `json:"-"`
+
 	// RoutinePrivileges are the privileges granted on the routines of the
 	// databases the read describes, to every account, where a reader reads
 	// them for a plan that replaces a routine or restores one in a rollback.

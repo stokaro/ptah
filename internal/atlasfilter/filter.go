@@ -2650,7 +2650,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		TablesOutOfScope: slices.Clone(schema.TablesOutOfScope),
 		// The grants a filter drops from WideGrants are an excluded role's,
 		// and the ones the read was refused stay unread.
-		WideGrantsPartial: schema.WideGrantsPartial,
+		WideGrantsPartial:       schema.WideGrantsPartial,
+		RoutineWideGrantsUnread: schema.RoutineWideGrantsUnread,
 		// WideAccess keeps the schema grants it states, so the schema grants
 		// in Grants stay out of a reach measured on the filtered description.
 		SchemaGrantsInWideAccess: schema.SchemaGrantsInWideAccess,

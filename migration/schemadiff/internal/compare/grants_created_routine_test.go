@@ -82,6 +82,13 @@ func TestGrantsWithOptions_CreatedRoutineRevokes(t *testing.T) {
 			wantRemoved: revokedProcedure,
 		},
 		{
+			name:        "a read that says which grants cover every table and not every routine plans the revoke",
+			dialect:     platform.MySQL,
+			desired:     schemamodel.Database{Functions: routines, RevokedGrants: []schemamodel.Grant{executeOn("PROCEDURE")}},
+			database:    catalog.Database{WideGrants: make([]catalog.WideGrant, 0), RoutineWideGrantsUnread: true},
+			wantRemoved: revokedProcedure,
+		},
+		{
 			name:    "PostgreSQL plans the revoke on a procedure it creates",
 			dialect: platform.Postgres,
 			desired: schemamodel.Database{

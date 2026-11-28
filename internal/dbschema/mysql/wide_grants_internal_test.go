@@ -101,10 +101,11 @@ func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
 			reader, queries := openWideGrantCatalog(c, mysqlUserColumns(mysqlBaseColumns...),
 				dbtest.QueryResult{Columns: append([]string{"user"}, mysqlBaseColumns...), Rows: test.users})
 
-			got, err := reader.readWideGrants(t.Context(), grantSource{})
+			got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(routinesUnread, qt.IsFalse)
 			c.Assert(*queries, qt.HasLen, 2)
 			c.Assert((*queries)[1], qt.Not(qt.Contains), "Delete_history_priv")
 			c.Assert((*queries)[1], qt.Contains, "WHERE u.host = '%'")
@@ -113,28 +114,67 @@ func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
 }
 
 // TestReadWideGrants_PartOfMySQLUserIsNotKnown returns nil, and does not read
-// mysql.user, when information_schema lists only some of its privilege
+// mysql.user, when information_schema lists only some of its table privilege
 // columns: the account may read those alone, and the rest could hold a grant.
-// That holds for the routine columns too, without which a read could not say
-// that no role executes every routine.
+// The routine columns being there changes nothing.
 func TestReadWideGrants_PartOfMySQLUserIsNotKnown(t *testing.T) {
+	c := qt.New(t)
+	reader, queries := openWideGrantCatalog(c, mysqlUserColumns("Select_priv", "Insert_priv", "Execute_priv", "Alter_routine_priv"), dbtest.QueryResult{})
+
+	got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.IsNil)
+	c.Assert(routinesUnread, qt.IsFalse)
+	c.Assert(*queries, qt.HasLen, 1)
+}
+
+// TestReadWideGrants_HiddenRoutineColumnsKeepTheTableGrants reads the grants
+// on every table where information_schema lists every table privilege column
+// and not each routine column, and reports the routine grants unread: a read
+// of the rest establishes no role executes every routine. A routine column it
+// lists is read.
+func TestReadWideGrants_HiddenRoutineColumnsKeepTheTableGrants(t *testing.T) {
+	tableColumns := mysqlBaseColumns[:len(mysqlBaseColumns)-2]
+	row := func(name string, values ...bool) []driver.Value {
+		row := []driver.Value{name}
+		for _, value := range values {
+			row = append(row, value)
+		}
+		return row
+	}
 	tests := []struct {
 		name    string
 		columns []string
+		users   [][]driver.Value
+		want    []catalog.WideGrant
 	}{
-		{name: "two table columns", columns: []string{"Select_priv", "Insert_priv"}},
-		{name: "every table column and no routine column", columns: mysqlBaseColumns[:len(mysqlBaseColumns)-2]},
+		{
+			name:    "no routine column",
+			columns: tableColumns,
+			users:   [][]driver.Value{row("r_read", true, false, false, false, false, false, false, false, false, false, false, false)},
+			want:    []catalog.WideGrant{{Role: "r_read", Privilege: "SELECT", Grant: "SELECT ON *.*"}},
+		},
+		{
+			name:    "EXECUTE alone",
+			columns: append(slices.Clone(tableColumns), "Execute_priv"),
+			users:   [][]driver.Value{row("r_run", false, false, false, false, false, false, false, false, false, false, false, false, true)},
+			want:    []catalog.WideGrant{{Role: "r_run", Privilege: "EXECUTE", Grant: "EXECUTE ON *.*"}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader, queries := openWideGrantCatalog(c, mysqlUserColumns(test.columns...), dbtest.QueryResult{})
+			reader, queries := openWideGrantCatalog(c, mysqlUserColumns(test.columns...),
+				dbtest.QueryResult{Columns: append([]string{"user"}, test.columns...), Rows: test.users})
 
-			got, err := reader.readWideGrants(t.Context(), grantSource{})
+			got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(got, qt.IsNil)
-			c.Assert(*queries, qt.HasLen, 1)
+			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(routinesUnread, qt.IsTrue)
+			c.Assert(*queries, qt.HasLen, 2)
+			c.Assert((*queries)[1], qt.Not(qt.Contains), "Alter_routine_priv")
 		})
 	}
 }

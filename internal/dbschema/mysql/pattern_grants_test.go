@@ -27,7 +27,12 @@ var mysqlUserPrivilegeColumns = []string{
 // database, and the read of grants on a database pattern returns patterns, or
 // fails with patternErr where it is set. Every other question goes to next.
 func wideGrantsOf(patterns [][]driver.Value, patternErr error, next dbtest.QueryHandler) dbtest.QueryHandler {
-	columns := mysqlUserPrivilegeColumns
+	return wideGrantsSeeing(mysqlUserPrivilegeColumns, patterns, patternErr, next)
+}
+
+// wideGrantsSeeing is [wideGrantsOf] for an account that sees columns of
+// mysql.user and no other privilege column.
+func wideGrantsSeeing(columns []string, patterns [][]driver.Value, patternErr error, next dbtest.QueryHandler) dbtest.QueryHandler {
 	present := make([][]driver.Value, 0, len(columns))
 	held := []driver.Value{"lc2_r"}
 	for _, column := range columns {
@@ -137,8 +142,33 @@ func TestReader_ReadsGrantsOnADatabasePattern(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.WideGrants, qt.DeepEquals, test.want)
 			c.Assert(got.WideGrantsPartial, qt.Equals, test.wantPartial)
+			c.Assert(got.RoutineWideGrantsUnread, qt.IsFalse)
 		})
 	}
+}
+
+// TestReader_ReadsTheTableGrantsOfAnAccountThatCannotSeeTheRoutineColumns
+// keeps the grants on every table, and the pattern grants, where the account
+// sees every table privilege column of mysql.user and not EXECUTE and ALTER
+// ROUTINE, and reports the routine grants unread: a revoke on a table keeps a
+// known cover, and one on a routine does not.
+func TestReader_ReadsTheTableGrantsOfAnAccountThatCannotSeeTheRoutineColumns(t *testing.T) {
+	c := qt.New(t)
+	columns := mysqlUserPrivilegeColumns[:len(mysqlUserPrivilegeColumns)-2]
+	session := dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants,
+		wideGrantsSeeing(columns, [][]driver.Value{{"lc2_r", "R%", "EXECUTE"}}, nil,
+			foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
+	db := dbtest.Open(t, session)
+
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.WideGrants, qt.DeepEquals, []catalog.WideGrant{
+		{Role: "lc2_r", Privilege: "SELECT", Grant: "SELECT ON *.*"},
+		{Role: "lc2_r", Privilege: "EXECUTE", Grant: "EXECUTE ON `R%`.*", Schema: "R_LC"},
+	})
+	c.Assert(got.WideGrantsPartial, qt.IsFalse)
+	c.Assert(got.RoutineWideGrantsUnread, qt.IsTrue)
 }
 
 // TestReader_ReadsGrantsOnADatabasePattern_FailurePath fails the read where
