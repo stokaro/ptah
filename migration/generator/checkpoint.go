@@ -71,31 +71,44 @@ func generateCheckpointWithDatabaseInfo(
 	if err != nil {
 		return "", "", fmt.Errorf("generate checkpoint: %w", err)
 	}
-	return generateCheckpointFromDiff(ctx, runtime, schema, empty, info, diff, "")
+	bodies, err := generateCheckpointFromDiff(ctx, runtime, schema, empty, info, diff, "", false)
+	return bodies.up, bodies.down, err
 }
 
 // generateCheckpointWithDatabaseQualified renders a checkpoint after resolving
 // the schema's finite identifier set against the connected catalog, under the
 // schema qualifier the shadow-replay entry point carries (empty for none).
+// triggersLast puts the triggers at the end of the up body; see
+// [checkpointBodies].
 func generateCheckpointWithDatabaseQualified(
 	ctx context.Context,
 	runtime Runtime,
 	conn *dbschema.DatabaseConnection,
 	schema *schemamodel.Database,
 	qualifier string,
-) (upSQL, downSQL string, err error) {
+	triggersLast bool,
+) (checkpointBodies, error) {
 	if schema == nil {
-		return "", "", fmt.Errorf("checkpoint schema is required")
+		return checkpointBodies{}, fmt.Errorf("checkpoint schema is required")
 	}
 	empty, err := checkpointEmptyDatabase(ctx, runtime, conn.Info().DatabaseContext.Database)
 	if err != nil {
-		return "", "", fmt.Errorf("generate checkpoint: %w", err)
+		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
 	}
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, empty, nil, runtime)
 	if err != nil {
-		return "", "", fmt.Errorf("generate checkpoint: %w", err)
+		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
 	}
-	return generateCheckpointFromDiff(ctx, runtime, schema, empty, conn.Info(), diff, qualifier)
+	return generateCheckpointFromDiff(ctx, runtime, schema, empty, conn.Info(), diff, qualifier, triggersLast)
+}
+
+// checkpointBodies is the SQL of a checkpoint pair. triggers is the end of up
+// that creates the triggers, written there when the caller asked for them last
+// and empty otherwise: a checkpoint that carries rows puts them before it, as
+// a dump writes a table's rows before its triggers, since a trigger created
+// first fires on every carried row.
+type checkpointBodies struct {
+	up, down, triggers string
 }
 
 // A checkpoint targets an explicitly empty baseline, not an uninspected live
@@ -130,14 +143,15 @@ func generateCheckpointFromDiff(
 	info catalog.ServerInfo,
 	diff *difftypes.SchemaDiff,
 	qualifierValue string,
-) (upSQL, downSQL string, err error) {
+	triggersLast bool,
+) (checkpointBodies, error) {
 	capabilities := info.Capabilities
 	if capabilities.Len() == 0 {
 		capabilities = capability.ForDialect(info.Dialect)
 	}
 	qualifier, err := atlasmigrate.ParseQualifier(qualifierValue)
 	if err != nil {
-		return "", "", err
+		return checkpointBodies{}, err
 	}
 	plan, err := PlanBidirectionalSchemaDiff(ctx, BidirectionalSchemaPlanOptions{
 		Runtime:       runtime,
@@ -153,16 +167,17 @@ func generateCheckpointFromDiff(
 		},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("generate checkpoint: %w", err)
+		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
 	}
 	spec, _, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-		Plan:      plan,
-		Qualifier: qualifier,
+		Plan:         plan,
+		Qualifier:    qualifier,
+		TriggersLast: triggersLast,
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("generate checkpoint: %w", err)
+		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
 	}
-	return spec.UpSQL, spec.DownSQL, nil
+	return checkpointBodies{up: spec.UpSQL, down: spec.DownSQL, triggers: spec.UpTriggers}, nil
 }
 
 // writeCheckpointFiles writes a checkpoint migration pair
@@ -517,11 +532,12 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	if err != nil {
 		return "", "", fmt.Errorf("capture checkpoint schema: %w", err)
 	}
-	upSQL, downSQL, err = generateCheckpointWithDatabaseQualified(
+	bodies, err := generateCheckpointWithDatabaseQualified(
 		ctx, opts.Runtime,
 		shadowConn,
 		goSchema,
 		opts.SchemaQualifier,
+		len(opts.DataTables) > 0,
 	)
 	if err != nil {
 		return "", "", err
@@ -529,15 +545,28 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	// The rows go after the schema they belong in, in the same file: a
 	// checkpoint that created the tables and left the rows to a second
 	// mechanism would have a state in which the first ran and the second did
-	// not.
+	// not. The triggers go after the rows, as a dump writes them: created
+	// first, an AFTER INSERT trigger fires on each carried row and writes a
+	// row the checkpoint carries too, which fails on its key or doubles it.
 	bootstrap, err := renderBootstrapData(ctx, shadowConn, opts.Runtime, goSchema, opts.DataTables)
 	if err != nil {
 		return "", "", err
 	}
-	if bootstrap != "" {
-		upSQL = strings.TrimRight(upSQL, "\n") + "\n\n" + bootstrap
+	return markCheckpointFileMode(ctx, shadowConn, withCarriedRows(bodies, bootstrap), bodies.down)
+}
+
+// withCarriedRows is the up body of a checkpoint carrying rows: the schema,
+// the rows, then the triggers. Without rows it is the up body as rendered.
+func withCarriedRows(bodies checkpointBodies, rows string) string {
+	if rows == "" {
+		return bodies.up
 	}
-	return markCheckpointFileMode(ctx, shadowConn, upSQL, downSQL)
+	schema := strings.TrimSuffix(bodies.up, bodies.triggers)
+	up := strings.TrimRight(schema, "\n") + "\n\n" + rows
+	if bodies.triggers == "" {
+		return up
+	}
+	return strings.TrimRight(up, "\n") + "\n\n" + bodies.triggers + "\n"
 }
 
 // markCheckpointFileMode marks both bodies of a checkpoint no_transaction

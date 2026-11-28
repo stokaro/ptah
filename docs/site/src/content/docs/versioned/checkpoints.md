@@ -106,7 +106,10 @@ it was written against.
 
 The statements are `INSERT`s after the schema, in the same file, introduced by a
 `-- ptah:checkpoint-data <table> rows=<n>` marker, so a checkpoint that carries
-data says so in its own bytes. Row order is sorted rather than whatever the
+data says so in its own bytes. The triggers come after the rows, as a dump
+orders them: a trigger created first fires on each carried row, and an
+`AFTER INSERT` trigger that writes to another carried table fails on that
+table's key or writes the row twice. Row order is sorted rather than whatever the
 database returned, because a checkpoint whose bytes change between runs is one
 whose checksum nobody can reproduce.
 

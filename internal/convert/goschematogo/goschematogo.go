@@ -1177,6 +1177,10 @@ func grantSortKey(grant schemamodel.Grant) string {
 		grant.OnSequence,
 		grant.OnRoutine,
 		grant.RoutineArguments,
+		// A function and a procedure of one name are two targets on MySQL,
+		// and sort.Slice would order two grants that tie here differently
+		// from one run to the next.
+		grant.RoutineKind,
 		strings.Join(grant.Columns, ","),
 		strings.Join(grant.Privileges, ","),
 		strconv.FormatBool(grant.WithOption),

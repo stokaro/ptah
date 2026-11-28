@@ -53,8 +53,8 @@ func TestRead_GrantAndRevoke_HappyPath(t *testing.T) {
 			name: "the SECURITY DEFINER pair wpmgr writes",
 			sql: "REVOKE ALL ON FUNCTION purge_workspace(uuid) FROM PUBLIC;\n" +
 				"GRANT EXECUTE ON FUNCTION purge_workspace(uuid) TO wpmgr_app;",
-			wantGrants:  []privilege{{Role: "wpmgr_app", Target: "ROUTINE purge_workspace(uuid)", Privileges: []string{"EXECUTE"}}},
-			wantRevoked: []privilege{{Role: "PUBLIC", Target: "ROUTINE purge_workspace(uuid)", Privileges: []string{"ALL"}}},
+			wantGrants:  []privilege{{Role: "wpmgr_app", Target: "FUNCTION purge_workspace(uuid)", Privileges: []string{"EXECUTE"}}},
+			wantRevoked: []privilege{{Role: "PUBLIC", Target: "FUNCTION purge_workspace(uuid)", Privileges: []string{"ALL"}}},
 		},
 		{
 			name: "a table revoke with no grant before it is kept, one privilege each",
@@ -192,13 +192,13 @@ func TestRead_GrantAndRevoke_HappyPath(t *testing.T) {
 		{
 			name:       "GRANT ALL on a routine is EXECUTE",
 			sql:        "GRANT ALL ON PROCEDURE archive(integer) TO r;",
-			wantGrants: []privilege{{Role: "r", Target: "ROUTINE archive(integer)", Privileges: []string{"EXECUTE"}}},
+			wantGrants: []privilege{{Role: "r", Target: "PROCEDURE archive(integer)", Privileges: []string{"EXECUTE"}}},
 		},
 		{
 			name:        "PUBLIC in lower case and quoted lower case is the keyword",
 			sql:         "revoke execute on function f() from public;\nGRANT EXECUTE ON FUNCTION g() TO \"public\";",
-			wantGrants:  []privilege{{Role: "PUBLIC", Target: "ROUTINE g()", Privileges: []string{"EXECUTE"}}},
-			wantRevoked: []privilege{{Role: "PUBLIC", Target: "ROUTINE f()", Privileges: []string{"EXECUTE"}}},
+			wantGrants:  []privilege{{Role: "PUBLIC", Target: "FUNCTION g()", Privileges: []string{"EXECUTE"}}},
+			wantRevoked: []privilege{{Role: "PUBLIC", Target: "FUNCTION f()", Privileges: []string{"EXECUTE"}}},
 		},
 		{
 			name:       "FUNCTION and ROUTINE name the same routine",
@@ -431,11 +431,11 @@ func TestRead_MySQLGrantTargets_HappyPath(t *testing.T) {
 		},
 		{
 			name: "a function", platform: platform.MariaDB, sql: "GRANT EXECUTE ON FUNCTION f1 TO r;",
-			want: []privilege{{Role: "r", Target: "ROUTINE f1()", Privileges: []string{"EXECUTE"}}},
+			want: []privilege{{Role: "r", Target: "FUNCTION f1()", Privileges: []string{"EXECUTE"}}},
 		},
 		{
 			name: "ALL on a procedure", platform: platform.MySQL, sql: "GRANT ALL ON PROCEDURE p1 TO r;",
-			want: []privilege{{Role: "r", Target: "ROUTINE p1()", Privileges: []string{"ALTER ROUTINE", "EXECUTE"}}},
+			want: []privilege{{Role: "r", Target: "PROCEDURE p1()", Privileges: []string{"ALTER ROUTINE", "EXECUTE"}}},
 		},
 	}
 	for _, test := range tests {
@@ -446,6 +446,56 @@ func TestRead_MySQLGrantTargets_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(privileges(database.Grants), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestRead_RoutineGrantKinds_HappyPath pins that a statement on a function and
+// one on a procedure of the same name are about two routines, which MySQL and
+// MariaDB keep in two namespaces, so a REVOKE on one leaves a GRANT on the
+// other in place. ROUTINE, which PostgreSQL accepts for either kind, still
+// takes the grant on the function of its name.
+func TestRead_RoutineGrantKinds_HappyPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		platform    string
+		sql         string
+		wantGrants  []privilege
+		wantRevoked []privilege
+	}{
+		{
+			name:     "a function and a procedure of one name are two grants",
+			platform: platform.MySQL,
+			sql:      "GRANT EXECUTE ON FUNCTION x TO rvk;\nGRANT EXECUTE ON PROCEDURE x TO rvk;",
+			wantGrants: []privilege{
+				{Role: "rvk", Target: "FUNCTION x()", Privileges: []string{"EXECUTE"}},
+				{Role: "rvk", Target: "PROCEDURE x()", Privileges: []string{"EXECUTE"}},
+			},
+		},
+		{
+			name:     "a revoke on the procedure leaves the grant on the function",
+			platform: platform.MariaDB,
+			sql: "GRANT EXECUTE ON FUNCTION x TO rvk;\nGRANT EXECUTE ON PROCEDURE x TO rvk;\n" +
+				"REVOKE EXECUTE ON PROCEDURE x FROM rvk;",
+			wantGrants:  []privilege{{Role: "rvk", Target: "FUNCTION x()", Privileges: []string{"EXECUTE"}}},
+			wantRevoked: []privilege{{Role: "rvk", Target: "PROCEDURE x()", Privileges: []string{"EXECUTE"}}},
+		},
+		{
+			name:        "a revoke on a routine takes the grant on the function of its name",
+			platform:    platform.Postgres,
+			sql:         "GRANT EXECUTE ON FUNCTION f(uuid) TO r;\nREVOKE EXECUTE ON ROUTINE f(uuid) FROM r;",
+			wantRevoked: []privilege{{Role: "r", Target: "ROUTINE f(uuid)", Privileges: []string{"EXECUTE"}}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(test.sql), test.platform)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(privileges(database.Grants), qt.DeepEquals, test.wantGrants)
+			c.Assert(privileges(database.RevokedGrants), qt.DeepEquals, test.wantRevoked)
 		})
 	}
 }

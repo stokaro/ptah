@@ -10,8 +10,8 @@ import (
 
 // TestGrant_TargetKey pins which grants name the same object. The routine
 // rows carry the weight: PostgreSQL overloads a routine name by its argument
-// types, so two overloads must not share a key, while FUNCTION, PROCEDURE and
-// ROUTINE are three spellings of one target and must.
+// types, so two overloads must not share a key, and a function and a procedure
+// of one name are two routines on MySQL, so the kind is part of the key.
 func TestGrant_TargetKey(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -25,14 +25,14 @@ func TestGrant_TargetKey(t *testing.T) {
 		{
 			name:  "a function, arguments folded for case and spacing",
 			grant: schemamodel.Grant{OnRoutine: "purge", RoutineArguments: " UUID ,  Text ", RoutineKind: "FUNCTION"},
-			want:  "ROUTINE purge(uuid, text)",
+			want:  "FUNCTION purge(uuid, text)",
 		},
 		{
-			name:  "a procedure shares the key of the same routine named as a function",
-			grant: schemamodel.Grant{OnRoutine: "purge", RoutineArguments: "uuid, text", RoutineKind: "PROCEDURE"},
-			want:  "ROUTINE purge(uuid, text)",
+			name:  "a procedure of the same name has a key of its own",
+			grant: schemamodel.Grant{OnRoutine: "purge", RoutineArguments: "uuid, text", RoutineKind: "procedure"},
+			want:  "PROCEDURE purge(uuid, text)",
 		},
-		{name: "a routine with no arguments", grant: schemamodel.Grant{OnRoutine: "tick"}, want: "ROUTINE tick()"},
+		{name: "a routine with no kind is a function", grant: schemamodel.Grant{OnRoutine: "tick"}, want: "FUNCTION tick()"},
 	}
 
 	for _, test := range tests {
@@ -40,6 +40,50 @@ func TestGrant_TargetKey(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(test.grant.TargetKey(), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestGrant_SameTarget pins the comparison every fold of grants goes through.
+// FUNCTION and PROCEDURE never name one routine: MySQL keeps the two kinds in
+// two namespaces, and PostgreSQL refuses either keyword on a routine of the
+// other kind. ROUTINE names a routine of either kind.
+func TestGrant_SameTarget(t *testing.T) {
+	function := schemamodel.Grant{OnRoutine: "x", RoutineKind: "FUNCTION"}
+	procedure := schemamodel.Grant{OnRoutine: "x", RoutineKind: "PROCEDURE"}
+	routine := schemamodel.Grant{OnRoutine: "x", RoutineKind: "ROUTINE"}
+	tests := []struct {
+		name        string
+		left, right schemamodel.Grant
+		want        bool
+	}{
+		{name: "a function and a procedure of one name", left: function, right: procedure, want: false},
+		{name: "a procedure and a function of one name", left: procedure, right: function, want: false},
+		{name: "a function and itself", left: function, right: function, want: true},
+		{name: "a routine and a function", left: routine, right: function, want: true},
+		{name: "a procedure and a routine", left: procedure, right: routine, want: true},
+		{name: "a function with no kind and a function", left: schemamodel.Grant{OnRoutine: "x"}, right: function, want: true},
+		{
+			name:  "a routine and another overload",
+			left:  routine,
+			right: schemamodel.Grant{OnRoutine: "x", RoutineArguments: "int", RoutineKind: "FUNCTION"},
+			want:  false,
+		},
+		{
+			name:  "arguments folded for case and spacing",
+			left:  schemamodel.Grant{OnRoutine: "x", RoutineArguments: " UUID ,  Text ", RoutineKind: "ROUTINE"},
+			right: schemamodel.Grant{OnRoutine: "x", RoutineArguments: "uuid, text", RoutineKind: "PROCEDURE"},
+			want:  true,
+		},
+		{name: "a routine and a table of its name", left: routine, right: schemamodel.Grant{OnTable: "x"}, want: false},
+		{name: "two tables of one name", left: schemamodel.Grant{OnTable: "t"}, right: schemamodel.Grant{OnTable: "t"}, want: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.left.SameTarget(test.right), qt.Equals, test.want)
 		})
 	}
 }
@@ -65,6 +109,13 @@ func TestValidateRevokedGrants_HappyPath(t *testing.T) {
 			db: &schemamodel.Database{
 				Grants:        []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "f", RoutineArguments: "uuid"}},
 				RevokedGrants: []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "f", RoutineArguments: "text"}},
+			},
+		},
+		{
+			name: "a function and a procedure of one name",
+			db: &schemamodel.Database{
+				Grants:        []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "x", RoutineKind: "FUNCTION"}},
+				RevokedGrants: []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "x", RoutineKind: "PROCEDURE"}},
 			},
 		},
 		{
@@ -144,7 +195,7 @@ func TestValidateRevokedGrants_FailurePath(t *testing.T) {
 					Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "f", RoutineArguments: "uuid", RoutineKind: "FUNCTION",
 				}},
 			},
-			wantErr: `EXECUTE on ROUTINE f\(uuid\) is both granted to and revoked from "PUBLIC"; declare one or the other`,
+			wantErr: `EXECUTE on FUNCTION f\(uuid\) is both granted to and revoked from "PUBLIC"; declare one or the other`,
 		},
 		{
 			name: "an unscoped grant reaches a scoped revoke",

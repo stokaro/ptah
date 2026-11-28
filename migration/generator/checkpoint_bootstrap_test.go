@@ -257,3 +257,55 @@ func readPayloads(c *qt.C, dir, name string) []string {
 	c.Assert(rows.Err(), qt.IsNil)
 	return got
 }
+
+// TestCheckpointBootstrapCreatesTriggersAfterTheRows checkpoints a history
+// whose AFTER INSERT trigger on t1 writes a row of audit, carrying the rows of
+// both tables. Created before the rows, the trigger fires on each carried row
+// of t1, and the carried rows of audit then fail on their key: the trigger
+// goes after the rows, as a dump orders them, and fires on the next row.
+func TestCheckpointBootstrapCreatesTriggersAfterTheRows(t *testing.T) {
+	c := qt.New(t)
+	history := c.TempDir()
+	writeFile(c, filepath.Join(history, "0000000001_audit.up.sql"),
+		"CREATE TABLE t1 (id INTEGER PRIMARY KEY, v TEXT);\n"+
+			"CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER);\n"+
+			"CREATE TRIGGER trg1 AFTER INSERT ON t1 FOR EACH ROW BEGIN INSERT INTO audit (n) VALUES (NEW.id); END;\n"+
+			"INSERT INTO t1 (id, v) VALUES (1, 'a'), (2, 'b');\n")
+	writeFile(c, filepath.Join(history, "0000000001_audit.down.sql"), "DROP TABLE audit;\nDROP TABLE t1;\n")
+
+	upSQL, downSQL := generateSQLiteCheckpoint(c, history, "t1", "audit")
+
+	c.Assert(upSQL, qt.Matches, `(?s).*`+generator.BootstrapDataMarker+` audit rows=2\n.*\n\nCREATE TRIGGER "trg1" [^\n]*\n`)
+	checkpoint := c.TempDir()
+	writeFile(c, filepath.Join(checkpoint, "0000000002_snapshot.checkpoint.up.sql"), upSQL)
+	writeFile(c, filepath.Join(checkpoint, "0000000002_snapshot.checkpoint.down.sql"), downSQL)
+	c.Assert(auditAfterANewRow(c, history, "full-history.db"), qt.DeepEquals, []string{"1:1", "2:2", "3:3"})
+	c.Assert(auditAfterANewRow(c, checkpoint, "from-checkpoint.db"), qt.DeepEquals, []string{"1:1", "2:2", "3:3"})
+}
+
+// auditAfterANewRow applies dir to a new SQLite database, inserts a third row
+// into t1, and reads the rows of audit back as id:n in id order.
+func auditAfterANewRow(c *qt.C, dir, name string) []string {
+	c.Helper()
+	ctx := context.Background()
+	conn, err := dbschema.ConnectToDatabase(ctx, "sqlite://"+filepath.Join(c.TempDir(), name))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	mig, err := migrator.NewFSMigrator(conn, os.DirFS(dir))
+	c.Assert(err, qt.IsNil)
+	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
+	_, err = conn.ExecContext(ctx, "INSERT INTO t1 (id, v) VALUES (3, 'c')")
+	c.Assert(err, qt.IsNil)
+
+	rows, err := conn.QueryContext(ctx, "SELECT id || ':' || n FROM audit ORDER BY id")
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	got := make([]string, 0)
+	for rows.Next() {
+		var line string
+		c.Assert(rows.Scan(&line), qt.IsNil)
+		got = append(got, line)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return got
+}

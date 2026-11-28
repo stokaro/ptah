@@ -223,8 +223,8 @@ func revokeRepresented(removal removedLine, _, exportedDB *schemamodel.Database)
 
 // privilegeRepresented reports whether grants carries the role, privileges and
 // target a removed grant or revoke directive declared. The target is compared
-// by [schemamodel.Grant.TargetKey], so a routine's argument types are part of
-// it.
+// by [schemamodel.Grant.SameTarget], so a routine's argument types and its
+// kind, function or procedure, are part of it.
 func privilegeRepresented(removal removedLine, grants []schemamodel.Grant) bool {
 	declared := schemamodel.Grant{
 		OnTable:    removal.values["on_table"],
@@ -232,10 +232,11 @@ func privilegeRepresented(removal removedLine, grants []schemamodel.Grant) bool 
 		OnSequence: removal.values["on_sequence"],
 		Columns:    splitAnnotationList(removal.values["columns"]),
 	}
-	for _, key := range []string{"on_function", "on_procedure"} {
-		if name, arguments, ok := routineargs.SplitTarget(removal.values[key]); ok {
+	for _, routine := range []struct{ key, kind string }{{"on_function", "FUNCTION"}, {"on_procedure", "PROCEDURE"}} {
+		if name, arguments, ok := routineargs.SplitTarget(removal.values[routine.key]); ok {
 			declared.OnRoutine = name
 			declared.RoutineArguments = arguments
+			declared.RoutineKind = routine.kind
 		}
 	}
 	for _, kind := range schemamodel.GrantObjectKinds() {
@@ -246,7 +247,7 @@ func privilegeRepresented(removal removedLine, grants []schemamodel.Grant) bool 
 	return slices.ContainsFunc(grants, func(grant schemamodel.Grant) bool {
 		return grant.Role == removal.values["role"] &&
 			slices.Equal(grant.Privileges, splitGrantPrivileges(removal.values)) &&
-			grant.TargetKey() == declared.TargetKey()
+			grant.SameTarget(declared)
 	})
 }
 

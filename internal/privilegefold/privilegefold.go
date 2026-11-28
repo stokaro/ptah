@@ -117,19 +117,18 @@ func merge(dst *schemamodel.Database, declared []schemamodel.Grant, scope func(s
 }
 
 func mergeDeny(dst *schemamodel.Database, denied schemamodel.Grant) {
-	target := denied.TargetKey()
 	for _, privilege := range denied.Privileges {
-		dst.Grants = Without(dst.Grants, denied.Role, target, privilege)
+		dst.Grants = Without(dst.Grants, denied.Role, denied, privilege)
 		dst.RevokedGrants = slices.DeleteFunc(dst.RevokedGrants, func(revoked schemamodel.Grant) bool {
-			return revoked.Role == denied.Role && revoked.TargetKey() == target && revokedPrivilege(revoked) == privilege
+			return revoked.Role == denied.Role && revoked.SameTarget(denied) && revokedPrivilege(revoked) == privilege
 		})
 		if tableWide(denied) {
 			dst.Grants = withoutColumns(dst.Grants, denied.Role, denied.OnTable, privilege)
 			dst.DeniedGrants = withoutColumns(dst.DeniedGrants, denied.Role, denied.OnTable, privilege)
 		}
-		wholeTable := schemamodel.Grant{OnTable: denied.OnTable}.TargetKey()
+		wholeTable := schemamodel.Grant{OnTable: denied.OnTable}
 		underTable := len(denied.Columns) > 0 && isRevoked(dst.DeniedGrants, denied.Role, wholeTable, privilege)
-		if !underTable && !isRevoked(dst.DeniedGrants, denied.Role, target, privilege) {
+		if !underTable && !isRevoked(dst.DeniedGrants, denied.Role, denied, privilege) {
 			entry := denied
 			entry.Privileges = []string{privilege}
 			dst.DeniedGrants = append(dst.DeniedGrants, entry)
@@ -138,15 +137,14 @@ func mergeDeny(dst *schemamodel.Database, denied schemamodel.Grant) {
 }
 
 func mergeRevoke(dst *schemamodel.Database, revoked schemamodel.Grant) {
-	target := revoked.TargetKey()
 	for _, privilege := range revoked.Privileges {
-		dst.Grants = Without(dst.Grants, revoked.Role, target, privilege)
-		dst.DeniedGrants = Without(dst.DeniedGrants, revoked.Role, target, privilege)
+		dst.Grants = Without(dst.Grants, revoked.Role, revoked, privilege)
+		dst.DeniedGrants = Without(dst.DeniedGrants, revoked.Role, revoked, privilege)
 		if tableWide(revoked) {
 			dst.Grants = withoutColumns(dst.Grants, revoked.Role, revoked.OnTable, privilege)
 			dst.DeniedGrants = withoutColumns(dst.DeniedGrants, revoked.Role, revoked.OnTable, privilege)
 		}
-		if !isRevoked(dst.RevokedGrants, revoked.Role, target, privilege) {
+		if !isRevoked(dst.RevokedGrants, revoked.Role, revoked, privilege) {
 			entry := revoked
 			entry.Privileges = []string{privilege}
 			dst.RevokedGrants = append(dst.RevokedGrants, entry)
@@ -155,16 +153,15 @@ func mergeRevoke(dst *schemamodel.Database, revoked schemamodel.Grant) {
 }
 
 func mergeGrant(dst *schemamodel.Database, grant schemamodel.Grant) {
-	target := grant.TargetKey()
 	all := slices.Contains(grant.Privileges, allPrivileges)
 	dst.RevokedGrants = slices.DeleteFunc(dst.RevokedGrants, func(revoked schemamodel.Grant) bool {
-		sameTarget := revoked.TargetKey() == target ||
+		sameTarget := revoked.SameTarget(grant) ||
 			(tableWide(grant) && revoked.OnTable == grant.OnTable && len(revoked.Columns) > 0)
 		return revoked.Role == grant.Role && sameTarget &&
 			(all || slices.Contains(grant.Privileges, revokedPrivilege(revoked)))
 	})
 	dst.DeniedGrants = slices.DeleteFunc(dst.DeniedGrants, func(denied schemamodel.Grant) bool {
-		sameTarget := denied.TargetKey() == target ||
+		sameTarget := denied.SameTarget(grant) ||
 			(tableWide(grant) && denied.OnTable == grant.OnTable && len(denied.Columns) > 0)
 		return denied.Role == grant.Role && sameTarget &&
 			(all || slices.Contains(grant.Privileges, revokedPrivilege(denied)))
@@ -179,11 +176,10 @@ func mergeGrant(dst *schemamodel.Database, grant schemamodel.Grant) {
 // for ALL, out of each grant to the same grantee on the same object that
 // records a revoked option, dropping one left with no privilege.
 func withoutRevokedOptions(grants []schemamodel.Grant, grant schemamodel.Grant) []schemamodel.Grant {
-	target := grant.TargetKey()
 	all := slices.Contains(grant.Privileges, allPrivileges)
 	kept := make([]schemamodel.Grant, 0, len(grants))
 	for _, held := range grants {
-		if held.GrantOptionRevoked && held.Role == grant.Role && held.TargetKey() == target {
+		if held.GrantOptionRevoked && held.Role == grant.Role && held.SameTarget(grant) {
 			held.Privileges = slices.DeleteFunc(slices.Clone(held.Privileges), func(name string) bool {
 				return all || slices.Contains(grant.Privileges, name)
 			})
@@ -239,12 +235,14 @@ func TableGrantOf(grants []schemamodel.Grant, role, privilege string, onTable fu
 }
 
 // Without takes one privilege, or every privilege for ALL, out of every grant
-// of it to role on target, dropping a grant left with no privilege. It returns
-// a new slice and leaves grants as it was.
-func Without(grants []schemamodel.Grant, role, target, privilege string) []schemamodel.Grant {
+// of it to role on the object target names, dropping a grant left with no
+// privilege. Objects are matched by [schemamodel.Grant.SameTarget], so a
+// revoke on PROCEDURE x leaves a grant on FUNCTION x alone. It returns a new
+// slice and leaves grants as it was.
+func Without(grants []schemamodel.Grant, role string, target schemamodel.Grant, privilege string) []schemamodel.Grant {
 	kept := make([]schemamodel.Grant, 0, len(grants))
 	for _, grant := range grants {
-		if grant.Role == role && grant.TargetKey() == target {
+		if grant.Role == role && grant.SameTarget(target) {
 			grant.Privileges = slices.DeleteFunc(slices.Clone(grant.Privileges), func(name string) bool {
 				return names(privilege, name)
 			})
@@ -257,11 +255,12 @@ func Without(grants []schemamodel.Grant, role, target, privilege string) []schem
 	return kept
 }
 
-// HeldAsAll reports whether a grant to role on target spells ALL, which a
-// single privilege cannot be taken out of without knowing the server's list.
-func HeldAsAll(grants []schemamodel.Grant, role, target string) bool {
+// HeldAsAll reports whether a grant to role on the object target names spells
+// ALL, which a single privilege cannot be taken out of without knowing the
+// server's list.
+func HeldAsAll(grants []schemamodel.Grant, role string, target schemamodel.Grant) bool {
 	return slices.ContainsFunc(grants, func(grant schemamodel.Grant) bool {
-		return grant.Role == role && grant.TargetKey() == target && slices.Contains(grant.Privileges, allPrivileges)
+		return grant.Role == role && grant.SameTarget(target) && slices.Contains(grant.Privileges, allPrivileges)
 	})
 }
 
@@ -275,9 +274,9 @@ func names(privilege, name string) bool {
 	return privilege == allPrivileges || name == privilege
 }
 
-func isRevoked(revoked []schemamodel.Grant, role, target, privilege string) bool {
+func isRevoked(revoked []schemamodel.Grant, role string, target schemamodel.Grant, privilege string) bool {
 	return slices.ContainsFunc(revoked, func(grant schemamodel.Grant) bool {
-		return grant.Role == role && grant.TargetKey() == target && revokedPrivilege(grant) == privilege
+		return grant.Role == role && grant.SameTarget(target) && revokedPrivilege(grant) == privilege
 	})
 }
 

@@ -32,8 +32,9 @@ func upMigrationSQL(ctx context.Context, runtime Runtime, diff *difftypes.Schema
 	if err != nil {
 		return "", err
 	}
-	return renderGeneratedMigrationSQL(ctx, runtime, nodes, dialect, selected, "UP",
+	script, _, err := renderGeneratedMigrationSQL(ctx, runtime, nodes, nil, dialect, selected, "UP",
 		generatedDirectiveOptions{skipTimeouts: planner.RequiresNoTransaction(dialect, nodes)})
+	return script, err
 }
 
 // downMigrationSQL renders the down file of diff the way a generated
