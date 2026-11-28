@@ -79,6 +79,7 @@ func postgres() descriptor.Dialect {
 		},
 		ManagedData: descriptor.ManagedData{
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
+			SequenceSeed:          postgresFamilySequenceSeed,
 		},
 		Seeds: descriptor.Seeds{
 			Transactional: true,
@@ -406,6 +407,17 @@ func postgresAtlasColumnTypes() []string {
 // An interval compares with no field limit, so a coarser last field reads as
 // a change. A conversion removing a zone is checked separately by counting
 // non-NULL values: a clock time does not preserve its offset or instant.
+// postgresFamilySequenceSeed moves the sequence a serial or identity column
+// owns past the values the column holds. pg_get_serial_sequence reads its
+// first argument as an identifier and its second as a stored name. A table
+// with no row at or past the first value leaves the sequence alone. On
+// CockroachDB a SERIAL column takes unique_rowid() by default and owns no
+// sequence: measured on v26.4.1, pg_get_serial_sequence answers NULL for it
+// and setval of NULL answers NULL rather than an error.
+const postgresFamilySequenceSeed = "SELECT setval(pg_get_serial_sequence('" + descriptor.SeedTableText + "', '" +
+	descriptor.SeedColumnText + "'), max(" + descriptor.SeedColumn + ")) FROM " + descriptor.SeedTable +
+	" HAVING max(" + descriptor.SeedColumn + ") >= " + descriptor.SeedStart
+
 var postgresFamilyRounding = descriptor.Rounding{
 	Decimal:  "CAST({column} AS numeric) IS DISTINCT FROM CAST({column} AS {type})",
 	Temporal: "CAST({column} AS {domain}) IS DISTINCT FROM CAST({column} AS {type})",

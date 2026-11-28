@@ -125,9 +125,26 @@ does not convert a literal to the column's type. The shadow database is a dev
 realm in the database the URL names; see
 [YDB](../../extend/providers/ydb/usage/#dev-shadow-and-scratch-databases).
 
+The rows keep the ids the history gave them. On PostgreSQL, CockroachDB and
+YugabyteDB an explicit id leaves the sequence of a serial or identity column
+where it starts, so after a table's rows the checkpoint moves each such
+sequence past the largest id:
+
+```sql
+SELECT setval(pg_get_serial_sequence('"regions"', 'id'), max("id")) FROM "regions" HAVING max("id") >= 1;
+```
+
+The next row a fresh database inserts without an id takes the one after it. An
+identity that starts elsewhere is compared with its own first value, and one
+that counts down is left alone. MySQL, MariaDB and SQLite move their counter
+past an explicit value themselves, and take no statement.
+
 A table that does not exist at the checkpoint's version is refused, and so is a
 table with no primary key: rows with no identity are not rows this mechanism can
-promise to reproduce.
+promise to reproduce. A table with a column that refuses an explicit value is
+refused as well, because a fresh database could not take its rows: an identity
+`GENERATED ALWAYS` on PostgreSQL, CockroachDB, YugabyteDB and Oracle, and an
+`IDENTITY` column on SQL Server.
 
 A checkpoint written without `--data-table` is schema-only, exactly as before.
 

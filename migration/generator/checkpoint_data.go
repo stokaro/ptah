@@ -6,15 +6,19 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
+	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/sqlident"
 	"ptah.run/migration/datadiff"
 )
 
@@ -77,10 +81,12 @@ func renderBootstrapTable(
 	name string,
 ) (string, error) {
 	tableSchema, table := splitTableName(name)
-	columns, keys, err := bootstrapColumns(schema, tableSchema, table)
+	dialect := conn.Info().Dialect
+	shape, err := bootstrapColumns(dialect, schema, tableSchema, table)
 	if err != nil {
 		return "", err
 	}
+	columns, keys := shape.columns, shape.keys
 	rows, err := dbschema.ReadKeyedTableRows(ctx, conn, tableSchema, table, columns, keys)
 	if err != nil {
 		return "", fmt.Errorf("checkpoint generation failed: read bootstrap rows for %s: %w", name, err)
@@ -107,7 +113,66 @@ func renderBootstrapTable(
 	if up == "" {
 		return header, nil
 	}
-	return header + up, nil
+	return header + up + sequenceSeeds(dialect, tableSchema, table, shape.counters), nil
+}
+
+// sequenceSeeds renders the statements that move the sequences of counters,
+// the table's columns whose values a sequence gives, past the values the
+// checkpoint's rows carry (descriptor.ManagedData.SequenceSeed). The rows are
+// inserted with their values, which leaves each sequence where it starts, and
+// the next row that takes a value from it collides with one of them: measured
+// on PostgreSQL 18, `INSERT INTO t1 (v) VALUES ('c')` after a checkpoint
+// carried two rows of a serial column fails on the primary key, (id)=(1). An
+// engine whose counter moves on an explicit value writes no statement.
+func sequenceSeeds(dialect, tableSchema, table string, counters []sequenceCounter) string {
+	described, _ := platform.Lookup(dialect)
+	template := described.ManagedData.SequenceSeed
+	if template == "" {
+		return ""
+	}
+	qualified := sqlident.QualifiedIdent(dialect, tableSchema, table)
+	var seeds strings.Builder
+	for _, counter := range counters {
+		seeds.WriteString(strings.NewReplacer(
+			descriptor.SeedTableText, strings.ReplaceAll(qualified, "'", "''"),
+			descriptor.SeedTable, qualified,
+			descriptor.SeedColumnText, strings.ReplaceAll(counter.column, "'", "''"),
+			descriptor.SeedColumn, sqlident.Ident(dialect, counter.column),
+			descriptor.SeedStart, strconv.FormatInt(counter.start, 10),
+		).Replace(template))
+		seeds.WriteString(";\n")
+	}
+	return seeds.String()
+}
+
+// sequenceCounter is a column whose values a sequence gives, and the first
+// value the sequence gives.
+type sequenceCounter struct {
+	column string
+	start  int64
+}
+
+// counterOf answers the sequence counter field is: a serial type, or a column
+// that reads back auto-increment or as an identity. An identity that counts
+// down is none, since its sequence starts above the values it gives and the
+// seed's comparison with the first value would not hold. ok is false for a
+// column no sequence gives values to.
+func counterOf(field schemamodel.Field) (counter sequenceCounter, ok bool, err error) {
+	if !autoincrement.Declared(field) && !autoincrement.SerialType(field.Type) {
+		return sequenceCounter{}, false, nil
+	}
+	if strings.HasPrefix(strings.TrimSpace(field.IdentityIncrement), "-") {
+		return sequenceCounter{}, false, nil
+	}
+	start := int64(1)
+	if written := strings.TrimSpace(field.IdentityStart); written != "" {
+		parsed, err := strconv.ParseInt(written, 10, 64)
+		if err != nil {
+			return sequenceCounter{}, false, fmt.Errorf("identity of column %s starts at %q, which is not an integer", field.Name, written)
+		}
+		start = parsed
+	}
+	return sequenceCounter{column: field.Name, start: start}, true, nil
 }
 
 // bootstrapColumnTypes answers, on an engine whose descriptor asks for typed
@@ -157,19 +222,35 @@ func bootstrapColumnTypes(
 	return typed.ColumnTypes, typed.Live, nil
 }
 
-// bootstrapColumns names what is read and what identifies a row.
+// bootstrapShape is what a table's bootstrap reads and writes.
+type bootstrapShape struct {
+	// columns are every column the table has, and keys its primary key, each
+	// sorted.
+	columns, keys []string
+	// counters are the columns whose values a sequence gives, in the order
+	// of columns.
+	counters []sequenceCounter
+}
+
+// bootstrapColumns names what is read, what identifies a row, and which
+// sequences the rows have to move.
 //
 // The columns are every column the table has at the checkpoint's version, and
 // the keys are its primary key. A table with no primary key is refused rather
 // than keyed on every column: a reference table whose rows have no identity is
-// one this mechanism cannot promise to reproduce.
-func bootstrapColumns(schema *schemamodel.Database, tableSchema, table string) (columns, keys []string, err error) {
+// one this mechanism cannot promise to reproduce. A table with a column that
+// refuses an explicit value on dialect, such as an identity generated ALWAYS
+// on PostgreSQL, is refused too: its rows are inserted with their values, and
+// measured on PostgreSQL 18 the server refuses each one with `cannot insert a
+// non-DEFAULT value into column "id"` (SQLSTATE 428C9) when a fresh database
+// applies the checkpoint.
+func bootstrapColumns(dialect string, schema *schemamodel.Database, tableSchema, table string) (bootstrapShape, error) {
 	qualified := table
 	if tableSchema != "" {
 		qualified = tableSchema + "." + table
 	}
 	if schema == nil {
-		return nil, nil, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
+		return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
 	}
 	structName := ""
 	found := false
@@ -185,11 +266,14 @@ func bootstrapColumns(schema *schemamodel.Database, tableSchema, table string) (
 		break
 	}
 	if !found {
-		return nil, nil, fmt.Errorf(
+		return bootstrapShape{}, fmt.Errorf(
 			"checkpoint generation failed: bootstrap table %s does not exist at this version",
 			qualified,
 		)
 	}
+	described, _ := platform.Lookup(dialect)
+	var columns, keys, refused []string
+	var counters []sequenceCounter
 	// Fields carry the struct they were declared on rather than the table name,
 	// which is how a schema read back from a database links them.
 	for _, field := range schema.Fields {
@@ -200,22 +284,41 @@ func bootstrapColumns(schema *schemamodel.Database, tableSchema, table string) (
 		if field.Primary {
 			keys = append(keys, field.Name)
 		}
+		if autoincrement.RefusesExplicitValue(described.ManagedData.IdentityRefusesInsert, field.AutoInc, field.IdentityGeneration) {
+			refused = append(refused, field.Name)
+		}
+		counter, ok, err := counterOf(field)
+		if err != nil {
+			return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: bootstrap table %s: %w", qualified, err)
+		}
+		if ok {
+			counters = append(counters, counter)
+		}
 	}
 	if len(columns) == 0 {
-		return nil, nil, fmt.Errorf(
+		return bootstrapShape{}, fmt.Errorf(
 			"checkpoint generation failed: bootstrap table %s has no columns at this version",
 			qualified,
 		)
 	}
 	if len(keys) == 0 {
-		return nil, nil, fmt.Errorf(
+		return bootstrapShape{}, fmt.Errorf(
 			"checkpoint generation failed: bootstrap table %s has no primary key, so its rows have no identity to reproduce",
 			qualified,
 		)
 	}
+	if len(refused) > 0 {
+		slices.Sort(refused)
+		return bootstrapShape{}, fmt.Errorf(
+			"checkpoint generation failed: bootstrap table %s has column(s) %s, which refuse the explicit value each "+
+				"row carries on %s, so a database the checkpoint creates could not take its rows",
+			qualified, strings.Join(refused, ", "), described.Name,
+		)
+	}
 	slices.Sort(columns)
 	slices.Sort(keys)
-	return columns, keys, nil
+	slices.SortFunc(counters, func(a, b sequenceCounter) int { return strings.Compare(a.column, b.column) })
+	return bootstrapShape{columns: columns, keys: keys, counters: counters}, nil
 }
 
 // sortBootstrapRows puts the rows in one order every run reproduces, by

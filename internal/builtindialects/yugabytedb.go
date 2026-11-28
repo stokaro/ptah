@@ -81,6 +81,7 @@ func yugabyteDB() descriptor.Dialect {
 		},
 		ManagedData: descriptor.ManagedData{
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
+			SequenceSeed:          postgresFamilySequenceSeed,
 		},
 		Seeds: descriptor.Seeds{
 			Transactional: true,

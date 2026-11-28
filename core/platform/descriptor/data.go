@@ -45,6 +45,19 @@ type ManagedData struct {
 	// in an INSERT, so that re-inserting a deleted row's value on rollback
 	// would fail. Empty means none does.
 	IdentityRefusesInsert IdentityInsert `json:"identity_refuses_insert,omitempty"`
+	// SequenceSeed is the statement a checkpoint runs after it inserts the
+	// rows of a table, once for each column whose values a sequence gives: a
+	// serial type or an identity. A row inserted with its value leaves the
+	// sequence where it was, so without the statement the next row that takes
+	// a value from the sequence collides with one the checkpoint inserted. It
+	// writes [SeedTable] where it names the table as an identifier and
+	// [SeedTableText] where it names that identifier inside a string literal,
+	// [SeedColumn] where it names the column as an identifier and
+	// [SeedColumnText] where it names the column's stored name inside a string
+	// literal, and [SeedStart] for the first value the sequence gives. Empty
+	// means a row inserted with its value moves the engine's counter by
+	// itself, as AUTO_INCREMENT does on MySQL.
+	SequenceSeed string `json:"sequence_seed,omitempty"`
 	// TypedRows reports that the engine's owner types the declared and live
 	// rows before they are compared, and the rows a checkpoint bootstraps
 	// before they are written, through the dataext.Rows service its runtime
@@ -61,6 +74,22 @@ type ManagedData struct {
 const (
 	TrackerTable     = "{{table}}"
 	TrackerTableText = "{{table_text}}"
+)
+
+// SeedTable, SeedTableText, SeedColumn, SeedColumnText and SeedStart are the
+// placeholders a [ManagedData.SequenceSeed] statement writes. The checkpoint
+// replaces SeedTable with the table's name as an identifier, qualified where
+// the checkpoint names a schema, and SeedTableText with the same spelling as
+// the body of a string literal, its single quotes doubled. It replaces
+// SeedColumn with the column's name as an identifier, SeedColumnText with the
+// name as stored, as the body of a string literal, and SeedStart with the
+// sequence's first value as an integer literal.
+const (
+	SeedTable      = "{{table}}"
+	SeedTableText  = "{{table_text}}"
+	SeedColumn     = "{{column}}"
+	SeedColumnText = "{{column_text}}"
+	SeedStart      = "{{start}}"
 )
 
 // IdentityInsert names the identity columns that refuse an explicit value.
