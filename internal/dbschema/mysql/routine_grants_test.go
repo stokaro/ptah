@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -39,11 +40,18 @@ func TestReader_ReadsTheGrantsOnRoutines_HappyPath(t *testing.T) {
 		{"lc2_r", "%", "f1", "PROCEDURE", "Execute"},
 		{"svc", "%", "p", "PROCEDURE", "Grant"},
 	}
-	var queried []string
+	// The reader reads stored bodies on several connections at once, so the
+	// recorder takes a lock.
+	var (
+		mu      sync.Mutex
+		queried []string
+	)
 	answer := dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, procsPriv(rows, nil,
 		foldedPrivileges(visibleCatalog{selected: "shop", routines: [][]driver.Value{functionRow("f1", "RETURN 1"), procedureRow("p", "SELECT 1")}}.answer)))
 	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		mu.Lock()
 		queried = append(queried, query)
+		mu.Unlock()
 		return answer(query, args)
 	})
 
