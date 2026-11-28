@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
@@ -1657,11 +1658,15 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 // Where the dialect's trigger name may carry a schema
 // ([descriptor.RoutineGrammar.TriggerNameSchema]), the schema is the table's:
 // a table named without one is read in it, and a table in another schema is
-// refused, as the server refuses it. The schemas are compared lower-cased, as
-// SQLite and a MySQL or MariaDB server that folds database names compare
-// them, so `Q1.t ON q1.u` is one schema; a file is read before any server
-// says whether it folds names. A schema that is the dialect's default leaves
-// an unqualified table as written, as it reads everywhere else. Elsewhere a
+// refused, as the server refuses it. The schemas compare by the dialect's
+// rule for table names ([identifier.Semantics.TableIdentityKey]): SQLite
+// matches ASCII letters in either case, so `MAIN.t ON main.u` is one schema.
+// A MySQL or MariaDB server folds database names only when it was started
+// with lower_case_table_names 1 or 2, and a file is read before any server
+// says which, so the schemas compare as written there: `Q1.t ON q1.u` is
+// refused, as a server started with 0 refuses it with ERROR 1435. A schema
+// that is the dialect's default leaves an unqualified table as written, as it
+// reads everywhere else. Elsewhere a
 // trigger name takes no schema, and one is refused: kept, the name was the
 // whole qualified spelling, and the server created a trigger whose name holds
 // a dot. A parser with no dialect keeps the name as written.
@@ -1674,23 +1679,17 @@ func (p *Parser) triggerSchema(nameParts []string, table string) (name, onTable 
 		return "", "", fmt.Errorf("trigger name %s names a schema, and a trigger here is in its table's schema; "+
 			"write the trigger's name alone and qualify its table", written)
 	}
+	key := identifier.ForDialect(p.dialect).TableIdentityKey
 	schema := unquotedNamePart(nameParts[0])
 	ref, ok := tableref.Parse(table)
 	switch {
-	case ok && ref.Qualified && foldedSchema(ref.Schema) != foldedSchema(schema):
+	case ok && ref.Qualified && key(ref.Schema) != key(schema):
 		return "", "", fmt.Errorf("trigger %s is in schema %s and its table %s in schema %s; "+
 			"a trigger has to be in its table's schema", written, schema, table, ref.Schema)
-	case ok && !ref.Qualified && foldedSchema(schema) != foldedSchema(p.target.defaultSchema):
+	case ok && !ref.Qualified && key(schema) != key(p.target.defaultSchema):
 		table = nameParts[0] + "." + table
 	}
 	return nameParts[1], table, nil
-}
-
-// foldedSchema is a schema name as SQLite and a server that folds database
-// names compare it: lower-cased. It is not a case fold: [strings.EqualFold]
-// would also join s and ſ, which both keep apart.
-func foldedSchema(name string) string {
-	return strings.ToLower(name)
 }
 
 // parseTriggerExecuteClause reads the PostgreSQL
