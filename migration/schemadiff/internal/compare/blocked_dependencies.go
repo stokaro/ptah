@@ -7,6 +7,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
@@ -25,9 +26,16 @@ type keptTable struct {
 // keptNeeds is what the tables a comparison keeps need from the database, and
 // the comparison must not drop either.
 type keptNeeds struct {
-	tables    map[tableIdentity]struct{}
+	tables map[tableIdentity]struct{}
+	// functions holds the functions a trigger executes, of which only an
+	// overload without input arguments is needed, and called the functions a
+	// default or a check calls, every overload of which is.
 	functions map[string]struct{}
+	called    map[string]struct{}
 	types     map[string]struct{}
+	// domains holds the feature objects that define a domain, by identity.
+	domains   map[objectidentity.Key]struct{}
+	sequences map[string]struct{}
 	removals  []difftypes.BlockedRemoval
 	// databases holds each database that holds a table in tables.
 	databases HeldDatabases
@@ -61,22 +69,24 @@ func (h HeldDatabases) hold(table keptTable, needer string) {
 // neededByKept returns what the tables in kept need from database that
 // desired does not declare, so the comparison would drop it: each table a
 // foreign key of theirs references, in scope or out of it, each function a
-// trigger of theirs executes, and each enum type a column of theirs has. A
-// table it adds is kept too, so what that table needs is added in turn.
+// trigger of theirs executes, each enum type and domain a column of theirs
+// has, and each sequence and function a column default or a check constraint
+// of theirs names ([neededWalk.defaultSequences], [neededWalk.calledFunctions]).
+// A table it adds is kept too, so what that table needs is added in turn.
 //
 // A kept table stays whole, so the drop of an object it needs fails: MySQL
 // refuses `DROP TABLE t` with Error 3730 while a foreign key of the kept
-// table references t, and PostgreSQL refuses it, and `DROP FUNCTION` of a
-// trigger function, while the kept table's key and trigger depend on them
+// table references t, and PostgreSQL refuses it, and the drop of a function,
+// a type, a domain or a sequence, while the kept table depends on it
 // (stokaro/ptah#6847). Each object returned is recorded as a drop the
 // selection keeps, naming the table that needs it, and so is each database
 // that holds a table kept this way.
 //
-// A function or a type is held only when desired declares nothing with its
-// name, in any schema and with any arguments: one the comparison could pair
-// with a declaration must stay in the comparison, or the plan would create it
-// again. A table coverage would not drop is left alone, as
-// [WithoutBlockedTables] leaves one.
+// A function, a type, a domain or a sequence is held only when desired
+// declares nothing with its name, in any schema and with any arguments: one
+// the comparison could pair with a declaration must stay in the comparison,
+// or the plan would create it again. A table coverage would not drop is left
+// alone, as [WithoutBlockedTables] leaves one.
 func neededByKept(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -92,10 +102,15 @@ func neededByKept(
 		tables:            make(map[string]catalog.Table, len(database.Tables)),
 		declaredFunctions: declaredBareNames(semantics, schemamodelFunctionNames(desired)...),
 		declaredTypes:     declaredBareNames(semantics, schemamodelEnumNames(desired)...),
+		declaredDomains:   declaredBareNames(semantics, schemamodelDomainNames(desired)...),
+		declaredSequences: declaredBareNames(semantics, schemamodelSequenceNames(desired)...),
 		needs: keptNeeds{
 			tables:    make(map[tableIdentity]struct{}),
 			functions: make(map[string]struct{}),
+			called:    make(map[string]struct{}),
 			types:     make(map[string]struct{}),
+			domains:   make(map[objectidentity.Key]struct{}),
+			sequences: make(map[string]struct{}),
 			databases: make(HeldDatabases),
 		},
 	}
@@ -108,8 +123,11 @@ func neededByKept(
 	for queue := kept; len(queue) > 0; {
 		owner := queue[0]
 		queue = append(queue[1:], walk.referencedTables(owner)...)
+		queue = append(queue, walk.defaultSequences(owner)...)
 		walk.triggerFunctions(owner)
+		walk.calledFunctions(owner)
 		walk.columnTypes(owner)
+		walk.columnDomains(owner)
 	}
 	return walk.needs
 }
@@ -128,6 +146,8 @@ type neededWalk struct {
 	tables            map[string]catalog.Table
 	declaredFunctions map[string]bool
 	declaredTypes     map[string]bool
+	declaredDomains   map[string]bool
+	declaredSequences map[string]bool
 	needs             keptNeeds
 }
 
@@ -146,27 +166,37 @@ func (w *neededWalk) referencedTables(owner keptTable) []keptTable {
 		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || !w.owns(owner, constraint.Schema, constraint.TableName) {
 			continue
 		}
-		referenced, ok := w.tables[w.semantics.QualifiedTableIdentityKey(constraint.QualifiedForeignTableName())]
-		if !ok {
-			continue
+		if needed, held := w.holdTable(owner, constraint.QualifiedForeignTableName()); held {
+			added = append(added, needed)
 		}
-		identity := tableMapIdentity(referenced.Schema, referenced.Name, w.dialect, w.semantics)
-		_, isHeld := w.held[identity]
-		_, isDeclared := w.declared[identity]
-		removal := difftypes.TableRemoval{Name: removedTableName(referenced.Schema, referenced.Name, w.dialect)}
-		if isHeld || isDeclared || len(keepPlannedRemovals(w.cov, coverage.Schema, []difftypes.TableRemoval{removal}, tableRemovalSchemaOnly)) == 0 {
-			continue
-		}
-		w.held[identity] = struct{}{}
-		w.needs.tables[identity] = struct{}{}
-		w.needs.removals = append(w.needs.removals, difftypes.BlockedRemoval{
-			Kind: difftypes.BlockedTable, Name: removal.Name, BlockedBy: owner.blocker, NeededBy: owner.name,
-		})
-		needed := keptTable{table: referenced, name: removal.Name, blocker: owner.blocker}
-		w.needs.databases.hold(needed, owner.name)
-		added = append(added, needed)
 	}
 	return added
+}
+
+// holdTable keeps the table database holds under the qualified name, because
+// owner needs it, unless it is kept already, desired declares it or coverage
+// would not drop it. It reports the table it keeps, so what that table needs
+// is kept in turn.
+func (w *neededWalk) holdTable(owner keptTable, qualified string) (keptTable, bool) {
+	table, ok := w.tables[w.semantics.QualifiedTableIdentityKey(qualified)]
+	if !ok {
+		return keptTable{}, false
+	}
+	identity := tableMapIdentity(table.Schema, table.Name, w.dialect, w.semantics)
+	_, isHeld := w.held[identity]
+	_, isDeclared := w.declared[identity]
+	removal := difftypes.TableRemoval{Name: removedTableName(table.Schema, table.Name, w.dialect)}
+	if isHeld || isDeclared || len(keepPlannedRemovals(w.cov, coverage.Schema, []difftypes.TableRemoval{removal}, tableRemovalSchemaOnly)) == 0 {
+		return keptTable{}, false
+	}
+	w.held[identity] = struct{}{}
+	w.needs.tables[identity] = struct{}{}
+	w.needs.removals = append(w.needs.removals, difftypes.BlockedRemoval{
+		Kind: difftypes.BlockedTable, Name: removal.Name, BlockedBy: owner.blocker, NeededBy: owner.name,
+	})
+	needed := keptTable{table: table, name: removal.Name, blocker: owner.blocker}
+	w.needs.databases.hold(needed, owner.name)
+	return needed, true
 }
 
 // triggerFunctions keeps each function a trigger of owner executes, in scope
@@ -179,19 +209,31 @@ func (w *neededWalk) triggerFunctions(owner keptTable) {
 		executed := w.semantics.QualifiedTableIdentityKey(trigger.ExecuteFunction)
 		for _, function := range w.database.Functions {
 			key := w.semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))
-			if !takesNoInput(function) || key != executed || w.declaredFunctions[w.semantics.TableIdentityKey(function.Name)] {
-				continue
+			if takesNoInput(function) && key == executed {
+				w.holdFunction(owner, function, w.needs.functions)
 			}
-			if _, done := w.needs.functions[key]; done {
-				continue
-			}
-			w.needs.functions[key] = struct{}{}
-			w.needs.removals = append(w.needs.removals, difftypes.BlockedRemoval{
-				Kind: difftypes.BlockedFunction, Name: catalog.QualifyTableName(function.Schema, function.Name),
-				BlockedBy: owner.blocker, NeededBy: owner.name,
-			})
 		}
 	}
+}
+
+// holdFunction keeps function, because owner needs it, in into, unless
+// desired declares a function of its name. The drop is recorded once for
+// every overload of the name and both sets.
+func (w *neededWalk) holdFunction(owner keptTable, function catalog.Function, into map[string]struct{}) {
+	if w.declaredFunctions[w.semantics.TableIdentityKey(function.Name)] {
+		return
+	}
+	name := catalog.QualifyTableName(function.Schema, function.Name)
+	key := w.semantics.QualifiedTableIdentityKey(name)
+	_, triggered := w.needs.functions[key]
+	_, called := w.needs.called[key]
+	into[key] = struct{}{}
+	if triggered || called {
+		return
+	}
+	w.needs.removals = append(w.needs.removals, difftypes.BlockedRemoval{
+		Kind: difftypes.BlockedFunction, Name: name, BlockedBy: owner.blocker, NeededBy: owner.name,
+	})
 }
 
 // columnTypes keeps each enum type a column of owner has that desired does
@@ -279,16 +321,26 @@ func schemamodelEnumNames(desired *schemamodel.Database) []string {
 	return names
 }
 
-// withoutNeeds is a copy of database without the functions and enum types
-// needs holds; [withoutTables] takes the tables.
+// withoutNeeds is a copy of database without the functions, enum types,
+// domains and sequences needs holds; [withoutTables] takes the tables.
 func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identifier.Semantics) *catalog.Database {
-	if len(needs.functions) == 0 && len(needs.types) == 0 {
+	if len(needs.functions) == 0 && len(needs.called) == 0 && len(needs.types) == 0 && len(needs.domains) == 0 && len(needs.sequences) == 0 {
 		return database
 	}
 	out := *database
 	out.Functions = without(database.Functions, func(function catalog.Function) bool {
-		_, needed := needs.functions[semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))]
-		return needed && takesNoInput(function)
+		key := semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))
+		_, called := needs.called[key]
+		_, triggered := needs.functions[key]
+		return called || triggered && takesNoInput(function)
+	})
+	out.Sequences = without(database.Sequences, func(sequence catalog.Sequence) bool {
+		_, needed := needs.sequences[semantics.QualifiedTableIdentityKey(sequence.QualifiedName())]
+		return needed
+	})
+	out.FeatureObjects = database.FeatureObjects.Select(func(ref objectidentity.ID) bool {
+		_, needed := needs.domains[ref.Key()]
+		return !needed
 	})
 	out.Enums = without(database.Enums, func(enum catalog.Enum) bool {
 		schema, name := enumParts(enum.Schema, enum.Name)

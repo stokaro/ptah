@@ -144,40 +144,94 @@ func TestMySQLFamilyBlockedTableKeepsTheDatabaseOfATableItReferencesE2E(t *testi
 	}
 }
 
-// On PostgreSQL the trigger of u runs a function in the schema the run reads,
-// and the diff withholds its drop beside the drop of t.
+// On PostgreSQL u references t, and each row gives u one more object it
+// needs in the schema the run reads: the function its trigger runs, a domain
+// a column has, a sequence a default draws from, and a function a default or
+// a check calls. PostgreSQL refuses each of those drops while u stands. The
+// diff withholds the drop beside the drop of t, and what it prints runs.
 func TestPostgreSQLBlockedTableKeepsWhatItNeedsE2E(t *testing.T) {
-	c := qt.New(t)
-	db, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.PostgreSQL))
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() { dbschema.CloseAndWarn(db) })
-	schema := scratchPostgresSchema(c, db)
-	for _, statement := range []string{
-		"CREATE TABLE %s.t (id int PRIMARY KEY)",
-		"CREATE TABLE %[1]s.u (id int PRIMARY KEY, c int, t_id int CONSTRAINT fk_ut REFERENCES %[1]s.t (id))",
-		"CREATE TABLE %s.v (id int PRIMARY KEY)",
-		"CREATE FUNCTION %s.trgfn() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
-		"CREATE TRIGGER trg BEFORE INSERT ON %[1]s.u FOR EACH ROW EXECUTE FUNCTION %[1]s.trgfn()",
-		"INSERT INTO %s.t VALUES (1)",
-		"INSERT INTO %s.u VALUES (1, 42, 1)",
-	} {
-		_, err := db.ExecContext(c.Context(), fmt.Sprintf(statement, schema))
-		c.Assert(err, qt.IsNil)
+	tests := []struct {
+		name string
+		// before creates the object u needs, after creates what of u needs
+		// it once u exists, and columns are u's own; each is formatted with
+		// the schema, which columns names as %[1]s, after u's own %[1]s.
+		before, columns, after string
+		// warning names the object, and kept counts it, formatted with the
+		// schema.
+		warning, kept string
+	}{
+		{
+			name:    "trigger function",
+			before:  "CREATE FUNCTION %s.trgfn() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+			after:   "CREATE TRIGGER trg BEFORE INSERT ON %[1]s.u FOR EACH ROW EXECUTE FUNCTION %[1]s.trgfn()",
+			warning: `warning: cannot drop function "%[1]s.trgfn": table "%[1]s.u" needs it`,
+			kept:    "SELECT COUNT(*) FROM pg_proc WHERE proname = 'trgfn' AND pronamespace = '%s'::regnamespace",
+		},
+		{
+			name:    "domain of a column",
+			before:  "CREATE DOMAIN %s.posint AS int CHECK (VALUE > 0)",
+			columns: ", d %[1]s.posint",
+			warning: `warning: cannot drop domain "%[1]s.posint": table "%[1]s.u" needs it`,
+			kept:    "SELECT COUNT(*) FROM pg_type WHERE typname = 'posint' AND typnamespace = '%s'::regnamespace",
+		},
+		{
+			name:    "sequence of a default",
+			before:  "CREATE SEQUENCE %s.useq",
+			columns: ", s bigint DEFAULT nextval('%[1]s.useq')",
+			warning: `warning: cannot drop sequence "%[1]s.useq": table "%[1]s.u" needs it`,
+			kept:    "SELECT COUNT(*) FROM pg_class WHERE relname = 'useq' AND relkind = 'S' AND relnamespace = '%s'::regnamespace",
+		},
+		{
+			name:    "function of a default",
+			before:  "CREATE FUNCTION %s.dflt() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+			columns: ", f int DEFAULT %[1]s.dflt()",
+			warning: `warning: cannot drop function "%[1]s.dflt": table "%[1]s.u" needs it`,
+			kept:    "SELECT COUNT(*) FROM pg_proc WHERE proname = 'dflt' AND pronamespace = '%s'::regnamespace",
+		},
+		{
+			name:    "function of a check",
+			before:  "CREATE FUNCTION %s.pos(x integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT x > 0'",
+			columns: ", CONSTRAINT u_pos CHECK (%[1]s.pos(id))",
+			warning: `warning: cannot drop function "%[1]s.pos": table "%[1]s.u" needs it`,
+			kept:    "SELECT COUNT(*) FROM pg_proc WHERE proname = 'pos' AND pronamespace = '%s'::regnamespace",
+		},
 	}
-	root := c.TempDir()
-	file := writeFile(c, root, "schema.sql", schema,
-		"CREATE SCHEMA <database>;\nCREATE TABLE <database>.v (id int PRIMARY KEY, w int);\n")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.PostgreSQL))
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { dbschema.CloseAndWarn(db) })
+			schema := scratchPostgresSchema(c, db)
+			statements := slices.DeleteFunc([]string{
+				"CREATE TABLE %s.t (id int PRIMARY KEY)",
+				test.before,
+				"CREATE TABLE %[1]s.u (id int PRIMARY KEY, c int, t_id int CONSTRAINT fk_ut REFERENCES %[1]s.t (id)" + test.columns + ")",
+				"CREATE TABLE %s.v (id int PRIMARY KEY)",
+				test.after,
+				"INSERT INTO %s.t VALUES (1)",
+				"INSERT INTO %s.u (id, c, t_id) VALUES (1, 42, 1)",
+			}, func(statement string) bool { return statement == "" })
+			for _, statement := range statements {
+				_, err := db.ExecContext(c.Context(), fmt.Sprintf(statement, schema))
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			root := c.TempDir()
+			file := writeFile(c, root, "schema.sql", schema,
+				"CREATE SCHEMA <database>;\nCREATE TABLE <database>.v (id int PRIMARY KEY, w int);\n")
 
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root}, "schema", "diff",
-		"--from", dbtarget.URL(c, dbtarget.PostgreSQL), "--to", file, "--schemas", schema, "--exclude", schema+".u.c")
+			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root}, "schema", "diff",
+				"--from", dbtarget.URL(c, dbtarget.PostgreSQL), "--to", file, "--schemas", schema, "--exclude", schema+".u.c")
 
-	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
-	c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(`warning: cannot drop table "%[1]s.t": table "%[1]s.u" needs it`, schema))
-	c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(`warning: cannot drop function "%[1]s.trgfn": table "%[1]s.u" needs it`, schema))
-	c.Assert(result.Stdout, qt.Not(qt.Contains), "DROP")
-	replay(c, db, result.Stdout)
-	c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = '"+schema+
-		"' AND table_name = 'v' AND column_name = 'w'"), qt.Equals, 1)
-	c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM "+schema+".t"), qt.Equals, 1)
-	c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM pg_proc WHERE proname = 'trgfn' AND pronamespace = '"+schema+"'::regnamespace"), qt.Equals, 1)
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
+			c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(`warning: cannot drop table "%[1]s.t": table "%[1]s.u" needs it`, schema))
+			c.Assert(result.Stderr, qt.Contains, fmt.Sprintf(test.warning, schema))
+			c.Assert(result.Stdout, qt.Not(qt.Contains), "DROP")
+			replay(c, db, result.Stdout)
+			c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = '"+schema+
+				"' AND table_name = 'v' AND column_name = 'w'"), qt.Equals, 1)
+			c.Assert(rowValue(c, db, "SELECT COUNT(*) FROM "+schema+".t"), qt.Equals, 1)
+			c.Assert(rowValue(c, db, fmt.Sprintf(test.kept, schema)), qt.Equals, 1)
+		})
+	}
 }

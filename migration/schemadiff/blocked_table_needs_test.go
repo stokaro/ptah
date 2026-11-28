@@ -10,8 +10,10 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/migration/schemadiff"
 )
@@ -379,4 +381,106 @@ func TestCompareWithDatabaseInfo_ComparesATypeTheDesiredSchemaNames(t *testing.T
 	}
 	c.Assert(names, qt.DeepEquals, []string{"public.u", "trgfn", "tag"})
 	c.Assert(diff.EnumsAdded, qt.HasLen, 0)
+}
+
+// heldExpressionNeeds is a PostgreSQL read of public where u has a column of
+// the domain posint, a default drawing from the standalone sequence useq, a
+// default drawing from t2_id_seq, which t2 owns, a default calling dflt and a
+// check calling pos, which has two overloads. Beside them are the domain
+// other_dom, the sequence other_seq and the function other_call, which no
+// table kept needs.
+func heldExpressionNeeds() *catalog.Database {
+	return &catalog.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "public", "posint"), Value: &pgtype.ObservedDomain{BaseType: "integer", Check: "VALUE > 0"}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "public", "other_dom"), Value: &pgtype.ObservedDomain{BaseType: "integer"}},
+		)),
+		FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Observed)),
+		Tables: []catalog.Table{
+			{Schema: "public", Name: "u", Columns: []catalog.Column{
+				{Name: "id", DataType: "integer"}, {Name: "c", DataType: "integer"},
+				{Name: "d", DataType: "integer", UDTName: "int4", DomainName: "posint", DomainSchema: "public", FormattedType: "posint"},
+				{Name: "s", DataType: "bigint", ColumnDefault: new("nextval('public.useq'::regclass)")},
+				{Name: "s2", DataType: "integer", ColumnDefault: new(`nextval('"t2_id_seq"'::regclass)`)},
+				{Name: "f", DataType: "integer", ColumnDefault: new("public.dflt()")},
+			}},
+			{Schema: "public", Name: "t2", Columns: intColumns("id")},
+			{Schema: "public", Name: "v", Columns: intColumns("id")},
+		},
+		Constraints: []catalog.Constraint{
+			{Schema: "public", TableName: "u", Name: "u_c_check", Type: "CHECK", ColumnNames: []string{"c"}, CheckClause: new("(public.pos(c))")},
+		},
+		Sequences: []catalog.Sequence{
+			{Schema: "public", Name: "useq", DataType: "bigint"},
+			{Schema: "public", Name: "t2_id_seq", DataType: "integer", OwnedBy: "public.t2.id"},
+			{Schema: "public", Name: "other_seq", DataType: "bigint"},
+		},
+		Functions: []catalog.Function{
+			{Schema: "public", Name: "dflt", Returns: "integer", Language: "sql", Body: "SELECT 1", IdentityArguments: new("")},
+			{Schema: "public", Name: "pos", Parameters: "x integer", Returns: "boolean", Language: "sql", Body: "SELECT x > 0", IdentityArguments: new("x integer")},
+			{Schema: "public", Name: "pos", Parameters: "x bigint", Returns: "boolean", Language: "sql", Body: "SELECT x > 0", IdentityArguments: new("x bigint")},
+			{Schema: "public", Name: "other_call", Returns: "integer", Language: "sql", Body: "SELECT 2", IdentityArguments: new("")},
+		},
+	}
+}
+
+// TestCompareWithDatabaseInfo_KeepsWhatTheColumnsOfABlockedTableName keeps
+// the domain a column of u has, the sequences its defaults draw from, by
+// keeping t2 for the one t2 owns, and every overload of the functions its
+// default and its check call. PostgreSQL refuses each of those drops while u
+// depends on the object. What nothing kept names is still dropped.
+func TestCompareWithDatabaseInfo_KeepsWhatTheColumnsOfABlockedTableName(t *testing.T) {
+	c := qt.New(t)
+	desired := onlyV("public")
+	desired.FeatureCoverage = must.Must(pgtype.CompleteCoverage(schemaext.Desired))
+
+	diff := compareBlockingU(c, platform.Postgres, "public", desired, heldExpressionNeeds())
+
+	blocker := catalog.SelectionBlocker{Object: "column public.u.c", Cause: catalog.SelectionExcluded, Pattern: "u"}
+	c.Assert(diff.RemovalsBlocked, qt.DeepEquals, []difftypes.BlockedRemoval{
+		{Kind: difftypes.BlockedTable, Name: "public.u", BlockedBy: blocker},
+		{Kind: difftypes.BlockedDomain, Name: "public.posint", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedFunction, Name: "public.dflt", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedFunction, Name: "public.pos", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedSequence, Name: "public.useq", BlockedBy: blocker, NeededBy: "public.u"},
+		{Kind: difftypes.BlockedTable, Name: "public.t2", BlockedBy: blocker, NeededBy: "public.u"},
+	})
+	c.Assert(diff.TablesRemoved, qt.HasLen, 0)
+	c.Assert(diff.SequencesRemoved.Names(), qt.DeepEquals, []string{"public.other_seq"})
+	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"public.other_call"})
+	c.Assert(featureChangeNames(diff), qt.DeepEquals, []string{"other_dom"})
+}
+
+// TestCompareWithDatabaseInfo_ComparesWhatTheDesiredSchemaNamesForAColumn
+// leaves the domain, the sequence and the function the desired schema
+// declares in the comparison: taken out, each would read as missing and the
+// plan would create it again.
+func TestCompareWithDatabaseInfo_ComparesWhatTheDesiredSchemaNamesForAColumn(t *testing.T) {
+	c := qt.New(t)
+	desired := onlyV("public")
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(schemaext.Object{
+		Ref: pgtype.Ref(pgtype.DomainKind, "public", "posint"), Value: &pgtype.DesiredDomain{BaseType: "INTEGER", Check: "VALUE > 0"},
+	}))
+	desired.FeatureCoverage = must.Must(pgtype.CompleteCoverage(schemaext.Desired))
+	desired.Sequences = []schemamodel.Sequence{{Name: "useq", Schema: "public", AsType: "bigint"}}
+	desired.Functions = []schemamodel.Function{{Name: "public.dflt", Returns: "integer", Language: "sql", Body: "SELECT 1"}}
+
+	diff := compareBlockingU(c, platform.Postgres, "public", desired, heldExpressionNeeds())
+
+	names := make([]string, 0, len(diff.RemovalsBlocked))
+	for _, removal := range diff.RemovalsBlocked {
+		names = append(names, removal.Name)
+	}
+	c.Assert(names, qt.DeepEquals, []string{"public.u", "public.pos", "public.t2"})
+	c.Assert(diff.SequencesAdded, qt.HasLen, 0)
+	c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
+}
+
+// featureChangeNames are the names of the feature objects diff changes.
+func featureChangeNames(diff *difftypes.SchemaDiff) []string {
+	names := make([]string, 0, len(diff.FeatureChanges))
+	for _, change := range diff.FeatureChanges {
+		names = append(names, change.Subject.Name.Source)
+	}
+	return names
 }

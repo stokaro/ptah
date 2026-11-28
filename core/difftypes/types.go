@@ -1651,17 +1651,23 @@ const (
 	BlockedDatabase = "database"
 	// BlockedTable is a table.
 	BlockedTable = "table"
-	// BlockedFunction is a function a kept table's trigger executes.
+	// BlockedFunction is a function a kept table's trigger executes, or one
+	// a column default or a check constraint of a kept table calls.
 	BlockedFunction = "function"
 	// BlockedType is an enum type a column of a kept table has.
 	BlockedType = "type"
+	// BlockedDomain is a domain a column of a kept table is declared with.
+	BlockedDomain = "domain"
+	// BlockedSequence is a sequence a column default of a kept table draws
+	// values from.
+	BlockedSequence = "sequence"
 )
 
 // BlockedRemoval is one drop a comparison withheld; see
 // [SchemaDiff.RemovalsBlocked].
 type BlockedRemoval struct {
-	// Kind is [BlockedDatabase], [BlockedTable], [BlockedFunction] or
-	// [BlockedType].
+	// Kind is [BlockedDatabase], [BlockedTable], [BlockedFunction],
+	// [BlockedType], [BlockedDomain] or [BlockedSequence].
 	Kind string `json:"kind"`
 	// Name is the object, spelled as the plan would name it in its DROP.
 	Name string `json:"name"`
