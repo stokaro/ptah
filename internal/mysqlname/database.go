@@ -1,7 +1,5 @@
 package mysqlname
 
-import "strings"
-
 // foldsNames is true on a server that folds database and table names, which
 // holds no two databases that differ in case: lower_case_table_names 1 stores
 // names in lower case, and 2 stores them as written and looks them up in lower
@@ -28,13 +26,12 @@ const FoldsNamesQuery = "SELECT " + foldsNames
 // is on, and the role keeps SELECT. Measured on MySQL 26.10.0 and MariaDB
 // 12.3.3.
 //
-// The fold lower-cases both names with [strings.ToLower], as the server
-// lower-cases a name it stores or looks up. It does not use
-// [strings.EqualFold], which also joins letters that only case folding
-// relates, such as ſ and s: measured on MySQL 8.4.13 and 26.10.0 and on
-// MariaDB 11.8.9 and 12.3.3, all with lower_case_table_names=1, the server
-// holds the databases s and ſ apart. The non-ASCII pairs a server's character
-// set lower-cases otherwise are not modeled.
+// The fold lower-cases both names as the server lower-cases a name it stores
+// or looks up ([Lowered]). Neither [strings.ToLower] nor [strings.EqualFold]
+// is that rule: the first also joins ẞ and ß, and the second s and ſ, and
+// measured on MySQL 8.4.13 and 26.10.0 and on MariaDB 11.8.9 and 12.3.3, all
+// with lower_case_table_names=1, the server holds the databases of each pair
+// apart.
 type Names struct {
 	folds bool
 }
@@ -48,14 +45,7 @@ func NamesOf(folds bool) Names {
 // Same reports whether left and right name the same database, or the same
 // table of one database, under the rule.
 func (n Names) Same(left, right string) bool {
-	return left == right || n.folds && lowered(left) == lowered(right)
-}
-
-// lowered is name as a server that folds names stores it and looks it up. It
-// is not a case fold: [strings.EqualFold] would also join s and ſ, which the
-// server keeps apart.
-func lowered(name string) string {
-	return strings.ToLower(name)
+	return left == right || n.folds && Lowered(left) == Lowered(right)
 }
 
 // SameDatabase is a SQL predicate that left and right name the same database,

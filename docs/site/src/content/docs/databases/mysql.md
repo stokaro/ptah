@@ -2048,11 +2048,22 @@ folds names, `--schemas s` reads `s` and not `ſ`, a lower-case letter of its
 own. The same holds on MySQL and MariaDB, whatever order the names are listed
 in.
 
+The server lowers a name by its own case table, which is older than current
+Unicode, and Ptah lowers by the same table. It turns `İ`, the Kelvin sign and
+the Ohm sign into `i`, `k` and `ω`, and keeps `ẞ` (U+1E9E), `ϴ` (U+03F4) and
+`Ꞵ` (U+A7B4) as they are, so the tables `ẞ` and `ß` are two tables. Measured
+over every character a MySQL name may hold, on MySQL 8.4.13 and 26.10.0 and
+MariaDB 11.8.9 and 12.3.3.
+
 An `--include` or `--exclude` pattern follows the same rule. On a server that
 folds names, `--exclude Sales.u` and `--exclude sales.U` both name the table
 `sales.u`, as the server reads it, and `--include T` selects `t`. Both names are
-lower-cased, so `ſ` still matches only `ſ`. With `lower_case_table_names=0` a
-pattern is matched byte for byte, and `--exclude Sales.u` names no table
+lowered by the server's table, so `--include ß` selects `ß` and not `ẞ`, and
+`ſ` still matches only `ſ`. A read that holds two names this rule lowers to one
+shows a server that lowers by another table, and a selector that meets both is
+refused rather than applied to each.
+
+With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
 `sales.u`. A pattern that names nothing is refused by the apply, as it refuses
 every exclusion that protects nothing; `migrations plan` and `migrations
 generate` warn about it instead. Where no connection says how the server

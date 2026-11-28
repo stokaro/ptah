@@ -171,3 +171,145 @@ func TestScopeResources_OnAServerThatFoldsNames(t *testing.T) {
 		})
 	}
 }
+
+// sharpSServer is a read of m_sales holding ß, ẞ and w, as a server that
+// folds names stores them: its case table keeps the capital sharp s as it is
+// (measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3).
+func sharpSServer() *catalog.Database {
+	return &catalog.Database{Tables: []catalog.Table{
+		{Schema: "m_sales", Name: "ß"}, {Schema: "m_sales", Name: "ẞ"}, {Schema: "m_sales", Name: "w"},
+	}}
+}
+
+// sharpSScope is the scope of a run on the URL's database m_sales of a server
+// that folds names.
+func sharpSScope(include, exclude []string) atlasfilter.Scope {
+	return atlasfilter.Scope{
+		Selections: ownerSelections(), Include: include, Exclude: exclude, DefaultSchema: "m_sales", Dialect: "mysql",
+		NameFolding: catalog.NameFoldingFolds,
+	}
+}
+
+// TestScope_OnAServerThatFoldsNames_ServersCaseTable meets a name as the
+// server lowers it, and not as Go's case table does: Go lowers ẞ to ß, and a
+// selector lowered that way meets both tables, so `--include ß` would keep ẞ
+// in scope and the plan would drop it.
+func TestScope_OnAServerThatFoldsNames_ServersCaseTable(t *testing.T) {
+	tests := []struct {
+		name             string
+		include, exclude []string
+		want             []string
+	}{
+		{name: "include the sharp s", include: []string{"ß"}, want: []string{"ß"}},
+		{name: "include the capital sharp s", include: []string{"ẞ"}, want: []string{"ẞ"}},
+		{name: "exclude the sharp s", exclude: []string{"ß"}, want: []string{"ẞ", "w"}},
+		{name: "include W", include: []string{"W"}, want: []string{"w"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			scoped, err := atlasfilter.ScopeDatabase(sharpSServer(), sharpSScope(test.include, test.exclude))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(readTableNames(scoped), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestScopeResources_OnAServerThatFoldsNames_ServersCaseTable is the same
+// rule in a cleanup: `schema clean --include ß` drops ß and keeps ẞ.
+func TestScopeResources_OnAServerThatFoldsNames_ServersCaseTable(t *testing.T) {
+	c := qt.New(t)
+	resources := []atlasfilter.Resource{
+		{Types: []string{"table"}, Name: "ß"}, {Types: []string{"table"}, Name: "ẞ"}, {Types: []string{"table"}, Name: "w"},
+	}
+
+	selected, err := atlasfilter.ScopeResources(resources, sharpSScope([]string{"ß"}, nil))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(selected, qt.DeepEquals, []bool{true, false, false})
+}
+
+// namesakeServer is a read of m_sales holding T, t and w. A server whose case
+// table Ptah models holds no such pair while it folds names; one that holds it
+// lowers names by another table, as MariaDB does with tables created before a
+// restart with another lower_case_table_names.
+func namesakeServer() *catalog.Database {
+	return &catalog.Database{Tables: []catalog.Table{
+		{Schema: "m_sales", Name: "T"}, {Schema: "m_sales", Name: "t"}, {Schema: "m_sales", Name: "w"},
+	}}
+}
+
+// namesakeResources are the tables of [namesakeServer] as cleanup resources.
+func namesakeResources() []atlasfilter.Resource {
+	return []atlasfilter.Resource{
+		{Types: []string{"table"}, Name: "T"}, {Types: []string{"table"}, Name: "t"}, {Types: []string{"table"}, Name: "w"},
+	}
+}
+
+// TestScope_FoldedNamesakes_FailurePath refuses a folded selector that meets
+// two names the server holds apart: both existing proves the server does not
+// read them as one, and matched to both, a selection keeps or leaves out a
+// table the selector does not name.
+func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
+	want := &atlasfilter.FoldedNamesakeError{Selector: "t", Names: []string{"m_sales.T", "m_sales.t"}}
+	message := `selector "t" meets "m_sales.T" and "m_sales.t", which the server holds as separate names although ` +
+		`Ptah lowers them to one; the server lowers names by another case table than Ptah models, so the selection ` +
+		`is refused rather than applied to each`
+
+	t.Run("exclude", func(t *testing.T) {
+		c := qt.New(t)
+
+		scoped, _, err := atlasfilter.ScopeDatabaseReport(namesakeServer(), sharpSScope(nil, []string{"t"}))
+
+		var refused *atlasfilter.FoldedNamesakeError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused, qt.DeepEquals, want)
+		c.Assert(err, qt.ErrorMatches, message)
+		c.Assert(scoped, qt.IsNil)
+	})
+	t.Run("include", func(t *testing.T) {
+		c := qt.New(t)
+
+		scoped, err := atlasfilter.ScopeDatabase(namesakeServer(), sharpSScope([]string{"t"}, nil))
+
+		var refused *atlasfilter.FoldedNamesakeError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused, qt.DeepEquals, want)
+		c.Assert(scoped, qt.IsNil)
+	})
+	t.Run("cleanup", func(t *testing.T) {
+		c := qt.New(t)
+
+		selected, err := atlasfilter.ScopeResources(namesakeResources(), sharpSScope([]string{"t"}, nil))
+
+		var refused *atlasfilter.FoldedNamesakeError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused, qt.DeepEquals, want)
+		c.Assert(selected, qt.IsNil)
+	})
+}
+
+// TestScope_FoldedNamesakes_HappyPath applies a selector that meets neither
+// name of the pair, and any selector on a server that keeps names apart.
+func TestScope_FoldedNamesakes_HappyPath(t *testing.T) {
+	t.Run("a selector that meets neither", func(t *testing.T) {
+		c := qt.New(t)
+
+		scoped, err := atlasfilter.ScopeDatabase(namesakeServer(), sharpSScope(nil, []string{"W"}))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(readTableNames(scoped), qt.DeepEquals, []string{"T", "t"})
+	})
+	t.Run("a server that keeps names apart", func(t *testing.T) {
+		c := qt.New(t)
+		scope := sharpSScope(nil, []string{"t"})
+		scope.NameFolding = catalog.NameFoldingExact
+
+		scoped, err := atlasfilter.ScopeDatabase(namesakeServer(), scope)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(readTableNames(scoped), qt.DeepEquals, []string{"T", "w"})
+	})
+}

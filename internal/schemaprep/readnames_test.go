@@ -321,8 +321,11 @@ func TestRespellReadNames_FailurePath(t *testing.T) {
 	}
 }
 
-// The same name declared twice in one spelling, and one name declared in two
-// databases, are no pair a server that folds names reads as one.
+// The same name declared twice in one spelling, one name declared in two
+// databases, and two names the server's case table keeps apart are no pair a
+// server that folds names reads as one. The server keeps ẞ as it is where
+// strings.ToLower lowers it to ß (measured on MySQL 8.4.13 and 26.10.0 and
+// MariaDB 11.8.9 and 12.3.3 with lower_case_table_names=1).
 func TestRespellReadNames_KeepsDeclarationsThatAreNoPair(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -338,6 +341,11 @@ func TestRespellReadNames_KeepsDeclarationsThatAreNoPair(t *testing.T) {
 			name:     "one name in two databases",
 			database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "parts", Schema: "fa"}, {Name: "Parts", Schema: "fb"}}},
 			read:     schemaprep.ReadNames{Databases: []string{"fa", "fb"}},
+		},
+		{
+			name:     "two tables the server's case table keeps apart",
+			database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "ß"}, {Name: "ẞ"}}},
+			read:     schemaprep.ReadNames{Session: "fa"},
 		},
 		{
 			name:     "one database declared twice",

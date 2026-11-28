@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/indexbacking"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
@@ -132,6 +133,11 @@ func excludeDatabase(
 		return schema, unfilteredReport(filters), nil
 	}
 	foldPatterns(filters, target.nameFolding)
+	if target.nameFolding == catalog.NameFoldingFolds {
+		if err := refuseFoldedNamesakes(filters, heldDatabaseNames(schema, defaultSchema)); err != nil {
+			return nil, ExcludeReport{}, err
+		}
+	}
 
 	state := newDatabaseExclusion(filters, patternScope, defaultSchema, words, target)
 	filtered, err := state.exclude(schema, target, bindings)
@@ -989,7 +995,7 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 	}
 	for _, name := range names {
 		if p.folded {
-			name = strings.ToLower(name)
+			name = mysqlname.Lowered(name)
 		}
 		if globMatch(p.glob, name) {
 			return true

@@ -51,7 +51,7 @@ func FoldingRule(folding catalog.NameFolding) NameRule {
 	}
 	return NameRule{
 		same:   mysqlname.NamesOf(true).Same,
-		key:    strings.ToLower,
+		key:    mysqlname.Lowered,
 		known:  folding == catalog.NameFoldingFolds,
 		bodies: true,
 		schema: "database",

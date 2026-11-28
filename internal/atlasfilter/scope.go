@@ -83,9 +83,11 @@ type Scope struct {
 	ForeignKeyIndexes schemacomparison.ForeignKeyIndexes
 	// NameFolding is how the target compares database and table names,
 	// [catalog.ServerInfo.NameFolding]. On a target that folds them, every
-	// selector of Include and Exclude meets a name without regard to letter
-	// case, as the server reads it; see [foldPatterns]. Every other value
-	// meets a name as written.
+	// selector of Include and Exclude meets a name lowered by the server's
+	// own case table, as the server reads it, and a selector that meets two
+	// names the state holds apart while that table lowers them to one is
+	// refused; see [foldPatterns]. Every other value meets a name as
+	// written.
 	NameFolding catalog.NameFolding
 	// Requirements are the objects a comparison keeps on both of its sides
 	// because a kept object of its desired side requires them, though no
@@ -227,6 +229,11 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 	}
 	foldPatterns(selectors, scope.NameFolding)
 	foldPatterns(patterns, scope.NameFolding)
+	if scope.NameFolding == catalog.NameFoldingFolds {
+		if err := refuseFoldedNamesakes(slices.Concat(selectors, patterns), heldResourceNames(resources, scope.DefaultSchema)); err != nil {
+			return nil, err
+		}
+	}
 	selection := newScopeSelection(scope, selectors)
 	selected := make([]bool, len(resources))
 	for i, resource := range resources {
@@ -662,7 +669,7 @@ func ScopeGeneratedSelectionReport(
 		selection.fold = scope.fold()
 		return selection.projectGenerated(db)
 	}
-	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope)
+	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope, nil)
 }
 
 // scopeReport is the composition order both projections follow, with the three
@@ -673,13 +680,17 @@ func ScopeGeneratedSelectionReport(
 //
 // validate receives the state, its projection before the exclusion and the
 // final result, so it can tell a table the exclusion left out from one the
-// positive selection did not pick.
+// positive selection did not pick. held lists the database and relation names
+// a state holds, which a folded selector is refused for meeting two of
+// ([refuseFoldedNamesakes]); nil asks nothing, as for a generated state, whose
+// two spellings of one name the comparison refuses before any selection.
 func scopeReport[T any](
 	db *T,
 	scope Scope,
 	exclude func(*T, Scope) (*T, ExcludeReport, error),
 	project func(*scopeSelection, *T) (*T, error),
 	validate func(original, projected, final *T, selection *scopeSelection) error,
+	held func(*T) []heldName,
 ) (*T, ScopeReports, error) {
 	if !scope.Positive() {
 		filtered, report, err := exclude(db, scope)
@@ -695,6 +706,11 @@ func scopeReport[T any](
 	foldPatterns(selectors, scope.NameFolding)
 	if db == nil {
 		return nil, ScopeReports{}, nil
+	}
+	if held != nil && scope.NameFolding == catalog.NameFoldingFolds {
+		if err := refuseFoldedNamesakes(selectors, held(db)); err != nil {
+			return nil, ScopeReports{}, err
+		}
 	}
 	_, report, err := exclude(db, scope)
 	if err != nil {
@@ -744,8 +760,9 @@ func ScopeDatabaseSelectionReport(
 	db *catalog.Database,
 	scope Scope,
 ) (*catalog.Database, ScopeReports, error) {
+	held := func(db *catalog.Database) []heldName { return heldDatabaseNames(db, scope.DefaultSchema) }
 	return scopeReport(db, scope, ExcludeDatabaseScopeReport,
-		(*scopeSelection).projectDatabase, validateDatabaseScope)
+		(*scopeSelection).projectDatabase, validateDatabaseScope, held)
 }
 
 // scopeSelection carries the parsed positive selection during one projection.
