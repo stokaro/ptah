@@ -36,6 +36,12 @@ type postgresCleanupCatalog struct{}
 // drops and the schema reader does not describe, and the default privileges
 // the cleanup revokes. A blank schema is public, and any other keeps its
 // bytes.
+//
+// An object an extension owns is left out: it goes with its extension, and
+// the server refuses to drop it alone. Measured on PostgreSQL 18.7 with citext
+// and pg_trgm in public, listing them made a plan of 49 changes, 46 of them
+// drops of the extensions' operators, operator classes and families, and
+// citext's min and max aggregates, which the apply then refused.
 func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, schema string) ([]dbreset.CleanupObject, error) {
 	if strings.TrimSpace(schema) == "" {
 		schema = "public"
@@ -73,7 +79,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 			LEFT JOIN pg_attribute owner_col ON owner_col.attrelid = dep.refobjid
 				AND owner_col.attnum = dep.refobjsubid
 			LEFT JOIN pg_type owner_col_type ON owner_col_type.oid = owner_col.atttypid
-			WHERE n.nspname = $1 AND c.relkind = 'S'
+			WHERE n.nspname = $1 AND c.relkind = 'S'`+notExtensionMember("pg_class", "c.oid")+`
 		),
 		runtime_objects AS (
 			SELECT
@@ -98,7 +104,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 				format('DROP FOREIGN TABLE IF EXISTS %I.%I RESTRICT', n.nspname, c.relname)
 			FROM pg_class c
 			JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE n.nspname = $1 AND c.relkind = 'f'
+			WHERE n.nspname = $1 AND c.relkind = 'f'`+notExtensionMember("pg_class", "c.oid")+`
 
 			UNION ALL
 
@@ -134,7 +140,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 				WHERE d.classid = 'pg_proc'::regclass
 				  AND d.objid = p.oid
 				  AND d.deptype = 'i'
-			  )
+			  )`+notExtensionMember("pg_proc", "p.oid")+`
 
 			UNION ALL
 
@@ -149,7 +155,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 			FROM pg_opclass opc
 			JOIN pg_am am ON am.oid = opc.opcmethod
 			JOIN pg_namespace n ON n.oid = opc.opcnamespace
-			WHERE n.nspname = $1
+			WHERE n.nspname = $1`+notExtensionMember("pg_opclass", "opc.oid")+`
 
 			UNION ALL
 
@@ -164,7 +170,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 			FROM pg_opfamily opf
 			JOIN pg_am am ON am.oid = opf.opfmethod
 			JOIN pg_namespace n ON n.oid = opf.opfnamespace
-			WHERE n.nspname = $1
+			WHERE n.nspname = $1`+notExtensionMember("pg_opfamily", "opf.oid")+`
 
 			UNION ALL
 
@@ -184,7 +190,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 					CASE WHEN o.oprleft = 0 THEN 'NONE' ELSE format_type(o.oprleft, NULL) END AS leftarg,
 					CASE WHEN o.oprright = 0 THEN 'NONE' ELSE format_type(o.oprright, NULL) END AS rightarg
 			) operator_args
-			WHERE n.nspname = $1
+			WHERE n.nspname = $1`+notExtensionMember("pg_operator", "o.oid")+`
 
 			UNION ALL
 
@@ -198,7 +204,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 				format('DROP COLLATION IF EXISTS %I.%I RESTRICT', n.nspname, c.collname)
 			FROM pg_collation c
 			JOIN pg_namespace n ON n.oid = c.collnamespace
-			WHERE n.nspname = $1
+			WHERE n.nspname = $1`+notExtensionMember("pg_collation", "c.oid")+`
 		)
 		SELECT object_kind, object_schema, object_name, selector_name, is_implicit, owner_table, drop_statement
 		FROM runtime_objects
@@ -242,6 +248,19 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 		return nil, err
 	}
 	return append(objects, revokes...), nil
+}
+
+// notExtensionMember is the condition that leaves out an object of
+// catalogTable, whose oid is oid, that an extension owns.
+func notExtensionMember(catalogTable, oid string) string {
+	return `
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM pg_depend member
+				WHERE member.classid = '` + catalogTable + `'::regclass
+				  AND member.objid = ` + oid + `
+				  AND member.deptype = 'e'
+			  )`
 }
 
 // cleanupObjectKinds are the kinds the runtime query reports, each the plan's
