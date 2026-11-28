@@ -38,8 +38,11 @@ The seed ledger `schema_seeds` follows the same schema, with the same refusal
 (`trackerTable` and `refuseStrandedLedger` in `migration/seeder`). Like the
 migrator, it counts a table in the default schema only with the ledger's
 columns, and a table in the schema it keeps the ledger in by name alone. A
-refusal names the flag of the binary that ran, which `ptah-compat` attaches to
-the command's context (`internal/historyflag`). The dialect's tracker statement names the table through
+refusal names the flag of the binary that ran: `ptah-compat` attaches its
+surface to the command's context (`internal/clisurface`), and the migrator
+reads the schema flag and the engine setting it names from there. Every tag
+operation runs the history refusal first (`refuseStrandedHistory`), because
+the tag table sits beside the history. The dialect's tracker statement names the table through
 the `descriptor.TrackerTable` placeholders.
 
 The parameter does not move where the server creates a name written without a

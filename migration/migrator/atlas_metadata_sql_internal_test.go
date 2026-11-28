@@ -732,7 +732,9 @@ func TestAtlasRevisionsTableDDL_MySQLKeepsInnoDBWithoutAFlag(t *testing.T) {
 //
 // Every other engine has a table engine whether or not the statement says so,
 // and PostgreSQL has no such clause at all -- appending one would make the
-// statement invalid rather than explicit.
+// statement invalid rather than explicit. An engine given there renders
+// nothing; the migrator refuses it before any statement runs
+// (revisionEngineRefusal).
 func TestRevisionEngineClauseFor_NamesOneOnlyWhereItMeansSomething(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -745,7 +747,8 @@ func TestRevisionEngineClauseFor_NamesOneOnlyWhereItMeansSomething(t *testing.T)
 		{name: "mysql keeps InnoDB", dialect: platform.MySQL, want: " ENGINE=InnoDB"},
 		{name: "postgres names none", dialect: platform.Postgres, want: ""},
 		{name: "sqlite names none", dialect: platform.SQLite, want: ""},
-		{name: "an engine given for a dialect with no clause still wins", dialect: platform.Postgres, engine: "MergeTree", want: " ENGINE = MergeTree"},
+		{name: "an engine given for postgres renders none", dialect: platform.Postgres, engine: "MergeTree", want: ""},
+		{name: "an engine given for sqlite renders none", dialect: platform.SQLite, engine: "InnoDB", want: ""},
 	}
 
 	for _, test := range tests {

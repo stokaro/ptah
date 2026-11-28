@@ -1825,10 +1825,11 @@ Whichever command creates the table decides its engine, so both of these hold:
   that already exists, so whichever command ran first decided it.
 - **An engine the revision table cannot be is refused before any statement
   runs.** On MySQL and MariaDB it must be InnoDB, which is the only engine that
-  records an applied migration when the statement around it fails; SQL Server's
-  revision table has no engine clause at all. The refusal happens first because
-  MySQL DDL commits: rejecting the table afterwards would leave one Ptah will
-  neither use nor recreate.
+  records an applied migration when the statement around it fails. Only
+  ClickHouse and the MySQL family take an engine clause, so on PostgreSQL,
+  CockroachDB, YugabyteDB, SQLite, SQL Server and Oracle any engine is refused.
+  The refusal happens first because MySQL DDL commits: rejecting the table
+  afterwards would leave one Ptah will neither use nor recreate.
 
 ## Atlas revision metadata
 

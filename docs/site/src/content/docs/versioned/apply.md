@@ -1295,7 +1295,9 @@ scripts. `ptah migrations up` supports:
   `ReplicatedMergeTree(...)` or the migration history lives on one node while
   every replica reports itself consistent; see
   [the ClickHouse revision table's storage engine](../../databases/clickhouse/#the-revision-tables-storage-engine).
-  An engine the revision table cannot be is refused before any statement runs.
+  An engine the revision table cannot be is refused before any statement runs:
+  only ClickHouse and the MySQL family take an engine clause, and the MySQL
+  family takes InnoDB alone.
 
 A command hook runs with `PTAH_DB_URL`, `PTAH_DIALECT`, `PTAH_CURRENT_VERSION`
 and `PTAH_TARGET_VERSION` in its environment: the version the database records

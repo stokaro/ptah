@@ -115,6 +115,9 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 	if err != nil {
 		return err
 	}
+	if err := m.refuseStrandedHistory(ctx); err != nil {
+		return err
+	}
 	store, err := m.conn.MigrationTagsStore()
 	if err != nil {
 		return err
@@ -148,8 +151,15 @@ func (m *Migrator) upsertMigrationTagSQL() string {
 // version zero. Zero is a real schema version -- an empty database -- so a
 // caller that could not tell the two apart would revert everything when it
 // meant to report a typo.
+//
+// Like every tag operation, it first refuses a run whose tables would miss a
+// revision history kept in another schema, as Initialize does: the tag table
+// stands beside that history, so the lookup would report the tag as not found.
 func (m *Migrator) ResolveMigrationTag(ctx context.Context, tag string) (int64, error) {
 	if err := m.refuseTagsUnderPositions(); err != nil {
+		return 0, err
+	}
+	if err := m.refuseStrandedHistory(ctx); err != nil {
 		return 0, err
 	}
 	return m.resolveMigrationTag(ctx, tag)
@@ -207,6 +217,9 @@ func (m *Migrator) resolveMigrationTag(ctx context.Context, tag string) (int64, 
 // never been tagged has no tags, and reporting that as an error would make
 // `migrations status` fail on every project that does not use them.
 func (m *Migrator) MigrationTags(ctx context.Context) ([]MigrationTag, error) {
+	if err := m.refuseStrandedHistory(ctx); err != nil {
+		return nil, err
+	}
 	store, err := m.conn.MigrationTagsStore()
 	if err != nil {
 		return nil, err
@@ -254,6 +267,9 @@ func (m *Migrator) MigrationTags(ctx context.Context) ([]MigrationTag, error) {
 func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 	normalized, err := normalizeMigrationTag(tag)
 	if err != nil {
+		return err
+	}
+	if err := m.refuseStrandedHistory(ctx); err != nil {
 		return err
 	}
 	store, err := m.conn.MigrationTagsStore()

@@ -4,8 +4,25 @@ import (
 	"context"
 	"fmt"
 
-	"ptah.run/internal/historyflag"
+	"ptah.run/internal/clisurface"
 )
+
+// refuseStrandedHistory refuses a read of the migrator's tables that would
+// miss a revision history kept in another schema: an Atlas-layout history in
+// the schema of the search path ([Migrator.refuseStrandedAtlasHistory]), or a
+// history in the schema the connection works in
+// ([Migrator.refuseStrandedConnectionHistory]).
+//
+// Initialize runs it before any statement, and so does every tag operation,
+// which reads and writes the tag table beside the revision table. Without it
+// a rollback by tag reports a tag recorded beside the history as not found,
+// and a tag listing reports none.
+func (m *Migrator) refuseStrandedHistory(ctx context.Context) error {
+	if err := m.refuseStrandedAtlasHistory(ctx); err != nil {
+		return err
+	}
+	return m.refuseStrandedConnectionHistory(ctx)
+}
 
 // refuseStrandedConnectionHistory refuses a run that would read an empty
 // revision table in the connection's metadata schema while a revision history
@@ -25,7 +42,7 @@ import (
 // golang-migrate's schema_migrations. It holds no history this run could lose,
 // so the run starts its own history in the metadata schema.
 //
-// The refusal names the flag of the binary the caller ran ([historyflag]).
+// The refusal names the flag of the surface the caller ran ([clisurface]).
 // The fresh history it offers last suits a second project in the same
 // database; for this one it applies every migration again, and the refusal
 // says so.
@@ -56,7 +73,7 @@ func (m *Migrator) refuseStrandedConnectionHistory(ctx context.Context) error {
 	if !inConnected {
 		return nil
 	}
-	flag := historyflag.From(ctx)
+	flag := clisurface.From(ctx).SchemaFlag()
 	return fmt.Errorf(
 		"found revision table %q in schema %q, the default schema of the connection's user, and none in schema %q, "+
 			"where this run keeps and reads it: pass %s %s, or add schema=%s to the URL, to keep using the table where "+

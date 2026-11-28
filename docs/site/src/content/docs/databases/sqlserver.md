@@ -86,6 +86,11 @@ tables into `dbo`. Passing `--migrations-schema dbo` starts a new history in
 `dbo`, which applies every migration again: it suits a second project in the
 same database, not this one.
 
+The tag table sits beside the history, so the same refusal comes before a tag
+is read or written: `ptah migrations down --to-tag`, `ptah migrations tag` and
+`ptah-compat migrate down --to-tag` refuse rather than report a tag kept in
+`app` as not found.
+
 Only a table with the columns of Ptah's or Atlas's revision table in the
 default schema counts as a history. A table of the same name that another tool
 keeps there, such as golang-migrate's `schema_migrations`, is left alone, and
@@ -104,8 +109,10 @@ schema of the connection's user holds one with the ledger's columns: add
 `schema=app` to the URL to keep the ledger where it is, or move the table into
 `dbo`. Adding `schema=dbo` starts a new ledger in `dbo`, which applies every
 seed again. A table named `schema_seeds` in `dbo` is the ledger the run reads,
-whatever its columns, so one without them fails the run on the first column it
-lacks. A user who cannot create the table in `dbo` is told to add `schema=app`.
+whatever its columns, so one without them fails the run, and the server's error
+names every missing column the run reads: `seed_path`, `checksum` and
+`applied_at`. A user who cannot create the table in `dbo` is told to add
+`schema=app`.
 
 ## Supported surface
 

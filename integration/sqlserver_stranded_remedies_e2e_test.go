@@ -159,8 +159,9 @@ func TestSeedSQLServerStrandedLedgerRemediesE2E(t *testing.T) {
 // TestSeedSQLServerReadsAForeignTableInDboE2E keeps a ledger in app, through
 // schema=app, and puts a table named like the ledger with none of its columns
 // in dbo. dbo is where the run reads, so the run does not refuse with
-// remedies that name the ledger in app; it reads the table in dbo and fails on
-// the missing column, and the seed is not applied again.
+// remedies that name the ledger in app; it reads the table in dbo and fails,
+// the server naming every missing column the read names, and the seed is not
+// applied again.
 func TestSeedSQLServerReadsAForeignTableInDboE2E(t *testing.T) {
 	c := qt.New(t)
 	dbURL, account, dir := sqlServerSeedTarget(c)
@@ -177,6 +178,8 @@ func TestSeedSQLServerReadsAForeignTableInDboE2E(t *testing.T) {
 
 	c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 	c.Assert(got.Stderr, qt.Contains, "Invalid column name 'seed_path'")
+	c.Assert(got.Stderr, qt.Contains, "Invalid column name 'checksum'")
+	c.Assert(got.Stderr, qt.Contains, "Invalid column name 'applied_at'")
 	c.Assert(got.Stderr, qt.Not(qt.Contains), "found seed ledger")
 	c.Assert(heldColumns(c, dbURL, sqlServerSeededRows), qt.Equals, "1")
 }

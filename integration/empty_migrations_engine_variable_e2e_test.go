@@ -183,3 +183,35 @@ func TestCompatMigrateApplyRefusesAnEmptyMigrationsEngineVariableE2E_FailurePath
 		})
 	}
 }
+
+// TestMigrationsUpNamesTheEngineSettingsWhenTheCreateFailsE2E names Log, an
+// engine the revision table cannot be. The server refuses the CREATE, and the
+// error names the engine and what chooses another: the flag and the variable.
+// The refusal creates nothing.
+func TestMigrationsUpNamesTheEngineSettingsWhenTheCreateFailsE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newMigrationsEngineTarget(c)
+
+	got := target.up(c, []string{"PTAH_MIGRATIONS_ENGINE=Log"})
+
+	c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+	c.Assert(got.Stderr, qt.Contains,
+		"failed to create migrations table with ENGINE = Log (set --migrations-engine or PTAH_MIGRATIONS_ENGINE to choose another): ")
+	c.Assert(target.engines(c), qt.DeepEquals, make(map[string]string))
+}
+
+// TestCompatMigrateApplyNamesTheEngineVariableWhenTheCreateFailsE2E is the
+// same through ptah-compat migrate apply, which registers no engine flag, so
+// the error names the variable alone.
+func TestCompatMigrateApplyNamesTheEngineVariableWhenTheCreateFailsE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newMigrationsEngineTarget(c)
+
+	got := target.compatApply(c, []string{"PTAH_MIGRATIONS_ENGINE=Log"})
+
+	c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+	c.Assert(got.Stderr, qt.Contains,
+		"failed to create migrations table with ENGINE = Log (set PTAH_MIGRATIONS_ENGINE to choose another): ")
+	c.Assert(got.Stderr, qt.Not(qt.Contains), "--migrations-engine")
+	c.Assert(target.engines(c), qt.DeepEquals, make(map[string]string))
+}

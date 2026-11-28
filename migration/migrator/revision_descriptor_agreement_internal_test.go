@@ -34,7 +34,7 @@ func TestRevisionTableDescriptors_AgreeWithTheSwitches(t *testing.T) {
 			emptyIsNull:    false,
 			versionNumber:  "CAST(CASE WHEN version LIKE '.%' OR version = 'R' OR version LIKE '%R' THEN NULL ELSE version END AS BIGINT)",
 			engineClause:   "",
-			noEngineClause: false,
+			noEngineClause: true,
 			update:         "UPDATE T\nSET a = ?\nWHERE version = ?",
 			literal:        "$ptah$a\\b$ptah$",
 			rolledBack:     true,
@@ -78,7 +78,7 @@ func TestRevisionTableDescriptors_AgreeWithTheSwitches(t *testing.T) {
 			emptyIsNull:    false,
 			versionNumber:  "CAST(CASE WHEN version LIKE '.%' OR version = 'R' OR version LIKE '%R' THEN NULL ELSE version END AS BIGINT)",
 			engineClause:   "",
-			noEngineClause: false,
+			noEngineClause: true,
 			update:         "UPDATE T\nSET a = ?\nWHERE version = ?",
 			literal:        "'a\\b'",
 			rolledBack:     true,
@@ -100,7 +100,7 @@ func TestRevisionTableDescriptors_AgreeWithTheSwitches(t *testing.T) {
 			emptyIsNull:    false,
 			versionNumber:  "CAST(CASE WHEN version LIKE '.%' OR version = 'R' OR version LIKE '%R' THEN NULL ELSE version END AS BIGINT)",
 			engineClause:   "",
-			noEngineClause: false,
+			noEngineClause: true,
 			update:         "UPDATE T\nSET a = ?\nWHERE version = ?",
 			literal:        "$ptah$a\\b$ptah$",
 			rolledBack:     true,
@@ -111,7 +111,7 @@ func TestRevisionTableDescriptors_AgreeWithTheSwitches(t *testing.T) {
 			emptyIsNull:    false,
 			versionNumber:  "CAST(CASE WHEN version LIKE '.%' OR version = 'R' OR version LIKE '%R' THEN NULL ELSE version END AS BIGINT)",
 			engineClause:   "",
-			noEngineClause: false,
+			noEngineClause: true,
 			update:         "UPDATE T\nSET a = ?\nWHERE version = ?",
 			literal:        "$ptah$a\\b$ptah$",
 			rolledBack:     true,
@@ -135,7 +135,7 @@ func TestRevisionTableDescriptors_AgreeWithTheSwitches(t *testing.T) {
 			c.Assert(emptyStringIsNull(test.dialect), qt.Equals, test.emptyIsNull)
 			c.Assert(atlasVersionNumberExpressionFor(test.dialect), qt.Equals, test.versionNumber)
 			c.Assert(revisionEngineClauseFor(test.dialect, ""), qt.Equals, test.engineClause)
-			c.Assert(revisionTableHasNoEngineClause(test.dialect), qt.Equals, test.noEngineClause)
+			c.Assert(revisionTableTakesNoEngine(test.dialect), qt.Equals, test.noEngineClause)
 			c.Assert(revisionUpdateSQL(test.dialect, "T", "a = ?"), qt.Equals, test.update)
 			c.Assert(atlasRevisionStringLiteral(test.dialect, `a\b`), qt.Equals, test.literal)
 			c.Assert(migrationProgressRolledBack(test.dialect, MigrationTxModeFile), qt.Equals, test.rolledBack)
