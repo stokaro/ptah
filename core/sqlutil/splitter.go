@@ -10,6 +10,7 @@ import (
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lexerext"
 	"ptah.run/internal/sqlbatch"
@@ -100,6 +101,12 @@ func stripComments(sql, dialect string, caps capability.Capabilities) string {
 // statements that carry them; [SplitStatements] is the composition that also
 // strips them. The result is never nil: input carrying no statement at all —
 // empty, whitespace, or bare semicolons — yields an empty, non-nil slice.
+//
+// A `\restrict key` or `\unrestrict key` line before the first token of a
+// statement belongs to no statement and is not returned: pg_dump 17.6 and 18
+// write the pair around a plain dump, and they are psql meta-commands that no
+// server receives. Any other meta-command, and such a line inside a
+// statement, stays in the statement, and the server refuses it.
 func SplitSQLStatements(sql string) []string {
 	return splitSQLStatements(sql, "", capability.Capabilities{})
 }
@@ -184,7 +191,12 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 	var currentStatement strings.Builder
 	state := sqlcompound.New(dialect)
 	separator := batchSeparator(dialect)
-	skippingSeparatorLine := false
+	// skippingLine drops the rest of a line: a batch separator's, and a
+	// dump restriction's ([dumprestriction.Opens]).
+	skippingLine := false
+	// started reports a token of the current statement other than whitespace
+	// and comments, so a dump restriction is recognized only before one.
+	started := false
 	batchStart := 0
 
 	for {
@@ -193,13 +205,15 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 		if token.Type == lexer.TokenEOF {
 			break
 		}
-		if skippingSeparatorLine {
-			if (token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment) &&
-				strings.ContainsAny(token.Value, "\r\n") {
-				skippingSeparatorLine = false
-			}
+		if skippingLine {
+			skippingLine = !endsLine(token)
 			continue
 		}
+		if !started && dumprestriction.Opens(token, *lexr) {
+			skippingLine = true
+			continue
+		}
+		started = started || !isTrivia(token)
 		if separator != "" && token.MatchIdentifierValue(separator) {
 			var handled bool
 			statements, batchStart, handled = handleBatchSeparator(
@@ -215,7 +229,8 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 				currentStatement.WriteString(token.Value)
 				continue
 			}
-			skippingSeparatorLine = true
+			skippingLine = true
+			started = false
 			continue
 		}
 
@@ -231,6 +246,7 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 			}
 			currentStatement.Reset()
 			state.Reset()
+			started = false
 		} else {
 			observeToken(&state, token)
 			// Add token to current statement
@@ -371,4 +387,17 @@ func observeToken(state *sqlcompound.State, token lexer.Token) {
 	case lexer.TokenOperator:
 		state.Symbol(token.Value)
 	}
+}
+
+// endsLine reports whether token ends a line: whitespace or a comment that
+// holds a line break.
+func endsLine(token lexer.Token) bool {
+	return (token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment) &&
+		strings.ContainsAny(token.Value, "\r\n")
+}
+
+// isTrivia reports whether token is whitespace or a comment, which start no
+// statement.
+func isTrivia(token lexer.Token) bool {
+	return token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment
 }

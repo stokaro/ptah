@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/nullsdistinct"
@@ -764,17 +765,10 @@ func (p *Parser) readIndexOnly() bool {
 }
 
 // atDumpRestriction reports a `\restrict key` or `\unrestrict key` line at the
-// start of a statement. pg_dump writes the pair around a plain dump from its
-// August 2025 minor releases on, 17.6 and 18 among them: they are psql
-// meta-commands, which no server receives, and they declare nothing. Any other
-// meta-command reaches the statement grammar and is refused.
+// start of a statement, which declares nothing ([dumprestriction.Opens]). Any
+// other meta-command reaches the statement grammar and is refused.
 func (p *Parser) atDumpRestriction() bool {
-	if p.midStatement || !p.current.MatchOperatorValue(`\`) {
-		return false
-	}
-	scan := *p.lexer
-	word := scan.NextToken()
-	return word.Type == lexer.TokenIdentifier && (word.Value == "restrict" || word.Value == "unrestrict")
+	return !p.midStatement && dumprestriction.Opens(p.current, *p.lexer)
 }
 
 // skipLine moves past the rest of the current line.
