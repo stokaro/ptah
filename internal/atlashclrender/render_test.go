@@ -55,6 +55,47 @@ func TestRenderColumnUniqueExprAndIdentityOptionsRoundTrip(t *testing.T) {
 	c.Assert(fieldByName(parsed.Fields, "email").UniqueExpr, qt.Equals, "lower(email)")
 }
 
+// TestRender_IdentityStartAndIncrementAreNumbers writes an identity's start
+// and increment as HCL numbers, the way the community binary writes and reads
+// them, and reads them back unchanged. Quoted, the community binary refuses
+// the whole document: `value of attr "start" cannot be read as integer`.
+// A value that is not an integer is not a number, and stays quoted.
+func TestRender_IdentityStartAndIncrementAreNumbers(t *testing.T) {
+	tests := []struct {
+		name, start, increment string
+		want                   []string
+	}{
+		{name: "ascending", start: "100", increment: "5", want: []string{"start = 100", "increment = 5"}},
+		{name: "descending", start: "1000", increment: "-1", want: []string{"start = 1000", "increment = -1"}},
+		{name: "not an integer", start: "1.5", increment: "2", want: []string{`start = "1.5"`, "increment = 2"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+				Fields: []schemamodel.Field{{
+					StructName: "T", Name: "id", Type: "bigint", IdentityGeneration: "BY DEFAULT",
+					IdentityStart: test.start, IdentityIncrement: test.increment,
+				}},
+			}
+			schemamodel.Finalize(db)
+
+			rendered, err := atlashclrender.Render(db, atlashclrender.Options{HCL: builtintest.Runtime().HCL()})
+
+			c.Assert(err, qt.IsNil)
+			hcl := string(rendered.Data)
+			for _, line := range test.want {
+				c.Assert(hcl, qt.Contains, "      "+line+"\n")
+			}
+			parsed, err := atlashcl.ParseWithOptions(t.Context(), rendered.Data, "schema.hcl", atlashcl.Options{HCL: builtintest.Runtime().HCL()})
+			c.Assert(err, qt.IsNil, qt.Commentf("rendered HCL:\n%s", hcl))
+			id := fieldByName(parsed.Fields, "id")
+			c.Assert([]string{id.IdentityStart, id.IdentityIncrement}, qt.DeepEquals, []string{test.start, test.increment})
+		})
+	}
+}
+
 func TestRenderSystemExtensionSchemaAsLiteralRoundTrip(t *testing.T) {
 	c := qt.New(t)
 	plpgsql := pgextension.DesiredExtension{Schema: "pg_catalog", Version: "1.0", IfNotExists: true}
