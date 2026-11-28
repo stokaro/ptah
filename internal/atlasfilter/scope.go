@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -236,6 +237,37 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 		return nil, err
 	}
 	return selected, nil
+}
+
+// UnmatchedResourceExcludes returns the exclude selectors of scope, as
+// written, that name none of resources, neither a resource nor the schema it
+// is in, in the order scope lists them. A selector that leaves out a whole
+// kind counts as matched, as it does in [ExcludeReport.Unmatched]. Nil means
+// every selector named something.
+//
+// A command that drops every resource its selection keeps, `ptah-compat schema
+// clean`, refuses such a selector as `schema apply` refuses one: it keeps
+// nothing, so a typo in it drops the object it was written to keep. See
+// [AllowUnmatchedExcludeEnvVar].
+func UnmatchedResourceExcludes(resources []Resource, scope Scope) ([]string, error) {
+	if !scope.Selections.Selected() {
+		return nil, selectext.ErrUnselected
+	}
+	patterns, err := parsePatterns(scope.Exclude, resolvedDepthScope(scope.patternScopeSchema()), vocabulary{selections: scope.Selections})
+	if err != nil {
+		return nil, err
+	}
+	foldPatterns(patterns, scope.NameFolding)
+	var unmatched []string
+	for _, pattern := range patterns {
+		named := len(pattern.wholeKinds()) != 0 || slices.ContainsFunc(resources, func(resource Resource) bool {
+			return resourceExcluded([]resourcePattern{pattern}, resource, scope.DefaultSchema)
+		})
+		if !named {
+			unmatched = append(unmatched, pattern.raw)
+		}
+	}
+	return unmatched, nil
 }
 
 var additionalResourceSelectableTypes = map[string]struct{}{

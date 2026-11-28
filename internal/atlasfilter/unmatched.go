@@ -13,8 +13,9 @@ import (
 // apply`, which reads it when it plans, and `migrations down`, which reads it
 // on every invocation, with --plan or without, so a malformed value is refused
 // whichever rollback the run takes (`migrate down` under ptah-compat forwards
-// to it). Every other verb warns about such a selector and does not read the
-// variable.
+// to it). `ptah-compat schema clean`, which drops everything its selection
+// keeps, reads it on every invocation too. Every other verb warns about such a
+// selector and does not read the variable.
 //
 // It is an environment variable and not a flag on purpose. The conformance
 // cli-surface tier asserts that `ptah-compat` registers exactly the flags the

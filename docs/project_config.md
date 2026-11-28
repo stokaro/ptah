@@ -196,7 +196,8 @@ error: invalid exclude in ptah.yaml: invalid Atlas exclude glob "us[ers": syntax
 
 A selector that matches nothing in any state the run reads is handled as one
 from `--exclude`. `schema apply` and `migrations down --plan` execute the plan
-they derive, so they refuse it, a dry run included, unless
+they derive, and `ptah-compat schema clean` drops what its selection keeps, so
+they refuse it, a dry run included, unless
 `PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1`; the other verbs that take `--exclude`
 warn and do not read the variable. `migrations down` reads it on every run,
 with `--plan` or without, so a value that is not a boolean is refused before

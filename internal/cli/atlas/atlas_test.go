@@ -37,7 +37,7 @@ func TestSchemaCleanScopeCarriesAnExplicitSchemaSequenceWithItsDefaultSchemaTabl
 	c := qt.New(t)
 	plan := schemaCleanDefaultSchemaOwnershipPlan()
 
-	got, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+	got, _, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 		Selections:    ownerSelections(),
 		Include:       []string{"users[type=table]"},
 		DefaultSchema: "app",
@@ -62,7 +62,7 @@ func TestSchemaCleanScopeRefusesAnExplicitSchemaSequenceWithoutItsDefaultSchemaT
 	c := qt.New(t)
 	plan := schemaCleanDefaultSchemaOwnershipPlan()
 
-	_, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+	_, _, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 		Selections:    ownerSelections(),
 		Include:       []string{"users_id_seq[type=sequence]"},
 		DefaultSchema: "app",
@@ -76,7 +76,7 @@ func TestSchemaCleanScopeRefusesExcludingAnExplicitSchemaSequenceFromItsDefaultS
 	c := qt.New(t)
 	plan := schemaCleanDefaultSchemaOwnershipPlan()
 
-	_, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+	_, _, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 		Selections:    ownerSelections(),
 		Exclude:       []string{"users_id_seq[type=sequence]"},
 		DefaultSchema: "app",
@@ -95,7 +95,7 @@ func TestSchemaCleanScopeUsesRestrictForASelectedPostgresTable(t *testing.T) {
 		{Type: schemaclean.ObjectTypeView, Schema: "app", Name: "active_users"},
 	}, "postgres")
 
-	got, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+	got, _, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 		Selections:    ownerSelections(),
 		Include:       []string{"users[type=table]"},
 		DefaultSchema: "app",
