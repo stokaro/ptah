@@ -39,6 +39,9 @@ const (
 	ObjectTypeForeignTable     = "foreign_table"
 	ObjectTypeFunction         = "function"
 	ObjectTypeMaterializedView = "materialized_view"
+	ObjectTypeOperator         = "operator"
+	ObjectTypeOperatorClass    = "operator_class"
+	ObjectTypeOperatorFamily   = "operator_family"
 	ObjectTypeProcedure        = "procedure"
 	ObjectTypeRange            = "range"
 	ObjectTypeSequence         = "sequence"
@@ -1127,7 +1130,8 @@ func objectTypes() []string {
 	return []string{
 		ObjectTypeAggregate, ObjectTypeCollation, ObjectTypeComposite, ObjectTypeDefaultPrivilege, ObjectTypeDomain,
 		ObjectTypeEnum, ObjectTypeEvent, ObjectTypeForeignKey, ObjectTypeForeignTable, ObjectTypeFunction,
-		ObjectTypeMaterializedView, ObjectTypeProcedure, ObjectTypeRange, ObjectTypeSequence, ObjectTypeSynonym,
+		ObjectTypeMaterializedView, ObjectTypeOperator, ObjectTypeOperatorClass, ObjectTypeOperatorFamily,
+		ObjectTypeProcedure, ObjectTypeRange, ObjectTypeSequence, ObjectTypeSynonym,
 		ObjectTypeTable, ObjectTypeTrigger, ObjectTypeType, ObjectTypeView, ObjectTypeSchema,
 	}
 }
@@ -1496,6 +1500,10 @@ func executionPriority(dialect, objectType string) int {
 		return 20
 	case ObjectTypeSequence:
 		return 30
+	case ObjectTypeOperatorClass, ObjectTypeOperatorFamily, ObjectTypeOperator:
+		// An operator class names operators, and an operator names the
+		// functions it calls, so each goes before what it names.
+		return 35
 	case ObjectTypeEvent, ObjectTypeFunction, ObjectTypeProcedure, ObjectTypeAggregate:
 		return 40
 	case ObjectTypeComposite, ObjectTypeDomain, ObjectTypeEnum, ObjectTypeRange:

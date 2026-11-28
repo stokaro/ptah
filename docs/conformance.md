@@ -791,8 +791,9 @@ writer lists what its reset drops through the query the reset runs, and the
 check reads that list:
 
 - PostgreSQL, CockroachDB and YugabyteDB: a view, a materialized view,
-  a function, a procedure, an aggregate, a sequence, a type, a collation, on
-  PostgreSQL a large object, and a default privilege the reset would take
+  a function, a procedure, an aggregate, an operator, an operator class, an
+  operator family, a sequence, a type, a collation, on PostgreSQL a large
+  object, and a default privilege the reset would take
   away: one set in a schema when the URL pins no `search_path`, and on
   CockroachDB every default privilege, global ones included.
 - MySQL and MariaDB: a view, a procedure, a function, an event, a sequence, or

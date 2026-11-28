@@ -31,7 +31,8 @@ func (w *PostgreSQLWriter) CleanupCatalog() dbreset.CleanupCatalog {
 type postgresCleanupCatalog struct{}
 
 // Objects lists the sequences, foreign tables, procedures, aggregates,
-// window functions and collations of schema, which the writer's cleanup
+// window functions, operators, operator classes, operator families and
+// collations of schema, which the writer's cleanup
 // drops and the schema reader does not describe, and the default privileges
 // the cleanup revokes. A blank schema is public, and any other keeps its
 // bytes.
@@ -138,6 +139,56 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 			UNION ALL
 
 			SELECT
+				'operator_class',
+				n.nspname,
+				format('%s USING %s', opc.opcname, am.amname),
+				opc.opcname,
+				false,
+				'',
+				format('DROP OPERATOR CLASS IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opc.opcname, am.amname)
+			FROM pg_opclass opc
+			JOIN pg_am am ON am.oid = opc.opcmethod
+			JOIN pg_namespace n ON n.oid = opc.opcnamespace
+			WHERE n.nspname = $1
+
+			UNION ALL
+
+			SELECT
+				'operator_family',
+				n.nspname,
+				format('%s USING %s', opf.opfname, am.amname),
+				opf.opfname,
+				false,
+				'',
+				format('DROP OPERATOR FAMILY IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opf.opfname, am.amname)
+			FROM pg_opfamily opf
+			JOIN pg_am am ON am.oid = opf.opfmethod
+			JOIN pg_namespace n ON n.oid = opf.opfnamespace
+			WHERE n.nspname = $1
+
+			UNION ALL
+
+			SELECT
+				'operator',
+				n.nspname,
+				format('%s(%s, %s)', o.oprname, operator_args.leftarg, operator_args.rightarg),
+				o.oprname,
+				false,
+				'',
+				format('DROP OPERATOR IF EXISTS %I.%s(%s, %s) RESTRICT',
+					n.nspname, o.oprname, operator_args.leftarg, operator_args.rightarg)
+			FROM pg_operator o
+			JOIN pg_namespace n ON n.oid = o.oprnamespace
+			CROSS JOIN LATERAL (
+				SELECT
+					CASE WHEN o.oprleft = 0 THEN 'NONE' ELSE format_type(o.oprleft, NULL) END AS leftarg,
+					CASE WHEN o.oprright = 0 THEN 'NONE' ELSE format_type(o.oprright, NULL) END AS rightarg
+			) operator_args
+			WHERE n.nspname = $1
+
+			UNION ALL
+
+			SELECT
 				'collation',
 				n.nspname,
 				c.collname,
@@ -195,7 +246,10 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 
 // cleanupObjectKinds are the kinds the runtime query reports, each the plan's
 // own name for it.
-var cleanupObjectKinds = []string{"aggregate", "collation", "default_privilege", "foreign_table", "function", "procedure", "sequence"}
+var cleanupObjectKinds = []string{
+	"aggregate", "collation", "default_privilege", "foreign_table", "function", "operator", "operator_class",
+	"operator_family", "procedure", "sequence",
+}
 
 // cleanupObjectKind folds a kind the runtime query reports onto the plan's
 // name for it, and reports false for one the plan has no name for.

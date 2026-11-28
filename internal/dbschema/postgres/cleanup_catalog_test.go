@@ -67,6 +67,9 @@ func TestCleanupCatalog_Objects_HappyPath(t *testing.T) {
 		[]driver.Value{"collation", "public", "ci", "ci", false, nil, "DROP COLLATION ci"},
 		[]driver.Value{"function", "public", "win()", "win", false, nil, "DROP FUNCTION win"},
 		[]driver.Value{"procedure", "public", "touch()", "touch", false, nil, "DROP PROCEDURE touch"},
+		[]driver.Value{"operator", "public", "===(integer, integer)", "===", false, nil, "DROP OPERATOR public.===(integer, integer)"},
+		[]driver.Value{"operator_class", "public", "int3_ops USING btree", "int3_ops", false, nil, "DROP OPERATOR CLASS int3_ops"},
+		[]driver.Value{"operator_family", "public", "int3_fam USING btree", "int3_fam", false, nil, "DROP OPERATOR FAMILY int3_fam"},
 	))
 
 	objects, err := postgresWriter(platform.Postgres).CleanupCatalog().Objects(c.Context(), db.SQL, "")
@@ -80,6 +83,12 @@ func TestCleanupCatalog_Objects_HappyPath(t *testing.T) {
 		{Kind: "collation", Schema: "public", Name: "ci", SelectorName: "ci", Statement: "DROP COLLATION ci"},
 		{Kind: "function", Schema: "public", Name: "win()", SelectorName: "win", Statement: "DROP FUNCTION win"},
 		{Kind: "procedure", Schema: "public", Name: "touch()", SelectorName: "touch", Statement: "DROP PROCEDURE touch"},
+		{Kind: "operator", Schema: "public", Name: "===(integer, integer)", SelectorName: "===",
+			Statement: "DROP OPERATOR public.===(integer, integer)"},
+		{Kind: "operator_class", Schema: "public", Name: "int3_ops USING btree", SelectorName: "int3_ops",
+			Statement: "DROP OPERATOR CLASS int3_ops"},
+		{Kind: "operator_family", Schema: "public", Name: "int3_fam USING btree", SelectorName: "int3_fam",
+			Statement: "DROP OPERATOR FAMILY int3_fam"},
 	})
 }
 
