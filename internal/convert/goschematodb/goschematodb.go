@@ -380,6 +380,10 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 		// description compared with itself has to find them equal.
 		IdentityStart:     field.IdentityStart,
 		IdentityIncrement: field.IdentityIncrement,
+		// And the rest of an identity's options, which a description read
+		// from a PostgreSQL-family catalog carries, so it converts back the
+		// way it was read.
+		IdentityOptions: field.IdentityOptions,
 	}
 	if field.DefaultSet {
 		// A literal is held as a catalog reports it ([defaultlit.AsRead]): the

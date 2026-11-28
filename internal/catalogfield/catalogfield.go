@@ -105,6 +105,7 @@ func Field(column catalog.Column, opts Options) schemamodel.Field {
 		IdentityGeneration:    column.IdentityGeneration,
 		IdentityStart:         column.IdentityStart,
 		IdentityIncrement:     column.IdentityIncrement,
+		IdentityOptions:       column.IdentityOptions,
 	}
 	if column.GeneratedExpression != nil {
 		field.GeneratedExpression = *column.GeneratedExpression

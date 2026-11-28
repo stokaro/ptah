@@ -1110,6 +1110,9 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := r.readIdentityOptions(ctx, schemaName, columnsByTable); err != nil {
+		return nil, err
+	}
 	return columnsByTable, nil
 }
 

@@ -890,10 +890,20 @@ type Column struct {
 	//
 	// Empty for a non-identity column, and for an identity column whose reader
 	// does not report them. The YDB reader reports them for a Serial column
-	// whose sequence starts or steps at something other than 1, and leaves
-	// each empty where it is 1, the value a sequence nobody altered has.
+	// whose sequence starts or steps at something other than 1, and the
+	// PostgreSQL-family reader for an identity column whose sequence does;
+	// each leaves a value empty where it is 1, the value a sequence nobody
+	// altered has.
 	IdentityStart     string `json:"identity_start,omitempty"`
 	IdentityIncrement string `json:"identity_increment,omitempty"`
+
+	// IdentityOptions is the option list of an identity column's sequence,
+	// as GENERATED ... AS IDENTITY (...) takes it, where the sequence differs
+	// from a default one in more than its start and increment: a bound, a
+	// cache or CYCLE. It is the whole list then, START WITH and INCREMENT BY
+	// included where they are not 1, and empty otherwise. The
+	// PostgreSQL-family reader fills it; other readers leave it empty.
+	IdentityOptions string `json:"identity_options,omitempty"`
 
 	// SequenceRestart is the value the last RESTART of a YDB Serial column's
 	// sequence moved it to, and empty for a sequence nobody restarted and for
