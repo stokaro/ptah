@@ -1,6 +1,7 @@
 package pgconnect_test
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -53,10 +54,16 @@ func (s *temporarySchemaServer) exec(query string, _ []driver.NamedValue) (drive
 }
 
 // begin opens a transaction on the scripted session.
+//
+// The transaction's context outlives the test's. database/sql rolls back a
+// transaction when its context is canceled, and the test's context is
+// canceled just before the cleanup runs, so on the test's context the
+// cleanup's Rollback races that rollback: on windows-latest it lost and
+// returned sql.ErrTxDone.
 func (s *temporarySchemaServer) begin(c *qt.C) (*dbtest.DB, *sql.Tx) {
 	c.Helper()
 	db := dbtest.OpenWithExec(c, s.query, s.exec)
-	tx, err := db.SQL.BeginTx(c.Context(), nil)
+	tx, err := db.SQL.BeginTx(context.WithoutCancel(c.Context()), nil)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(tx.Rollback(), qt.IsNil) })
 	return db, tx

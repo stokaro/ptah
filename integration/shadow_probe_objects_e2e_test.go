@@ -26,11 +26,15 @@ CREATE TABLE people (id integer PRIMARY KEY, mood mood, p pair);
 CREATE FUNCTION mood_label(m mood, p pair) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT m::text || p.b';
 `
 
-// shadowProbeRuns is how many times the test generates in a row: issue
-// stokaro/ptah#6735 saw the failure on some runs and not others, because a
-// probe object left behind lasts until another session is given the same
-// temporary schema.
-const shadowProbeRuns = 20
+// shadowProbeRuns is how many times the test generates in a row. A probe
+// object left behind lasts until another session is given the same temporary
+// schema, so stokaro/ptah#6735 saw the failure on some runs and not others.
+// With the fix, the probe drops what it created inside its own transaction,
+// and either half of that taken away fails the first run: measured with each
+// half disabled, run 0 failed with 2BP01. The runs after the first check
+// that a run leaves the shadow clean for the next one, which two more runs
+// show as well as more would, at about 12 seconds a run.
+const shadowProbeRuns = 3
 
 // TestShadowReplayLeavesNoProbeObjectsE2E runs `migrations generate
 // --shadow-db` on YugabyteDB again and again over the same history, and reads
