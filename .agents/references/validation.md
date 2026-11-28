@@ -48,15 +48,18 @@ check must enforce a meaningful floor. An empty or partial run cannot pass.
   `scripts/ci-diff-scope.sh` selects to the pull request's CI. Repeat one
   locally only to diagnose a failure it reported.
 - Wait for a pull request's checks with one blocking command, started in the
-  background with its table discarded and its errors kept:
-  `gh pr checks <number> --watch --interval 60 >/dev/null 2>watch.err`.
+  background with its table discarded and its errors kept outside the
+  worktree:
+  `gh pr checks <number> --watch --interval 60 >/dev/null 2>"$TMPDIR/watch-<number>.err"`.
   Without a terminal, a watch appends its whole table on every refresh, which
   is why the table is discarded. It exits 0 when every check passes. It exits
   1 when a check fails, but also at once when no checks are reported yet, as
-  right after a push, and on any `gh` error; `watch.err` tells these apart.
+  right after a push, and on any `gh` error. An empty error file with exit 1
+  means a check failed.
   Then read the failures once:
   `gh pr checks <number> --json name,bucket,link -q '.[] | select(.bucket == "fail")'`.
-  Start a new watch after every push, once the new head's checks appear.
+  Start a new watch after every push, once the new head's checks appear:
+  `gh pr checks <number> --json name -q length` prints a nonzero count.
 - A loop of status reads spends a turn on every reading and finishes no sooner.
 - Agents on one host share one `GOCACHE`. The Go build cache is safe for
   concurrent invocations of the go command on a local file system. A private
