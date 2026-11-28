@@ -3,6 +3,8 @@ package migrator
 import (
 	"context"
 	"fmt"
+
+	"ptah.run/internal/historyflag"
 )
 
 // refuseStrandedConnectionHistory refuses a run that would read an empty
@@ -22,6 +24,11 @@ import (
 // ([RevisionTableFormat.layoutColumns]) belongs to another tool, such as
 // golang-migrate's schema_migrations. It holds no history this run could lose,
 // so the run starts its own history in the metadata schema.
+//
+// The refusal names the flag of the binary the caller ran ([historyflag]).
+// The fresh history it offers last suits a second project in the same
+// database; for this one it applies every migration again, and the refusal
+// says so.
 //
 // Only a schema the caller did not name is checked. A schema the caller named
 // is the answer to this question already. Initialize runs on the caller's
@@ -49,12 +56,13 @@ func (m *Migrator) refuseStrandedConnectionHistory(ctx context.Context) error {
 	if !inConnected {
 		return nil
 	}
+	flag := historyflag.From(ctx)
 	return fmt.Errorf(
 		"found revision table %q in schema %q, the default schema of the connection's user, and none in schema %q, "+
-			"where this run keeps and reads it: pass --migrations-schema %s (--revisions-schema %s in ptah-compat), "+
-			"or add schema=%s to the URL, to keep using the table where it is; move the migration tables into schema %q; "+
-			"or pass --migrations-schema %s (--revisions-schema %s in ptah-compat) to start a new history in schema %q",
-		table, connected, kept, connected, connected, connected, kept, kept, kept, kept,
+			"where this run keeps and reads it: pass %s %s, or add schema=%s to the URL, to keep using the table where "+
+			"it is; move the migration tables into schema %q; or pass %s %s to start a new history in schema %q, "+
+			"which applies every migration again",
+		table, connected, kept, flag, connected, connected, kept, flag, kept, kept,
 	)
 }
 

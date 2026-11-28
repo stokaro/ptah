@@ -99,7 +99,7 @@ func TestSeedSQLServerRefusesALedgerInTheAccountsSchemaE2E(t *testing.T) {
 	c.Assert(unnamed.Stderr, qt.Contains, `found seed ledger "schema_seeds" in schema "app", the default schema of the `+
 		`connection's user, and none in schema "dbo", where this run keeps and reads it: add schema=app to the URL to `+
 		`keep using the ledger where it is; move the table into schema "dbo"; or add schema=dbo to the URL to start a `+
-		`new ledger in schema "dbo"`)
+		`new ledger in schema "dbo", which applies every seed again`)
 	c.Assert(named.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", named.Stdout, named.Stderr))
 	c.Assert(named.Stdout, qt.Contains, "Database seed data is already up to date.")
 	c.Assert(heldColumns(c, dbURL, sqlServerSeededRows), qt.Equals, "1")

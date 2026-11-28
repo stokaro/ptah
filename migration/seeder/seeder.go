@@ -479,25 +479,35 @@ func trackerTable(conn *dbschema.DatabaseConnection) string {
 // default schema of the connection's user, as one does after that user seeded
 // through a URL naming its schema. Reading the empty ledger would apply every
 // seed again. Naming the schema or moving the table is the operator's choice,
-// so this refuses rather than picking one. A table of the ledger's name
-// without its columns ([ledgerColumns]) belongs to another tool and holds no
-// record of a seed, so the run starts its ledger where it keeps it.
+// so this refuses rather than picking one. The fresh ledger it offers last
+// suits a second project in the same database; for this one it applies every
+// seed again, and the refusal says so.
+//
+// The two schemas are asked different questions. The default schema counts
+// only a table with the ledger's columns ([ledgerColumns]): a table of that
+// name without them belongs to another tool and records no seed, so the run
+// starts its ledger where it keeps it. The schema the run keeps the ledger in
+// counts any table of that name, as the migrator counts its own table there.
+// A table there without the columns is the one the run would read and write,
+// so the run goes on and the read fails on the missing column, rather than
+// refusing with remedies that name the wrong table.
 func refuseStrandedLedger(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 	kept, connected, apart := ledgerSchemaApart(conn)
 	if !apart {
 		return nil
 	}
-	inKept, err := ledgerExistsIn(ctx, conn, kept)
+	inKept, err := ledgerNamedIn(ctx, conn, kept)
 	if err != nil || inKept {
 		return err
 	}
-	inConnected, err := ledgerExistsIn(ctx, conn, connected)
+	inConnected, err := ledgerHeldIn(ctx, conn, connected)
 	if err != nil || !inConnected {
 		return err
 	}
 	return fmt.Errorf("found seed ledger %q in schema %q, the default schema of the connection's user, and none in "+
 		"schema %q, where this run keeps and reads it: add schema=%s to the URL to keep using the ledger where it is; "+
-		"move the table into schema %q; or add schema=%s to the URL to start a new ledger in schema %q",
+		"move the table into schema %q; or add schema=%s to the URL to start a new ledger in schema %q, which "+
+		"applies every seed again",
 		trackerName, connected, kept, connected, kept, kept, kept)
 }
 
@@ -513,10 +523,9 @@ func ledgerSchemaApart(conn *dbschema.DatabaseConnection) (kept, connected strin
 	return kept, connected, kept != "" && connected != "" && kept != connected
 }
 
-// ledgerExistsIn reports whether schema holds the tracker table with every one
-// of its columns, asking the catalog queries the migrator asks about its own
-// tables rather than the table, which may belong to another tool.
-func ledgerExistsIn(ctx context.Context, conn *dbschema.DatabaseConnection, schema string) (bool, error) {
+// ledgerNamedIn reports whether schema holds a table named like the tracker
+// table, asking the catalog query the migrator asks about its own tables.
+func ledgerNamedIn(ctx context.Context, conn *dbschema.DatabaseConnection, schema string) (bool, error) {
 	dialect := conn.Info().Dialect
 	catalog := builtin.Lookup(dialect).Catalog
 	if catalog == nil {
@@ -535,9 +544,18 @@ func ledgerExistsIn(ctx context.Context, conn *dbschema.DatabaseConnection, sche
 	if err := conn.QueryRowContext(ctx, sqlutil.Rebind(dialect, query), args...).Scan(&count); err != nil {
 		return false, fmt.Errorf("look for the %s table in %q: %w", trackerName, schema, err)
 	}
-	if count == 0 {
-		return false, nil
+	return count > 0, nil
+}
+
+// ledgerHeldIn reports whether schema holds the tracker table with every one
+// of its columns, asking the catalog rather than the table, which may belong
+// to another tool.
+func ledgerHeldIn(ctx context.Context, conn *dbschema.DatabaseConnection, schema string) (bool, error) {
+	named, err := ledgerNamedIn(ctx, conn, schema)
+	if err != nil || !named {
+		return false, err
 	}
+	catalog := builtin.Lookup(conn.Info().Dialect).Catalog
 	described := migratorext.Table{ConfiguredSchema: schema, ConnectionSchema: conn.Info().Schema, Name: trackerName}
 	for _, column := range ledgerColumns {
 		held, err := catalog.ColumnExists(ctx, conn, described, column)

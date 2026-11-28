@@ -5,6 +5,7 @@ package migrator
 // with it.
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestMigrationsTableCreateError_NamesTheEngineAndWhereItCameFrom(t *testing.
 
 	m := (&Migrator{}).WithMigrationsEngine("Log")
 
-	err := m.migrationsTableCreateError(errServerRefused)
+	err := m.migrationsTableCreateError(context.Background(), errServerRefused)
 
 	c.Assert(err, qt.ErrorMatches, `.*ENGINE = Log.*--migrations-engine.*PTAH_MIGRATIONS_ENGINE.*`)
 	c.Assert(err, qt.ErrorIs, errServerRefused)
@@ -72,7 +73,7 @@ func TestMigrationsTableCreateError_NamesTheEngineAndWhereItCameFrom(t *testing.
 func TestMigrationsTableCreateError_SaysNothingExtraWithoutAnEngine(t *testing.T) {
 	c := qt.New(t)
 
-	err := (&Migrator{}).migrationsTableCreateError(errServerRefused)
+	err := (&Migrator{}).migrationsTableCreateError(context.Background(), errServerRefused)
 
 	c.Assert(err, qt.ErrorMatches, `failed to create migrations table: .*`)
 	c.Assert(err, qt.ErrorIs, errServerRefused)

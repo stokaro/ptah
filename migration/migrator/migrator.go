@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/historyflag"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
@@ -1011,13 +1012,12 @@ func (m *Migrator) WithMigrationsEngine(engine string) *Migrator {
 // what is wrong and not where the engine came from. On a deployment that set it
 // through PTAH_MIGRATIONS_ENGINE rather than on the command line, that is the
 // difference between a one-line fix and a search (stokaro/ptah#2234).
-func (m *Migrator) migrationsTableCreateError(err error) error {
+func (m *Migrator) migrationsTableCreateError(ctx context.Context, err error) error {
 	if kept, connected, apart := m.metadataSchemaApart(); apart {
 		return fmt.Errorf(
 			"failed to create migrations table in schema %q, where Ptah keeps its history when no schema is named; "+
-				"for a user that cannot create tables there, pass --migrations-schema %s (--revisions-schema %s in "+
-				"ptah-compat), or add schema=%s to the URL: %w",
-			kept, connected, connected, connected, err)
+				"for a user that cannot create tables there, pass %s %s, or add schema=%s to the URL: %w",
+			kept, historyflag.From(ctx), connected, connected, err)
 	}
 	clause := strings.TrimSpace(m.revisionEngineClause())
 	if clause == "" {
@@ -1449,7 +1449,7 @@ func (m *Migrator) createMigrationsTable(ctx context.Context) error {
 		}
 	}
 	if _, err := m.conn.ExecContext(ctx, m.createMigrationsTableSQL()); err != nil {
-		return m.migrationsTableCreateError(err)
+		return m.migrationsTableCreateError(ctx, err)
 	}
 	return nil
 }
