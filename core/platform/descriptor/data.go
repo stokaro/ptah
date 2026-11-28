@@ -46,18 +46,30 @@ type ManagedData struct {
 	// would fail. Empty means none does.
 	IdentityRefusesInsert IdentityInsert `json:"identity_refuses_insert,omitempty"`
 	// SequenceSeed is the statement a checkpoint runs after it inserts the
-	// rows of a table, once for each column whose values a sequence gives: a
-	// serial type or an identity. A row inserted with its value leaves the
-	// sequence where it was, so without the statement the next row that takes
-	// a value from the sequence collides with one the checkpoint inserted. It
-	// writes [SeedTable] where it names the table as an identifier and
-	// [SeedTableText] where it names that identifier inside a string literal,
-	// [SeedColumn] where it names the column as an identifier and
-	// [SeedColumnText] where it names the column's stored name inside a string
-	// literal, and [SeedStart] for the first value the sequence gives. Empty
-	// means a row inserted with its value moves the engine's counter by
+	// rows of a table, once for each column whose values a sequence it owns
+	// gives: a serial type or an identity. A row inserted with its value
+	// leaves the sequence where it was, so without the statement the next row
+	// that takes a value from the sequence collides with one the checkpoint
+	// inserted. It writes [SeedTable] where it names the table as an
+	// identifier and [SeedTableText] where it names that identifier inside a
+	// string literal, [SeedColumn] where it names the column as an identifier
+	// and [SeedColumnText] where it names the column's stored name inside a
+	// string literal, [SeedStart] for the first value the sequence gives, and
+	// [SeedAggregate] and [SeedComparison] for the direction it counts in.
+	// Empty means a row inserted with its value moves the engine's counter by
 	// itself, as AUTO_INCREMENT does on MySQL.
 	SequenceSeed string `json:"sequence_seed,omitempty"`
+	// SharedSequenceSeed is the statement a checkpoint runs, after it inserts
+	// the rows of every table it carries, for a sequence that more than one
+	// column draws from, or that a column draws from by its default without
+	// owning it. It moves the sequence past the values of all of those
+	// columns at once: one statement per column would leave the sequence at
+	// the last column's largest value, below another's. It writes
+	// [SeedSequenceText] where it names the sequence inside a string literal,
+	// [SeedValues] for a query whose one column holds every value those
+	// columns carry, and [SeedStart], [SeedAggregate] and [SeedComparison] as
+	// [ManagedData.SequenceSeed] does. Empty where SequenceSeed is empty.
+	SharedSequenceSeed string `json:"shared_sequence_seed,omitempty"`
 	// TypedRows reports that the engine's owner types the declared and live
 	// rows before they are compared, and the rows a checkpoint bootstraps
 	// before they are written, through the dataext.Rows service its runtime
@@ -76,20 +88,32 @@ const (
 	TrackerTableText = "{{table_text}}"
 )
 
-// SeedTable, SeedTableText, SeedColumn, SeedColumnText and SeedStart are the
-// placeholders a [ManagedData.SequenceSeed] statement writes. The checkpoint
-// replaces SeedTable with the table's name as an identifier, qualified where
-// the checkpoint names a schema, and SeedTableText with the same spelling as
-// the body of a string literal, its single quotes doubled. It replaces
+// SeedTable, SeedTableText, SeedColumn, SeedColumnText, SeedStart,
+// SeedAggregate, SeedComparison, SeedSequenceText and SeedValues are the
+// placeholders a [ManagedData.SequenceSeed] or
+// [ManagedData.SharedSequenceSeed] statement writes. The checkpoint replaces
+// SeedTable with the table's name as an identifier, qualified where the
+// checkpoint names a schema, and SeedTableText with the same spelling as the
+// body of a string literal, its single quotes doubled. It replaces
 // SeedColumn with the column's name as an identifier, SeedColumnText with the
 // name as stored, as the body of a string literal, and SeedStart with the
-// sequence's first value as an integer literal.
+// sequence's first value as an integer literal. SeedAggregate is max for a
+// sequence that counts up and min for one that counts down, and
+// SeedComparison is >= and <= the same way, so the statement reads the value
+// furthest along and compares it with the first. SeedSequenceText is the
+// sequence's name as the catalog spells it in a column's default, as the
+// body of a string literal, and SeedValues is a query whose one column holds
+// the values of every column that draws from the sequence.
 const (
-	SeedTable      = "{{table}}"
-	SeedTableText  = "{{table_text}}"
-	SeedColumn     = "{{column}}"
-	SeedColumnText = "{{column_text}}"
-	SeedStart      = "{{start}}"
+	SeedTable        = "{{table}}"
+	SeedTableText    = "{{table_text}}"
+	SeedColumn       = "{{column}}"
+	SeedColumnText   = "{{column_text}}"
+	SeedStart        = "{{start}}"
+	SeedAggregate    = "{{aggregate}}"
+	SeedComparison   = "{{comparison}}"
+	SeedSequenceText = "{{sequence_text}}"
+	SeedValues       = "{{values}}"
 )
 
 // IdentityInsert names the identity columns that refuse an explicit value.

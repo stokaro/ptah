@@ -48,6 +48,7 @@ func renderBootstrapData(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	runtime dataext.Runtime,
+	shadow *catalog.Database,
 	schema *schemamodel.Database,
 	tables []string,
 ) (string, error) {
@@ -62,30 +63,46 @@ func renderBootstrapData(
 		return "", fmt.Errorf("checkpoint generation failed: %s types its rows through its owner's row service, "+
 			"and the runtime registered none", described.Name)
 	}
-	var rendered strings.Builder
+	carried := make([]bootstrapTable, 0, len(tables))
 	for _, name := range tables {
-		statements, err := renderBootstrapTable(ctx, conn, services, schema, name)
+		tableSchema, table := splitTableName(name)
+		shape, err := bootstrapColumns(conn.Info().Dialect, schema, tableSchema, table)
+		if err != nil {
+			return "", err
+		}
+		carried = append(carried, bootstrapTable{name: name, schema: tableSchema, table: table, shape: shape})
+	}
+	shared, err := sharedSequenceSeeds(conn.Info().Dialect, shadow, carried)
+	if err != nil {
+		return "", err
+	}
+	var rendered strings.Builder
+	for _, table := range carried {
+		statements, err := renderBootstrapTable(ctx, conn, services, table)
 		if err != nil {
 			return "", err
 		}
 		rendered.WriteString(statements)
 	}
+	rendered.WriteString(shared)
 	return rendered.String(), nil
+}
+
+// bootstrapTable is a table whose rows a checkpoint carries: its name as the
+// caller wrote it, that name split, and what is read from it.
+type bootstrapTable struct {
+	name, schema, table string
+	shape               bootstrapShape
 }
 
 func renderBootstrapTable(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	services dataext.Services,
-	schema *schemamodel.Database,
-	name string,
+	carried bootstrapTable,
 ) (string, error) {
-	tableSchema, table := splitTableName(name)
+	name, tableSchema, table, shape := carried.name, carried.schema, carried.table, carried.shape
 	dialect := conn.Info().Dialect
-	shape, err := bootstrapColumns(dialect, schema, tableSchema, table)
-	if err != nil {
-		return "", err
-	}
 	columns, keys := shape.columns, shape.keys
 	rows, err := dbschema.ReadKeyedTableRows(ctx, conn, tableSchema, table, columns, keys)
 	if err != nil {
@@ -123,7 +140,9 @@ func renderBootstrapTable(
 // the next row that takes a value from it collides with one of them: measured
 // on PostgreSQL 18, `INSERT INTO t1 (v) VALUES ('c')` after a checkpoint
 // carried two rows of a serial column fails on the primary key, (id)=(1). An
-// engine whose counter moves on an explicit value writes no statement.
+// engine whose counter moves on an explicit value writes no statement. A
+// sequence other carried columns draw from too is moved again, past the
+// values of all of them, by [sharedSequenceSeeds].
 func sequenceSeeds(dialect, tableSchema, table string, counters []sequenceCounter) string {
 	described, _ := platform.Lookup(dialect)
 	template := described.ManagedData.SequenceSeed
@@ -133,37 +152,50 @@ func sequenceSeeds(dialect, tableSchema, table string, counters []sequenceCounte
 	qualified := sqlident.QualifiedIdent(dialect, tableSchema, table)
 	var seeds strings.Builder
 	for _, counter := range counters {
+		aggregate, comparison := counter.direction()
 		seeds.WriteString(strings.NewReplacer(
 			descriptor.SeedTableText, strings.ReplaceAll(qualified, "'", "''"),
 			descriptor.SeedTable, qualified,
 			descriptor.SeedColumnText, strings.ReplaceAll(counter.column, "'", "''"),
 			descriptor.SeedColumn, sqlident.Ident(dialect, counter.column),
 			descriptor.SeedStart, strconv.FormatInt(counter.start, 10),
+			descriptor.SeedAggregate, aggregate,
+			descriptor.SeedComparison, comparison,
 		).Replace(template))
 		seeds.WriteString(";\n")
 	}
 	return seeds.String()
 }
 
-// sequenceCounter is a column whose values a sequence gives, and the first
-// value the sequence gives.
+// sequenceCounter is a column whose values a sequence gives, the first value
+// the sequence gives, and whether it counts down.
 type sequenceCounter struct {
-	column string
-	start  int64
+	column     string
+	start      int64
+	descending bool
+}
+
+// direction is the aggregate that reads the value of sc's sequence
+// furthest along, and the comparison that holds between that value and the
+// first one once the sequence has passed it (descriptor.SeedAggregate,
+// descriptor.SeedComparison).
+func (sc sequenceCounter) direction() (aggregate, comparison string) {
+	if sc.descending {
+		return "min", "<="
+	}
+	return "max", ">="
 }
 
 // counterOf answers the sequence counter field is: a serial type, or a column
-// that reads back auto-increment or as an identity. An identity that counts
-// down is none, since its sequence starts above the values it gives and the
-// seed's comparison with the first value would not hold. ok is false for a
-// column no sequence gives values to.
+// that reads back auto-increment or as an identity. An identity whose
+// increment is negative counts down from its start, so its seed reads the
+// smallest value rather than the largest. ok is false for a column no
+// sequence gives values to.
 func counterOf(field schemamodel.Field) (counter sequenceCounter, ok bool, err error) {
 	if !autoincrement.Declared(field) && !autoincrement.SerialType(field.Type) {
 		return sequenceCounter{}, false, nil
 	}
-	if strings.HasPrefix(strings.TrimSpace(field.IdentityIncrement), "-") {
-		return sequenceCounter{}, false, nil
-	}
+	descending := strings.HasPrefix(strings.TrimSpace(field.IdentityIncrement), "-")
 	start := int64(1)
 	if written := strings.TrimSpace(field.IdentityStart); written != "" {
 		parsed, err := strconv.ParseInt(written, 10, 64)
@@ -172,7 +204,7 @@ func counterOf(field schemamodel.Field) (counter sequenceCounter, ok bool, err e
 		}
 		start = parsed
 	}
-	return sequenceCounter{column: field.Name, start: start}, true, nil
+	return sequenceCounter{column: field.Name, start: start, descending: descending}, true, nil
 }
 
 // bootstrapColumnTypes answers, on an engine whose descriptor asks for typed

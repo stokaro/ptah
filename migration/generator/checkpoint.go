@@ -548,7 +548,7 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	// not. The triggers go after the rows, as a dump writes them: created
 	// first, an AFTER INSERT trigger fires on each carried row and writes a
 	// row the checkpoint carries too, which fails on its key or doubles it.
-	bootstrap, err := renderBootstrapData(ctx, shadowConn, opts.Runtime, goSchema, opts.DataTables)
+	bootstrap, err := renderBootstrapData(ctx, shadowConn, opts.Runtime, shadowSchema, goSchema, opts.DataTables)
 	if err != nil {
 		return "", "", err
 	}

@@ -136,8 +136,21 @@ SELECT setval(pg_get_serial_sequence('"regions"', 'id'), max("id")) FROM "region
 
 The next row a fresh database inserts without an id takes the one after it. An
 identity that starts elsewhere is compared with its own first value, and one
-that counts down is left alone. MySQL, MariaDB and SQLite move their counter
-past an explicit value themselves, and take no statement.
+that counts down is moved past its smallest id with `min` and `<=`. The schema
+declares each identity with its sequence's options (start, increment, bounds,
+cache and `CYCLE`), so the fresh database numbers rows the way the history's
+does.
+
+A sequence that more than one carried column draws from, or that a column
+draws from through a `nextval` default without owning it, is moved once, after
+the rows of every table, past the largest id of all of them:
+
+```sql
+SELECT setval('shared_seq', max(seed.value)) FROM (SELECT "id" FROM "orders" UNION ALL SELECT "id" FROM "refunds") AS seed (value) HAVING max(seed.value) >= 1;
+```
+
+MySQL, MariaDB and SQLite move their counter past an explicit value
+themselves, and take no statement.
 
 A table that does not exist at the checkpoint's version is refused, and so is a
 table with no primary key: rows with no identity are not rows this mechanism can
