@@ -80,6 +80,12 @@ type Scope struct {
 	// INDEX the server refuses while the key stands: MySQL and MariaDB
 	// answer ERROR 1553. Nil is a target whose server builds no such index.
 	ForeignKeyIndexes schemacomparison.ForeignKeyIndexes
+	// NameFolding is how the target compares database and table names,
+	// [catalog.ServerInfo.NameFolding]. On a target that folds them, every
+	// selector of Include and Exclude meets a name without regard to letter
+	// case, as the server reads it; see [foldPatterns]. Every other value
+	// meets a name as written.
+	NameFolding catalog.NameFolding
 	// Requirements are the objects a comparison keeps on both of its sides
 	// because a kept object of its desired side requires them, though no
 	// selector names them: the resource pool a kept classifier routes to.
@@ -218,6 +224,8 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	foldPatterns(selectors, scope.NameFolding)
+	foldPatterns(patterns, scope.NameFolding)
 	selection := newScopeSelection(scope, selectors)
 	selected := make([]bool, len(resources))
 	for i, resource := range resources {
@@ -652,6 +660,7 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
+	foldPatterns(selectors, scope.NameFolding)
 	if db == nil {
 		return nil, ScopeReports{}, nil
 	}

@@ -43,6 +43,7 @@ func scopeAtlasSchemaCleanPlan(
 		Exclude:       scope.Exclude,
 		DefaultSchema: scope.DefaultSchema,
 		Selections:    scope.Selections,
+		NameFolding:   scope.NameFolding,
 	})
 	if err != nil {
 		return schemaclean.Plan{}, fmt.Errorf("apply cleanup exclusions: %w", err)

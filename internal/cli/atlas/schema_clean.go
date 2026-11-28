@@ -209,6 +209,7 @@ func runAtlasSchemaClean(
 			DefaultSchema:         conn.Info().Schema,
 			RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
 			Selections:            opts.runtime.Selections(),
+			NameFolding:           conn.Info().NameFolding,
 		}, conn.Info().Dialect)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)

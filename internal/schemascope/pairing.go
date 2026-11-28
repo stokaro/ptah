@@ -41,9 +41,12 @@ import (
 // as one name the way the target holds it, on both sides, before the
 // selection runs: the --schemas names ([Pairing.ScopeNames]) and the
 // document ([Pairing.Respell]). A selector then meets one spelling, and keeps
-// both sides of a name or neither. A selector spelled in another case than
-// the server holds the name in matches neither side, which a command refuses
-// as a selection that matched nothing.
+// both sides of a name or neither. On a MySQL or MariaDB server that folds
+// names, the selector meets that spelling without regard to letter case too
+// ([ptah.run/internal/atlasfilter.Scope.NameFolding]). On SQL Server, whose
+// collation only the server answers for, a selector spelled in another case
+// than the server holds the name in matches neither side, which a command
+// refuses as a selection that matched nothing.
 //
 // Where no connection said how the target compares names, a name that matches
 // another only without regard to case is refused, rather than selected apart:

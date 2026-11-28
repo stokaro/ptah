@@ -630,6 +630,7 @@ func computeApplyPlan(
 		RealmRelativePatterns: ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.Runtime.Selections(),
 		Dialect:               conn.Info().Dialect,
+		NameFolding:           conn.Info().NameFolding,
 	}
 	placed, err := loadPlacedDesiredApplySchema(ctx, conn, opts)
 	if err != nil {

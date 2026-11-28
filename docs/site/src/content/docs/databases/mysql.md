@@ -2048,14 +2048,17 @@ folds names, `--schemas s` reads `s` and not `ſ`, a lower-case letter of its
 own. The same holds on MySQL and MariaDB, whatever order the names are listed
 in.
 
-A pattern is matched as written against the names the server holds. On a
-server that folds names, `--exclude Sales.u` matches nothing and the apply
-refuses it, as it refuses every exclusion that protects nothing. `migrations
-plan` and `migrations generate` warn about it instead and compare the table as
-if no exclusion named it, as they do with every exclusion that matches nothing.
-Write the pattern as the server spells the database. Where no connection says
-how the server compares names, as in a `schema diff` between two files, a
-selection whose two sides spell a database in two cases is refused.
+An `--include` or `--exclude` pattern follows the same rule. On a server that
+folds names, `--exclude Sales.u` and `--exclude sales.U` both name the table
+`sales.u`, as the server reads it, and `--include T` selects `t`. Both names are
+lower-cased, so `ſ` still matches only `ſ`. With `lower_case_table_names=0` a
+pattern is matched byte for byte, and `--exclude Sales.u` names no table
+`sales.u`. A pattern that names nothing is refused by the apply, as it refuses
+every exclusion that protects nothing; `migrations plan` and `migrations
+generate` warn about it instead. Where no connection says how the server
+compares names, as in a `schema diff` between two files, a pattern is matched
+byte for byte, and a selection whose two sides spell a database in two cases
+is refused.
 
 A database that holds an object the selection leaves out is not dropped. For
 example, `--exclude app.t` keeps `app.t` even when the desired schema declares

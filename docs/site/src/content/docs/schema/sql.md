@@ -152,8 +152,10 @@ FOR EACH ROW SET NEW.created_at = NOW();
 
 declares `audit_insert` on `app.orders`. A table in another schema is refused,
 as MySQL refuses it with `ERROR 1435` and SQLite with `trigger audit_insert
-cannot reference objects in database aux`. The schemas compare byte for byte,
-so `APP.audit_insert ON app.orders` is refused too. PostgreSQL and the other
+cannot reference objects in database aux`. The schemas compare without regard
+to letter case, as SQLite and a server started with `lower_case_table_names=1`
+compare them, so `APP.audit_insert ON app.orders` declares the trigger on
+`app.orders`. PostgreSQL and the other
 engines take no schema on a trigger's name, and a file that writes one is
 refused before anything is planned; write the name alone and qualify the
 table.

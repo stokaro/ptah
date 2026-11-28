@@ -81,6 +81,10 @@ table "u" {
 const scopeTables = "CREATE TABLE `t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n" +
 	"CREATE TABLE `U` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"
 
+// scopeTableT declares t alone, for a URL naming the database: a plan that
+// does not leave u out drops it.
+const scopeTableT = "CREATE TABLE `t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"
+
 // scopeRun is a database the server holds under a lower-case name and a
 // schema file that declares it in upper case.
 type scopeRun struct {
@@ -183,6 +187,8 @@ func (r scopeRun) databasesOf(c *qt.C) []string {
 
 // On a server that folds names, a selection spelled either way keeps both
 // sides of the database: the apply plans nothing, and t and u keep their rows.
+// An --include or --exclude pattern meets a name as the server reads it, in
+// any letter case (stokaro/ptah#6854).
 //
 // An --exclude alone leaves every other database on the server in scope, and
 // the file declares none of them, so an exclusion is run inside --schemas: the
@@ -197,6 +203,10 @@ func TestSchemaApplyMySQLFamilyFoldedScopeE2E_HappyPath(t *testing.T) {
 		{name: "--schemas in both spellings", selectors: []string{"--schemas", "<db>,<DB>"}},
 		{name: "--include a table as the server holds it", selectors: []string{"--include", "<db>.t"}},
 		{name: "--exclude a table as the server holds it", selectors: []string{"--schemas", "<db>", "--exclude", "<db>.u"}},
+		{name: "--include a table as the document spells it", selectors: []string{"--include", "<DB>.T"}},
+		{name: "--exclude a table as the document spells it", selectors: []string{"--schemas", "<db>", "--exclude", "<DB>.u"}},
+		{name: "--exclude a table in upper case", selectors: []string{"--schemas", "<db>", "--exclude", "<db>.U"}},
+		{name: "--exclude the database as the document spells it", selectors: []string{"--schemas", "<db>", "--exclude", "<DB>"}},
 	}
 	for _, server := range foldedScopeServers {
 		for _, test := range tests {
@@ -214,31 +224,20 @@ func TestSchemaApplyMySQLFamilyFoldedScopeE2E_HappyPath(t *testing.T) {
 	}
 }
 
-// A selector spelled as the document spells the database matches nothing once
-// both sides are spelled as the server holds the name, and the apply refuses
-// it rather than run without the protection it asked for.
+// A pattern that names nothing in any letter case is refused, rather than run
+// without the protection it asked for.
 func TestSchemaApplyMySQLFamilyFoldedScopeE2E_FailurePath(t *testing.T) {
-	tests := []struct {
-		name     string
-		selector string
-		want     string
-	}{
-		{name: "a table", selector: "<DB>.u", want: `the --exclude selection matched no objects: "%s.u"`},
-		{name: "the database", selector: "<DB>", want: `the --exclude selection matched no objects: "%s"`},
-	}
 	for _, server := range foldedScopeServers {
-		for _, test := range tests {
-			t.Run(server.name+"/"+test.name, func(t *testing.T) {
-				c := qt.New(t)
-				run := newScopeRun(c, server.server, 1)
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newScopeRun(c, server.server, 1)
 
-				applied := run.apply(c, "--schemas", "<db>", "--exclude", test.selector)
+			applied := run.apply(c, "--schemas", "<db>", "--exclude", "<DB>.NOTHING")
 
-				c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-				c.Assert(applied.Stderr, qt.Contains, fmt.Sprintf(test.want, run.declared))
-				c.Assert(run.rows(c, run.held), qt.DeepEquals, []string{"t:1", "u:1"})
-			})
-		}
+			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Contains, fmt.Sprintf(`the --exclude selection matched no objects: "%s.NOTHING"`, run.declared))
+			c.Assert(run.rows(c, run.held), qt.DeepEquals, []string{"t:1", "u:1"})
+		})
 	}
 }
 
@@ -319,48 +318,112 @@ func TestSchemaDiffMySQLFamilyFoldedScopeE2E(t *testing.T) {
 	}
 }
 
-// For a URL naming the database, a table selector spelled as the server holds
-// the table meets the table the file declares in another case: `migrations
-// plan` and `migrations generate` find nothing to change.
-func TestMigrationsPlanMySQLFamilyFoldedSelectionE2E_HappyPath(t *testing.T) {
+// scopeSchemaT declares the database %[1]s with t alone.
+const scopeSchemaT = "CREATE DATABASE `%[1]s`;\n" +
+	"CREATE TABLE `%[1]s`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"
+
+// An exclusion in upper case keeps u out of a diff from the server to a file
+// that declares t alone: no DROP of u.
+func TestSchemaDiffMySQLFamilyFoldedExcludeE2E(t *testing.T) {
+	for _, server := range foldedScopeServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newScopeRun(c, server.server, 1)
+			document := run.file(c, "schema.sql", fmt.Sprintf(scopeSchemaT, run.declared))
+
+			diffed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+				"schema", "diff", "--from", run.scratch.adminURL, "--to", document, "--schemas", run.held,
+				"--exclude", run.declared+".U")
+
+			c.Assert(diffed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diffed.Stdout, diffed.Stderr))
+			c.Assert(diffed.Stdout, qt.Not(qt.Contains), "DROP")
+			c.Assert(diffed.Stderr, qt.Not(qt.Contains), "matched no objects")
+		})
+	}
+}
+
+// `ptah-compat schema inspect` leaves out the table an exclusion names in
+// upper case.
+func TestSchemaInspectMySQLFamilyFoldedExcludeE2E(t *testing.T) {
 	for _, server := range foldedScopeServers {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
 			run := newScopeRun(c, server.server, 1)
 
-			planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
-				"migrations", "plan", "--db-url", run.heldURL, "--schema-file", run.file(c, "tables.sql", scopeTables),
-				"--exclude", "u")
+			inspected := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+				"schema", "inspect", "--url", run.heldURL, "--exclude", "U")
 
-			c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-			c.Assert(planned.Stdout, qt.Contains, "Safety: no executable migration statements")
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", inspected.Stdout, inspected.Stderr))
+			c.Assert(inspected.Stdout, qt.Contains, `table "t" {`)
+			c.Assert(inspected.Stdout, qt.Not(qt.Contains), `table "u" {`)
+			c.Assert(inspected.Stderr, qt.Not(qt.Contains), "matched no objects")
 		})
+	}
+}
+
+// For a URL naming the database, a table selector in either letter case meets
+// the table the server holds and the one the file declares in another case:
+// `migrations plan` and `migrations generate` find nothing to change, and an
+// exclusion in upper case keeps u out of a plan for a file that leaves u out.
+func TestMigrationsPlanMySQLFamilyFoldedSelectionE2E_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, tables string
+		selectors    []string
+	}{
+		{name: "--exclude as the server holds it", tables: scopeTables, selectors: []string{"--exclude", "u"}},
+		{name: "--exclude as the file spells it", tables: scopeTables, selectors: []string{"--exclude", "U"}},
+		{name: "--include as the file spells it", tables: scopeTables, selectors: []string{"--include", "U"}},
+		{name: "--exclude in upper case a table the file leaves out", tables: scopeTableT, selectors: []string{"--exclude", "U"}},
+	}
+	for _, server := range foldedScopeServers {
+		for _, test := range tests {
+			t.Run(server.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				run := newScopeRun(c, server.server, 1)
+				args := append([]string{"migrations", "plan", "--db-url", run.heldURL, "--schema-file", run.file(c, "tables.sql", test.tables)},
+					test.selectors...)
+
+				planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, args...)
+
+				c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+				c.Assert(planned.Stdout, qt.Contains, "Safety: no executable migration statements")
+			})
+		}
 	}
 }
 
 func TestMigrationsGenerateMySQLFamilyFoldedSelectionE2E(t *testing.T) {
+	tests := []struct {
+		name, tables string
+		selectors    []string
+	}{
+		{name: "--exclude as the server holds it", tables: scopeTables, selectors: []string{"--exclude", "u"}},
+		{name: "--exclude as the file spells it", tables: scopeTables, selectors: []string{"--exclude", "U"}},
+		{name: "--include as the file spells it", tables: scopeTables, selectors: []string{"--include", "U"}},
+		{name: "--exclude in upper case a table the file leaves out", tables: scopeTableT, selectors: []string{"--exclude", "U"}},
+	}
 	for _, server := range foldedScopeServers {
-		t.Run(server.name, func(t *testing.T) {
-			c := qt.New(t)
-			run := newScopeRun(c, server.server, 1)
-			dir := c.TempDir()
+		for _, test := range tests {
+			t.Run(server.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				run := newScopeRun(c, server.server, 1)
+				dir := c.TempDir()
+				args := append([]string{"migrations", "generate", "--db-url", run.heldURL, "--schema-file", run.file(c, "tables.sql", test.tables),
+					"--migrations-dir", dir}, test.selectors...)
 
-			generated := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
-				"migrations", "generate", "--db-url", run.heldURL, "--schema-file", run.file(c, "tables.sql", scopeTables),
-				"--exclude", "u", "--migrations-dir", dir)
+				generated := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, args...)
 
-			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
-			c.Assert(generated.Stdout, qt.Contains, "no migration files generated")
-			entries, err := os.ReadDir(dir)
-			c.Assert(err, qt.IsNil)
-			c.Assert(entries, qt.HasLen, 0)
-		})
+				c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+				c.Assert(generated.Stdout, qt.Contains, "no migration files generated")
+				entries, err := os.ReadDir(dir)
+				c.Assert(err, qt.IsNil)
+				c.Assert(entries, qt.HasLen, 0)
+			})
+		}
 	}
 }
 
-// A table selector spelled as the file spells the table matches nothing once
-// both sides are spelled as the server holds it, and an --include that selects
-// nothing is refused.
+// An --include that selects nothing in any letter case is refused.
 func TestMigrationsPlanMySQLFamilyFoldedSelectionE2E_FailurePath(t *testing.T) {
 	for _, server := range foldedScopeServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -369,10 +432,10 @@ func TestMigrationsPlanMySQLFamilyFoldedSelectionE2E_FailurePath(t *testing.T) {
 
 			planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
 				"migrations", "plan", "--db-url", run.heldURL, "--schema-file", run.file(c, "tables.sql", scopeTables),
-				"--include", "U")
+				"--include", "NOTHING")
 
 			c.Assert(planned.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-			c.Assert(planned.Stderr, qt.Contains, `the --include selection matched no objects: "U"`)
+			c.Assert(planned.Stderr, qt.Contains, `the --include selection matched no objects: "NOTHING"`)
 			c.Assert(planned.Stdout, qt.Not(qt.Contains), "CREATE TABLE")
 		})
 	}

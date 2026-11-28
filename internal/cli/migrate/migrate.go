@@ -466,7 +466,7 @@ func readPlanStates(
 	// Native patterns count from the connection's schema on every URL; the
 	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
 	// that names no schema.
-	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect}
+	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect, NameFolding: conn.Info().NameFolding}
 	declared := desired
 	desired, _, err := exclusion.Desired(desired, naming)
 	if err != nil {

@@ -98,7 +98,7 @@ func ExcludeDatabaseScopeReport(
 	scope Scope,
 ) (*catalog.Database, ExcludeReport, error) {
 	return excludeDatabase(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema,
-		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes}, scope.Bindings)
+		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding}, scope.Bindings)
 }
 
 // databaseTarget is what the database side of an exclusion reads about the
@@ -107,6 +107,9 @@ func ExcludeDatabaseScopeReport(
 type databaseTarget struct {
 	dialect           string
 	foreignKeyIndexes schemacomparison.ForeignKeyIndexes
+	// nameFolding is how the target compares database and table names; see
+	// [foldPatterns].
+	nameFolding catalog.NameFolding
 }
 
 func excludeDatabase(
@@ -128,6 +131,7 @@ func excludeDatabase(
 	if schema == nil || len(filters) == 0 {
 		return schema, unfilteredReport(filters), nil
 	}
+	foldPatterns(filters, target.nameFolding)
 
 	state := newDatabaseExclusion(filters, patternScope, defaultSchema, words, target)
 	filtered, err := state.exclude(schema, target, bindings)
@@ -443,7 +447,7 @@ func ExcludeGeneratedReport(
 	patterns []string,
 	defaultSchema string,
 ) (*schemamodel.Database, ExcludeReport, error) {
-	return excludeGenerated(selections, schema, patterns, defaultSchema, defaultSchema, "", LiveKeys{}, featureselect.Bindings{})
+	return excludeGenerated(selections, schema, patterns, defaultSchema, generatedTarget{patternScope: defaultSchema}, LiveKeys{}, featureselect.Bindings{})
 }
 
 // ExcludeGeneratedScopeReport is [ExcludeDatabaseScopeReport] for the generated
@@ -452,17 +456,30 @@ func ExcludeGeneratedScopeReport(
 	schema *schemamodel.Database,
 	scope Scope,
 ) (*schemamodel.Database, ExcludeReport, error) {
-	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema, scope.Dialect, scope.LiveKeys, scope.Bindings)
+	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
+		generatedTarget{patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding}, scope.LiveKeys, scope.Bindings)
+}
+
+// generatedTarget is what the generated side of an exclusion reads about the
+// target it is compared with: the schema its patterns are counted against,
+// the dialect whose statements spell its names, and how the target compares
+// database and table names.
+type generatedTarget struct {
+	patternScope string
+	dialect      string
+	nameFolding  catalog.NameFolding
 }
 
 func excludeGenerated(
 	selections selectext.Set,
 	schema *schemamodel.Database,
 	patterns []string,
-	patternScope, defaultSchema, dialect string,
+	defaultSchema string,
+	target generatedTarget,
 	liveKeys LiveKeys,
 	bindings featureselect.Bindings,
 ) (*schemamodel.Database, ExcludeReport, error) {
+	patternScope, dialect := target.patternScope, target.dialect
 	if !selections.Selected() {
 		return nil, ExcludeReport{}, selectext.ErrUnselected
 	}
@@ -474,6 +491,7 @@ func excludeGenerated(
 	if schema == nil || len(filters) == 0 {
 		return schema, unfilteredReport(filters), nil
 	}
+	foldPatterns(filters, target.nameFolding)
 
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = dialect
@@ -554,6 +572,9 @@ type resourcePattern struct {
 	// by construction, so [checkPatternDepth] must not prefix the connection's
 	// schema onto it a second time.
 	schemaSegment bool
+	// folded records that glob is in lower case and meets a name in lower
+	// case too; see [foldPatterns].
+	folded bool
 }
 
 type typeSelector struct {
@@ -967,6 +988,9 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 		}
 	}
 	for _, name := range names {
+		if p.folded {
+			name = strings.ToLower(name)
+		}
 		if globMatch(p.glob, name) {
 			return true
 		}
