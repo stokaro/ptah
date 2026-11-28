@@ -29,11 +29,15 @@ type keptNeeds struct {
 	tables map[tableIdentity]struct{}
 	// functions holds the functions a trigger executes, of which only an
 	// overload without input arguments is needed, and called the functions a
-	// default or a check calls, every overload of which is.
+	// default or a check calls, every overload of which is. overloads holds
+	// the functions the database records a kept object depends on, each
+	// overload by itself ([overloadKey]).
 	functions map[string]struct{}
 	called    map[string]struct{}
+	overloads map[string]struct{}
 	types     map[string]struct{}
-	// domains holds the feature objects that define a domain, by identity.
+	// domains holds the feature objects that define a domain, or another
+	// type a kept object depends on, by identity.
 	domains   map[objectidentity.Key]struct{}
 	sequences map[string]struct{}
 	removals  []difftypes.BlockedRemoval
@@ -70,9 +74,13 @@ func (h HeldDatabases) hold(table keptTable, needer string) {
 // desired does not declare, so the comparison would drop it: each table a
 // foreign key of theirs references, in scope or out of it, each function a
 // trigger of theirs executes, each enum type and domain a column of theirs
-// has, and each sequence and function a column default or a check constraint
-// of theirs names ([neededWalk.defaultSequences], [neededWalk.calledFunctions]).
-// A table it adds is kept too, so what that table needs is added in turn.
+// has, and each function, type and sequence the database records they
+// depend on, with what those depend on in turn ([neededWalk.recordedNeeds]).
+// A read that recorded no dependencies is read by name instead: each
+// sequence and function a column default, a check constraint, an index or a
+// policy of theirs names ([neededWalk.defaultSequences],
+// [neededWalk.calledFunctions]). A table it adds is kept too, so what that
+// table needs is added in turn.
 //
 // A kept table stays whole, so the drop of an object it needs fails: MySQL
 // refuses `DROP TABLE t` with Error 3730 while a foreign key of the kept
@@ -103,11 +111,15 @@ func neededByKept(
 		declaredFunctions: declaredBareNames(semantics, schemamodelFunctionNames(desired)...),
 		declaredTypes:     declaredBareNames(semantics, schemamodelEnumNames(desired)...),
 		declaredDomains:   declaredBareNames(semantics, schemamodelDomainNames(desired)...),
+		declaredDefined:   declaredBareNames(semantics, schemamodelDefinedTypeNames(desired)...),
+		recorded:          recordedDependencies(database.Dependencies, semantics),
+		overloadNames:     make(map[string]struct{}),
 		declaredSequences: declaredBareNames(semantics, schemamodelSequenceNames(desired)...),
 		needs: keptNeeds{
 			tables:    make(map[tableIdentity]struct{}),
 			functions: make(map[string]struct{}),
 			called:    make(map[string]struct{}),
+			overloads: make(map[string]struct{}),
 			types:     make(map[string]struct{}),
 			domains:   make(map[objectidentity.Key]struct{}),
 			sequences: make(map[string]struct{}),
@@ -123,11 +135,15 @@ func neededByKept(
 	for queue := kept; len(queue) > 0; {
 		owner := queue[0]
 		queue = append(queue[1:], walk.referencedTables(owner)...)
-		queue = append(queue, walk.defaultSequences(owner)...)
 		walk.triggerFunctions(owner)
-		walk.calledFunctions(owner)
 		walk.columnTypes(owner)
 		walk.columnDomains(owner)
+		if walk.recorded != nil {
+			queue = append(queue, walk.recordedNeeds(owner)...)
+			continue
+		}
+		queue = append(queue, walk.defaultSequences(owner)...)
+		walk.calledFunctions(owner)
 	}
 	return walk.needs
 }
@@ -147,8 +163,14 @@ type neededWalk struct {
 	declaredFunctions map[string]bool
 	declaredTypes     map[string]bool
 	declaredDomains   map[string]bool
+	declaredDefined   map[string]bool
 	declaredSequences map[string]bool
-	needs             keptNeeds
+	// recorded is the dependencies the read recorded, nil for a read that
+	// recorded none; see [recordedDependencies].
+	recorded map[recordedObject][]catalog.DependencyObject
+	// overloadNames holds the name of each function in needs.overloads.
+	overloadNames map[string]struct{}
+	needs         keptNeeds
 }
 
 // owns reports whether schema.table names owner.
@@ -225,15 +247,23 @@ func (w *neededWalk) holdFunction(owner keptTable, function catalog.Function, in
 	}
 	name := catalog.QualifyTableName(function.Schema, function.Name)
 	key := w.semantics.QualifiedTableIdentityKey(name)
-	_, triggered := w.needs.functions[key]
-	_, called := w.needs.called[key]
+	held := w.functionHeld(key)
 	into[key] = struct{}{}
-	if triggered || called {
+	if held {
 		return
 	}
 	w.needs.removals = append(w.needs.removals, difftypes.BlockedRemoval{
 		Kind: difftypes.BlockedFunction, Name: name, BlockedBy: owner.blocker, NeededBy: owner.name,
 	})
+}
+
+// functionHeld reports whether a function of the name key is kept already,
+// in any of the sets, so its drop is recorded once.
+func (w *neededWalk) functionHeld(key string) bool {
+	_, triggered := w.needs.functions[key]
+	_, called := w.needs.called[key]
+	_, recorded := w.overloadNames[key]
+	return triggered || called || recorded
 }
 
 // columnTypes keeps each enum type a column of owner has that desired does
@@ -324,7 +354,8 @@ func schemamodelEnumNames(desired *schemamodel.Database) []string {
 // withoutNeeds is a copy of database without the functions, enum types,
 // domains and sequences needs holds; [withoutTables] takes the tables.
 func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identifier.Semantics) *catalog.Database {
-	if len(needs.functions) == 0 && len(needs.called) == 0 && len(needs.types) == 0 && len(needs.domains) == 0 && len(needs.sequences) == 0 {
+	if len(needs.functions) == 0 && len(needs.called) == 0 && len(needs.overloads) == 0 && len(needs.types) == 0 &&
+		len(needs.domains) == 0 && len(needs.sequences) == 0 {
 		return database
 	}
 	out := *database
@@ -332,7 +363,8 @@ func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identif
 		key := semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))
 		_, called := needs.called[key]
 		_, triggered := needs.functions[key]
-		return called || triggered && takesNoInput(function)
+		_, recorded := needs.overloads[overloadKey(key, function)]
+		return called || recorded || triggered && takesNoInput(function)
 	})
 	out.Sequences = without(database.Sequences, func(sequence catalog.Sequence) bool {
 		_, needed := needs.sequences[semantics.QualifiedTableIdentityKey(sequence.QualifiedName())]

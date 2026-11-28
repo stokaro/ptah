@@ -207,6 +207,23 @@ func (v *ObservedPolicy) ReadsRelationIn(relation string, semantics identifier.S
 	return false
 }
 
+// Expressions returns the USING and the WITH CHECK expression the policy
+// holds, in that order, leaving out a clause it does not have. It implements
+// [schemaext.ExpressionHolder]: PostgreSQL refuses to drop a function either
+// expression calls while the policy stands. A nil policy holds none.
+func (v *ObservedPolicy) Expressions() []string {
+	if v == nil {
+		return nil
+	}
+	var expressions []string
+	for _, clause := range []*string{v.Using, v.WithCheck} {
+		if clause != nil {
+			expressions = append(expressions, *clause)
+		}
+	}
+	return expressions
+}
+
 // NamesColumn reports whether either expression names column, or selects every
 // column with a `*`. It implements [schemaext.ColumnTypeDependent]. PostgreSQL records
 // a dependency from a policy to each column its expressions read, and refuses to

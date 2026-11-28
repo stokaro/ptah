@@ -25,8 +25,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/autoincrement"
 )
 
 // Columns returns every column a declaration names: its key columns and the
@@ -307,14 +307,9 @@ func insertableColumns(
 // explicit inserts, so those round-trip with their original values preserved.
 func rejectsExplicitInsert(dialect string, column catalog.Column) bool {
 	described, _ := platform.Lookup(dialect)
-	switch described.ManagedData.IdentityRefusesInsert {
-	case descriptor.IdentityInsertAutoIncrement:
-		return column.IsAutoIncrement
-	case descriptor.IdentityInsertGeneratedAlways:
-		return strings.EqualFold(column.IdentityGeneration, "ALWAYS")
-	default:
-		return false
-	}
+	return autoincrement.RefusesExplicitValue(
+		described.ManagedData.IdentityRefusesInsert, column.IsAutoIncrement, column.IdentityGeneration,
+	)
 }
 
 // quoteAll renders names as a comma-separated list of double-quoted identifiers

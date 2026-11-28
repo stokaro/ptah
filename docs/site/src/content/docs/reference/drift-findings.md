@@ -158,12 +158,21 @@ it, which is the spelling the remedies in the warning quote. `selector` and
 `pattern` are left out when empty.
 
 A blocked table stays as the database holds it, so the comparison does not
-drop what it needs either. A table its foreign key references, a function its
-trigger executes and an enum type one of its columns has are listed too, each
-with `needed_by`, the table that needs it. `kind` is then `table`, `function`
-or `type`, and `blocked_by` is the entry of the drop that keeps that table. A
-table kept this way is followed in turn, and the entries the selection blocks
-come first:
+drop what it needs either: a table its foreign key references, a function its
+trigger executes, the enum types and domains of its columns, and each other
+function, type and sequence it depends on. PostgreSQL and YugabyteDB record
+those dependencies in `pg_depend`, for the table's defaults, constraints,
+indexes and policies, and for each function and type kept this way, such as
+the base type of a domain or the function its check calls. A function is
+kept by the overload the record names. CockroachDB records none of them, so
+there a function is kept, with every overload of its name, when a default, a
+generated column, a check, an index or a policy of the table calls it by name.
+
+Each object kept this way is listed with `needed_by`, the table that needs
+it. `kind` is then `table`, `function`, `type`, `domain` or `sequence`, and
+`blocked_by` is the entry of the drop that keeps that table. A table kept
+this way is followed in turn, and the entries the selection blocks come
+first:
 
 ```json
 "removals_blocked": [

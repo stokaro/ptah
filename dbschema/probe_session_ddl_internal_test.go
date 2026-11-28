@@ -128,6 +128,64 @@ func TestWithRolledBackTransaction_AsksBeforeTheBodyRuns(t *testing.T) {
 		qt.Commentf("statements: %v", executed))
 }
 
+// TestWithRolledBackTransaction_DropsWhatTheProbeLeftOnYugabyteDB pins where the
+// take-back runs on a server whose rollback leaves DDL in place. The session
+// gets its temporary schema before the savepoint the transaction is watched
+// with, so a rollback to that savepoint, or to a probe's own, cannot make the
+// session forget the schema; and what the body created is dropped after the
+// body, inside the transaction. Measured on YugabyteDB 2026.1.2, a probe table
+// left behind keeps `DROP TYPE` of a type its column has failing with 2BP01
+// after the session ends (stokaro/ptah#6735).
+func TestWithRolledBackTransaction_DropsWhatTheProbeLeftOnYugabyteDB(t *testing.T) {
+	c := qt.New(t)
+	var executed []string
+	db := dbtest.OpenWithExec(
+		t,
+		yugabyteSessionWithoutTemporarySchema,
+		func(statement string, _ []driver.NamedValue) (driver.Result, error) {
+			executed = append(executed, statement)
+			return driver.RowsAffected(0), nil
+		},
+	)
+	conn := &DatabaseConnection{
+		db:   db.SQL,
+		info: catalog.ServerInfo{Dialect: platform.YugabyteDB, Version: "PostgreSQL 15.12-YB-2026.1.2.0-b0"},
+	}
+
+	ran, err := conn.WithRolledBackTransaction(context.Background(), "probe", func(ctx context.Context, tx *sql.Tx) error {
+		_, execErr := tx.ExecContext(ctx, "CREATE TEMPORARY TABLE probe (id int)")
+		return execErr
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(ran, qt.IsTrue)
+	c.Assert(executed, qt.DeepEquals, []string{
+		"SET LOCAL standard_conforming_strings = on",
+		"SAVEPOINT ptah_probe_temporary_schema",
+		"CREATE TEMPORARY TABLE ptah_probe_temporary_schema ()",
+		"DROP TABLE pg_temp.ptah_probe_temporary_schema",
+		"RELEASE SAVEPOINT ptah_probe_temporary_schema",
+		"SAVEPOINT ptah_probe_transaction",
+		"CREATE TEMPORARY TABLE probe (id int)",
+		"DROP TABLE IF EXISTS pg_temp.probe CASCADE",
+	})
+}
+
+// yugabyteSessionWithoutTemporarySchema answers a YugabyteDB session that has
+// no temporary schema yet, and whose temporary schema holds one probe table
+// whenever it is listed.
+func yugabyteSessionWithoutTemporarySchema(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.HasPrefix(query, "SELECT pg_my_temp_schema()") {
+		return dbtest.QueryResult{Columns: []string{"oid"}, Rows: [][]driver.Value{{int64(0)}}}, nil
+	}
+	if strings.Contains(query, "pg_identify_object") {
+		return dbtest.QueryResult{Columns: []string{"catalog", "oid", "format"}, Rows: [][]driver.Value{
+			{"pg_class", int64(16500), "DROP TABLE IF EXISTS pg_temp.probe CASCADE"},
+		}}, nil
+	}
+	return dbtest.QueryResult{Columns: []string{"value"}, Rows: [][]driver.Value{{int64(1)}}}, nil
+}
+
 // askedToKeepDDL reports whether the session was told to keep DDL where it was
 // put, so a row states one fact rather than picking an assertion.
 func askedToKeepDDL(executed []string) bool {

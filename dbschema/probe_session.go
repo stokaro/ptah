@@ -134,6 +134,12 @@ func (dc *DatabaseConnection) rollBackOn(
 		return false, fmt.Errorf("%s: %w", label, err)
 	}
 
+	// Before the savepoint below, so that a rollback to it cannot undo what
+	// the engine prepares here.
+	takeBack, err := dc.engine().TakeBackProbeDDL(watched, tx, dc.info)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", label, err)
+	}
 	restore, err := markProbeStart(watched, tx, dc.info.Dialect)
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", label, err)
@@ -145,8 +151,18 @@ func (dc *DatabaseConnection) rollBackOn(
 	// all it undoes, so the check runs whatever body answered. A failure to
 	// ask after body failed is the same failure seen again, and its own error
 	// is not added; a changed transaction always is.
-	if checkErr := probetx.Settle(watched, restore); checkErr != nil && (err == nil || errors.Is(checkErr, probetx.ErrTransactionChanged)) {
+	checkErr := probetx.Settle(watched, restore)
+	if checkErr != nil && (err == nil || errors.Is(checkErr, probetx.ErrTransactionChanged)) {
 		err = errors.Join(err, fmt.Errorf("%s: %w", label, checkErr))
+	}
+	// On an engine whose rollback leaves DDL in place, what body created is
+	// dropped while the transaction still answers, whatever body returned.
+	// A transaction the check could not name answers nothing, and its error
+	// is already in err.
+	if takeBack != nil && checkErr == nil {
+		if dropErr := takeBack(watched); dropErr != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", label, dropErr))
+		}
 	}
 	return true, err
 }

@@ -2559,6 +2559,10 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		Indexes:         slices.Clone(schema.Indexes),
 		Constraints:     slices.Clone(schema.Constraints),
 		Functions:       slices.Clone(schema.Functions),
+		// What the database records that an object needs does not change
+		// with what a filter keeps: a table the filter keeps still needs
+		// the function an excluded index calls.
+		Dependencies:    schema.Dependencies,
 		Sequences:       slices.Clone(schema.Sequences),
 		Views:           slices.Clone(schema.Views),
 		MatViews:        slices.Clone(schema.MatViews),

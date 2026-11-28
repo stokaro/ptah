@@ -44,6 +44,23 @@ func CounterType(declared string) bool {
 	}
 }
 
+// RefusesExplicitValue reports whether a column refuses an explicit value in
+// an INSERT, on an engine whose descriptor names the identity columns that do
+// (descriptor.ManagedData.IdentityRefusesInsert). autoIncrement is whether the
+// column reads back auto-increment, and generation its identity generation,
+// ALWAYS or BY_DEFAULT, or empty. Managed rows and the rows a checkpoint
+// carries both ask it, since each writes a row with the value it had.
+func RefusesExplicitValue(refuses descriptor.IdentityInsert, autoIncrement bool, generation string) bool {
+	switch refuses {
+	case descriptor.IdentityInsertAutoIncrement:
+		return autoIncrement
+	case descriptor.IdentityInsertGeneratedAlways:
+		return strings.EqualFold(strings.TrimSpace(generation), "ALWAYS")
+	default:
+		return false
+	}
+}
+
 // Generation returns the identity generation field is built with on a target
 // that builds every auto-increment column as an identity column
 // ([descriptor.Comparison.AutoIncrementIdentity]): ALWAYS for a column

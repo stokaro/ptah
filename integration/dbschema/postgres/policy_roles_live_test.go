@@ -58,7 +58,8 @@ type policyRoleFixture struct {
 func newPolicyRoleFixture(c *qt.C, engine dbtarget.Engine) policyRoleFixture {
 	c.Helper()
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, engine))
+	address := dbtarget.URL(c, engine)
+	conn, err := dbschema.ConnectToDatabase(ctx, address)
 	c.Assert(err, qt.IsNil)
 	suffix := time.Now().UnixNano()
 	f := policyRoleFixture{
@@ -69,16 +70,24 @@ func newPolicyRoleFixture(c *qt.C, engine dbtarget.Engine) policyRoleFixture {
 		roleB:   fmt.Sprintf("ptah_policy_b_%d", suffix),
 	}
 	c.Cleanup(func() {
-		cleanup := context.Background()
+		c.Check(conn.Close(), qt.IsNil)
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		// A connection of its own: YugabyteDB refuses DDL on a session whose
+		// catalog snapshot role changes moved, with "Restart read required"
+		// (SQLSTATE 40001). The schema then stays, and each DROP ROLE fails
+		// because the policy in it still names the role (SQLSTATE 2BP01).
+		server, err := dbschema.ConnectToDatabase(cleanup, address)
+		c.Assert(err, qt.IsNil)
+		defer func() { c.Check(server.Close(), qt.IsNil) }()
 		for _, statement := range []string{
 			"DROP SCHEMA IF EXISTS " + pgx.Identifier{f.schema}.Sanitize() + " CASCADE",
 			"DROP ROLE IF EXISTS " + pgx.Identifier{f.roleA}.Sanitize(),
 			"DROP ROLE IF EXISTS " + pgx.Identifier{f.roleB}.Sanitize(),
 		} {
-			_, dropErr := conn.ExecContext(cleanup, statement)
+			_, dropErr := server.ExecContext(cleanup, statement)
 			c.Check(dropErr, qt.IsNil, qt.Commentf("statement: %s", statement))
 		}
-		c.Check(conn.Close(), qt.IsNil)
 	})
 	for _, statement := range []string{
 		"CREATE SCHEMA " + pgx.Identifier{f.schema}.Sanitize(),

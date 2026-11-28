@@ -78,7 +78,8 @@ behavior; the refusal exists only in the CE oracle profile.
 
 The command-specific inventory remains read-only. Cleanup validates the
 writer's complete destruction inventory, including PostgreSQL procedures,
-aggregates, foreign tables, collations, and default privileges. Inspection,
+aggregates, operators, operator classes and families, foreign tables,
+collations, and default privileges. Inspection,
 apply planning, and database-backed or replayed schema- and migration-diff
 sources query those catalog-only kinds in the same schema scope. A dependent
 Pro-only object such as a trigger cannot disappear with a table merely because
@@ -1457,8 +1458,9 @@ its reset would drop, not only a table. Each writer lists what its reset drops
 through the query the reset runs, and the check reads that list:
 
 - PostgreSQL, CockroachDB and YugabyteDB: a view, a materialized view,
-  a function, a procedure, an aggregate, a sequence, a type, a collation, on
-  PostgreSQL a large object, and a default privilege the reset would take
+  a function, a procedure, an aggregate, an operator, an operator class, an
+  operator family, a sequence, a type, a collation, on PostgreSQL a large
+  object, and a default privilege the reset would take
   away: one set in a schema when the URL pins no `search_path`, and on
   CockroachDB every default privilege, global ones included.
 - MySQL and MariaDB: a view, a procedure, a function, an event, a sequence, or

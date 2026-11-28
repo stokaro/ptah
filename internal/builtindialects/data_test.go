@@ -27,10 +27,14 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 	const mysqlTables = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'"
 	portableSavepoint := descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"}
 	postgresFamily := data{
-		literals:    descriptor.Literals{BinaryPrefix: `'\x`, BinarySuffix: `'::bytea`, TimestampOffset: true},
-		managedData: descriptor.ManagedData{IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways},
-		seeds:       descriptor.Seeds{Transactional: true},
-		savepoint:   portableSavepoint,
+		literals: descriptor.Literals{BinaryPrefix: `'\x`, BinarySuffix: `'::bytea`, TimestampOffset: true},
+		managedData: descriptor.ManagedData{
+			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
+			SequenceSeed: "SELECT setval(pg_get_serial_sequence('{{table_text}}', '{{column_text}}'), max({{column}})) " +
+				"FROM {{table}} HAVING max({{column}}) >= {{start}}",
+		},
+		seeds:     descriptor.Seeds{Transactional: true},
+		savepoint: portableSavepoint,
 	}
 	mysqlFamily := data{
 		literals:    descriptor.Literals{NumericBool: true, BackslashEscapes: true, BinaryPrefix: "X'", BinarySuffix: "'"},

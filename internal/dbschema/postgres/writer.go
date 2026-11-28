@@ -923,6 +923,47 @@ func (w *PostgreSQLWriter) collectAllObjects(
 
 			UNION ALL
 
+{{BRANCH_OPERATOR_BEGIN}}			SELECT
+				36,
+				0,
+				'operator class'::text,
+				n.nspname,
+				opc.opcname,
+				NULL::text,
+				{{DROP_EXPR_6}}
+			FROM pg_opclass opc
+			JOIN pg_am am ON am.oid = opc.opcmethod
+			JOIN managed_namespaces n ON n.oid = opc.opcnamespace{{EXTENSION_OWNED_OPCLASS_FILTER}}
+
+			UNION ALL
+
+			SELECT
+				37,
+				0,
+				'operator family'::text,
+				n.nspname,
+				opf.opfname,
+				NULL::text,
+				{{DROP_EXPR_7}}
+			FROM pg_opfamily opf
+			JOIN pg_am am ON am.oid = opf.opfmethod
+			JOIN managed_namespaces n ON n.oid = opf.opfnamespace{{EXTENSION_OWNED_OPFAMILY_FILTER}}
+
+			UNION ALL
+
+			SELECT
+				38,
+				0,
+				'operator'::text,
+				n.nspname,
+				o.oprname,
+				NULL::text,
+				{{DROP_EXPR_8}}
+			FROM pg_operator o
+			JOIN managed_namespaces n ON n.oid = o.oprnamespace{{EXTENSION_OWNED_OPERATOR_FILTER}}{{BRANCH_OPERATOR_END}}
+
+			UNION ALL
+
 {{BRANCH_USERTYPE_BEGIN}}			SELECT
 				50,
 				0,
@@ -930,7 +971,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 				n.nspname,
 				t.typname,
 				NULL::text,
-				{{DROP_EXPR_6}}
+				{{DROP_EXPR_9}}
 			FROM pg_type t
 			JOIN managed_namespaces n ON n.oid = t.typnamespace
 			LEFT JOIN pg_class c ON c.oid = t.typrelid
@@ -948,7 +989,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 				n.nspname,
 				c.collname,
 				NULL::text,
-				{{DROP_EXPR_7}}
+				{{DROP_EXPR_10}}
 			FROM pg_collation c
 			JOIN managed_namespaces n ON n.oid = c.collnamespace{{EXTENSION_OWNED_COLLATION_FILTER}}
 		)
@@ -973,7 +1014,21 @@ func (w *PostgreSQLWriter) collectAllObjects(
 		return nil, fmt.Errorf("failed to query schema objects: %w", err)
 	}
 	defer rows.Close()
+	objects, err := scanCleanupObjects(rows, w.caps)
+	if err != nil {
+		return nil, err
+	}
+	// The default privileges are taken back after every drop.
+	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
+	if err != nil {
+		return nil, err
+	}
+	return append(objects, privileges...), nil
+}
 
+// scanCleanupObjects reads the objects the cleanup query lists, building the
+// statement of each object the query gives none.
+func scanCleanupObjects(rows *sql.Rows, caps capability.Capabilities) ([]postgresCleanupObject, error) {
 	var objects []postgresCleanupObject
 	for rows.Next() {
 		var object postgresCleanupObject
@@ -984,7 +1039,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 		object.Qualifier = qualifier.String
 		object.Statement = statement.String
 		if object.Statement == "" {
-			built, err := buildCleanupStatement(object, w.caps)
+			built, err := buildCleanupStatement(object, caps)
 			if err != nil {
 				return nil, err
 			}
@@ -995,12 +1050,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate schema objects: %w", err)
 	}
-	// The default privileges are taken back after every drop.
-	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
-	if err != nil {
-		return nil, err
-	}
-	return append(objects, privileges...), nil
+	return objects, nil
 }
 
 // collectDefaultPrivilegeStatements returns what a cleanup does to the default
@@ -1262,6 +1312,9 @@ func withoutExtensionOwnedFilters(query string) string {
 		"{{EXTENSION_OWNED_POLICY_FILTER}}", "",
 		"{{EXTENSION_OWNED_RELATION_FILTER}}", "",
 		"{{EXTENSION_OWNED_PROC_FILTER}}", "",
+		"{{EXTENSION_OWNED_OPCLASS_FILTER}}", "",
+		"{{EXTENSION_OWNED_OPFAMILY_FILTER}}", "",
+		"{{EXTENSION_OWNED_OPERATOR_FILTER}}", "",
 		"{{EXTENSION_OWNED_TYPE_FILTER}}", "",
 		"{{EXTENSION_OWNED_COLLATION_FILTER}}", "",
 	).Replace(query)
@@ -1279,6 +1332,9 @@ func withExtensionOwnedFilters(query string) string {
 		"{{EXTENSION_OWNED_POLICY_FILTER}}", notExtensionOwned("WHERE", "pg_class", "c.oid"),
 		"{{EXTENSION_OWNED_RELATION_FILTER}}", notExtensionOwned("AND", "pg_class", "c.oid"),
 		"{{EXTENSION_OWNED_PROC_FILTER}}", notExtensionOwned("AND", "pg_proc", "p.oid"),
+		"{{EXTENSION_OWNED_OPCLASS_FILTER}}", notExtensionOwned("WHERE", "pg_opclass", "opc.oid"),
+		"{{EXTENSION_OWNED_OPFAMILY_FILTER}}", notExtensionOwned("WHERE", "pg_opfamily", "opf.oid"),
+		"{{EXTENSION_OWNED_OPERATOR_FILTER}}", notExtensionOwned("WHERE", "pg_operator", "o.oid"),
 		"{{EXTENSION_OWNED_TYPE_FILTER}}", notExtensionOwned("AND", "pg_type", "t.oid"),
 		"{{EXTENSION_OWNED_COLLATION_FILTER}}", notExtensionOwned("WHERE", "pg_collation", "c.oid"),
 	).Replace(query)
@@ -1464,6 +1520,15 @@ var cleanupDropExpressions = []string{
 					p.proname,
 					pg_get_function_identity_arguments(p.oid)
 				)`,
+	`format('DROP OPERATOR CLASS IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opc.opcname, am.amname)`,
+	`format('DROP OPERATOR FAMILY IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opf.opfname, am.amname)`,
+	`format(
+					'DROP OPERATOR IF EXISTS %I.%s(%s, %s) RESTRICT',
+					n.nspname,
+					o.oprname,
+					CASE WHEN o.oprleft = 0 THEN 'NONE' ELSE format_type(o.oprleft, NULL) END,
+					CASE WHEN o.oprright = 0 THEN 'NONE' ELSE format_type(o.oprright, NULL) END
+				)`,
 	`format('DROP TYPE IF EXISTS %I.%I RESTRICT', n.nspname, t.typname)`,
 	`format(
 					'DROP COLLATION IF EXISTS %I.%I RESTRICT',
@@ -1589,14 +1654,18 @@ func applyCleanupDropExpressions(query string, assembly dropAssembly) string {
 // would have removed. Spanner reports false for every key below and true only
 // for views, which is why the two branches that stay are the ones that can
 // return rows.
-// Only three branches are gated, and the reason is that only three have a key.
-// The registry has no capability for extensions or collations, so gating those
+// The extension and collation branches are not gated, because neither has a
+// key. The registry has no capability for extensions or collations, so gating those
 // on a name that does not exist would read false for EVERY dialect and delete
 // the branch on real PostgreSQL too -- which is what this nearly did. The
 // policy branch reads pg_policy under the key the reader reads it under.
 var cleanupBranchKeys = map[string][]capability.Capability{
-	"POLICY":   {capability.RowLevelSecurity},
-	"ROUTINE":  {capability.Functions, capability.Procedures},
+	"POLICY":  {capability.RowLevelSecurity},
+	"ROUTINE": {capability.Functions, capability.Procedures},
+	// An operator, and the operator classes and families that group
+	// operators, call user functions, so a server without them has none to
+	// drop.
+	"OPERATOR": {capability.Functions},
 	"USERTYPE": {capability.DomainTypes, capability.CompositeTypes, capability.RangeTypes},
 }
 

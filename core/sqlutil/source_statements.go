@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlcompound"
 	"ptah.run/internal/sqlserverbatch"
@@ -65,11 +66,23 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 
 	var statements []SourceStatement
 	var current strings.Builder
+	// A dump restriction line belongs to no statement, as it does in
+	// [SplitSQLStatementsForDialect], so the two lists keep their positions.
+	skippingLine, started := false, false
 	for {
 		token := lexr.NextToken()
 		if token.Type == lexer.TokenEOF {
 			break
 		}
+		if skippingLine {
+			skippingLine = !endsLine(token)
+			continue
+		}
+		if !started && dumprestriction.Opens(token, *lexr) {
+			skippingLine = true
+			continue
+		}
+		started = started || !isTrivia(token)
 		if token.Type == lexer.TokenSemicolon && !state.KeepSemicolonInsideStatement() {
 			statements = appendSourceStatement(statements, SourceStatement{
 				Text:            current.String() + token.Value,
@@ -78,6 +91,7 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 			}, options)
 			current.Reset()
 			state.Reset()
+			started = false
 			continue
 		}
 		observeToken(&state, token)
