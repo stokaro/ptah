@@ -79,7 +79,7 @@ func TestSchemaCleanExcludeE2E_AllowUnmatched(t *testing.T) {
 	cleaned := run.clean(c, append(os.Environ(), "PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1"), "--exclude", "tt")
 
 	c.Assert(cleaned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", cleaned.Stdout, cleaned.Stderr))
-	c.Assert(cleaned.Stderr, qt.Contains, `Warning: the --exclude selection matched no objects: "tt".`)
+	c.Assert(cleaned.Stderr, qt.Contains, `Warning: the --exclude selection matched no object the cleanup plan drops by name: "tt".`)
 	c.Assert(run.rows(c, run.held), qt.HasLen, 0)
 }
 
@@ -104,7 +104,8 @@ func TestSchemaCleanExcludeE2E_FailurePath(t *testing.T) {
 
 				c.Assert(cleaned.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", cleaned.Stdout, cleaned.Stderr))
 				c.Assert(cleaned.Stderr, qt.Contains, fmt.Sprintf(
-					`the --exclude selection matched no objects: %q; schema clean refuses a selection that protects nothing, set %s=1 to keep the permissive behavior`,
+					`the --exclude selection matched no object the cleanup plan drops by name: %q; schema clean refuses a selection `+
+						`that protects nothing, set %s=1 to keep the permissive behavior`,
 					"tt", "PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE"))
 				c.Assert(cleaned.Stdout, qt.Not(qt.Contains), "DROP")
 				c.Assert(run.rows(c, run.held), qt.DeepEquals, []string{"t:1", "u:1"})

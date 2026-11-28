@@ -133,7 +133,7 @@ func (p unmatchedCleanPolicy) handle(diagnostics io.Writer, unmatched []string, 
 	if len(unmatched) == 0 {
 		return nil
 	}
-	err := &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: sources}
+	err := &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: sources, Among: "object the cleanup plan drops by name"}
 	if !p.allow {
 		return atlasschema.UnmatchedExcludeRefusal("schema clean", err)
 	}

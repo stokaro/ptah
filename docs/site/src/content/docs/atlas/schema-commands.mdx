@@ -2322,12 +2322,16 @@ owning table, or excluding it while the table remains selected, is refused
 before cleanup mutates the database. Select or exclude the owning table so the
 child sequence rides with the same decision.
 
-An `--exclude` selector that names no object of the plan is refused before
-anything is dropped, a dry run included, as `schema apply` refuses one: it
-keeps nothing, so a misspelled selector would drop the object it was written to
-keep. `PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` turns the refusal into a warning.
-On a MySQL or MariaDB server started with `lower_case_table_names` 1 or 2, a
-selector meets a name in any letter case, as the server reads it.
+An `--exclude` selector that names no object the plan drops by name is refused
+before anything is dropped, a dry run included, as `schema apply` refuses one:
+it keeps nothing, so a misspelled selector would drop the object it was written
+to keep. A selector that names a trigger counts as one of them, since the
+trigger goes with its table. The error reads `the --exclude selection matched
+no object the cleanup plan drops by name: "<selector>"`, and
+`PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` turns the refusal into a warning. On a
+MySQL or MariaDB server started with `lower_case_table_names` 1 or 2, a
+selector meets a name in any letter case the server lowers, as the server reads
+it.
 
 A `--url` that names no MySQL or MariaDB database is the whole server. The
 cleanup drops every user database there and keeps the server's own databases,

@@ -1,6 +1,7 @@
 package atlasfilter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -414,6 +415,13 @@ type UnmatchedExcludeError struct {
 	// message gives beside it; see [ExcludeReport.Stored] and
 	// [StoredSpellings]. Nil gives none.
 	Stored map[string]string
+	// Among is what the selectors were matched against, as the message says
+	// it after "matched no". Empty says objects. A command that offers only
+	// some objects to its selectors names them, so the message stays true of
+	// a selector that names an object it does not offer: `ptah-compat schema
+	// clean` offers what its plan drops by name, and a trigger rides with its
+	// table.
+	Among string
 }
 
 // Error names the selectors grouped by their source, in the order each source
@@ -430,7 +438,7 @@ func (e *UnmatchedExcludeError) Error() string {
 	}
 	parts := make([]string, 0, len(selections))
 	for _, selection := range selections {
-		parts = append(parts, selection+" matched no objects: "+e.quoteSelectors(grouped[selection]))
+		parts = append(parts, selection+" matched no "+cmp.Or(e.Among, "objects")+": "+e.quoteSelectors(grouped[selection]))
 	}
 	return strings.Join(parts, "; ")
 }
