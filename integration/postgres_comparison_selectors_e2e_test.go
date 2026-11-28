@@ -351,11 +351,6 @@ CREATE TABLE public.orders (id bigint PRIMARY KEY, user_id bigint NOT NULL REFER
 		want  string
 	}{
 		{
-			name:  "--schemas and an exclude leaving out what a selected table needs",
-			flags: []string{"--schemas", "public", "--exclude", "public.users"},
-			want:  dependency,
-		},
-		{
 			name:  "an include leaving out what a selected table needs",
 			flags: []string{"--include", "public.orders"},
 			want:  dependency,
@@ -400,6 +395,31 @@ CREATE TABLE public.orders (id bigint PRIMARY KEY, user_id bigint NOT NULL REFER
 			c.Assert(failure.Error.Message+"\n", qt.Matches, test.want)
 		})
 	}
+}
+
+// TestAnExcludedTableASelectedTableNeedsIsOutOfScopeE2E excludes the table a
+// selected table's foreign key references, beside --schemas. Both sides lose
+// it alike, the key into it is out of scope as it is with --exclude alone, and
+// both verbs find the database synced (stokaro/ptah#6851). An --include that
+// leaves the table out is still refused; see
+// [TestARefusedSelectionIsRefusedAsOnSchemaDiffE2E].
+func TestAnExcludedTableASelectedTableNeedsIsOutOfScopeE2E(t *testing.T) {
+	const declared = `CREATE TABLE public.users (id bigint PRIMARY KEY);
+CREATE TABLE public.orders (id bigint PRIMARY KEY, user_id bigint NOT NULL REFERENCES public.users (id));
+`
+	c := qt.New(t)
+	database := newEmptyReadScopeDatabase(c, "history_out_of_scope")
+	execPostgresFamilySQL(c, c.Context(), database, declared)
+	schema := historySchemaFile(c, declared)
+	flags := []string{"--schemas", "public", "--exclude", "public.users"}
+
+	reference := historyDiff(c, database, schema, flags...)
+	drifted := historyDrift(c, database, schema, flags...)
+
+	c.Assert(reference.ExitCode, qt.Equals, 0, historyComment(reference))
+	c.Assert(reference.Stdout, qt.Equals, historySynced)
+	c.Assert(drifted.ExitCode, qt.Equals, 0, historyComment(drifted))
+	c.Assert(drifted.Stdout, qt.Equals, historyNoDrift)
 }
 
 // decodeHistoryFailure holds a document to the failure contract: exactly the

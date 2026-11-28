@@ -555,11 +555,10 @@ SQL:
   against MySQL 8.4.11 creates the first and answers `ERROR 1061` on the
   second.
 - **A comparison that reaches the target asks it instead of guessing.** The
-  conservative rule above is what an offline run still does, and it was the
-  only answer until the names could be resolved against the server: `a` beside
-  `ä` is accepted by both engines and was reported as a possible conflict for
-  want of anything better. A comparison holding a connection now asks, and gets
-  the engine's own answer for each pair.
+  conservative rule above is what an offline run does: `a` beside `ä` is
+  accepted by both engines, and offline it is reported as a possible conflict.
+  A comparison holding a connection asks, and gets the engine's own answer for
+  each pair.
   What is asked is the collision rather than a fold to imitate, because neither
   engine exposes the fold its identifier comparison uses -- measured, none of
   `LOWER()`, `utf8mb4_general_ci`, `utf8mb4_unicode_ci`, `utf8mb4_uca1400_ai_ci`
@@ -567,6 +566,13 @@ SQL:
   keys either creates or answers `ERROR 1061`, which is exactly the question,
   and a temporary table is this session's alone and gives the per-table
   namespace an index name actually lives in.
+  A URL that names no database selects none, and an unqualified temporary
+  table answers `ERROR 1046` there. On such a run the table goes in the first
+  database, in byte order, that the comparison names and that is not one of
+  the server's own. A run that names none of the server's databases asks
+  nothing and keeps the conservative rule. `PRIMARY` is not asked about in any
+  letter case: both engines answer `ERROR 1280` to a key of that name, and it
+  is the name of a primary key's index, which no other key may take.
   Only names Ptah cannot fold are asked about, so a schema whose index names are
   all ASCII reaches no server and pays nothing. Sixty-four keys is the per-table
   ceiling on both engines, so a larger set is asked in several statements, each
@@ -2042,14 +2048,28 @@ folds names, `--schemas s` reads `s` and not `ſ`, a lower-case letter of its
 own. The same holds on MySQL and MariaDB, whatever order the names are listed
 in.
 
-A pattern is matched as written against the names the server holds. On a
-server that folds names, `--exclude Sales.u` matches nothing and the apply
-refuses it, as it refuses every exclusion that protects nothing. `migrations
-plan` and `migrations generate` warn about it instead and compare the table as
-if no exclusion named it, as they do with every exclusion that matches nothing.
-Write the pattern as the server spells the database. Where no connection says
-how the server compares names, as in a `schema diff` between two files, a
-selection whose two sides spell a database in two cases is refused.
+The server lowers a name by its own case table, which is older than current
+Unicode, and Ptah lowers by the same table. It turns `İ`, the Kelvin sign and
+the Ohm sign into `i`, `k` and `ω`, and keeps `ẞ` (U+1E9E), `ϴ` (U+03F4) and
+`Ꞵ` (U+A7B4) as they are, so the tables `ẞ` and `ß` are two tables. Measured
+over every character a MySQL name may hold, on MySQL 8.4.13 and 26.10.0 and
+MariaDB 11.8.9 and 12.3.3.
+
+An `--include` or `--exclude` pattern follows the same rule. On a server that
+folds names, `--exclude Sales.u` and `--exclude sales.U` both name the table
+`sales.u`, as the server reads it, and `--include T` selects `t`. Both names are
+lowered by the server's table, so `--include ß` selects `ß` and not `ẞ`, and
+`ſ` still matches only `ſ`. A read that holds two names this rule lowers to one
+shows a server that lowers by another table, and a selector that meets both is
+refused rather than applied to each.
+
+With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
+`sales.u`. A pattern that names nothing is refused by the apply, as it refuses
+every exclusion that protects nothing; `migrations plan` and `migrations
+generate` warn about it instead. Where no connection says how the server
+compares names, as in a `schema diff` between two files, a pattern is matched
+byte for byte, and a selection whose two sides spell a database in two cases
+is refused.
 
 A database that holds an object the selection leaves out is not dropped. For
 example, `--exclude app.t` keeps `app.t` even when the desired schema declares

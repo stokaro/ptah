@@ -1798,7 +1798,10 @@ created, modified, or dropped. A selected object that depends on an object the
 selection dropped — a foreign key to an unselected table, a function calling
 an unselected function, a view or trigger body referencing an unselected
 relation, a column using an excluded enum — refuses the plan with an explicit
-cross-scope diagnostic instead of emitting incomplete SQL:
+cross-scope diagnostic instead of emitting incomplete SQL. A foreign key into a
+table that `--exclude` leaves out from the selection is the exception: the key
+is out of scope with the table, as it is without `--schema` and `--include`,
+so the next apply reads the key back and plans nothing.
 
 ```text
 error: apply --schema/--include to desired schema: the --schema/--include selection drops objects that selected objects depend on:
@@ -2318,6 +2321,17 @@ An implicit sequence is not independently selectable: including it without its
 owning table, or excluding it while the table remains selected, is refused
 before cleanup mutates the database. Select or exclude the owning table so the
 child sequence rides with the same decision.
+
+An `--exclude` selector that names no object the plan drops by name is refused
+before anything is dropped, a dry run included, as `schema apply` refuses one:
+it keeps nothing, so a misspelled selector would drop the object it was written
+to keep. A selector that names a trigger counts as one of them, since the
+trigger goes with its table. The error reads `the --exclude selection matched
+no object the cleanup plan drops by name: "<selector>"`, and
+`PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` turns the refusal into a warning. On a
+MySQL or MariaDB server started with `lower_case_table_names` 1 or 2, a
+selector meets a name in any letter case the server lowers, as the server reads
+it.
 
 A `--url` that names no MySQL or MariaDB database is the whole server. The
 cleanup drops every user database there and keeps the server's own databases,

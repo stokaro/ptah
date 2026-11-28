@@ -131,6 +131,7 @@ func (s LiveSelection) applyCounted(
 		RealmRelativePatterns: naming.RealmRelative,
 		Selections:            runtime.Selections(),
 		Dialect:               dialect,
+		NameFolding:           on.target.Info.NameFolding,
 	}
 	if !slices.ContainsFunc(s.Schemas, atlasfilter.NamesSelector) &&
 		!slices.ContainsFunc(s.Include, atlasfilter.NamesSelector) &&

@@ -505,6 +505,7 @@ func scopeInspectSchema(
 		DefaultSchema:         info.Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(info),
 		Dialect:               info.Dialect,
+		NameFolding:           info.NameFolding,
 	}
 	if opts.Runtime != nil {
 		scope.Selections = opts.Runtime.Selections()

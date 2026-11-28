@@ -1,9 +1,11 @@
 package atlasfilter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -80,6 +82,14 @@ type Scope struct {
 	// INDEX the server refuses while the key stands: MySQL and MariaDB
 	// answer ERROR 1553. Nil is a target whose server builds no such index.
 	ForeignKeyIndexes schemacomparison.ForeignKeyIndexes
+	// NameFolding is how the target compares database and table names,
+	// [catalog.ServerInfo.NameFolding]. On a target that folds them, every
+	// selector of Include and Exclude meets a name lowered by the server's
+	// own case table, as the server reads it, and a selector that meets two
+	// names the state holds apart while that table lowers them to one is
+	// refused; see [foldPatterns]. Every other value meets a name as
+	// written.
+	NameFolding catalog.NameFolding
 	// Requirements are the objects a comparison keeps on both of its sides
 	// because a kept object of its desired side requires them, though no
 	// selector names them: the resource pool a kept classifier routes to.
@@ -218,6 +228,13 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	foldPatterns(selectors, scope.NameFolding)
+	foldPatterns(patterns, scope.NameFolding)
+	if scope.NameFolding == catalog.NameFoldingFolds {
+		if err := refuseFoldedNamesakes(slices.Concat(selectors, patterns), heldResourceNames(resources, scope.DefaultSchema)); err != nil {
+			return nil, err
+		}
+	}
 	selection := newScopeSelection(scope, selectors)
 	selected := make([]bool, len(resources))
 	for i, resource := range resources {
@@ -228,6 +245,37 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 		return nil, err
 	}
 	return selected, nil
+}
+
+// UnmatchedResourceExcludes returns the exclude selectors of scope, as
+// written, that name none of resources, neither a resource nor the schema it
+// is in, in the order scope lists them. A selector that leaves out a whole
+// kind counts as matched, as it does in [ExcludeReport.Unmatched]. Nil means
+// every selector named something.
+//
+// A command that drops every resource its selection keeps, `ptah-compat schema
+// clean`, refuses such a selector as `schema apply` refuses one: it keeps
+// nothing, so a typo in it drops the object it was written to keep. See
+// [AllowUnmatchedExcludeEnvVar].
+func UnmatchedResourceExcludes(resources []Resource, scope Scope) ([]string, error) {
+	if !scope.Selections.Selected() {
+		return nil, selectext.ErrUnselected
+	}
+	patterns, err := parsePatterns(scope.Exclude, resolvedDepthScope(scope.patternScopeSchema()), vocabulary{selections: scope.Selections})
+	if err != nil {
+		return nil, err
+	}
+	foldPatterns(patterns, scope.NameFolding)
+	var unmatched []string
+	for _, pattern := range patterns {
+		named := len(pattern.wholeKinds()) != 0 || slices.ContainsFunc(resources, func(resource Resource) bool {
+			return resourceExcluded([]resourcePattern{pattern}, resource, scope.DefaultSchema)
+		})
+		if !named {
+			unmatched = append(unmatched, pattern.raw)
+		}
+	}
+	return unmatched, nil
 }
 
 var additionalResourceSelectableTypes = map[string]struct{}{
@@ -367,6 +415,13 @@ type UnmatchedExcludeError struct {
 	// message gives beside it; see [ExcludeReport.Stored] and
 	// [StoredSpellings]. Nil gives none.
 	Stored map[string]string
+	// Among is what the selectors were matched against, as the message says
+	// it after "matched no". Empty says objects. A command that offers only
+	// some objects to its selectors names them, so the message stays true of
+	// a selector that names an object it does not offer: `ptah-compat schema
+	// clean` offers what its plan drops by name, and a trigger rides with its
+	// table.
+	Among string
 }
 
 // Error names the selectors grouped by their source, in the order each source
@@ -383,7 +438,7 @@ func (e *UnmatchedExcludeError) Error() string {
 	}
 	parts := make([]string, 0, len(selections))
 	for _, selection := range selections {
-		parts = append(parts, selection+" matched no objects: "+e.quoteSelectors(grouped[selection]))
+		parts = append(parts, selection+" matched no "+cmp.Or(e.Among, "objects")+": "+e.quoteSelectors(grouped[selection]))
 	}
 	return strings.Join(parts, "; ")
 }
@@ -622,7 +677,7 @@ func ScopeGeneratedSelectionReport(
 		selection.fold = scope.fold()
 		return selection.projectGenerated(db)
 	}
-	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope)
+	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope, nil)
 }
 
 // scopeReport is the composition order both projections follow, with the three
@@ -630,12 +685,20 @@ func ScopeGeneratedSelectionReport(
 // positive selection onto it, and validate the result for cross-scope
 // dependencies. The two states share every decision in between, so they share
 // one body.
+//
+// validate receives the state, its projection before the exclusion and the
+// final result, so it can tell a table the exclusion left out from one the
+// positive selection did not pick. held lists the database and relation names
+// a state holds, which a folded selector is refused for meeting two of
+// ([refuseFoldedNamesakes]); nil asks nothing, as for a generated state, whose
+// two spellings of one name the comparison refuses before any selection.
 func scopeReport[T any](
 	db *T,
 	scope Scope,
 	exclude func(*T, Scope) (*T, ExcludeReport, error),
 	project func(*scopeSelection, *T) (*T, error),
-	validate func(*T, *T, *scopeSelection) error,
+	validate func(original, projected, final *T, selection *scopeSelection) error,
+	held func(*T) []heldName,
 ) (*T, ScopeReports, error) {
 	if !scope.Positive() {
 		filtered, report, err := exclude(db, scope)
@@ -648,8 +711,14 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
+	foldPatterns(selectors, scope.NameFolding)
 	if db == nil {
 		return nil, ScopeReports{}, nil
+	}
+	if held != nil && scope.NameFolding == catalog.NameFoldingFolds {
+		if err := refuseFoldedNamesakes(selectors, held(db)); err != nil {
+			return nil, ScopeReports{}, err
+		}
 	}
 	_, report, err := exclude(db, scope)
 	if err != nil {
@@ -664,7 +733,7 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
-	if err := validate(db, final, selection); err != nil {
+	if err := validate(db, projected, final, selection); err != nil {
 		return nil, ScopeReports{}, err
 	}
 	return final, ScopeReports{
@@ -699,8 +768,9 @@ func ScopeDatabaseSelectionReport(
 	db *catalog.Database,
 	scope Scope,
 ) (*catalog.Database, ScopeReports, error) {
+	held := func(db *catalog.Database) []heldName { return heldDatabaseNames(db, scope.DefaultSchema) }
 	return scopeReport(db, scope, ExcludeDatabaseScopeReport,
-		(*scopeSelection).projectDatabase, validateDatabaseScope)
+		(*scopeSelection).projectDatabase, validateDatabaseScope, held)
 }
 
 // scopeSelection carries the parsed positive selection during one projection.

@@ -729,6 +729,26 @@ func refuseDocumentIndexProblems(resolver schemaext.TargetResolver, dialect stri
 	return nil
 }
 
+// diffNameFolding is how the servers of a diff's sides compare database and
+// table names, for its selectors to meet names by; see
+// [atlasfilter.Scope.NameFolding]. A side read from a database or replayed on
+// a dev database states its server's folding. The sides fold names when one
+// of them folds and every other such side does too; a side read from a
+// document says nothing, and a server that keeps names apart by case keeps
+// the selectors exact on both sides.
+func diffNameFolding(sides ...atlassource.State) catalog.NameFolding {
+	folding := catalog.NameFoldingUnknown
+	for _, side := range sides {
+		switch side.NameFolding {
+		case catalog.NameFoldingFolds:
+			folding = catalog.NameFoldingFolds
+		case catalog.NameFoldingExact:
+			return catalog.NameFoldingExact
+		}
+	}
+	return folding
+}
+
 // diffResolvedStates is the part of a schema diff that runs once both sides
 // are resolved: scoping, the refusals, the comparison and the plan.
 //
@@ -761,6 +781,7 @@ func diffResolvedStates(
 		DefaultSchema: defaultSchema,
 		Selections:    opts.Runtime.Selections(),
 		Dialect:       dialect,
+		NameFolding:   diffNameFolding(fromState, toState),
 	}
 	scope.RealmRelativePatterns = realmRelative
 	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),

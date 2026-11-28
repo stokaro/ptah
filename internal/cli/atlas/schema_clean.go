@@ -123,6 +123,10 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	unmatchedPolicy, err := resolveUnmatchedCleanPolicy()
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	opts.runtime, err = atlasRuntime(cmd.Context(), []string{opts.url}, "")
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -132,6 +136,7 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	var excludeSources atlasfilter.ExcludeSources
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -146,9 +151,7 @@ func runAtlasSchemaClean(
 		// the destructive one too. Ignoring it here is the dangerous direction:
 		// an operator who excluded a table from their schema workflow would
 		// still watch this command drop it.
-		// schema clean reports no unmatched selector, so it has no use for the
-		// sources.
-		opts.exclude, _ = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -203,14 +206,19 @@ func runAtlasSchemaClean(
 		return cmdutil.Fail(cmd, err)
 	}
 	if opts.scoped() {
-		plan, err = scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+		var unmatched []string
+		plan, unmatched, err = scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 			Include:               opts.include,
 			Exclude:               opts.exclude,
 			DefaultSchema:         conn.Info().Schema,
 			RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
 			Selections:            opts.runtime.Selections(),
+			NameFolding:           conn.Info().NameFolding,
 		}, conn.Info().Dialect)
 		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, excludeSources); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	}

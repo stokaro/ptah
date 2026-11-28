@@ -57,6 +57,11 @@ func TestNames_Same(t *testing.T) {
 		// so it names another database than s.
 		{name: "a letter only case folding joins, on a server that folds", folds: true, left: "s", right: "ſ", want: false},
 		{name: "the long s against S on a server that folds", folds: true, left: "S", right: "ſ", want: false},
+		// The server's case table is older than Go's: it keeps the capital
+		// sharp s as it is, where strings.ToLower lowers it to ß.
+		{name: "a letter only Go lowers, on a server that folds", folds: true, left: "ẞ", right: "ß", want: false},
+		{name: "the Kelvin sign on a server that folds", folds: true, left: "\u212a", right: "k", want: true},
+		{name: "the dotted capital I on a server that folds", folds: true, left: "İ", right: "i", want: true},
 		{name: "the same bytes on a server that keeps case apart", left: "fa", right: "fa", want: true},
 		{name: "another case on a server that keeps case apart", left: "FA", right: "fa", want: false},
 		{name: "another name on a server that keeps case apart", left: "fb", right: "fa", want: false},

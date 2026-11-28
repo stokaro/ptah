@@ -111,6 +111,8 @@ type Naming struct {
 	// LiveKeys is [Scope.LiveKeys] for a caller that holds no Scope. Only
 	// [Exclusion.Desired] reads it.
 	LiveKeys LiveKeys
+	// NameFolding is [Scope.NameFolding] for a caller that holds no Scope.
+	NameFolding catalog.NameFolding
 }
 
 // ConnectionNaming is the Naming of a state read over the connection info
@@ -123,6 +125,7 @@ func ConnectionNaming(info catalog.ServerInfo) Naming {
 		DefaultSchema: info.Schema,
 		RealmRelative: schemaselection.Realm(info.Dialect, info.URL, info.Schema),
 		Dialect:       info.Dialect,
+		NameFolding:   info.NameFolding,
 	}
 }
 
@@ -141,7 +144,8 @@ func (e Exclusion) Desired(db *schemamodel.Database, naming Naming) (*schemamode
 	if !e.Excludes() {
 		return db, ExcludeReport{}, nil
 	}
-	return excludeGenerated(e.selections, db, e.patterns, naming.patternScope(), naming.DefaultSchema, naming.Dialect, naming.LiveKeys, featureselect.Bindings{})
+	return excludeGenerated(e.selections, db, e.patterns, naming.DefaultSchema,
+		generatedTarget{patternScope: naming.patternScope(), dialect: naming.Dialect, nameFolding: naming.NameFolding}, naming.LiveKeys, featureselect.Bindings{})
 }
 
 // Observed returns a copy of db without the objects the selectors name, as
@@ -150,7 +154,7 @@ func (e Exclusion) Observed(db *catalog.Database, naming Naming) (*catalog.Datab
 	if !e.Excludes() {
 		return db, ExcludeReport{}, nil
 	}
-	target := databaseTarget{dialect: naming.Dialect}
+	target := databaseTarget{dialect: naming.Dialect, nameFolding: naming.NameFolding}
 	if e.comparison != nil && naming.Dialect != "" {
 		rules, err := e.comparison.ComparisonRules(naming.Dialect)
 		if err != nil {
