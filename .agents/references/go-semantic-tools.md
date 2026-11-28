@@ -72,12 +72,12 @@ the main checkout does not analyze the linked worktrees parked under it: each
 worktree has its own `go.mod`, so it is a nested module outside that server's
 workspace. A query on a worktree file then answers from that file alone, for
 example one reference where the worktree has nine, and reports no error. The
-same holds inside one worktree for its nested modules, such as `provider-sdk`
-and `sqlsyntax`.
+same holds inside one worktree for its nested modules, which
+`scripts/list-go-modules.sh` lists.
 
 Start the server in the affected module's directory inside the worktree being
-changed: the worktree root for the root module, `provider-sdk` or `sqlsyntax`
-for those. Run one server per module and worktree. A client that starts its
+changed: the worktree root for the root module, or the nested module's own
+directory. Run one server per module and worktree. A client that starts its
 servers once, in the directory where the session began, serves every worktree
 from the wrong module. In that case run `gopls mcp -listen=127.0.0.1:<port>`
 from the module directory and connect over HTTP. The server accepts
