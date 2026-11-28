@@ -38,6 +38,16 @@ func TestValidateGrantOptionConsistency_HappyPath(t *testing.T) {
 			dialect: "mysql",
 		},
 		{
+			// MySQL keeps a function and a procedure of one name in two
+			// procs_priv rows, each with a grant option of its own.
+			name: "a function and a procedure of one name",
+			db: &schemamodel.Database{Grants: []schemamodel.Grant{
+				{Role: "reader", Privileges: []string{"EXECUTE"}, OnRoutine: "x", RoutineKind: "FUNCTION"},
+				{Role: "reader", Privileges: []string{"EXECUTE"}, OnRoutine: "x", RoutineKind: "PROCEDURE", WithOption: true},
+			}},
+			dialect: "mysql",
+		},
+		{
 			name: "different roles",
 			db: &schemamodel.Database{Grants: []schemamodel.Grant{
 				{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "t"},

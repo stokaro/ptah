@@ -1899,18 +1899,42 @@ func constraintIdentity(scope string, constraint Constraint) string {
 // WITH GRANT OPTION must both survive. Privilege order is normalized only for
 // the key, so logically identical grants Deduplicate even when annotations list
 // privileges in a different order.
+//
+// A routine's kind is part of the target, as [Grant.SameTarget] has it: a
+// grant on FUNCTION x and one on PROCEDURE x are two grants, which MySQL holds
+// as two, and either repeats an earlier grant on ROUTINE x, which names both.
 func deduplicateGrants(grants []Grant) []Grant {
 	seen := make(map[grantKey]bool)
 	deduplicated := make([]Grant, 0, len(grants))
 	for _, g := range grants {
 		g.Canonicalize()
 		key := newGrantKey(g)
-		if !seen[key] {
-			seen[key] = true
-			deduplicated = append(deduplicated, g)
+		if repeatsSeenGrant(seen, key) {
+			continue
 		}
+		seen[key] = true
+		deduplicated = append(deduplicated, g)
 	}
 	return deduplicated
+}
+
+// repeatsSeenGrant reports whether key is in seen, or names a routine whose
+// kind meets the kind of a key in seen that is otherwise equal.
+func repeatsSeenGrant(seen map[grantKey]bool, key grantKey) bool {
+	if seen[key] {
+		return true
+	}
+	if key.onRoutine == "" {
+		return false
+	}
+	for _, kind := range []string{"FUNCTION", "PROCEDURE", routineKindAny} {
+		other := key
+		other.routineKind = kind
+		if routineKindsMeet(key.routineKind, kind) && seen[other] {
+			return true
+		}
+	}
+	return false
 }
 
 // grantKey is the identity deduplicateGrants compares on.
@@ -1941,7 +1965,11 @@ type grantKey struct {
 	// f(text) are two grants.
 	onRoutine        string
 	routineArguments string
-	onDatabase       bool
+	// routineKind is FUNCTION, PROCEDURE or ROUTINE on a routine target and
+	// empty on any other: a function and a procedure of one name are two
+	// targets on MySQL. See repeatsSeenGrant for ROUTINE.
+	routineKind string
+	onDatabase  bool
 	// onObject and objectKind together name a target of a kind the fields
 	// above do not: a topic and a secret of one name are two targets.
 	onObject   string
@@ -1964,12 +1992,23 @@ func newGrantKey(g Grant) grantKey {
 		onSequence:       g.OnSequence,
 		onRoutine:        g.OnRoutine,
 		routineArguments: g.RoutineArguments,
+		routineKind:      routineKeyKind(g),
 		onDatabase:       g.OnDatabase,
 		onObject:         g.OnObject,
 		objectKind:       g.ObjectKind,
 		columns:          strings.Join(g.Columns, "\x00"),
 		withOption:       g.WithOption,
 	}
+}
+
+// routineKeyKind is the routine kind of a grant's key: its kind when it names
+// a routine, and empty otherwise, so a stray kind on another target splits
+// nothing.
+func routineKeyKind(g Grant) string {
+	if g.OnRoutine == "" {
+		return ""
+	}
+	return routineKind(g)
 }
 
 // deduplicateRoles keeps the first declaration of each role name, since a

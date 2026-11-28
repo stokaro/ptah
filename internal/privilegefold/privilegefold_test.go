@@ -34,6 +34,12 @@ func onColumn(role, table, column, privilege string) schemamodel.Grant {
 	return schemamodel.Grant{Role: role, OnTable: table, Columns: []string{column}, Privileges: []string{privilege}}
 }
 
+// onRoutine is a grant of privilege on the routine name, named as kind:
+// FUNCTION, PROCEDURE or ROUTINE.
+func onRoutine(role, kind, name, privilege string) schemamodel.Grant {
+	return schemamodel.Grant{Role: role, OnRoutine: name, RoutineKind: kind, Privileges: []string{privilege}}
+}
+
 // TestMerge_HappyPath pins the fold of one source onto another as though its
 // statements ran later: what src revokes leaves dst's grants, and what src
 // grants leaves dst's revoked set.
@@ -169,6 +175,28 @@ func TestMerge_HappyPath(t *testing.T) {
 			wantGrants: []schemamodel.Grant{optionRevoked("r", "t", "SELECT"), grant("r", "t", "SELECT")},
 		},
 		{
+			name: "a later revoke on a procedure leaves the grant on the function of its name",
+			dst: schemamodel.Database{Grants: []schemamodel.Grant{
+				onRoutine("r", "FUNCTION", "x", "EXECUTE"), onRoutine("r", "PROCEDURE", "x", "EXECUTE"),
+			}},
+			src:         schemamodel.Database{RevokedGrants: []schemamodel.Grant{onRoutine("r", "PROCEDURE", "x", "EXECUTE")}},
+			wantGrants:  []schemamodel.Grant{onRoutine("r", "FUNCTION", "x", "EXECUTE")},
+			wantRevoked: []schemamodel.Grant{onRoutine("r", "PROCEDURE", "x", "EXECUTE")},
+		},
+		{
+			name:        "a later grant on a function leaves the revoke on the procedure of its name",
+			dst:         schemamodel.Database{RevokedGrants: []schemamodel.Grant{onRoutine("r", "PROCEDURE", "x", "EXECUTE")}},
+			src:         schemamodel.Database{Grants: []schemamodel.Grant{onRoutine("r", "FUNCTION", "x", "EXECUTE")}},
+			wantGrants:  []schemamodel.Grant{onRoutine("r", "FUNCTION", "x", "EXECUTE")},
+			wantRevoked: []schemamodel.Grant{onRoutine("r", "PROCEDURE", "x", "EXECUTE")},
+		},
+		{
+			name:        "a later revoke on a routine takes the grant on the function of its name",
+			dst:         schemamodel.Database{Grants: []schemamodel.Grant{onRoutine("r", "FUNCTION", "f", "EXECUTE")}},
+			src:         schemamodel.Database{RevokedGrants: []schemamodel.Grant{onRoutine("r", "ROUTINE", "f", "EXECUTE")}},
+			wantRevoked: []schemamodel.Grant{onRoutine("r", "ROUTINE", "f", "EXECUTE")},
+		},
+		{
 			name: "a revoke on another object or grantee leaves the grant alone",
 			dst:  schemamodel.Database{Grants: []schemamodel.Grant{grant("r", "t", "SELECT")}},
 			src: schemamodel.Database{RevokedGrants: []schemamodel.Grant{
@@ -202,7 +230,7 @@ func TestWithout_LeavesItsInputAlone(t *testing.T) {
 	c := qt.New(t)
 	grants := []schemamodel.Grant{grant("r", "t", "SELECT", "INSERT")}
 
-	got := privilegefold.Without(grants, "r", "TABLE t", "INSERT")
+	got := privilegefold.Without(grants, "r", schemamodel.Grant{OnTable: "t"}, "INSERT")
 
 	c.Assert(got, qt.DeepEquals, []schemamodel.Grant{grant("r", "t", "SELECT")})
 	c.Assert(grants, qt.DeepEquals, []schemamodel.Grant{grant("r", "t", "SELECT", "INSERT")})

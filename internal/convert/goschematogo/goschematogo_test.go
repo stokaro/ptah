@@ -313,6 +313,28 @@ func TestRenderOrdersGrantsByTarget(t *testing.T) {
 	c.Assert(reverse, qt.DeepEquals, []schemamodel.Grant{first, second})
 }
 
+// TestRenderOrdersGrantsByRoutineKind pins one export order for grants on a
+// function and a procedure of one name, which MySQL keeps as two routines:
+// a sort key without the kind ties them, and the order then follows the input.
+func TestRenderOrdersGrantsByRoutineKind(t *testing.T) {
+	c := qt.New(t)
+	function := schemamodel.Grant{
+		StructName:  "PtahSchemaObjects",
+		Role:        "app_user",
+		Privileges:  []string{"EXECUTE"},
+		OnRoutine:   "x",
+		RoutineKind: "FUNCTION",
+	}
+	procedure := function
+	procedure.RoutineKind = "PROCEDURE"
+
+	forward := renderAndParseGrants(c, t.TempDir(), []schemamodel.Grant{function, procedure})
+	reverse := renderAndParseGrants(c, t.TempDir(), []schemamodel.Grant{procedure, function})
+
+	c.Assert(forward, qt.DeepEquals, []schemamodel.Grant{function, procedure})
+	c.Assert(reverse, qt.DeepEquals, []schemamodel.Grant{function, procedure})
+}
+
 // TestRenderOrdersDefaultPrivilegesDeterministically feeds the same
 // declarations in both orders and asserts one output.
 //

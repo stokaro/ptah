@@ -111,6 +111,6 @@ func TestParseDir_RefusesAPrivilegeBothGrantedAndRevoked(t *testing.T) {
 
 	db, err := goschema.ParseDir(noOwners, dir)
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*EXECUTE on ROUTINE purge\(uuid\) is both granted to and revoked from "app"; declare one or the other.*`)
+	c.Assert(err, qt.ErrorMatches, `(?s).*EXECUTE on FUNCTION purge\(uuid\) is both granted to and revoked from "app"; declare one or the other.*`)
 	c.Assert(db, qt.IsNil)
 }

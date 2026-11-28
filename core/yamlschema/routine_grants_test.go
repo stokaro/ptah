@@ -74,7 +74,7 @@ func TestParse_RoutineGrantsAndRevokes_FailurePath(t *testing.T) {
 			name: "one privilege granted and revoked",
 			document: "grants:\n  g:\n    role: app\n    privileges: [EXECUTE]\n    on_function: purge(uuid)\n" +
 				"revokes:\n  r:\n    role: app\n    privileges: [EXECUTE]\n    on_function: purge(UUID)\n",
-			wantErr: `parse YAML schema: EXECUTE on ROUTINE purge\(uuid\) is both granted to and revoked from "app"; declare one or the other`,
+			wantErr: `parse YAML schema: EXECUTE on FUNCTION purge\(uuid\) is both granted to and revoked from "app"; declare one or the other`,
 		},
 		{
 			name:     "a grant option on a revoke",

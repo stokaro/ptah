@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgprivilege"
@@ -14,16 +15,23 @@ import (
 )
 
 // expandGrantedAll replaces ALL in a GRANT with the privileges it names on a
-// routine, which is EXECUTE on every server. A table's ALL depends on the
-// server version, so a GRANT ALL on any other kind keeps the spelling.
-func expandGrantedAll(privileges []string, objectType string) []string {
-	if !routineObjectTypes[strings.ToUpper(objectType)] {
+// routine, which is the same on every release of a server: EXECUTE on
+// PostgreSQL, and EXECUTE and ALTER ROUTINE on the MySQL family, as the
+// source platform's descriptor lists it. A table's ALL depends on the server
+// version, so a GRANT ALL on any other kind keeps the spelling.
+func expandGrantedAll(privileges []string, objectType, sourcePlatform string) []string {
+	kind := strings.ToUpper(objectType)
+	if !routineObjectTypes[kind] {
 		return privileges
+	}
+	all := pgprivilege.All(objectType)
+	if described, found := platform.Lookup(sourcePlatform); found && described.AllPrivileges.All(kind) != nil {
+		all = described.AllPrivileges.All(kind)
 	}
 	expanded := make([]string, 0, len(privileges))
 	for _, privilege := range privileges {
 		if strings.EqualFold(privilege, allPrivileges) {
-			expanded = append(expanded, pgprivilege.All(objectType)...)
+			expanded = append(expanded, all...)
 			continue
 		}
 		expanded = append(expanded, privilege)
@@ -90,6 +98,10 @@ func normalizeGrantee(sourcePlatform, role string) (string, error) {
 // name, which GRANT and REVOKE share.
 func setGrantTarget(grant *schemamodel.Grant, objectType, objectName, arguments, sourcePlatform string) {
 	switch kind := strings.ToUpper(objectType); {
+	case kind == "DATABASE":
+		// The MySQL family's GRANT ... ON *: the database the session
+		// selected, which is the database the schema is applied to.
+		grant.OnDatabase = true
 	case kind == "SCHEMA":
 		grant.OnSchema = normalizeSQLIdentifier(sourcePlatform, objectName)
 	case kind == "SEQUENCE":
@@ -110,7 +122,7 @@ func toGrant(node *ast.GrantPrivilegeNode, sourcePlatform string) (schemamodel.G
 	}
 	grant := schemamodel.Grant{
 		Role:       role,
-		Privileges: expandGrantedAll(node.Privileges, node.ObjectType),
+		Privileges: expandGrantedAll(node.Privileges, node.ObjectType, sourcePlatform),
 		WithOption: node.WithOption,
 		Comment:    node.Comment,
 	}
@@ -189,7 +201,7 @@ func appendRevoke(database *schemamodel.Database, node *ast.RevokePrivilegeNode,
 		return err
 	}
 	revokesAll := slices.Contains(privileges, allPrivileges)
-	if !revokesAll && privilegefold.HeldAsAll(database.Grants, revoked.Role, target) {
+	if !revokesAll && privilegefold.HeldAsAll(database.Grants, revoked.Role, revoked) {
 		return fmt.Errorf(
 			"REVOKE ON %s FROM %s follows a GRANT ALL on it, which this schema keeps as ALL rather than as the "+
 				"privileges ALL names on a given server, so it cannot take one privilege out of it; "+
@@ -200,9 +212,9 @@ func appendRevoke(database *schemamodel.Database, node *ast.RevokePrivilegeNode,
 			return err
 		}
 		if revokesAll {
-			privileges = heldPrivileges(database.Grants, revoked.Role, target)
+			privileges = heldPrivileges(database.Grants, revoked)
 		}
-		return revokeGrantOption(database, revoked.Role, target, privileges)
+		return revokeGrantOption(database, revoked, privileges)
 	}
 	revoked.Privileges = privileges
 	privilegefold.Merge(database, &schemamodel.Database{RevokedGrants: []schemamodel.Grant{revoked}})
@@ -347,14 +359,15 @@ func qualifyBoth(a, b string) string {
 	return fmt.Sprintf("; if %s and %s are different tables, qualify both", strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-// heldPrivileges is every privilege an earlier grant in this file gives role on
-// target, in the order the file grants them, which is what REVOKE GRANT OPTION
-// FOR ALL names. It is ALL alone when the file grants nothing there, so the
-// refusal for a grant this file does not make names what the statement says.
-func heldPrivileges(grants []schemamodel.Grant, role, target string) []string {
+// heldPrivileges is every privilege an earlier grant in this file gives
+// revoked's role on revoked's object, in the order the file grants them, which
+// is what REVOKE GRANT OPTION FOR ALL names. It is ALL alone when the file
+// grants nothing there, so the refusal for a grant this file does not make
+// names what the statement says.
+func heldPrivileges(grants []schemamodel.Grant, revoked schemamodel.Grant) []string {
 	var held []string
 	for _, grant := range grants {
-		if grant.Role != role || grant.TargetKey() != target {
+		if grant.Role != revoked.Role || !grant.SameTarget(revoked) {
 			continue
 		}
 		for _, privilege := range grant.Privileges {
@@ -378,11 +391,12 @@ func heldPrivileges(grants []schemamodel.Grant, role, target string) []string {
 // synced while the role can still grant the privilege onward. It is kept on a
 // grant made without the option too, since the statement asks the same of
 // the database whatever the file granted.
-func revokeGrantOption(database *schemamodel.Database, role, target string, privileges []string) error {
+func revokeGrantOption(database *schemamodel.Database, revoked schemamodel.Grant, privileges []string) error {
+	role, target := revoked.Role, revoked.TargetKey()
 	for _, privilege := range privileges {
 		privilege = strings.ToUpper(strings.TrimSpace(privilege))
 		index := slices.IndexFunc(database.Grants, func(grant schemamodel.Grant) bool {
-			return grant.Role == role && grant.TargetKey() == target && slices.Contains(grant.Privileges, privilege)
+			return grant.Role == role && grant.SameTarget(revoked) && slices.Contains(grant.Privileges, privilege)
 		})
 		if index < 0 {
 			return fmt.Errorf(
@@ -393,7 +407,7 @@ func revokeGrantOption(database *schemamodel.Database, role, target string, priv
 		plain.Privileges = []string{privilege}
 		plain.WithOption = false
 		plain.GrantOptionRevoked = true
-		database.Grants = privilegefold.Without(database.Grants, role, target, privilege)
+		database.Grants = privilegefold.Without(database.Grants, role, revoked, privilege)
 		database.Grants = append(database.Grants, plain)
 	}
 	return nil

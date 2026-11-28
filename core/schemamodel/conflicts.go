@@ -814,8 +814,8 @@ func managedDataDefinitionIdentity(data ManagedData) string {
 // any privilege on its object. A revoke of ALL does not contradict a grant of
 // one privilege on the same object: the pair says the role holds that
 // privilege and nothing else there, which is what REVOKE ALL followed by the
-// GRANT leaves in a SQL script. Targets are compared by [Grant.TargetKey] after
-// the table names are resolved, which [Merge] does before it calls this.
+// GRANT leaves in a SQL script. Targets are compared by [Grant.SameTarget]
+// after the table names are resolved, which [Merge] does before it calls this.
 func ValidateRevokedGrants(db *Database) error {
 	if db == nil {
 		return nil
@@ -842,7 +842,7 @@ func ValidateRevokedGrants(db *Database) error {
 // both. A grant spelling ALL contradicts a denied privilege on its object. A
 // revoke of ALL does not: the pair says the grantee holds nothing there and is
 // denied the one privilege, which REVOKE ALL followed by the DENY leaves in a
-// SQL script. Targets are compared by [Grant.TargetKey] after the table names
+// SQL script. Targets are compared by [Grant.SameTarget] after the table names
 // are resolved, as [ValidateRevokedGrants] compares them.
 func ValidateDeniedGrants(db *Database) error {
 	if db == nil {
@@ -909,11 +909,10 @@ type declaredPrivileges struct {
 // on the same target.
 func (d declaredPrivileges) name(denied Grant) (string, bool) {
 	grants, all := d.grants, d.all
-	target := denied.TargetKey()
 	for _, declared := range grants {
 		declared.Canonicalize()
 		for _, grant := range declared.ByColumn() {
-			if grant.Role != denied.Role || grant.TargetKey() != target || !dialectScopesOverlap(grant.Dialects, denied.Dialects) {
+			if grant.Role != denied.Role || !grant.SameTarget(denied) || !dialectScopesOverlap(grant.Dialects, denied.Dialects) {
 				continue
 			}
 			for _, privilege := range denied.Privileges {
@@ -933,15 +932,14 @@ func (d declaredPrivileges) name(denied Grant) (string, bool) {
 // privilege to be granted after it.
 func contradictedRevoke(revoked Grant, grants []Grant) error {
 	target := revoked.TargetKey()
-	tableTarget := Grant{OnTable: revoked.OnTable}.TargetKey()
+	tableTarget := Grant{OnTable: revoked.OnTable}
 	for _, declared := range grants {
 		declared.Canonicalize()
 		for _, grant := range declared.ByColumn() {
 			if grant.Role != revoked.Role || !dialectScopesOverlap(grant.Dialects, revoked.Dialects) {
 				continue
 			}
-			key := grant.TargetKey()
-			if key != target && (len(revoked.Columns) == 0 || key != tableTarget || revoked.OnTable == "") {
+			if !grant.SameTarget(revoked) && (len(revoked.Columns) == 0 || !grant.SameTarget(tableTarget) || revoked.OnTable == "") {
 				continue
 			}
 			for _, privilege := range revoked.Privileges {
@@ -1143,6 +1141,7 @@ func grantObjectIdentity(g Grant) string {
 		OnSequence:       g.OnSequence,
 		OnRoutine:        g.OnRoutine,
 		RoutineArguments: g.RoutineArguments,
+		RoutineKind:      g.RoutineKind,
 		OnDatabase:       g.OnDatabase,
 		OnObject:         g.OnObject,
 		ObjectKind:       g.ObjectKind,

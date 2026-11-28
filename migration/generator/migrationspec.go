@@ -6,6 +6,7 @@ package generator
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,9 +33,13 @@ import (
 )
 
 type generatedMigrationSpec struct {
-	Version       int64
-	Name          string
-	UpSQL         string
+	Version int64
+	Name    string
+	UpSQL   string
+	// UpTriggers is the end of UpSQL that creates triggers, when the options
+	// asked for them last ([generatedMigrationSpecOptions.TriggersLast]), and
+	// empty otherwise or when the plan creates none.
+	UpTriggers    string
 	DownSQL       string
 	Assessments   []safety.StatementAssessment
 	NoTransaction bool
@@ -213,6 +218,11 @@ type generatedMigrationSpecOptions struct {
 	// check of each column type change that keeps fewer digits after the
 	// point; see [DiffPolicy.AllowValueRounding].
 	AllowValueRounding bool
+	// TriggersLast writes the CREATE TRIGGER statements of the up file after
+	// every other statement and reports them in
+	// [generatedMigrationSpec.UpTriggers], so a checkpoint can put the rows it
+	// carries before them: a trigger created first fires on each carried row.
+	TriggersLast bool
 }
 
 // roundingBlock is what a migration carries before its statements for
@@ -257,9 +267,13 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 		return generatedMigrationSpec{}, nil, err
 	}
 	upDirectiveOpts := generatedDirectiveOptions{skipTimeouts: opts.Plan.Forward.RequiresNoTransaction, preamble: rounding}
-	upSQL, err := renderGeneratedMigrationSQL(
+	var triggerNodes []ast.Node
+	if opts.TriggersLast {
+		upNodes, triggerNodes = splitTriggers(upNodes)
+	}
+	upSQL, upTriggers, err := renderGeneratedMigrationSQL(
 		ctx, runtime,
-		upNodes,
+		upNodes, triggerNodes,
 		opts.Plan.Dialect,
 		opts.Plan.Capabilities,
 		"UP",
@@ -291,6 +305,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 		Version:       opts.Version,
 		Name:          opts.Name,
 		UpSQL:         upSQL,
+		UpTriggers:    upTriggers,
 		DownSQL:       downSQL,
 		Assessments:   assessments,
 		NoTransaction: opts.Plan.Forward.RequiresNoTransaction || opts.Plan.Reverse.RequiresNoTransaction,
@@ -376,29 +391,75 @@ func emptyGeneratedDown(notes []string, dialect string) string {
 	)
 }
 
+// renderGeneratedMigrationSQL renders nodes and then tail as one migration
+// file of direction, and returns it with the statements tail rendered, which
+// end it. The generated timeouts are decided on every statement of the file,
+// tail included.
 func renderGeneratedMigrationSQL(
+	ctx context.Context,
+	service renderer.Service,
+	nodes, tail []ast.Node,
+	dialect string,
+	caps capability.Capabilities,
+	direction string,
+	directiveOpts generatedDirectiveOptions,
+) (script, tailScript string, err error) {
+	statements, omissions, err := renderGeneratedStatements(ctx, service, nodes, dialect, caps)
+	if err != nil {
+		return "", "", err
+	}
+	tailStatements, tailOmissions, err := renderGeneratedStatements(ctx, service, tail, dialect, caps)
+	if err != nil {
+		return "", "", err
+	}
+	all := slices.Concat(statements, tailStatements)
+	if len(all) == 0 || !hasActualSQLStatements(all) {
+		return "", "", nil
+	}
+	header := fmt.Sprintf("-- Migration generated from schema differences\n-- Generated on: %s\n-- Direction: %s\n\n",
+		time.Now().Format(time.RFC3339), direction) + leftOut(ctx, slices.Concat(omissions, tailOmissions)) + directiveOpts.preambleBlock()
+	script = withGeneratedTimeoutDirectivesForOptions(header+joinScriptStatements(all, dialect), dialect, directiveOpts)
+	if len(tailStatements) > 0 {
+		tailScript = joinScriptStatements(tailStatements, dialect)
+	}
+	return script, tailScript, nil
+}
+
+// renderGeneratedStatements renders nodes as the statements of a migration
+// file, with what the target left out of them. No node renders nothing.
+func renderGeneratedStatements(
 	ctx context.Context,
 	service renderer.Service,
 	nodes []ast.Node,
 	dialect string,
 	caps capability.Capabilities,
-	direction string,
-	directiveOpts generatedDirectiveOptions,
-) (string, error) {
+) ([]string, []renderer.Omission, error) {
+	if len(nodes) == 0 {
+		return nil, nil, nil
+	}
 	rawSQL, err := renderer.Render(ctx, service, renderer.Request{Target: dialect, Capabilities: caps, Nodes: nodes, Form: renderer.FormText})
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	statements, err := generatedStatements(rawSQL, dialect)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	if len(statements) == 0 || !hasActualSQLStatements(statements) {
-		return "", nil
+	return statements, rawSQL.Omissions, nil
+}
+
+// splitTriggers separates the CREATE TRIGGER nodes from the rest, each part
+// in its order. A trigger node renders the trigger whole: its comment, and on
+// PostgreSQL the function a trigger body defines, so no other node needs it.
+func splitTriggers(nodes []ast.Node) (rest, triggers []ast.Node) {
+	for _, node := range nodes {
+		if _, trigger := node.(*ast.CreateTriggerNode); trigger {
+			triggers = append(triggers, node)
+			continue
+		}
+		rest = append(rest, node)
 	}
-	header := fmt.Sprintf("-- Migration generated from schema differences\n-- Generated on: %s\n-- Direction: %s\n\n",
-		time.Now().Format(time.RFC3339), direction) + leftOut(ctx, rawSQL.Omissions) + directiveOpts.preambleBlock()
-	return withGeneratedTimeoutDirectivesForOptions(header+joinScriptStatements(statements, dialect), dialect, directiveOpts), nil
+	return rest, triggers
 }
 
 func shadowCandidatesFromSpecs(specs []generatedMigrationSpec) []shadow.Candidate {

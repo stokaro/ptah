@@ -1,16 +1,20 @@
-// Package grantcover finds the grants wider than one table that keep a
-// privilege a declared REVOKE on the table names: the ones the database
-// holds, and the grants on the table's database the schema declares and the
-// plan adds. It serves targets where a REVOKE on a table takes only a grant
-// on that table ([platform.TableRevokeTakesOnlyTableGrants]): there such a
+// Package grantcover finds the grants wider than one table or one routine
+// that keep a privilege a declared REVOKE on it names: the ones the database
+// holds, and the grants on its database the schema declares and the plan
+// adds. It serves targets where a REVOKE on a table takes only a grant on
+// that table ([platform.TableRevokeTakesOnlyTableGrants]): there such a
 // revoke cannot take the privilege, and the server refuses it when the role
-// holds nothing on the table itself.
+// holds nothing on the table itself. A REVOKE on a function or a procedure
+// takes only a grant on that routine on the same targets: measured on MySQL
+// 8.4.13 and MariaDB 11.8.9, with the role holding EXECUTE on the routine's
+// database and nothing on the routine, REVOKE EXECUTE ON FUNCTION fails with
+// Error 1403.
 //
-// The grant comparison asks [Find] before it leaves out a revoke on a table
-// the plan creates, and the comparison's callers refuse, through [Validate], a
-// declaration that revokes a privilege a wider grant keeps. Both read one
-// predicate, so the revoke the comparison leaves out is never one the
-// refusal would have named.
+// The grant comparison asks [Find] and [FindOnRoutine] before it leaves out
+// a revoke on a table or a routine the plan creates, and the comparison's
+// callers refuse, through [Validate], a declaration that revokes a privilege
+// a wider grant keeps. Both read one predicate, so the revoke the comparison
+// leaves out is never one the refusal would have named.
 package grantcover
 
 import (
@@ -54,15 +58,16 @@ type Target struct {
 	Memberships membershipplan.Declared
 }
 
-// Cover is a grant wider than one table that gives a role a privilege a
-// REVOKE on the table names.
+// Cover is a grant wider than one table or one routine that gives a role a
+// privilege a REVOKE on it names, or a grant on the object itself that
+// another grantee holds.
 type Cover struct {
 	// Grantee holds the grant: the revoke's role, PUBLIC, or a role either
 	// holds through memberships.
 	Grantee string
 	// Grant is what the grantee holds, in the words a REVOKE of it uses:
-	// "SELECT ON d2.*", "SELECT ON *.*", "SELECT ANY TABLE" or "SELECT ANY
-	// TABLE ON SCHEMA APP". A declared grant is spelled with its own
+	// "SELECT ON d2.*", "SELECT ON *.*", "SELECT ANY TABLE", "SELECT ANY
+	// TABLE ON SCHEMA APP" or "EXECUTE ON FUNCTION f". A declared grant is spelled with its own
 	// privileges, those the revoke names and the database does not hold yet:
 	// "ALL ON d2.*" or "SELECT, INSERT ON d2.*".
 	Grant string
@@ -74,8 +79,9 @@ type Cover struct {
 	// schema declares too. A revoke of it is no way out, since the plan would
 	// grant it again.
 	AlsoDeclared bool
-	// OnTable is true for a grant on the table itself, held by PUBLIC or by a
-	// role the revoke's role holds, rather than a grant wider than the table.
+	// OnTable is true for a grant on the table or the routine itself, held
+	// by PUBLIC or by a role the revoke's role holds, rather than a grant
+	// wider than the object.
 	OnTable bool
 }
 
@@ -110,13 +116,35 @@ type Cover struct {
 func Find(
 	desired *schemamodel.Database, current *catalog.Database, role string, privileges []string, table string, target Target,
 ) (covers []Cover, known bool) {
+	return find(desired, current, role, privileges, revokedObject{kind: tableKind, name: table}, target)
+}
+
+// FindOnRoutine is [Find] for a revoke on the routine of kind, FUNCTION or
+// PROCEDURE: the grants wider than the routine that give role a privilege
+// privileges names, and a grant on the routine itself that a holder other
+// than role holds, or desired declares for one. ALL in privileges names what
+// ALL grants on a routine of that kind. The routine's name compares without
+// regard to case, as the MySQL family compares a routine's name, and a grant
+// on ROUTINE names a routine of either kind.
+func FindOnRoutine(
+	desired *schemamodel.Database, current *catalog.Database, role string, privileges []string, kind, routine string, target Target,
+) (covers []Cover, known bool) {
+	return find(desired, current, role, privileges, revokedObject{kind: strings.ToUpper(strings.TrimSpace(kind)), name: routine}, target)
+}
+
+// find is [Find] and [FindOnRoutine] for the object a revoke names.
+func find(
+	desired *schemamodel.Database, current *catalog.Database, role string, privileges []string, object revokedObject, target Target,
+) (covers []Cover, known bool) {
 	if current == nil {
 		return nil, false
 	}
 	all := target.AllPrivileges
-	spelled := table
-	desired, role, table = storedNames(desired, target.Semantics), target.Semantics.StoredName(role), storedTable(table, target.Semantics)
-	privileges = onTable(privileges, all.All("TABLE"))
+	spelled := object.name
+	desired, current = onSessionDatabase(desired, current)
+	desired, role = storedNames(desired, target.Semantics), target.Semantics.StoredName(role)
+	table := storedTable(object.name, target.Semantics)
+	privileges = onTable(privileges, all.All(object.kind))
 	holding := holders(current, role, target.Memberships)
 	held := func(grantee string) bool {
 		_, holds := holding[grantee]
@@ -139,8 +167,147 @@ func Find(
 	}
 	covers = append(covers, declaredCovers(desired, current, privileges, all, scope, held)...)
 	others := func(grantee string) bool { return !sameGrantee(grantee, role) && held(grantee) }
-	covers = append(covers, tableCovers(desired, current, privileges, table, spelled, scope, others)...)
+	if object.kind == tableKind {
+		covers = append(covers, tableCovers(desired, current, privileges, table, spelled, scope, others)...)
+	} else {
+		covers = append(covers, routineCovers(desired, current, privileges, object.kind, table, spelled, scope, others)...)
+	}
 	return covers, current.WideGrants != nil && !current.WideGrantsPartial
+}
+
+// tableKind is the object kind of a revoke on a table or a view.
+const tableKind = "TABLE"
+
+// revokedObject is the table or the routine a declared revoke names.
+type revokedObject struct {
+	// kind is TABLE, FUNCTION or PROCEDURE.
+	kind string
+	// name is the object as the revoke names it, with or without its
+	// database.
+	name string
+}
+
+// revokedObjectOf is the table or the routine revoke names, and false for a
+// revoke on any other kind of object.
+func revokedObjectOf(revoke schemamodel.Grant) (revokedObject, bool) {
+	switch {
+	case revoke.OnTable != "":
+		return revokedObject{kind: tableKind, name: revoke.OnTable}, true
+	case revoke.OnRoutine != "":
+		kind := strings.ToUpper(strings.TrimSpace(revoke.RoutineKind))
+		if kind == "" {
+			kind = "FUNCTION"
+		}
+		return revokedObject{kind: kind, name: revoke.OnRoutine}, true
+	default:
+		return revokedObject{}, false
+	}
+}
+
+// noun is the word a refusal uses for the object's kind: "table",
+// "function" or "procedure".
+func (o revokedObject) noun() string {
+	return strings.ToLower(o.kind)
+}
+
+// String is the object as a refusal names it: "table t1" or "function f".
+func (o revokedObject) String() string {
+	return o.noun() + " " + o.name
+}
+
+// routineCovers is [tableCovers] for the routine name of kind: the grants on
+// it that current holds or desired declares for a grantee others names, each
+// privilege privileges names a cover of its own, spelled with the routine as
+// the revoke spells it. A grant the plan removes keeps nothing, as
+// [removedFromRoutine] says.
+func routineCovers(
+	desired *schemamodel.Database, current *catalog.Database, privileges []string, kind, routine, spelled string,
+	scope tableScope, others func(grantee string) bool,
+) []Cover {
+	_, name := tableName(routine)
+	there := kind + " " + spelled
+	var covers []Cover
+	for _, grant := range current.Grants {
+		if !routineKindsMeet(grant.ObjectType, kind) || !strings.EqualFold(grant.ObjectName, name) || !scope.reaches(grant.Schema) ||
+			!others(grant.Role) || !names(privileges, grant.Privilege) || removedFromRoutine(desired, grant, kind, name) {
+			continue
+		}
+		covers = append(covers, Cover{
+			Grantee: grant.Role, Grant: grant.Privilege + " ON " + there, OnTable: true,
+			AlsoDeclared: declaresOnRoutine(desired, grant.Role, kind, name, grant.Privilege),
+		})
+	}
+	if desired == nil {
+		return covers
+	}
+	for _, declared := range desired.Grants {
+		if !onRoutine(declared, kind, name) || !others(declared.Role) {
+			continue
+		}
+		for _, privilege := range declared.Privileges {
+			privilege = strings.ToUpper(strings.TrimSpace(privilege))
+			if isAll(privilege) || !names(privileges, privilege) || holdsOnRoutine(current, declared.Role, kind, name, privilege, scope) {
+				continue
+			}
+			covers = append(covers, Cover{Grantee: declared.Role, Grant: privilege + " ON " + there, OnTable: true, Declared: true})
+		}
+	}
+	return covers
+}
+
+// routineKindsMeet reports whether a grant on a routine of kind a can name
+// the routine of kind b: the kinds are one, or either is ROUTINE, which names
+// a routine of either kind. FUNCTION and PROCEDURE name two routines.
+func routineKindsMeet(a, b string) bool {
+	a, b = strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b))
+	return a == b || a == "ROUTINE" || b == "ROUTINE"
+}
+
+// onRoutine reports whether declared is a grant or a revoke on the routine
+// name of kind, named with or without its database.
+func onRoutine(declared schemamodel.Grant, kind, name string) bool {
+	if declared.OnRoutine == "" {
+		return false
+	}
+	_, declaredName := tableName(declared.OnRoutine)
+	declaredKind := declared.RoutineKind
+	if strings.TrimSpace(declaredKind) == "" {
+		declaredKind = "FUNCTION"
+	}
+	return strings.EqualFold(declaredName, name) && routineKindsMeet(declaredKind, kind)
+}
+
+// holdsOnRoutine reports whether current holds privilege on the routine name
+// of kind for grantee.
+func holdsOnRoutine(current *catalog.Database, grantee, kind, name, privilege string, scope tableScope) bool {
+	return slices.ContainsFunc(current.Grants, func(grant catalog.Grant) bool {
+		return routineKindsMeet(grant.ObjectType, kind) && strings.EqualFold(grant.ObjectName, name) && scope.reaches(grant.Schema) &&
+			sameGrantee(grant.Role, grantee) && strings.EqualFold(strings.TrimSpace(grant.Privilege), privilege)
+	})
+}
+
+// declaresOnRoutine reports whether desired grants privilege, or ALL, on the
+// routine name of kind to grantee.
+func declaresOnRoutine(desired *schemamodel.Database, grantee, kind, name, privilege string) bool {
+	return desired != nil && slices.ContainsFunc(desired.Grants, func(declared schemamodel.Grant) bool {
+		return sameGrantee(declared.Role, grantee) && onRoutine(declared, kind, name) && names(declared.Privileges, privilege)
+	})
+}
+
+// removedFromRoutine is [removedFromTable] for a held grant on the routine
+// name of kind.
+func removedFromRoutine(desired *schemamodel.Database, grant catalog.Grant, kind, name string) bool {
+	if desired == nil {
+		return false
+	}
+	there := func(declared schemamodel.Grant) bool {
+		return declared.Role == grant.Role && onRoutine(declared, kind, name) && names(declared.Privileges, grant.Privilege)
+	}
+	if slices.ContainsFunc(desired.RevokedGrants, there) {
+		return true
+	}
+	declared := slices.ContainsFunc(desired.Roles, func(role schemamodel.Role) bool { return role.Name == grant.Role })
+	return declared && !slices.ContainsFunc(desired.Grants, there)
 }
 
 // storedNames is desired with the roles, tables and databases its roles,
@@ -166,6 +333,50 @@ func storedNames(desired *schemamodel.Database, semantics identifier.Semantics) 
 		}
 	}
 	return stored
+}
+
+// onSessionDatabase returns desired and current with each grant on the
+// database itself named as a grant on the database current describes
+// ([catalog.Database.CurrentDatabase]). The MySQL family grants on the
+// database the session selected with `GRANT ... ON *`, which is the grant
+// `GRANT ... ON db.*` makes, and it keeps the privilege on every table there
+// as that one does. A read that names no database is returned with desired as
+// they are. Neither argument is changed.
+func onSessionDatabase(desired *schemamodel.Database, current *catalog.Database) (*schemamodel.Database, *catalog.Database) {
+	name := current.CurrentDatabase
+	if name == "" {
+		return desired, current
+	}
+	if slices.ContainsFunc(current.Grants, func(grant catalog.Grant) bool { return isDatabase(grant.ObjectType) }) {
+		named := *current
+		named.Grants = slices.Clone(current.Grants)
+		for i, grant := range named.Grants {
+			if isDatabase(grant.ObjectType) {
+				named.Grants[i].ObjectType, named.Grants[i].ObjectName = "SCHEMA", name
+			}
+		}
+		current = &named
+	}
+	onDatabase := func(grant schemamodel.Grant) bool { return grant.OnDatabase }
+	if desired == nil ||
+		(!slices.ContainsFunc(desired.Grants, onDatabase) && !slices.ContainsFunc(desired.RevokedGrants, onDatabase)) {
+		return desired, current
+	}
+	named := *desired
+	named.Grants, named.RevokedGrants = slices.Clone(desired.Grants), slices.Clone(desired.RevokedGrants)
+	for _, grants := range [][]schemamodel.Grant{named.Grants, named.RevokedGrants} {
+		for i := range grants {
+			if grants[i].OnDatabase {
+				grants[i].OnDatabase, grants[i].OnSchema = false, name
+			}
+		}
+	}
+	return &named, current
+}
+
+// isDatabase reports whether a grant's object type is the database itself.
+func isDatabase(objectType string) bool {
+	return strings.EqualFold(strings.TrimSpace(objectType), "DATABASE")
 }
 
 // storedTable is table, named as table or database.table, with each part
@@ -441,12 +652,15 @@ func planned(declared schemamodel.Grant, current *catalog.Database, privileges [
 	return strings.Join(added, ", ")
 }
 
-// Validate refuses each declared revoke on a table that a grant wider than
-// the table keeps, on a target where a REVOKE on a table takes only a grant on
-// that table, and returns nil on every other target. The revoke is refused
-// whether the plan creates the table or it exists: on an existing table the
-// plan finds nothing under the table's name to revoke and reads as synced,
-// and a member of the role keeps the privilege.
+// Validate refuses each declared revoke on a table or a routine that a grant
+// wider than it keeps, on a target where a REVOKE on a table takes only a
+// grant on that table, and returns nil on every other target. The revoke is
+// refused whether the plan creates the object or it exists: on an existing
+// one the plan finds nothing under its name to revoke and reads as synced,
+// and the role or a member of it keeps the privilege. Measured on MySQL
+// 8.4.13: with `GRANT EXECUTE ON * TO r` and `REVOKE EXECUTE ON FUNCTION f
+// FROM r` declared, a plan without the refusal grants EXECUTE on the
+// database, reads as synced after the apply, and r executes f.
 //
 // A revoke is refused too where the revoke's principal, or a holder of it
 // through the memberships the plan keeps, is a principal whose privileges the
@@ -469,18 +683,20 @@ func Validate(dialect string, desired *schemamodel.Database, current *catalog.Da
 	}
 	var problems []error
 	for _, revoke := range desired.RevokedGrants {
-		if revoke.OnTable == "" {
+		object, named := revokedObjectOf(revoke)
+		if !named {
 			continue
 		}
 		role := target.Semantics.StoredName(revoke.Role)
 		holding := holders(current, role, target.Memberships)
 		kind := principalKind(desired, current, role)
-		problems = append(problems, unreadHolderErrs(current, revoke, kind, role, holding)...)
-		covers, _ := Find(desired, current, revoke.Role, revoke.Privileges, revoke.OnTable, target)
+		problems = append(problems, unreadHolderErrs(current, revoke, object, kind, role, holding)...)
+		covers, _ := find(desired, current, revoke.Role, revoke.Privileges, object, target)
 		for _, cover := range covers {
 			held := holding[cover.Grantee]
 			problems = append(problems, refused{
 				revoke:       revoke,
+				object:       object,
 				kind:         kind,
 				cover:        cover,
 				own:          cover.Grantee == role,
@@ -495,9 +711,11 @@ func Validate(dialect string, desired *schemamodel.Database, current *catalog.Da
 // cannot name, and once for each principal the read did not read in full that
 // is revoke's principal role or one of its holders in holding, as [Validate]
 // says. kind is the word for role in a refusal ([principalKind]).
-func unreadHolderErrs(current *catalog.Database, revoke schemamodel.Grant, kind, role string, holding map[string]holder) []error {
+func unreadHolderErrs(
+	current *catalog.Database, revoke schemamodel.Grant, object revokedObject, kind, role string, holding map[string]holder,
+) []error {
 	var problems []error
-	what := fmt.Sprintf("a revoke of %s on table %s from %q", strings.Join(revoke.Privileges, ", "), revoke.OnTable, revoke.Role)
+	what := fmt.Sprintf("a revoke of %s on %s from %q", strings.Join(revoke.Privileges, ", "), object, revoke.Role)
 	if unread := current.EveryAccountHoldsUnread; unread != nil && len(unread.Roles) == 0 {
 		problems = append(problems, fmt.Errorf(
 			"every account holds roles whose memberships the read does not state: %s; so %s cannot be shown to take the privilege",
@@ -553,10 +771,12 @@ func principalKind(desired *schemamodel.Database, current *catalog.Database, nam
 	}
 }
 
-// refused is a declared revoke on a table and one grant that keeps what it
-// names.
+// refused is a declared revoke on a table or a routine and one grant that
+// keeps what it names.
 type refused struct {
 	revoke schemamodel.Grant
+	// object is the table or the routine the revoke names.
+	object revokedObject
 	// kind is the word for the revoke's principal ([principalKind]).
 	kind  string
 	cover Cover
@@ -572,51 +792,52 @@ type refused struct {
 // or for a grant the schema declares, that the schema gives the privilege on
 // the whole database.
 func (r refused) err() error {
-	revoke, cover, own := r.revoke, r.cover, r.own
+	revoke, cover, own, object := r.revoke, r.cover, r.own, r.object
 	principal := fmt.Sprintf("%s %q", r.kind, revoke.Role)
 	if cover.OnTable {
-		return r.tableErr()
+		return r.objectErr()
 	}
+	noun := object.noun()
 	if cover.Declared && own {
 		return fmt.Errorf(
-			"the schema grants %s to %s, which covers table %s, so a revoke on the table cannot take it: "+
-				"grant the privilege on each table that needs it instead of on the database",
-			cover.Grant, principal, revoke.OnTable)
+			"the schema grants %s to %s, which covers %s, so a revoke on the %s cannot take it: "+
+				"grant the privilege on each %s that needs it instead of on the database",
+			cover.Grant, principal, object, noun, noun)
 	}
 	if cover.Declared {
 		return fmt.Errorf(
-			"the schema grants %s to %s, which gives %s the privilege on table %s, so a revoke on the table cannot take it: "+
-				"grant the privilege on each table that needs it instead of on the database",
-			cover.Grant, cover.Grantee, principal, revoke.OnTable)
+			"the schema grants %s to %s, which gives %s the privilege on %s, so a revoke on the %s cannot take it: "+
+				"grant the privilege on each %s that needs it instead of on the database",
+			cover.Grant, cover.Grantee, principal, object, noun, noun)
 	}
 	if cover.AlsoDeclared && own {
 		return fmt.Errorf(
-			"%s holds %s, which the schema grants too and which covers table %s, so a revoke on the table cannot take it: "+
-				"grant the privilege on each table that needs it instead of on the database",
-			principal, cover.Grant, revoke.OnTable)
+			"%s holds %s, which the schema grants too and which covers %s, so a revoke on the %s cannot take it: "+
+				"grant the privilege on each %s that needs it instead of on the database",
+			principal, cover.Grant, object, noun, noun)
 	}
 	if cover.AlsoDeclared {
 		return fmt.Errorf(
-			"%s holds %s, which the schema grants too and which gives %s the privilege on table %s, "+
-				"so a revoke on the table cannot take it: grant the privilege on each table that needs it instead of on the database",
-			cover.Grantee, cover.Grant, principal, revoke.OnTable)
+			"%s holds %s, which the schema grants too and which gives %s the privilege on %s, "+
+				"so a revoke on the %s cannot take it: grant the privilege on each %s that needs it instead of on the database",
+			cover.Grantee, cover.Grant, principal, object, noun, noun)
 	}
 	if own {
 		return fmt.Errorf(
-			"%s holds %s, which covers table %s, so a revoke on the table cannot take it: "+
-				"revoke %s from %q instead, or grant the privilege on each table that needs it",
-			principal, cover.Grant, revoke.OnTable, cover.Grant, revoke.Role)
+			"%s holds %s, which covers %s, so a revoke on the %s cannot take it: "+
+				"revoke %s from %q instead, or grant the privilege on each %s that needs it",
+			principal, cover.Grant, object, noun, cover.Grant, revoke.Role, noun)
 	}
 	return fmt.Errorf(
-		"%s holds %s, which gives %s the privilege on table %s, so a revoke on the table cannot take it: "+
-			"revoke %s from %s instead, or grant the privilege on each table that needs it",
-		cover.Grantee, cover.Grant, principal, revoke.OnTable, cover.Grant, cover.Grantee)
+		"%s holds %s, which gives %s the privilege on %s, so a revoke on the %s cannot take it: "+
+			"revoke %s from %s instead, or grant the privilege on each %s that needs it",
+		cover.Grantee, cover.Grant, principal, object, noun, cover.Grant, cover.Grantee, noun)
 }
 
-// tableErr is [refused.err] for a grant on the table itself, which another
-// grantee holds or the schema grants to one.
-func (r refused) tableErr() error {
-	revoke, cover := r.revoke, r.cover
+// objectErr is [refused.err] for a grant on the table or the routine itself,
+// which another grantee holds or the schema grants to one.
+func (r refused) objectErr() error {
+	revoke, cover, object := r.revoke, r.cover, r.object
 	principal := fmt.Sprintf("%s %q", r.kind, revoke.Role)
 	// PUBLIC is every role's, through no membership a statement can end.
 	membership := ", or end the membership that passes it on"
@@ -626,19 +847,19 @@ func (r refused) tableErr() error {
 	switch {
 	case cover.Declared:
 		return fmt.Errorf(
-			"the schema grants %s to %s, which gives %s the privilege on table %s, so a revoke from %q cannot take it: "+
+			"the schema grants %s to %s, which gives %s the privilege on %s, so a revoke from %q cannot take it: "+
 				"leave the grant out%s",
-			cover.Grant, cover.Grantee, principal, revoke.OnTable, revoke.Role, membership)
+			cover.Grant, cover.Grantee, principal, object, revoke.Role, membership)
 	case cover.AlsoDeclared:
 		return fmt.Errorf(
-			"%s holds %s, which the schema grants too and which gives %s the privilege on table %s, "+
+			"%s holds %s, which the schema grants too and which gives %s the privilege on %s, "+
 				"so a revoke from %q cannot take it: leave the grant out%s",
-			cover.Grantee, cover.Grant, principal, revoke.OnTable, revoke.Role, membership)
+			cover.Grantee, cover.Grant, principal, object, revoke.Role, membership)
 	default:
 		return fmt.Errorf(
-			"%s holds %s, which gives %s the privilege on table %s, so a revoke from %q cannot take it: "+
+			"%s holds %s, which gives %s the privilege on %s, so a revoke from %q cannot take it: "+
 				"revoke %s from %s instead%s",
-			cover.Grantee, cover.Grant, principal, revoke.OnTable, revoke.Role, cover.Grant, cover.Grantee, membership)
+			cover.Grantee, cover.Grant, principal, object, revoke.Role, cover.Grant, cover.Grantee, membership)
 	}
 }
 

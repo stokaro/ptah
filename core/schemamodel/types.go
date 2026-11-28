@@ -1663,8 +1663,11 @@ type Grant struct {
 	// comma-separated as the declaration wrote them; they are part of the
 	// target, because PostgreSQL overloads a routine name by its argument
 	// types. RoutineKind is the keyword the declaration used: FUNCTION,
-	// PROCEDURE or ROUTINE. It decides only how the grant is spelled, not
-	// which routine it names.
+	// PROCEDURE or ROUTINE, and FUNCTION when empty. It is part of the target
+	// too: FUNCTION and PROCEDURE never name one routine, since MySQL and
+	// MariaDB keep functions and procedures in two namespaces, and PostgreSQL
+	// refuses FUNCTION on a procedure and PROCEDURE on a function. ROUTINE
+	// names the routine whichever its kind; see [Grant.SameTarget].
 	OnRoutine        string `json:",omitempty"`
 	RoutineArguments string `json:",omitempty"`
 	RoutineKind      string `json:",omitempty"`
@@ -1760,17 +1763,22 @@ func (g *Grant) Canonicalize() {
 	}
 }
 
-// TargetKey names the object a grant is about, for telling whether two grants
-// of one schema name the same object. It is not a SQL spelling.
+// TargetKey names the object a grant is about, for messages and for telling
+// whether two grants of one schema name the same object. It is not a SQL
+// spelling.
 //
 // The key carries the kind of target and its name as written, so a table and a
 // schema of one name stay apart. A column grant's key names its columns, and
 // [Grant.ByColumn] splits a grant into keys of one column each. A routine's
-// key includes its argument types,
-// compared without regard to case or spacing; FUNCTION, PROCEDURE and ROUTINE
-// name the same routine and share a key. Names are not resolved against a
-// schema search path, so `users` and `public.users` have different keys; a
-// comparison against a database normalizes both sides on its own.
+// key starts with its kind and includes its argument types, compared without
+// regard to case or spacing: `FUNCTION f()` and `PROCEDURE f()` are two
+// targets. Names are not resolved against a schema search path, so `users` and
+// `public.users` have different keys; a comparison against a database
+// normalizes both sides on its own.
+//
+// Equal keys name one object, but a routine named with ROUTINE also names the
+// function or the procedure of its name, whose key differs; [Grant.SameTarget]
+// is the comparison that knows it.
 func (g Grant) TargetKey() string {
 	switch {
 	case g.OnDatabase:
@@ -1782,15 +1790,62 @@ func (g Grant) TargetKey() string {
 	case strings.TrimSpace(g.OnSequence) != "":
 		return "SEQUENCE " + strings.TrimSpace(g.OnSequence)
 	case strings.TrimSpace(g.OnRoutine) != "":
-		arguments := strings.Join(strings.Fields(strings.ToLower(g.RoutineArguments)), " ")
-		arguments = strings.ReplaceAll(arguments, " ,", ",")
-		return "ROUTINE " + strings.TrimSpace(g.OnRoutine) + "(" + arguments + ")"
+		return routineKind(g) + " " + routineTarget(g)
 	case len(g.Columns) > 0:
 		return "TABLE " + strings.TrimSpace(g.OnTable) + " (" + strings.Join(g.Columns, ", ") + ")"
 	default:
 		return "TABLE " + strings.TrimSpace(g.OnTable)
 	}
 }
+
+// SameTarget reports whether g and other name the same object: their
+// [Grant.TargetKey] values are equal, or both name one routine by its name and
+// argument types and their kinds meet. FUNCTION meets FUNCTION and PROCEDURE
+// meets PROCEDURE; ROUTINE meets every kind, as PostgreSQL's GRANT ON ROUTINE
+// names a function or a procedure alike. FUNCTION and PROCEDURE never meet:
+// measured on PostgreSQL 18.7, GRANT ON PROCEDURE f() fails with "f() is not a
+// procedure" for a function f, and MySQL keeps a function and a procedure of
+// one name as two routines.
+func (g Grant) SameTarget(other Grant) bool {
+	if !onRoutine(g) || !onRoutine(other) {
+		return g.TargetKey() == other.TargetKey()
+	}
+	return routineTarget(g) == routineTarget(other) && routineKindsMeet(routineKind(g), routineKind(other))
+}
+
+// onRoutine reports whether [Grant.TargetKey] names g's target as a routine.
+func onRoutine(g Grant) bool {
+	return !g.OnDatabase && strings.TrimSpace(g.OnObject) == "" && strings.TrimSpace(g.OnSchema) == "" &&
+		strings.TrimSpace(g.OnSequence) == "" && strings.TrimSpace(g.OnRoutine) != ""
+}
+
+// routineKind is the kind a routine grant names, FUNCTION when it names none,
+// as [Grant.Canonicalize] fills it in.
+func routineKind(g Grant) string {
+	if kind := strings.ToUpper(strings.TrimSpace(g.RoutineKind)); kind != "" {
+		return kind
+	}
+	return "FUNCTION"
+}
+
+// routineTarget is a routine grant's name and argument types, the argument
+// types folded for case and spacing.
+func routineTarget(g Grant) string {
+	arguments := strings.Join(strings.Fields(strings.ToLower(g.RoutineArguments)), " ")
+	arguments = strings.ReplaceAll(arguments, " ,", ",")
+	return strings.TrimSpace(g.OnRoutine) + "(" + arguments + ")"
+}
+
+// routineKindsMeet reports whether grants on routines of these kinds, one name
+// and one argument list, name one routine. It is the one rule [Grant.SameTarget]
+// and the deduplication of grants share, so the two cannot disagree on which
+// grants fold.
+func routineKindsMeet(a, b string) bool {
+	return a == b || a == routineKindAny || b == routineKindAny
+}
+
+// routineKindAny is the routine kind that names a function or a procedure.
+const routineKindAny = "ROUTINE"
 
 // ByColumn returns the grant as one grant per column it names, each naming
 // that column alone, so that two grants can be compared column by column. A
