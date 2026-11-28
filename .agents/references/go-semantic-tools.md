@@ -56,15 +56,34 @@ table describes the process, not a configuration format shared by all clients.
 | --- | --- |
 | Executable | The verified `gopls` executable, with an absolute path if needed |
 | Arguments | `["mcp"]` |
-| Transport | Standard input and standard output |
+| Transport | Standard input and standard output; HTTP with `-listen` when the client cannot start a server per module |
 | Working directory | The affected module in the linked worktree; launch from there if the client has no working-directory setting |
 | Environment | The intended Go toolchain and the same workspace, target, and build flags as the analyzed build |
 
 Verify the connection using the client's server and tool listing. This detached
-server reads saved files. Save edits before querying it. An attached editor
-session can include unsaved buffers; record that distinction when results differ.
+server reads saved files, including files created or deleted after it started.
+Save edits before querying it. An attached editor session can include unsaved
+buffers; record that distinction when results differ.
 The server may load modules and populate caches. Do not run a separate
 whole-repository build merely to warm it up.
+
+A server answers only for the module it was started in. A server started in
+the main checkout does not analyze the linked worktrees parked under it: each
+worktree has its own `go.mod`, so it is a nested module outside that server's
+workspace. A query on a worktree file then answers from that file alone, for
+example one reference where the worktree has nine, and reports no error. The
+same holds inside one worktree for its nested modules, which
+`scripts/list-go-modules.sh` lists.
+
+Start the server in the affected module's directory inside the worktree being
+changed: the worktree root for the root module, or the nested module's own
+directory. Run one server per module and worktree. A client that starts its
+servers once, in the directory where the session began, serves every worktree
+from the wrong module. In that case run `gopls mcp -listen=127.0.0.1:<port>`
+from the module directory and connect over HTTP. The server accepts
+connections once it has loaded the module, about 20 seconds on this
+repository. Before trusting a short or empty reference list, query a symbol
+whose callers you already know.
 
 `gopls mcp -instructions` prints the installed version's usage guidance. Read
 it when configuring or troubleshooting the integration; avoid injecting it into
