@@ -124,3 +124,52 @@ func TestMigrationsDownPlanRoundsValuesOnRequestE2E(t *testing.T) {
 		})
 	}
 }
+
+// derivedZonedRead reads the column's type and its value at UTC.
+const derivedZonedRead = "SELECT format_type(atttypid, atttypmod) || '|' || " +
+	"(SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM events) " +
+	"FROM pg_attribute WHERE attrelid = 'events'::regclass AND attname = 'at'"
+
+// zonedHistory writes an Atlas-format directory that creates events with a
+// timestamp and then turns it into a timestamptz, with no down file, applies
+// it through the surface, and stores a value written with a non-UTC offset.
+// It returns the target and the directory.
+func zonedHistory(c *qt.C, surface derivedSurface) (target, dir string) {
+	c.Helper()
+	dir = c.TempDir()
+	root, err := os.OpenRoot(dir)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
+	c.Assert(root.WriteFile("20240101000001_create_events.sql",
+		[]byte("CREATE TABLE events (id int PRIMARY KEY, at timestamp(0));\n"), 0o600), qt.IsNil)
+	c.Assert(root.WriteFile("20240101000002_zone_events.sql",
+		[]byte("ALTER TABLE events ALTER COLUMN at TYPE timestamptz(0);\n"), 0o600), qt.IsNil)
+	hashRollbackDirectory(c, dir)
+	target = postgresServer.scratch(c)
+	applied := surface.run(c, target, dir, "", surface.apply, nil)
+	c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+	run(c, target, "INSERT INTO events VALUES (1, '2024-11-03 05:30:00+02')")
+	return target, dir
+}
+
+// TestMigrationsDownPlanRefusesDroppingAZoneE2E derives the rollback of a
+// timestamp turned into a timestamptz over a row stored since. The derived
+// ALTER would drop each value's offset, so the command refuses before any
+// statement runs, and the column keeps its zone and the row its instant.
+func TestMigrationsDownPlanRefusesDroppingAZoneE2E(t *testing.T) {
+	for _, surface := range derivedSurfaces {
+		t.Run(surface.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, dir := zonedHistory(c, surface)
+			shadow := postgresServer.scratch(c)
+
+			result := surface.run(c, target, dir, shadow, slices.Concat(surface.rollbackSurface.down, surface.plan), nil)
+
+			c.Assert(result.ExitCode, qt.Equals, surface.failure, outcome(result))
+			c.Assert(result.Stderr, qt.Contains, `column "at" of table "public.events" from timestamptz(0) to `)
+			c.Assert(result.Stderr, qt.Contains, "where 1 row holds a value whose time zone or offset the new type removes")
+			c.Assert(result.Stdout, qt.Not(qt.Contains), "Derived rollback plan")
+			c.Assert(read(c, target, derivedZonedRead), qt.Equals, "timestamp(0) with time zone|2024-11-03 03:30:00")
+		})
+	}
+}
