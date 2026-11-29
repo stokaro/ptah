@@ -11,9 +11,13 @@ import (
 )
 
 type StatusOptions struct {
-	Dir             string
-	FS              fs.FS
-	AtlasEnv        string
+	Dir      string
+	FS       fs.FS
+	AtlasEnv string
+	// RevisionsSchema is the schema of the revision table as the caller gave
+	// it. Empty places Atlas's table where Atlas keeps it, and the migrator
+	// refuses a history in another schema that it would read past; see
+	// [migrator.Migrator.WithMigrationsTable].
 	RevisionsSchema string
 	// MigrationsEngine names the storage engine the revision table is created
 	// with. Status creates no table, but an engine the revision table cannot

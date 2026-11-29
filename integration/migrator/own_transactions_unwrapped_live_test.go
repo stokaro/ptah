@@ -5,6 +5,7 @@ package migrator_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -240,8 +241,9 @@ func TestMigrateUpOwnTransactions_ResumeOverStatementsWithoutSessionStateLive(t 
 // flight leaves the mark written before it: the first statement of the
 // transaction, and the statements before it as applied. The refusal to resume
 // names the statements the commit decides together, and the commit, rather
-// than the first statement alone. The mark is written into the revision row
-// of a failed attempt here, as the killed run would have left it.
+// than the first statement alone, and its repair names the run's revision
+// table. The mark is written into the revision row of a failed attempt here,
+// as the killed run would have left it.
 func TestMigrateUpOwnTransactions_UnknownCommitOutcomeNamesTheTransactionLive(t *testing.T) {
 	const body = "CREATE TABLE owntx_a_%[1]s (id int);\nBEGIN;\nCREATE TABLE owntx_b_%[1]s (id int);\nCOMMIT;\n" +
 		"CREATE TABLE owntx_c_%[1]s (id int);\nINSERT INTO owntx_missing_%[1]s VALUES (1);\n"
@@ -257,14 +259,14 @@ func TestMigrateUpOwnTransactions_UnknownCommitOutcomeNamesTheTransactionLive(t 
 			wantErr: `(?s).*migration 2 cannot resume automatically: statements 1 to 4 commit together, and whether the COMMIT ` +
 				`at statement 4 took effect is unknown after an interrupted run; inspect the database: if they committed, ` +
 				`run statements 5 to 6 by hand; if they did not, run statements 1 to 6 by hand; then record the migration ` +
-				`applied with 'ptah migrations repair --version 2 --force --runner golang-migrate'`,
+				`applied with 'ptah migrations repair --version 2 --force --runner golang-migrate`,
 		},
 		{
 			name: "the commit at the end of the file", applied: 4, statement: "CREATE TABLE owntx_c_%s (id int)",
 			wantErr: `(?s).*migration 2 cannot resume automatically: statements 5 to 6 commit together, and whether the commit ` +
 				`at the end of the file took effect is unknown after an interrupted run; inspect the database: if they ` +
 				`committed, nothing is left to run; if they did not, run statements 5 to 6 by hand; then record the ` +
-				`migration applied with 'ptah migrations repair --version 2 --force --runner golang-migrate'`,
+				`migration applied with 'ptah migrations repair --version 2 --force --runner golang-migrate`,
 		},
 	}
 	for _, test := range tests {
@@ -278,7 +280,7 @@ func TestMigrateUpOwnTransactions_UnknownCommitOutcomeNamesTheTransactionLive(t 
 			err := run.migrator(c, migrator.WithOwnTransactions()).MigrateUpWithOptions(context.Background(),
 				migrator.MigrateUpOptions{AllowDirty: true})
 
-			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err, qt.ErrorMatches, test.wantErr+regexp.QuoteMeta(" --migrations-table "+run.table+"'"))
 		})
 	}
 }

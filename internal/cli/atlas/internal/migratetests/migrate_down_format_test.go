@@ -233,13 +233,18 @@ WHERE version = '2'`)
 	})
 
 	err = cmd.Execute()
-	c.Assert(err, qt.ErrorMatches, `error rolling back migrations: migration 2 is dirty:.*`)
+	// The refusal ends with the command that ends the revision, the hint the
+	// forwarded rollback prints; the template's Error field carries the refusal
+	// alone.
+	c.Assert(err, qt.ErrorMatches, `(?s)error rolling back migrations: migration 2 is dirty: [^\n]*\n`+
+		`No statement of this migration reached the database\. Run 'ptah-compat migrate apply --allow-dirty' to apply it\.`)
 	var report migrateDownJSONReport
 	c.Assert(json.Unmarshal(out.Bytes(), &report), qt.IsNil, qt.Commentf("stdout=%s stderr=%s", out.String(), errOut.String()))
 	c.Assert(report.Planned, qt.HasLen, 1)
 	c.Assert(report.Planned[0].Version, qt.Equals, "1")
 	c.Assert(report.Reverted, qt.HasLen, 0)
 	c.Assert(report.Error, qt.Contains, "migration 2 is dirty")
+	c.Assert(report.Error, qt.Not(qt.Contains), "No statement of this migration")
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "down_fmt_audit"), qt.Equals, 1)
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "down_fmt_users"), qt.Equals, 1)
 }

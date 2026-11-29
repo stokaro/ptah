@@ -1,13 +1,15 @@
 // Package dirtyhint words the command that ends a dirty migration revision,
-// for the native commands that meet one: `ptah migrations status` prints it
-// under the revision, and `ptah migrations down` adds it to its refusal to roll
-// back past one.
+// for the commands that meet one: `ptah migrations status` prints it under the
+// revision, and `ptah migrations down` adds it to its refusal to roll back past
+// one, as `ptah-compat migrate down` does with and without --format.
 package dirtyhint
 
 import (
 	"fmt"
 	"io/fs"
+	"strings"
 
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/ddltx"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
@@ -43,6 +45,10 @@ type Revision struct {
 	// hint names carries it, so it reads the same directory and revision
 	// table.
 	Selection repaircommand.Selection
+	// Surface is the binary the command that prints the hint runs under. On
+	// [clisurface.Compat] the retry is spelled as ptah-compat spells it, and
+	// a hint that names a ptah command says the ptah binary runs it.
+	Surface clisurface.Surface
 }
 
 // Recovery names the command that ends this particular dirty state, one that
@@ -68,7 +74,20 @@ type Revision struct {
 // read before the direction split rather than inside each side of it. A body
 // that opens its own transactions cannot be resumed at all, so its hint names
 // the retry or the manual end instead.
+//
+// ptah-compat has no repair verb, and its `migrate set` refuses version 0, so
+// a hint printed under it names those commands for the ptah binary and ends
+// with [clisurface.Surface.CommandsNote].
 func Recovery(dirty Revision) string {
+	hint := recovery(dirty)
+	if note := dirty.Surface.CommandsNote(); note != "" && strings.Contains(hint, repaircommand.CommandPrefix) {
+		return strings.TrimSuffix(hint, ".") + note + "."
+	}
+	return hint
+}
+
+// recovery is [Recovery] before the note on who runs the commands it names.
+func recovery(dirty Revision) string {
 	revision := dirty.Revision
 	if revision.RollbackLeftUnknown() {
 		return rollbackLeftUnknownHint(dirty)
@@ -132,21 +151,45 @@ func (r Revision) setPrevious() string {
 	return repaircommand.SetPrevious(r.Selection)
 }
 
-// Selection is the field of that name for a migrator built over dir, read in
-// dirFormat, that keeps its revisions in revisionFormat: the inputs the
-// command handed [migrator.NewFSMigrator] and
-// [migrator.Migrator.WithRevisionTableFormat].
-func Selection(dir fs.FS, dirFormat migrationfile.DirFormat, revisionFormat migrator.RevisionTableFormat) repaircommand.Selection {
+// Reading is how a command built its migrator: the inputs it handed
+// [migrator.NewFSMigrator], [migrator.Migrator.WithRevisionTableFormat] and
+// [migrator.Migrator.WithMigrationsTable].
+type Reading struct {
+	// Dir is the migration directory.
+	Dir fs.FS
+	// DirFormat is the directory format the command selected.
+	DirFormat migrationfile.DirFormat
+	// RevisionFormat is the revision table format.
+	RevisionFormat migrator.RevisionTableFormat
+	// Schema is the schema of the revision table as the command was given it,
+	// and empty where it named none.
+	Schema string
+	// Table is the name of the revision table as the command was given it,
+	// and empty for the format's default name.
+	Table string
+}
+
+// Selection is the field of that name for the migrator the command built as
+// r says.
+func (r Reading) Selection() repaircommand.Selection {
 	return repaircommand.SelectionFor(repaircommand.Reading{
-		Dir:        dir,
-		DirFormat:  dirFormat,
-		AtlasTable: revisionFormat == migrator.RevisionTableFormatAtlas,
+		Dir:        r.Dir,
+		DirFormat:  r.DirFormat,
+		AtlasTable: r.RevisionFormat == migrator.RevisionTableFormatAtlas,
+		Schema:     r.Schema,
+		Table:      r.Table,
 	})
 }
 
-// FileStatements reads the field of that name for revision out of mig.
-func FileStatements(mig *migrator.Migrator, revision migrator.MigrationRevision) *int {
-	count, ok := mig.RevisionBodyStatements(revision)
+// BodyStatements is what [FileStatements] reads: the method of that name a
+// [migrator.Migrator] has.
+type BodyStatements interface {
+	RevisionBodyStatements(revision migrator.MigrationRevision) (count int, ok bool)
+}
+
+// FileStatements reads the field of that name for revision out of body.
+func FileStatements(body BodyStatements, revision migrator.MigrationRevision) *int {
+	count, ok := body.RevisionBodyStatements(revision)
 	if !ok {
 		return nil
 	}
@@ -200,8 +243,13 @@ func (r Revision) runner() repaircommand.Runner {
 }
 
 // retry is the quoted command that applies the migration again from where its
-// revision says it stopped.
+// revision says it stopped. ptah-compat's `migrate apply` takes neither the
+// runner nor the selection: it keeps the Atlas revision table, and it runs a
+// directory with the runner the directory's format names.
 func (r Revision) retry() string {
+	if r.Surface == clisurface.Compat {
+		return "'ptah-compat migrate apply --allow-dirty'"
+	}
 	return "'ptah migrations up --allow-dirty" + string(r.runner()) + string(r.Selection) + "'"
 }
 

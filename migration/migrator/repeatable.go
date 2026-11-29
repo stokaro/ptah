@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ptah.run/internal/clisurface"
+	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -331,6 +332,9 @@ type DirtyRepeatableError struct {
 	Records []RepeatableRecord
 	// Table is the quoted name of the table that records them.
 	Table string
+	// selection makes the repair an orphaned record names read this directory
+	// and record.
+	selection repaircommand.Selection
 	// surface is the binary the caller ran, which says who runs the repair
 	// an orphaned record names.
 	surface clisurface.Surface
@@ -341,7 +345,7 @@ func (e *DirtyRepeatableError) Error() string {
 	parts := make([]string, 0, len(e.Records))
 	note := ""
 	for _, record := range e.Records {
-		parts = append(parts, describeDirtyRepeatable(record, e.Table))
+		parts = append(parts, describeDirtyRepeatable(record, e.Table, e.selection))
 		if record.Orphaned {
 			note = e.surface.RepairNote()
 		}
@@ -350,8 +354,9 @@ func (e *DirtyRepeatableError) Error() string {
 }
 
 // describeDirtyRepeatable is one dirty record as a sentence. table is where
-// the row of an orphaned record is deleted.
-func describeDirtyRepeatable(record RepeatableRecord, table string) string {
+// the row of an orphaned record is deleted, and selection makes the repair
+// that deletes it read that record.
+func describeDirtyRepeatable(record RepeatableRecord, table string, selection repaircommand.Selection) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s) ", record.Identity, record.AttemptChecksum)
 	switch record.State {
@@ -367,7 +372,7 @@ func describeDirtyRepeatable(record RepeatableRecord, table string) string {
 	}
 	if record.Orphaned {
 		fmt.Fprintf(&b, "; no file of the directory carries it, so it cannot run again: check what it left behind, "+
-			"then remove its row from %s with 'ptah migrations repair --repeatable %s'", table, record.Identity)
+			"then remove its row from %s with %s", table, repaircommand.RepeatableRepair(record.Identity, selection))
 	}
 	return b.String()
 }
@@ -437,6 +442,8 @@ type RepeatableRollbackError struct {
 	Identities []string
 	// Table is the quoted name of the table that records them.
 	Table string
+	// selection makes the repair it names read this directory and record.
+	selection repaircommand.Selection
 	// surface is the binary the caller ran, which says who runs the repair.
 	surface clisurface.Surface
 }
@@ -446,8 +453,9 @@ func (e *RepeatableRollbackError) Error() string {
 	return fmt.Sprintf(
 		"cannot roll back: this database records repeatable migrations %s, which have no rollback and were written "+
 			"against the latest schema; drop what they created and remove their rows from %s with "+
-			"'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead%s",
-		strings.Join(e.Identities, ", "), e.Table, e.surface.RepairNote())
+			"%s first, or roll forward with a new migration instead%s",
+		strings.Join(e.Identities, ", "), e.Table, repaircommand.RepeatableRollbackRepair(e.selection),
+		e.surface.RepairNote())
 }
 
 // RepeatableMigrationError reports a repeatable migration whose body or

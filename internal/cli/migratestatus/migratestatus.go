@@ -392,7 +392,13 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		migrator: mig,
 		// The flags a recovery command needs to read what this command read:
 		// the inputs the migrator above was built from.
-		selection: dirtyhint.Selection(migrationsFS, dirFormat, revisionFormat),
+		reading: dirtyhint.Reading{
+			Dir:            migrationsFS,
+			DirFormat:      dirFormat,
+			RevisionFormat: revisionFormat,
+			Schema:         migrationsSchema,
+			Table:          migrationsTable,
+		},
 	}, opts.verbose); err != nil {
 		return err
 	}
@@ -470,11 +476,12 @@ func outputJSON(w io.Writer, status *migrator.MigrationStatus) error {
 	return encoder.Encode(status)
 }
 
-// humanStatusSource is the migrator a status was read with, and the flags a
-// command it names carries to read the same directory and revision table.
+// humanStatusSource is the migrator a status was read with, and how it was
+// built, which the commands the status names repeat to read the same directory
+// and revision table.
 type humanStatusSource struct {
-	migrator  *migrator.Migrator
-	selection repaircommand.Selection
+	migrator *migrator.Migrator
+	reading  dirtyhint.Reading
 }
 
 func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *dbschema.DatabaseConnection, source humanStatusSource, verbose bool) error { //revive:disable-line:flag-parameter output mode is caller-owned command state
@@ -516,7 +523,7 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 			OwnTransactions:            mig.RevisionBodyOpensOwnTransactions(*status.DirtyRevision),
 			FileStatements:             dirtyhint.FileStatements(mig, *status.DirtyRevision),
 			FailedStatementRunsSeveral: mig.RevisionFailedStatementRunsSeveral(*status.DirtyRevision),
-			Selection:                  source.selection,
+			Selection:                  source.reading.Selection(),
 		}))
 		return nil
 	}
@@ -530,7 +537,7 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 				emit.Printf("Error: %s\n", record.Error)
 			}
 		}
-		emit.Printf("\n%s\n", dirtyRepeatableHint(dirty))
+		emit.Printf("\n%s\n", dirtyRepeatableHint(dirty, source.reading.Selection()))
 		return nil
 	}
 
@@ -604,19 +611,20 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 // dirtyRepeatableHint says how to recover the dirty records. A record whose
 // file is still in the directory runs again under --allow-dirty; one no file
 // carries cannot, so its row is removed instead, and when every dirty record
-// is of that kind, retrying is not the first step to offer.
-func dirtyRepeatableHint(dirty []migrator.RepeatableRecord) string {
+// is of that kind, retrying is not the first step to offer. Both commands
+// carry selection, so they read the directory and the record this status read.
+func dirtyRepeatableHint(dirty []migrator.RepeatableRecord, selection repaircommand.Selection) string {
 	const refuses = "An up run refuses while a repeatable migration's last attempt has no successful outcome."
-	const orphaned = "A record whose file is no longer in the directory cannot run again, so --allow-dirty does not " +
+	orphaned := "A record whose file is no longer in the directory cannot run again, so --allow-dirty does not " +
 		"clear it: check what it left behind, then remove its row with " +
-		"'ptah migrations repair --repeatable <identity>'."
+		repaircommand.RepeatableRepairTemplate(selection) + "."
 	withFile := slices.ContainsFunc(dirty, func(record migrator.RepeatableRecord) bool { return !record.Orphaned })
 	withoutFile := slices.ContainsFunc(dirty, func(record migrator.RepeatableRecord) bool { return record.Orphaned })
 	if !withFile {
 		return refuses + " " + orphaned
 	}
-	hint := refuses + " Fix the cause, then run 'ptah migrations up --allow-dirty', which runs it again from its " +
-		"first statement. When it ran without a transaction, check what it left behind first."
+	hint := refuses + " Fix the cause, then run 'ptah migrations up --allow-dirty" + string(selection) + "', which runs " +
+		"it again from its first statement. When it ran without a transaction, check what it left behind first."
 	if withoutFile {
 		hint += " " + orphaned
 	}

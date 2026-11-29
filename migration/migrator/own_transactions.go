@@ -116,12 +116,31 @@ func (m *Migrator) repairRunner(revision MigrationRevision) repaircommand.Runner
 // same [repaircommand.SelectionFor] over the inputs they built the migrator
 // from.
 func (m *Migrator) recoverySelection() repaircommand.Selection {
+	return repaircommand.SelectionFor(m.recoveryInputs())
+}
+
+// repeatableRecoverySelection is [Migrator.recoverySelection] for the repair
+// a rollback refusal names over recorded repeatable migrations; see
+// [repaircommand.RepeatableSelectionFor]. Over an Atlas directory,
+// ptah-compat migrate down reads no R__ file as repeatable, while the run that
+// wrote the rows did. The refusal over a dirty record needs no such selection:
+// a run reaches it only when it reads the repeatable migrations itself.
+func (m *Migrator) repeatableRecoverySelection() repaircommand.Selection {
+	return repaircommand.RepeatableSelectionFor(m.recoveryInputs())
+}
+
+// recoveryInputs is how this migrator reads the directory and the revision
+// table: the provider's reading, the revision table format, and the schema and
+// the table the caller named.
+func (m *Migrator) recoveryInputs() repaircommand.Reading {
 	var reading repaircommand.Reading
 	if source, ok := m.migrationProvider.(interface{ recoveryReading() repaircommand.Reading }); ok {
 		reading = source.recoveryReading()
 	}
 	reading.AtlasTable = m.revisionTableFormat.isAtlas()
-	return repaircommand.SelectionFor(reading)
+	reading.Schema = m.namedSchema
+	reading.Table = m.namedTable
+	return reading
 }
 
 // RevisionBodyStatements returns how many statements the body a resume of the

@@ -14,14 +14,31 @@ import (
 
 // For a PostgreSQL URL that pins no search_path, Atlas keeps its revision
 // table in the atlas_schema_revisions schema. A history in the connection's
-// schema is then one the run would read past, and `ptah-compat migrate down`
-// refuses it on each path: forwarded to the native rollback, and built by
-// itself for --format. The refusal names the flag ptah-compat takes.
+// schema is then one the run would read past, and ptah-compat refuses it from
+// `migrate apply`, `migrate status`, `migrate set` and `migrate down`, the
+// rollback on each path: forwarded to the native rollback, and built by itself
+// for --format. The refusal names the flag ptah-compat takes.
 
 // compatPlacedRevisionTables is every Atlas revision table of the database,
 // schema-qualified.
 const compatPlacedRevisionTables = `SELECT COALESCE(string_agg(table_schema || '.' || table_name, ',' ` +
 	`ORDER BY table_schema), '') FROM information_schema.tables WHERE table_name = 'atlas_schema_revisions'`
+
+// compatPlacedSchemas counts the atlas_schema_revisions schemas of the
+// database.
+const compatPlacedSchemas = `SELECT count(*) FROM information_schema.schemata ` +
+	`WHERE schema_name = 'atlas_schema_revisions'`
+
+// compatStrandedRefusal is the refusal of a run that would read past the
+// history in the public schema.
+const compatStrandedRefusal = `found revision table "atlas_schema_revisions" in schema "public", ` +
+	`and none in schema "atlas_schema_revisions", where Atlas keeps it for a URL that pins no ` +
+	`search_path and where this run reads it: pass --revisions-schema public to keep using the table ` +
+	`where it is, or move it into schema "atlas_schema_revisions"`
+
+// compatHistoryRead is the wrap of a refusal raised while a run reads the
+// revisions.
+const compatHistoryRead = "failed to get migration revisions: failed to initialize migrations table: "
 
 // compatPlacedVersions is the versions the history in the public schema
 // records.
@@ -57,21 +74,56 @@ func compatPublicHistory(c *qt.C) (root, target string) {
 	return root, target
 }
 
-// TestCompatMigrateDownRefusesAHistoryInTheConnectionsSchemaE2E rolls back
-// through each path with a URL that pins no search_path. Each refuses before
-// it changes anything, names --revisions-schema, and does not name the
-// native flag. Without the refusal, the --format path reads the empty placed
-// table and reports the tag as not found, and the forwarded path names
-// --migrations-schema.
-func TestCompatMigrateDownRefusesAHistoryInTheConnectionsSchemaE2E(t *testing.T) {
+// TestCompatMigrateRefusesAHistoryInTheConnectionsSchemaE2E runs each verb
+// that reads the history with a URL that pins no search_path. Each refuses
+// before it changes anything, creates no schema and no table, names
+// --revisions-schema, and does not name the native flag. Without the refusal,
+// status reports no migration applied, apply creates an empty table in the
+// atlas_schema_revisions schema before it refuses the database as not clean,
+// the --format rollback reports the tag as not found, and the forwarded
+// rollback names --migrations-schema. A rollback by count reads the applied
+// migrations first on each path, so both word the refusal the same.
+func TestCompatMigrateRefusesAHistoryInTheConnectionsSchemaE2E(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
+		want string
 	}{
-		{name: "forwarded, to a tag", args: []string{"--to-tag", "v1"}},
-		{name: "forwarded, by count"},
-		{name: "with --format, to a tag", args: []string{"--to-tag", "v1", "--format", compatDownFormat}},
-		{name: "with --format, by count", args: []string{"--format", compatDownFormat}},
+		{
+			name: "down, forwarded, to a tag",
+			args: []string{"down", "--to-tag", "v1"},
+			want: "Error: " + compatStrandedRefusal,
+		},
+		{
+			name: "down, forwarded, by count",
+			args: []string{"down"},
+			want: "Error: error getting applied migrations: " + compatHistoryRead + compatStrandedRefusal,
+		},
+		{
+			name: "down with --format, to a tag",
+			args: []string{"down", "--to-tag", "v1", "--format", compatDownFormat},
+			want: "Error: " + compatStrandedRefusal,
+		},
+		{
+			name: "down with --format, by count",
+			args: []string{"down", "--format", compatDownFormat},
+			want: "Error: error getting applied migrations: " + compatHistoryRead + compatStrandedRefusal,
+		},
+		{
+			name: "apply",
+			args: []string{"apply"},
+			want: "Error: error getting migration status: " + compatHistoryRead + compatStrandedRefusal,
+		},
+		{
+			name: "status",
+			args: []string{"status"},
+			want: "Error: error getting migration status: " + compatHistoryRead + compatStrandedRefusal,
+		},
+		{
+			name: "set",
+			args: []string{"set", "1"},
+			want: "Error: failed to initialize migrations table: " + compatStrandedRefusal,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -79,15 +131,43 @@ func TestCompatMigrateDownRefusesAHistoryInTheConnectionsSchemaE2E(t *testing.T)
 			root, target := compatPublicHistory(c)
 
 			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
-				append([]string{"migrate", "down", "--url", target, "--dir", "file://m"}, test.args...)...)
+				append(append([]string{"migrate"}, test.args...), "--url", target, "--dir", "file://m")...)
 
 			c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", got.Stdout, got.Stderr))
-			c.Assert(got.Stderr, qt.Contains, `found revision table "atlas_schema_revisions" in schema "public", `+
-				`and none in schema "atlas_schema_revisions", where Atlas keeps it for a URL that pins no `+
-				`search_path and where this run reads it: pass --revisions-schema public to keep using the table `+
-				`where it is, or move it into schema "atlas_schema_revisions"`)
+			c.Assert(got.Stderr, qt.Contains, test.want+"\n")
 			c.Assert(got.Stderr, qt.Not(qt.Contains), "--migrations-schema")
 			c.Assert(heldColumns(c, target, compatPlacedRevisionTables), qt.Equals, "public.atlas_schema_revisions")
+			c.Assert(heldColumns(c, target, compatPlacedSchemas), qt.Equals, "0")
+			c.Assert(heldColumns(c, target, compatPlacedVersions), qt.Equals, "1,2")
+		})
+	}
+}
+
+// TestCompatMigrateStatusAndApplyReadTheHistoryWhereTheSchemaNamesItE2E is
+// the control for the refusal of status and apply: with the flag it names,
+// status reports both versions applied, and apply finds nothing to run.
+func TestCompatMigrateStatusAndApplyReadTheHistoryWhereTheSchemaNamesItE2E(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "status", args: []string{"status"}, want: "Migration Status: OK\n  -- Current Version: 2\n"},
+		{name: "apply", args: []string{"apply"}, want: "No migration files to execute\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			root, target := compatPublicHistory(c)
+
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+				append(append([]string{"migrate"}, test.args...),
+					"--url", target, "--dir", "file://m", "--revisions-schema", "public")...)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", got.Stdout, got.Stderr))
+			c.Assert(got.Stdout, qt.Contains, test.want)
+			c.Assert(heldColumns(c, target, compatPlacedRevisionTables), qt.Equals, "public.atlas_schema_revisions")
+			c.Assert(heldColumns(c, target, compatPlacedSchemas), qt.Equals, "0")
 			c.Assert(heldColumns(c, target, compatPlacedVersions), qt.Equals, "1,2")
 		})
 	}

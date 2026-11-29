@@ -121,7 +121,7 @@ func TestRepeatableRefusals_NameWhoRunsTheRepair(t *testing.T) {
 
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
-			`'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead`+
+			`'ptah migrations repair --repeatable <identity> --force' first, or roll forward with a new migration instead`+
 			compatRepairNote+`$`)
 		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
 	})
@@ -159,4 +159,89 @@ func TestMigrateUpOwnTransactions_UnknownOutcome_NamesWhoRunsTheRepair(t *testin
 		`unknown after an interrupted run; inspect the database: if it took effect, nothing is left to run; if it `+
 		`did not, run statements 2 to 2 by hand; then record the migration applied with `+
 		`'ptah migrations repair --version 2 --force'`+compatRepairNote+`$`)
+}
+
+// TestMigrateUpAllowDirty_ChangedFile_NamesWhoRunsTheRepair resumes a dirty
+// revision whose file gained a statement after the run that failed in it.
+// Under the compatibility surface the refusal says the ptah binary runs the
+// repair it names; under the native surface it ends at the command.
+func TestMigrateUpAllowDirty_ChangedFile_NamesWhoRunsTheRepair(t *testing.T) {
+	const refusal = `(?s).*migration 2 cannot resume automatically: the previous attempt applied 1 of 2 statements ` +
+		`but the file now has 3; inspect the database, then use 'ptah migrations repair --version 2 --force'`
+	tests := []struct {
+		name    string
+		surface clisurface.Surface
+		want    string
+	}{
+		{name: "ptah-compat", surface: clisurface.Compat, want: refusal + compatRepairNote + `$`},
+		{name: "ptah", surface: clisurface.Native, want: refusal + `$`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbPath := filepath.Join(c.TempDir(), "restructured.db")
+			conn, failing := newDirtyRetryMigrator(
+				c, dbPath, dirtyRetryFailingUp, migrator.MigrationTxModeNone, migrator.RevisionTableFormatPtah,
+			)
+			c.Assert(failing.MigrateUp(c.Context()), qt.IsNotNil)
+			_, restructured := newDirtyRetryMigrator(c, dbPath, "CREATE TABLE audit (id INTEGER PRIMARY KEY);\n"+
+				dirtyRetryFixedUp, migrator.MigrationTxModeNone, migrator.RevisionTableFormatPtah)
+
+			err := restructured.MigrateUpWithOptions(clisurface.With(c.Context(), test.surface),
+				migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(dirtyRetryTableExists(c, conn, "audit"), qt.IsFalse)
+		})
+	}
+}
+
+// TestRepeatableRefusals_NameTheAtlasRevisionTable covers the two refusals
+// that name `ptah migrations repair --repeatable` over a migrator that keeps
+// the Atlas revision table. Each repair carries --revision-format atlas,
+// without which it reads the Ptah record and finds no row for the identity.
+func TestRepeatableRefusals_NameTheAtlasRevisionTable(t *testing.T) {
+	t.Run("a dirty record no file carries", func(t *testing.T) {
+		c := qt.New(t)
+		dbPath := filepath.Join(c.TempDir(), "app.db")
+		failed := openAtlasRepeatableMigrator(c, dbPath,
+			repeatableFiles(map[string]string{"R__user_names.sql": repeatableFailingUp}))
+		c.Assert(failed.MigrateUp(c.Context()), qt.ErrorAs, new(*migrator.RepeatableMigrationError))
+		mig := openAtlasRepeatableMigrator(c, dbPath,
+			repeatableFiles(map[string]string{"R__other.sql": repeatableAuditUp}))
+
+		err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+		c.Assert(err, qt.ErrorAs, new(*migrator.DirtyRepeatableError))
+		c.Assert(err, qt.ErrorMatches, `(?s)repeatable migrations did not finish: user_names .*`+
+			`remove its row from "atlas_schema_revisions_repeatable" with `+
+			`'ptah migrations repair --repeatable user_names --revision-format atlas'$`)
+		c.Assert(repeatableAudit(c, dbPath), qt.HasLen, 0)
+	})
+
+	t.Run("a rollback over recorded repeatables", func(t *testing.T) {
+		c := qt.New(t)
+		dbPath := filepath.Join(c.TempDir(), "app.db")
+		applied := openAtlasRepeatableMigrator(c, dbPath,
+			repeatableFiles(map[string]string{"R__user_names.sql": repeatableViewUp}))
+		c.Assert(applied.MigrateUp(c.Context()), qt.IsNil)
+		mig := openAtlasRepeatableMigrator(c, dbPath, repeatableFiles(nil))
+
+		err := mig.MigrateDownTo(clisurface.With(c.Context(), clisurface.Compat), 0)
+
+		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
+		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
+			`'ptah migrations repair --repeatable <identity> --force --revision-format atlas' first, or roll forward `+
+			`with a `+
+			`new migration instead`+compatRepairNote+`$`)
+		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+	})
+}
+
+// openAtlasRepeatableMigrator is [openRepeatableMigrator] over the Atlas
+// revision table.
+func openAtlasRepeatableMigrator(c *qt.C, dbPath string, fsys fstest.MapFS) *migrator.Migrator {
+	c.Helper()
+	_, mig := openRepeatableMigrator(c, dbPath, fsys)
+	return mig.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 }

@@ -1,9 +1,10 @@
 // Package repaircommand spells the `ptah migrations repair` command that ends a
-// dirty migration revision. The migrator names it in the refusals of `ptah
-// migrations up --allow-dirty`, and internal/cli/internal/dirtyhint names it in
-// the hint `ptah migrations status` prints under the revision. Both read it
-// here, so a refusal names the command the hint names for the same row, and
-// never one the repair refuses.
+// dirty migration revision or removes the record of a repeatable migration.
+// The migrator names it in the refusals of `ptah migrations up --allow-dirty`
+// and of a rollback over repeatable migrations, and
+// internal/cli/internal/dirtyhint names it in the hint `ptah migrations status`
+// prints under the revision. Both read it here, so a refusal names the command
+// the hint names for the same row, and never one the repair refuses.
 package repaircommand
 
 import (
@@ -26,11 +27,18 @@ const (
 	GolangMigrate Runner = " --runner golang-migrate"
 )
 
+// CommandPrefix is how every command this package spells begins: the quote
+// that opens it, the ptah binary and the migrations namespace. A text that
+// holds it names a command only the ptah binary runs.
+const CommandPrefix = "'ptah migrations "
+
 // Selection is the flags that make a command read the migration directory and
 // the revision table the command that names it reads, each with its leading
 // space, or nothing where the defaults read them. Every command a refusal or a
 // hint names carries it last: a repair of v1 without --revision-format atlas
-// reads the Ptah revision table, which refuses the directory.
+// reads the Ptah revision table, which refuses the directory, and one without
+// --migrations-schema reads the table of the default schema, which holds no
+// row of a history the command that named it kept in another.
 type Selection string
 
 const (
@@ -54,15 +62,24 @@ type Reading struct {
 	AtlasRepeatables bool
 	// AtlasTable reports that the command keeps an Atlas revision table.
 	AtlasTable bool
+	// Schema is the schema of the revision table as the command was given it,
+	// on a flag or in its project file, and empty where it named none and the
+	// default placement chose it.
+	Schema string
+	// Table is the name of the revision table as the command was given it,
+	// and empty for the revision format's default name.
+	Table string
 }
 
 // SelectionFor returns the flags a command that reads the directory and the
 // table as reading does carries: [AtlasDirectory] when it reads Atlas files the
-// default directory format would not read, and [AtlasTable] for an Atlas
-// revision table. It is empty where the defaults read both, so a command names
-// no flag it does not need. The migrator's refusals and the hints of the
-// commands that print a revision read it here, so a refusal and a hint name
-// the same command for the same row.
+// default directory format would not read, [AtlasTable] for an Atlas revision
+// table, and --migrations-schema and --migrations-table for a schema and a
+// table the command was given, each value written as one shell word. It is
+// empty where the defaults read all of them, so a command names no flag it
+// does not need. The migrator's refusals and the hints of the commands that
+// print a revision read it here, so a refusal and a hint name the same command
+// for the same row.
 func SelectionFor(reading Reading) Selection {
 	var selection Selection
 	if needsAtlasDirectory(reading) {
@@ -71,7 +88,24 @@ func SelectionFor(reading Reading) Selection {
 	if reading.AtlasTable {
 		selection += AtlasTable
 	}
+	if reading.Schema != "" {
+		selection += Selection(" --migrations-schema " + shellWord(reading.Schema))
+	}
+	if reading.Table != "" {
+		selection += Selection(" --migrations-table " + shellWord(reading.Table))
+	}
 	return selection
+}
+
+// RepeatableSelectionFor is [SelectionFor] for a command that repairs the
+// record of a repeatable migration. Over a directory read in the Atlas format,
+// the record was written by a run that read R__<identity>.sql as a repeatable
+// migration, so the repair reads the directory that way even where the command
+// that names it does not, and tells a row whose file is still in the directory
+// from one no file carries.
+func RepeatableSelectionFor(reading Reading) Selection {
+	reading.AtlasRepeatables = reading.DirFormat == migrationfile.DirFormatAtlas
+	return SelectionFor(reading)
 }
 
 // needsAtlasDirectory reports that reading reads Atlas files the default
@@ -100,7 +134,7 @@ func needsAtlasDirectory(reading Reading) bool {
 // migration. The operator names the version before it, or 0 where it is the
 // oldest migration in the directory.
 func SetPrevious(selection Selection) string {
-	return "'ptah migrations set --version <previous>" + string(selection) + "'"
+	return CommandPrefix + "set --version <previous>" + string(selection) + "'"
 }
 
 // Repair returns the repair command for version, quoted, with flags after the
@@ -109,7 +143,7 @@ func SetPrevious(selection Selection) string {
 // shell word in single quotes, so the command between the outer quotes runs
 // as printed.
 func Repair(version, flags string, runner Runner, selection Selection) string {
-	return "'ptah migrations repair --version " + shellWord(version) + flags + string(runner) + string(selection) + "'"
+	return CommandPrefix + "repair --version " + shellWord(version) + flags + string(runner) + string(selection) + "'"
 }
 
 // shellWord returns value as one POSIX shell word: as it is when every byte is
@@ -125,6 +159,38 @@ func shellWord(value string) string {
 // shellSafe holds the bytes a POSIX shell reads as themselves anywhere in a
 // word.
 const shellSafe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+,/:@%"
+
+// RepeatableRepair returns the repair command that removes the record of the
+// repeatable migration identity, quoted, with selection last. The identity is
+// written as one shell word, as [Repair] writes a version. Without
+// [AtlasTable] the repair reads the Ptah record, which holds no row an Atlas
+// revision table's record holds.
+func RepeatableRepair(identity string, selection Selection) string {
+	return repeatableRepair(shellWord(identity), "", selection)
+}
+
+// RepeatableRepairTemplate is [RepeatableRepair] with the placeholder
+// <identity> where the identity goes, for a hint that names several records no
+// file carries.
+func RepeatableRepairTemplate(selection Selection) string {
+	return repeatableRepair("<identity>", "", selection)
+}
+
+// RepeatableRollbackRepair is the repair a refusal to roll back over the
+// record of repeatable migrations names, with the placeholder <identity> where
+// each identity goes. It carries --force: the files are normally still in the
+// directory, the repair removes a row a file still carries only when forced,
+// and the next up run then executes the file as new against the rolled-back
+// schema, which is what the rollback asks for.
+func RepeatableRollbackRepair(selection Selection) string {
+	return repeatableRepair("<identity>", " --force", selection)
+}
+
+// repeatableRepair is the quoted repair of the record of identity, written as
+// the shell reads it, with flags after the identity and selection last.
+func repeatableRepair(identity, flags string, selection Selection) string {
+	return CommandPrefix + "repair --repeatable " + identity + flags + string(selection) + "'"
+}
 
 // Reconciled returns the repair command that records the migration applied
 // once the operator has reconciled the database by hand. It ends every row

@@ -13,7 +13,6 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/revisiontable"
 )
 
 type atlasMigrateStatusOptions struct {
@@ -222,7 +221,9 @@ func runAtlasMigrateStatus(
 		Dir:              dir,
 		FS:               migrationFS,
 		AtlasEnv:         opts.atlasEnv,
-		RevisionsSchema:  revisiontable.Schema(opts.revisionsSchema, opts.url),
+		// The schema as given, so the migrator places Atlas's table and
+		// refuses a history it would read past, as apply and down do.
+		RevisionsSchema:  opts.revisionsSchema,
 		RevisionVersions: sourceVersions,
 		Repeatables:      atlasReadsRepeatables(repeatables, format),
 		StringLinearity:  true,

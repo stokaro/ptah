@@ -54,7 +54,11 @@ type ApplyOptions struct {
 	// repeatables even though their converted Atlas filenames are numeric.
 	RepeatableVersions []int64
 	TxMode             migrator.MigrationTxMode
-	RevisionsSchema    string
+	// RevisionsSchema is the schema of the revision table as the caller gave
+	// it. Empty places Atlas's table where Atlas keeps it, and the migrator
+	// refuses a history in another schema that it would read past; see
+	// [migrator.Migrator.WithMigrationsTable].
+	RevisionsSchema string
 	// MigrationsEngine names the storage engine the revision table is created
 	// with. It is threaded through this package for the same reason SkipChecks
 	// is: the compatibility path builds its own migrator, so an option the

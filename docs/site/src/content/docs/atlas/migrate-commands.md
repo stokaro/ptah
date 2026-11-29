@@ -382,7 +382,22 @@ Use the failed version and next down-statement number reported by status. If
 the compat command used `--revisions-schema`, pass that value as
 `--migrations-schema` here. A refusal on this surface that names a
 `ptah migrations repair` command also says that this surface has no repair
-verb and that the `ptah` binary runs the repair.
+verb and that the `ptah` binary runs the repair. The command it names carries
+`--revision-format atlas`, `--dir-format atlas` where the directory needs it,
+and `--migrations-schema` with the schema the run was given on
+`--revisions-schema` or as `revisions_schema` in `atlas.hcl`. So it runs as
+printed with `PTAH_DB_URL` and `PTAH_MIGRATIONS_DIR` set. The repair of a
+repeatable migration's row over an Atlas directory always carries
+`--dir-format atlas`, so it tells a row whose file is still in the directory
+from one no file carries.
+
+`migrate down` refuses to roll back over a revision a failed run or rollback
+left dirty, with or without `--format`, and prints the command that ends it
+under the refusal. Where that is a retry, it names
+`ptah-compat migrate apply --allow-dirty`. A repair, and a
+`ptah migrations set --version <previous>` that moves the boundary back, run
+with the `ptah` binary, as the hint says: this surface has no repair verb, and
+its `migrate set` refuses version 0.
 
 Add `--dev-url` to reset a disposable dev database, replay the migration
 directory to the target's current version, and verify the rollback there before
@@ -577,11 +592,20 @@ same database be handed between the two binaries: each reads the history the
 other wrote, and reports `No migration files to execute` rather than treating
 the database as never migrated.
 
-`migrate down` reads the history there too, with or without `--format`. When
-that schema holds no revision table and the connection's schema holds one, it
-refuses before it changes anything rather than read an empty history: the
-message names `--revisions-schema <schema>` to keep using the table where it
-is.
+`migrate apply`, `migrate status`, `migrate set` and `migrate down`, with or
+without `--format`, read the history there. When that schema holds no revision
+table and the connection's schema holds one, each refuses before it changes
+anything, and creates no schema or table, rather than read an empty history:
+the message names `--revisions-schema <schema>` to keep using the table where
+it is. `migrate status` refuses too, rather than report no migration applied
+over a migrated database.
+
+`migrate status` and `migrate set` refuse under `PTAH_ATLAS_STRICT_COMPAT=1`
+as well, which is stricter than the community binary. Measured over a history
+in `public` and a URL that pins no `search_path`, its `migrate status` reports
+the database as pending from version 1, and its `migrate set` writes a second
+history into schema `atlas_schema_revisions`. Both answers tell the user to
+start again at version 1 over a database that is already migrated.
 
 The default is scoped to that family because the location is a per-dialect
 fact. On MySQL a schema is a database, so the table stays in the one the

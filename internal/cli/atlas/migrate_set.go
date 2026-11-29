@@ -17,7 +17,6 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -144,12 +143,15 @@ func runAtlasMigrateSet(
 	}
 	defer dbschema.CloseAndWarn(conn)
 
+	// The revisions schema goes as given: the migrator places Atlas's table
+	// where Atlas keeps it and refuses a history it would read past, as apply,
+	// down and status do.
 	setOptions := atlasmigrate.SetOptions{
 		Dir:                       source.Display,
 		FS:                        migrationFS,
 		AtlasEnv:                  opts.atlasEnv,
 		MigrationsEngine:          migrationsEngine,
-		RevisionsSchema:           revisiontable.Schema(opts.revisionsSchema, opts.url),
+		RevisionsSchema:           opts.revisionsSchema,
 		RevisionVersions:          sourceVersions,
 		RevisionTypes:             linearity.revisionTypes,
 		RepeatableVersions:        linearity.repeatableVersions,
