@@ -3635,7 +3635,7 @@ pinned by a live test so it is a measured fact rather than a plan.
 ### `search_path` in the URL
 
 A `?search_path=` on a PostgreSQL URL is sent as a **startup parameter**, and
-PgBouncer refuses the connection outright rather than ignoring it:
+PgBouncer 1.25 refuses the connection outright rather than ignoring it:
 
 ```text
 FATAL: unsupported startup parameter: search_path (SQLSTATE 08P01)
@@ -3664,6 +3664,15 @@ The refusal is carried too. A URL naming a schema the database does not have is
 rejected rather than folded back to `public`, because a caller who named a
 schema and silently got a different one is the failure Ptah's realm cleanup
 turns into a dropped schema.
+
+PgBouncer 1.26 accepts the parameter and applies it on the backend it lends
+with an unquoted `SET search_path=<value>`. A name that statement cannot read
+as written is a syntax error there, and the pooler closes the connection: a name
+holding a character other than a letter, a digit, `_` or `$`, a name beginning
+with a digit or `$`, and a reserved word such as `user`. Ptah sends such an
+entry as the quoted identifier the server folds it to, so `search_path=A+B`
+reaches the server as `"a+b"` and selects the schema `a+b` directly and through
+either pooler. Every other entry is sent as written.
 
 **Only the schema selection is carried.** Every other startup parameter is the
 operator's, and running a command without one would be running it under
