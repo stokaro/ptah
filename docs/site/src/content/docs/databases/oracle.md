@@ -121,6 +121,11 @@ Oracle stores as `READER`, so the next plan finds it and creates nothing, and
 role. A grant read for a role or on a table created quoted is revoked by the
 quoted names, as in `REVOKE SELECT ON "orders" FROM "reader"`.
 
+Two declared roles that Oracle stores under one name, such as `App` and `APP`,
+or `app` and `"APP"`, are refused before anything runs, and the error names
+both spellings. Planned as two roles, the second `CREATE ROLE` would answer
+`ORA-01921` after the first had run. Measured on 21.3 and 23.26.3.
+
 A database used as the desired side keeps the same spelling. `schema diff
 --from` and `--to` on one account plan nothing, and `schema inspect --format
 sql` and `db read` write `CREATE TABLE "orders"` and `CREATE ROLE "reader"`,
