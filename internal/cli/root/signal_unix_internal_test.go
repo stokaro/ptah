@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/exitcode"
 )
 
 func TestAnInterruptedCommandExitsWithTheSignalStatus(t *testing.T) {
@@ -85,4 +86,59 @@ func TestACommandThatEndsBecauseOfTheSignalReportsTheSignal(t *testing.T) {
 
 	c.Assert(runCommand(cmd), qt.Equals, 130)
 	c.Assert(stderr.String(), qt.Contains, interruptNotice)
+}
+
+// interruptedLeaf is a leaf of a surface whose error-code policy is 1, as the
+// Atlas-compatible tree's is. Its run sends sig to this process, waits for the
+// cancelation, and ends with the error end makes of the context's.
+func interruptedLeaf(c *qt.C, sig syscall.Signal, end func(error) error) *cobra.Command {
+	c.Helper()
+	surface := &cobra.Command{Use: "compat", SilenceUsage: true, SilenceErrors: true}
+	surface.SetOut(io.Discard)
+	surface.SetErr(io.Discard)
+	cmdutil.SetErrorCodePolicy(surface, 1)
+	leaf := &cobra.Command{Use: "leaf", SilenceUsage: true, SilenceErrors: true}
+	leaf.RunE = func(cmd *cobra.Command, _ []string) error {
+		c.Assert(syscall.Kill(syscall.Getpid(), sig), qt.IsNil)
+		awaitCancel(c, cmd.Context(), "the interrupt did not reach the running command")
+		return end(cmd.Context().Err())
+	}
+	surface.AddCommand(leaf)
+	return surface
+}
+
+// A command that owns its exit statuses, as `ptah-compat migrate drift` owns
+// 1 for drift and 2 for a run that could not decide, is outside the surface's
+// policy when interrupted too: it exits with the signal's status, so a
+// pipeline that reads 1 as drift does not read a stopped check as drift.
+func TestAnInterruptedOwnedStatusIsTheSignalStatus(t *testing.T) {
+	tests := []struct {
+		name string
+		sig  syscall.Signal
+		want int
+	}{
+		{name: "SIGINT", sig: syscall.SIGINT, want: 130},
+		{name: "SIGTERM", sig: syscall.SIGTERM, want: 143},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			surface := interruptedLeaf(c, test.sig, func(err error) error { return exitcode.Owned(2, err) })
+
+			c.Assert(runCommand(surface, "leaf"), qt.Equals, test.want)
+		})
+	}
+}
+
+// The control: a command of the same surface whose status is the policy's
+// keeps the policy's 1 when interrupted, whichever signal stopped it.
+func TestAnInterruptedPolicyStatusKeepsThePolicy(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			c := qt.New(t)
+			surface := interruptedLeaf(c, sig, func(err error) error { return err })
+
+			c.Assert(runCommand(surface, "leaf"), qt.Equals, 1)
+		})
+	}
 }

@@ -38,7 +38,7 @@ func TestInterruptExitCodeReproducesTheDefaultHandler(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(interruptExitCode(&cobra.Command{Use: "native"}, tt.sig), qt.Equals, tt.want)
+			c.Assert(interruptExitCode(&cobra.Command{Use: "native"}, tt.sig, runStatus{}), qt.Equals, tt.want)
 		})
 	}
 }
@@ -65,8 +65,8 @@ func TestASurfaceWithANarrowerContractKeepsItOnInterrupt(t *testing.T) {
 			leaf := &cobra.Command{Use: "leaf"}
 			surface.AddCommand(leaf)
 
-			c.Assert(interruptExitCode(surface, tt.sig), qt.Equals, 1)
-			c.Assert(interruptExitCode(leaf, tt.sig), qt.Equals, 1)
+			c.Assert(interruptExitCode(surface, tt.sig, runStatus{}), qt.Equals, 1)
+			c.Assert(interruptExitCode(leaf, tt.sig, runStatus{}), qt.Equals, 1)
 		})
 	}
 }

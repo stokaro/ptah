@@ -25,7 +25,8 @@ var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 const interruptNotice = "interrupt received, releasing resources; interrupt again to stop immediately"
 
 // interruptExitCode is the status the process exits with after sig interrupted
-// cmd.
+// cmd. owned reports that the command ended with a status it declares as a
+// contract of its own ([exitcode.Owned]).
 //
 // On the native surface it is the shell convention, 128 plus the signal number
 // -- 130 for SIGINT, 143 for SIGTERM -- which reproduces what the default
@@ -37,8 +38,14 @@ const interruptNotice = "interrupt received, releasing resources; interrupt agai
 // documented in docs/exit_codes.md, and because the pinned community binary
 // exits 1 when interrupted. A signal status there would be a divergence
 // invented by the signal handler.
-func interruptExitCode(cmd *cobra.Command, sig os.Signal) int {
-	if code, ok := cmdutil.ErrorCodePolicy(cmd); ok {
+//
+// A command that owns its statuses is outside that policy, and gets the
+// native status. `ptah-compat migrate drift` owns 1 for drift and 2 for a run
+// that could not decide, which the community binary, with no such verb, does
+// not define; given the policy's 1, a pipeline that reads 1 as drift would
+// read an interrupted check as drift.
+func interruptExitCode(cmd *cobra.Command, sig os.Signal, status runStatus) int {
+	if code, ok := cmdutil.ErrorCodePolicy(cmd); ok && !status.owned {
 		return code
 	}
 	if signum, ok := sig.(syscall.Signal); ok {

@@ -173,7 +173,8 @@ func runCommand(cmd *cobra.Command, args ...string) int {
 	defer release()
 	ctx, workFinished := cmdutil.WithWorkReport(ctx)
 
-	code := RunContext(ctx, cmd, args...)
+	status := runContext(ctx, cmd, args...)
+	code := status.code
 	sig := interrupted()
 	if sig == nil {
 		return code
@@ -188,7 +189,7 @@ func runCommand(cmd *cobra.Command, args ...string) int {
 	if code == 0 && workFinished() {
 		return code
 	}
-	return interruptExitCode(cmd, sig)
+	return interruptExitCode(cmd, sig, status)
 }
 
 func executeWithRecovery(cmd *cobra.Command) (err error) {
