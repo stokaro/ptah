@@ -889,7 +889,7 @@ type rollbackRun struct {
 	// versions a --plan rollback was derived for.
 	selected []int64
 	// derived is the plan of a --plan rollback, derived before the prompt.
-	derived []string
+	derived shadow.DynamicRollbackPlan
 	inputs  rollbackInputs
 	// currentVersion is the version the run read before the prompt.
 	currentVersion int64
@@ -1621,9 +1621,14 @@ type dynamicRollback struct {
 	// allowUnmatchedExclude turns the refusal of a selector that matched
 	// nothing into a warning.
 	allowUnmatchedExclude bool
-	// statements is the plan deriveRollback derived before the prompt, and
-	// the statements the rollback runs.
-	statements []string
+	// valueRounding is how the run treats a derived column type change that
+	// keeps fewer digits after the point or removes a time zone, as it treats
+	// the checks of those kinds in a down file.
+	valueRounding migrator.ValueRounding
+	// derivedPlan is the plan deriveRollback derived before the prompt: the
+	// statements the rollback runs, and the column type changes whose rows it
+	// reads again right before they run.
+	derivedPlan shadow.DynamicRollbackPlan
 	// derivedFor is the versions above the target the plan was derived for.
 	// The rollback runs only while they are still the applied ones.
 	derivedFor []int64
@@ -1637,9 +1642,9 @@ type dynamicRollback struct {
 // run that applies the down files. It runs before the prompt, as `schema
 // apply` plans before it asks: the operator approves the statements that run,
 // and a plan the run refuses is refused before anyone is asked to approve it.
-func planRollback(cmd *cobra.Command, resolved options, r dynamicRollback, emit cliobs.Emitter) ([]string, error) {
+func planRollback(cmd *cobra.Command, resolved options, r dynamicRollback, emit cliobs.Emitter) (shadow.DynamicRollbackPlan, error) {
 	if !resolved.plan {
-		return nil, nil
+		return shadow.DynamicRollbackPlan{}, nil
 	}
 	return deriveRollback(cmd, r, emit)
 }
@@ -1650,19 +1655,19 @@ func planRollback(cmd *cobra.Command, resolved options, r dynamicRollback, emit 
 // It runs before the confirmation prompt. The dev database is released once
 // the plan is read, since nothing after the prompt needs it, so a declined
 // prompt still costs the replay that built the target schema there.
-func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) ([]string, error) {
+func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) (shadow.DynamicRollbackPlan, error) {
 	if strings.TrimSpace(r.devURL) == "" {
-		return nil, fmt.Errorf("--%s requires --%s: the schema at version %s has to be built somewhere "+
+		return shadow.DynamicRollbackPlan{}, fmt.Errorf("--%s requires --%s: the schema at version %s has to be built somewhere "+
 			"before it can be compared against the live database",
 			planFlag, shadowDBFlag, r.targetLabel)
 	}
 	devURL, releaseDev, err := dbcli.ResolveShadowDB(cmd.Context(), r.devURL)
 	if err != nil {
-		return nil, err
+		return shadow.DynamicRollbackPlan{}, err
 	}
 	defer releaseDev()
 
-	statements, err := shadow.PlanDynamicRollback(cmd.Context(), shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(cmd.Context(), shadow.DynamicRollbackOptions{
 		Runtime:          r.runtime,
 		TargetConnection: r.conn,
 		DevDatabaseURL:   devURL,
@@ -1682,20 +1687,23 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 		RefuseUnmatchedExclude: !r.allowUnmatchedExclude,
 		Diagnostics:            cmd.ErrOrStderr(),
 		Trust:                  dbcli.ShadowReplayTrust(cmd.Context()),
+		// A narrowing back over a widening is read as the checks of a down
+		// file are, and the same request waives it.
+		ValueRounding: r.valueRounding,
 	})
 	if err != nil {
 		// The refusal is worded as `schema apply` words it, naming the
 		// command the operator typed. A failure the planning reported beside
 		// it, such as a dev database it could not empty, stays in the error.
-		return nil, atlasschema.UnmatchedExcludeRefusal(typedCommand(cmd)+" --"+planFlag, err)
+		return shadow.DynamicRollbackPlan{}, atlasschema.UnmatchedExcludeRefusal(typedCommand(cmd)+" --"+planFlag, err)
 	}
 
-	emit.Printf("Derived rollback plan: %d statements\n", len(statements))
-	for _, statement := range statements {
+	emit.Printf("Derived rollback plan: %d statements\n", len(plan.Statements))
+	for _, statement := range plan.Statements {
 		emit.Printf("  %s\n", statement)
 	}
 	emit.Println()
-	return statements, nil
+	return plan, nil
 }
 
 // runDynamicRollback applies the plan [deriveRollback] derived, instead of
@@ -1724,7 +1732,7 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 		TargetVersion: r.targetVersion,
 		Versions:      r.derivedFor,
 		Apply: func(ctx context.Context) error {
-			return applyDerivedStatements(ctx, r.conn, r.statements)
+			return applyDerivedPlan(ctx, r.conn, r.derivedPlan)
 		},
 	}, r.preflightHook)
 	if _, stale := errors.AsType[*migrator.StaleDerivedRollbackError](err); stale {
@@ -1734,8 +1742,14 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 	return err
 }
 
-// applyDerivedStatements runs the derived statements, stopping at the first
-// that fails.
+// applyDerivedPlan runs the derived statements, stopping at the first that
+// fails.
+//
+// It runs under the migration lock, after the applied migrations were read
+// again, so it first reads again the rows of each column type change that
+// keeps fewer digits after the point: the planning found no value it would
+// change, and a row written while the prompt waited can hold one. Without
+// this read the ALTER rounds that row, and the rollback reports success.
 //
 // The statements go through the connection's schema writer, as every other
 // schema statement of a migration does. A connection an executable provider
@@ -1744,7 +1758,11 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 // Ptah's, not a file the user wrote, so it runs on a session that refuses a
 // statement that would change a value to fit its column, as `schema apply`
 // does; see [dbschema.DatabaseConnection.WithStoredValuesKept].
-func applyDerivedStatements(ctx context.Context, conn *dbschema.DatabaseConnection, statements []string) error {
+func applyDerivedPlan(ctx context.Context, conn *dbschema.DatabaseConnection, plan shadow.DynamicRollbackPlan) error {
+	if err := plan.RefuseRoundedValues(ctx, conn); err != nil {
+		return err
+	}
+	statements := plan.Statements
 	return conn.WithStoredValuesKept(ctx, func(session *dbschema.DatabaseConnection) error {
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return fmt.Errorf("apply derived rollback statements: %w", err)
@@ -1799,7 +1817,7 @@ type rollbackInputs struct {
 
 func buildRollbackExecution(r rollbackRun, hook migrator.PreMigrationHook) rollbackExecution {
 	rollback := newDynamicRollback(r.resolved, r.opts, r.conn, r.inputs)
-	rollback.statements = r.derived
+	rollback.derivedPlan = r.derived
 	rollback.derivedFor = r.selected
 	return rollbackExecution{
 		plan:            r.resolved.plan,
@@ -1826,6 +1844,7 @@ func newDynamicRollback(resolved options, opts *options, conn *dbschema.Database
 		exclude:               resolved.planExclude,
 		excludeSources:        resolved.planExcludeSources,
 		allowUnmatchedExclude: resolved.allowUnmatchedExclude,
+		valueRounding:         resolved.valueRounding,
 		providerOptions:       in.providerOptions,
 		revisionFormat:        in.revisionFormat,
 		revisionsTable:        in.migrationsTable,

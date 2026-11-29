@@ -320,8 +320,7 @@ error: error registering migrations: incomplete migrations found (missing up or 
 ```
 
 - **Write real rollbacks.** A generated down file reverses the generated up
-  file, but hand-written migrations need the same care in both directions —
-  the down half is what this page executes.
+  file; a hand-written one needs the same care, since this page executes it.
 - **Imported history may carry placeholder downs.** When a source tool had no
   rollback for a migration, [Import from another tool](../import/) writes a
   placeholder down file, and a rollback through it is refused until someone
@@ -338,8 +337,9 @@ warns for each, and lets PostgreSQL round that value to `1.6`. Ordinary checks
 still run. `ptah-compat migrate down` uses `PTAH_ALLOW_VALUE_ROUNDING=1`, with
 or without `--format`. Shadow verification uses the same choice.
 
-A down file with no check gains none at execution; `--plan` does not run down
-files. See [Generated checks](../integrity-and-safety/#a-check-a-generated-file-carries)
+A down file with no check gains none at execution. `--plan` runs no down file,
+so it reads the rows itself, before the prompt and again under the lock. See
+[Generated checks](../integrity-and-safety/#a-check-a-generated-file-carries)
 for the generation opt-in and check limits.
 
 ### A down file with no statements

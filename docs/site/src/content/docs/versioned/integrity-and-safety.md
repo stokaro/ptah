@@ -805,8 +805,10 @@ Both kinds refuse `phase=after`, because a check after the conversion cannot
 protect information the conversion discarded.
 
 A check of kind `rounded-values` reads the rows before the body and refuses
-`phase=after`. A file that carries no check is not scanned at execution, and a
-rollback derived with `--plan` does not run the down file's checks. Under
+`phase=after`. A file that carries no check is not scanned at execution. A
+rollback derived with `--plan` runs no down file and reads the rows itself: for
+each column it narrows, before it shows the plan and again right before the
+statements, refusing while a row would change, under the same request. Under
 `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so `ptah-compat migrate apply`
 refuses the file, as it refuses every other check; `migrate hash`,
 `migrate status` and `migrate validate` without `--dev-url` read the bytes and keep

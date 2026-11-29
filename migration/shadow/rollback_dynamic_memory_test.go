@@ -50,7 +50,7 @@ func TestPlanDynamicRollbackInMemory_HappyPath(t *testing.T) {
 					"CREATE TABLE c (id INTEGER PRIMARY KEY);")
 			c.Assert(err, qt.IsNil)
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
+			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 				Runtime:          builtintest.Runtime(),
 				TargetConnection: target,
 				DevDatabaseURL:   test.devURL,
@@ -60,7 +60,7 @@ func TestPlanDynamicRollbackInMemory_HappyPath(t *testing.T) {
 			})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(statements, qt.DeepEquals, []string{`DROP TABLE "c"`})
+			c.Assert(plan.Statements, qt.DeepEquals, []string{`DROP TABLE "c"`})
 		})
 	}
 }
@@ -105,7 +105,7 @@ func TestPlanDynamicRollbackInMemoryTarget_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			target := memoryRollbackTarget(c, test.targetURL)
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
+			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 				Runtime:          builtintest.Runtime(),
 				TargetConnection: target,
 				DevDatabaseURL:   test.devURL(c.TempDir()),
@@ -115,8 +115,8 @@ func TestPlanDynamicRollbackInMemoryTarget_HappyPath(t *testing.T) {
 			})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(statements, qt.DeepEquals, []string{`DROP TABLE "c"`})
-			runStatements(c, target, statements)
+			c.Assert(plan.Statements, qt.DeepEquals, []string{`DROP TABLE "c"`})
+			runStatements(c, target, plan.Statements)
 			c.Assert(memoryRollbackTables(c, target), qt.DeepEquals, []string{"a", "b"})
 		})
 	}
@@ -141,7 +141,7 @@ func TestPlanDynamicRollbackInMemoryTarget_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			target := memoryRollbackTarget(c, test.targetURL)
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
+			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 				Runtime:          builtintest.Runtime(),
 				TargetConnection: target,
 				DevDatabaseURL:   test.targetURL,
@@ -151,7 +151,7 @@ func TestPlanDynamicRollbackInMemoryTarget_FailurePath(t *testing.T) {
 			})
 
 			c.Assert(err, qt.ErrorMatches, `dynamic rollback planning failed: dev database must be distinct from target database`)
-			c.Assert(statements, qt.IsNil)
+			c.Assert(plan.Statements, qt.IsNil)
 			c.Assert(memoryRollbackTables(c, target), qt.DeepEquals, []string{"a", "b", "c"})
 		})
 	}

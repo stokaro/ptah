@@ -1072,3 +1072,12 @@ v0.37.1 ptah.run/core/ast
 # core/ast.ValidateConstraintOperation carries the same change and core/ast is
 # already approved at this baseline above. Pre-v1, so no compatibility is owed.
 v0.37.1 ptah.run/core/difftypes
+
+# PlanDynamicRollback returns a DynamicRollbackPlan rather than a statement
+# list. A rollback derived over a widening narrows the column back over the
+# rows written since, and the list carried no record of that conversion, so a
+# caller could not read those rows again right before the statements ran and
+# the server rounded them (stokaro/ptah#6672). The plan carries the
+# conversions and reads their rows through RefuseRoundedValues. Pre-v1, so no
+# compatibility is owed.
+v0.37.1 ptah.run/migration/shadow

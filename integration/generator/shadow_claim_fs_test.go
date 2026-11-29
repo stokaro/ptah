@@ -136,7 +136,7 @@ func planDynamicRollbackWithDev(ctx context.Context, dir, devURL string) error {
 		return err
 	}
 	defer dbschema.CloseAndWarn(target)
-	statements, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		TargetConnection: target,
 		DevDatabaseURL:   devURL,
 		FS: fstest.MapFS{
@@ -151,7 +151,7 @@ func planDynamicRollbackWithDev(ctx context.Context, dir, devURL string) error {
 	if err != nil {
 		return err
 	}
-	if len(statements) == 0 {
+	if len(plan.Statements) == 0 {
 		return fmt.Errorf("the plan is empty")
 	}
 	return nil

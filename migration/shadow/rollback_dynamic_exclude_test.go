@@ -70,10 +70,10 @@ func TestPlanDynamicRollbackExclude_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), dynamicRollbackOptions(c, "", test.exclude))
+			plan, err := shadow.PlanDynamicRollback(c.Context(), dynamicRollbackOptions(c, "", test.exclude))
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(statements, qt.ContentEquals, test.want)
+			c.Assert(plan.Statements, qt.ContentEquals, test.want)
 		})
 	}
 }
@@ -85,12 +85,12 @@ func TestPlanDynamicRollbackExclude_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	devURL := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "missing", "dev.db"))
 
-	statements, err := shadow.PlanDynamicRollback(c.Context(), dynamicRollbackOptions(c, devURL, []string{"us[ers"}))
+	plan, err := shadow.PlanDynamicRollback(c.Context(), dynamicRollbackOptions(c, devURL, []string{"us[ers"}))
 
 	c.Assert(err, qt.ErrorMatches,
 		`dynamic rollback planning failed: invalid exclude: invalid Atlas exclude glob "us\[ers": syntax error in pattern`)
 	c.Assert(err, qt.Not(qt.ErrorIs), shadow.ErrUnmatchedExclude)
-	c.Assert(statements, qt.IsNil)
+	c.Assert(plan.Statements, qt.IsNil)
 }
 
 // TestPlanDynamicRollbackUnmatchedExclude_HappyPath plans with selectors that
@@ -145,10 +145,10 @@ func TestPlanDynamicRollbackUnmatchedExclude_HappyPath(t *testing.T) {
 			opts.RefuseUnmatchedExclude = test.refuse
 			opts.Diagnostics = &diagnostics
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), opts)
+			plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(statements, qt.ContentEquals, test.want)
+			c.Assert(plan.Statements, qt.ContentEquals, test.want)
 			c.Assert(diagnostics.String(), qt.Equals, test.wantDiagnostics)
 		})
 	}
@@ -203,11 +203,11 @@ func TestPlanDynamicRollbackUnmatchedExclude_FailurePath(t *testing.T) {
 			opts.RefuseUnmatchedExclude = true
 			opts.Diagnostics = &diagnostics
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), opts)
+			plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
 
 			c.Assert(err, qt.ErrorIs, shadow.ErrUnmatchedExclude)
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.wantErr))
-			c.Assert(statements, qt.IsNil)
+			c.Assert(plan.Statements, qt.IsNil)
 			c.Assert(diagnostics.String(), qt.Equals, "")
 		})
 	}

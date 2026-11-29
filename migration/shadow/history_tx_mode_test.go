@@ -218,10 +218,10 @@ func TestPlanDynamicRollback_HappyPathReplaysEachFileAsItRan(t *testing.T) {
 			c := qt.New(t)
 			target, devURL := replayTarget(c)
 
-			statements, err := shadow.PlanDynamicRollback(c.Context(), replayDynamicRollbackOptions(target, devURL, test.header))
+			plan, err := shadow.PlanDynamicRollback(c.Context(), replayDynamicRollbackOptions(target, devURL, test.header))
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(statements, qt.DeepEquals, []string{
+			c.Assert(plan.Statements, qt.DeepEquals, []string{
 				"PRAGMA foreign_keys = off",
 				`CREATE TABLE "new_items" ("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)`,
 				`INSERT INTO "new_items" ("id", "name") SELECT "id", "name" FROM "items"`,
@@ -237,10 +237,10 @@ func TestPlanDynamicRollback_FailurePathKeepsTheDirective(t *testing.T) {
 	c := qt.New(t)
 	target, devURL := replayTarget(c)
 
-	statements, err := shadow.PlanDynamicRollback(c.Context(), replayDynamicRollbackOptions(target, devURL, replayDirectiveFile))
+	plan, err := shadow.PlanDynamicRollback(c.Context(), replayDynamicRollbackOptions(target, devURL, replayDirectiveFile))
 
 	c.Assert(err, qt.ErrorMatches, `dynamic rollback planning failed: replay migrations: `+replayDirectiveRefusal)
-	c.Assert(statements, qt.IsNil)
+	c.Assert(plan.Statements, qt.IsNil)
 }
 
 // TestVerifyBaseline_HappyPathReplaysEachFileAsItRan verifies a baseline at

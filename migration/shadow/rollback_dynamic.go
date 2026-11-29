@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
+	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 )
@@ -93,6 +94,45 @@ type DynamicRollbackOptions struct {
 	// database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// ValueRounding is how the planning treats a column type change of the
+	// rollback that keeps fewer digits after the point or removes a time
+	// zone: a narrowing back over a widening, after which rows can hold
+	// digits the target version has no room for. The zero value reads the
+	// rows of each such change on the live database and refuses while a row
+	// holds a value the server would round, cut or strip of its zone, with an
+	// error that names each column and [migrator.ValueRounding.Request].
+	// Allowed reads no row and warns of each change instead.
+	ValueRounding migrator.ValueRounding
+}
+
+// DynamicRollbackPlan is the rollback [PlanDynamicRollback] derived.
+type DynamicRollbackPlan struct {
+	// Statements take the live database to the schema of the target version,
+	// in the order they run.
+	Statements []string
+	// roundings are the column type changes of Statements that keep fewer
+	// digits after the point or remove a time zone, whose rows the planning
+	// read and found no value they would change.
+	roundings []roundingscan.Change
+	// roundingRequest is how the caller asks for those changes without the
+	// scan, which a refusal names.
+	roundingRequest string
+}
+
+// RefuseRoundedValues reads the rows of each column type change of the plan
+// that keeps fewer digits after the point or removes a time zone again, on
+// conn, and refuses while a row holds a value the change would round, cut or
+// strip of its zone, with an error that names each such column. The planning
+// found no such value, and a row written since can hold one, so a caller runs
+// it on the connection the statements run on, right before the first of them.
+// It reads nothing for the zero plan, for a plan without such a change, and
+// for one derived with [DynamicRollbackOptions.ValueRounding] allowing the
+// changes.
+func (p DynamicRollbackPlan) RefuseRoundedValues(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	if err := roundingscan.Refuse(ctx, conn, p.roundings, p.roundingRequest); err != nil {
+		return fmt.Errorf("%w. The rollback found no such value when it was derived; a row written since holds one", err)
+	}
+	return nil
 }
 
 // PlanDynamicRollback computes the statements that take the live database back
@@ -128,35 +168,45 @@ type DynamicRollbackOptions struct {
 // the reset would drop is refused before anything resets it, and it is emptied again before
 // planning returns; a failure to empty it fails the planning.
 //
+// # Rounded values
+//
+// A rollback that narrows a column back over a widening runs over rows
+// written since the widening, which can hold digits the target version has no
+// room for, and most servers convert them without an error. Unless
+// [DynamicRollbackOptions.ValueRounding] allows it, the planning reads the
+// rows of each such change and refuses while one would change; the plan
+// reads them again with [DynamicRollbackPlan.RefuseRoundedValues], which a
+// caller runs right before the statements.
+//
 // # Errors
 //
 // When [DynamicRollbackOptions.RefuseUnmatchedExclude] asks for it, an
 // exclude selector that names nothing in either state fails the planning with
 // no statement and an error matching [ErrUnmatchedExclude]. Other failures are
 // ordinary wrapped errors.
-func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (statements []string, resultErr error) {
+func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan DynamicRollbackPlan, resultErr error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
-		return nil, err
+		return DynamicRollbackPlan{}, err
 	}
 	if opts.TargetConnection == nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: a target database connection is required")
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: a target database connection is required")
 	}
 	if opts.DevDatabaseURL == "" {
-		return nil, fmt.Errorf(
+		return DynamicRollbackPlan{}, fmt.Errorf(
 			"dynamic rollback planning failed: a dev database URL is required to materialize the target schema")
 	}
 	if opts.FS == nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: a migration filesystem is required")
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: a migration filesystem is required")
 	}
 	// A selector that can never be honored is refused before the dev database
 	// is reset and the directory replayed into it, since the comparison that
 	// would refuse it runs last.
 	if _, err := atlasfilter.NewExclusion(opts.Runtime, opts.Exclude); err != nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: invalid exclude: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: invalid exclude: %w", err)
 	}
 	devConn, err := openDistinctDevDatabase(ctx, opts)
 	if err != nil {
-		return nil, err
+		return DynamicRollbackPlan{}, err
 	}
 	defer dbschema.CloseAndWarn(devConn)
 
@@ -166,28 +216,28 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (stat
 	// once the plan is read, on every return.
 	lease, err := shadowdb.Claim(ctx, devConn, opts.Trust.guardTrust())
 	if err != nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: %w", err)
 	}
 	defer func() {
 		if releaseErr := lease.Release(ctx); releaseErr != nil {
-			statements = nil
+			plan = DynamicRollbackPlan{}
 			resultErr = errors.Join(resultErr, fmt.Errorf("dynamic rollback planning failed: %w", releaseErr))
 		}
 	}()
 	if err := devConn.SchemaWriter().DropAllTables(ctx); err != nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: drop all objects: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: drop all objects: %w", err)
 	}
 	mig, err := migrator.NewFSMigrator(devConn, opts.FS, opts.ProviderOptions...)
 	if err != nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}
 	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateTo(ctx, opts.TargetVersion); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return nil, fmt.Errorf("dynamic rollback planning failed: replay migrations: %s", description)
+			return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: replay migrations: %s", description)
 		}
-		return nil, fmt.Errorf("dynamic rollback planning failed: replay migrations: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: replay migrations: %w", err)
 	}
 
 	// The comparison goes through the same path `schema diff` uses, with both
@@ -232,7 +282,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (stat
 		ToReplaysMigrations: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("dynamic rollback planning failed: compare the schemas: %w", err)
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: compare the schemas: %w", err)
 	}
 	// A SQL Server DENY on a role the replay does not manage stays, and the
 	// plan says so. Neither side holds what the DENY took the place of: the
@@ -245,11 +295,21 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (stat
 	if structural != nil {
 		atlasschema.ReportRollbackUnmanagedDenies(opts.Diagnostics, structural.UnmanagedDenies)
 	}
-	statements = make([]string, 0, len(diff.Changes))
+	// A narrowing back over a widening runs over the rows written since the
+	// widening, and the comparison marks each one that keeps fewer digits.
+	// Without this read the derived ALTER rounds them, and the rollback
+	// reports success.
+	rounding := roundingscan.Policy{Allowed: opts.ValueRounding.Allowed, Request: opts.ValueRounding.Request}
+	roundings, err := rounding.Review(ctx, opts.TargetConnection,
+		roundingscan.Changes(structural, opts.TargetConnection.Info().Dialect))
+	if err != nil {
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: %w", err)
+	}
+	statements := make([]string, 0, len(diff.Changes))
 	for _, change := range diff.Changes {
 		statements = append(statements, change.Cmd)
 	}
-	return statements, nil
+	return DynamicRollbackPlan{Statements: statements, roundings: roundings, roundingRequest: opts.ValueRounding.Request}, nil
 }
 
 // openDistinctDevDatabase connects to the dev database and refuses one that
