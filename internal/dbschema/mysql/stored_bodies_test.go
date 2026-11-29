@@ -239,12 +239,12 @@ func listedCount(query string, args []driver.NamedValue, listed []string) dbtest
 	switch {
 	case query == "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE "+mysqlname.SameDatabase("TRIGGER_SCHEMA", "?")+
 		" AND CAST(TRIGGER_NAME AS BINARY) = CAST(CONVERT(? USING utf8mb4) AS BINARY)" &&
-		len(values) == 3 && values[0] == values[1]:
-		object = values[0] + "." + values[2] + " TRIGGER"
+		len(values) == mysqlname.Binds+1 && values[0] == values[1]:
+		object = values[0] + "." + values[mysqlname.Binds] + " TRIGGER"
 	case query == "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE "+mysqlname.SameDatabase("ROUTINE_SCHEMA", "?")+
 		" AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?" &&
-		len(values) == 4 && values[0] == values[1]:
-		object = values[0] + "." + values[2] + " " + values[3]
+		len(values) == mysqlname.Binds+2 && values[0] == values[1]:
+		object = values[0] + "." + values[mysqlname.Binds] + " " + values[mysqlname.Binds+1]
 	default:
 		return dbtest.QueryResult{Columns: []string{"COUNT(*)"}}
 	}

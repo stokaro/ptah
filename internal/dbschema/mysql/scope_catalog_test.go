@@ -70,7 +70,7 @@ func TestScopeCatalog_Tables_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tables, qt.DeepEquals, []dbreset.ScopeTable{{Schema: "app", Name: "orders"}, {Schema: "app", Name: "customers"}})
-			c.Assert(reads.args, qt.DeepEquals, [][]any{{schema, schema}})
+			c.Assert(reads.args, qt.DeepEquals, [][]any{{schema, schema, schema}})
 			c.Assert(reads.queries, qt.HasLen, 1)
 			c.Assert(reads.queries[0], qt.Contains, "WHERE (table_schema = COALESCE(NULLIF(?, ''), DATABASE())")
 			c.Assert(reads.queries[0], qt.Contains,
