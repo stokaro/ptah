@@ -752,13 +752,19 @@ const atlasMigrateDownLimitFlag = "limit"
 // selects no name.
 func atlasMigrateDownTarget() *cobra.Command {
 	cmd := migratedown.NewMigrateDownCommand()
-	for _, name := range []string{atlasMigrateDownLimitFlag, "target", migratelock.NameFlag} {
+	for _, name := range atlasMigrateDownUnboundFlags {
 		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {
 			panic(err)
 		}
 	}
 	return cmd
 }
+
+// atlasMigrateDownUnboundFlags are the native flags whose environment binding
+// [atlasMigrateDownTarget] disables. The adapter flags that forward to them
+// carry [atlasargs.Flag.TargetEnvDisabled] from the same list, so the tree
+// does not record a variable the target never reads as one that reaches it.
+var atlasMigrateDownUnboundFlags = []string{atlasMigrateDownLimitFlag, "target", migratelock.NameFlag}
 
 // atlasMigrateDownAmount maps the amount argument to the native --limit. No
 // argument forwards nothing, and [atlasMigrateDownStop] decides the default.

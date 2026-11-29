@@ -845,16 +845,16 @@ func atlasMigrateDownVerb() atlasVerb {
 			valuerounding.FlagName,
 		},
 		nativeProjectConfig: true,
-		flags: []atlasargs.Flag{
+		flags: atlasTargetEnvDisabled(atlasMigrateDownUnboundFlags, []atlasargs.Flag{
 			atlasargs.NativeString("url", "u", "Database URL", "db-url"),
 			atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
 			// Atlas uses --dev-url for dynamic down planning; Ptah replays and
 			// verifies the pre-planned rollback on the same throwaway database
 			// before touching the target (native --shadow-db).
 			atlasargs.NativeString("dev-url", "", "Dev database URL the rollback plan is verified on before applying it", "shadow-db"),
-			// The native name's variable, PTAH_TARGET, is read here as a value
-			// of --to-version, so the adapter sees every version it is given
-			// before it decides whether the run counts back instead.
+			// PTAH_TO_VERSION names the version on this surface. The native
+			// name's variable, PTAH_TARGET, is unbound on the target, so the
+			// forwarded run and the --format run stop at the same version.
 			atlasDownStopFlag("to-version", "Target version to roll back to", "target"),
 			// --to-tag resolves against the tags `ptah migrations tag` records
 			// in the database, not against a hosted registry. The waiver this
@@ -887,7 +887,7 @@ func atlasMigrateDownVerb() atlasVerb {
 			// --dev-url and compared against the live database, both locally
 			// (stokaro/ptah#1621).
 			atlasargs.NativeBool("plan", "", "Derive the rollback from the schema difference instead of running the down migrations", "plan"),
-		},
+		}),
 	}
 }
 
@@ -1648,7 +1648,12 @@ func registerAtlasFlags(cmd *cobra.Command, flags []atlasargs.Flag) {
 				panic(err)
 			}
 		}
-		if flag.NativeName != "" {
+		// A target whose binding of the native flag is disabled reads nothing,
+		// and unless the adapter reads the variable itself, as it does for a
+		// flag marked NativeEnv, nothing on the command does. Recorded, the
+		// variable would be refused under strict mode on every command of the
+		// tree, though no run reads it.
+		if flag.NativeName != "" && (flag.NativeEnv || !flag.TargetEnvDisabled) {
 			if err := cmdflags.AddForwardedEnvBinding(
 				cmd.Flags(),
 				flag.Name,
