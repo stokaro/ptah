@@ -9,6 +9,7 @@ import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasargs"
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -22,12 +23,17 @@ type atlasMigrateStatusOptions struct {
 	atlasEnv        string
 	revisionsSchema string
 	format          string
+	// noRepeatableRecord is set under the strict policy, whose reference keeps
+	// no record of repeatable migrations; see
+	// [atlasmigrate.StatusOptions.NoRepeatableRecord].
+	noRepeatableRecord bool
 }
 
-func newAtlasMigrateStatusCommand() *cobra.Command {
+func newAtlasMigrateStatusCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 	opts := atlasMigrateStatusOptions{
-		dir:       "file://migrations",
-		dirFormat: atlasDirFormatDefault,
+		dir:                "file://migrations",
+		dirFormat:          atlasDirFormatDefault,
+		noRepeatableRecord: policy.IsStrictCE(),
 	}
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -216,6 +222,9 @@ func runAtlasMigrateStatus(
 	}
 	defer dbschema.CloseAndWarn(conn)
 
+	// Strict mode keeps no record of repeatable migrations, so it reads no R__
+	// file as one.
+	readsRepeatables := atlasReadsRepeatables(repeatables, format) && !opts.noRepeatableRecord
 	result, err := atlasmigrate.Status(cmd.Context(), conn, atlasmigrate.StatusOptions{
 		MigrationsEngine: migrationsEngine,
 		Dir:              dir,
@@ -223,10 +232,11 @@ func runAtlasMigrateStatus(
 		AtlasEnv:         opts.atlasEnv,
 		// The schema as given, so the migrator places Atlas's table and
 		// refuses a history it would read past, as apply and down do.
-		RevisionsSchema:  opts.revisionsSchema,
-		RevisionVersions: sourceVersions,
-		Repeatables:      atlasReadsRepeatables(repeatables, format),
-		StringLinearity:  true,
+		RevisionsSchema:    opts.revisionsSchema,
+		RevisionVersions:   sourceVersions,
+		Repeatables:        readsRepeatables,
+		NoRepeatableRecord: opts.noRepeatableRecord,
+		StringLinearity:    true,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, remapAtlasExactIdentityError(atlasRepeatablesHint(err), sourceVersions))
@@ -239,7 +249,7 @@ func runAtlasMigrateStatus(
 		Status:           result.Status,
 		AppliedRevisions: result.AppliedRevisions,
 		RevisionVersions: tokens.revisionVersions(),
-		Repeatables:      atlasReadsRepeatables(repeatables, format),
+		Repeatables:      readsRepeatables,
 		StringOrder:      atlasmigrate.ReadsNativeAtlasDir(format),
 	}
 	if formatOutput {

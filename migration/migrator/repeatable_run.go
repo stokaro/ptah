@@ -52,6 +52,12 @@ func (m *Migrator) readRepeatableState(ctx context.Context) (*repeatableState, e
 		return nil, nil
 	}
 	rows, err := m.readRepeatableRows(ctx)
+	if isNotRepeatableRecord(err) && len(repeatables) == 0 {
+		// A directory without repeatable migrations needs no record, so a
+		// table of its name that is not one is somebody else's. A directory
+		// with them keeps their record there, and is refused.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +81,12 @@ func (m *Migrator) readRepeatableState(ctx context.Context) (*repeatableState, e
 // so under the Atlas-compatible format it sits beside atlas_schema_revisions
 // and the revision table keeps the shape that contract defines.
 func (m *Migrator) refuseRepeatablesHere() error {
+	if m.repeatableRecordDisowned {
+		return &RepeatableMigrationsUnsupportedError{
+			Dialect: m.connectionDialect(),
+			Reason:  "the migrator keeps no record of repeatable migrations",
+		}
+	}
 	if store, err := m.conn.HistoryStore(); err != nil || store != nil {
 		repeatables, refusal := m.conn.RepeatableStore()
 		if refusal == nil && repeatables == nil {
@@ -641,6 +653,9 @@ func (m *Migrator) repeatableRollbackRefusal(ctx context.Context) error {
 		return nil
 	}
 	rows, err := m.readRepeatableRows(ctx)
+	if isNotRepeatableRecord(err) {
+		return nil
+	}
 	if err != nil || len(rows) == 0 {
 		return err
 	}

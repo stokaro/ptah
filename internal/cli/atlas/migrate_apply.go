@@ -449,9 +449,10 @@ func runAtlasMigrateApplyTarget(
 		},
 		// A golang-migrate file runs the way golang-migrate runs it, which
 		// opens no transaction around a file.
-		OwnTransactions: resolvedDirFormat.TransactionOwner() == lintext.TransactionOwnerFile,
-		Repeatables:     atlasReadsRepeatables(runOpts.repeatables, resolvedDirFormat),
-		StringLinearity: true,
+		OwnTransactions:    resolvedDirFormat.TransactionOwner() == lintext.TransactionOwnerFile,
+		Repeatables:        atlasReadsRepeatables(runOpts.repeatables, resolvedDirFormat) && !policy.IsStrictCE(),
+		NoRepeatableRecord: policy.IsStrictCE(),
+		StringLinearity:    true,
 	})
 	if err != nil {
 		return formatOutput, remapAtlasExactIdentityError(atlasRepeatablesHint(err), linearity.sourceVersions)

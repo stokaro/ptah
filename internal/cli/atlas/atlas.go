@@ -443,7 +443,7 @@ func newAtlasMigrateCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 	registerAtlasProjectFlags(cmd.PersistentFlags(), &atlasProjectFlagValues{})
 	cmd.AddCommand(newAtlasMigrateApplyCommand(policy))
 	cmd.AddCommand(newAtlasMigrateLintCommand(policy))
-	cmd.AddCommand(newAtlasMigrateStatusCommand())
+	cmd.AddCommand(newAtlasMigrateStatusCommand(policy))
 	cmd.AddCommand(newAtlasMigrateSetCommand())
 	cmd.AddCommand(newAtlasMigrateHashCommand(policy))
 	cmd.AddCommand(newAtlasMigrateValidateCommand(policy))

@@ -280,9 +280,7 @@ names when one is set. Refusals print the name quoted as the engine spells it;
 copy it from there for SQL against the table. It holds one row per identity:
 the digest that last applied and its bytes, in the binary `body` column, when
 content last applied, and of the last attempt its state, digest, position in
-its run, transaction mode, run identifier, start time and error. The digest and
-the body are written in the attempt's own transaction when it has one, so the
-row and the work commit together.
+its run, transaction mode, run identifier, start time and error.
 
 The record stores each repeatable file verbatim, in the clear, with no size
 limit, and keeps the row after the file is deleted until `ptah migrations
@@ -293,11 +291,13 @@ migration that applied, so a repeatable file must not hold secrets.
 The first run that has repeatable work creates the table, before its first
 versioned migration runs, so a database that refuses the table, for example for
 a missing `CREATE` privilege, refuses it before anything changed. A status or a
-dry run never creates it. Two refusals come before anything runs, on a dry run
+dry run never creates it. Three refusals come before anything runs, on a dry run
 as on an apply: a migrations table name that leaves the record over the
-engine's identifier limit (63 bytes on PostgreSQL), and a record table that
-another role owns, which is refused before it is read, as the revision table
-is. A dry run cannot predict a missing privilege, because it creates nothing.
+engine's identifier limit (63 bytes on PostgreSQL), a record table that another
+role owns, which is refused before it is read, as the revision table is, and,
+over a directory with repeatable migrations, a table of the record's name that
+lacks one of its columns, which the refusal names. A dry run cannot predict a
+missing privilege.
 
 Schema comparisons and generation leave the table out, as they leave out the
 revision table.
@@ -457,7 +457,7 @@ moves it). Native `ptah migrations up --revision-format atlas` keeps its record
 in the same place, `<revision table>_repeatable`. Its repair runs with the
 `ptah` binary and needs `--dir-format atlas --revision-format atlas`.
 Unless the variable is set, `migrate apply` counts the record as a table it did
-not create.
+not create. Strict mode reads no record.
 
 Both reports keep the Atlas-shaped part as the community binary prints it, and
 add the repeatable work after it, only when there is some:

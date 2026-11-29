@@ -526,8 +526,10 @@ On SQLite the same refusal reports a count instead of a name:
 not tables in the connected schema and do not trigger it, and neither does the
 revision table itself. Under `PTAH_ATLAS_REPEATABLE_MIGRATIONS=1`, outside
 strict mode, the record of repeatable migrations beside it,
-`<revision table>_repeatable`, does not trigger it either; on any other run a
-table of that name counts, as it does for the community binary.
+`<revision table>_repeatable`, does not trigger it either. On any other run a
+table of that name counts, as it does for the community binary, and so does a
+table of that name without every column of the record, which is not the record
+on any run.
 
 **A plain PostgreSQL URL that pins no `search_path`** puts the run in realm
 scope, where the whole database is under review and the operand is schemas

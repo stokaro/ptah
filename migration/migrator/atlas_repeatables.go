@@ -38,6 +38,23 @@ func (p *FSMigrationProvider) readsAtlasRepeatables() bool {
 	return p.atlasRepeatables
 }
 
+// WithoutRepeatableRecord returns a copy of the migrator that keeps no record
+// of repeatable migrations and never reads one. A table of the record's name
+// is then any other table, as it is to a tool that has no such record.
+//
+// Without it, a directory read in the Atlas format without
+// [WithAtlasRepeatableMigrations] still looks for a record an earlier run
+// wrote, and refuses one that holds a row with an [AtlasRepeatableRecordError],
+// and a rollback refuses one that holds a row with a [RepeatableRollbackError].
+// With it, neither looks, and a provider that holds repeatable migrations is
+// refused with a [RepeatableMigrationsUnsupportedError] before anything runs,
+// because they cannot run without the record.
+func (m *Migrator) WithoutRepeatableRecord() *Migrator {
+	tmp := *m
+	tmp.repeatableRecordDisowned = true
+	return &tmp
+}
+
 // AtlasRepeatableVersionError reports a revision table that records version R
 // while the directory's R__<identity>.sql files are read as repeatable
 // migrations. The Atlas format reads such a file as the one-time version R, so
@@ -138,10 +155,12 @@ func (m *Migrator) refuseUnreadAtlasRepeatableRecord(ctx context.Context) error 
 	if !ok || !reader.ignoresRepeatableRecord() || m.refuseRepeatablesHere() != nil {
 		return nil
 	}
-	if foreign, err := m.repeatableRecordIsForeign(ctx); err != nil || foreign {
-		return err
-	}
 	rows, err := m.readRepeatableRows(ctx)
+	if isNotRepeatableRecord(err) {
+		// The Atlas reading writes no record, so a table of its name that is
+		// not one is any other table, as it is to the community binary.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -152,32 +171,6 @@ func (m *Migrator) refuseUnreadAtlasRepeatableRecord(ctx context.Context) error 
 		Table:      m.repeatableTable(),
 		Identities: slices.Sorted(maps.Keys(rows)),
 	}
-}
-
-// repeatableRecordIsForeign reports whether a table of the record's name exists
-// without the record's key column. Such a table is not a record any run wrote:
-// the Atlas reading, which writes none, treats it as any other table, as the
-// community binary does, so it is not read as one. Without this check a run
-// over a database holding such a table fails reading a column it does not
-// have, where the community binary applies, or refuses an unadopted database
-// as not clean.
-func (m *Migrator) repeatableRecordIsForeign(ctx context.Context) (bool, error) {
-	if store, err := m.conn.RepeatableStore(); err != nil || store != nil {
-		return false, err
-	}
-	name := m.repeatableTableName()
-	exists, err := m.metadataTableExists(ctx, name)
-	if err != nil {
-		return false, fmt.Errorf("failed to read the repeatable migration record: %w", err)
-	}
-	if !exists {
-		return false, nil
-	}
-	keyed, err := m.metadataColumnExists(ctx, name, "identity")
-	if err != nil {
-		return false, fmt.Errorf("failed to read the columns of %s: %w", m.repeatableTable(), err)
-	}
-	return !keyed, nil
 }
 
 // refuseAtlasRepeatableReading refuses a revision table and a record that the
