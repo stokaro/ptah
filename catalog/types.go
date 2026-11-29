@@ -2170,6 +2170,16 @@ type Grant struct {
 	// removes it because the other side lacks it. A description leaves it
 	// out, since no statement it prints creates the login.
 	Login bool `json:"login,omitempty"`
+
+	// UndescribedObject marks a privilege on an object of a kind the read
+	// does not describe, which a declaration names in a grant the way it
+	// names a table: on Oracle, a package, as in `GRANT EXECUTE ON pkg TO r`.
+	// The row is reading context. A comparison reads it so that a declared
+	// grant it holds is not planned again and a revoke the declaration
+	// writes reaches it, and never removes it because the other side lacks
+	// it. A description leaves it out, since no statement it prints creates
+	// the object.
+	UndescribedObject bool `json:"undescribed_object,omitempty"`
 }
 
 // OwnerDefault reports whether the row is a privilege an object's owner holds

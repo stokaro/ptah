@@ -28,6 +28,10 @@ the object's ACL is NULL or spells it out. `Grant.OwnerDefault` and
 `Grant.OwnerRevoked` name those rows: no statement wrote them, so code that walks the
 grants as what somebody granted leaves them out.
 
+An Oracle read reports a grant on a package with `Grant.UndescribedObject` set. No
+read describes the package, so a comparison never removes the row because the other
+side lacks it, and a description leaves it out.
+
 A read reports a column's collation twice. `catalog.Column.Collate` (JSON
 `collate`) is the collation the column declares, empty where it takes the one it
 inherits: its table's on MySQL and MariaDB, its type's on PostgreSQL and

@@ -825,6 +825,13 @@ is revoked from a role the schema creates, as on a table, and `ptah db read`
 prints one as `GRANT EXECUTE ON FN_DOUBLE TO READER;`. Measured on 21.3
 and 23.26.
 
+A SQL schema file may grant a privilege on a package it does not create, as
+`GRANT EXECUTE ON pkg TO READER`. The read finds the grant, so the next plan
+is empty. A privilege on a package that the schema does not grant is left in
+place, because no schema can declare the package, and a declared `REVOKE
+EXECUTE ON pkg FROM READER` takes it away. `ptah db read` prints no grant on
+a package, since nothing it prints creates one. Measured on 21.3 and 23.26.3.
+
 ## Versioned migrations
 
 `ptah migrations up`, `down` and `status` run against Oracle, with either
