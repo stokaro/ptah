@@ -1935,9 +1935,14 @@ func writtenAtRelease(change difftypes.IndexChange, released map[difftypes.Index
 	})
 }
 
-func (p *Planner) removeTables(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+// removeTables drops the tables a diff removes, but those a view takes the
+// name of, which a handover dropped ahead of the view ([tableHandovers]).
+func (p *Planner) removeTables(result []ast.Node, diff *difftypes.SchemaDiff, handovers tableHandovers) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, tableName := range deporder.TableDropOrderWithDependencies(diff.TablesRemoved.Names(), diff.DeclaredTables, diff.DeclaredTableDependencies) {
+		if handovers.handsOverTable(tableName) {
+			continue
+		}
 		// MySQL accepts a table drop even when a retained view still reads it.
 		// The view remains in the catalog but fails when queried.
 		if p.targetDialect() == platform.MySQL {
@@ -2181,7 +2186,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 2. Handle enum modifications (MySQL limitations)
 	result = p.handleEnumModifications(result, diff)
 
-	// 3. Add new tables
+	// 3. Add new tables, after the views that give a new table their name
+	// are dropped; see [viewHandovers].
+	handovers := p.planViewHandovers(diff)
+	result = append(result, handovers.drops...)
 	result = p.addNewTables(result, diff)
 
 	// 4. Modify existing tables. On MySQL/MariaDB a column-type change on a
@@ -2230,6 +2238,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, fkPlan.readds...)
 	windows := featurehost.Windows{Creation: len(result)}
 
+	// 4.4. Drop each table a view takes the name of, with the foreign keys the
+	// plan removes; see [tableHandovers].
+	tableHandover := p.planTableHandovers(diff, fkPlan.dropped)
+	result = append(result, tableHandover.drops...)
+
 	// 4.5. Add and modify views/triggers after tables exist.
 	result, err = p.createViewsAndOrderRoutines(ctx, result, routineStart, diff, &windows)
 	if err != nil {
@@ -2238,7 +2251,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 4.6. Create, replace and remove triggers in one block, after the columns
 	// a new body uses exist and before the columns an old body reads go away.
-	result = p.planTriggers(result, diff)
+	result = p.planTriggers(result, tableHandover.withoutTheirTriggers(diff))
 
 	// 4.7. Drop the columns step 4 held back. Dependent feature operations
 	// join the plan just before them: after the tables, columns, routines,
@@ -2303,19 +2316,20 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// DroppedWithColumns finds a key that went with its column at step 4.7.
 	maps.Copy(alreadyDropped, released.ConstraintSet())
 	maps.Copy(alreadyDropped, keyrelease.PrimaryKeysBehindAutoIncrement(diff, p.targetDialect()).ConstraintSet())
+	maps.Copy(alreadyDropped, tableHandover.foreignKeys)
 	result = p.removeConstraints(result, diff, alreadyDropped)
 
 	// 6.6. Remove view-like objects before dependent tables. Triggers were
 	// removed at step 4.6.
-	result = p.removeMaterializedViews(result, diff)
-	result = p.removeViews(result, diff)
+	result = p.removeMaterializedViews(result, diff, handovers)
+	result = p.removeViews(result, diff, handovers)
 
 	// 6.7. Remove indexes after constraints so FK-backed indexes can be dropped.
 	result = p.removeIndexes(result, diff, released.IndexSet(), taken)
 
 	// 7. Remove tables (dangerous!)
 	windows.Removal = len(result)
-	result = p.removeTables(result, diff)
+	result = p.removeTables(result, diff, tableHandover)
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
 	}
@@ -2487,8 +2501,13 @@ func (p *Planner) createViews(result []ast.Node, diff *difftypes.SchemaDiff) ([]
 	return result, nil
 }
 
-func (p *Planner) removeViews(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+// removeViews drops the views a diff removes, but those a table takes the
+// name of, which a handover dropped ahead of the table ([viewHandovers]).
+func (p *Planner) removeViews(result []ast.Node, diff *difftypes.SchemaDiff, handovers viewHandovers) []ast.Node {
 	for _, view := range diff.ViewsRemoved {
+		if handovers.handsOverView(view.Name) {
+			continue
+		}
 		result = append(result, ast.NewDropView(view.Name).SetIfExists())
 	}
 	return result
@@ -2531,9 +2550,13 @@ func (p *Planner) modifyExistingMaterializedViews(
 }
 
 // removeMaterializedViews drops the materialized views a diff removes, before
-// the tables they read.
-func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+// the tables they read, but those a table takes the name of, which a handover
+// dropped ahead of the table ([viewHandovers]).
+func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.SchemaDiff, handovers viewHandovers) []ast.Node {
 	for _, view := range diff.MaterializedViewsRemoved {
+		if handovers.handsOverMaterializedView(view.Name) {
+			continue
+		}
 		result = append(result, ast.NewDropMaterializedView(view.Name).SetIfExists())
 	}
 	return result

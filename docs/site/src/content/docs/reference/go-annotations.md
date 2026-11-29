@@ -538,7 +538,8 @@ Declares a reusable enum type.
 | `values` | Yes | Comma-separated enum values. |
 
 `values`, and `enum` on a field, are split at each comma, and the space around
-each value is removed. So a Go annotation cannot declare a value that begins or
+each value is removed. An empty item, such as the one a doubled comma leaves,
+declares nothing. So a Go annotation cannot declare a value that begins or
 ends with a space, such as ` sad`. Declare such a value in a
 [YAML schema](../yaml-schema/), as an item of a sequence, or in an Atlas HCL
 schema.

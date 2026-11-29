@@ -518,6 +518,12 @@ type StatementGrammar struct {
 	// target needs its argument types, as PostgreSQL resolves an overload by
 	// them.
 	RoutineGrantsByName bool `json:"routine_grants_by_name,omitempty"`
+	// GrantOptionPrivilege reports that REVOKE names GRANT OPTION as a
+	// privilege of its own, as MySQL does: REVOKE GRANT OPTION ON t FROM r
+	// takes the right to pass on every privilege r holds on t, and keeps the
+	// privileges. The parser reads it as REVOKE GRANT OPTION FOR ALL. Without
+	// it GRANT OPTION after REVOKE opens the GRANT OPTION FOR prefix alone.
+	GrantOptionPrivilege bool `json:"grant_option_privilege,omitempty"`
 	// SequenceNoCache reports that CREATE SEQUENCE takes NOCACHE, a sequence
 	// that keeps no values in memory, as Oracle writes it. The parser reads it
 	// as a cache of 0, which is what such an engine's catalog reports for it.

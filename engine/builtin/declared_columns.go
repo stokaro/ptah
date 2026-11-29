@@ -150,6 +150,108 @@ func validateEnumTrailingSpaces(dialect string, database schemamodel.Database) e
 	return nil
 }
 
+// validateEnumDuplicates refuses an enum, an ENUM column or a SET column that
+// declares one value twice, as the server stores the values. The server
+// refuses such a column with its own error: PostgreSQL answers 23505 on
+// pg_enum_typid_label_index, and the MySQL family answers Error 1291 naming
+// the column. Refused here, the author is told which declaration holds the
+// value before a plan exists.
+//
+// A server that removes the trailing spaces of an ENUM value or a SET member
+// ([descriptor.InlineEnum.TrailingSpacesRemoved]) stores 'ok' and 'ok ' as
+// one value, so on it a trailing space does not count, except in a column of
+// the binary character set, which keeps it ([mysqlcollation.Binary]). Other
+// differences the column's collation folds, such as letter case under a
+// case-insensitive collation, are left to the server, which knows the
+// collation it resolves.
+//
+// The columns are read first, so a value a column states is reported on its
+// column rather than on the enum a reader generated for it.
+func validateEnumDuplicates(dialect string, database schemamodel.Database) error {
+	described, _ := platform.Lookup(dialect)
+	for _, field := range database.Fields {
+		stored := enumValueAsWritten
+		if described.InlineEnum.TrailingSpacesRemoved {
+			var table schemamodel.Table
+			if owner := tableByStructName(database.Tables, field.StructName); owner != nil {
+				table = *owner
+			}
+			binary, err := mysqlcollation.Binary(dialect, table, field)
+			if err != nil {
+				return err
+			}
+			if !binary {
+				stored = enumValueWithoutTrailingSpaces
+			}
+		}
+		// A target that builds the enum as a type of its own reads the values
+		// the column states, such as those of a YAML column's enum key, on
+		// the column; a value of a declared enum is reported on the enum.
+		values := schemaprep.InlineEnumValues(field, database.Enums, dialect)
+		if values == nil {
+			values = field.Enum
+		}
+		values = append(slices.Clone(values), mysqlenum.Values(field.Type)...)
+		for _, member := range []struct {
+			what   string
+			values []string
+		}{{what: "ENUM value", values: values}, {what: "SET member", values: mysqlenum.SetValues(field.Type)}} {
+			first, second, found := duplicateEnumValue(member.values, stored)
+			if !found {
+				continue
+			}
+			tableName := field.StructName
+			if table := tableByStructName(database.Tables, field.StructName); table != nil {
+				tableName = table.QualifiedName()
+			}
+			return duplicateEnumValueError(dialect,
+				fmt.Sprintf("column %q of table %q", field.Name, tableName), member.what, first, second)
+		}
+	}
+	for _, enum := range database.Enums {
+		if first, second, found := duplicateEnumValue(enum.Values, enumValueAsWritten); found {
+			return duplicateEnumValueError(dialect, fmt.Sprintf("enum %q", enum.QualifiedName()), "value", first, second)
+		}
+	}
+	return nil
+}
+
+// enumValueAsWritten is the value a server that keeps every byte stores for a
+// declared one.
+func enumValueAsWritten(value string) string { return value }
+
+// enumValueWithoutTrailingSpaces is the value a server that removes the
+// trailing spaces stores for a declared one.
+func enumValueWithoutTrailingSpaces(value string) string { return strings.TrimRight(value, " ") }
+
+// duplicateEnumValue returns the first pair of values the server stores as
+// one, in declaration order.
+func duplicateEnumValue(values []string, stored func(string) string) (first, second string, found bool) {
+	seen := make(map[string]string, len(values))
+	for _, value := range values {
+		if earlier, ok := seen[stored(value)]; ok {
+			return earlier, value, true
+		}
+		seen[stored(value)] = value
+	}
+	return "", "", false
+}
+
+// duplicateEnumValueError is the refusal of a declaration, holder, that states
+// one value twice.
+func duplicateEnumValueError(dialect, holder, what, first, second string) error {
+	repeated := fmt.Sprintf("the %s %q twice", what, first)
+	if first != second {
+		repeated = fmt.Sprintf("the %ss %q and %q, which %s stores as one value", what, first, second,
+			platform.NormalizeDialect(dialect))
+	}
+	return &ptaherr.RenderError{
+		Dialect: dialect,
+		Err:     ptaherr.ErrInvalidSchemaDiff,
+		Message: fmt.Sprintf("%s declares %s: declare each value once", holder, repeated),
+	}
+}
+
 // refuseTrailingSpace refuses the first of values, each of them a what of the
 // column field, that ends in a space, which the server removes from each one
 // of kind.

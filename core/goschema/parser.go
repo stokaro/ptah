@@ -254,13 +254,12 @@ func (s *schemaParseState) parseFieldComment(
 
 	for _, name := range field.Names {
 		enumRaw := kv["enum"]
-		var enum []string
-		if enumRaw != "" {
-			enum = strings.Split(enumRaw, ",")
-			for i := range enum {
-				enum[i] = strings.TrimSpace(enum[i])
-			}
-		}
+		// enum= reads its list as values= on //ptah:schema:enum does, so one
+		// list declares one enum wherever it is written: an empty item, such
+		// as the one a doubled comma leaves, declares nothing. Kept, it would
+		// declare the empty string, which a non-strict MySQL sql_mode also
+		// stores for an invalid value.
+		enum := splitCommaList(enumRaw)
 
 		// Determine the field type - if it's ENUM with enum values, use the generated enum name
 		fieldType := kv["type"]
