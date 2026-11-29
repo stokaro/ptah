@@ -412,7 +412,7 @@ func (s *State) openPLSQL(declaring bool) {
 	s.inCompoundCreate = true
 	s.routineBodyOpener = true
 	s.plsqlBody = true
-	s.blocks = plsqlBlocks{open: []bool{declaring}}
+	s.blocks = plsqlBlocks{open: []bool{declaring}, leading: true}
 }
 
 // plsqlCallSpec reports whether value, the word after a subprogram's IS or
@@ -513,6 +513,10 @@ type plsqlBlocks struct {
 	pendingCaseEnd bool
 	// subprogram records FUNCTION or PROCEDURE since the last semicolon.
 	subprogram bool
+	// leading reports that every word read since the innermost block opened,
+	// or since the last semicolon, is a subprogram modifier such as MEMBER or
+	// CONSTRUCTOR, so a FUNCTION or a PROCEDURE read now starts a declaration.
+	leading bool
 	// parens counts the parentheses open since the last semicolon.
 	parens int
 	// previous is the word read last, so the AS after SELF opens nothing.
@@ -532,8 +536,11 @@ func (b *plsqlBlocks) word(value string) {
 	b.previous = value
 	b.words++
 	if b.resolvePending(value) {
+		b.leading = false
 		return
 	}
+	leading := b.leading
+	b.leading = leading && subprogramModifier(value)
 	switch value {
 	case "CASE":
 		b.cases++
@@ -553,8 +560,9 @@ func (b *plsqlBlocks) word(value string) {
 		b.subprogram = false
 	case "DECLARE":
 		b.open = append(b.open, true)
+		b.leading = true
 	default:
-		b.header(value, previous)
+		b.header(value, previous, leading)
 	}
 }
 
@@ -569,6 +577,7 @@ func (b *plsqlBlocks) resolvePending(value string) bool {
 			return true
 		}
 		b.open = append(b.open, true)
+		b.leading = true
 	}
 	if b.pendingEnd {
 		b.pendingEnd = false
@@ -586,11 +595,20 @@ func (b *plsqlBlocks) resolvePending(value string) bool {
 }
 
 // header reads the words of a subprogram's or a timing point's header, up to
-// the IS or AS that opens its block. previous is the word before value.
-func (b *plsqlBlocks) header(value, previous string) {
+// the IS or AS that opens its block. previous is the word before value, and
+// leading reports that value starts a declaration.
+//
+// FUNCTION and PROCEDURE start a header only there: as the first word of a
+// declaration, after its modifiers, in a declaration section. Neither is
+// reserved in SQL, so a column may carry either name, and a statement such as
+// SELECT function INTO v FROM t WHERE id IS NULL, read as a header, would
+// open a block at its IS that nothing closes (stokaro/ptah#6901). A cursor's
+// query in a declaration section starts with CURSOR, so a FUNCTION inside it
+// starts nothing either.
+func (b *plsqlBlocks) header(value, previous string, leading bool) {
 	switch value {
 	case "FUNCTION", "PROCEDURE":
-		b.subprogram = true
+		b.subprogram = leading && b.declaring()
 	case "BEFORE", "AFTER", "INSTEAD":
 		if b.compound && b.words == 1 && len(b.open) == 1 && b.open[0] {
 			b.subprogram = true
@@ -625,7 +643,28 @@ func (b *plsqlBlocks) semicolon() bool {
 	b.pendingOpen = false
 	b.parens = 0
 	b.words = 0
+	b.leading = true
 	return len(b.open) > 0
+}
+
+// declaring reports whether the innermost open block is still in its
+// declaration section.
+func (b *plsqlBlocks) declaring() bool {
+	last := len(b.open) - 1
+	return last >= 0 && b.open[last]
+}
+
+// subprogramModifier reports whether value may stand before FUNCTION or
+// PROCEDURE in a declaration: the words of a type body's MEMBER, STATIC, MAP
+// MEMBER, ORDER MEMBER, CONSTRUCTOR and OVERRIDING subprograms, and the FINAL,
+// INSTANTIABLE and NOT that may precede them.
+func subprogramModifier(value string) bool {
+	switch value {
+	case "CONSTRUCTOR", "MEMBER", "STATIC", "MAP", "ORDER", "OVERRIDING", "FINAL", "INSTANTIABLE", "NOT":
+		return true
+	default:
+		return false
+	}
 }
 
 func (b *plsqlBlocks) close() {

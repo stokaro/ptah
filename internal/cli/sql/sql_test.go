@@ -140,6 +140,10 @@ func TestSQLLint_UsageErrorsExitTwo(t *testing.T) {
 		{name: "version without dialect", args: []string{"lint", "--server-version", "16", "--stdin"}},
 		{name: "bad format", args: []string{"lint", "--format", "sarif", "--stdin"}},
 		{name: "bad dialect", args: []string{"lint", "--dialect", "db2", "--stdin"}},
+		// Lint has no Oracle rule and no Oracle scanner, as migrations lint
+		// says when it refuses the same value.
+		{name: "a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracle", "--stdin"}},
+		{name: "an alias of a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracledb", "--stdin"}},
 	}
 
 	for _, tt := range tests {

@@ -704,11 +704,21 @@ semicolon, standalone or inside a package body. The `EDITIONABLE` and
 `NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
 are read past, so the text it returns for one unit applies as it comes.
 
+`FUNCTION` and `PROCEDURE` start a subprogram only as the first word of a
+declaration in a declaration section, after modifiers such as `MEMBER` or
+`CONSTRUCTOR`. SQL reserves neither word, so a statement in a body may select a
+column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
+its last `END`.
+
 A migration that ends inside such a unit, such as a package body that lost
 its last `END`, is refused before its first statement runs, and the error
 names the unit's first line. Sent as written, the unit and every statement
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
+
+Lint has no Oracle rule and does not read these units, so `ptah sql lint` and
+`ptah migrations lint` refuse `--dialect oracle`, with the exit code of any
+other dialect they do not take.
 
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up
