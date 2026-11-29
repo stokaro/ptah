@@ -363,6 +363,14 @@ removed, so a single value that begins with a space needs the sequence form:
 `[' sad']` declares ` sad`, and `enum: ' sad'` declares `sad`. An empty value
 declares nothing and is left out.
 
+Each value is declared once. Ptah refuses a value written twice when it
+validates or plans the schema, and the message names the column or the enum
+that holds it. On MySQL and MariaDB a trailing space does not count outside a
+`binary` column, because the server stores both spellings as one value, so
+`[ok, 'ok ']` is refused as `ok` written twice. Letter case under a
+case-insensitive collation is left to the server, which refuses `[a, A]` with
+Error 1291.
+
 MySQL and MariaDB keep a leading space and remove the trailing spaces of a value
 when they build the column, so `ENUM('ok ')` holds `ok`. A column of the
 `binary` character set is the exception and keeps them. In any other column, a

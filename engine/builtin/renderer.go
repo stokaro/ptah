@@ -1489,7 +1489,8 @@ func GetOrderedCreateStatements(r *schemamodel.Database, dialect string) ([]stri
 //
 // A nil schema is refused with a [ptaherr.RenderError] satisfying
 // errors.Is(err, [ptaherr.ErrInvalidSchemaDiff]), and so is a table-owned
-// declaration that names no host. A declaration the target
+// declaration that names no host, and an enum, an ENUM column or a SET column
+// that declares a value twice as the target stores it. A declaration the target
 // cannot carry — a foreign key, a referential action, an extension
 // installation schema, an index INCLUDE list, a unique index over an access
 // method that builds no unique index, a table without a primary key on a
@@ -1536,6 +1537,9 @@ func validateSchemaWithCapabilities(ctx context.Context, runtime featureplan.Dec
 	}
 	prepared, err := prepareDatabaseForRendering(r, dialect, caps)
 	if err != nil {
+		return err
+	}
+	if err := validateEnumDuplicates(dialect, prepared); err != nil {
 		return err
 	}
 	if err := validateEnumTrailingSpaces(dialect, prepared); err != nil {
