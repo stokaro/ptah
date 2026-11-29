@@ -1066,8 +1066,8 @@ are read, as a role's are. Measured on SQL Server 2025:
   [Denying a permission](#denying-a-permission).
 - `ptah schema security` reports them: a grant to `public` raises the warning
   `PRV03`, so `--fail-on any` can fail on a database it passed. A grant on a
-  procedure or a function raises no `PRV01`, since row-level security is a
-  property of a table.
+  procedure, a function, a sequence or a synonym raises no `PRV01`, since
+  row-level security is a property of a table.
 - `ptah schema diff` between two databases reads `--to` as complete, so it
   revokes a grant of a user or of `public` that `--to` lacks, and takes away a
   `DENY` that `--to` lacks.
