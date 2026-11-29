@@ -53,7 +53,7 @@ func (r *Reader) withHiddenForeignKeys(
 		AND REFERENCED_TABLE_NAME IS NOT NULL
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, fmt.Errorf("read foreign keys from KEY_COLUMN_USAGE: %w", err)
 	}

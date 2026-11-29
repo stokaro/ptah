@@ -1433,7 +1433,7 @@ func rejectExternalForeignKeys(ctx context.Context, conn *sql.Conn, schema strin
 			WHERE `+mysqlname.SameDatabase("referenced_table_schema", "?")+`
 			  AND NOT `+mysqlname.SameDatabase("constraint_schema", "?")+`
 		) AS external_foreign_keys
-	`, nameBinds(schema, 2)...).Scan(&count); err != nil {
+	`, mysqlname.BindList(schema, 2)...).Scan(&count); err != nil {
 		return fmt.Errorf("mysql: inspect cross-database foreign keys: %w", err)
 	}
 	if count > 0 {
@@ -1462,7 +1462,7 @@ func listInternalForeignKeys(
 	conn *sql.Conn,
 	schema string,
 ) ([]cleanupForeignKey, error) {
-	rows, err := conn.QueryContext(ctx, internalForeignKeysQuery(), nameBinds(schema, 1)...)
+	rows, err := conn.QueryContext(ctx, internalForeignKeysQuery(), mysqlname.BindList(schema, 1)...)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: query internal foreign keys: %w", err)
 	}
@@ -1536,7 +1536,7 @@ func rejectExternalStoredPrograms(ctx context.Context, conn *sql.Conn, schema st
 		) AS external_stored_programs
 		ORDER BY object_schema, object_kind, object_name
 		LIMIT 1
-	`, nameBinds(schema, 3)...).Scan(&externalSchema, &name, &kind)
+	`, mysqlname.BindList(schema, 3)...).Scan(&externalSchema, &name, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -1561,7 +1561,7 @@ func mySQLExternalViewCount(ctx context.Context, conn *sql.Conn, schema string) 
 			WHERE `+mysqlname.SameDatabase("table_schema", "?")+`
 			  AND NOT `+mysqlname.SameDatabase("view_schema", "?")+`
 		) AS external_views
-	`, nameBinds(schema, 2)...).Scan(&count); err != nil {
+	`, mysqlname.BindList(schema, 2)...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("mysql: inspect cross-database views: %w", err)
 	}
 	return count, nil
@@ -1579,7 +1579,7 @@ func mariaDBExternalViewCount(ctx context.Context, conn *sql.Conn, schema string
 		FROM information_schema.views
 		WHERE NOT `+mysqlname.SameDatabase("table_schema", "?")+`
 		  AND `+mysqlname.ContainsName("view_definition", "?")+`
-	`, append(nameBinds(schema, 1), nameBinds(quoteIdent(schema)+".", 1)...)...).Scan(&count); err != nil {
+	`, append(mysqlname.BindList(schema, 1), mysqlname.BindList(quoteIdent(schema)+".", 1)...)...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("mariadb: inspect cross-database views: %w", err)
 	}
 	return count, nil
@@ -1624,7 +1624,7 @@ func cleanupObjectsQuery() string {
 }
 
 func listCleanupObjects(ctx context.Context, conn *sql.Conn, schema string) ([]cleanupObject, error) {
-	rows, err := conn.QueryContext(ctx, cleanupObjectsQuery(), nameBinds(schema, 3)...)
+	rows, err := conn.QueryContext(ctx, cleanupObjectsQuery(), mysqlname.BindList(schema, 3)...)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: query schema objects: %w", err)
 	}

@@ -138,7 +138,7 @@ func (r *Reader) readGrants(ctx context.Context, dbName string, source grantSour
 	if source.tables {
 		query, arms = mariaDBGrantQuery(readGrantee(source), source.databaseColumns), 1
 	}
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, arms)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, arms)...)
 	if err != nil {
 		return nil, err
 	}

@@ -600,7 +600,7 @@ func (r *Reader) readTables(
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY TABLE_NAME`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +682,7 @@ func (r *Reader) readColumnsByTable(
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY TABLE_NAME, ORDINAL_POSITION`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1163,7 +1163,7 @@ func (r *Reader) readViews(ctx context.Context, dbName string) (viewRead, error)
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY TABLE_NAME`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return viewRead{}, err
 	}
@@ -1252,7 +1252,7 @@ func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead,
 		AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
 		ORDER BY ROUTINE_TYPE, ROUTINE_NAME`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return routineRead{}, err
 	}
@@ -1330,7 +1330,7 @@ func (r *Reader) readRoutineParameters(ctx context.Context, dbName string) (map[
 		AND ORDINAL_POSITION > 0
 		ORDER BY ROUTINE_TYPE, SPECIFIC_NAME, ORDINAL_POSITION`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1393,7 +1393,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 		WHERE ` + mysqlname.SameDatabase("TRIGGER_SCHEMA", "?") + `
 		ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1462,7 +1462,7 @@ func (r *Reader) readEnums(ctx context.Context, dbName string) ([]catalog.Enum, 
 		AND DATA_TYPE = 'enum'
 		ORDER BY TABLE_NAME, COLUMN_NAME`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1552,7 +1552,7 @@ func (r *Reader) readIndexes(ctx context.Context, dbName string) ([]catalog.Inde
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(indexKeyPartsQuery(), invisible, expression), nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(indexKeyPartsQuery(), invisible, expression), mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1801,7 +1801,7 @@ func (r *Reader) readConstraints(
 		AND tc.TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
 
-	rows, err := r.db.QueryContext(ctx, query, nameBinds(dbName, 1)...)
+	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -2068,7 +2068,7 @@ func (r *Reader) readTableAwareCheckConstraintClauses(ctx context.Context, dbNam
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT CONSTRAINT_NAME, TABLE_NAME, CHECK_CLAUSE, LEVEL
 		FROM information_schema.CHECK_CONSTRAINTS
-		WHERE `+mysqlname.SameDatabase("CONSTRAINT_SCHEMA", "?"), nameBinds(dbName, 1)...)
+		WHERE `+mysqlname.SameDatabase("CONSTRAINT_SCHEMA", "?"), mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return err
 	}
@@ -2090,7 +2090,7 @@ func (r *Reader) readNameOnlyCheckConstraintClauses(ctx context.Context, dbName 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT CONSTRAINT_NAME, CHECK_CLAUSE
 		FROM information_schema.CHECK_CONSTRAINTS
-		WHERE `+mysqlname.SameDatabase("CONSTRAINT_SCHEMA", "?"), nameBinds(dbName, 1)...)
+		WHERE `+mysqlname.SameDatabase("CONSTRAINT_SCHEMA", "?"), mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return err
 	}

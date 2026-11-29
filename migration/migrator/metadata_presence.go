@@ -13,7 +13,7 @@ import (
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/mysqlgrants"
-	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/mysqlobjects"
 )
 
 func (m *Migrator) migrationsTableExists(ctx context.Context) (bool, error) {
@@ -437,7 +437,17 @@ func (m *Migrator) collectMySQLSchemaCatalog(
 			return err
 		}
 	}
-	return m.collectMySQLSchemaObjects(ctx, schema, relation, routine)
+	objects, err := mysqlobjects.Read(ctx, m.conn, schema)
+	if err != nil {
+		return err
+	}
+	for _, name := range objects.Relations {
+		relation(name)
+	}
+	for _, name := range objects.Routines {
+		routine(name)
+	}
+	return nil
 }
 
 // qualifiedCatalogKey is the one spelling a qualified catalog entry is stored
@@ -445,41 +455,6 @@ func (m *Migrator) collectMySQLSchemaCatalog(
 // differently.
 func qualifiedCatalogKey(schema, name string) string {
 	return strings.ToLower(schema) + "." + strings.ToLower(name)
-}
-
-func (m *Migrator) collectMySQLSchemaObjects(
-	ctx context.Context,
-	schema string,
-	relation, routine func(string),
-) error {
-	if err := m.collectMySQLCatalogNames(
-		ctx,
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'VIEW'",
-		[]any{schema},
-		relation,
-	); err != nil {
-		return fmt.Errorf("failed to inspect MySQL-family views: %w", err)
-	}
-	if err := m.collectMySQLCatalogNames(
-		ctx,
-		// MariaDB compares trigger_schema without case: with
-		// lower_case_table_names=0 a plain equality on r_t reads the triggers
-		// of R_T as well.
-		"SELECT event_object_table FROM information_schema.triggers WHERE "+mysqlname.SameDatabase("trigger_schema", "?"),
-		[]any{schema, schema},
-		relation,
-	); err != nil {
-		return fmt.Errorf("failed to inspect MySQL-family triggers: %w", err)
-	}
-	if err := m.collectMySQLCatalogNames(
-		ctx,
-		"SELECT routine_name FROM information_schema.routines WHERE routine_schema = ?",
-		[]any{schema},
-		routine,
-	); err != nil {
-		return fmt.Errorf("failed to inspect MySQL-family routines: %w", err)
-	}
-	return nil
 }
 
 // requireMySQLTriggerCatalogVisibility refuses a run on an account the catalog
@@ -501,27 +476,6 @@ func (m *Migrator) requireMySQLTriggerCatalogVisibility(ctx context.Context, sch
 		)
 	}
 	return nil
-}
-
-func (m *Migrator) collectMySQLCatalogNames(
-	ctx context.Context,
-	query string,
-	args []any,
-	collect func(string),
-) error {
-	rows, err := m.conn.QueryContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return err
-		}
-		collect(name)
-	}
-	return rows.Err()
 }
 
 // referencedExternalSchemas names every database the statements reference other

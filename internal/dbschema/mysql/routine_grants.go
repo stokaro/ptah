@@ -42,7 +42,7 @@ func (r *Reader) readRoutineGrantsIn(
 }
 
 func (r *Reader) readRoutineGrants(ctx context.Context, schema *catalog.Database, database string, source grantSource) ([]catalog.Grant, error) {
-	rows, err := r.db.QueryContext(ctx, routineGrantQuery(readGrantee(source)), nameBinds(database, 1)...)
+	rows, err := r.db.QueryContext(ctx, routineGrantQuery(readGrantee(source)), mysqlname.BindList(database, 1)...)
 	if err != nil {
 		return nil, err
 	}

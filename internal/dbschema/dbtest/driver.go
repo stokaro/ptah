@@ -1,6 +1,7 @@
 // Package dbtest provides an in-memory database/sql driver whose query and
 // exec behavior is scripted per test, so dialect readers and writers can be
-// tested without a live database.
+// tested without a live database. Like a server, it refuses a query whose ?
+// placeholders and arguments differ in number.
 package dbtest
 
 import (
@@ -236,6 +237,9 @@ func (c *countingConn) BeginTx(_ context.Context, _ driver.TxOptions) (driver.Tx
 
 func (c *countingConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.queryCount.Add(1)
+	if err := checkBinds(query, args); err != nil {
+		return nil, err
+	}
 	if c.queryHandler == nil {
 		return nil, fmt.Errorf("queries are not supported")
 	}
@@ -248,6 +252,9 @@ func (c *countingConn) QueryContext(_ context.Context, query string, args []driv
 
 func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	c.execCount.Add(1)
+	if err := checkBinds(query, args); err != nil {
+		return nil, err
+	}
 	if c.execHandler == nil {
 		return driver.RowsAffected(0), nil
 	}
@@ -278,8 +285,9 @@ type stmt struct {
 
 func (s *stmt) Close() error { return nil }
 
-// NumInput is -1: the driver does not count placeholders, and database/sql
-// then passes every argument through.
+// NumInput is -1, so database/sql passes every argument through; the
+// connection compares them with the query's ? placeholders itself
+// ([checkBinds]).
 func (s *stmt) NumInput() int { return -1 }
 
 func (s *stmt) Exec(args []driver.Value) (driver.Result, error) {

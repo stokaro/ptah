@@ -52,6 +52,18 @@ func (n Names) Same(left, right string) bool {
 // operand, and so how many times a bind in either is bound.
 const Binds = 3
 
+// BindList is the bind list of a query whose every bind is name, for the
+// given number of [SameDatabase] or [ContainsName] predicates that each take
+// name as their one bind: name, [Binds] times for each predicate. A query
+// that binds anything else appends it after.
+func BindList(name string, predicates int) []any {
+	binds := make([]any, 0, Binds*predicates)
+	for range Binds * predicates {
+		binds = append(binds, name)
+	}
+	return binds
+}
+
 // SameDatabase is a SQL predicate that left and right name the same database,
 // where each is a column or a SQL expression; a bind in either is bound
 // [Binds] times, as the predicate repeats both.
