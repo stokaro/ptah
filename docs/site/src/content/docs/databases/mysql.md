@@ -1656,6 +1656,10 @@ is compared in capitals, as the server compares role names by case: a role
 named `public` does not receive a grant to `PUBLIC`. Measured on 8.4.13 and
 26.10.0.
 
+A grantee keeps the case it was written in on MySQL, with or without
+backticks, so `GRANT SELECT ON t1 TO public` grants to the role `public`, as
+the server does. MariaDB reads `public` unquoted in any case as its `PUBLIC`.
+
 Each role is read with the grants it holds itself, the ones `SHOW GRANTS FOR`
 lists under its name, and not with what it holds through the roles granted to
 it. On MariaDB the privilege views of `information_schema` list both under the

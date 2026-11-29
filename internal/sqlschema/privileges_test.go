@@ -499,3 +499,34 @@ func TestRead_RoutineGrantKinds_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestRead_GranteePublicMySQLFamily_HappyPath reads a grantee spelled public
+// as each engine reads it. MySQL has no PUBLIC keyword and compares role names
+// by case, so the grantee keeps the case it was written in, with or without
+// backticks (stokaro/ptah#6869). MariaDB 10.11 and later has PUBLIC, and reads
+// it unquoted in any case as the keyword.
+func TestRead_GranteePublicMySQLFamily_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, dialect, grantee string
+		wantRole               string
+	}{
+		{name: "mysql, lower case", dialect: platform.MySQL, grantee: "public", wantRole: "public"},
+		{name: "mysql, lower case in backticks", dialect: platform.MySQL, grantee: "`public`", wantRole: "public"},
+		{name: "mysql, mixed case", dialect: platform.MySQL, grantee: "Public", wantRole: "Public"},
+		{name: "mysql, capitals", dialect: platform.MySQL, grantee: "PUBLIC", wantRole: "PUBLIC"},
+		{name: "mariadb, lower case", dialect: platform.MariaDB, grantee: "public", wantRole: "PUBLIC"},
+		{name: "mariadb, capitals", dialect: platform.MariaDB, grantee: "PUBLIC", wantRole: "PUBLIC"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte("CREATE TABLE t1 (id INT PRIMARY KEY);\n"+
+				"GRANT SELECT ON t1 TO "+test.grantee+";"), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(privileges(database.Grants), qt.DeepEquals,
+				[]privilege{{Role: test.wantRole, Target: "TABLE t1", Privileges: []string{"SELECT"}}})
+		})
+	}
+}

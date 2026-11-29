@@ -18,8 +18,9 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
-// public is the grantee a GRANT renders for every account. The SQL schema
-// parser spells a grantee PUBLIC so in any case.
+// public is the grantee a GRANT renders for every account elsewhere, and the
+// name of the role it names here. The SQL schema parser keeps a grantee's case
+// on a target where PUBLIC names a role, so `TO public` is the role public.
 const public = "PUBLIC"
 
 // Validate refuses each grant desired declares to PUBLIC on a target where
