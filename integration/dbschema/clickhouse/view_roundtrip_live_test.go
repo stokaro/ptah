@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	clickhousedb "ptah.run/internal/dbschema/clickhouse"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -41,7 +42,7 @@ func executeClickHouseViewPlan(t *testing.T, db *sql.DB, statements []string) {
 
 func TestViewLifecycleRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	viewName := database + ".active_users"
 	_, err := db.ExecContext(

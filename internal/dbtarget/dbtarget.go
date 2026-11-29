@@ -189,10 +189,16 @@ const (
 	// ptah_refold by either spelling. MySQL refuses to start on such a data
 	// directory, and MariaDB starts.
 	MariaDBRefoldedServer
-	// ClickHouse2410 is the ClickHouse 24.10 server. Its ALTER TABLE parser
-	// rejects a trailing NULL in an added column's type even though CREATE
-	// TABLE accepts it. Running its metadata-upgrade tests against the current
-	// ClickHouse server would leave that released-server failure untested.
+	// ClickHouse2410 is the ClickHouse 24.10 server, the oldest release line
+	// Ptah certifies, reached with an account that may create and drop
+	// databases.
+	//
+	// It is an engine of its own because the release line is what it is for.
+	// Its ALTER TABLE parser rejects a trailing NULL in an added column's type
+	// that CREATE TABLE accepts, it has no CHECK GRANT, and it parses a float
+	// in an INSERT one unit in the last place away from the literal the newer
+	// lines store. A test pointed at ClickHouse alone leaves each of those
+	// untested.
 	ClickHouse2410
 	// PostgreSQLRefusingPool is the PostgreSQL server reached through a
 	// transaction-pooling proxy that refuses the search_path startup
@@ -472,10 +478,12 @@ var engineNames = map[Engine]string{
 	MariaDB:                "MariaDB",
 	MariaDBAdmin:           "MariaDB with an administrative account",
 	ClickHouse:             "ClickHouse",
+	ClickHouse2410:         "ClickHouse 24.10 server",
 	SQLServer:              "SQL Server",
 	CockroachDB:            "CockroachDB",
 	YugabyteDB:             "YugabyteDB",
 	Oracle:                 "Oracle",
+	OracleDev:              "Oracle account used as a dev database",
 	OracleAdmin:            "Oracle with an administrative account",
 	MySQLSocket:            "MySQL through its Unix socket",
 	MariaDBSocket:          "MariaDB through its Unix socket",
@@ -632,15 +640,16 @@ func mysqlNetworkDSN(address string) string {
 }
 
 // Engines returns every engine this package knows, in declaration order, so a
-// gate can enumerate them without repeating the list.
+// gate can enumerate them without repeating the list. An engine left out is an
+// engine whose variables the gates over this list do not know.
 func Engines() []Engine {
 	return []Engine{
-		PostgreSQL, MySQL, MySQLAdmin, MariaDB, MariaDBAdmin,
-		ClickHouse, SQLServer, CockroachDB, YugabyteDB,
+		PostgreSQL, MySQL, MySQLAdmin, PostgreSQLPooled, TimescaleDB, MariaDB, MariaDBAdmin,
+		ClickHouse, SQLServer, CockroachDB, YugabyteDB, Oracle, OracleDev, OracleAdmin,
 		MySQLSocket, MariaDBSocket, PostgreSQLAliased, PostgreSQLAlias,
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
-		MariaDBRefoldedServer,
+		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool,
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -15,16 +14,14 @@ import (
 	_ "github.com/microsoft/go-mssqldb" // registers the SQL Server driver for database/sql
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 )
 
 func openLiveSQLServerRealmDatabase(t *testing.T) *sql.DB {
 	c := qt.New(t)
 	t.Helper()
-	adminURL, configured := os.LookupEnv("PTAH_SQLSERVER_REALM_TEST_URL")
-	if !configured {
-		t.Skip("PTAH_SQLSERVER_REALM_TEST_URL is not configured")
-	}
+	adminURL := dbtarget.URL(t, dbtarget.SQLServer)
 	admin, err := sql.Open("sqlserver", adminURL)
 	c.Assert(err, qt.IsNil)
 	c.Assert(admin.PingContext(t.Context()), qt.IsNil)

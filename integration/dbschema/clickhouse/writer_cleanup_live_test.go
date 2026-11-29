@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -15,12 +14,13 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbschema/clickhouse"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 )
 
 func TestWriterDropDatabaseRealm_Live(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	writer := clickhouse.NewClickHouseWriter(db, database)
 
 	err := writer.DropDatabaseRealm(t.Context())
@@ -56,7 +56,7 @@ func TestWriterDropDatabaseRealm_Live(t *testing.T) {
 }
 
 func TestWriterDropDatabaseRealm_RejectsExternalDependencyLive(t *testing.T) {
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	writer := clickhouse.NewClickHouseWriter(db, database)
 	tests := []struct {
 		name            string
@@ -157,7 +157,7 @@ func TestWriterDropDatabaseRealm_RejectsLegacyServerLive(t *testing.T) {
 	c := qt.New(t)
 	db, database := openLiveClickHouseRealmDatabase(
 		t,
-		"PTAH_CLICKHOUSE_LEGACY_REALM_TEST_URL",
+		dbtarget.ClickHouse2410,
 	)
 	writer := clickhouse.NewClickHouseWriter(db, database)
 	table := sqlident.Qualified(platform.ClickHouse, database, "events")
@@ -185,13 +185,10 @@ func TestWriterDropDatabaseRealm_RejectsLegacyServerLive(t *testing.T) {
 	c.Assert(objectCount, qt.Equals, uint64(1))
 }
 
-func openLiveClickHouseRealmDatabase(t *testing.T, environmentVariable string) (*sql.DB, string) {
+func openLiveClickHouseRealmDatabase(t *testing.T, server dbtarget.Engine) (*sql.DB, string) {
 	c := qt.New(t)
 	t.Helper()
-	adminURL, configured := os.LookupEnv(environmentVariable)
-	if !configured {
-		t.Skip(environmentVariable + " is not configured")
-	}
+	adminURL := dbtarget.URL(t, server)
 
 	admin, err := sql.Open("clickhouse", adminURL)
 	c.Assert(err, qt.IsNil)

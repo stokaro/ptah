@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	clickhousedb "ptah.run/internal/dbschema/clickhouse"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 )
 
@@ -38,7 +38,7 @@ import (
 // read has to say so.
 func TestInnerTableSubtractionKeepsADeclaredDotNameLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	storedView := sqlident.Qualified(platform.ClickHouse, database, "user_counts")
 	decoyTable := sqlident.Qualified(platform.ClickHouse, database, ".inner.user_counts")
@@ -98,8 +98,8 @@ func TestInnerTableSubtractionKeepsADeclaredDotNameLive(t *testing.T) {
 // did. The test runs on both release lines CI starts, because the temporary
 // table is the server's and not Ptah's.
 func TestReadDuringARefreshLeavesItsTemporaryTableOutLive(t *testing.T) {
-	for _, server := range []string{"PTAH_CLICKHOUSE_REALM_TEST_URL", "PTAH_CLICKHOUSE_LEGACY_REALM_TEST_URL"} {
-		t.Run(server, func(t *testing.T) {
+	for _, server := range []dbtarget.Engine{dbtarget.ClickHouse, dbtarget.ClickHouse2410} {
+		t.Run(server.String(), func(t *testing.T) {
 			c := qt.New(t)
 			db, database := openLiveClickHouseRealmDatabase(t, server)
 			target := sqlident.Qualified(platform.ClickHouse, database, "totals")
@@ -169,7 +169,7 @@ func waitForRefreshTemporaryTables(c *qt.C, db *sql.DB, database string, want ui
 // deprecated-engine setting; a server that refuses it skips rather than passes.
 func TestDropAllTablesRemovesATargetNamedLikeInnerStorageLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseOrdinaryDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseOrdinaryDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	targetTable := sqlident.Qualified(platform.ClickHouse, database, ".inner.mv")
 	routingView := sqlident.Qualified(platform.ClickHouse, database, "mv")
@@ -203,13 +203,10 @@ func TestDropAllTablesRemovesATargetNamedLikeInnerStorageLive(t *testing.T) {
 // creating connection and the working one carry
 // allow_deprecated_database_ordinary; a server that refuses the engine skips the
 // test rather than passing it.
-func openLiveClickHouseOrdinaryDatabase(t *testing.T, environmentVariable string) (*sql.DB, string) {
+func openLiveClickHouseOrdinaryDatabase(t *testing.T, server dbtarget.Engine) (*sql.DB, string) {
 	c := qt.New(t)
 	t.Helper()
-	adminURL, configured := os.LookupEnv(environmentVariable)
-	if !configured {
-		t.Skip(environmentVariable + " is not configured")
-	}
+	adminURL := dbtarget.URL(t, server)
 
 	parsedAdmin, err := url.Parse(adminURL)
 	c.Assert(err, qt.IsNil)
