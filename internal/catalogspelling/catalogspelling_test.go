@@ -10,8 +10,8 @@ import (
 )
 
 // storedRead is an Oracle read holding a table created quoted, its folded
-// namesake, and a view, a materialized view, a sequence, a trigger and roles
-// created quoted, with an index and a foreign key over the quoted table, a
+// namesake, and a view, a materialized view, a sequence, a trigger, a routine
+// and roles created quoted, beside a routine created unquoted, with an index and a foreign key over the quoted table, a
 // role's folded namesake, a grant to the quoted role on the quoted table, and
 // a grant on a schema, whose name keeps its stored spelling.
 func storedRead() catalog.Database {
@@ -30,6 +30,7 @@ func storedRead() catalog.Database {
 		MatViews:        []catalog.MaterializedView{{Name: "mv1", Schema: "APP"}},
 		Sequences:       []catalog.Sequence{{Name: "s1", Schema: "APP"}},
 		Triggers:        []catalog.Trigger{{Name: "t1", Schema: "APP", Table: "orders"}},
+		Functions:       []catalog.Function{{Name: "MixedCase", Kind: "procedure", Schema: "APP"}, {Name: "PLAIN_F", Schema: "APP"}},
 		Roles:           []catalog.Role{{Name: "reader"}, {Name: "READER"}},
 		RolesOutOfScope: []catalog.Role{{Name: "writer"}},
 		RoleMemberships: []catalog.RoleMembership{{Role: "TEAM", Member: "reader"}},
@@ -67,6 +68,9 @@ func TestSpell_StoredOracleRead(t *testing.T) {
 	c.Assert(got.Sequences[0].Name, qt.Equals, `"s1"`)
 	c.Assert(got.Triggers[0].Name, qt.Equals, `"t1"`)
 	c.Assert(got.Triggers[0].Table, qt.Equals, `"orders"`)
+	c.Assert(got.Functions[0].Name, qt.Equals, `"MixedCase"`)
+	c.Assert(got.Functions[0].Schema, qt.Equals, "APP")
+	c.Assert(got.Functions[1].Name, qt.Equals, "PLAIN_F")
 	c.Assert(got.Roles[0].Name, qt.Equals, `"reader"`)
 	c.Assert(got.Roles[1].Name, qt.Equals, "READER")
 	c.Assert(got.RolesOutOfScope[0].Name, qt.Equals, `"writer"`)

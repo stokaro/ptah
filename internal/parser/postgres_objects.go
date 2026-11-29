@@ -74,6 +74,12 @@ func (p *Parser) applySequenceOption(sequence *ast.CreateSequenceNode, keyword s
 	case "CYCLE":
 		sequence.SetCycle(true)
 		return nil
+	case "NOCACHE":
+		if !p.target.grammar.Statements.SequenceNoCache {
+			return ptaherr.At(p.previous.Start, fmt.Errorf("unsupported CREATE SEQUENCE option: %s", keyword))
+		}
+		sequence.SetCache(0)
+		return nil
 	case "NO":
 		return p.applySequenceNoOption(sequence)
 	case "OWNED":

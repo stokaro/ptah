@@ -19,6 +19,7 @@ package oracleroutine
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // Language is the routine language this target runs.
@@ -161,15 +162,83 @@ func VolatilityFromCatalog(deterministic string) string {
 // cannot: `p IN VARCHAR2(50)` is PLS-00103, so the catalog's DATA_LENGTH and
 // DATA_PRECISION have nothing to put back.
 //
-// The result is lower-cased because Canonicalize lower-cases the declared side,
-// and the catalog reports every unquoted name folded to upper case.
+// The result is lower-cased outside double quotes because Canonicalize
+// lower-cases the declared side there, and the catalog reports every unquoted
+// name folded to upper case. dataType is the type as [TypeName] spells it.
 func Argument(name, mode, dataType string) string {
 	parts := []string{strings.ToLower(strings.TrimSpace(name))}
 	if spelled := ArgumentMode(mode); spelled != "" {
 		parts = append(parts, spelled)
 	}
-	parts = append(parts, strings.ToLower(strings.TrimSpace(dataType)))
+	parts = append(parts, lowerOutsideQuotes(strings.TrimSpace(dataType)))
 	return strings.Join(parts, " ")
+}
+
+// TypeName spells the type ALL_ARGUMENTS reports for a parameter or a result
+// the way a declaration in schema writes it.
+//
+// A built-in type is its DATA_TYPE, lower-cased. A user-defined type is not:
+// DATA_TYPE holds its kind, such as TABLE, VARRAY or OBJECT, and TYPE_OWNER,
+// TYPE_NAME and TYPE_SUBNAME hold its name, the subname naming a type declared
+// in a package. So a function declared `RETURN rv_nums` reads back as rv_nums
+// rather than table, and compares equal to its declaration. The owner is left
+// out where it is the schema read or PUBLIC, the owner the catalog reports for
+// a type reached through a public synonym, such as XMLTYPE. A part stored in
+// upper case is written bare and lower-cased, as Canonicalize writes the
+// declared side; any other part is quoted, as it was created. Measured on
+// 21.3 and 23.26.3.
+func TypeName(dataType, owner, name, subname, schema string) string {
+	if strings.TrimSpace(name) == "" {
+		return strings.ToLower(strings.TrimSpace(dataType))
+	}
+	var parts []string
+	if owner != "" && owner != schema && owner != "PUBLIC" {
+		parts = append(parts, typeNamePart(owner))
+	}
+	parts = append(parts, typeNamePart(name))
+	if subname != "" {
+		parts = append(parts, typeNamePart(subname))
+	}
+	return strings.Join(parts, ".")
+}
+
+// typeNamePart writes one part of a type's name: lower-cased where a bare
+// name reaches what the catalog stores, and quoted otherwise.
+func typeNamePart(stored string) string {
+	if storedBare(stored) {
+		return strings.ToLower(stored)
+	}
+	return `"` + strings.ReplaceAll(stored, `"`, `""`) + `"`
+}
+
+// storedBare reports whether stored is what an unquoted Oracle name folds to:
+// an upper-case letter, then upper-case letters, digits, _, $ and #.
+func storedBare(stored string) bool {
+	for index, char := range stored {
+		switch {
+		case char >= 'A' && char <= 'Z':
+		case index > 0 && (char >= '0' && char <= '9' || char == '_' || char == '$' || char == '#'):
+		default:
+			return false
+		}
+	}
+	return stored != ""
+}
+
+// lowerOutsideQuotes lower-cases text except inside double quotes.
+func lowerOutsideQuotes(text string) string {
+	var b strings.Builder
+	quoted := false
+	for _, char := range text {
+		if char == '"' {
+			quoted = !quoted
+		}
+		if !quoted {
+			char = unicode.ToLower(char)
+		}
+		b.WriteRune(char)
+	}
+	return b.String()
 }
 
 // ArgumentMode spells the catalog's IN_OUT value the way PL/SQL writes it.

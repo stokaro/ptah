@@ -45,10 +45,13 @@ ORDER BY p.object_name`
 // A formal parameter's type is unconstrained in PL/SQL -- `p IN VARCHAR2(50)`
 // is PLS-00103 -- so DATA_LENGTH, DATA_PRECISION and DATA_SCALE have nothing to
 // put back and are not read. That is what makes this simpler than the SQL
-// Server reader's routineTypeName, which has to rebuild every facet.
+// Server reader's routineTypeName, which has to rebuild every facet. A
+// user-defined type is named by TYPE_OWNER, TYPE_NAME and TYPE_SUBNAME, where
+// DATA_TYPE holds only its kind; see [oracleroutine.TypeName].
 const routineArgumentQuery = `
 SELECT a.object_name, a.position, NVL(a.argument_name, ' '),
-       NVL(a.data_type, ' '), NVL(a.in_out, ' ')
+       NVL(a.data_type, ' '), NVL(a.in_out, ' '),
+       NVL(a.type_owner, ' '), NVL(a.type_name, ' '), NVL(a.type_subname, ' ')
 FROM all_arguments a
 WHERE a.owner = :1
   AND a.package_name IS NULL
@@ -152,16 +155,18 @@ func (r *Reader) readRoutineArguments(ctx context.Context) (parameters, returns 
 	arguments := make(map[string][]string)
 	returns = make(map[string]string)
 	for rows.Next() {
-		var name, argumentName, dataType, inOut string
+		var name, argumentName, dataType, inOut, typeOwner, typeName, typeSubname string
 		var position int
-		if err := rows.Scan(&name, &position, &argumentName, &dataType, &inOut); err != nil {
+		if err := rows.Scan(&name, &position, &argumentName, &dataType, &inOut, &typeOwner, &typeName, &typeSubname); err != nil {
 			return nil, nil, err
 		}
+		spelled := oracleroutine.TypeName(dataType, strings.TrimSpace(typeOwner), strings.TrimSpace(typeName),
+			strings.TrimSpace(typeSubname), r.schema)
 		if position == 0 {
-			returns[name] = strings.ToLower(strings.TrimSpace(dataType))
+			returns[name] = spelled
 			continue
 		}
-		arguments[name] = append(arguments[name], oracleroutine.Argument(argumentName, inOut, dataType))
+		arguments[name] = append(arguments[name], oracleroutine.Argument(argumentName, inOut, spelled))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err

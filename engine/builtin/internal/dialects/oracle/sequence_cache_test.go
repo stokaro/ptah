@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
 )
 
@@ -49,4 +50,63 @@ func TestCreateSequence_LeavesAnUndeclaredCacheAlone(t *testing.T) {
 	sql := sequenceSQL(c, func(_ *ast.CreateSequenceNode) {})
 
 	c.Assert(sql, qt.Not(qt.Contains), "CACHE")
+}
+
+// TestSequenceCache_HappyPath pins the spelling of a cache of 0. Oracle answers
+// `CACHE 0` with ORA-04010 and stores NOCACHE as a CACHE_SIZE of 0, which is
+// what a read reports and what `schema inspect` writes back, measured on 21.3
+// and 23.26.3.
+func TestSequenceCache_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		node ast.Node
+		want string
+	}{
+		{name: "create with a cache of 0", node: ast.NewCreateSequence("s").SetCache(0), want: "CREATE SEQUENCE s NOCACHE;"},
+		{name: "create with a cache of 2", node: ast.NewCreateSequence("s").SetCache(2), want: "CREATE SEQUENCE s CACHE 2;"},
+		{name: "alter to a cache of 0", node: ast.NewAlterSequence("s").SetCache(0), want: "ALTER SEQUENCE s NOCACHE;"},
+		{name: "alter to a cache of 20", node: ast.NewAlterSequence("s").SetCache(20), want: "ALTER SEQUENCE s CACHE 20;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			sql, err := builtin.RenderSQL("oracle", test.node)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, test.want)
+		})
+	}
+}
+
+// TestSequenceCache_FailurePath refuses a size Oracle has no statement for:
+// `CACHE 1` and a negative size answer ORA-04010 as `CACHE 0` does.
+func TestSequenceCache_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		node    ast.Node
+		wantErr string
+	}{
+		{
+			name:    "create with a cache of 1",
+			node:    ast.NewCreateSequence("s").SetCache(1),
+			wantErr: `.*sequence "s" declares a cache of 1: Oracle caches at least 2 values \(ORA-04010\).*`,
+		},
+		{
+			name:    "alter to a negative cache",
+			node:    ast.NewAlterSequence("s").SetCache(-1),
+			wantErr: `.*sequence "s" declares a cache of -1: Oracle caches at least 2 values \(ORA-04010\).*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			sql, err := builtin.RenderSQL("oracle", test.node)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(sql, qt.Equals, "")
+		})
+	}
 }

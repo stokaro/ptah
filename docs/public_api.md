@@ -28,6 +28,10 @@ the object's ACL is NULL or spells it out. `Grant.OwnerDefault` and
 `Grant.OwnerRevoked` name those rows: no statement wrote them, so code that walks the
 grants as what somebody granted leaves them out.
 
+An Oracle read reports a grant on a package with `Grant.UndescribedObject` set. No
+read describes the package, so a comparison never removes the row because the other
+side lacks it, and a description leaves it out.
+
 A read reports a column's collation twice. `catalog.Column.Collate` (JSON
 `collate`) is the collation the column declares, empty where it takes the one it
 inherits: its table's on MySQL and MariaDB, its type's on PostgreSQL and
@@ -5529,7 +5533,8 @@ in place of a dialect's name:
   columns, rewritten types, and the names of unnamed constraints.
 - `Query`: how `core/query` spells what engines spell differently.
 - `Scripts`: how a script is cut into statements, including the grammar of
-  the bodies that hold statements of their own (`Bodies`).
+  the bodies that hold statements of their own (`Bodies`) and a line that
+  ends a statement and reaches no server (`TerminatorLine`).
 - `Literals`: how `migration/datadiff` writes a value as a literal.
 - `ManagedData`: how managed rows are compared and changed.
 - `Seeds`: how `migration/seeder` runs seed files and records them. Its

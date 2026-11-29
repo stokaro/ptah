@@ -1180,11 +1180,13 @@ func replayedColumnSequences(tables []catalog.Table) map[string]string {
 func convertGrants(dbGrants []catalog.Grant, replayed map[string]string) []schemamodel.Grant {
 	grants := make([]schemamodel.Grant, 0, len(dbGrants))
 	for _, dbGrant := range dbGrants {
-		if dbGrant.IsPartialRevoke || dbGrant.Implicit || dbGrant.Login {
+		if dbGrant.IsPartialRevoke || dbGrant.Implicit || dbGrant.Login || dbGrant.UndescribedObject {
 			// An implicit row is what an object holds because it exists, which
 			// the object's own declaration already implies. A login's grant
 			// names an account no statement of the description creates, so
 			// applied elsewhere it would be refused or reach another account.
+			// A grant on an undescribed object names an object no statement
+			// of the description creates, and is refused the same way.
 			continue
 		}
 		grants = append(grants, describedGrant(dbGrant, replayed))

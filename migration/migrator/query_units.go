@@ -176,11 +176,13 @@ func (g bodyGrammar) sourceStatements(sqlText string) []sqlutil.SourceStatement 
 	return statements
 }
 
-// refuse returns why a run must not start sqlText on a target with units, and
-// nil on every other target.
+// refuse returns why a run must not start sqlText: on a target with units,
+// what its units refuse; on every other target, a body that ends inside a
+// PL/SQL unit ([sqlutil.VerifyUnitsTerminated]), whose statements would
+// create the unit INVALID with the rest of the body inside it.
 func (g bodyGrammar) refuse(sqlText string) error {
 	if g.units == nil {
-		return nil
+		return sqlutil.VerifyUnitsTerminated(sqlText, g.dialect)
 	}
 	return g.units.refuse(sqlText)
 }

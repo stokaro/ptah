@@ -22,8 +22,8 @@ import (
 )
 
 // Spell returns read with every table, column, index, constraint, view,
-// materialized view, sequence, trigger and role name, the role and the object
-// of every grant, and every column a key or an index lists, written as
+// materialized view, sequence, trigger, routine and role name, the role and the
+// object of every grant, and every column a key or an index lists, written as
 // [sqlident.CatalogName] writes it for dialect.
 //
 // It changes nothing unless read.StoredNames is set and dialect's identifier
@@ -107,6 +107,10 @@ func Spell(read catalog.Database, dialect string) catalog.Database {
 	for index := range read.Triggers {
 		read.Triggers[index].Name = spell(read.Triggers[index].Name)
 		read.Triggers[index].Table = spell(read.Triggers[index].Table)
+	}
+	read.Functions = slices.Clone(read.Functions)
+	for index := range read.Functions {
+		read.Functions[index].Name = spell(read.Functions[index].Name)
 	}
 	return spellPrivileges(read, spell)
 }

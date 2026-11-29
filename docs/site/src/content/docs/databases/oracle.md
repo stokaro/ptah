@@ -98,10 +98,13 @@ A name read from the catalog is the stored spelling, and two spellings that
 differ only in case are two objects. A table created as `"orders"` is stored
 as `orders`, which is not what any bare name folds to, so Ptah keeps it apart
 from `ORDERS` and writes it quoted wherever a statement names it. The rule
-covers tables, columns, indexes, constraints, views, materialized views and
-sequences. Triggers follow it too, but the Oracle read does not report them,
-so a plan never names one. A catalog name that equals its upper-case fold is
-written bare:
+covers tables, columns, indexes, constraints, views, materialized views,
+sequences, functions and procedures. A procedure created as `"MixedCase"` is
+inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
+OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
+"MixedCase"`. Triggers follow the rule too, but the Oracle read does not report
+them, so a plan never names one. A catalog name that equals its upper-case fold
+is written bare:
 
 ```sql
 DROP TABLE "orders" PURGE;
@@ -117,6 +120,11 @@ Oracle stores as `READER`, so the next plan finds it and creates nothing, and
 `CREATE ROLE "reader"` is the role stored as `reader`, which is a different
 role. A grant read for a role or on a table created quoted is revoked by the
 quoted names, as in `REVOKE SELECT ON "orders" FROM "reader"`.
+
+Two declared roles that Oracle stores under one name, such as `App` and `APP`,
+or `app` and `"APP"`, are refused before anything runs, and the error names
+both spellings. Planned as two roles, the second `CREATE ROLE` would answer
+`ORA-01921` after the first had run. Measured on 21.3 and 23.26.3.
 
 A database used as the desired side keeps the same spelling. `schema diff
 --from` and `--to` on one account plan nothing, and `schema inspect --format
@@ -235,6 +243,13 @@ warning, since Oracle keeps no start to compare it with. The counter keeps its
 place, and the new start takes effect only where the sequence is created. A
 declared start it has not reached, above `LAST_NUMBER` for an ascending
 sequence, is a change, and the plan refuses it rather than move the counter.
+
+A sequence declared with a cache of 0 is written `NOCACHE`, and a SQL schema
+file for Oracle may write `NOCACHE` itself. Oracle stores it as a
+`CACHE_SIZE` of 0, which is how the read reports it and how `schema inspect`
+writes it back. Oracle answers `CACHE 0` and `CACHE 1` with `ORA-04010`, so a
+declared cache of 1 or below 0 is refused before anything runs: declare 0 for
+`NOCACHE`, or 2 or more. Measured on 21.3 and 23.26.3.
 
 ## What the 23 and 21 lines do differently
 
@@ -642,6 +657,14 @@ refused, because Oracle reports determinism as `YES` or `NO` only — `IMMUTABLE
 is the `DETERMINISTIC` clause and `VOLATILE` is its absence, and there is no
 third cell that does not either lie to a function-based index or diff forever.
 
+A parameter or a result may be a user-defined type, such as a nested table, a
+varray or an object type. The read names it as a declaration writes it:
+`rv_nums` for a type of the schema read, `pk.tt` for a type declared in a
+package, `sys.odcinumberlist` for a type of another schema, and `"MyColl"` for
+a type created under a quoted name. `ALL_ARGUMENTS` reports such a type's kind
+in `DATA_TYPE` and its name in `TYPE_OWNER`, `TYPE_NAME` and `TYPE_SUBNAME`, so a
+function declared `returns="rv_nums"` compares equal to the one it created.
+
 A standalone routine has no overloads. A schema that declares two functions, or
 two procedures, of one name with different parameters is refused before any
 statement is planned. Ptah writes `CREATE OR REPLACE`, and on Oracle 23.26 the
@@ -663,6 +686,29 @@ A `CREATE` handed to the server without it returns **no error at all** and
 leaves the object `INVALID`: `USER_TRIGGERS` still reports such a trigger
 `ENABLED`, and `USER_PROCEDURES` omits the routine. Ptah keeps that
 semicolon on every statement it sends.
+
+A migration file may keep the `/` lines of a script written for SQL*Plus or
+SQLcl; a desired-schema file may not, and `schema render` refuses one. A line
+holding only `/`, with nothing but spaces beside it, ends the statement before
+it and is sent nowhere, as those clients read it. A statement still open there
+ends there, and after a block whose semicolon already ended it the line ends
+nothing more.
+
+Without the line, a function, a procedure, a trigger, a package, a package body
+and a type body each end at the semicolon after the `END` of their outermost
+block. A package body runs past the `END` of each of its subprograms to the
+`END` of the package, and a compound trigger past the `END` of each timing
+point, such as `END BEFORE STATEMENT`. A call spec, such as `FUNCTION f RETURN
+NUMBER AS LANGUAGE JAVA NAME '...'`, holds no block and ends at its own
+semicolon, standalone or inside a package body. The `EDITIONABLE` and
+`NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
+are read past, so the text it returns for one unit applies as it comes.
+
+A migration that ends inside such a unit, such as a package body that lost
+its last `END`, is refused before its first statement runs, and the error
+names the unit's first line. Sent as written, the unit and every statement
+after it would be one statement, which Oracle creates `INVALID` without an
+error. Measured on 21.3 and 23.26.3.
 
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up
@@ -749,6 +795,14 @@ So Ptah refuses both ways of asking for it, before any statement runs:
 In both cases, to take an option a grantee holds, revoke the privilege and
 grant it again by hand, after checking who the grantee granted it to.
 
+A declared `GRANT ... WITH GRANT OPTION` is refused too. Oracle answers
+`ORA-01926` for a role, and a grant does not say whether its grantee is a role
+or a user, so the refusal names neither:
+
+```text
+oracle: grant to "u48" carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: the server refuses the option for a role (ORA-01926), and the grant does not say whether "u48" is a role or a user; declare the grant without WITH GRANT OPTION
+```
+
 ## Grants of ALL
 
 A declared `GRANT ALL ON t1 TO READER` is held once the role holds what
@@ -779,6 +833,13 @@ creates keeps them. A privilege on a routine that the schema does not declare
 is revoked from a role the schema creates, as on a table, and `ptah db read`
 prints one as `GRANT EXECUTE ON FN_DOUBLE TO READER;`. Measured on 21.3
 and 23.26.
+
+A SQL schema file may grant a privilege on a package it does not create, as
+`GRANT EXECUTE ON pkg TO READER`. The read finds the grant, so the next plan
+is empty. A privilege on a package that the schema does not grant is left in
+place, because no schema can declare the package, and a declared `REVOKE
+EXECUTE ON pkg FROM READER` takes it away. `ptah db read` prints no grant on
+a package, since nothing it prints creates one. Measured on 21.3 and 23.26.3.
 
 ## Versioned migrations
 

@@ -84,6 +84,8 @@ func TestGrantObjectTypeFor_SpellsAViewTheWayADeclarationDoes(t *testing.T) {
 }
 
 // TestReadRolesInto_DescribesWhatAPrivilegedAccountSees is the reading half.
+// A grant on a package is read and marked as one on an object no read
+// describes; a grant on a type is not read.
 func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringRoleCatalog)
@@ -105,6 +107,10 @@ func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 		{
 			Role: "APP_READER", Privilege: "SELECT", ObjectType: "TABLE",
 			ObjectName: "DOCS", GrantedBy: "APP",
+		},
+		{
+			Role: "APP_READER", Privilege: "EXECUTE", ObjectType: "TABLE",
+			ObjectName: "PK", GrantedBy: "APP", UndescribedObject: true,
 		},
 		{
 			Role: "APP_READER", Privilege: "EXECUTE", ObjectType: "TABLE",
@@ -202,7 +208,7 @@ func TestReadRolesInto_LeavesWideGrantsUnreadWhereSystemPrivilegesAreRefused(t *
 	c.Assert(reader.readRolesInto(t.Context(), schema), qt.IsNil)
 
 	c.Assert(schema.Roles, qt.HasLen, 7)
-	c.Assert(schema.Grants, qt.HasLen, len(grantRows().Rows))
+	c.Assert(schema.Grants, qt.HasLen, len(grantRowsAdmittedBy(grantQuery).Rows))
 	c.Assert(schema.WideGrants, qt.IsNil)
 	c.Assert(schema.NotDescribed.IsZero(), qt.IsTrue)
 }
@@ -336,16 +342,18 @@ func roleRows() dbtest.QueryResult {
 	}
 }
 
-// grantRows is one privilege on an object of each type the reader reads, in
-// the order the query sorts them.
+// grantRows is one privilege on an object of each type the reader reads, and
+// one on a type it does not, in the order the query sorts them.
 func grantRows() dbtest.QueryResult {
 	return dbtest.QueryResult{
 		Columns: []string{"GRANTEE", "PRIVILEGE", "TABLE_NAME", "GRANTABLE", "TYPE", "GRANTOR"},
 		Rows: [][]driver.Value{
 			{"APP_READER", "SELECT", "DOCS", "NO", "TABLE", "APP"},
+			{"APP_READER", "EXECUTE", "PK", "NO", "PACKAGE", "APP"},
 			{"APP_READER", "EXECUTE", "TALLY", "NO", "FUNCTION", "APP"},
 			{"APP_READER", "SELECT", "TITLES", "NO", "VIEW", "APP"},
 			{"APP_READER", "EXECUTE", "TOUCH", "NO", "PROCEDURE", "APP"},
+			{"APP_READER", "EXECUTE", "TT", "NO", "TYPE", "APP"},
 		},
 	}
 }

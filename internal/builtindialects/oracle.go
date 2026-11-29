@@ -100,7 +100,9 @@ func oracle() descriptor.Dialect {
 		Query: descriptor.Query{
 			OffsetFetch: true,
 		},
-		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesPLSQL},
+		// SQL*Plus and SQLcl run the statement before a line holding only /,
+		// which ends a PL/SQL block there and is sent to no server.
+		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesPLSQL, TerminatorLine: "/"},
 
 		// Migrations: what the migrator reads.
 		DDLTransactions: "no_transaction",
@@ -314,7 +316,7 @@ END;`,
 			},
 			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
-			Statements: descriptor.StatementGrammar{UserTypes: true},
+			Statements: descriptor.StatementGrammar{UserTypes: true, SequenceNoCache: true},
 			Forms: descriptor.StatementForms{
 				// The object privileges of more than one word on a table, a
 				// view and a sequence, as TABLE_PRIVILEGE_MAP lists them on

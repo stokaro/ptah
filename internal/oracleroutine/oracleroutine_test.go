@@ -307,3 +307,37 @@ func TestParameterCarriesDefault_FindsBothSpellings(t *testing.T) {
 		})
 	}
 }
+
+// TestTypeName_SpellsAUserDefinedTypeByItsName pins the spelling a read gives a
+// parameter's or a result's type, as ALL_ARGUMENTS reports it on 21.3 and
+// 23.26.3. DATA_TYPE holds a collection's or an object's kind. Spelled by it,
+// a function declared `RETURN rv_nums` reads back as `table` and is replaced
+// on every apply.
+func TestTypeName_SpellsAUserDefinedTypeByItsName(t *testing.T) {
+	tests := []struct {
+		name                               string
+		dataType, owner, typeName, typeSub string
+		want                               string
+	}{
+		{name: "a built-in type", dataType: "NUMBER", want: "number"},
+		{name: "a nested table of the schema", dataType: "TABLE", owner: "APP", typeName: "RV_NUMS", want: "rv_nums"},
+		{name: "an object of the schema", dataType: "OBJECT", owner: "APP", typeName: "PT", want: "pt"},
+		{name: "a varray created quoted", dataType: "VARRAY", owner: "APP", typeName: "MyColl", want: `"MyColl"`},
+		{name: "a type declared in a package", dataType: "TABLE", owner: "APP", typeName: "PK", typeSub: "TT", want: "pk.tt"},
+		{name: "a type of another schema", dataType: "VARRAY", owner: "SYS", typeName: "ODCINUMBERLIST", want: "sys.odcinumberlist"},
+		{name: "a type reached through a public synonym", dataType: "OPAQUE/XMLTYPE", owner: "PUBLIC", typeName: "XMLTYPE", want: "xmltype"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(oracleroutine.TypeName(test.dataType, test.owner, test.typeName, test.typeSub, "APP"), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestArgument_KeepsAQuotedTypeAsWritten lower-cases a parameter outside
+// quotes alone, as Canonicalize lower-cases the declared side.
+func TestArgument_KeepsAQuotedTypeAsWritten(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(oracleroutine.Argument("B", "IN", `"MyColl"`), qt.Equals, `b in "MyColl"`)
+}

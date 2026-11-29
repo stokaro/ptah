@@ -586,7 +586,7 @@ func renderIndexParts(parts []ast.IndexPart) []string {
 // INCREMENT BY 2 MAXVALUE 100 CACHE 5 CYCLE`. That is why
 // SequenceStartCounterOnly is false on both presets -- it names the restriction
 // Spanner has, where a bare name and a start counter are all a sequence takes.
-func sequenceOptions(start, increment, minValue, maxValue, cache *int64, cycle *bool) []string {
+func sequenceOptions(name string, start, increment, minValue, maxValue, cache *int64, cycle *bool) ([]string, error) {
 	var options []string
 	if start != nil {
 		options = append(options, fmt.Sprintf("START WITH %d", *start))
@@ -601,12 +601,33 @@ func sequenceOptions(start, increment, minValue, maxValue, cache *int64, cycle *
 		options = append(options, fmt.Sprintf("MAXVALUE %d", *maxValue))
 	}
 	if cache != nil {
-		options = append(options, fmt.Sprintf("CACHE %d", *cache))
+		clause, err := sequenceCache(name, *cache)
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, clause)
 	}
 	if cycle != nil && *cycle {
 		options = append(options, "CYCLE")
 	}
-	return options
+	return options, nil
+}
+
+// sequenceCache renders a declared cache size. A size of 0 is a sequence that
+// keeps no values in memory, which Oracle spells NOCACHE and reads back from
+// USER_SEQUENCES as a CACHE_SIZE of 0. `CACHE 0` and `CACHE 1` both answer
+// ORA-04010, measured on 21.3 and 23.26.3, so 0 has to be written as the
+// keyword, and 1 or a negative size has no statement at all.
+func sequenceCache(name string, cache int64) (string, error) {
+	switch {
+	case cache == 0:
+		return "NOCACHE", nil
+	case cache < 2:
+		return "", unsupportedFeaturef("sequence %q declares a cache of %d: Oracle caches at least 2 values "+
+			"(ORA-04010); declare a cache of 0 for NOCACHE, or 2 or more", name, cache)
+	default:
+		return fmt.Sprintf("CACHE %d", cache), nil
+	}
 }
 
 func escapeStringLiteral(s string) string {

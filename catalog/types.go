@@ -1673,8 +1673,8 @@ type Function struct {
 	// SQL Server reader sets it. Every other reader leaves it false, a
 	// PostgreSQL function declared RETURNS TABLE (...) included, and so does a
 	// function converted from a declaration rather than read from a database.
-	// Returns alone does not imply it: Oracle reports `table` as the return
-	// type of a function returning a nested-table collection, which takes the
+	// Returns alone does not imply it: a PostgreSQL function's TABLE (...)
+	// result, or an Oracle function returning a collection, takes the
 	// privileges of a function.
 	ReturnsTable bool `json:"returns_table,omitempty"`
 }
@@ -2170,6 +2170,16 @@ type Grant struct {
 	// removes it because the other side lacks it. A description leaves it
 	// out, since no statement it prints creates the login.
 	Login bool `json:"login,omitempty"`
+
+	// UndescribedObject marks a privilege on an object of a kind the read
+	// does not describe, which a declaration names in a grant the way it
+	// names a table: on Oracle, a package, as in `GRANT EXECUTE ON pkg TO r`.
+	// The row is reading context. A comparison reads it so that a declared
+	// grant it holds is not planned again and a revoke the declaration
+	// writes reaches it, and never removes it because the other side lacks
+	// it. A description leaves it out, since no statement it prints creates
+	// the object.
+	UndescribedObject bool `json:"undescribed_object,omitempty"`
 }
 
 // OwnerDefault reports whether the row is a privilege an object's owner holds

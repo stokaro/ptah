@@ -1,6 +1,8 @@
 package sqlutil
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -143,7 +145,14 @@ func SplitSQLStatements(sql string) []string {
 // per dialect: an Oracle PL/SQL routine keeps its internal semicolons AND its
 // closing one — the terminator after the final END belongs to the block, so it
 // stays part of the returned statement instead of being dropped like an
-// ordinary terminator.
+// ordinary terminator. On Oracle that holds for a function, a procedure, a
+// trigger, a package, a package body and a type body, each of which ends at
+// the END of its outermost block, past the END of every subprogram it holds;
+// a compound trigger ends past the END of each of its timing points. A call
+// spec, such as a function written AS LANGUAGE JAVA, holds no block and ends
+// at its own semicolon, which it keeps. A line holding only `/` ends the
+// statement before it, as SQL*Plus and SQLcl read it, and is not returned.
+// [VerifyUnitsTerminated] reports a script that ends inside such a unit.
 //
 // A provider's scanner decides where the engine's strings end and which
 // semicolons end a statement. The YDB provider's reads YQL: both quote styles
@@ -172,12 +181,46 @@ func SplitSQLStatementsForSession(sql, dialect string, caps capability.Capabilit
 }
 
 func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []string {
+	statements, _ := cutSQLStatements(sql, dialect, caps)
+	return statements
+}
+
+// ErrUnterminatedUnit reports a script that ends inside a PL/SQL unit; see
+// [VerifyUnitsTerminated].
+var ErrUnterminatedUnit = errors.New("the script ends inside a PL/SQL unit")
+
+// VerifyUnitsTerminated returns an error wrapping [ErrUnterminatedUnit] when
+// sql, cut as [SplitSQLStatementsForDialect] cuts it for dialect, ends inside
+// a PL/SQL unit: an Oracle package body whose last END is missing, or a call
+// spec without its semicolon. Cut anyway, the unit holds every statement after
+// it, and the server compiles it with errors and reports it created, so a
+// caller that runs a script refuses it before the first statement instead.
+// The error names the first line of the unit. VerifyUnitsTerminated returns
+// nil when every unit ends, at its semicolon or at a terminator line, and for
+// a dialect whose descriptor declares no PL/SQL bodies.
+func VerifyUnitsTerminated(sql, dialect string) error {
+	dialect = lexicalDialect(dialect)
+	_, unterminated := cutSQLStatements(sql, dialect, capability.Capabilities{})
+	if unterminated == "" {
+		return nil
+	}
+	first, _, _ := strings.Cut(unterminated, "\n")
+	if line := scriptFacts.Get(dialect).scripts.TerminatorLine; line != "" {
+		return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon, or with a line holding only %s",
+			ErrUnterminatedUnit, strings.TrimSpace(first), line)
+	}
+	return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon", ErrUnterminatedUnit, strings.TrimSpace(first))
+}
+
+// cutSQLStatements is [splitSQLStatements], and also returns the text of a
+// PL/SQL unit the script ends inside, or "" when it ends inside none.
+func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]string, string) {
 	if strings.TrimSpace(sql) == "" {
-		return make([]string, 0)
+		return make([]string, 0), ""
 	}
 	if sqlserverbatch.Reads(dialect) {
 		statements, _ := splitTransactSQL(sql, dialect, caps)
-		return statements
+		return statements, ""
 	}
 
 	sql = normalizeClientDelimitersFor(sql, dialect, caps)
@@ -191,8 +234,9 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 	var currentStatement strings.Builder
 	state := sqlcompound.New(dialect)
 	separator := batchSeparator(dialect)
-	// skippingLine drops the rest of a line: a batch separator's, and a
-	// dump restriction's ([dumprestriction.Opens]).
+	terminatorLine := scriptFacts.Get(dialect).scripts.TerminatorLine
+	// skippingLine drops the rest of a line: a batch separator's, a
+	// terminator line's, and a dump restriction's ([dumprestriction.Opens]).
 	skippingLine := false
 	// started reports a token of the current statement other than whitespace
 	// and comments, so a dump restriction is recognized only before one.
@@ -211,6 +255,11 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 		}
 		if !started && dumprestriction.Opens(token, *lexr) {
 			skippingLine = true
+			continue
+		}
+		if endsAtTerminatorLine(sql, token, terminatorLine) {
+			statements = endStatement(statements, &currentStatement, &state)
+			skippingLine, started = true, false
 			continue
 		}
 		started = started || !isTrivia(token)
@@ -240,12 +289,7 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 			}
 
 			// Found a statement terminator - add current statement if not empty
-			stmt := strings.TrimSpace(currentStatement.String())
-			if stmt != "" {
-				statements = append(statements, stmt)
-			}
-			currentStatement.Reset()
-			state.Reset()
+			statements = endStatement(statements, &currentStatement, &state)
 			started = false
 		} else {
 			observeToken(&state, token)
@@ -259,12 +303,27 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 	if stmt != "" {
 		statements = append(statements, stmt)
 	}
+	unterminated := ""
+	if state.Unterminated() {
+		unterminated = stmt
+	}
 
 	// Ensure we always return a non-nil slice
 	if statements == nil {
-		return make([]string, 0)
+		return make([]string, 0), unterminated
 	}
 
+	return statements, unterminated
+}
+
+// endStatement appends the statement current holds to statements, unless it
+// holds only white space, and starts the next one.
+func endStatement(statements []string, current *strings.Builder, state *sqlcompound.State) []string {
+	if stmt := strings.TrimSpace(current.String()); stmt != "" {
+		statements = append(statements, stmt)
+	}
+	current.Reset()
+	state.Reset()
 	return statements
 }
 
@@ -387,6 +446,14 @@ func observeToken(state *sqlcompound.State, token lexer.Token) {
 	case lexer.TokenOperator:
 		state.Symbol(token.Value)
 	}
+}
+
+// endsAtTerminatorLine reports whether token opens the dialect's terminator
+// line (descriptor.Scripts.TerminatorLine), such as the `/` alone on its line
+// that ends a statement in SQL*Plus. The statement before it ends there, and
+// the line is sent nowhere.
+func endsAtTerminatorLine(sql string, token lexer.Token, terminator string) bool {
+	return terminator != "" && !isTrivia(token) && sqlbatch.TerminatorLineAt(sql, token.Start, terminator)
 }
 
 // endsLine reports whether token ends a line: whitespace or a comment that

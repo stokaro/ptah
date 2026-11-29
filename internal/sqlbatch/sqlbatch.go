@@ -1,5 +1,6 @@
 // Package sqlbatch recognizes a client batch separator, such as SQL Server's
-// GO, where it stands on a line of its own.
+// GO, and a client terminator line, such as the `/` of SQL*Plus, where it
+// stands on a line of its own.
 //
 // Three readers cut a script at the separator: the statement splitter of
 // core/sqlutil, which decides what the migrator runs; the shared DDL parser,
@@ -27,6 +28,18 @@ func SeparatorAt(input string, start, end int) (count int, ok bool) {
 		return 0, false
 	}
 	return trailerCount(input, end)
+}
+
+// TerminatorLineAt reports whether terminator starts at input[start:] and
+// stands alone on its line, with nothing but spaces and tabs before it and
+// after it, as SQL*Plus reads the `/` that runs the statement before it. An
+// empty terminator stands nowhere.
+func TerminatorLineAt(input string, start int, terminator string) bool {
+	if terminator == "" || !strings.HasPrefix(input[start:], terminator) || !linePrefixIsEmpty(input, start) {
+		return false
+	}
+	end := skipHorizontalSpace(input, start+len(terminator))
+	return end == len(input) || input[end] == '\n' || input[end] == '\r'
 }
 
 func linePrefixIsEmpty(input string, start int) bool {

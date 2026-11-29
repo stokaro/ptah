@@ -171,6 +171,40 @@ func TestValidateDesiredSchema_SQLServerRoleNamesakes_FailurePath(t *testing.T) 
 	}
 }
 
+// TestValidateDesiredSchema_OracleRoleNamesakes_FailurePath declares two roles
+// Oracle stores under one name. It folds an unquoted name to upper case, so
+// App, APP and "APP" are each the role APP, and the second CREATE ROLE answers
+// ORA-01921 after the first has run.
+func TestValidateDesiredSchema_OracleRoleNamesakes_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		desired *schemamodel.Database
+		want    string
+	}{
+		{
+			name:    "two unquoted roles whose names differ only in case",
+			desired: twoRoles("App", "APP"),
+			want:    `target roles App and APP may have the same catalog identity`,
+		},
+		{
+			name:    "an unquoted role beside its quoted upper-case spelling",
+			desired: twoRoles("app", `"APP"`),
+			want:    `target roles app and "APP" may have the same catalog identity`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+				catalog.ServerInfo{Dialect: platform.Oracle})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(err, qt.ErrorMatches, `.*`+test.want+`.*`)
+		})
+	}
+}
+
 // TestCompareWithDatabase_SQLServerRoleNamesakes_FailurePath declares App and
 // APP on a server that reads them as one role.
 func TestCompareWithDatabase_SQLServerRoleNamesakes_FailurePath(t *testing.T) {
@@ -195,11 +229,9 @@ func TestValidateDesiredSchema_RoleNames_HappyPath(t *testing.T) {
 		{name: "two ASCII roles offline", dialect: platform.SQLServer, desired: twoRoles("reader", "writer")},
 		{name: "one role declared twice", dialect: platform.SQLServer, desired: twoRoles("App", "App")},
 		{name: "PostgreSQL roles that differ only in case", dialect: platform.Postgres, desired: twoRoles("App", "APP")},
-		// Oracle stores an unquoted role name in upper case, and the
-		// comparison keys a role by that name, so App and APP declare the one
-		// role APP twice. An Oracle role carries no attributes, so nothing
-		// differs between the two declarations.
-		{name: "an Oracle role declared under two cases", dialect: platform.Oracle, desired: twoRoles("App", "APP")},
+		// Oracle keeps the case of a quoted role name, so "App" is stored as
+		// App and APP as APP: two roles.
+		{name: "an Oracle quoted role beside its upper-case namesake", dialect: platform.Oracle, desired: twoRoles(`"App"`, "APP")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

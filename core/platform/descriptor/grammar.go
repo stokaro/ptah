@@ -506,6 +506,11 @@ type StatementGrammar struct {
 	// target needs its argument types, as PostgreSQL resolves an overload by
 	// them.
 	RoutineGrantsByName bool `json:"routine_grants_by_name,omitempty"`
+	// SequenceNoCache reports that CREATE SEQUENCE takes NOCACHE, a sequence
+	// that keeps no values in memory, as Oracle writes it. The parser reads it
+	// as a cache of 0, which is what such an engine's catalog reports for it.
+	// Without it NOCACHE is refused.
+	SequenceNoCache bool `json:"sequence_no_cache,omitempty"`
 }
 
 // StatementForms states the statements the parser reads as the engine writes them,

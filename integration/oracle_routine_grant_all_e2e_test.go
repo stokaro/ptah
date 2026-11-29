@@ -68,10 +68,9 @@ func TestSchemaApplyOracleGrantAllOnARoutineE2E(t *testing.T) {
 // A declared GRANT ALL on an Oracle function returning a nested-table
 // collection compares with the function's list, though the catalog reports the
 // function's return type as table: the role holds what ALL gives on a function
-// after every apply, and a member reads the function's rows. Every plan
-// replaces the function, because the read spells its return type table where
-// the declaration spells RV_NUMS, so every apply drops it, creates it and
-// grants back what the role held.
+// after every apply, and a member reads the function's rows. The read names
+// the return type RV_NUMS, as the declaration does, so the applies after the
+// first plan nothing on the function and the next plan is empty.
 func TestSchemaApplyOracleGrantAllOnACollectionFunctionE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccount(c)
@@ -81,14 +80,20 @@ func TestSchemaApplyOracleGrantAllOnACollectionFunctionE2E(t *testing.T) {
 		`//ptah:schema:function name="rt" returns="RV_NUMS" language="plsql" body="BEGIN RETURN RV_NUMS(1); END;"`,
 		"CREATE ROLE {role};\nGRANT ALL ON rt TO {role};\n")
 
-	for range 3 {
+	created := apply("--auto-approve")
+	c.Assert(created.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", created.Stdout, created.Stderr))
+	c.Assert(created.Stdout, qt.Contains, "CREATE OR REPLACE FUNCTION")
+	for range 2 {
 		applied := apply("--auto-approve")
 
 		c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-		c.Assert(applied.Stdout, qt.Contains, "CREATE OR REPLACE FUNCTION")
+		c.Assert(applied.Stdout, qt.Not(qt.Contains), "FUNCTION")
 		c.Assert(applied.Stdout, qt.Not(qt.Contains), "REVOKE")
 		c.Assert(oracleRoutinePrivilegesOf(c, account.owner, account.role, account.name), qt.DeepEquals, []string{"DEBUG", "EXECUTE"})
 	}
+	settled := apply("--dry-run")
+	c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", settled.Stdout, settled.Stderr))
+	c.Assert(settled.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
 	var values int
 	c.Assert(account.member.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM TABLE("+account.name+".rt())").Scan(&values), qt.IsNil)
 	c.Assert(values, qt.Equals, 1)

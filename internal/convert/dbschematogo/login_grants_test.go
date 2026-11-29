@@ -38,3 +38,24 @@ func TestConvertDBSchemaToGoSchema_ALoginsGrantIsNotDescribed(t *testing.T) {
 		})
 	}
 }
+
+// TestConvertDBSchemaToGoSchema_AGrantOnAnUndescribedObjectIsNotDescribed is
+// a privilege on an Oracle package. No statement of the description creates
+// the package, so a GRANT on it would be refused where the package is absent.
+// A grant on a table beside it stays.
+func TestConvertDBSchemaToGoSchema_AGrantOnAnUndescribedObjectIsNotDescribed(t *testing.T) {
+	c := qt.New(t)
+	read := &catalog.Database{
+		Roles: []catalog.Role{{Name: "READER"}},
+		Grants: []catalog.Grant{
+			{Role: "READER", Privilege: "EXECUTE", ObjectType: "TABLE", ObjectName: "PK", UndescribedObject: true},
+			{Role: "READER", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "T1"},
+		},
+	}
+
+	db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, platform.Oracle, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Grants, qt.HasLen, 1)
+	c.Assert(db.Grants[0].OnTable, qt.Equals, "T1")
+}

@@ -82,6 +82,8 @@ func TestNewRegistry_LexicalScriptsAndReach_FailurePath(t *testing.T) {
 			wantErr: `invalid dialect descriptor: dialect "alpha": line comment marker "--" is empty or the standard one`},
 		{name: "an undeclared body grammar", dialect: with(func(d *descriptor.Dialect) { d.Scripts.Bodies = "pgsql" }),
 			wantErr: `invalid dialect descriptor: dialect "alpha": bodies "pgsql" is not one of .*`},
+		{name: "a terminator line holding white space", dialect: with(func(d *descriptor.Dialect) { d.Scripts.TerminatorLine = "/ /" }),
+			wantErr: `invalid dialect descriptor: dialect "alpha": terminator line "/ /" holds white space, which a line standing alone cannot`},
 		{name: "reach names without a construct", dialect: with(func(d *descriptor.Dialect) {
 			d.Reach.TableFunctions = descriptor.ReachCalls{Reach: "reaches out", Names: []string{"FETCH_URL"}}
 		}),

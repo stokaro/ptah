@@ -44,9 +44,11 @@ func accountCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, er
 			{"RT", "FUNCTION", "DEFINER", "NO"},
 		}}, nil
 	case strings.Contains(folded, "from all_arguments"):
-		return dbtest.QueryResult{Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT"}, Rows: [][]driver.Value{
-			{"RT", int64(0), " ", "NUMBER", "OUT"},
-			{"RT", int64(1), "X", "NUMBER", "IN"},
+		return dbtest.QueryResult{Columns: []string{
+			"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME",
+		}, Rows: [][]driver.Value{
+			{"RT", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
+			{"RT", int64(1), "X", "NUMBER", "IN", " ", " ", " "},
 		}}, nil
 	case strings.Contains(folded, "from all_source"):
 		return dbtest.QueryResult{Columns: []string{"NAME", "TYPE", "TEXT"}, Rows: [][]driver.Value{

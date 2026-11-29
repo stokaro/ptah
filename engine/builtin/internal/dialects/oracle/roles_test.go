@@ -74,14 +74,17 @@ func TestOracleRoleStatements(t *testing.T) {
 			want: "GRANT CREATE SESSION TO app_reader;",
 		},
 		{
-			// The engine's own refusal: ORA-01926, measured. Emitting it would
-			// render a statement the server rejects, so the plan would fail
-			// halfway through instead of before it started.
-			name: "WITH GRANT OPTION to a role is refused by the engine",
+			// The engine's own refusal for a role: ORA-01926, measured.
+			// Emitting it would render a statement the server rejects, so the
+			// plan would fail halfway through instead of before it started.
+			// The grantee may be a user, so the refusal calls it neither.
+			name: "WITH GRANT OPTION is refused",
 			node: &ast.GrantPrivilegeNode{
-				Role: "app_reader", Privileges: []string{"SELECT"}, ObjectName: "users", WithOption: true,
+				Role: "u48", Privileges: []string{"SELECT"}, ObjectName: "users", WithOption: true,
 			},
-			wantErr: "ORA-01926",
+			wantErr: `grant to "u48" carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: ` +
+				`the server refuses the option for a role (ORA-01926), and the grant does not say whether "u48" ` +
+				`is a role or a user; declare the grant without WITH GRANT OPTION`,
 		},
 		{
 			name: "the revoke mirrors the grant",

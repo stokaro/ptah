@@ -266,7 +266,7 @@ func appendDeny(database *schemamodel.Database, node *ast.DenyPrivilegeNode, sou
 
 // refuseGrantOptionRevoke refuses a REVOKE GRANT OPTION FOR read for a
 // server that has no statement taking the grant option alone; see
-// [descriptor.Descriptor.GrantOptionRevokedWithPrivilege].
+// [descriptor.Dialect.GrantOptionRevokedWithPrivilege].
 func refuseGrantOptionRevoke(revoked schemamodel.Grant, target string, privileges []string, sourcePlatform string) error {
 	facts := factsOf(sourcePlatform)
 	if !facts.grantOptionRevokedWithPrivilege {

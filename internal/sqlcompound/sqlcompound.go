@@ -18,8 +18,10 @@
 // keyword, so a caller that keeps its quotes in the text passes it through
 // safely, and one that strips them must not.
 //
-// YQL needs punctuation as well, because a lambda's body sits between braces,
-// so a scanner that splits YQL also feeds [State.Symbol] every operator token.
+// YQL and PL/SQL need punctuation as well, so a scanner also feeds
+// [State.Symbol] every operator token. A YQL lambda's body sits between
+// braces. Inside a PL/SQL unit, parentheses hold a subprogram's parameters,
+// where the AS of CAST(x AS t) and the IS of a default's IS NULL open nothing.
 // For every other grammar Symbol does nothing.
 //
 // Which grammar a dialect's bodies are written in is the dialect
@@ -50,8 +52,15 @@ type State struct {
 	// it is kept until the closing END even before any BEGIN is seen.
 	routineBodyOpener bool
 	// plsqlBody narrows that to the PL/SQL case, where the semicolon after the
-	// closing END belongs to the block rather than to the client.
+	// closing END belongs to the block rather than to the client. Its blocks
+	// are followed by blocks rather than by the counters below.
 	plsqlBody bool
+	blocks    plsqlBlocks
+	// pendingBody holds the IS or AS of a PL/SQL function or procedure until
+	// the word after it says whether it opens a body or a call spec.
+	pendingBody bool
+	// pendingCompound holds a trigger's COMPOUND until the TRIGGER after it.
+	pendingCompound bool
 	// terminatorBelongsToStatement is set for the one semicolon that closed a
 	// PL/SQL routine, so a flush can write it back before the reset.
 	terminatorBelongsToStatement bool
@@ -182,6 +191,10 @@ func (s *State) Word(value string) {
 		s.transactSQLWord(value)
 		return
 	}
+	if s.plsqlBody {
+		s.blocks.word(value)
+		return
+	}
 
 	switch value {
 	case "CASE":
@@ -252,12 +265,19 @@ func (s *State) transactSQLWord(value string) {
 	}
 }
 
-// Symbol feeds one punctuation token, such as `{` or `)`. Only YQL reads
-// punctuation, for the braces around a lambda's body; for every other grammar
-// it does nothing.
+// Symbol feeds one punctuation token, such as `{` or `)`. YQL reads the
+// braces around a lambda's body. Inside a PL/SQL unit, PL/SQL reads
+// parentheses, inside which an IS or an AS opens no block. For every other
+// grammar, and before a PL/SQL unit's body opens, it does nothing: a
+// standalone routine's parameters hold no IS or AS that could open its body
+// early and still compile, since a call spec, the one body an early opening
+// would leave open, takes no parameter default.
 func (s *State) Symbol(value string) {
-	if s.bodies == descriptor.BodiesYQL {
+	switch {
+	case s.bodies == descriptor.BodiesYQL:
 		s.yql.symbol(value)
+	case s.plsqlBody:
+		s.blocks.symbol(value)
 	}
 }
 
@@ -287,44 +307,126 @@ func (s *State) observeCreatePrefix(value string) {
 		if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
 			return
 		}
+		// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
+		// BODY, and NONEDITIONABLE takes the same place.
+		if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
+			return
+		}
 		s.createPrefix = createPrefixNone
 		return
 
 	case createPrefixCreateObject:
+		// A PL/SQL TYPE holds statements only in its BODY. `CREATE TYPE t AS
+		// OBJECT (...)` is a declaration whose AS opens nothing.
+		if s.createObject == "TYPE" && value != "BODY" {
+			s.createPrefix = createPrefixNone
+			return
+		}
 		s.createPrefix = createPrefixCreateObjectBeforeBody
+		// A quoted name is not a word, so in CREATE PACKAGE "S"."P" AS the
+		// word after the object kind is already the one that opens the body.
+		if s.plsql() && (value == "IS" || value == "AS") {
+			s.observePLSQLBeforeBody(value)
+		}
 		return
 
 	case createPrefixCreateObjectBeforeBody:
-		if s.transactSQLRoutineObject() && value == "AS" {
-			s.inCompoundCreate = true
-			s.routineBodyOpener = true
-			s.pendingEndKeyword = false
-			return
-		}
-		// PL/SQL opens a routine body with IS or AS, and what follows may be a
-		// declaration section rather than BEGIN. Waiting for BEGIN split
-		// `FUNCTION f RETURN NUMBER IS x NUMBER := 0; BEGIN ... END;` at the
-		// semicolon after the declaration, and the four fragments that came out
-		// are four statements the server refuses.
-		if s.plsqlRoutineObject() && (value == "IS" || value == "AS") {
-			s.inCompoundCreate = true
-			s.routineBodyOpener = true
-			s.plsqlBody = true
-			s.pendingEndKeyword = false
-			return
-		}
-		if value == "BEGIN" {
-			s.inCompoundCreate = true
-			s.compoundDepth = 1
-			s.pendingEndKeyword = false
-			// A trigger reaches the body this way rather than through the arm
-			// above: its header carries no IS. The block still ends with the
-			// semicolon that belongs to it, and a trigger handed over without
-			// one is created INVALID -- measured, and invisible from
-			// USER_TRIGGERS, which reports it ENABLED all the same.
-			s.plsqlBody = s.plsql()
-		}
+		s.observeBeforeBody(value)
+	}
+}
+
+// observeBeforeBody watches the words of a compound CREATE after its object
+// kind for the one that opens the body.
+func (s *State) observeBeforeBody(value string) {
+	if s.transactSQLRoutineObject() && value == "AS" {
+		s.inCompoundCreate = true
+		s.routineBodyOpener = true
+		s.pendingEndKeyword = false
 		return
+	}
+	if s.plsql() {
+		s.observePLSQLBeforeBody(value)
+		return
+	}
+	if value == "BEGIN" {
+		s.inCompoundCreate = true
+		s.compoundDepth = 1
+		s.pendingEndKeyword = false
+	}
+}
+
+// observePLSQLBeforeBody watches the header of a PL/SQL CREATE for the word
+// that opens its body.
+func (s *State) observePLSQLBeforeBody(value string) {
+	if s.pendingBody {
+		s.pendingBody = false
+		if plsqlCallSpec(value) {
+			// A call spec: the routine's body is Java, C or an MLE module, so
+			// it holds no block and ends at its semicolon, which belongs to it
+			// as the semicolon after a block's END does.
+			s.openPLSQL(true)
+			s.blocks.open = nil
+			return
+		}
+		s.openPLSQL(true)
+		s.blocks.word(value)
+		return
+	}
+	// PL/SQL opens a routine body with IS or AS, and what follows may be a
+	// declaration section rather than BEGIN. Waiting for BEGIN splits
+	// `FUNCTION f RETURN NUMBER IS x NUMBER := 0; BEGIN ... END;` at the
+	// semicolon after the declaration, and the four fragments that come out
+	// are four statements the server refuses.
+	if s.plsqlRoutineObject() && (value == "IS" || value == "AS") {
+		if s.createObject == "FUNCTION" || s.createObject == "PROCEDURE" {
+			s.pendingBody = true
+			return
+		}
+		s.openPLSQL(true)
+		return
+	}
+	// A compound trigger's body follows COMPOUND TRIGGER: a declaration
+	// section and timing points such as BEFORE STATEMENT IS ... END BEFORE
+	// STATEMENT, closed by the END of the trigger.
+	if s.createObject == "TRIGGER" && s.pendingCompound && value == "TRIGGER" {
+		s.pendingCompound = false
+		s.openPLSQL(true)
+		s.blocks.compound = true
+		return
+	}
+	s.pendingCompound = s.createObject == "TRIGGER" && value == "COMPOUND"
+	// A trigger reaches its body through BEGIN, or through DECLARE when
+	// it has a declaration section. Its block ends with the semicolon
+	// that belongs to it, and a trigger handed over without one is
+	// created INVALID -- measured, and invisible from USER_TRIGGERS,
+	// which reports it ENABLED all the same.
+	if value == "BEGIN" || value == "DECLARE" {
+		s.openPLSQL(value == "DECLARE")
+	}
+}
+
+// openPLSQL enters the body of a PL/SQL CREATE with its outermost block open:
+// in its declaration section when IS, AS or DECLARE opened it, and past it
+// when BEGIN did.
+func (s *State) openPLSQL(declaring bool) {
+	s.inCompoundCreate = true
+	s.routineBodyOpener = true
+	s.plsqlBody = true
+	s.blocks = plsqlBlocks{open: []bool{declaring}}
+}
+
+// plsqlCallSpec reports whether value, the word after a subprogram's IS or
+// AS, starts a call spec: LANGUAGE JAVA, LANGUAGE C, EXTERNAL, or an MLE
+// module. A call spec holds no block, so it ends at its own semicolon, which
+// is part of its text: sent without it, a standalone call spec is created
+// INVALID with PLS-00103, as a block sent without the semicolon after its END
+// is.
+func plsqlCallSpec(value string) bool {
+	switch value {
+	case "LANGUAGE", "EXTERNAL", "MLE":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -334,6 +436,8 @@ func (s State) isCompoundCreateObject(value string) bool {
 		return true
 	case "PROC":
 		return s.transactSQL()
+	case "PACKAGE", "TYPE":
+		return s.plsql()
 	default:
 		return false
 	}
@@ -345,7 +449,9 @@ func (s State) transactSQLRoutineObject() bool {
 }
 
 // plsqlRoutineObject reports whether the CREATE being scanned is one whose
-// body PL/SQL opens with IS or AS.
+// body PL/SQL opens with IS or AS: a function, a procedure, a package, a
+// package body or a type body. A function's or a procedure's IS or AS may
+// start a call spec instead, which opens no body; see [plsqlCallSpec].
 //
 // A TRIGGER is not in the set, and it is the one exclusion worth stating. Its
 // body is opened by BEGIN, which is why Oracle triggers split correctly before
@@ -355,8 +461,177 @@ func (s State) transactSQLRoutineObject() bool {
 // keep every semicolon after it and swallow the rest of the file into one
 // statement.
 func (s State) plsqlRoutineObject() bool {
-	return s.plsql() &&
-		(s.createObject == "FUNCTION" || s.createObject == "PROCEDURE")
+	if !s.plsql() {
+		return false
+	}
+	switch s.createObject {
+	case "FUNCTION", "PROCEDURE", "PACKAGE", "TYPE":
+		return true
+	default:
+		return false
+	}
+}
+
+// plsqlBlocks follows the blocks of a PL/SQL body, so the semicolon after the
+// END that closes the outermost one, and no earlier one, ends the CREATE.
+//
+// A block is opened by the IS or AS of a subprogram, by DECLARE or by BEGIN,
+// and closed by END. The BEGIN that follows a block's declaration section
+// opens no block of its own: it moves the block from its declarations to its
+// statements. So a package body, whose subprograms each open and close a
+// block of their own, ends at the END of the package, as does a package
+// without an initialization section, which has no BEGIN at all.
+//
+// IS and AS open a block only after FUNCTION or PROCEDURE and before the next
+// semicolon, outside parentheses: elsewhere they are a cursor's or a type's
+// IS, an alias's AS, a CAST's AS in a parameter's default, or a condition's IS
+// NULL. The AS of a constructor's RETURN SELF AS RESULT opens nothing either.
+// Neither opens a block when the next word starts a call spec, as in FUNCTION
+// f RETURN NUMBER AS LANGUAGE JAVA NAME '...'. A subprogram declared without a
+// body, as a package specification or a forward declaration declares one,
+// ends at its semicolon and opens nothing.
+//
+// In a compound trigger, a timing point such as BEFORE STATEMENT or AFTER
+// EACH ROW, written as the first word of a declaration in the trigger's own
+// section, opens a block with its IS, closed by END BEFORE STATEMENT.
+//
+// A conditional compilation directive's $IF, $THEN, $ELSE and $END are words
+// of their own to every scanner that feeds this state, never IF or END, so
+// they open and close nothing.
+type plsqlBlocks struct {
+	// open holds one entry per open block, the innermost last, true while
+	// the block is still in its declaration section.
+	open []bool
+	// cases counts the CASE expressions and statements open, whose END
+	// closes no block.
+	cases int
+	// pendingEnd holds an END until the word after it says whether it closes
+	// a block: END IF and END LOOP do not.
+	pendingEnd bool
+	// pendingCaseEnd holds the END of a CASE, so the CASE of END CASE opens
+	// none.
+	pendingCaseEnd bool
+	// subprogram records FUNCTION or PROCEDURE since the last semicolon.
+	subprogram bool
+	// parens counts the parentheses open since the last semicolon.
+	parens int
+	// previous is the word read last, so the AS after SELF opens nothing.
+	previous string
+	// words counts the words read since the outermost block opened or since
+	// the last semicolon, so a timing point is known by being the first.
+	words int
+	// pendingOpen holds a subprogram's IS or AS until the word after it says
+	// whether it opens a block or starts a call spec.
+	pendingOpen bool
+	// compound reports a compound trigger, whose timing points open blocks.
+	compound bool
+}
+
+func (b *plsqlBlocks) word(value string) {
+	previous := b.previous
+	b.previous = value
+	b.words++
+	if b.resolvePending(value) {
+		return
+	}
+	switch value {
+	case "CASE":
+		b.cases++
+	case "END":
+		if b.cases > 0 {
+			b.cases--
+			b.pendingCaseEnd = true
+			return
+		}
+		b.pendingEnd = true
+	case "BEGIN":
+		if last := len(b.open) - 1; last >= 0 && b.open[last] {
+			b.open[last] = false
+		} else {
+			b.open = append(b.open, false)
+		}
+		b.subprogram = false
+	case "DECLARE":
+		b.open = append(b.open, true)
+	default:
+		b.header(value, previous)
+	}
+}
+
+// resolvePending settles what the word before value left waiting: a
+// subprogram's IS or AS, which opens a block unless value starts a call spec;
+// an END, whose label value may be; and a CASE's END, which value may finish
+// as END CASE. It reports whether value is used up.
+func (b *plsqlBlocks) resolvePending(value string) bool {
+	if b.pendingOpen {
+		b.pendingOpen = false
+		if plsqlCallSpec(value) {
+			return true
+		}
+		b.open = append(b.open, true)
+	}
+	if b.pendingEnd {
+		b.pendingEnd = false
+		if !isEndContinuationKeyword(value) {
+			// The word is the closed block's label.
+			b.close()
+		}
+		return true
+	}
+	if b.pendingCaseEnd {
+		b.pendingCaseEnd = false
+		return value == "CASE"
+	}
+	return false
+}
+
+// header reads the words of a subprogram's or a timing point's header, up to
+// the IS or AS that opens its block. previous is the word before value.
+func (b *plsqlBlocks) header(value, previous string) {
+	switch value {
+	case "FUNCTION", "PROCEDURE":
+		b.subprogram = true
+	case "BEFORE", "AFTER", "INSTEAD":
+		if b.compound && b.words == 1 && len(b.open) == 1 && b.open[0] {
+			b.subprogram = true
+		}
+	case "IS", "AS":
+		if b.subprogram && b.parens == 0 && (value == "IS" || previous != "SELF") {
+			b.pendingOpen = true
+			b.subprogram = false
+		}
+	}
+}
+
+// symbol reads a punctuation token.
+func (b *plsqlBlocks) symbol(value string) {
+	switch value {
+	case "(":
+		b.parens++
+	case ")":
+		b.parens = max(b.parens-1, 0)
+	}
+}
+
+// semicolon reads a semicolon and reports whether a block is still open, so
+// the semicolon is body text.
+func (b *plsqlBlocks) semicolon() bool {
+	if b.pendingEnd {
+		b.pendingEnd = false
+		b.close()
+	}
+	b.pendingCaseEnd = false
+	b.subprogram = false
+	b.pendingOpen = false
+	b.parens = 0
+	b.words = 0
+	return len(b.open) > 0
+}
+
+func (b *plsqlBlocks) close() {
+	if last := len(b.open) - 1; last >= 0 {
+		b.open = b.open[:last]
+	}
 }
 
 func (s State) transactSQL() bool {
@@ -376,11 +651,21 @@ func isEndContinuationKeyword(value string) bool {
 	}
 }
 
+// Unterminated reports that the text read so far ends inside a PL/SQL unit:
+// its outermost block is still open, a call spec has not reached its
+// semicolon, or its IS or AS still waits for the word that says what it
+// opens. A script that ends there is cut short, or written in a shape this
+// state does not read. Sent as it is, the unit is created INVALID, with every
+// statement after it inside its text.
+func (s State) Unterminated() bool {
+	return s.pendingBody || s.plsqlBody && s.inCompoundCreate
+}
+
 // TerminatorBelongsToStatement reports that the semicolon just declined by
 // [State.KeepSemicolonInsideStatement] is part of what was written rather than
-// the client's terminator. It is only ever true for a PL/SQL block, whose own
-// syntax requires the semicolon -- which is why Oracle's client terminates such
-// a block with a `/` on the next line instead.
+// the client's terminator. It is only ever true for a PL/SQL unit, a block or
+// a call spec, whose own syntax requires the semicolon -- which is why
+// Oracle's client terminates such a unit with a `/` on the next line instead.
 //
 // Handing an Oracle server `... END` without it is not an error the driver
 // reports: measured on 23.26.2.0.0 through go-ora, CREATE OR REPLACE FUNCTION
@@ -402,6 +687,14 @@ func (s *State) KeepSemicolonInsideStatement() bool {
 		return s.yql.inside()
 	}
 	if !s.inCompoundCreate {
+		return false
+	}
+	if s.plsqlBody {
+		if s.blocks.semicolon() {
+			return true
+		}
+		s.inCompoundCreate = false
+		s.terminatorBelongsToStatement = true
 		return false
 	}
 	if s.blocksClosed {

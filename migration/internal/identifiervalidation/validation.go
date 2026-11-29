@@ -66,14 +66,17 @@ func ValidateTarget(
 
 // validateRoles refuses two declared roles the target may read as one name,
 // where it compares a role name under its catalog's rules
-// ([offlinenames.RolesByCatalog]). The comparison pairs each declared role
-// with the role the database holds under those rules, so of two such
+// ([offlinenames.RolesByCatalog]) or folds an unquoted one
+// ([identifier.Semantics.UnquotedFold]). The comparison pairs each declared
+// role with the role the database holds under those rules, so of two such
 // declarations it compares one and the plan creates the other: measured on
 // SQL Server 2025 under a case-insensitive collation, the roles App and APP
 // are one role, and CREATE ROLE [APP] beside App fails with error 15023.
-// Two roles spelled alike are one declaration.
+// Oracle stores both App and APP as APP, and the second CREATE ROLE answers
+// ORA-01921, measured on 23.26.3; a quoted "App" keeps its case and is
+// another role. Two roles spelled alike are one declaration.
 func validateRoles(desired *schemamodel.Database, dialect string, semantics identifier.Semantics) error {
-	if !offlinenames.RolesByCatalog(dialect) {
+	if !offlinenames.RolesByCatalog(dialect) && semantics.UnquotedFold == "" {
 		return nil
 	}
 	conflict := indexscope.ConflictSemantics(semantics)
