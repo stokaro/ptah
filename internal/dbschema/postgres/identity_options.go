@@ -16,10 +16,12 @@ import (
 // schema. pg_depend links an identity column to its sequence with deptype
 // 'i', on PostgreSQL 18.7, YugabyteDB 2026.1.2 and CockroachDB v26.4.1 alike.
 // The column's type is read too, because the bounds a sequence takes by
-// default are the bounds of that type.
+// default are the bounds of that type. The cache is pg_sequences.cache_size:
+// pg_sequence.seqcache reads 1 for every sequence on CockroachDB v26.4.1,
+// and is the same value on PostgreSQL and YugabyteDB.
 const identityOptionsQuery = `
 		SELECT c.relname, a.attname, format_type(a.atttypid, NULL),
-			s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle
+			s.seqstart, s.seqincrement, s.seqmin, s.seqmax, COALESCE(ps.cache_size, s.seqcache), s.seqcycle
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_attribute a ON a.attrelid = c.oid
@@ -31,6 +33,9 @@ const identityOptionsQuery = `
 			AND d.classid = 'pg_class'::regclass
 			AND d.deptype = 'i'
 		JOIN pg_sequence s ON s.seqrelid = d.objid
+		JOIN pg_class sc ON sc.oid = s.seqrelid
+		JOIN pg_namespace sn ON sn.oid = sc.relnamespace
+		LEFT JOIN pg_sequences ps ON ps.schemaname = sn.nspname AND ps.sequencename = sc.relname
 		WHERE n.nspname = $1`
 
 // yugabyteSequenceCacheFloor is the fewest values a YugabyteDB sequence

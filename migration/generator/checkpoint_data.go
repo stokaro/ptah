@@ -66,13 +66,13 @@ func renderBootstrapData(
 	carried := make([]bootstrapTable, 0, len(tables))
 	for _, name := range tables {
 		tableSchema, table := splitTableName(name)
-		shape, err := bootstrapColumns(conn.Info().Dialect, schema, tableSchema, table)
+		shape, err := bootstrapColumns(conn.Info().Dialect, schema, conn.Info().Schema, tableSchema, table)
 		if err != nil {
 			return "", err
 		}
 		carried = append(carried, bootstrapTable{name: name, schema: tableSchema, table: table, shape: shape})
 	}
-	shared, err := sharedSequenceSeeds(conn.Info().Dialect, shadow, carried)
+	shared, err := sharedSequenceSeeds(conn.Info().Dialect, shadow, conn.Info().Schema, carried)
 	if err != nil {
 		return "", err
 	}
@@ -276,7 +276,16 @@ type bootstrapShape struct {
 // measured on PostgreSQL 18 the server refuses each one with `cannot insert a
 // non-DEFAULT value into column "id"` (SQLSTATE 428C9) when a fresh database
 // applies the checkpoint.
-func bootstrapColumns(dialect string, schema *schemamodel.Database, tableSchema, table string) (bootstrapShape, error) {
+//
+// defaultSchema is the schema unqualified names resolve to on the shadow
+// connection ([catalog.ServerInfo.Schema]). The read records no schema for a
+// table there, so tableSchema matches such a table when it names
+// defaultSchema: `public.regions` and `regions` are the same table.
+func bootstrapColumns(
+	dialect string,
+	schema *schemamodel.Database,
+	defaultSchema, tableSchema, table string,
+) (bootstrapShape, error) {
 	qualified := table
 	if tableSchema != "" {
 		qualified = tableSchema + "." + table
@@ -290,7 +299,7 @@ func bootstrapColumns(dialect string, schema *schemamodel.Database, tableSchema,
 		if candidate.Name != table {
 			continue
 		}
-		if tableSchema != "" && candidate.Schema != tableSchema {
+		if tableSchema != "" && !sameSchema(candidate.Schema, tableSchema, defaultSchema) {
 			continue
 		}
 		structName = candidate.StructName
@@ -366,6 +375,15 @@ func sortBootstrapRows(rows []map[string]any, columns []string) {
 		}
 		return false
 	})
+}
+
+// sameSchema reports whether recorded, the schema a read recorded for a table,
+// is the schema named, where a blank recorded schema is defaultSchema.
+func sameSchema(recorded, named, defaultSchema string) bool {
+	if recorded == "" {
+		recorded = defaultSchema
+	}
+	return recorded == named
 }
 
 // splitTableName reads a "schema.table" or "table" spelling. Only the first dot

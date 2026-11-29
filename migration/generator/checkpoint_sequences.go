@@ -42,6 +42,7 @@ type sequenceDraw struct {
 func sharedSequenceSeeds(
 	dialect string,
 	shadow *catalog.Database,
+	defaultSchema string,
 	tables []bootstrapTable,
 ) (string, error) {
 	described, _ := platform.Lookup(dialect)
@@ -51,7 +52,7 @@ func sharedSequenceSeeds(
 	}
 	groups := make(map[string][]sequenceDraw)
 	for _, carried := range tables {
-		draws, err := sequenceDraws(shadow, carried)
+		draws, err := sequenceDraws(shadow, defaultSchema, carried)
 		if err != nil {
 			return "", err
 		}
@@ -89,8 +90,8 @@ func sharedSequenceSeeds(
 // table in schema app whose default draws from public.pub_seq reads
 // nextval('pub_seq'::regclass). A default the read did not resolve is
 // refused, since the checkpoint cannot tell which sequence to move.
-func sequenceDraws(shadow *catalog.Database, carried bootstrapTable) ([]sequenceDraw, error) {
-	table := shadowTable(shadow, carried.schema, carried.table)
+func sequenceDraws(shadow *catalog.Database, defaultSchema string, carried bootstrapTable) ([]sequenceDraw, error) {
+	table := shadowTable(shadow, defaultSchema, carried.schema, carried.table)
 	if table == nil {
 		return nil, nil
 	}
@@ -132,11 +133,12 @@ func drawsFromNextval(columnDefault string) bool {
 }
 
 // shadowTable is the table of shadow that the checkpoint names as schema and
-// table, or nil where shadow holds none.
-func shadowTable(shadow *catalog.Database, schema, table string) *catalog.Table {
+// table, or nil where shadow holds none. The read records no schema for a
+// table of defaultSchema, so schema matches it when it names defaultSchema.
+func shadowTable(shadow *catalog.Database, defaultSchema, schema, table string) *catalog.Table {
 	for i := range shadow.Tables {
 		candidate := &shadow.Tables[i]
-		if candidate.Name == table && (schema == "" || candidate.Schema == schema) {
+		if candidate.Name == table && (schema == "" || sameSchema(candidate.Schema, schema, defaultSchema)) {
 			return candidate
 		}
 	}

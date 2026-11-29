@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/pgname"
+	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/tableref"
 )
 
@@ -243,10 +243,11 @@ func BuildDependencyGraph(r *Database) {
 	buildFunctionDependencies(r)
 }
 
-// analyzeSequenceDefaults adds the edges [SequenceDefaultDependencies]
-// answers to the table graph.
+// analyzeSequenceDefaults orders each table after the tables whose serial or
+// identity columns create a sequence one of its nextval defaults draws from;
+// see [sequenceorder.Dependencies].
 func analyzeSequenceDefaults(r *Database) {
-	for tableName, creators := range SequenceDefaultDependencies(r) {
+	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(r)) {
 		for _, creator := range creators {
 			if !slices.Contains(r.Dependencies[tableName], creator) {
 				r.Dependencies[tableName] = append(r.Dependencies[tableName], creator)
@@ -255,92 +256,21 @@ func analyzeSequenceDefaults(r *Database) {
 	}
 }
 
-// sequenceCreator is a table that creates a sequence with one of its
-// columns, and that sequence's name.
-type sequenceCreator struct {
-	table    Table
-	sequence string
-}
-
-// SequenceDefaultDependencies returns, keyed by the qualified name of a table
-// as tables spell it, the tables a column default of that table draws a
-// sequence from: a table whose serial or identity column creates a sequence
-// that the default, nothing but a nextval call, names. A table is created
-// after each table it maps to, since the sequence exists once its creator's
-// CREATE TABLE has run: PostgreSQL 18.7 refuses t_borrow (id int DEFAULT
-// nextval('t_owner_id_seq')) ahead of t_owner (id serial) with
-// `relation "t_owner_id_seq" does not exist`.
-//
-// The sequence's name is the one PostgreSQL gives a sequence it names itself,
-// table_column_seq truncated to the identifier limit. A default names it as
-// its author wrote it, and a document names the default schema or leaves it
-// out as it pleases, on the table and on the default alike, so a name with no
-// exact match pairs with the one creator of that name a default-schema
-// spelling can mean, as [FacetParentTable] pairs a parent; where several can,
-// the table depends on each. A sequence no table creates, such as one declared
-// on its own, a table that draws from its own column's sequence, and a
-// default that is any other expression, add nothing. The result is empty, not
-// nil, for a database with no such default, and the input is not modified.
-func SequenceDefaultDependencies(database *Database) map[string][]string {
-	dependencies := make(map[string][]string)
-	var creators []sequenceCreator
-	for _, field := range database.Fields {
-		table := findTableByStructName(database.Tables, field.StructName)
+// sequenceOrderColumns describes the columns of r whose table r declares, as
+// [sequenceorder.Dependencies] reads them.
+func sequenceOrderColumns(r *Database) []sequenceorder.Column {
+	columns := make([]sequenceorder.Column, 0, len(r.Fields))
+	for _, field := range r.Fields {
+		table := findTableByStructName(r.Tables, field.StructName)
 		if table == nil {
 			continue
 		}
-		if sequence, ok := pgname.ColumnSequence(table.Name, field.Name, field.Type, field.IdentityGeneration); ok {
-			creators = append(creators, sequenceCreator{table: *table, sequence: sequence})
-		}
+		columns = append(columns, sequenceorder.Column{
+			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
+			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration, Default: field.DefaultExpr,
+		})
 	}
-	if len(creators) == 0 {
-		return dependencies
-	}
-	for _, field := range database.Fields {
-		spelled, ok := pgname.NextvalSequence(field.DefaultExpr)
-		if !ok {
-			continue
-		}
-		table := findTableByStructName(database.Tables, field.StructName)
-		ref, parsed := tableref.Parse(spelled)
-		if table == nil || !parsed {
-			continue
-		}
-		tableName := table.QualifiedName()
-		for _, creator := range sequenceCreatorsOf(creators, ref) {
-			creatorName := creator.table.QualifiedName()
-			if creatorName != tableName && !slices.Contains(dependencies[tableName], creatorName) {
-				dependencies[tableName] = append(dependencies[tableName], creatorName)
-			}
-		}
-	}
-	return dependencies
-}
-
-// sequenceCreatorsOf answers the creators a nextval default naming ref draws
-// from; see [SequenceDefaultDependencies].
-func sequenceCreatorsOf(creators []sequenceCreator, ref tableref.Ref) []sequenceCreator {
-	var exact, unqualified, sameName []sequenceCreator
-	for _, creator := range creators {
-		if creator.sequence != ref.Name {
-			continue
-		}
-		switch creator.table.Schema {
-		case ref.Schema:
-			exact = append(exact, creator)
-		case "":
-			unqualified = append(unqualified, creator)
-		}
-		sameName = append(sameName, creator)
-	}
-	switch {
-	case len(exact) > 0:
-		return exact
-	case ref.Schema != "":
-		return unqualified
-	default:
-		return sameName
-	}
+	return columns
 }
 
 // analyzeDeclaredTableDependencies adds the edges tables declare for
