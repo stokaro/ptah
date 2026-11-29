@@ -273,7 +273,7 @@ func writeAtlasIdentities(w io.Writer, entries []Entry) error {
 	rows := 0
 	for _, identity := range atlascodes.Identities() {
 		rows++
-		fmt.Fprintf(&out, "| `%s` | `%s` | %s |\n", identity.Name, identity.Code, identityDialects(identity, entries))
+		fmt.Fprintf(&out, "| `%s`%s | `%s` | %s |\n", identity.Name, identityNarrowing(identity), identity.Code, identityDialects(identity, entries))
 	}
 	if rows == 0 {
 		out.WriteString("| none | | |\n")
@@ -281,6 +281,19 @@ func writeAtlasIdentities(w io.Writer, entries []Entry) error {
 	out.WriteString("\n")
 	_, err := io.WriteString(w, out.String())
 	return err
+}
+
+// identityNarrowing says which findings of its rule an identity narrowed to a
+// subject answers for, and nothing for an identity of the whole rule.
+func identityNarrowing(identity atlascodes.Identity) string {
+	switch {
+	case identity.Subject == "":
+		return ""
+	case identity.ConstraintType != "":
+		return fmt.Sprintf(", on a %s %s the dev database records", strings.ReplaceAll(string(identity.ConstraintType), "_", " "), identity.Subject)
+	default:
+		return fmt.Sprintf(", on a %s", identity.Subject)
+	}
 }
 
 // identityDialects names the dialects on which the Atlas compatibility table
@@ -296,7 +309,9 @@ func identityDialects(identity atlascodes.Identity, entries []Entry) string {
 			return everyDialect
 		}
 		for _, dialect := range entry.Dialects {
-			if atlascodes.RuleFor(identity.Name, dialect).Code == identity.Code && !slices.Contains(dialects, dialect) {
+			answers := atlascodes.RuleFor(identity.Name, dialect).Code == identity.Code ||
+				identity.Subject != "" && identity.Engine == ""
+			if answers && !slices.Contains(dialects, dialect) {
 				dialects = append(dialects, dialect)
 			}
 		}

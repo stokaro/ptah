@@ -50,7 +50,30 @@ type Check struct {
 	Status Status
 	// Note qualifies a partial or waived status.
 	Note string
+	// Community is how the community binary reports the check, where it was
+	// measured. The strict policy reads it; see [StrictFinding].
+	Community CommunityReport
 }
+
+// CommunityReport is how the community binary reports one check, measured
+// against it as a black box.
+type CommunityReport uint8
+
+const (
+	// CommunityUnmeasured means no measurement is recorded, so the strict
+	// policy reports the check at the severity Ptah's rule carries.
+	CommunityUnmeasured CommunityReport = iota
+	// CommunityWarning means the community binary reports the check as a
+	// warning, which leaves the exit code at 0.
+	CommunityWarning
+	// CommunityError means the community binary reports the check as an
+	// error, which fails the run.
+	CommunityError
+	// CommunitySilent means the community binary prints nothing for the
+	// statement Ptah reports under the check, so the strict policy leaves the
+	// finding out.
+	CommunitySilent
+)
 
 // checks lists every check code the Atlas analyzer documentation carries,
 // in the documentation's own family order.
@@ -60,8 +83,12 @@ type Check struct {
 // afterwards against the same registries this package reads.
 var checks = []Check{
 	{
-		Code: "DS101", Meaning: "schema was dropped", RelatedRules: []string{"destructive/drop-object"}, Status: StatusCovered,
-		Note: "reported under the Ptah rule's own name, which also covers roles and other stateful objects",
+		Code: "DS101", Meaning: "schema was dropped", PtahRules: []string{"destructive/drop-object"}, Status: StatusCovered,
+		Note: "a dropped schema prints DS101; the rule's other drops, such as roles and functions, print under its own name",
+		// Measured with migrate lint on the community binary v1.3.0 on
+		// PostgreSQL 17: an error for an empty schema and for one that
+		// holds tables, exit 1 both times.
+		Community: CommunityError,
 	},
 	{Code: "DS102", Meaning: "table was dropped", PtahRules: []string{"destructive/drop-table"}, Status: StatusCovered},
 	{Code: "DS103", Meaning: "non-virtual column was dropped", PtahRules: []string{"destructive/drop-column"}, Status: StatusCovered},
@@ -313,9 +340,20 @@ var checks = []Check{
 		Note: "the one rule here whose hazard is not a lock or a rewrite: the statement takes only a SHARE UPDATE EXCLUSIVE lock and the cost is paid later",
 	},
 
-	{Code: "CD101", Meaning: "a foreign-key constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-foreign-key"}, Status: StatusCovered},
-	{Code: "CD102", Meaning: "a check constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-check"}, Status: StatusCovered},
-	{Code: "CD103", Meaning: "a primary-key constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-primary-key"}, Status: StatusCovered},
+	// The three rows below were measured with migrate lint on the community
+	// binary v1.3.0 on PostgreSQL 17, each over an ALTER TABLE ... DROP
+	// CONSTRAINT of a constraint an earlier version declared: a foreign key
+	// prints CD101 as a warning and exits 0, and a check, a primary key and
+	// a unique constraint print nothing. The ANSI form names no kind, so the
+	// foreign key reaches CD101 through the kind the dev database records.
+	{
+		Code: "CD101", Meaning: "a foreign-key constraint was dropped", Pro: true,
+		PtahRules: []string{"integrity/drop-foreign-key", "integrity/drop-untyped-constraint"}, Status: StatusCovered,
+		Note:      "a DROP CONSTRAINT is typed from the dev database; one it cannot type keeps the untyped rule's name",
+		Community: CommunityWarning,
+	},
+	{Code: "CD102", Meaning: "a check constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-check"}, Status: StatusCovered, Community: CommunitySilent},
+	{Code: "CD103", Meaning: "a primary-key constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-primary-key"}, Status: StatusCovered, Community: CommunitySilent},
 
 	{Code: "TX101", Meaning: "statements cannot run in a single transaction", Pro: true, PtahRules: []string{"transaction/mixed-statements"}, Status: StatusCovered},
 	{Code: "TX201", Meaning: "a nested transaction was detected", Pro: true, PtahRules: []string{"transaction/explicit-transaction"}, Status: StatusCovered,

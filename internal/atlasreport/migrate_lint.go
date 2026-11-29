@@ -608,7 +608,7 @@ func sameMigrateLintFile(sourcePath, findingPath string) bool {
 // code the file's Reports carry for the same finding, and by its Ptah name
 // when Atlas has no check for it.
 func atlasMigrateLintFinding(finding migrationlint.Finding, dialect string) migrationlint.Finding {
-	finding.Rule = atlascodes.RuleFor(finding.Rule, dialect).Code
+	finding.Rule = atlascodes.FindingRule(finding, dialect).Code
 	return finding
 }
 

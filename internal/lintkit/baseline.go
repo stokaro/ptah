@@ -41,6 +41,9 @@ type State struct {
 	// kind and the spellings of its name, and a trigger under its table's
 	// spellings and its name as well.
 	byObject map[objectKey][]lintext.BaselineObject
+	// byTableConstraints holds every named constraint of a table under the
+	// same reference spellings byTable uses, in catalog order.
+	byTableConstraints map[string][]lintext.BaselineConstraint
 	// listed are the kinds of object the read lists in full, so an object of
 	// one of them the state does not hold is absent.
 	listed map[lintext.BaselineObjectKind]bool
@@ -63,7 +66,7 @@ type objectKey struct {
 	ref  string
 }
 
-// NewStates indexes a baseline's columns, indexes, hypertables and objects by
+// NewStates indexes a baseline's columns, indexes, hypertables, objects and constraints by
 // the version whose starting state each describes. A row no lookup can use --
 // a column or an index without a table or a name, a hypertable without a
 // table, an object without a kind or a name -- is left out, so it cannot make
@@ -79,7 +82,8 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 	indexes := normalizeIndexes(baseline.Indexes)
 	hypertables := normalizeHypertables(baseline.Hypertables)
 	objects := normalizeObjects(baseline.Objects)
-	if len(columns) == 0 && len(indexes) == 0 && len(hypertables) == 0 && len(objects) == 0 && len(baseline.Reads) == 0 {
+	constraints := normalizeConstraints(baseline.Constraints)
+	if len(columns)+len(indexes)+len(hypertables)+len(objects)+len(constraints)+len(baseline.Reads) == 0 {
 		return nil
 	}
 	index := make(map[int64]State)
@@ -87,16 +91,17 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 		state, ok := index[version]
 		if !ok {
 			state = State{
-				read:           true,
-				byRef:          make(map[string][]lintext.BaselineColumn),
-				byTable:        make(map[string][]lintext.BaselineColumn),
-				byTableIndexes: make(map[string][]lintext.BaselineIndex),
-				hypertables:    make(map[string][]lintext.BaselineHypertable),
-				byIndexName:    make(map[string][]lintext.BaselineIndex),
-				byObject:       make(map[objectKey][]lintext.BaselineObject),
-				listed:         make(map[lintext.BaselineObjectKind]bool),
-				schemas:        make(map[string]bool),
-				schemaless:     true,
+				read:               true,
+				byRef:              make(map[string][]lintext.BaselineColumn),
+				byTable:            make(map[string][]lintext.BaselineColumn),
+				byTableIndexes:     make(map[string][]lintext.BaselineIndex),
+				hypertables:        make(map[string][]lintext.BaselineHypertable),
+				byIndexName:        make(map[string][]lintext.BaselineIndex),
+				byObject:           make(map[objectKey][]lintext.BaselineObject),
+				byTableConstraints: make(map[string][]lintext.BaselineConstraint),
+				listed:             make(map[lintext.BaselineObjectKind]bool),
+				schemas:            make(map[string]bool),
+				schemaless:         true,
 			}
 		}
 		return state
@@ -154,6 +159,14 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 			state.byObject[key] = append(state.byObject[key], object)
 		}
 		index[object.Version] = state
+	}
+	for _, constraint := range constraints {
+		state := stateOf(constraint.Version)
+		nameSchema(&state, constraint.Schema)
+		for _, key := range baselineTableKeys(constraint.Schema, constraint.Table) {
+			state.byTableConstraints[key] = append(state.byTableConstraints[key], constraint)
+		}
+		index[constraint.Version] = state
 	}
 	return index
 }
@@ -343,6 +356,62 @@ func (b State) IndexNamed(tableRef, name string) (lintext.BaselineIndex, bool) {
 		}
 	}
 	return lintext.BaselineIndex{}, false
+}
+
+// TableConstraint returns the named constraint of one table, resolving the
+// reference the way [State.TableIndexes] does and failing closed on the same
+// ambiguity. name is the linter's normalized form.
+func (b State) TableConstraint(tableRef, name string) (lintext.BaselineConstraint, bool) {
+	if len(b.byTableConstraints) == 0 || tableRef == "" || name == "" {
+		return lintext.BaselineConstraint{}, false
+	}
+	constraints := b.exactTableConstraints(tableRef)
+	if constraints == nil && b.schemaless {
+		if dot := strings.LastIndex(tableRef, "."); dot >= 0 {
+			constraints = b.exactTableConstraints(tableRef[dot+1:])
+		}
+	}
+	for _, constraint := range constraints {
+		if NormalizeIdent(constraint.Name) == name {
+			return constraint, true
+		}
+	}
+	return lintext.BaselineConstraint{}, false
+}
+
+// exactTableConstraints is the constraints indexed under exactly tableRef,
+// nil when they belong to more than one schema.
+func (b State) exactTableConstraints(tableRef string) []lintext.BaselineConstraint {
+	constraints := b.byTableConstraints[tableRef]
+	if len(constraints) == 0 {
+		return nil
+	}
+	owner := constraints[0].Schema
+	for _, constraint := range constraints[1:] {
+		if constraint.Schema != owner {
+			return nil
+		}
+	}
+	return constraints
+}
+
+// SchemaTables returns the tables of one schema, as the server spells them,
+// in the order the state lists their columns. schema is the linter's
+// normalized form. A table is found through its columns, so a table without
+// one is not listed. It is nil for a state that names no schema, where no row
+// says which schema a table belongs to.
+func (b State) SchemaTables(schema string) []string {
+	if schema == "" || b.schemaless {
+		return nil
+	}
+	var tables []string
+	for _, column := range b.columns {
+		if NormalizeIdent(column.Schema) != schema || slices.Contains(tables, column.Table) {
+			continue
+		}
+		tables = append(tables, column.Table)
+	}
+	return tables
 }
 
 // WholeKeyColumns returns the normalized columns an index keys, or nil when
@@ -584,6 +653,19 @@ func normalizeIndexes(indexes []lintext.BaselineIndex) []lintext.BaselineIndex {
 			continue
 		}
 		kept = append(kept, idx)
+	}
+	return kept
+}
+
+// normalizeConstraints drops the entries no lookup can use, for the same
+// reason [normalizeColumns] does.
+func normalizeConstraints(constraints []lintext.BaselineConstraint) []lintext.BaselineConstraint {
+	var kept []lintext.BaselineConstraint
+	for _, constraint := range constraints {
+		if strings.TrimSpace(constraint.Table) == "" || strings.TrimSpace(constraint.Name) == "" || constraint.Kind == "" {
+			continue
+		}
+		kept = append(kept, constraint)
 	}
 	return kept
 }

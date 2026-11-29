@@ -88,6 +88,13 @@ const (
 	SubjectTable SubjectKind = "table"
 	// SubjectColumn identifies a database column.
 	SubjectColumn SubjectKind = "column"
+	// SubjectSchema identifies a schema. A finding on a dropped schema lists
+	// it first and then the tables the schema holds where the dev database
+	// showed them, each a [SubjectTable] whose Parent is the schema.
+	SubjectSchema SubjectKind = "schema"
+	// SubjectConstraint identifies a named table constraint. Parent is the
+	// table and ConstraintType the kind the dev database records for it.
+	SubjectConstraint SubjectKind = "constraint"
 )
 
 // Subject identifies one schema object affected by a finding.
@@ -96,6 +103,10 @@ type Subject struct {
 	Name     string      `json:"name"`
 	Parent   string      `json:"parent,omitempty"`
 	DataType string      `json:"data_type,omitempty"`
+	// ConstraintType is the kind of a [SubjectConstraint] as the schema state
+	// its version starts from records it, and empty where that state was not
+	// read or does not hold the constraint.
+	ConstraintType lintext.BaselineConstraintKind `json:"constraint_type,omitempty"`
 }
 
 // FindingContext ties a finding to one exact statement and its affected
@@ -617,6 +628,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		Indexes:     opts.BaselineIndexes,
 		Hypertables: opts.BaselineHypertables,
 		Objects:     opts.BaselineObjects,
+		Constraints: opts.BaselineConstraints,
 		Reads:       opts.BaselineRead,
 	})
 	dependents := newBaselineDependentIndex(opts.BaselineDependents)

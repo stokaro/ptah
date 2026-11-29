@@ -19,6 +19,9 @@ type Baseline struct {
 	// table's columns and indexes, from the same read, of the kinds each
 	// read lists in [BaselineRead.Listed].
 	Objects []BaselineObject `json:"objects,omitempty"`
+	// Constraints are the named constraints of the same states' tables, from
+	// the same read.
+	Constraints []BaselineConstraint `json:"constraints,omitempty"`
 	// Reads lists every version whose state the host read, a version whose
 	// state held nothing among them. A listed version with no row starts
 	// from an empty schema; a version with rows was read whether or not it
@@ -102,6 +105,44 @@ type BaselineObject struct {
 	BaseType    string `json:"base_type,omitempty"`
 	Collation   string `json:"collation,omitempty"`
 	Constrained bool   `json:"constrained,omitempty"`
+}
+
+// BaselineConstraintKind is the kind of a [BaselineConstraint].
+type BaselineConstraintKind string
+
+const (
+	// BaselinePrimaryKey is a primary key.
+	BaselinePrimaryKey BaselineConstraintKind = "primary_key"
+	// BaselineForeignKey is a foreign key.
+	BaselineForeignKey BaselineConstraintKind = "foreign_key"
+	// BaselineUnique is a unique constraint.
+	BaselineUnique BaselineConstraintKind = "unique"
+	// BaselineCheck is a check constraint.
+	BaselineCheck BaselineConstraintKind = "check"
+	// BaselineOtherConstraint is a constraint of a kind none of the others
+	// names, such as an exclusion constraint.
+	BaselineOtherConstraint BaselineConstraintKind = "other"
+)
+
+// BaselineConstraint is one named constraint of a table in the schema state a
+// migration version starts from, read from the dev database beside
+// [BaselineColumn].
+//
+// It is what types `ALTER TABLE t DROP CONSTRAINT c`: the statement names the
+// constraint and not its kind, which an earlier migration or the base schema
+// declared.
+type BaselineConstraint struct {
+	// Version is the migration version whose starting state this constraint
+	// belongs to: the state read BEFORE that version is applied.
+	Version int64 `json:"version"`
+	// Schema and Table are the constrained table, as the server spells them.
+	// Schema follows the rule [BaselineObject.Schema] states.
+	Schema string `json:"schema,omitempty"`
+	Table  string `json:"table"`
+	// Name is the constraint name, as the server spells it.
+	Name string `json:"name"`
+	// Kind is what the constraint is.
+	Kind BaselineConstraintKind `json:"kind"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

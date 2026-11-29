@@ -78,7 +78,9 @@ func TestSuppressedBy(t *testing.T) {
 
 // TestMapped pins the rules the strict profile runs, which are the rules an
 // identity maps. data-dependent/set-not-null is the rule the MF104 row claims:
-// without its identity the strict profile skips it.
+// without its identity the strict profile skips it. destructive/drop-object
+// and integrity/drop-untyped-constraint run for the findings an identity
+// narrowed to a subject maps, a dropped schema and a dropped foreign key.
 func TestMapped(t *testing.T) {
 	rows := []struct {
 		name string
@@ -86,7 +88,9 @@ func TestMapped(t *testing.T) {
 	}{
 		{name: "data-dependent/set-not-null", want: true},
 		{name: "data-dependent/add-unique-index", want: true},
-		{name: "destructive/drop-object", want: false},
+		{name: "destructive/drop-object", want: true},
+		{name: "integrity/drop-untyped-constraint", want: true},
+		{name: "rollout/drop-schema", want: false},
 		{name: "file-form/empty-migration", want: false},
 	}
 	for _, row := range rows {

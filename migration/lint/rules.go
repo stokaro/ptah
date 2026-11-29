@@ -793,18 +793,83 @@ func notNullDroppedRule() Rule {
 // DROP CONSTRAINT <name> form, whose constraint type is not recoverable from the
 // SQL. The typed MySQL-family forms (DROP FOREIGN KEY / CHECK / PRIMARY KEY) are
 // reported by the more specific CD family, so a statement is never double-flagged.
+//
+// The schema state the version starts from types the constraint, and the
+// finding carries that type on one [SubjectConstraint] per dropped constraint.
+// The rule, its message and its severity stay the same whatever the type, so
+// the apply gate that blocks on this rule blocks on every DROP CONSTRAINT; the
+// type is for a reader that maps the drop onto a per-type vocabulary, as the
+// Atlas-compatible surface maps a dropped foreign key to its CD101.
 func constraintDroppedRule() Rule {
 	return Rule{
-		Name:     "integrity/drop-untyped-constraint",
-		Title:    "constraint dropped",
-		Severity: SeverityError,
-		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !lintkit.IsAlterTable(stmt.Words) || !scanDropNamedConstraint(stmt.Words) {
-				return false, ""
+		Name:             "integrity/drop-untyped-constraint",
+		Title:            "constraint dropped",
+		Severity:         SeverityError,
+		Input:            InputBaselineRefinement,
+		BaselineSubjects: namedConstraintDrops,
+		CheckFile: func(file *File) []Finding {
+			if !file.IsUp {
+				return nil
 			}
-			return true, "dropping a constraint removes an existing data protection; verify the replacement safety invariant before applying"
+			var findings []Finding
+			for _, i := range namedConstraintDrops(file) {
+				stmt := &file.Statements[i]
+				findings = append(findings, Finding{
+					Rule:     "integrity/drop-untyped-constraint",
+					Title:    "constraint dropped",
+					Severity: SeverityError,
+					File:     file.Path,
+					Line:     stmt.Line,
+					Message:  "dropping a constraint removes an existing data protection; verify the replacement safety invariant before applying",
+					Context:  statementFindingContext(i, droppedConstraintSubjects(file, stmt)...),
+				})
+			}
+			return findings
 		},
 	}
+}
+
+// namedConstraintDrops are the statements of an up file that drop a
+// constraint by name with the ANSI DROP CONSTRAINT form.
+func namedConstraintDrops(file *File) []int {
+	if !file.IsUp {
+		return nil
+	}
+	var drops []int
+	for i := range file.Statements {
+		w := file.Statements[i].Words
+		if lintkit.IsAlterTable(w) && scanDropNamedConstraint(w) {
+			drops = append(drops, i)
+		}
+	}
+	return drops
+}
+
+// droppedConstraintSubjects names each constraint an ALTER TABLE drops with
+// DROP CONSTRAINT, with the kind the starting state records for it. A
+// constraint the state does not hold, or a state nobody read, leaves the kind
+// empty: the statement alone cannot tell a foreign key from a check.
+func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
+	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
+	lookup, resolvable := stateRef(file, table.Normalized)
+	var subjects []Subject
+	for _, start := range lintkit.ClauseStarts(stmt.Words) {
+		if !lintkit.HasWordPrefix(stmt.Words[start:], "DROP", "CONSTRAINT") {
+			continue
+		}
+		name, _, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, lintkit.SkipIfExists(stmt.Words, start+2))
+		if !ok {
+			continue
+		}
+		subject := Subject{Kind: SubjectConstraint, Name: name.Name, Parent: table.Name}
+		if resolvable {
+			if held, found := file.baseline.TableConstraint(lookup, name.Normalized); found {
+				subject.ConstraintType = held.Kind
+			}
+		}
+		subjects = append(subjects, subject)
+	}
+	return subjects
 }
 
 // alterTableDropRule builds an all-dialect, error-severity rule that fires when
@@ -1048,7 +1113,7 @@ func databaseObjectDroppedRule() Rule {
 					File:     file.Path,
 					Line:     stmt.Line,
 					Message:  "dropping a database object removes existing schema behavior, principals or data; verify all dependent code and data paths are retired first",
-					Context:  statementFindingContext(i),
+					Context:  statementFindingContext(i, droppedSchemaSubjects(file, stmt)...),
 				})
 			}
 			return findings
@@ -1064,7 +1129,7 @@ func dropsDatabaseObject(stmt *Statement) bool {
 
 // objectDropBaselineSubjects are the statements destructive/drop-object reads the starting state
 // for: the drops it reports that hold a change only that state decides
-// ([stateMayDecide]).
+// ([stateMayDecide]), and the schema drops, whose tables that state lists.
 func objectDropBaselineSubjects(file *File) []int {
 	var subjects []int
 	for _, change := range file.changed {
@@ -1072,7 +1137,70 @@ func objectDropBaselineSubjects(file *File) []int {
 			subjects = append(subjects, change.StatementIndex)
 		}
 	}
+	if file.IsUp {
+		for i := range file.Statements {
+			if lintkit.HasWordPrefix(file.Statements[i].Words, "DROP", "SCHEMA") {
+				subjects = append(subjects, i)
+			}
+		}
+	}
+	slices.Sort(subjects)
 	return slices.Compact(subjects)
+}
+
+// droppedSchemaSubjects names the schemas a DROP SCHEMA statement drops, each
+// followed by the tables the starting state shows it holding, less the tables
+// an earlier statement of the file drops. It names nothing for any other
+// statement. A state nobody read, or one that names no schema, lists no table,
+// so a schema reads as holding none there.
+func droppedSchemaSubjects(file *File, stmt *Statement) []Subject {
+	w := stmt.Words
+	if !lintkit.HasWordPrefix(w, "DROP", "SCHEMA") {
+		return nil
+	}
+	dropped := tablesDroppedBefore(file, stmt.Index)
+	var subjects []Subject
+	for j := lintkit.SkipIfExists(w, 2); j < len(w); {
+		name, next, ok := lintkit.IdentifierAt(w, stmt.sourceWords, j)
+		if !ok {
+			break
+		}
+		subjects = append(subjects, Subject{Kind: SubjectSchema, Name: name.Name})
+		for _, table := range file.baseline.SchemaTables(name.Normalized) {
+			if !slices.Contains(dropped, name.Normalized+"."+lintkit.NormalizeIdent(table)) {
+				subjects = append(subjects, Subject{Kind: SubjectTable, Name: table, Parent: name.Name})
+			}
+		}
+		if next >= len(w) || w[next] != "," {
+			break
+		}
+		j = next + 1
+	}
+	return subjects
+}
+
+// tablesDroppedBefore lists the schema-qualified tables, in the linter's
+// normalized form, that a DROP TABLE before statement index of the file drops.
+func tablesDroppedBefore(file *File, index int) []string {
+	var dropped []string
+	for i := range min(index, len(file.Statements)) {
+		w := file.Statements[i].Words
+		if !lintkit.HasWordPrefix(w, "DROP", "TABLE") {
+			continue
+		}
+		for j := lintkit.SkipIfExists(w, 2); j < len(w); {
+			ref, next := lintkit.TableRefAt(w, w, j)
+			if ref.Normalized == "" {
+				break
+			}
+			dropped = append(dropped, ref.Normalized)
+			if next >= len(w) || w[next] != "," {
+				break
+			}
+			j = next + 1
+		}
+	}
+	return dropped
 }
 
 func tableTruncatedRule() Rule {

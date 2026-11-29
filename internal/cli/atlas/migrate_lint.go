@@ -703,8 +703,8 @@ func validateAtlasMigrateLintFormat(format string) error {
 // Both policies resolve an Atlas check code or analyzer name through the
 // table. The default policy also honors a Ptah rule name in an `atlas:nolint`
 // comment, which keeps every rule reachable; the strict policy reads it as the
-// community binary does, as a word that matches nothing, and runs only the
-// rules the table maps.
+// community binary does, as a word that matches nothing, runs only the rules
+// the table maps, and decides each finding through [atlascodes.StrictFinding].
 func atlasLintVocabulary(policy atlascompatpolicy.Policy) *migrationlintreport.AtlasVocabulary {
 	vocabulary := &migrationlintreport.AtlasVocabulary{
 		NoLint:      atlascodes.SuppressedByOrName,
@@ -714,6 +714,7 @@ func atlasLintVocabulary(policy atlascompatpolicy.Policy) *migrationlintreport.A
 	if policy.IsStrictCE() {
 		vocabulary.NoLint = atlascodes.SuppressedBy
 		vocabulary.Only = atlascodes.Mapped
+		vocabulary.Findings = atlascodes.StrictFinding
 	}
 	return vocabulary
 }

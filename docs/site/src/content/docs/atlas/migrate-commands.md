@@ -2120,6 +2120,19 @@ runs every rule, so these findings are reported too.
 `PTAH_ATLAS_STRICT_COMPAT=1` runs only the rules the Atlas table maps, and
 prints each finding it reports the same way.
 
+Some drops are decided per finding rather than per rule. `DROP SCHEMA` reports
+`destructive/drop-object`, and a dropped schema prints `DS101`; the rule's
+other drops, such as a role or a function, print under the rule's own name. A
+`DROP CONSTRAINT` names no kind, so the kind comes from the dev database, read
+before the statement runs: a foreign key prints `CD101`, and any other kind
+keeps the name `integrity/drop-untyped-constraint`. Under
+`PTAH_ATLAS_STRICT_COMPAT=1` these follow the community binary's report. A
+dropped foreign key is a `CD101` warning that leaves the exit code at 0. A
+dropped schema is a `DS101` error. A dropped check, primary key or unique
+constraint prints nothing, as the community binary prints nothing for it. A
+constraint the dev database cannot type stays an error under the Ptah rule
+name, so the run fails rather than passing a drop it could not judge.
+
 Both flags in that example are required, and they are **two separate
 requirements** with two separate refusals, each matching the pinned Atlas
 community binary byte for byte:
@@ -2605,8 +2618,11 @@ rule name or category, such as `-- ptah:nolint destructive/drop-column`.
 
 A code selector names an Atlas check code. `DS102` silences
 `destructive/drop-table`, `DS103` silences `destructive/drop-column`, and
-`DS101` silences `destructive/drop-object`, the dropped schema Atlas reports
-under that code. A rule Atlas has no check for is not reached by a code.
+`DS101` silences `destructive/drop-object`, the rule that reports the dropped
+schema Atlas reports under that code. `CD101` silences
+`integrity/drop-foreign-key` and `integrity/drop-untyped-constraint`. A code
+silences the whole rule, including its findings that print under the rule's own
+name. A rule Atlas has no check for is not reached by a code.
 
 A code selector matches one code exactly and never widens into a family:
 `-- atlas:nolint DS` and `-- atlas:nolint D` suppress nothing, while the native

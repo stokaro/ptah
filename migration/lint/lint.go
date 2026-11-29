@@ -361,6 +361,15 @@ type Options struct {
 	// `atlas:nolint` comment that names a selector silences no rule.
 	// Native analysis refuses `atlas:nolint` and never calls it.
 	AtlasSelectors AtlasSelectors
+	// FindingPolicy, when set, decides each finding the analysis reports
+	// after every rule ran and [Rule.Subsumes] applied: it returns the finding
+	// as the run reports it, and false to leave it out. dialect is the
+	// run's, as [Options.Dialect] names it. A severity RuleConfigs sets for
+	// the finding's rule stays in force over the one the policy returns. The
+	// compatibility surface's strict policy sets it, because the community
+	// binary decides some checks per statement where Ptah has one rule for
+	// the statement kind. Native analysis never sets it.
+	FindingPolicy func(finding Finding, dialect string) (Finding, bool)
 	// ExtraRules appends caller-provided rules to the rules of the runtime
 	// for this run: an in-process analyzer's way in. An analyzer that runs in
 	// an engine owner publishes its rules through the runtime instead.
@@ -429,6 +438,12 @@ type Options struct {
 	// nothing. See [lintext.BaselineObject].
 	BaselineObjects []lintext.BaselineObject
 
+	// BaselineConstraints carries the named constraints of the tables of the
+	// state each version starts from, read in the same catalog read as
+	// Baseline. They type a DROP CONSTRAINT that names a constraint and not
+	// its kind. See [lintext.BaselineConstraint].
+	BaselineConstraints []lintext.BaselineConstraint
+
 	// BaselineRead lists the versions whose starting state the caller read,
 	// normally every version [Analysis.BaselineVersions] asked for, with the
 	// kinds of object each read lists in full. A listed version with no row
@@ -489,7 +504,27 @@ func parseKnownMigrationName(name string, dirFormat migrationfile.DirFormat) (*m
 
 // runRules applies every enabled rule to one prepared file.
 func runRules(file *File, opts Options, rules []Rule) []Finding {
-	return dropSubsumedFindings(collectFindings(file, opts, rules), rules)
+	return applyFindingPolicy(dropSubsumedFindings(collectFindings(file, opts, rules), rules), opts)
+}
+
+// applyFindingPolicy runs [Options.FindingPolicy] over findings, in order,
+// and keeps the severity the configuration sets for a finding's rule.
+func applyFindingPolicy(findings []Finding, opts Options) []Finding {
+	if opts.FindingPolicy == nil {
+		return findings
+	}
+	kept := findings[:0]
+	for _, finding := range findings {
+		decided, keep := opts.FindingPolicy(finding, opts.Dialect)
+		if !keep {
+			continue
+		}
+		if config, ok := ruleConfigForName(finding.Rule, opts.RuleConfigs); ok && config.Severity != "" {
+			decided.Severity = finding.Severity
+		}
+		kept = append(kept, decided)
+	}
+	return kept
 }
 
 // dropSubsumedFindings applies [Rule.Subsumes]: a finding is removed when
