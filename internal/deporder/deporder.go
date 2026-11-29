@@ -1257,7 +1257,8 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 	lexical := facts.lexical
 	quoting := facts.quoting
 	brackets := facts.brackets
-	if options := dialectlexer.Options(dialect); options.Scanner != nil {
+	options := dialectlexer.Options(dialect)
+	if options.Scanner != nil {
 		masks := lexerMasks(body, options)
 		masks.bracketNames = brackets
 		return masks
@@ -1295,6 +1296,11 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 				masks.code[i] = true
 				masks.quotedIdentifier[i] = true
 			}
+		case options.AlternativeQuoting && alternativeQuoteAt(body, i, options):
+			// Oracle's q'[...]' is one string whatever quotes it holds. The
+			// lexer the splitter uses says where it ends, so an apostrophe
+			// inside it opens no second string that hides the rest.
+			i += lexer.NewLexerWithOptions(body[i:], options).NextToken().End
 		case lexer.NameStart(body[i]):
 			// A name runs whole, so a dollar sign inside it, as in a$b$,
 			// opens no string.
@@ -1320,6 +1326,16 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		}
 	}
 	return masks
+}
+
+// alternativeQuoteAt reports whether body holds an alternative-quoted
+// literal, q'<d>...' or nq'<d>...', at offset i, as the lexer reads one with
+// options: a q that begins a string token rather than a name.
+func alternativeQuoteAt(body string, i int, options lexer.Options) bool {
+	if body[i] != 'q' && body[i] != 'Q' && body[i] != 'n' && body[i] != 'N' {
+		return false
+	}
+	return lexer.NewLexerWithOptions(body[i:], options).NextToken().Type == lexer.TokenString
 }
 
 type sqlMasks struct {
