@@ -316,7 +316,10 @@ func ReadSchemaFields(raw string, trimLeadingSpace bool) ([]SchemaField, error) 
 // its bytes, and `""` inside it is one quote, so `a, " a"` names the schemas `a`
 // and ` a`, and `"Sales"` names Sales. A quoted field that names no schema,
 // such as `""` or `" "`, is refused: the quotes say a name was meant, and an
-// empty selection reads the connection default or the whole database. A bare
+// empty selection reads the connection default or the whole database. A value
+// whose fields are all bare and blank, such as `,`, ` ` or ` , `, names no
+// schema and is refused for the same reason, as the flag's variable refuses
+// it: only the empty value selects what leaving the flag out does. A bare
 // quote, text after a closing quote and a line break are refused too. A
 // repeated name is left out, and the order is the order of first appearance.
 func ParseSchemas(raw string) ([]string, error) {
@@ -343,6 +346,9 @@ func ParseSchemas(raw string) ([]string, error) {
 		if !slices.Contains(schemas, name) {
 			schemas = append(schemas, name)
 		}
+	}
+	if len(schemas) == 0 {
+		return nil, fmt.Errorf("invalid schema list %q: every field is blank, so the list names no schema", raw)
 	}
 	return schemas, nil
 }

@@ -53,15 +53,18 @@ if [[ "${#source_args[@]}" -eq 0 ]]; then
 fi
 
 # The schemas input defaults to a marker no workflow writes, so a run that
-# leaves the input out is told apart from one that sets it to an empty string,
-# such as an unset repository variable. The first lets db-url decide which
-# schemas are read. The second is refused before anything runs, as Ptah refuses
-# an empty PTAH_SCHEMAS: read as absent, it would plan, and comment on, every
-# schema the URL reaches rather than the ones the workflow meant.
+# leaves the input out is told apart from one that sets it to a value that
+# names no schema: an empty string, such as an unset repository variable, or a
+# list of such values, such as "${{ vars.A }},${{ vars.B }}" with both unset.
+# The first lets db-url decide which schemas are read. The second is refused
+# before anything runs, as Ptah refuses such a PTAH_SCHEMAS or --schemas: read
+# as absent, it would plan, and comment on, every schema the URL reaches rather
+# than the ones the workflow meant. Removing white space and commas leaves
+# nothing of such a value; a quoted field such as "" is left for Ptah to refuse.
 schemas_unset='<from-url>'
 schemas="${INPUT_SCHEMAS-$schemas_unset}"
-if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:]]/}" ]]; then
-	echo "schemas is set but empty: give it a value, or leave the input out to let db-url decide which schemas are read" >&2
+if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:],]/}" ]]; then
+	echo "schemas names no schema: give it a value, or leave the input out to let db-url decide which schemas are read" >&2
 	exit 2
 fi
 

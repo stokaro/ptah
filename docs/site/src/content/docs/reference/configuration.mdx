@@ -82,18 +82,17 @@ document types the flag.
 
 A command that binds `PTAH_SCHEMA` or `PTAH_SCHEMAS` refuses empty values and
 lists whose comma-separated fields are all blank after trimming (`' '`, `','`
-or `' , '`). Such values often come from unfilled CI variables. Accepting them
-as no selection would use the flag's default scope.
+or `' , '`). They often come from unfilled CI variables; accepting them
+would use the flag's default scope.
 
-On the verbs that compare a database with a desired schema, that default is the
+On verbs that compare a database with a desired schema, that default is the
 widest. There, the `ptah-compat` flag `-s/--schema` left out selects every
 schema, and native `--schemas` left out lets the URL decide, which on a URL that
 pins no `search_path` is every schema. `schema apply` would then plan a `DROP` for
 each schema the desired schema leaves out. A verb that reads one connection
 has a narrower default: `ptah db read`, `ptah migrations checkpoint` and
 `ptah-compat migrate checkpoint` read the connection default schema. The
-refusal names the variable and says what leaving the flag out does on that
-verb:
+refusal says what leaving the flag out does on that verb:
 
 ```text
 error: PTAH_SCHEMAS is set but empty: give it a value, or unset it and leave --schemas out to let the URL decide which schemas are read
@@ -101,7 +100,12 @@ error: PTAH_SCHEMAS is set to " , ", which names nothing: give it a value, or un
 ```
 
 Unset the variable to get that default. An empty value typed on the command
-line keeps the meaning the flag's `--help` gives it, `--schemas ''` included.
+line keeps the meaning the flag's `--help` gives it, `--schemas ''` included. A
+typed native list of blank fields is refused:
+
+```text
+error: invalid schema list ",": every field is blank, so the list names no schema
+```
 
 Native [MySQL URL limits](../native-commands/#selecting-what-a-comparison-holds) also apply.
 

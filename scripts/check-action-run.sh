@@ -10,9 +10,9 @@
 # environment variable, so an input the script forgets to pass is a run that
 # fails for a reason the workflow cannot fix. `schemas` reaches the same three
 # commands, so the files generate writes cover the schemas the plan covered.
-# Left out, it passes nothing; set to an empty value, such as an unset
-# repository variable, it is refused before any command runs, rather than read
-# as left out.
+# Left out, it passes nothing; set to a value that names no schema, such as an
+# unset repository variable or a list of them, it is refused before any command
+# runs, rather than read as left out.
 #
 # PTAH_ACTION_RUN_SCRIPT aims the check at another copy of the script, which is
 # how check-action-run-selftest.sh proves this check can fail.
@@ -137,6 +137,11 @@ for name in default unset-schemas; do
 done
 run_refused empty-schemas INPUT_SCHEMAS=
 run_refused blank-schemas "INPUT_SCHEMAS=  "
+# Two unset variables joined by a comma: no field names a schema.
+run_refused comma-schemas "INPUT_SCHEMAS=,"
+run_refused blank-list-schemas "INPUT_SCHEMAS= , "
+# White space other than a space: a tab and a line break around the comma.
+run_refused tab-list-schemas "INPUT_SCHEMAS=$(printf '\t,\n')"
 
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run: $failures of $checks checks failed" >&2

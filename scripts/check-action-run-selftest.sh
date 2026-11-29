@@ -81,11 +81,17 @@ run_mutation "schemas does not reach generate" \
 	'		generate_args+=(--schemas "$schemas")' \
 	'		:'
 run_mutation "an empty schemas input reads as left out" \
-	'if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:]]/}" ]]; then' \
+	'if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:],]/}" ]]; then' \
 	'if false; then'
 run_mutation "a blank schemas input passes as a list" \
-	'-z "${schemas//[[:space:]]/}"' \
+	'-z "${schemas//[[:space:],]/}"' \
 	'-z "$schemas"'
+run_mutation "a schemas input of only commas passes as a list" \
+	'-z "${schemas//[[:space:],]/}"' \
+	'-z "${schemas//[[:space:]]/}"'
+run_mutation "a tab or a line break in a schemas input passes as a name" \
+	'-z "${schemas//[[:space:],]/}"' \
+	'-z "${schemas//[ ,]/}"'
 run_mutation "the marker passes as a schema" \
 	'schemas_unset='"'"'<from-url>'"'"'' \
 	'schemas_unset=unset-marker'

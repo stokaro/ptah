@@ -62,8 +62,8 @@ inputs:
   schemas:
     description: >-
       Comma-separated database schemas to inspect. Leave the input out to let
-      db-url decide which schemas are read. A value the workflow sets to empty,
-      such as an unset repository variable, is refused, as an empty
+      db-url decide which schemas are read. A value that names no schema, such
+      as an unset repository variable or a list of them, is refused, as such a
       PTAH_SCHEMAS is, rather than planning every schema the URL reaches. The
       default is a marker no schema list uses; do not pass it.
     required: false

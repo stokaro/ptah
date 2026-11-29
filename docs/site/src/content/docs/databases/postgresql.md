@@ -60,7 +60,8 @@ Each name in `--schemas` is trimmed of white space unless it is written as a
 double-quoted field, so `--schemas '" a",b'` names the schemas ` a` and `b`.
 White space before the opening quote is skipped, so `--schemas 'a, " a"'` names
 `a` and ` a`, and a quoted name loses only its quotes: `--schemas '"Sales"'`
-names `Sales`. A quoted field that names no schema, such as `""`, is refused.
+names `Sales`. A quoted field that names no schema, such as `""`, is refused,
+and so is a value whose fields are all blank, such as `,` or `' , '`.
 
 A URL's `search_path` is read with the server's grammar, so
 `search_path=%20a` and `search_path=A` both select `a`. To select a schema
