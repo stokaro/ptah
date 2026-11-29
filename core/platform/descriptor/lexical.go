@@ -74,8 +74,8 @@ type Lexical struct {
 	NestedComments bool `json:"nested_comments,omitempty"`
 	// AlternativeQuoting reports that q'...' and nq'...' are string literals
 	// that choose their own closing delimiter, as Oracle's are. The shared
-	// lexer does not read them, so a scan that has to agree with the server
-	// about where a string ends refuses one.
+	// lexer reads them, and internal/sqlreach refuses one, since it does not
+	// read the code a dynamic executor would run from its text.
 	AlternativeQuoting bool `json:"alternative_quoting,omitempty"`
 	// LineCommentsEndAtLineFeed reports that a line comment, a -- comment or
 	// one a LineComments marker opens, ends at a line feed alone, so a
@@ -85,7 +85,8 @@ type Lexical struct {
 	LineCommentsEndAtLineFeed bool `json:"line_comments_end_at_line_feed,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
-	// and the host in root@$ are names. The shared lexer and the client
+	// and the host in root@$ are names, and on Oracle, where PL/SQL's
+	// $IF and $$PLSQL_UNIT are words. The shared lexer and the client
 	// delimiter rewrite read it; HeredocDollarTags has no effect beside it.
 	DollarNames bool `json:"dollar_names,omitempty"`
 	// DigitLeadingNames reports that a run of digits followed by a name

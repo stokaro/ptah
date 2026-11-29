@@ -72,6 +72,26 @@ func TestCreate_CutsARoutineWhereTheSplitterCuts(t *testing.T) {
 			script: "CREATE OR REPLACE FUNCTION rt(p IN NUMBER, q IN OUT NOCOPY VARCHAR2) RETURN NUMBER AUTHID DEFINER IS\n  v NUMBER := 1;\nBEGIN\n  RETURN p + v;\nEND;\n",
 			want:   []string{"CREATE OR REPLACE FUNCTION rt(p IN NUMBER, q IN OUT NOCOPY VARCHAR2) RETURN NUMBER AUTHID DEFINER IS\n  v NUMBER := 1;\nBEGIN\n  RETURN p + v;\nEND;"},
 		},
+		{
+			name: "a subprogram after a conditional compilation directive",
+			script: "CREATE OR REPLACE FUNCTION f RETURN NUMBER IS\n  $IF DBMS_DB_VERSION.VER_LE_19 $THEN\n  g_old NUMBER;\n  $END\n" +
+				"  FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;\nBEGIN\n  RETURN g;\nEND;\nCREATE PROCEDURE q AS BEGIN NULL; END q;",
+			want: []string{
+				"CREATE OR REPLACE FUNCTION f RETURN NUMBER IS\n  $IF DBMS_DB_VERSION.VER_LE_19 $THEN\n  g_old NUMBER;\n  $END\n" +
+					"  FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;\nBEGIN\n  RETURN g;\nEND;",
+				"CREATE PROCEDURE q AS BEGIN NULL; END q;",
+			},
+		},
+		{
+			name: "an AS inside a parameter default",
+			script: "CREATE OR REPLACE FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER IS\n" +
+				"  FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;\nBEGIN\n  RETURN g;\nEND;\nCREATE PROCEDURE q AS BEGIN NULL; END q;",
+			want: []string{
+				"CREATE OR REPLACE FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER IS\n" +
+					"  FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;\nBEGIN\n  RETURN g;\nEND;",
+				"CREATE PROCEDURE q AS BEGIN NULL; END q;",
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

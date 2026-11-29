@@ -29,10 +29,12 @@
 package sqlcompound
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/sqlbatch"
 )
 
 // State tracks one scanner's position relative to a compound routine body.
@@ -43,7 +45,10 @@ import (
 // terminator that belongs to the block rather than to the client, and YQL's
 // actions and lambdas.
 type State struct {
-	bodies           descriptor.Bodies
+	bodies descriptor.Bodies
+	// terminator is the line that ends a statement in the dialect's scripts,
+	// Scripts.TerminatorLine, which ends an MLE module's code.
+	terminator       string
 	createPrefix     createStatementPrefix
 	createObject     string
 	inCompoundCreate bool
@@ -61,10 +66,22 @@ type State struct {
 	pendingBody bool
 	// pendingCompound holds a trigger's COMPOUND until the TRIGGER after it.
 	pendingCompound bool
+	// headerParens counts the parentheses open in a PL/SQL unit's header,
+	// whose parameters may hold an AS or an IS that opens nothing, as the AS
+	// of a default's CAST(1 AS NUMBER) does.
+	headerParens int
+	// headerCondition records a conditional compilation $IF or $ELSIF in a
+	// PL/SQL unit's header whose $THEN has not been read, so an IS NULL in
+	// the condition opens nothing.
+	headerCondition bool
+	// moduleCode records the AS of CREATE MLE MODULE, after which the
+	// module's code starts; see [State.InlineBody].
+	moduleCode bool
 	// begun records that the statement has a word or a punctuation token, so
 	// a PL/SQL BEGIN or DECLARE read later does not open an anonymous block.
 	begun bool
-	// inlineOpen records inline MLE code whose closing delimiter is missing;
+	// inlineOpen records inline MLE code whose closing delimiter is missing,
+	// or MLE module code that never reaches its terminator line;
 	// see [State.InlineBody].
 	inlineOpen bool
 	// terminatorBelongsToStatement is set for the one semicolon that closed a
@@ -166,20 +183,20 @@ func (b *yqlBodies) inside() bool {
 // whatever spelling it was given; an unknown dialect reads the dialect-blind
 // forms, as the zero value does.
 func New(dialect string) State {
-	return State{bodies: bodiesByDialect.Get(dialect)}
+	scripts := scriptsByDialect.Get(dialect)
+	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine}
 }
 
-// bodiesByDialect holds every dialect's Scripts.Bodies. A splitter builds a
-// state for every script it reads, so the grammars are read once per
-// registry rather than copied out of a descriptor per call.
-var bodiesByDialect = descriptortable.New(func(described descriptor.Dialect) descriptor.Bodies {
-	return described.Scripts.Bodies
+// scriptsByDialect holds every dialect's Scripts. A splitter builds a state
+// for every script it reads, so the grammars are read once per registry
+// rather than copied out of a descriptor per call.
+var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) descriptor.Scripts {
+	return described.Scripts
 })
 
 // Reset returns to the start of a statement, keeping the grammar.
 func (s *State) Reset() {
-	bodies := s.bodies
-	*s = State{bodies: bodies}
+	*s = State{bodies: s.bodies, terminator: s.terminator}
 }
 
 // Word feeds one identifier-like word, in the spelling it was written.
@@ -282,12 +299,10 @@ func (s *State) transactSQLWord(value string) {
 }
 
 // Symbol feeds one punctuation token, such as `{` or `)`. YQL reads the
-// braces around a lambda's body. Inside a PL/SQL unit, PL/SQL reads
-// parentheses, inside which an IS or an AS opens no block. For every other
-// grammar, and before a PL/SQL unit's body opens, it does nothing: a
-// standalone routine's parameters hold no IS or AS that could open its body
-// early and still compile, since a call spec, the one body an early opening
-// would leave open, takes no parameter default.
+// braces around a lambda's body. PL/SQL reads parentheses, in a unit's header
+// and inside its body, and an IS or an AS inside them opens nothing: a
+// parameter's default may be CAST(1 AS NUMBER), and an IS NULL may stand in
+// a condition. For every other grammar it does nothing.
 func (s *State) Symbol(value string) {
 	s.begun = true
 	switch {
@@ -295,6 +310,20 @@ func (s *State) Symbol(value string) {
 		s.yql.symbol(value)
 	case s.plsqlBody:
 		s.blocks.symbol(value)
+	case s.plsql() && (s.createPrefix == createPrefixCreateObject || s.createPrefix == createPrefixCreateObjectBeforeBody):
+		s.headerParens = parenDepth(s.headerParens, value)
+	}
+}
+
+// parenDepth is the depth of parentheses after value, read at depth.
+func parenDepth(depth int, value string) int {
+	switch value {
+	case "(":
+		return depth + 1
+	case ")":
+		return max(depth-1, 0)
+	default:
+		return depth
 	}
 }
 
@@ -316,20 +345,7 @@ func (s *State) observeCreatePrefix(value string) {
 		return
 
 	case createPrefixCreate:
-		if s.isCompoundCreateObject(value) {
-			s.createPrefix = createPrefixCreateObject
-			s.createObject = value
-			return
-		}
-		if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
-			return
-		}
-		// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
-		// BODY, and NONEDITIONABLE takes the same place.
-		if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
-			return
-		}
-		s.createPrefix = createPrefixNone
+		s.observeCreateModifier(value)
 		return
 
 	case createPrefixCreateObject:
@@ -350,6 +366,33 @@ func (s *State) observeCreatePrefix(value string) {
 	case createPrefixCreateObjectBeforeBody:
 		s.observeBeforeBody(value)
 	}
+}
+
+// observeCreateModifier reads the word after CREATE: the kind of a compound
+// object, a modifier that may stand before one, or a word that makes the
+// statement no compound CREATE.
+func (s *State) observeCreateModifier(value string) {
+	if s.isCompoundCreateObject(value) {
+		s.createPrefix = createPrefixCreateObject
+		s.createObject = value
+		return
+	}
+	if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
+		return
+	}
+	// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
+	// BODY, and NONEDITIONABLE takes the same place.
+	if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
+		return
+	}
+	// CREATE MLE MODULE holds JavaScript code after an AS; CREATE MLE ENV
+	// has no AS outside parentheses, so it holds none.
+	if s.plsql() && value == "MLE" {
+		s.createPrefix = createPrefixCreateObjectBeforeBody
+		s.createObject = value
+		return
+	}
+	s.createPrefix = createPrefixNone
 }
 
 // observeBeforeBody watches the words of a compound CREATE after its object
@@ -375,6 +418,10 @@ func (s *State) observeBeforeBody(value string) {
 // observePLSQLBeforeBody watches the header of a PL/SQL CREATE for the word
 // that opens its body.
 func (s *State) observePLSQLBeforeBody(value string) {
+	if s.createObject == "MLE" {
+		s.observeModuleHeader(value)
+		return
+	}
 	if s.pendingBody {
 		s.pendingBody = false
 		if plsqlCallSpec(value) {
@@ -388,6 +435,17 @@ func (s *State) observePLSQLBeforeBody(value string) {
 		}
 		s.openPLSQL(true)
 		s.blocks.word(value)
+		return
+	}
+	// A conditional compilation directive's condition, written between $IF
+	// or $ELSIF and $THEN, opens nothing: $IF $$debug IS NULL $THEN AUTHID
+	// CURRENT_USER $END is a header clause. Neither does an IS or an AS
+	// inside the parameters.
+	if s.headerCondition || value == "$IF" || value == "$ELSIF" {
+		s.headerCondition = value != "$THEN"
+		return
+	}
+	if s.headerParens > 0 {
 		return
 	}
 	// PL/SQL opens a routine body with IS or AS, and what follows may be a
@@ -423,6 +481,18 @@ func (s *State) observePLSQLBeforeBody(value string) {
 	}
 }
 
+// observeModuleHeader watches the header of CREATE MLE MODULE, [IF NOT
+// EXISTS] name [LANGUAGE JAVASCRIPT] [VERSION '...'], for the AS after which
+// its code starts. A module read from a file or a large object, USING BFILE,
+// BLOB or CLOB, has no such AS outside parentheses, so it holds no code in
+// the statement, which ends at its semicolon.
+func (s *State) observeModuleHeader(value string) {
+	if value == "AS" && s.headerParens == 0 {
+		s.moduleCode = true
+		s.createPrefix = createPrefixNone
+	}
+}
+
 // openPLSQL enters the body of a PL/SQL CREATE with its outermost block open:
 // in its declaration section when IS, AS or DECLARE opened it, and past it
 // when BEGIN did.
@@ -435,12 +505,16 @@ func (s *State) openPLSQL(declaring bool) {
 
 // InlineBody reports whether the token that starts at text[start], the first
 // one after whitespace and comments, opens the JavaScript code of an inline
-// MLE call spec, and if it does, returns the offset just past the code's
-// closing delimiter. The state then reads on past the code, so a scanner
-// takes text[start:end] into the statement whole, and resumes at end. A
-// scanner asks before it feeds a token to [State.Word] or [State.Symbol], and
-// the answer is false for every dialect but one whose bodies are PL/SQL, and
-// everywhere but after MLE LANGUAGE JAVASCRIPT and its optional PURE.
+// MLE call spec or of an MLE module, and if it does, returns the offset where
+// the code ends. The state then reads on past the code, so a scanner takes
+// text[start:end] into the statement whole, and resumes at end. A scanner asks
+// before it feeds a token to [State.Word] or [State.Symbol], and the answer is
+// false for every dialect but one whose bodies are PL/SQL, and everywhere but
+// after MLE LANGUAGE JAVASCRIPT and its optional PURE, and after the AS of
+// CREATE MLE MODULE.
+//
+// A module's code has no delimiter, so it ends at the start of the dialect's
+// terminator line, the `/` alone on its line in SQL*Plus.
 //
 // The code is text no SQL scanner can read: a JavaScript string or comment
 // holds an apostrophe or a semicolon as readily as code does. So the state
@@ -453,6 +527,10 @@ func (s *State) openPLSQL(declaring bool) {
 // closes with itself. Code whose closing delimiter is missing runs to the end
 // of text, and the unit is [State.Unterminated].
 func (s *State) InlineBody(text string, start int) (end int, ok bool) {
+	if s.moduleCode && start < len(text) {
+		s.moduleCode = false
+		return s.moduleCodeEnd(text, start)
+	}
 	if !s.plsqlBody || start >= len(text) || (s.blocks.inline != inlineReady && s.blocks.inline != inlinePure) {
 		return 0, false
 	}
@@ -471,6 +549,31 @@ func (s *State) InlineBody(text string, start int) (end int, ok bool) {
 		return len(text), true
 	}
 	return run + at + len(closing), true
+}
+
+// moduleCodeEnd returns the offset where the code of an MLE module that
+// starts at text[start] ends: the start of the dialect's terminator line, the
+// `/` alone on its line that ends the statement in SQL*Plus. The code has no
+// delimiter of its own and holds semicolons as readily as any JavaScript, so
+// the line is the one end there is. Code that never reaches such a line runs
+// to the end of text, and the unit is [State.Unterminated].
+func (s *State) moduleCodeEnd(text string, start int) (int, bool) {
+	for line := start; line < len(text); {
+		at := line
+		for at < len(text) && (text[at] == ' ' || text[at] == '\t') {
+			at++
+		}
+		if sqlbatch.TerminatorLineAt(text, at, s.terminator) {
+			return at, true
+		}
+		next := strings.IndexAny(text[line:], "\r\n")
+		if next < 0 {
+			break
+		}
+		line += next + 1
+	}
+	s.inlineOpen = true
+	return len(text), true
 }
 
 // pureKeywordAt reports whether text[start:] begins with the word PURE, which
@@ -602,9 +705,14 @@ func (s State) plsqlRoutineObject() bool {
 // EACH ROW, written as the first word of a declaration in the trigger's own
 // section, opens a block with its IS, closed by END BEFORE STATEMENT.
 //
-// A conditional compilation directive's $IF, $THEN, $ELSE and $END are words
-// of their own to every scanner that feeds this state, never IF or END, so
-// they open and close nothing.
+// A conditional compilation directive's $IF, $THEN, $ELSIF, $ELSE, $END and
+// $ERROR are words of their own to every scanner that feeds this state, never
+// IF or END, and they open and close no block. The server compiles one branch
+// of a $IF and drops the rest, so each branch is read from the state the $IF
+// found, and the code after $END is read from the state the last branch left:
+// a FUNCTION after $END starts a declaration when one could start before the
+// $IF, whatever the branches hold. A condition, between $IF or $ELSIF and
+// $THEN, and an error message, between $ERROR and its $END, are not code.
 type plsqlBlocks struct {
 	// open holds one entry per open block, the innermost last, true while
 	// the block is still in its declaration section.
@@ -638,6 +746,83 @@ type plsqlBlocks struct {
 	compound bool
 	// inline is how much of an inline MLE call spec's head has been read.
 	inline inlineStage
+	// directive is what a conditional compilation directive left to read:
+	// its condition or its error message.
+	directive directiveStage
+	// branches holds, for each $IF open, the innermost last, the state the
+	// $IF found, which each of its branches is read from.
+	branches []plsqlBlocks
+}
+
+// directiveStage is the part of a conditional compilation directive being
+// read; see [plsqlBlocks].
+type directiveStage int
+
+const (
+	directiveNone directiveStage = iota
+	// directiveCondition reads the condition of a $IF or a $ELSIF, up to
+	// its $THEN.
+	directiveCondition
+	// directiveMessage reads the message of a $ERROR, up to its $END.
+	directiveMessage
+)
+
+// directiveWord reads value as a word of a conditional compilation
+// directive, and reports whether it was one; see [plsqlBlocks].
+func (b *plsqlBlocks) directiveWord(value string) bool {
+	switch b.directive {
+	case directiveCondition:
+		if value == "$THEN" {
+			b.directive = directiveNone
+		}
+		return true
+	case directiveMessage:
+		if value == "$END" {
+			b.directive = directiveNone
+		}
+		return true
+	}
+	switch value {
+	case "$IF":
+		b.branches = append(b.branches, b.branchStart())
+		b.directive = directiveCondition
+	case "$ELSIF":
+		b.restartBranch()
+		b.directive = directiveCondition
+	case "$ELSE":
+		b.restartBranch()
+	case "$END":
+		if last := len(b.branches) - 1; last >= 0 {
+			b.branches = b.branches[:last]
+		}
+	case "$ERROR":
+		b.directive = directiveMessage
+	default:
+		return false
+	}
+	return true
+}
+
+// branchStart is a copy of the state that a branch of a $IF read now starts
+// from.
+func (b *plsqlBlocks) branchStart() plsqlBlocks {
+	start := *b
+	start.open = slices.Clone(b.open)
+	start.branches = nil
+	return start
+}
+
+// restartBranch returns to the state the innermost $IF found, so the branch
+// that starts now is read as if the ones before it were not there.
+func (b *plsqlBlocks) restartBranch() {
+	last := len(b.branches) - 1
+	if last < 0 {
+		return
+	}
+	branches := b.branches
+	*b = branches[last]
+	b.open = slices.Clone(b.open)
+	b.branches = branches
 }
 
 // inlineStage follows the head of an inline MLE call spec, MLE LANGUAGE
@@ -686,6 +871,9 @@ func (b *plsqlBlocks) inlineWord(value string) bool {
 }
 
 func (b *plsqlBlocks) word(value string) {
+	if b.directiveWord(value) {
+		return
+	}
 	previous := b.previous
 	b.previous = value
 	b.words++

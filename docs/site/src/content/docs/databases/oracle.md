@@ -30,11 +30,13 @@ Schemas are synced, no changes to be made.
 
 A **declared file** converges too. Names fold across case, so a `CHECK`
 declared on a column is named `orders_total_check`, stored as
-`ORDERS_TOTAL_CHECK` and matched on the next run. Oracle names an unnamed table
+`ORDERS_TOTAL_CHECK` and matched on the next run. Oracle names an unnamed
 `CHECK` or `UNIQUE` itself, `SYS_C<n>`, so the comparison matches it to the
 unnamed declaration by its condition, ignoring case and spacing, or by its
-columns in order. A changed condition is a drop and an add. `schema inspect`
-writes such a constraint with no name.
+columns in order. That holds for a `CHECK` written on a column in a table
+created outside Ptah, whose declaration takes the name `orders_total_check`
+but whose constraint the server named. A changed condition is a drop and an
+add. `schema inspect` writes such a constraint with no name.
 
 A foreign key works the same way. Oracle names an unnamed one `SYS_C<n>`, and
 the declaration is satisfied by it when the local columns and the referenced
@@ -549,8 +551,10 @@ A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
 target`, the statement `schema inspect --format sql` writes, so an inspected
 file applies to another account and plans nothing on the one it came from. Like
 an HCL document, a SQL file describes every synonym of the schema: a synonym
-the database holds and the file leaves out is dropped. `CREATE PUBLIC SYNONYM`
-and a target through a database link are refused.
+the database holds and the file leaves out is dropped. The target is
+`[schema.]object`, each part a plain or a double-quoted name, and text after it
+is refused with its line and column, as Oracle refuses it. `CREATE PUBLIC
+SYNONYM` and a target through a database link are refused.
 
 A migration plan creates and retargets synonyms before the routines and tables,
 and drops them after; `schema render` writes them before the routines too.
@@ -737,14 +741,34 @@ declaration in a declaration section, after modifiers such as `MEMBER` or
 `CONSTRUCTOR`. SQL reserves neither word, so a statement in a body may select a
 column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
 its last `END`. A `CASE` expression followed by an operator, as in `CASE ... END
-|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another.
+|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another. An
+`AS` or an `IS` inside a unit's parameters, such as the `AS` of `CAST(1 AS
+NUMBER)` in a default, opens nothing.
+
+A conditional compilation directive opens and closes no block. The server
+compiles one branch of a `$IF ... $THEN ... $ELSIF ... $ELSE ... $END`, so
+each branch is read from the point where the `$IF` stands. A subprogram after
+`$END` is a declaration, as it would be with no directive before it. Each
+branch may also hold its own header for one body. A condition, and the message
+of `$ERROR ... $END`, are not read as code. An inquiry directive, such as
+`$$PLSQL_UNIT`, is a word: Oracle has no dollar quotes, so `$$` opens no
+string.
+
+A `q'[...]'` or `nq'[...]'` literal is one string, as Oracle reads it. It ends
+at the closing form of its delimiter followed by a quote, so a semicolon or an
+apostrophe inside it ends nothing. The brackets `[]`, `{}`, `()` and `<>` close
+with their mates, and any other delimiter closes with itself.
 
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
 its outermost `END`. It is sent whole, so a migration may hold one. A block
 that commits, rolls back or sets a savepoint where one of its statements
 starts is refused, as a `COMMIT` statement is, because it would end the
-transaction the migrator holds.
+transaction the migrator holds. So is a block that calls a procedure of
+`DBMS_TRANSACTION`, and a `CALL` of one. A literal that `EXECUTE IMMEDIATE`
+runs is read as the statement it holds, a `q'[...]'` literal included: a
+literal that holds an anonymous block is refused only when a statement in that
+block would be.
 
 The JavaScript code of an inline MLE call spec, `AS MLE LANGUAGE JAVASCRIPT {{
 ... }}`, is sent as written, with the semicolons and quotes it holds. Measured
@@ -754,8 +778,15 @@ JavaScript string: `{{` closes with `}}`, `({` with `})`, and a delimiter that
 is not made of opening brackets only, such as `js`, with itself. Ptah ends the
 code there too.
 
+The JavaScript code of `CREATE MLE MODULE ... AS` has no delimiter of its own,
+so it ends at the line holding only `/`, as in SQL*Plus, and the semicolons,
+quotes and slashes it holds end nothing. A module read with `USING BFILE`,
+`BLOB` or `CLOB`, and `CREATE MLE ENV`, hold no code and end at their
+semicolon.
+
 A migration that ends inside such a unit, such as a package body that lost
-its last `END` or inline code that lost its closing delimiter, is refused
+its last `END`, inline code that lost its closing delimiter, or a module
+whose code never reaches a `/` line, is refused
 before its first statement runs, and the error names the unit's first line. Sent as written, the unit and every statement
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
@@ -964,9 +995,10 @@ because the plan would drop the table the key reads, unless `--exclude` leaves
 that table out of the run.
 
 A constraint that its author left unnamed has a name Oracle made, such as
-`SYS_C008719`, and that name differs in every account. A file that drops one
-by that name answers `ORA-02443` in another account, after the statements
-before it have committed, so a plan never writes such a name:
+`SYS_C008719`, and that name differs in every account. A file that drops or
+enables one by that name answers `ORA-02443` or `ORA-02430` in another
+account, after the statements before it have committed, so a plan never writes
+such a name:
 
 - a primary key is dropped with `DROP PRIMARY KEY`, a unique key with
   `DROP UNIQUE` over its columns, and a `NOT NULL` with `MODIFY (column NULL)`;
@@ -976,15 +1008,20 @@ before it have committed, so a plan never writes such a name:
   drops it by the name it finds. The condition is compared without the spaces
   around it. A plan that changes only a `CHECK`'s deferral adds the new
   `CHECK` first, and the deferral tells the two apart;
+- a disabled or unvalidated `CHECK` or foreign key is enabled by the same
+  block, which runs `ENABLE VALIDATE CONSTRAINT` on the name it finds;
 - a rollback adds such a constraint back without a name, so Oracle makes one
   again.
 
 When no constraint matches, or more than one does, the block raises
-`ORA-20001` naming the table and the condition or the columns, and drops
-nothing. Measured on 21.3 and 23.26.3: a migration generated from one account
-applies up and down in another. In the JSON form of a diff, such a removal
-carries `"generated_name": true`, and a `CHECK` also its `check_expression`
-and, when it is deferrable, `deferrable` and `initially`.
+`ORA-20001` naming the table and the condition or the columns, and changes
+nothing. Measured on 21.3 and 23.26.3, a migration that drops such
+constraints, generated from one account, applies up and down in another;
+measured on 23.26.3, one that enables them does too. In the JSON form of a
+diff, such a removal or
+validation carries `"generated_name": true`, and a `CHECK` also its
+`check_expression` and, when it is deferrable, `deferrable` and `initially`. A
+validation of such a foreign key carries its `columns`.
 
 ### The migration lock
 

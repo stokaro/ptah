@@ -242,9 +242,11 @@ END;`,
 			EnumCheckQuotesColumn: true,
 		},
 
-		// Lexing and reach: what internal/sqlreach reads. The shared lexer
-		// does not read q'[...]' literals, so a scan refuses one.
-		Lexical: descriptor.Lexical{AlternativeQuoting: true},
+		// Lexing and reach: what the shared lexer and internal/sqlreach read.
+		// A q'[...]' literal is one string, and a scan refuses one. Oracle
+		// has no dollar quotes: PL/SQL's $IF and its inquiry directives, such
+		// as $$PLSQL_UNIT, are words.
+		Lexical: descriptor.Lexical{AlternativeQuoting: true, DollarNames: true},
 		Reach:   oracleReach(),
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.

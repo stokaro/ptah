@@ -1243,7 +1243,8 @@ type describedMasks struct {
 // The scanner is PostgreSQL-oriented. It adds the target's nonstandard lexical
 // forms, as its descriptor states them, without changing those rules: the line
 // comments it opens beside -- and /* ... */, such as the #
-// of the MySQL family and ClickHouse's # and //. Where a string or a quoted
+// of the MySQL family and ClickHouse's # and //, and the dollar sign as a name
+// character, where $x$ opens no string. Where a string or a quoted
 // name ends is the dialect's [normalize.Quoting]: a backslash escapes in the
 // MySQL family's and ClickHouse's strings, and in an E'...' string only where
 // the dialect has one, and a double-quoted "..." is a string where the dialect
@@ -1302,7 +1303,9 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			}
 		case body[i] == '$':
 			end, ok := quotes.End(i)
-			if !ok {
+			// A dialect whose descriptor states DollarNames has no dollar
+			// quotes: Oracle's $$PLSQL_UNIT and MySQL's $x$ are words.
+			if !ok || lexical.DollarNames {
 				// The sign is code, and it begins a name when the bytes after
 				// it continue one, as the lexer reads $1$b$x$b$.
 				for end := lexer.NameEnd(body, i+1); i < end; i++ {

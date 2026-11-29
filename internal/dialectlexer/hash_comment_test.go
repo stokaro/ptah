@@ -191,6 +191,7 @@ func TestClientDelimiterRules_DollarQuotes(t *testing.T) {
 		{"mariadb", platform.MariaDB, false},
 		{"postgres", platform.Postgres, true},
 		{"cockroachdb", platform.CockroachDB, true},
+		{"oracle", platform.Oracle, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -81,6 +81,7 @@ func synthesizeFieldLevelCheckConstraints(
 			Table:           tableName,
 			CheckExpression: f.Check,
 			NotEnforced:     f.CheckNotEnforced,
+			NameDerived:     f.CheckName == "",
 		})
 	}
 	return synthesized

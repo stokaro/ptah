@@ -197,12 +197,10 @@ type Options struct {
 	// itself. A space, tab or line break cannot be the delimiter, and text that
 	// is not such a literal reads as it always did.
 	//
-	// It is off in every set of options a descriptor produces
-	// (internal/dialectlexer.FromDescriptor): a scan that has to judge what a
-	// statement runs, internal/sqlreach among them, recognizes the unread
-	// spelling and refuses it, and reading it here would hide the literal from
-	// that refusal. A reader that needs the literal's extent sets it on the
-	// options it takes.
+	// internal/dialectlexer sets it for a dialect whose descriptor states
+	// alternative quoting, as Oracle's does, so the splitter, the readers and
+	// the scans of such a dialect agree with the server about where each
+	// literal ends.
 	AlternativeQuoting bool
 
 	// NonASCIINames reads every character outside ASCII as a name character,
@@ -1131,6 +1129,24 @@ func (l *Lexer) consumeDollarQuoted() bool {
 	return true
 }
 
+// alternativeQuoteClosing is the character that closes an alternative-quoted
+// literal opened with delimiter: the mate of an opening bracket, and the
+// delimiter itself otherwise.
+func alternativeQuoteClosing(delimiter rune) rune {
+	switch delimiter {
+	case '[':
+		return ']'
+	case '{':
+		return '}'
+	case '<':
+		return '>'
+	case '(':
+		return ')'
+	default:
+		return delimiter
+	}
+}
+
 // alternativeQuoteIntroducerLength is the length of the q or nq at the current
 // position when a delimiter and an opening quote follow it as Oracle's
 // alternative quoting needs, and 0 otherwise.
@@ -1159,18 +1175,7 @@ func (l *Lexer) alternativeQuoteIntroducerLength() int {
 // at the delimiter's closing form and a quote, or at the end of the input.
 func (l *Lexer) scanAlternativeQuote() Token {
 	l.pos += l.alternativeQuoteIntroducerLength() + 1
-	delimiter := l.advance()
-	closing := delimiter
-	switch delimiter {
-	case '[':
-		closing = ']'
-	case '{':
-		closing = '}'
-	case '<':
-		closing = '>'
-	case '(':
-		closing = ')'
-	}
+	closing := alternativeQuoteClosing(l.advance())
 	for l.pos < len(l.input) {
 		ch := l.advance()
 		if ch == closing && l.peek() == '\'' {

@@ -66,13 +66,66 @@ func TestLexer_AlternativeQuoting_HappyPath(t *testing.T) {
 	}
 }
 
-// Without the option the lexer reads the literal as it always did, which is what
-// internal/sqlreach relies on to refuse the spelling: q is a word and the string
-// ends at the apostrophe inside.
+// Without the option, as for a dialect whose descriptor states no alternative
+// quoting, q is a word and the string ends at the apostrophe inside.
 func TestLexer_AlternativeQuoting_OffReadsAWordThenAString(t *testing.T) {
 	c := qt.New(t)
 
 	got := stringsAndWords(`q'[it's]' || a`, lexer.Options{StandardStrings: true})
 
 	c.Assert(got, qt.DeepEquals, []string{"word:q", `string:'[it'`, "word:s", `string:' || a`})
+}
+
+// StringValue answers the text between an alternative-quoted literal's
+// delimiter and its closing form, exactly as written: an apostrophe and a
+// doubled one stay as they are, since the literal escapes nothing.
+func TestStringValue_AlternativeQuoting_HappyPath(t *testing.T) {
+	options := lexer.Options{StandardStrings: true, AlternativeQuoting: true}
+	tests := []struct {
+		name    string
+		literal string
+		want    string
+	}{
+		{name: "square brackets", literal: `q'[it's END; x]'`, want: "it's END; x"},
+		{name: "braces", literal: `Q'{COMMIT}'`, want: "COMMIT"},
+		{name: "angle brackets", literal: `q'<a>'`, want: "a"},
+		{name: "parentheses", literal: `q'(a)'`, want: "a"},
+		{name: "a delimiter that closes itself", literal: `q'!it''s!'`, want: "it''s"},
+		{name: "national", literal: `nq'[a]'`, want: "a"},
+		{name: "national in mixed case", literal: `Nq'[a]'`, want: "a"},
+		{name: "a multi-byte delimiter", literal: `q'«a«'`, want: "a"},
+		{name: "empty", literal: `q'[]'`, want: ""},
+		{name: "a closing bracket inside", literal: `q'[a]b]'`, want: "a]b"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, ok := lexer.StringValue(test.literal, options)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// StringValue refuses an alternative-quoted literal whose closing form is
+// missing, and reads q'...' as an ordinary token where the option is unset.
+func TestStringValue_AlternativeQuoting_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		literal string
+		options lexer.Options
+	}{
+		{name: "unterminated", literal: `q'[a`, options: lexer.Options{StandardStrings: true, AlternativeQuoting: true}},
+		{name: "closed by the wrong bracket", literal: `q'[a['`, options: lexer.Options{StandardStrings: true, AlternativeQuoting: true}},
+		{name: "only the delimiter and a quote", literal: `q'x'`, options: lexer.Options{StandardStrings: true, AlternativeQuoting: true}},
+		{name: "the option unset", literal: `q'[a]'`, options: lexer.Options{StandardStrings: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, ok := lexer.StringValue(test.literal, test.options)
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
 }

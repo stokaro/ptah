@@ -180,6 +180,12 @@ func (t *tokens) part(label string) (string, error) {
 	}
 }
 
+// dot reports whether the current token is the dot between name parts.
+func (t *tokens) dot() bool {
+	token := t.current()
+	return token.MatchOperatorValue(".")
+}
+
 // qualifiedName reads the synonym's name with an optional schema.
 func (t *tokens) qualifiedName() (schema, name string, err error) {
 	first, err := t.part("synonym name")
@@ -195,25 +201,43 @@ func (t *tokens) qualifiedName() (schema, name string, err error) {
 	return first, name, err
 }
 
-// target reads the rest of the statement as the synonym's target. An `@` is
-// refused on both targets: on Oracle it names a database link, which a
-// declaration has no place for, and a SQL Server target is a name of up to
-// four parts with no place for it.
+// target reads the synonym's target, a dotted name of plain, bracket-quoted
+// or double-quoted parts, and refuses any text after it. An Oracle target is
+// [schema.]object, and an @ after it names a database link, which a
+// declaration has no place for. A SQL Server target is a name of up to four
+// parts, where a part may be empty ([srv]..[dbo].[t]), and has no place for an
+// @. The target keeps its source text.
 func (t *tokens) target(dialect string) (string, error) {
 	start := t.current()
 	if start.Type == lexer.TokenEOF {
 		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target"))
 	}
-	end := start
-	for ; t.current().Type != lexer.TokenEOF; t.pos++ {
-		token := t.current()
-		if token.MatchOperatorValue("@") && dialect == platform.SQLServer {
-			return "", ptaherr.At(t.position(), fmt.Errorf("a synonym's target is a name of up to four parts, and @ is not part of one"))
-		}
-		if token.MatchOperatorValue("@") {
-			return "", ptaherr.At(t.position(), fmt.Errorf("a synonym through a database link is not read: a declaration has no place for the link"))
-		}
-		end = token
+	parts := 2
+	if dialect == platform.SQLServer {
+		parts = 4
 	}
-	return strings.TrimSpace(t.text[start.Start:end.End]), nil
+	if _, err := t.part("the synonym's target"); err != nil {
+		return "", err
+	}
+	for read := 1; read < parts && t.dot(); read++ {
+		t.pos++
+		if dialect == platform.SQLServer && t.dot() {
+			continue
+		}
+		if _, err := t.part("the synonym's target after its schema"); err != nil {
+			return "", err
+		}
+	}
+	end := t.tokens[t.pos-1]
+	token := t.current()
+	switch {
+	case token.Type == lexer.TokenEOF:
+		return t.text[start.Start:end.End], nil
+	case token.MatchOperatorValue("@") && dialect == platform.SQLServer:
+		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym's target is a name of up to four parts, and @ is not part of one"))
+	case token.MatchOperatorValue("@"):
+		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym through a database link is not read: a declaration has no place for the link"))
+	default:
+		return "", ptaherr.At(t.position(), fmt.Errorf("expected the end of the statement after the synonym's target, got %s", token.Value))
+	}
 }

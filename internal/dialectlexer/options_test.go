@@ -35,7 +35,10 @@ import (
 // has to share with the server, measured on MySQL 8.4.13 and MariaDB 11.8.9 --
 // a line comment ends at a line feed alone, a backslash in a backtick-quoted
 // name is a character, a dollar sign, a leading digit and every character
-// outside ASCII are name characters, and no dollar sign opens a quote.
+// outside ASCII are name characters, and no dollar sign opens a quote. And
+// Oracle differs: its descriptor states alternative quoting, so q'[it's]' is
+// one string, as Oracle Free 23.26 reads it, and a dollar sign as a name
+// character, so the inquiry directive $$PLSQL_UNIT is a word.
 var switchAnswers = map[string]lexer.Options{
 	platform.Postgres: {
 		StandardStrings: true, PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true, NestedBlockComments: true,
@@ -66,7 +69,7 @@ var switchAnswers = map[string]lexer.Options{
 	platform.SQLServer: {
 		StandardStrings: true, BracketIdentifiers: true, DisableHashComments: true, NestedBlockComments: true, LineCommentsDeclared: true,
 	},
-	platform.Oracle: {StandardStrings: true, LineCommentsDeclared: true},
+	platform.Oracle: {StandardStrings: true, LineCommentsDeclared: true, AlternativeQuoting: true, DollarNames: true},
 }
 
 // TestOptions_AgreesWithTheSwitchItReplaces pins Options for every spelling
@@ -114,13 +117,14 @@ func TestFromDescriptor_HappyPath(t *testing.T) {
 			lexical: descriptor.Lexical{
 				BackslashEscapes: true, EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true,
 				DashCommentNeedsSpace: true, ExecutableComments: descriptor.ExecutableCommentsMBang,
-				BracketIdentifiers: true, HashNames: true,
+				BracketIdentifiers: true, HashNames: true, AlternativeQuoting: true,
 			},
 			want: lexer.Options{
 				StandardStrings: true, BackslashEscapes: true,
 				PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true,
 				RequireWhitespaceAfterDashDash: true, ExecutableComments: lexer.ExecutableCommentsMariaDB,
 				BracketIdentifiers: true, DisableHashComments: true, LineCommentsDeclared: true,
+				AlternativeQuoting: true,
 			},
 		},
 		{

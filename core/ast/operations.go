@@ -344,6 +344,21 @@ func (op *AddConstraintOperation) alterOperation() {}
 type ValidateConstraintOperation struct {
 	// ConstraintName is the name of the constraint to validate.
 	ConstraintName string
+	// GeneratedName reports that the server chose ConstraintName, as
+	// [DropConstraintOperation.GeneratedName] does. A renderer that can find
+	// the constraint by its definition validates it that way: by Columns for
+	// a foreign key, and by CheckExpression and its deferral for a CHECK. A
+	// renderer that cannot validates it by ConstraintName.
+	GeneratedName bool
+	// ForeignKey reports that the constraint is a foreign key.
+	ForeignKey bool
+	// Columns, CheckExpression, Deferrable and Initially are the definition
+	// [DropConstraintOperation] carries for the same purpose. A renderer reads
+	// them only with GeneratedName.
+	Columns         []string
+	CheckExpression string
+	Deferrable      bool
+	Initially       string
 }
 
 // Accept hands the visitor this operation.

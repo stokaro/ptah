@@ -253,7 +253,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Constraint.Initially", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Match", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Name", Disposition: DDL},
-	{Field: "schemamodel.Constraint.NameDerived", Disposition: Derived, Reason: "set where default foreign key names are assigned, so a comparison can tell a derived name from a written one"},
+	{Field: "schemamodel.Constraint.NameDerived", Disposition: Derived, Reason: "set where default foreign key and column CHECK names are assigned, so a comparison can tell a derived name from a written one"},
 	{Field: "schemamodel.Constraint.NotEnforced", Disposition: DDL},
 	{Field: "schemamodel.Constraint.NotValid", Disposition: DDL},
 	{Field: "schemamodel.Constraint.WithoutOverlaps", Disposition: DDL},

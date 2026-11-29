@@ -47,6 +47,8 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 			want: synonym.Synonym{Name: "my s]", Target: "dbo.t"}},
 		{name: "a SQL Server linked server with no database", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.remote_t FOR [srv]..[dbo].[t];",
 			want: synonym.Synonym{Schema: "dbo", Name: "remote_t", Target: "[srv]..[dbo].[t]"}},
+		{name: "a comment after the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR t1 -- the table\n;",
+			want: synonym.Synonym{Name: "s", Target: "t1"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -103,6 +105,18 @@ func TestSQL_FailurePath(t *testing.T) {
 		{name: "an @ in a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders@remote;",
 			want: `(?s).*a synonym's target is a name of up to four parts, and @ is not part of one.*`},
 		{name: "no target on SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR;", want: `(?s).*expected the synonym's target.*`},
+		{name: "words after the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR t1 extra junk;",
+			want: `(?s).*expected the end of the statement after the synonym's target, got extra.*`},
+		{name: "a query as the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR (select 1 from dual);",
+			want: `(?s).*expected the synonym's target, got \(.*`},
+		{name: "a target of three parts", dialect: "oracle", statements: "CREATE SYNONYM s FOR a.b.c;",
+			want: `(?s).*expected the end of the statement after the synonym's target, got \..*`},
+		{name: "a schema without an object", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.;",
+			want: `(?s).*expected the synonym's target after its schema, got .*`},
+		{name: "a SQL Server target of five parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR a.b.c.d.e;",
+			want: `(?s).*expected the end of the statement after the synonym's target, got \..*`},
+		{name: "words after a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders extra;",
+			want: `(?s).*expected the end of the statement after the synonym's target, got extra.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

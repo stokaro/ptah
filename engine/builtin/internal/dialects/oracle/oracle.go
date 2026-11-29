@@ -436,6 +436,9 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			// ENABLE VALIDATE checks every row and enforces the constraint
 			// from then on. A row the constraint refuses answers ORA-02293
 			// and leaves the constraint as it was.
+			if op.GeneratedName && r.renderValidateGeneratedConstraint(node.Name, op) {
+				continue
+			}
 			r.w.WriteLinef("ALTER TABLE %s ENABLE VALIDATE CONSTRAINT %s;", table, escapeIdentifier(op.ConstraintName))
 		case *ast.RenameConstraintOperation:
 			r.w.WriteLinef("ALTER TABLE %s RENAME CONSTRAINT %s TO %s;",

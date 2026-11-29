@@ -131,7 +131,8 @@ func TestCompare_GeneratedNameCheck_NotPaired(t *testing.T) {
 // enabled without validating the rows the table held. The two are one CHECK
 // in another state, so the plan enables it and adds and drops nothing. Left
 // unpaired, the declared CHECK is added again, which the rows the disabled
-// CHECK let in refuse with ORA-02293.
+// CHECK let in refuse with ORA-02293. The validation carries the condition, so the
+// statement finds the CHECK in an account where the server named it otherwise.
 func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 	tests := []struct {
 		name string
@@ -152,7 +153,9 @@ func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
-			c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{TableName: "APP.THINGS", Name: "SYS_C008933"}})
+			c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
+				TableName: "APP.THINGS", Name: "SYS_C008933", Type: "CHECK", GeneratedName: true, CheckExpression: "id > 0",
+			}})
 		})
 	}
 }
@@ -253,6 +256,68 @@ func TestCompare_CheckDeferralAndEnablement(t *testing.T) {
 				validated = append(validated, validation.Name)
 			}
 			c.Assert(strings.Join(validated, ","), qt.Equals, test.validated)
+		})
+	}
+}
+
+// thingsWithColumnCheck declares APP.THINGS with a column v carrying the
+// CHECK condition, in the shape the SQL reader gives `v NUMBER CHECK
+// (<condition>)`, named name, or unnamed when name is empty.
+func thingsWithColumnCheck(name, condition string) *schemamodel.Database {
+	desired := declaredTable("things", "v")
+	desired.Fields[1].Check, desired.Fields[1].CheckName = condition, name
+	return desired
+}
+
+// thingsHoldingColumnCheck is the read of APP.THINGS with a column V holding
+// one CHECK.
+func thingsHoldingColumnCheck(check catalog.Constraint) *catalog.Database {
+	check.TableName, check.Schema, check.Type = "THINGS", "APP", "CHECK"
+	check.ColumnNames = []string{"V"}
+	check.ColumnName = "V"
+	return &catalog.Database{StoredNames: true, Tables: []catalog.Table{heldTable("THINGS", "V")}, Constraints: []catalog.Constraint{check}}
+}
+
+// TestCompare_GeneratedNameColumnCheck_HappyPath compares an unnamed CHECK
+// written on a column with the CHECK Oracle named SYS_C008872 for it. The
+// declared CHECK takes the derived name things_v_check, which the server
+// never gave it, and the two are one CHECK: nothing is planned. Keyed by that
+// name, every plan adds things_v_check and drops SYS_C008872.
+func TestCompare_GeneratedNameColumnCheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithColumnCheck("", "v > 0"),
+		thingsHoldingColumnCheck(catalog.Constraint{Name: "SYS_C008872", GeneratedName: true, CheckClause: new("v > 0")}),
+		oracleRead(), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
+}
+
+// TestCompare_GeneratedNameColumnCheck_Replaced holds the controls: a column
+// CHECK the author named is not paired with a server-named one, and one whose
+// condition differs replaces it.
+func TestCompare_GeneratedNameColumnCheck_Replaced(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared *schemamodel.Database
+		added    []string
+	}{
+		{name: "a name the author chose", declared: thingsWithColumnCheck("v_pos", "v > 0"), added: []string{"v_pos"}},
+		{name: "another condition", declared: thingsWithColumnCheck("", "v > 1"), added: []string{"things_v_check"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared,
+				thingsHoldingColumnCheck(catalog.Constraint{Name: "SYS_C008872", GeneratedName: true, CheckClause: new("v > 0")}),
+				oracleRead(), nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)
+			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, []string{"SYS_C008872"})
 		})
 	}
 }

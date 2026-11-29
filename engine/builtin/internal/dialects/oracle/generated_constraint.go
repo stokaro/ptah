@@ -36,39 +36,75 @@ func (r *Renderer) renderDropGeneratedConstraint(table string, op *ast.DropConst
 	case op.Unique && len(op.Columns) > 0:
 		r.w.WriteLinef("ALTER TABLE %s DROP UNIQUE (%s);", escaped, strings.Join(escapeIdentifierList(op.Columns), ", "))
 	case op.CheckExpression != "":
-		condition := strings.TrimSpace(op.CheckExpression)
-		deferral, timing := checkDeferral(op)
-		r.writeGeneratedConstraintDrop(table, generatedConstraintMatch{
-			kind: "C",
-			// SEARCH_CONDITION_VC keeps the spaces written around the
-			// condition, and the read trims them.
-			predicate: `REGEXP_REPLACE(c.search_condition_vc, '^\s+|\s+$') = ` + escapeStringLiteral(condition) +
-				"\n    AND " + timing,
-			described: deferral + " CHECK constraint with a server-generated name and the condition " + condition,
-		})
+		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), dropGeneratedConstraint)
 	case op.ForeignKey && len(op.Columns) > 0:
-		columns := make([]string, len(op.Columns))
-		for i, column := range op.Columns {
-			columns[i] = `"` + storedIdentifier(column) + `"`
-		}
-		r.writeGeneratedConstraintDrop(table, generatedConstraintMatch{
-			kind: "R",
-			// A stored name holds no double quote, so the quoted list
-			// separates its names whatever they hold.
-			predicate: `(SELECT LISTAGG('"' || cc.column_name || '"', ',') WITHIN GROUP (ORDER BY cc.position)` +
-				` FROM all_cons_columns cc WHERE cc.owner = c.owner AND cc.constraint_name = c.constraint_name) = ` +
-				escapeStringLiteral(strings.Join(columns, ",")),
-			described: "FOREIGN KEY constraint with a server-generated name on the columns " +
-				strings.Join(escapeIdentifierList(op.Columns), ", "),
-		})
+		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), dropGeneratedConstraint)
 	default:
 		return false
 	}
 	return true
 }
 
-// checkDeferral answers the deferral of the CHECK op removes, as words for an
-// error and as the condition on ALL_CONSTRAINTS that selects it.
+// renderValidateGeneratedConstraint writes ENABLE VALIDATE CONSTRAINT for a
+// constraint whose name the server chose, and reports false when op says too
+// little to find it, so the caller validates it by that name. It finds the
+// constraint as [Renderer.renderDropGeneratedConstraint] does, for the same
+// reason: the name is not the one another account holds.
+func (r *Renderer) renderValidateGeneratedConstraint(table string, op *ast.ValidateConstraintOperation) bool {
+	switch {
+	case op.CheckExpression != "":
+		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), validateGeneratedConstraint)
+	case op.ForeignKey && len(op.Columns) > 0:
+		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), validateGeneratedConstraint)
+	default:
+		return false
+	}
+	return true
+}
+
+// checkMatch finds the CHECK with a server-generated name whose condition and
+// deferral are the ones given.
+func checkMatch(expression string, timing checkTiming) generatedConstraintMatch {
+	condition := strings.TrimSpace(expression)
+	deferral, predicate := timing.describe()
+	return generatedConstraintMatch{
+		kind: "C",
+		// SEARCH_CONDITION_VC keeps the spaces written around the condition,
+		// and the read trims them.
+		predicate: `REGEXP_REPLACE(c.search_condition_vc, '^\s+|\s+$') = ` + escapeStringLiteral(condition) +
+			"\n    AND " + predicate,
+		described: deferral + " CHECK constraint with a server-generated name and the condition " + condition,
+	}
+}
+
+// foreignKeyMatch finds the foreign key with a server-generated name over the
+// columns given, in order.
+func foreignKeyMatch(names []string) generatedConstraintMatch {
+	columns := make([]string, len(names))
+	for i, column := range names {
+		columns[i] = `"` + storedIdentifier(column) + `"`
+	}
+	return generatedConstraintMatch{
+		kind: "R",
+		// A stored name holds no double quote, so the quoted list separates
+		// its names whatever they hold.
+		predicate: `(SELECT LISTAGG('"' || cc.column_name || '"', ',') WITHIN GROUP (ORDER BY cc.position)` +
+			` FROM all_cons_columns cc WHERE cc.owner = c.owner AND cc.constraint_name = c.constraint_name) = ` +
+			escapeStringLiteral(strings.Join(columns, ",")),
+		described: "FOREIGN KEY constraint with a server-generated name on the columns " +
+			strings.Join(escapeIdentifierList(names), ", "),
+	}
+}
+
+// checkTiming is a CHECK's deferral as the database holds it, with initially
+// "deferred" or "immediate".
+type checkTiming struct {
+	deferrable bool
+	initially  string
+}
+
+// describe answers the deferral, as words for an error and as the condition
+// on ALL_CONSTRAINTS that selects it.
 //
 // A plan that changes only a CHECK's deferral adds the new CHECK before it
 // drops the old one, and both hold the condition. Unnamed, the server names
@@ -76,12 +112,12 @@ func (r *Renderer) renderDropGeneratedConstraint(table string, op *ast.DropConst
 // comparator pairs a CHECK whose condition and deferral both match, so the
 // deferral tells the two apart. Oracle reports DEFERRED as IMMEDIATE for a
 // CHECK that is not deferrable, so DEFERRABLE alone selects one of those.
-func checkDeferral(op *ast.DropConstraintOperation) (words, predicate string) {
-	if !op.Deferrable {
+func (t checkTiming) describe() (words, predicate string) {
+	if !t.deferrable {
 		return "NOT DEFERRABLE", "c.deferrable = 'NOT DEFERRABLE'"
 	}
 	timing := "IMMEDIATE"
-	if strings.EqualFold(op.Initially, "deferred") {
+	if strings.EqualFold(t.initially, "deferred") {
 		timing = "DEFERRED"
 	}
 	return "DEFERRABLE INITIALLY " + timing, "c.deferrable = 'DEFERRABLE' AND c.deferred = '" + timing + "'"
@@ -97,14 +133,40 @@ type generatedConstraintMatch struct {
 	described string
 }
 
-// writeGeneratedConstraintDrop writes the block that finds the constraint
-// match describes on table and drops it by the name it finds.
+// generatedConstraintAction is what a lookup block does to the constraint it
+// finds.
+type generatedConstraintAction int
+
+const (
+	dropGeneratedConstraint generatedConstraintAction = iota
+	validateGeneratedConstraint
+)
+
+// clause is the ALTER TABLE clause the block runs on the name it finds.
+func (a generatedConstraintAction) clause() string {
+	if a == validateGeneratedConstraint {
+		return "ENABLE VALIDATE CONSTRAINT"
+	}
+	return "DROP CONSTRAINT"
+}
+
+// advice ends the error a block raises when more than one constraint matches.
+func (a generatedConstraintAction) advice() string {
+	if a == validateGeneratedConstraint {
+		return "validate the one to enable by its name"
+	}
+	return "drop the one to remove by its name"
+}
+
+// writeGeneratedConstraintStatement writes the block that finds the
+// constraint match describes on table and runs the action's ALTER TABLE
+// clause on the name it finds.
 //
 // It reads ALL_CONSTRAINTS of the schema the statement resolves table in: the
 // one it names, or the session's current schema, where an unqualified ALTER
 // TABLE finds it. USER_CONSTRAINTS would read the connected user's schema,
 // which is another one after ALTER SESSION SET CURRENT_SCHEMA.
-func (r *Renderer) writeGeneratedConstraintDrop(table string, match generatedConstraintMatch) {
+func (r *Renderer) writeGeneratedConstraintStatement(table string, match generatedConstraintMatch, action generatedConstraintAction) {
 	owner := "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
 	parts := splitQualifiedIdentifier(table)
 	if len(parts) > 1 {
@@ -122,14 +184,14 @@ func (r *Renderer) writeGeneratedConstraintDrop(table string, match generatedCon
 	r.w.WriteLine("    AND c.generated = 'GENERATED NAME'")
 	r.w.WriteLine("    AND " + match.predicate + ";")
 	r.w.WriteLine("  EXECUTE IMMEDIATE " +
-		escapeStringLiteral("ALTER TABLE "+escapeQualifiedIdentifier(table)+` DROP CONSTRAINT "`) +
+		escapeStringLiteral("ALTER TABLE "+escapeQualifiedIdentifier(table)+" "+action.clause()+` "`) +
 		` || generated_name || '"';`)
 	r.w.WriteLine("EXCEPTION")
 	r.w.WriteLine("  WHEN NO_DATA_FOUND THEN")
 	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " + escapeStringLiteral(subject+"no "+match.described) + ");")
 	r.w.WriteLine("  WHEN TOO_MANY_ROWS THEN")
 	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " +
-		escapeStringLiteral(subject+"more than one "+match.described+"; drop the one to remove by its name") + ");")
+		escapeStringLiteral(subject+"more than one "+match.described+"; "+action.advice()) + ");")
 	r.w.WriteLine("END;")
 }
 
