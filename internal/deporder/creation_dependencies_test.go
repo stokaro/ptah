@@ -100,6 +100,61 @@ func TestCreationDependenciesIn_ReadsADollarSignAsANameCharacter(t *testing.T) {
 	}
 }
 
+// TestCreationDependenciesIn_ReadsAnOracleAlternativeQuotedLiteral reads a
+// q'[...]' literal as one string, as the Oracle lexer does. Read as an
+// ordinary string, the apostrophe inside it opens a second one that hides the
+// relation after it, and the routine is created before its table.
+func TestCreationDependenciesIn_ReadsAnOracleAlternativeQuotedLiteral(t *testing.T) {
+	for _, row := range []struct {
+		name, body string
+	}{
+		{name: "brackets around an apostrophe",
+			body: "BEGIN DBMS_OUTPUT.PUT_LINE(q'[it's]'); INSERT INTO target_rows VALUES (1); END;"},
+		{name: "a national literal with a custom delimiter",
+			body: "BEGIN DBMS_OUTPUT.PUT_LINE(NQ'!it's!'); DELETE FROM target_rows; END;"},
+		{name: "a literal that names the relation before the real use",
+			body: "BEGIN DBMS_OUTPUT.PUT_LINE(Q'{target_rows'}'); UPDATE target_rows SET id = 1; END;"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			objects := []deporder.ViewLike{{Name: "target_rows"}, {Name: "f", Routine: true, Body: row.body}}
+
+			dependencies := deporder.CreationDependenciesIn(objects, "oracle", identifier.Semantics{})
+
+			c.Assert(dependencies[1], qt.DeepEquals, []int{0})
+		})
+	}
+}
+
+// TestCreationDependenciesIn_KeepsAnOracleAlternativeQuotedLiteralAsText reads
+// a relation named only inside a q'[...]' literal as text, not a dependency.
+func TestCreationDependenciesIn_KeepsAnOracleAlternativeQuotedLiteralAsText(t *testing.T) {
+	c := qt.New(t)
+	objects := []deporder.ViewLike{
+		{Name: "target_rows"},
+		{Name: "f", Routine: true, Body: "BEGIN DBMS_OUTPUT.PUT_LINE(q'<it's FROM target_rows>'); END;"},
+	}
+
+	dependencies := deporder.CreationDependenciesIn(objects, "oracle", identifier.Semantics{})
+
+	c.Assert(dependencies[1], qt.IsNil)
+}
+
+// TestCreationDependenciesIn_ReadsAQAsANameOutsideOracle keeps q'x' two
+// tokens where the descriptor states no alternative quoting: on PostgreSQL
+// q is a name and 'x' a string, so the relation after it is a dependency.
+func TestCreationDependenciesIn_ReadsAQAsANameOutsideOracle(t *testing.T) {
+	c := qt.New(t)
+	objects := []deporder.ViewLike{
+		{Name: "target_rows"},
+		{Name: "f", Routine: true, Body: "SELECT q'[' FROM t; SELECT 1 FROM target_rows; SELECT ']'"},
+	}
+
+	dependencies := deporder.CreationDependenciesIn(objects, "postgres", identifier.Semantics{})
+
+	c.Assert(dependencies[1], qt.DeepEquals, []int{0})
+}
+
 // TestCreationDependenciesIn_HidesADollarQuotedBodyOnPostgreSQL keeps the
 // PostgreSQL reading: a relation named inside a $$ string is text, not a
 // dependency.

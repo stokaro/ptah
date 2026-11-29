@@ -104,3 +104,43 @@ func TestCreate_CutsARoutineWhereTheSplitterCuts(t *testing.T) {
 		})
 	}
 }
+
+// TestCreate_FailurePath_RefusesConditionalCompilationInTheHeader refuses a
+// routine whose header, before IS or AS, holds a conditional compilation
+// directive, and names the construct. The compilation flags choose which
+// header the server creates, so a declaration read from either branch would
+// differ from the catalog on some server. Read past, the parser stopped at the
+// $IF with "expected IS or AS", which did not say why.
+func TestCreate_FailurePath_RefusesConditionalCompilationInTheHeader(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{
+			name:   "an AUTHID chosen by a flag",
+			script: "CREATE PROCEDURE p\n$IF $$flag IS NULL $THEN AUTHID CURRENT_USER $ELSE AUTHID DEFINER $END\nIS BEGIN NULL; END;",
+			want:   `(?s).*conditional compilation \(\$IF\) in the procedure header is not supported.*`,
+		},
+		{
+			name:   "a parameter chosen by a flag",
+			script: "CREATE FUNCTION f(a NUMBER $IF $$x $THEN , b NUMBER $END) RETURN NUMBER IS BEGIN RETURN a; END;",
+			want:   `(?s).*conditional compilation \(\$IF\) in the function header is not supported.*`,
+		},
+		{
+			name:   "a return type chosen by a flag",
+			script: "CREATE FUNCTION f RETURN $IF $$x $THEN NUMBER $ELSE VARCHAR2 $END IS BEGIN RETURN 1; END;",
+			want:   `(?s).*conditional compilation \(\$IF\) in the function header is not supported.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(test.script, parser.WithDialect(platform.Oracle)).Parse()
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}

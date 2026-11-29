@@ -123,12 +123,130 @@ func blockControls(tokens []lexer.Token, options lexer.Options, services migrato
 // an anonymous block controls it when a statement in the block does, not
 // because it starts with BEGIN.
 func executesControl(tokens []lexer.Token, options lexer.Options, services migratorext.Services) bool {
-	if len(tokens) < 3 || !tokens[0].MatchIdentifierValue("EXECUTE") || !tokens[1].MatchIdentifierValue("IMMEDIATE") ||
-		tokens[2].Type != lexer.TokenString {
+	if len(tokens) < 3 || !tokens[0].MatchIdentifierValue("EXECUTE") || !tokens[1].MatchIdentifierValue("IMMEDIATE") {
 		return false
 	}
-	text, ok := lexer.StringValue(tokens[2].Value, options)
-	return ok && plsqlControls(text, options, services)
+	executed := executedText(tokens[2:], options)
+	return executed.literal && plsqlControls(executed.text, options, services)
+}
+
+// UnreadDynamicSQL names the construct through which an anonymous PL/SQL
+// block, or a CALL, runs SQL text that [Controls] cannot read, and returns ""
+// when it has none or dialect's bodies are not PL/SQL. The constructs are an
+// EXECUTE IMMEDIATE of text computed when the block runs, and any member of
+// DBMS_SQL, whose PARSE runs the text it is given. Whether such text commits
+// is decided when the block runs, so a caller that owns the transaction
+// refuses the block rather than reading it as harmless.
+//
+// An EXECUTE IMMEDIATE argument is read where its text can be: one string
+// literal, or literals joined with ||, which [Controls] reads as the
+// statement they spell. A concatenation with a variable or a call in it is
+// read by its first word, where its first literal holds that word whole and
+// the word cannot start transaction control, a block or a CALL: 'ALTER TABLE
+// t DROP CONSTRAINT "' || name || '"' is an ALTER TABLE whatever the name.
+// Any other argument, a variable alone among them, is computed. A literal
+// that EXECUTE IMMEDIATE runs is read the same way, so a block inside it that
+// runs computed text is named too. A stored routine's body is stored, not
+// run, and is not read.
+func UnreadDynamicSQL(statement, dialect string) string {
+	described, ok := platform.Lookup(dialect)
+	if !ok || described.Scripts.Bodies != descriptor.BodiesPLSQL {
+		return ""
+	}
+	return unreadDynamicSQL(statement, dialectlexer.Options(dialect))
+}
+
+// dynamicSQLPackage is the PL/SQL package that parses and runs SQL text
+// given at run time.
+const dynamicSQLPackage = "DBMS_SQL"
+
+// unreadDynamicSQL is [UnreadDynamicSQL] for a statement of a PL/SQL dialect.
+func unreadDynamicSQL(statement string, options lexer.Options) string {
+	tokens := significantTokens(statement, options)
+	if !anonymousBlock(tokens) && (len(tokens) == 0 || !tokens[0].MatchIdentifierValue("CALL")) {
+		return ""
+	}
+	for i := range tokens {
+		if plsqlName(tokens[i]) == dynamicSQLPackage && i+1 < len(tokens) && tokens[i+1].MatchOperatorValue(".") {
+			return dynamicSQLPackage
+		}
+		if !tokens[i].MatchIdentifierValue("EXECUTE") || i+1 >= len(tokens) || !tokens[i+1].MatchIdentifierValue("IMMEDIATE") {
+			continue
+		}
+		executed := executedText(tokens[i+2:], options)
+		switch {
+		case executed.literal:
+			if construct := unreadDynamicSQL(executed.text, options); construct != "" {
+				return construct
+			}
+		case !executed.leadingWordDecides(options):
+			return "EXECUTE IMMEDIATE of a computed string"
+		}
+	}
+	return ""
+}
+
+// executed is what the argument of an EXECUTE IMMEDIATE says about the text
+// it runs: literal reports that the argument is string literals alone, joined
+// with || where there are several, and text is what they spell. Otherwise
+// text is the first literal's, where the argument starts with one, and empty
+// where it does not.
+type executed struct {
+	text    string
+	literal bool
+}
+
+// executedText reads tokens, the tokens after EXECUTE IMMEDIATE, up to the
+// end of the argument: the statement's end, or a clause that binds values or
+// receives results.
+func executedText(tokens []lexer.Token, options lexer.Options) executed {
+	var text strings.Builder
+	literal := true
+	// The lexer reads || as two | operators.
+	for i := 0; ; i += 3 {
+		if i >= len(tokens) || tokens[i].Type != lexer.TokenString || strings.HasPrefix(tokens[i].Value, `"`) {
+			return executed{text: text.String()}
+		}
+		value, ok := lexer.StringValue(tokens[i].Value, options)
+		if !ok {
+			return executed{text: text.String()}
+		}
+		text.WriteString(value)
+		if i+1 >= len(tokens) || tokens[i+1].Type == lexer.TokenSemicolon ||
+			matchesAny(tokens[i+1], "INTO", "USING", "BULK", "RETURNING", "RETURN") {
+			return executed{text: text.String(), literal: literal}
+		}
+		if i+2 >= len(tokens) || !tokens[i+1].MatchOperatorValue("|") || !tokens[i+2].MatchOperatorValue("|") ||
+			tokens[i+1].End != tokens[i+2].Start {
+			return executed{}
+		}
+		if i+3 < len(tokens) && tokens[i+3].Type != lexer.TokenString {
+			// A variable or a call is joined to the literals before it, so
+			// only their text is known.
+			return executed{text: text.String()}
+		}
+	}
+}
+
+// controlStarts are the first words of the statements a computed text may
+// spell that control transaction state, or that run further statements a
+// first word cannot speak for: a block, a CALL, and SET, whose second word
+// decides.
+var controlStarts = []string{
+	"COMMIT", "ROLLBACK", "SAVEPOINT", "ABORT", "END", "XA", "SAVE", "PREPARE", "RELEASE", "START",
+	"SET", "BEGIN", "DECLARE", "CALL",
+}
+
+// leadingWordDecides reports whether the known start of a computed text
+// holds its first word whole, followed by a space or a punctuation mark
+// inside the literal, and that word cannot start a statement that controls
+// transaction state.
+func (e executed) leadingWordDecides(options lexer.Options) bool {
+	tokens := significantTokens(e.text, options)
+	if len(tokens) == 0 || tokens[0].Type != lexer.TokenIdentifier || tokens[0].End >= len(e.text) {
+		return false
+	}
+	return !slices.ContainsFunc(controlStarts, tokens[0].MatchIdentifierValue)
 }
 
 // transactionPackage is the PL/SQL package whose procedures end, mark or set

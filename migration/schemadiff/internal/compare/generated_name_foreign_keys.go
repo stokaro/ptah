@@ -1,8 +1,6 @@
 package compare
 
 import (
-	"slices"
-
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -36,17 +34,7 @@ func pairGeneratedNameForeignKeys(
 	generated := unmatchedForeignKeys(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
 		return constraint.GeneratedName
 	})
-	for _, want := range declared {
-		wanted := genConstraints[want]
-		for i, have := range generated {
-			held := dbConstraints[have]
-			if have.table != want.table || !sameForeignKeyReference(wanted, held, semantics) {
-				continue
-			}
-			dbConstraints[want] = held
-			delete(dbConstraints, have)
-			generated = slices.Delete(generated, i, i+1)
-			break
-		}
-	}
+	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
+		return sameForeignKeyReference(wanted, held, semantics)
+	})
 }

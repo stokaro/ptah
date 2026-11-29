@@ -210,6 +210,9 @@ func parseRoutineSQL(sql, dialect string, kind ast.RoutineKind, options lexer.Op
 			h.tokens = append(h.tokens, token)
 		}
 	}
+	if err := h.refuseConditionalHeader(kind); err != nil {
+		return nil, err
+	}
 	routine := ast.NewRoutine(sql, dialect, kind)
 	if err := h.expect("CREATE"); err != nil {
 		return nil, err
@@ -243,6 +246,40 @@ func parseRoutineSQL(sql, dialect string, kind ast.RoutineKind, options lexer.Op
 	}
 	routine.Body = ast.RoutineBody{SQL: oracleroutine.Body(sql)}
 	return routine, nil
+}
+
+// conditionalDirectives are the words of an Oracle conditional compilation
+// directive, which the lexer reads as one token each.
+var conditionalDirectives = map[string]bool{
+	"$IF": true, "$THEN": true, "$ELSIF": true, "$ELSE": true, "$END": true, "$ERROR": true,
+}
+
+// refuseConditionalHeader refuses a conditional compilation directive written
+// before the IS or AS that opens the body: in the name, the parameters, the
+// return type or a clause. The server compiles the branch its compilation
+// flags select, so the header the catalog reports cannot be read from the
+// statement, and a declaration compared with it would plan a change on every
+// run. A directive inside the body is the body's text and is kept.
+func (h *header) refuseConditionalHeader(kind ast.RoutineKind) error {
+	depth := 0
+	for _, token := range h.tokens {
+		value := strings.ToUpper(token.Value)
+		switch {
+		case token.Type == lexer.TokenIdentifier && conditionalDirectives[value]:
+			return ptaherr.At(h.offset+token.Start, fmt.Errorf(
+				"conditional compilation (%s) in the %s header is not supported: the compilation flags choose "+
+					"which header the server creates, so the schema cannot state it; write the header without "+
+					"directives, or keep them inside the body",
+				token.Value, kind))
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && token.Type == lexer.TokenIdentifier && (value == "IS" || value == "AS"):
+			return nil
+		}
+	}
+	return nil
 }
 
 // name reads the routine's name, with its schema, as the statement writes it.

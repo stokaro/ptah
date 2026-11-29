@@ -983,8 +983,11 @@ func (b *plsqlBlocks) symbol(value string) {
 	}
 }
 
-// semicolon reads a semicolon and reports whether a block is still open, so
-// the semicolon is body text.
+// semicolon reads a semicolon and reports whether a block or a conditional
+// compilation branch is still open, so the semicolon is body text. A branch
+// may close the outermost block, as in $IF c $THEN RETURN 1; END; $ELSE
+// RETURN 2; END; $END: the server compiles one of them, so the unit ends
+// after the $END, never at a semicolon inside a branch.
 func (b *plsqlBlocks) semicolon() bool {
 	if b.pendingEnd {
 		b.pendingEnd = false
@@ -997,7 +1000,7 @@ func (b *plsqlBlocks) semicolon() bool {
 	b.parens = 0
 	b.words = 0
 	b.leading = true
-	return len(b.open) > 0
+	return len(b.open) > 0 || len(b.branches) > 0
 }
 
 // declaring reports whether the innermost open block is still in its

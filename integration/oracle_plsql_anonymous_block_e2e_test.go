@@ -114,6 +114,67 @@ func TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E(t 
 	}
 }
 
+// TestMigrationsOracleRefusesABlockThatRunsComputedSQLE2E applies blocks
+// whose dynamic SQL is computed when they run: a concatenated EXECUTE
+// IMMEDIATE and DBMS_SQL. Whether such text commits cannot be read from the
+// file, so a tx-mode run is refused before its first statement, the error
+// names the construct and the directive, and the table before the block does
+// not exist.
+func TestMigrationsOracleRefusesABlockThatRunsComputedSQLE2E(t *testing.T) {
+	tests := []struct {
+		name      string
+		block     string
+		construct string
+	}{
+		{name: "an EXECUTE IMMEDIATE of a word cut by a variable", construct: "EXECUTE IMMEDIATE of a computed string",
+			block: "DECLARE\n  s VARCHAR2(9) := 'MIT';\nBEGIN\n  INSERT INTO before_commit VALUES (1);\n  EXECUTE IMMEDIATE 'COM' || s;\nEND;\n"},
+		{name: "DBMS_SQL", construct: "DBMS_SQL",
+			block: "DECLARE\n  c INTEGER := DBMS_SQL.OPEN_CURSOR;\nBEGIN\n  DBMS_SQL.PARSE(c, 'COMMIT', DBMS_SQL.NATIVE);\n  DBMS_SQL.CLOSE_CURSOR(c);\nEND;\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+			dir := c.TempDir()
+			writeRoutineMigration(c, dir, "1700000000_commit.up.sql", "CREATE TABLE before_commit (id NUMBER);\n"+test.block)
+			writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			c.Assert(up.Stderr, qt.Contains, "because its "+test.construct+" runs SQL that Ptah cannot read")
+			c.Assert(up.Stderr, qt.Contains, "-- atlas:txmode none")
+			c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.IsNil)
+		})
+	}
+}
+
+// TestMigrationsOracleRunsComputedSQLWithoutATransactionE2E is the control
+// for the refusal above: the same computed EXECUTE IMMEDIATE in a file that
+// runs without a transaction is applied, and its row exists.
+func TestMigrationsOracleRunsComputedSQLWithoutATransactionE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_commit.up.sql", `-- atlas:txmode none
+CREATE TABLE before_commit (id NUMBER);
+DECLARE
+  s VARCHAR2(9) := 'MIT';
+BEGIN
+  INSERT INTO before_commit VALUES (1);
+  EXECUTE IMMEDIATE 'COM' || s;
+END;
+`)
+	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(id) FROM before_commit"), qt.DeepEquals, []string{"1"})
+}
+
 // TestMigrationsOracleRunsABlockALiteralHoldsE2E applies a block whose
 // EXECUTE IMMEDIATE runs an anonymous block that controls nothing. Read with
 // the predicate for a plain statement, the literal's BEGIN counted as

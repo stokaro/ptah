@@ -1,7 +1,6 @@
 package oracle_test
 
 import (
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -75,6 +74,54 @@ EXCEPTION
     RAISE_APPLICATION_ERROR(-20001, 'table app.T3 has no FOREIGN KEY constraint with a server-generated name on the columns A, "b"');
   WHEN TOO_MANY_ROWS THEN
     RAISE_APPLICATION_ERROR(-20001, 'table app.T3 has more than one FOREIGN KEY constraint with a server-generated name on the columns A, "b"; drop the one to remove by its name');
+END;
+`
+
+// checkValidateLookup is the block that validates the CHECK of checkLookup.
+// It finds only a constraint that is disabled or not validated, so a twin of
+// the same condition the server already enforces is not a second match and
+// the block does not fail with TOO_MANY_ROWS.
+const checkValidateLookup = `DECLARE
+  generated_name VARCHAR2(128);
+BEGIN
+  SELECT c.constraint_name INTO generated_name
+  FROM all_constraints c
+  WHERE c.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+    AND c.table_name = 'T1'
+    AND c.constraint_type = 'C'
+    AND c.generated = 'GENERATED NAME'
+    AND REGEXP_REPLACE(c.search_condition_vc, '^\s+|\s+$') = 'z IN (''a'', ''b'')'
+    AND c.deferrable = 'NOT DEFERRABLE'
+    AND (c.status = 'DISABLED' OR c.validated = 'NOT VALIDATED');
+  EXECUTE IMMEDIATE 'ALTER TABLE T1 ENABLE VALIDATE CONSTRAINT "' || generated_name || '"';
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table T1 has no NOT DEFERRABLE CHECK constraint with a server-generated name and the condition z IN (''a'', ''b'') that is disabled or not validated');
+  WHEN TOO_MANY_ROWS THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table T1 has more than one NOT DEFERRABLE CHECK constraint with a server-generated name and the condition z IN (''a'', ''b'') that is disabled or not validated; validate the one to enable by its name');
+END;
+`
+
+// foreignKeyValidateLookup is the block that validates the foreign key of
+// foreignKeyLookup, found in the same state as checkValidateLookup finds its
+// CHECK.
+const foreignKeyValidateLookup = `DECLARE
+  generated_name VARCHAR2(128);
+BEGIN
+  SELECT c.constraint_name INTO generated_name
+  FROM all_constraints c
+  WHERE c.owner = 'APP'
+    AND c.table_name = 'T3'
+    AND c.constraint_type = 'R'
+    AND c.generated = 'GENERATED NAME'
+    AND (SELECT LISTAGG('"' || cc.column_name || '"', ',') WITHIN GROUP (ORDER BY cc.position) FROM all_cons_columns cc WHERE cc.owner = c.owner AND cc.constraint_name = c.constraint_name) = '"A","b"'
+    AND (c.status = 'DISABLED' OR c.validated = 'NOT VALIDATED');
+  EXECUTE IMMEDIATE 'ALTER TABLE app.T3 ENABLE VALIDATE CONSTRAINT "' || generated_name || '"';
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table app.T3 has no FOREIGN KEY constraint with a server-generated name on the columns A, "b" that is disabled or not validated');
+  WHEN TOO_MANY_ROWS THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table app.T3 has more than one FOREIGN KEY constraint with a server-generated name on the columns A, "b" that is disabled or not validated; validate the one to enable by its name');
 END;
 `
 
@@ -182,6 +229,40 @@ func TestDropConstraint_NamesAConstraintItCannotFind(t *testing.T) {
 	}
 }
 
+// TestDropConstraint_FindsATwinByItsState renders the removal of one of two
+// server-named CHECKs with the same condition. The condition alone finds
+// both, so the block finds the one in the state the database held it in.
+func TestDropConstraint_FindsATwinByItsState(t *testing.T) {
+	c := qt.New(t)
+	node := &ast.AlterTableNode{Name: "T1", Operations: []ast.AlterOperation{&ast.DropConstraintOperation{
+		ConstraintName: "SYS_C1", GeneratedName: true, CheckExpression: "z IN ('a', 'b')",
+		TwinState: true, Disabled: true, NotValid: true,
+	}}}
+
+	rendered := render(c, capability.Oracle23(), node)
+
+	c.Assert(rendered, qt.Equals, `DECLARE
+  generated_name VARCHAR2(128);
+BEGIN
+  SELECT c.constraint_name INTO generated_name
+  FROM all_constraints c
+  WHERE c.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+    AND c.table_name = 'T1'
+    AND c.constraint_type = 'C'
+    AND c.generated = 'GENERATED NAME'
+    AND REGEXP_REPLACE(c.search_condition_vc, '^\s+|\s+$') = 'z IN (''a'', ''b'')'
+    AND c.deferrable = 'NOT DEFERRABLE'
+    AND c.status = 'DISABLED' AND c.validated = 'NOT VALIDATED';
+  EXECUTE IMMEDIATE 'ALTER TABLE T1 DROP CONSTRAINT "' || generated_name || '"';
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table T1 has no NOT DEFERRABLE CHECK constraint with a server-generated name and the condition z IN (''a'', ''b'') that is disabled and not validated');
+  WHEN TOO_MANY_ROWS THEN
+    RAISE_APPLICATION_ERROR(-20001, 'table T1 has more than one NOT DEFERRABLE CHECK constraint with a server-generated name and the condition z IN (''a'', ''b'') that is disabled and not validated; drop the one to remove by its name');
+END;
+`)
+}
+
 // TestValidateConstraint_FindsAGeneratedNameByDefinition renders the
 // validation of a disabled or unvalidated constraint whose name the server
 // chose. Named by that name, the statement fails with ORA-02443 in any other
@@ -200,10 +281,7 @@ func TestValidateConstraint_FindsAGeneratedNameByDefinition(t *testing.T) {
 			operation: &ast.ValidateConstraintOperation{
 				ConstraintName: "SYS_C008933", GeneratedName: true, CheckExpression: "z IN ('a', 'b')",
 			},
-			want: strings.NewReplacer(
-				"DROP CONSTRAINT", "ENABLE VALIDATE CONSTRAINT",
-				"drop the one to remove by its name", "validate the one to enable by its name",
-			).Replace(checkLookup),
+			want: checkValidateLookup,
 		},
 		{
 			name:  "a foreign key of a table in another schema",
@@ -211,10 +289,7 @@ func TestValidateConstraint_FindsAGeneratedNameByDefinition(t *testing.T) {
 			operation: &ast.ValidateConstraintOperation{
 				ConstraintName: "SYS_C008934", ForeignKey: true, GeneratedName: true, Columns: []string{"A", `"b"`},
 			},
-			want: strings.NewReplacer(
-				"DROP CONSTRAINT", "ENABLE VALIDATE CONSTRAINT",
-				"drop the one to remove by its name", "validate the one to enable by its name",
-			).Replace(foreignKeyLookup),
+			want: foreignKeyValidateLookup,
 		},
 	}
 	for _, test := range tests {

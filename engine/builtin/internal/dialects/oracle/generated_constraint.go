@@ -36,13 +36,52 @@ func (r *Renderer) renderDropGeneratedConstraint(table string, op *ast.DropConst
 	case op.Unique && len(op.Columns) > 0:
 		r.w.WriteLinef("ALTER TABLE %s DROP UNIQUE (%s);", escaped, strings.Join(escapeIdentifierList(op.Columns), ", "))
 	case op.CheckExpression != "":
-		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), dropGeneratedConstraint)
+		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), dropGeneratedConstraint, heldState(op))
 	case op.ForeignKey && len(op.Columns) > 0:
-		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), dropGeneratedConstraint)
+		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), dropGeneratedConstraint, heldState(op))
 	default:
 		return false
 	}
 	return true
+}
+
+// heldState is the state a drop finds its constraint in: the one the database
+// holds it in where the table holds a twin of the same definition, and any
+// state otherwise.
+func heldState(op *ast.DropConstraintOperation) constraintState {
+	if !op.TwinState {
+		return constraintState{}
+	}
+	status, statusWords := "ENABLED", "enabled"
+	if op.Disabled {
+		status, statusWords = "DISABLED", "disabled"
+	}
+	validated, validatedWords := "VALIDATED", "validated"
+	if op.NotValid {
+		validated, validatedWords = "NOT VALIDATED", "not validated"
+	}
+	return constraintState{
+		predicate: "c.status = '" + status + "' AND c.validated = '" + validated + "'",
+		words:     " that is " + statusWords + " and " + validatedWords,
+	}
+}
+
+// validationState is the state a validation finds its constraint in:
+// disabled or not validated, so a twin of the same definition the server
+// already enforces is not a second match.
+func validationState() constraintState {
+	return constraintState{
+		predicate: "(c.status = 'DISABLED' OR c.validated = 'NOT VALIDATED')",
+		words:     " that is disabled or not validated",
+	}
+}
+
+// constraintState is a condition on the row c that selects a constraint by
+// its state, and the words an error uses for it. The zero value selects any
+// state.
+type constraintState struct {
+	predicate string
+	words     string
 }
 
 // renderValidateGeneratedConstraint writes ENABLE VALIDATE CONSTRAINT for a
@@ -53,9 +92,9 @@ func (r *Renderer) renderDropGeneratedConstraint(table string, op *ast.DropConst
 func (r *Renderer) renderValidateGeneratedConstraint(table string, op *ast.ValidateConstraintOperation) bool {
 	switch {
 	case op.CheckExpression != "":
-		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), validateGeneratedConstraint)
+		r.writeGeneratedConstraintStatement(table, checkMatch(op.CheckExpression, checkTiming{deferrable: op.Deferrable, initially: op.Initially}), validateGeneratedConstraint, validationState())
 	case op.ForeignKey && len(op.Columns) > 0:
-		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), validateGeneratedConstraint)
+		r.writeGeneratedConstraintStatement(table, foreignKeyMatch(op.Columns), validateGeneratedConstraint, validationState())
 	default:
 		return false
 	}
@@ -166,13 +205,19 @@ func (a generatedConstraintAction) advice() string {
 // one it names, or the session's current schema, where an unqualified ALTER
 // TABLE finds it. USER_CONSTRAINTS would read the connected user's schema,
 // which is another one after ALTER SESSION SET CURRENT_SCHEMA.
-func (r *Renderer) writeGeneratedConstraintStatement(table string, match generatedConstraintMatch, action generatedConstraintAction) {
+func (r *Renderer) writeGeneratedConstraintStatement(
+	table string,
+	match generatedConstraintMatch,
+	action generatedConstraintAction,
+	state constraintState,
+) {
 	owner := "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
 	parts := splitQualifiedIdentifier(table)
 	if len(parts) > 1 {
 		owner = escapeStringLiteral(storedIdentifier(parts[len(parts)-2]))
 	}
 	subject := "table " + storedQualifiedName(table) + " has "
+	described := match.described + state.words
 	r.w.WriteLine("DECLARE")
 	r.w.WriteLine("  generated_name VARCHAR2(128);")
 	r.w.WriteLine("BEGIN")
@@ -182,16 +227,21 @@ func (r *Renderer) writeGeneratedConstraintStatement(table string, match generat
 	r.w.WriteLine("    AND c.table_name = " + escapeStringLiteral(storedIdentifier(tableLeafName(table))))
 	r.w.WriteLine("    AND c.constraint_type = '" + match.kind + "'")
 	r.w.WriteLine("    AND c.generated = 'GENERATED NAME'")
-	r.w.WriteLine("    AND " + match.predicate + ";")
+	if state.predicate != "" {
+		r.w.WriteLine("    AND " + match.predicate)
+		r.w.WriteLine("    AND " + state.predicate + ";")
+	} else {
+		r.w.WriteLine("    AND " + match.predicate + ";")
+	}
 	r.w.WriteLine("  EXECUTE IMMEDIATE " +
 		escapeStringLiteral("ALTER TABLE "+escapeQualifiedIdentifier(table)+" "+action.clause()+` "`) +
 		` || generated_name || '"';`)
 	r.w.WriteLine("EXCEPTION")
 	r.w.WriteLine("  WHEN NO_DATA_FOUND THEN")
-	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " + escapeStringLiteral(subject+"no "+match.described) + ");")
+	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " + escapeStringLiteral(subject+"no "+described) + ");")
 	r.w.WriteLine("  WHEN TOO_MANY_ROWS THEN")
 	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " +
-		escapeStringLiteral(subject+"more than one "+match.described+"; "+action.advice()) + ");")
+		escapeStringLiteral(subject+"more than one "+described+"; "+action.advice()) + ");")
 	r.w.WriteLine("END;")
 }
 

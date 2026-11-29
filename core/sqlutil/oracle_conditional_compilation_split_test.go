@@ -67,6 +67,39 @@ func TestSplitSQLStatements_ReadsASubprogramAfterAConditionalCompilationDirectiv
 	}
 }
 
+// TestSplitSQLStatements_KeepsAUnitWhoseBranchesEachEndIt keeps one unit whose
+// conditional compilation branches each close its outermost block. The server
+// compiles one branch, so a semicolon inside a branch ends nothing, and the
+// unit runs to the terminator line after $END. Cut at the first END;, the
+// rest of the unit was sent as three statements of its own, one of them an
+// END read as a transaction control statement.
+func TestSplitSQLStatements_KeepsAUnitWhoseBranchesEachEndIt(t *testing.T) {
+	const twoBranches = "CREATE FUNCTION f3 RETURN NUMBER IS\nBEGIN\n" +
+		"  $IF $$flag $THEN RETURN 1; END;\n  $ELSE RETURN 2; END;\n  $END"
+	const threeBranches = "CREATE OR REPLACE PROCEDURE p3 IS\nBEGIN\n" +
+		"  $IF $$a $THEN NULL; END p3;\n  $ELSIF $$b $THEN BEGIN NULL; END; END p3;\n  $ELSE NULL; END p3;\n  $END"
+	const nestedBranches = "CREATE FUNCTION f4 RETURN NUMBER IS\nBEGIN\n" +
+		"  $IF $$a $THEN $IF $$b $THEN RETURN 1; END; $ELSE RETURN 2; END; $END\n  $ELSE RETURN 3; END;\n  $END"
+	tests := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "two branches", sql: twoBranches + "\n/\nCREATE TABLE t (id NUMBER);",
+			want: []string{twoBranches, "CREATE TABLE t (id NUMBER)"}},
+		{name: "three branches with a label", sql: threeBranches + "\n/\nCREATE TABLE t (id NUMBER);",
+			want: []string{threeBranches, "CREATE TABLE t (id NUMBER)"}},
+		{name: "a $IF inside a branch", sql: nestedBranches + "\n/\nCREATE TABLE t (id NUMBER);",
+			want: []string{nestedBranches, "CREATE TABLE t (id NUMBER)"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestSplitSQLStatements_ReadsAnAsInsideAStandaloneUnitsParameters cuts
 // standalone units whose parameter defaults hold an AS or an IS: the AS of a
 // CAST and the IS of a CASE condition open no body, so the subprogram the

@@ -565,6 +565,16 @@ type ConstraintRemovalInfo struct {
 	// both. They are set only where CheckExpression is.
 	Deferrable bool   `json:"deferrable,omitempty"`
 	Initially  string `json:"initially,omitempty"`
+
+	// TwinState reports that the table holds another constraint whose name
+	// the server chose with the same definition, so the definition alone
+	// finds two. Disabled and NotValid then say which of them this one is,
+	// as the database holds it. All three are unset otherwise, so the removal
+	// finds its constraint by definition whatever state it is in where the
+	// migration runs.
+	TwinState bool `json:"twin_state,omitempty"`
+	Disabled  bool `json:"disabled,omitempty"`
+	NotValid  bool `json:"not_valid,omitempty"`
 }
 
 // ForeignKeyRemovalInfo supplies the local and referenced columns needed to

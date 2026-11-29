@@ -50,6 +50,14 @@ func (m *Migrator) validateManagedTransactionSQL(
 	}
 	statements := splitSQLStatementsForConnection(m.conn, migrationSQLForDirection(migration, direction))
 	for i, statement := range statements {
+		if construct := txcontrol.UnreadDynamicSQL(statement, m.connectionDialect()); construct != "" {
+			return fmt.Errorf(
+				"migration %d cannot run tx-mode %s %s statement %d because its %s runs SQL that Ptah cannot read, "+
+					"which may control transaction state; write the SQL as one literal, or run the file without a "+
+					"transaction with -- atlas:txmode none",
+				m.versionText(migration.Version), mode, direction, i+1, construct,
+			)
+		}
 		if !txcontrol.Controls(statement, m.connectionDialect()) {
 			continue
 		}

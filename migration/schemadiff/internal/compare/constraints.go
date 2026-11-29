@@ -113,7 +113,7 @@ func ConstraintsWithSemantics(
 			if mariaDBColumnCheckChange(desired, database, diff, dbConstraint, nil, dialect, semantics) {
 				continue
 			}
-			diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, semantics)
+			diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, database.Constraints, semantics)
 			diff.ForeignKeysRemovedWithTables = appendForeignKeyRemoval(diff.ForeignKeysRemovedWithTables, dbConstraint, semantics)
 		}
 	}
@@ -131,7 +131,7 @@ func ConstraintsWithSemantics(
 				}
 				// For now, treat modified constraints as removed + added
 				// In the future, we could add a ConstraintsModified field to SchemaDiff
-				diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, semantics)
+				diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, database.Constraints, semantics)
 				diff.ForeignKeysRemovedWithTables = appendForeignKeyRemoval(diff.ForeignKeysRemovedWithTables, dbConstraint, semantics)
 				diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, addedPrimaryKeyNamed(genConstraint, desired, dialect, semantics), semantics)
 				continue
@@ -293,6 +293,7 @@ func collectDatabaseConstraints(
 func appendConstraintRemoval(
 	infos difftypes.ConstraintRemovals,
 	dbConstraint catalog.Constraint,
+	held []catalog.Constraint,
 	semantics identifier.Semantics,
 ) difftypes.ConstraintRemovals {
 	info := difftypes.ConstraintRemovalInfo{
@@ -307,7 +308,37 @@ func appendConstraintRemoval(
 		info.CheckExpression = *dbConstraint.CheckClause
 		info.Deferrable, info.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	}
+	if generatedTwin(dbConstraint, held) {
+		info.TwinState, info.Disabled, info.NotValid = true, dbConstraint.Disabled, dbConstraint.NotValid
+	}
 	return append(infos, info)
+}
+
+// generatedTwin reports whether held, the constraints the database holds,
+// has another constraint whose name the server chose on dbConstraint's table,
+// of its kind and with the definition a removal finds it by: the CHECK's
+// condition and deferral, or the foreign key's columns. A removal of one of
+// two such twins finds it by its state as well.
+func generatedTwin(dbConstraint catalog.Constraint, held []catalog.Constraint) bool {
+	if !dbConstraint.GeneratedName {
+		return false
+	}
+	check := strings.EqualFold(dbConstraint.Type, "CHECK")
+	if !check && !strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") {
+		return false
+	}
+	return slices.ContainsFunc(held, func(other catalog.Constraint) bool {
+		switch {
+		case !other.GeneratedName || other.Name == dbConstraint.Name ||
+			other.QualifiedTableName() != dbConstraint.QualifiedTableName() || !strings.EqualFold(other.Type, dbConstraint.Type):
+			return false
+		case check:
+			return strings.TrimSpace(getStringValue(other.CheckClause)) == strings.TrimSpace(getStringValue(dbConstraint.CheckClause)) &&
+				other.Deferrable == dbConstraint.Deferrable && strings.EqualFold(other.Initially, dbConstraint.Initially)
+		default:
+			return slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault())
+		}
+	})
 }
 
 func appendForeignKeyRemoval(
