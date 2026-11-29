@@ -3399,6 +3399,9 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read sequences for schema %s: %w", schemaName, err)
 	}
+	if err := r.readSequenceCacheScopes(ctx, schemaName, sequences); err != nil {
+		return nil, err
+	}
 	return sequences, nil
 }
 

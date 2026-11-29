@@ -9,6 +9,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
@@ -89,4 +91,28 @@ func TestPlanner_SequencesModified_EmitsAlterForChangedOptionsOnly(t *testing.T)
 	c.Assert(sql, qt.Contains, "CACHE 50")
 	// START was not in the change set, so it must not be emitted.
 	c.Assert(sql, qt.Not(qt.Contains), "START WITH")
+}
+
+// A changed cache keeps the scope the change carries: on CockroachDB a cache
+// kept per session is altered with PER SESSION CACHE, since CACHE n changes
+// the cache each node keeps, which v26.4.1 leaves out of effect while the
+// sequence keeps one per session.
+func TestPlanner_SequencesModified_AltersTheCacheInItsScope(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		SequencesModified: []difftypes.SequenceDiff{{
+			SequenceName: "counter",
+			Changes:      map[string]string{"cache": "5 -> 3"},
+			Desired:      schemamodel.Sequence{Name: "counter", Cache: new(int64(3)), CachePerSession: true},
+		}},
+	}
+
+	nodes, err := postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26()).GenerateMigrationAST(
+		context.Background(), must.Must(builtin.New()), diff,
+	)
+	c.Assert(err, qt.IsNil)
+	sql, err := builtin.RenderSQL(platform.CockroachDB, nodes...)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(sql, qt.Contains, `ALTER SEQUENCE "counter" PER SESSION CACHE 3;`)
 }

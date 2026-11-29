@@ -480,6 +480,7 @@ var registry = []Entry{
 	{Field: "schemamodel.SelfReferencingFK.OnUpdate", Disposition: Derived, Reason: "part of that derived record"},
 	{Field: "schemamodel.Sequence.AsType", Disposition: DDL},
 	{Field: "schemamodel.Sequence.Cache", Disposition: DDL},
+	{Field: "schemamodel.Sequence.CachePerSession", Disposition: DDL},
 	{Field: "schemamodel.Sequence.Comment", Disposition: DDL},
 	{Field: "schemamodel.Sequence.Cycle", Disposition: DDL},
 	{Field: "schemamodel.Sequence.Dialects", Disposition: DDL},

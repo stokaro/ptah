@@ -1271,7 +1271,7 @@ func sequenceFixture() schemamodel.Database {
 	db.Sequences = []schemamodel.Sequence{{
 		StructName: "S", Name: "order_seq", Schema: "public", AsType: "bigint",
 		Start: new(int64(5)), Increment: new(int64(2)), MinValue: new(int64(1)), MaxValue: new(int64(999)), Cache: new(int64(4)),
-		Cycle: true, IfNotExists: true, OwnedBy: "t.id", Comment: "order numbers",
+		CachePerSession: true, Cycle: true, IfNotExists: true, OwnedBy: "t.id", Comment: "order numbers",
 	}}
 	return db
 }

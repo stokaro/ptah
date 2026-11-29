@@ -1337,6 +1337,12 @@ type Sequence struct {
 	Cycle     bool             `json:"cycle"`               // Whether the sequence uses CYCLE
 	OwnedBy   string           `json:"owned_by,omitempty"`  // Owning column, if any, as table.column or schema.table.column; a part that would read back as another name, such as one holding a dot, is double-quoted
 	Comment   string           `json:"comment,omitempty"`   // Sequence comment/description
+
+	// CachePerSession reports that each session caches Cache values, as a
+	// CockroachDB sequence created with PER SESSION CACHE does. False is the
+	// engine's default scope, per node on CockroachDB. Only a read of a
+	// CockroachDB database sets it.
+	CachePerSession bool `json:"cache_per_session,omitempty"`
 }
 
 // QualifiedName returns schema.sequence when Schema is set, or Name otherwise.

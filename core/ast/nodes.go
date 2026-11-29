@@ -832,6 +832,11 @@ type CreateSequenceNode struct {
 	MaxValue *int64
 	// Cache is the optional CACHE size.
 	Cache *int64
+	// CachePerSession renders Cache as PER SESSION CACHE on CockroachDB, so
+	// each session caches the values; a Cache of 1 sets the node cache to 1
+	// as well. False renders CACHE, which CockroachDB keeps per node. Other
+	// targets render CACHE either way.
+	CachePerSession bool
 	// Cycle indicates whether the sequence uses CYCLE (default NO CYCLE).
 	Cycle bool
 	// OwnedBy is an optional "table.column" association (OWNED BY). Because a
@@ -897,6 +902,13 @@ func (n *CreateSequenceNode) SetCache(cache int64) *CreateSequenceNode {
 	return n
 }
 
+// SetCachePerSession sets whether the cache is kept per session; see
+// [CreateSequenceNode.CachePerSession].
+func (n *CreateSequenceNode) SetCachePerSession(perSession bool) *CreateSequenceNode {
+	n.CachePerSession = perSession
+	return n
+}
+
 // SetCycle sets whether the sequence uses CYCLE.
 func (n *CreateSequenceNode) SetCycle(cycle bool) *CreateSequenceNode {
 	n.Cycle = cycle
@@ -940,6 +952,12 @@ type AlterSequenceNode struct {
 	MaxValue *int64
 	// Cache changes the CACHE size when non-nil.
 	Cache *int64
+	// CachePerSession renders a set Cache as PER SESSION CACHE on CockroachDB,
+	// which changes the cache each session keeps; a Cache of 1 sets the node
+	// cache to 1 as well, since the node cache takes effect once the session
+	// cache is 1. False renders CACHE, which changes the cache CockroachDB
+	// keeps per node. Other targets render CACHE either way.
+	CachePerSession bool
 	// Cycle sets CYCLE / NO CYCLE when non-nil.
 	Cycle *bool
 	// OwnedBy sets the OWNED BY association when non-empty (use "NONE" to detach).
@@ -992,6 +1010,13 @@ func (n *AlterSequenceNode) SetMaxValue(maxValue int64) *AlterSequenceNode {
 // SetCache sets the CACHE size.
 func (n *AlterSequenceNode) SetCache(cache int64) *AlterSequenceNode {
 	n.Cache = &cache
+	return n
+}
+
+// SetCachePerSession sets whether a set cache is the one kept per session;
+// see [AlterSequenceNode.CachePerSession].
+func (n *AlterSequenceNode) SetCachePerSession(perSession bool) *AlterSequenceNode {
+	n.CachePerSession = perSession
 	return n
 }
 

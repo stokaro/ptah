@@ -20,7 +20,7 @@ import (
 // pg_sequence.seqcache reads 1 for every sequence on CockroachDB v26.4.1,
 // and is the same value on PostgreSQL and YugabyteDB.
 const identityOptionsQuery = `
-		SELECT c.relname, a.attname, format_type(a.atttypid, NULL),
+		SELECT c.relname, a.attname, format_type(a.atttypid, NULL), sn.nspname, sc.relname,
 			s.seqstart, s.seqincrement, s.seqmin, s.seqmax, COALESCE(ps.cache_size, s.seqcache), s.seqcycle
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -64,25 +64,45 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 		return fmt.Errorf("failed to query identity options: %w", err)
 	}
 	defer rows.Close()
+	var read []identityColumn
 	for rows.Next() {
-		var table, column, columnType string
-		var sequence identitySequence
-		if err := rows.Scan(&table, &column, &columnType, &sequence.start, &sequence.increment,
-			&sequence.minValue, &sequence.maxValue, &sequence.cache, &sequence.cycle); err != nil {
+		var identity identityColumn
+		sequence := &identity.sequence
+		if err := rows.Scan(&identity.table, &identity.column, &identity.columnType, &identity.sequenceSchema,
+			&identity.sequenceName, &sequence.start, &sequence.increment, &sequence.minValue, &sequence.maxValue,
+			&sequence.cache, &sequence.cycle); err != nil {
 			return fmt.Errorf("failed to scan identity options: %w", err)
 		}
-		columns := columnsByTable[table]
-		for i := range columns {
-			if columns[i].Name == column && columns[i].IdentityGeneration != "" {
-				columns[i].IdentityStart, columns[i].IdentityIncrement, columns[i].IdentityOptions =
-					sequence.options(columnType, r.sequenceCacheFloor())
-			}
-		}
+		read = append(read, identity)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("failed to iterate identity options: %w", err)
 	}
+	for _, identity := range read {
+		if r.readsCacheScope(identity.sequence.cache) {
+			perSession, err := r.cachesPerSession(ctx, identity.sequenceSchema, identity.sequenceName, identity.sequence.cache)
+			if err != nil {
+				return err
+			}
+			identity.sequence.cachePerSession = perSession
+		}
+		columns := columnsByTable[identity.table]
+		for i := range columns {
+			if columns[i].Name == identity.column && columns[i].IdentityGeneration != "" {
+				columns[i].IdentityStart, columns[i].IdentityIncrement, columns[i].IdentityOptions =
+					identity.sequence.options(identity.columnType, r.sequenceCacheFloor())
+			}
+		}
+	}
 	return nil
+}
+
+// identityColumn is a row of [identityOptionsQuery]: an identity column, its
+// type, and the sequence behind it.
+type identityColumn struct {
+	table, column, columnType    string
+	sequenceSchema, sequenceName string
+	sequence                     identitySequence
 }
 
 // holdsIdentity reports whether a column of columnsByTable is an identity.
@@ -107,10 +127,11 @@ func (r *Reader) sequenceCacheFloor() int64 {
 }
 
 // identitySequence is what pg_sequence holds for the sequence behind an
-// identity column.
+// identity column, and whether it caches per session
+// ([Reader.cachesPerSession]).
 type identitySequence struct {
 	start, increment, minValue, maxValue, cache int64
-	cycle                                       bool
+	cycle, cachePerSession                      bool
 }
 
 // options spells seq the way an identity column declares it, for a
@@ -147,7 +168,11 @@ func (seq identitySequence) options(columnType string, cacheFloor int64) (start,
 	if seq.maxValue != maxValue {
 		clauses = append(clauses, "MAXVALUE "+strconv.FormatInt(seq.maxValue, 10))
 	}
-	if seq.cache > cacheFloor {
+	switch {
+	case seq.cache <= cacheFloor:
+	case seq.cachePerSession:
+		clauses = append(clauses, "PER SESSION CACHE "+strconv.FormatInt(seq.cache, 10))
+	default:
 		clauses = append(clauses, "CACHE "+strconv.FormatInt(seq.cache, 10))
 	}
 	if seq.cycle {

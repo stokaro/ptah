@@ -1263,6 +1263,7 @@ func FromSequence(sequence schemamodel.Sequence) *ast.CreateSequenceNode {
 	}
 	if sequence.Cache != nil {
 		sequenceNode.SetCache(*sequence.Cache)
+		sequenceNode.SetCachePerSession(sequence.CachePerSession)
 	}
 	if sequence.Cycle {
 		sequenceNode.SetCycle(true)
