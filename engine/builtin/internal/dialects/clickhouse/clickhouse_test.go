@@ -713,6 +713,29 @@ func TestCreateTableSelectTailWithEngine(t *testing.T) {
 	c.Assert(out, qt.Contains, "CREATE TABLE IF NOT EXISTS `copied_events` ENGINE = Memory AS\nSELECT * FROM events\n;")
 }
 
+// A table name ClickHouse would read as something else bare is quoted in both
+// forms of CREATE TABLE: a single quote stays inside the backticks, a
+// backtick is doubled, and a backslash is doubled so the server does not read
+// it as an escape.
+func TestCreateTable_QuotesTheTableName(t *testing.T) {
+	for _, test := range []struct{ name, table, quoted string }{
+		{name: "a single quote", table: "we'ird", quoted: "`we'ird`"},
+		{name: "a backtick", table: "t`q", quoted: "`t``q`"},
+		{name: "a backslash", table: `sl\x`, quoted: "`sl\\\\x`"},
+		{name: "a comment marker", table: "c -- d", quoted: "`c -- d`"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			columns := ast.NewCreateTable(test.table).AddColumn(ast.NewColumn("id", "UInt64"))
+			columns.SetOption("ENGINE", "Memory")
+			selected := ast.NewCreateTable(test.table).SetOption("ENGINE", "Memory").SetSelectBody("SELECT 1 AS id")
+
+			c.Assert(render(t, columns), qt.Contains, "CREATE TABLE "+test.quoted+" (\n")
+			c.Assert(render(t, selected), qt.Contains, "CREATE TABLE "+test.quoted+" ENGINE = Memory AS\nSELECT 1 AS id\n;")
+		})
+	}
+}
+
 func TestCreateTableSelectTailRequiresValidEngine(t *testing.T) {
 	c := qt.New(t)
 	table := ast.NewCreateTable("copied_events").

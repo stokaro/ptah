@@ -40,6 +40,8 @@ var specialNames = []struct {
 	{name: "a column holding a newline", table: "tq", quotedTable: "tq", column: "new\nline", quotedColumn: "`new\\nline`"},
 	{name: "a column holding a double quote", table: "tq", quotedTable: "tq", column: `q"q`, quotedColumn: "`q\"q`"},
 	{name: "a table holding a backtick", table: "t`q", quotedTable: "`t``q`", column: "n", quotedColumn: "n"},
+	{name: "a table holding a single quote", table: "we'ird", quotedTable: "`we'ird`", column: "n", quotedColumn: "n"},
+	{name: "a table holding a backslash", table: `sl\x`, quotedTable: "`sl\\\\x`", column: "n", quotedColumn: "n"},
 }
 
 // declaredTable is the SQL declaration of table with id and, when typ is not
