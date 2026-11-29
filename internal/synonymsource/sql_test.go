@@ -25,7 +25,7 @@ func readSQL(c *qt.C, dialect, statements string) (schemamodel.Database, error) 
 // parts, a linked server's among them. Each part of the target is read as a
 // token and loses its quotes, so a comment between two parts is no part of
 // the name, and the target is written as synonym.DeclaredTarget writes the
-// parts.
+// parts. A SQL Server name may hold @, # and $ after its first character.
 func TestSQL_ReadsEachDeclaration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -59,6 +59,10 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 			want: synonym.Synonym{Name: "s", Target: "crm.accounts"}},
 		{name: "a quoted part holding a dot", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR [a.b].t;",
 			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "[a.b].t"}},
+		{name: "a SQL Server name holding @, # and $", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s@1 FOR dbo.t@x#y$z;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s@1", Target: "dbo.t@x#y$z"}},
+		{name: "a SQL Server name with a # before a digit", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.t#1;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.t#1"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -114,12 +118,12 @@ func TestSQL_FailurePath(t *testing.T) {
 		{name: "a public synonym", dialect: "oracle", statements: "CREATE PUBLIC SYNONYM s FOR crm.accounts;", want: `(?s).*PUBLIC.*`},
 		{name: "OR REPLACE on SQL Server", dialect: "sqlserver", statements: "CREATE OR REPLACE SYNONYM dbo.s FOR sales.orders;",
 			want: `(?s).*sqlserver has no CREATE OR REPLACE SYNONYM \(Msg 102\).*`},
-		{name: "an @ in a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders@remote;",
-			want: `(?s).*a synonym's target is a name of up to four parts, and @ is not part of one.*`},
 		{name: "a statement after the target with no end", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.t\nCREATE TABLE dbo.t2 (id INT)\n",
 			want: `(?s).*unexpected CREATE after the synonym's target; end the statement with a semicolon or a GO line`},
 		{name: "a word after an Oracle target", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.accounts extra;",
 			want: `(?s).*unexpected extra after the synonym's target; end the statement with a semicolon`},
+		{name: "a space before an @", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.t @x;",
+			want: `(?s).*unexpected @ after the synonym's target.*`},
 		{name: "a part that opens with an @", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.@t;",
 			want: `(?s).*expected a part of the synonym's target after a dot, got @.*`},
 		{name: "five parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR a.b.c.d.e;",

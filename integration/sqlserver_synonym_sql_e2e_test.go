@@ -115,22 +115,23 @@ func TestSQLServerSchemaPlanReadsAGoScriptWithNoSemicolonsE2E(t *testing.T) {
 }
 
 // TestSQLServerSchemaApplyReadsEachSynonymTargetPartE2E applies synonyms whose
-// targets carry a comment between two parts. Each target is read part by part,
-// so the server stores [dbo].[t] for each, and the next plan is empty. Read as
-// source text, the comment becomes part of the object's name.
+// targets carry a comment between two parts, and a name SQL Server reads as
+// one identifier although it holds an @. Each target is read part by part, so
+// the server stores [dbo].[t] and [dbo].[t@x], and the next plan is empty.
 func TestSQLServerSchemaApplyReadsEachSynonymTargetPartE2E(t *testing.T) {
 	c := qt.New(t)
 	target := sqlServerBatchScratchDatabase(c)
 	file := filepath.Join(c.TempDir(), "schema.sql")
-	schema := "CREATE TABLE dbo.t (id INT);\n" +
-		"CREATE SYNONYM dbo.s1 FOR dbo./* c */t;\nCREATE SYNONYM dbo.s2 FOR dbo. -- note\nt;\n"
+	schema := "CREATE TABLE dbo.t (id INT);\nCREATE TABLE dbo.[t@x] (id INT);\n" +
+		"CREATE SYNONYM dbo.s1 FOR dbo./* c */t;\nCREATE SYNONYM dbo.s2 FOR dbo. -- note\nt;\n" +
+		"CREATE SYNONYM dbo.s3 FOR dbo.t@x;\n"
 	c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
 
 	apply := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
 	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "plan", "--db-url", target, "--schema-file", file)
 
 	c.Assert(apply.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", apply.Stdout, apply.Stderr))
-	c.Assert(sqlServerSynonymTargets(c, target), qt.DeepEquals, []string{"s1=[dbo].[t]", "s2=[dbo].[t]"})
+	c.Assert(sqlServerSynonymTargets(c, target), qt.DeepEquals, []string{"s1=[dbo].[t]", "s2=[dbo].[t]", "s3=[dbo].[t@x]"})
 	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 	c.Assert(again.Stdout, qt.Contains, "Safety: no executable migration statements")
 }
