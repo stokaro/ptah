@@ -545,6 +545,13 @@ is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link, so it is neither dropped nor declared again. Public
 synonyms belong to `PUBLIC` and are not read.
 
+A migration plan creates and retargets synonyms before the routines and tables,
+and drops them after; `schema render` writes them before the routines too.
+Oracle does not need the target to exist, while a routine whose signature names
+a synonym does. Created without it, the routine is
+`INVALID`, the server reports no error, and `ALL_ARGUMENTS` lists none of its
+arguments, so every later plan would replace it.
+
 Go export preserves synonym names, schemas, targets, and declaration comments,
 binds the alias to Oracle and SQL Server, and refuses incomplete coverage and a
 target scope the annotation cannot preserve.
@@ -661,7 +668,11 @@ A parameter or a result may be a user-defined type, such as a nested table, a
 varray or an object type. The read names it as a declaration writes it:
 `rv_nums` for a type of the schema read, `pk.tt` for a type declared in a
 package, `sys.odcinumberlist` for a type of another schema, and `"MyColl"` for
-a type created under a quoted name. `ALL_ARGUMENTS` reports such a type's kind
+a type created under a quoted name. A type named through a synonym keeps the
+synonym's name: `ALL_ARGUMENTS` reports the synonym, with `PUBLIC` or the schema
+read as `TYPE_OWNER`, so a declaration that writes `odcinumberlist` through a
+public synonym and one that writes `sys.odcinumberlist` both read back as
+written. `ALL_ARGUMENTS` reports such a type's kind
 in `DATA_TYPE` and its name in `TYPE_OWNER`, `TYPE_NAME` and `TYPE_SUBNAME`, so a
 function declared `returns="rv_nums"` compares equal to the one it created.
 

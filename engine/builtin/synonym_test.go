@@ -4,10 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
 )
@@ -93,4 +96,31 @@ func TestRenderSQL_RefusesASynonymOperationElsewhere(t *testing.T) {
 			c.Assert(rendered, qt.Equals, "")
 		})
 	}
+}
+
+// TestGetOrderedCreateStatements_RendersAnOracleSynonymBeforeTheRoutines
+// renders a schema whose function names a type through a synonym the schema
+// declares. The synonym comes first: Oracle compiles a routine whose signature
+// names a missing synonym INVALID, and a script that ran the function first
+// would leave it so.
+func TestGetOrderedCreateStatements_RendersAnOracleSynonymBeforeTheRoutines(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{
+		Tables:    []schemamodel.Table{{StructName: "Item", Name: "items"}},
+		Fields:    []schemamodel.Field{{StructName: "Item", Name: "id", Type: "NUMBER", Primary: true}},
+		Functions: []schemamodel.Function{{Name: "first_of", Parameters: "p IN nums", Returns: "NUMBER", Language: "plsql", Body: "BEGIN RETURN p(1); END;"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}}),
+		)),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	schemamodel.Finalize(database)
+
+	statements, err := builtin.GetOrderedCreateStatements(database, platform.Oracle)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.HasLen, 3)
+	c.Assert(statements[0], qt.Equals, "CREATE SYNONYM nums FOR sys.odcinumberlist;\n")
+	c.Assert(statements[1], qt.Contains, "CREATE OR REPLACE FUNCTION first_of(p IN nums)")
+	c.Assert(statements[2], qt.Contains, "CREATE TABLE items")
 }

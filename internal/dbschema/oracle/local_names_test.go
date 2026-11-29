@@ -294,7 +294,9 @@ func TestReader_NamesNoSchemaOnTheAccountsObjects(t *testing.T) {
 // the rollback that creates each again. No statement names APP: run as
 // another account, `DROP TABLE APP.T2 PURGE` answers ORA-00942 or drops APP's
 // table, and `REFERENCES APP.T1` creates a key into it. The foreign key into
-// CRM's table and the synonym for it name CRM.
+// CRM's table and the synonym for it name CRM. The synonyms are created before
+// the tables and routines and dropped last, so no owner operation comes before
+// a drop the plan settles, and the drops carry no IF EXISTS they do not need.
 func TestGeneratedMigration_NamesNoAccountOnTheAccountsObjects(t *testing.T) {
 	c := qt.New(t)
 	read := readAccountTables(c)
@@ -309,19 +311,21 @@ func TestGeneratedMigration_NamesNoAccountOnTheAccountsObjects(t *testing.T) {
 		"DROP FUNCTION RT",
 		"DROP PROCEDURE RP",
 		"ALTER TABLE T2 DROP CONSTRAINT T2_T1_FK",
+		"ALTER TABLE T2 DROP CONSTRAINT T2_CRM_FK",
+		"DROP MATERIALIZED VIEW MV1",
+		"DROP VIEW VV",
+		"DROP VIEW VX",
+		"DROP INDEX T2_NOTE",
+		"DROP TABLE T1 PURGE",
+		"DROP TABLE T2 PURGE",
+		"DROP SEQUENCE IF EXISTS S1",
 		"DROP SYNONYM IF EXISTS SYN_CRM",
 		"DROP SYNONYM IF EXISTS SYN_T1",
-		"ALTER TABLE T2 DROP CONSTRAINT T2_CRM_FK",
-		"DROP MATERIALIZED VIEW IF EXISTS MV1",
-		"DROP VIEW IF EXISTS VV",
-		"DROP VIEW IF EXISTS VX",
-		"DROP INDEX IF EXISTS T2_NOTE",
-		"DROP TABLE IF EXISTS T1 PURGE",
-		"DROP TABLE IF EXISTS T2 PURGE",
-		"DROP SEQUENCE IF EXISTS S1",
 	})
 	c.Assert(down, qt.DeepEquals, []string{
 		"CREATE SEQUENCE S1 START WITH 5 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9999999999 CACHE 20",
+		"CREATE SYNONYM SYN_CRM FOR CRM.ACCOUNTS",
+		"CREATE SYNONYM SYN_T1 FOR T1",
 		"CREATE TABLE T1 (\n  ID NUMBER(10) NOT NULL PRIMARY KEY\n)",
 		"CREATE TABLE T2 (\n  ID NUMBER(10) NOT NULL PRIMARY KEY,\n  T1_ID NUMBER(10),\n  CRM_ID NUMBER(10)\n)",
 		"CREATE VIEW VV AS\nSELECT id FROM t",
@@ -329,8 +333,6 @@ func TestGeneratedMigration_NamesNoAccountOnTheAccountsObjects(t *testing.T) {
 		"CREATE MATERIALIZED VIEW MV1 AS\nSELECT id FROM t1",
 		"CREATE OR REPLACE FUNCTION RT(x in number) RETURN number AUTHID DEFINER IS\nBEGIN\n  RETURN x * 2;\nEND;",
 		"CREATE OR REPLACE PROCEDURE RP AUTHID DEFINER IS\nBEGIN\n  NULL;\nEND;",
-		"CREATE SYNONYM SYN_CRM FOR CRM.ACCOUNTS",
-		"CREATE SYNONYM SYN_T1 FOR T1",
 		"CREATE INDEX T2_NOTE ON T2 (T1_ID)",
 		"ALTER TABLE T2 ADD CONSTRAINT T2_T1_FK FOREIGN KEY (T1_ID) REFERENCES T1 (ID)",
 		"ALTER TABLE T2 ADD CONSTRAINT T2_CRM_FK FOREIGN KEY (CRM_ID) REFERENCES CRM.ACCOUNTS (ID)",
