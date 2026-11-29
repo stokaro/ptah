@@ -75,6 +75,7 @@ func TestControls_HappyPath(t *testing.T) {
 		{name: "Oracle read only through DBMS_TRANSACTION after IF", statement: "BEGIN IF 1 = 1 THEN DBMS_TRANSACTION.READ_ONLY; END IF; END;", dialect: "oracle"},
 		{name: "Oracle DBMS_TRANSACTION in a block a literal holds", statement: "BEGIN EXECUTE IMMEDIATE 'BEGIN DBMS_TRANSACTION.ROLLBACK; END;'; END;", dialect: "oracle"},
 		{name: "Oracle CALL of DBMS_TRANSACTION", statement: "CALL DBMS_TRANSACTION.COMMIT()", dialect: "oracle"},
+		{name: "Oracle commit literals joined with || spell", statement: "BEGIN EXECUTE IMMEDIATE 'COM' || 'MIT'; END;", dialect: "oracle"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,6 +128,81 @@ func TestControls_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(txcontrol.Controls(test.statement, test.dialect), qt.IsFalse)
+		})
+	}
+}
+
+// TestUnreadDynamicSQL_HappyPath names the construct through which an Oracle
+// anonymous block runs SQL text that is computed when the block runs, so
+// whether it commits cannot be read from the migration.
+func TestUnreadDynamicSQL_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		want      string
+	}{
+		{name: "a word cut by a variable", statement: "DECLARE s VARCHAR2(9) := 'MIT'; BEGIN EXECUTE IMMEDIATE 'COM' || s; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a transaction control word before a variable", statement: "DECLARE s VARCHAR2(9) := 'WORK'; BEGIN EXECUTE IMMEDIATE 'COMMIT ' || s; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a block before a variable", statement: "DECLARE s VARCHAR2(9) := 'COMMIT;'; BEGIN EXECUTE IMMEDIATE 'BEGIN ' || s || ' END;'; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a SET before a variable", statement: "DECLARE s VARCHAR2(20) := 'TRANSACTION READ ONLY'; BEGIN EXECUTE IMMEDIATE 'SET ' || s; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a variable first", statement: "DECLARE s VARCHAR2(9) := 'COMMIT'; BEGIN EXECUTE IMMEDIATE s || ' WORK'; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a variable", statement: "DECLARE s VARCHAR2(10) := 'COMMIT'; BEGIN EXECUTE IMMEDIATE s; END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a literal passed through a function", statement: "BEGIN EXECUTE IMMEDIATE UPPER('commit'); END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a parenthesized literal", statement: "BEGIN EXECUTE IMMEDIATE ('COMMIT'); END;",
+			want: "EXECUTE IMMEDIATE of a computed string"},
+		{name: "a computed string inside a literal a block runs",
+			statement: "BEGIN EXECUTE IMMEDIATE 'DECLARE s VARCHAR2(9) := ''COMMIT''; BEGIN EXECUTE IMMEDIATE s; END;'; END;",
+			want:      "EXECUTE IMMEDIATE of a computed string"},
+		{name: "DBMS_SQL parse", statement: "DECLARE c INTEGER; BEGIN c := DBMS_SQL.OPEN_CURSOR; DBMS_SQL.PARSE(c, 'COMMIT', DBMS_SQL.NATIVE); END;",
+			want: "DBMS_SQL"},
+		{name: "DBMS_SQL under SYS in quotes", statement: "BEGIN \"SYS\".\"DBMS_SQL\".PARSE(1, 'COMMIT', 1); END;",
+			want: "DBMS_SQL"},
+		{name: "a CALL of DBMS_SQL", statement: "CALL sys.dbms_sql.close_cursor(1)", want: "DBMS_SQL"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(txcontrol.UnreadDynamicSQL(test.statement, "oracle"), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestUnreadDynamicSQL_FailurePath names nothing where the block's SQL is
+// read whole: an EXECUTE IMMEDIATE of one literal, with the clauses that bind
+// values or receive results, a stored routine's body, which is not run, and
+// any statement of a dialect whose bodies are not PL/SQL.
+func TestUnreadDynamicSQL_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		dialect   string
+	}{
+		{name: "a literal", statement: "BEGIN EXECUTE IMMEDIATE 'CREATE TABLE t (id NUMBER)'; END;", dialect: "oracle"},
+		{name: "a literal with USING", statement: "BEGIN EXECUTE IMMEDIATE 'INSERT INTO t VALUES (:1)' USING 1; END;", dialect: "oracle"},
+		{name: "a literal with INTO", statement: "DECLARE n NUMBER; BEGIN EXECUTE IMMEDIATE 'SELECT 1 FROM dual' INTO n; END;", dialect: "oracle"},
+		{name: "a q-quoted literal", statement: "BEGIN EXECUTE IMMEDIATE q'[INSERT INTO t VALUES ('it''s')]'; END;", dialect: "oracle"},
+		{name: "literals joined, read as the statement they spell", statement: "BEGIN EXECUTE IMMEDIATE 'COM' || 'MIT'; END;", dialect: "oracle"},
+		{name: "an ALTER TABLE that takes a name from a variable",
+			statement: "DECLARE n VARCHAR2(128); BEGIN SELECT 'SYS_C1' INTO n FROM dual; EXECUTE IMMEDIATE 'ALTER TABLE T1 DROP CONSTRAINT \"' || n || '\"'; END;", dialect: "oracle"},
+		{name: "a DROP that takes a name from a variable", statement: "DECLARE n VARCHAR2(9) := 'T'; BEGIN EXECUTE IMMEDIATE 'DROP ' || 'TABLE ' || n; END;", dialect: "oracle"},
+		{name: "a literal that holds a block of literals", statement: "BEGIN EXECUTE IMMEDIATE 'BEGIN EXECUTE IMMEDIATE ''SELECT 1 FROM dual''; END;'; END;", dialect: "oracle"},
+		{name: "a procedure body", statement: "CREATE PROCEDURE p AS BEGIN EXECUTE IMMEDIATE 'COM' || 'MIT'; DBMS_SQL.CLOSE_CURSOR(1); END;", dialect: "oracle"},
+		{name: "a package named in a string", statement: "BEGIN INSERT INTO t VALUES ('DBMS_SQL.PARSE'); END;", dialect: "oracle"},
+		{name: "a table named after the package", statement: "BEGIN INSERT INTO app.dbms_sql_log VALUES (1); END;", dialect: "oracle"},
+		{name: "a PostgreSQL DO block", statement: "DO $$ BEGIN EXECUTE 'COM' || 'MIT'; END $$", dialect: "postgres"},
+		{name: "a SQL Server EXEC of a variable", statement: "DECLARE @s nvarchar(20) = N'COMMIT'; EXEC(@s)", dialect: "sqlserver"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(txcontrol.UnreadDynamicSQL(test.statement, test.dialect), qt.Equals, "")
 		})
 	}
 }
