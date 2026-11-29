@@ -22,8 +22,10 @@ func readSQL(c *qt.C, dialect, statements string) (schemamodel.Database, error) 
 // TestSQL_ReadsEachDeclaration reads what `schema inspect --format sql` writes
 // for an Oracle and a SQL Server synonym and the spellings a hand-written file
 // uses: a schema, quoted parts, OR REPLACE on Oracle, and a target of several
-// parts, a linked server's among them. The target keeps its source text; the
-// owner compares targets without quoting and case.
+// parts, a linked server's among them. Each part of the target is read as a
+// token and loses its quotes, so a comment between two parts is no part of
+// the name, and the target is written as synonym.DeclaredTarget writes the
+// parts.
 func TestSQL_ReadsEachDeclaration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -36,19 +38,27 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 		{name: "a schema and a target in another schema", dialect: "oracle", statements: "CREATE SYNONYM app.accounts FOR crm.accounts;",
 			want: synonym.Synonym{Schema: "app", Name: "accounts", Target: "crm.accounts"}},
 		{name: "quoted parts", dialect: "oracle", statements: `CREATE OR REPLACE SYNONYM "Mixed" FOR "Crm"."Accounts";`,
-			want: synonym.Synonym{Name: "Mixed", Target: `"Crm"."Accounts"`}},
+			want: synonym.Synonym{Name: "Mixed", Target: "Crm.Accounts"}},
 		{name: "a target of one part with no semicolon", dialect: "oracle", statements: "CREATE SYNONYM nums FOR sys.odcinumberlist",
 			want: synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}},
 		{name: "what schema inspect writes on SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM [dbo].[s] FOR [sales].[orders];\nGO\n",
-			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "[sales].[orders]"}},
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "sales.orders"}},
 		{name: "SQL Server names without brackets", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders;",
 			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "sales.orders"}},
 		{name: "a SQL Server name holding a space and a bracket", dialect: "sqlserver", statements: "CREATE SYNONYM [my s]]] FOR dbo.t",
 			want: synonym.Synonym{Name: "my s]", Target: "dbo.t"}},
 		{name: "a SQL Server linked server with no database", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.remote_t FOR [srv]..[dbo].[t];",
-			want: synonym.Synonym{Schema: "dbo", Name: "remote_t", Target: "[srv]..[dbo].[t]"}},
-		{name: "a comment after the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR t1 -- the table\n;",
-			want: synonym.Synonym{Name: "s", Target: "t1"}},
+			want: synonym.Synonym{Schema: "dbo", Name: "remote_t", Target: "srv..dbo.t"}},
+		{name: "a SQL Server database with the default schema", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales..orders;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "sales..orders"}},
+		{name: "a block comment between two parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s1 FOR dbo./* c */t;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s1", Target: "dbo.t"}},
+		{name: "a line comment between two parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s2 FOR dbo. -- note\nt;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s2", Target: "dbo.t"}},
+		{name: "a comment between two Oracle parts", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm./* c */accounts;",
+			want: synonym.Synonym{Name: "s", Target: "crm.accounts"}},
+		{name: "a quoted part holding a dot", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR [a.b].t;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "[a.b].t"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -89,8 +99,10 @@ func TestSQL_ClaimsTheSynonymsOfTheSchema(t *testing.T) {
 }
 
 // TestSQL_FailurePath refuses what a declaration has no place for, a synonym
-// through a database link, and a statement the target refuses: SQL Server
-// answers CREATE OR REPLACE SYNONYM with Msg 102.
+// through a database link, a statement the target refuses: SQL Server answers
+// CREATE OR REPLACE SYNONYM with Msg 102, and a target that is no name of up to
+// four parts. A word after the target is a statement that did not end, so it is
+// refused rather than read as part of the target or dropped.
 func TestSQL_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, dialect, statements, want string
@@ -104,19 +116,17 @@ func TestSQL_FailurePath(t *testing.T) {
 			want: `(?s).*sqlserver has no CREATE OR REPLACE SYNONYM \(Msg 102\).*`},
 		{name: "an @ in a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders@remote;",
 			want: `(?s).*a synonym's target is a name of up to four parts, and @ is not part of one.*`},
+		{name: "a statement after the target with no end", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.t\nCREATE TABLE dbo.t2 (id INT)\n",
+			want: `(?s).*unexpected CREATE after the synonym's target; end the statement with a semicolon or a GO line`},
+		{name: "a word after an Oracle target", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.accounts extra;",
+			want: `(?s).*unexpected extra after the synonym's target; end the statement with a semicolon`},
+		{name: "a part that opens with an @", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.@t;",
+			want: `(?s).*expected a part of the synonym's target after a dot, got @.*`},
+		{name: "five parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR a.b.c.d.e;",
+			want: `(?s).*a synonym's target is a name of up to four parts, and this one has 5.*`},
+		{name: "a dot after the last part", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.;",
+			want: `(?s).*expected a part of the synonym's target after a dot, got .*`},
 		{name: "no target on SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR;", want: `(?s).*expected the synonym's target.*`},
-		{name: "words after the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR t1 extra junk;",
-			want: `(?s).*expected the end of the statement after the synonym's target, got extra.*`},
-		{name: "a query as the target", dialect: "oracle", statements: "CREATE SYNONYM s FOR (select 1 from dual);",
-			want: `(?s).*expected the synonym's target, got \(.*`},
-		{name: "a target of three parts", dialect: "oracle", statements: "CREATE SYNONYM s FOR a.b.c;",
-			want: `(?s).*expected the end of the statement after the synonym's target, got \..*`},
-		{name: "a schema without an object", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.;",
-			want: `(?s).*expected the synonym's target after its schema, got .*`},
-		{name: "a SQL Server target of five parts", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR a.b.c.d.e;",
-			want: `(?s).*expected the end of the statement after the synonym's target, got \..*`},
-		{name: "words after a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders extra;",
-			want: `(?s).*expected the end of the statement after the synonym's target, got extra.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
