@@ -5,6 +5,7 @@ package migrator
 // observe it without a live database of each dialect.
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/clisurface"
 )
 
 // TestRevisionEngineRefusal_TurnsDownAnEngineTheTableCannotBe pins the refusal
@@ -26,10 +28,16 @@ import (
 // verb fails until somebody drops it by hand.
 //
 // SQL Server is the opposite: the statement there has no engine clause at all,
-// so a named engine is dropped in silence (stokaro/ptah#2234).
+// so a named engine is dropped in silence (stokaro/ptah#2234). On the
+// PostgreSQL family and SQLite the generic statement carries {engine}, and a
+// named engine rendered there is a syntax error on the first statement.
+//
+// Each refusal names what the surface the caller ran takes: ptah-compat has no
+// engine flag, so it names PTAH_MIGRATIONS_ENGINE alone.
 func TestRevisionEngineRefusal_TurnsDownAnEngineTheTableCannotBe(t *testing.T) {
 	tests := []struct {
 		name    string
+		surface clisurface.Surface
 		dialect string
 		engine  string
 		want    string
@@ -38,7 +46,47 @@ func TestRevisionEngineRefusal_TurnsDownAnEngineTheTableCannotBe(t *testing.T) {
 			name:    "mysql refuses an engine that is not InnoDB",
 			dialect: platform.MySQL,
 			engine:  "MyISAM",
-			want:    `.*"MyISAM".*must be InnoDB.*--migrations-engine.*PTAH_MIGRATIONS_ENGINE.*`,
+			want:    `.*"MyISAM".*must be InnoDB.* \(unset --migrations-engine or PTAH_MIGRATIONS_ENGINE for this target\)`,
+		},
+		{
+			name:    "ptah-compat names the variable alone",
+			surface: clisurface.Compat,
+			dialect: platform.MySQL,
+			engine:  "MyISAM",
+			want:    `.*"MyISAM".*must be InnoDB.* \(unset PTAH_MIGRATIONS_ENGINE for this target\)`,
+		},
+		{
+			name:    "sqlite refuses any engine at all",
+			dialect: platform.SQLite,
+			engine:  "InnoDB",
+			want: `migrations engine "InnoDB" cannot be named on sqlite: the revision table there has no engine clause ` +
+				`\(unset --migrations-engine or PTAH_MIGRATIONS_ENGINE for this target\)`,
+		},
+		{
+			name:    "ptah-compat on sqlite names the variable alone",
+			surface: clisurface.Compat,
+			dialect: platform.SQLite,
+			engine:  "InnoDB",
+			want: `migrations engine "InnoDB" cannot be named on sqlite: the revision table there has no engine clause ` +
+				`\(unset PTAH_MIGRATIONS_ENGINE for this target\)`,
+		},
+		{
+			name:    "postgres refuses any engine at all",
+			dialect: platform.Postgres,
+			engine:  "InnoDB",
+			want:    `migrations engine "InnoDB" cannot be named on postgres: .*`,
+		},
+		{
+			name:    "cockroachdb refuses any engine at all",
+			dialect: platform.CockroachDB,
+			engine:  "InnoDB",
+			want:    `migrations engine "InnoDB" cannot be named on cockroachdb: .*`,
+		},
+		{
+			name:    "yugabytedb refuses any engine at all",
+			dialect: platform.YugabyteDB,
+			engine:  "InnoDB",
+			want:    `migrations engine "InnoDB" cannot be named on yugabytedb: .*`,
 		},
 		{
 			name:    "mariadb refuses it too",
@@ -67,7 +115,8 @@ func TestRevisionEngineRefusal_TurnsDownAnEngineTheTableCannotBe(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(revisionEngineRefusal(test.dialect, test.engine), qt.ErrorMatches, test.want)
+			ctx := clisurface.With(context.Background(), test.surface)
+			c.Assert(revisionEngineRefusal(ctx, test.dialect, test.engine), qt.ErrorMatches, test.want)
 		})
 	}
 }
@@ -97,20 +146,18 @@ func TestRevisionEngineRefusal_AcceptsWhatTheTableCanBe(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(revisionEngineRefusal(test.dialect, test.engine), qt.IsNil)
+			c.Assert(revisionEngineRefusal(context.Background(), test.dialect, test.engine), qt.IsNil)
 		})
 	}
 }
 
-// TestRevisionTableHasNoEngineClause_AgreesWithBothBuilders holds the refusal
+// TestRevisionTableTakesNoEngine_AgreesWithBothBuilders holds the refusal
 // and the statements it speaks for to one answer.
 //
-// The native builder is compared over every dialect with a capability preset,
-// in both directions: a target the predicate lists must render no engine, and
-// a target it does not list must render the one it was given. The Atlas
-// builder has no engine clause on the PostgreSQL family either, so it is held
-// only for the targets the predicate lists.
-func TestRevisionTableHasNoEngineClause_AgreesWithBothBuilders(t *testing.T) {
+// Both builders are compared over every dialect with a capability preset, in
+// both directions: a target the predicate lists must render no engine, and a
+// target it does not list must render the one it was given.
+func TestRevisionTableTakesNoEngine_AgreesWithBothBuilders(t *testing.T) {
 	const engine = "ProbeEngine3298"
 
 	for _, dialect := range capability.DefaultDialects() {
@@ -119,17 +166,16 @@ func TestRevisionTableHasNoEngineClause_AgreesWithBothBuilders(t *testing.T) {
 
 			ddl := ptahRevisionsTableDDL(dialect, `"schema_migrations"`, "N'schema_migrations'", engine)
 
-			c.Assert(strings.Contains(ddl, engine), qt.Equals, !revisionTableHasNoEngineClause(dialect))
+			c.Assert(strings.Contains(ddl, engine), qt.Equals, !revisionTableTakesNoEngine(dialect))
 		})
 	}
-	for _, dialect := range []string{platform.SQLServer, platform.Oracle} {
+	for _, dialect := range capability.DefaultDialects() {
 		t.Run("atlas "+dialect, func(t *testing.T) {
 			c := qt.New(t)
 
 			ddl := atlasRevisionsTableDDL(dialect, `"atlas_schema_revisions"`, "N'atlas_schema_revisions'", engine)
 
-			c.Assert(revisionTableHasNoEngineClause(dialect), qt.IsTrue)
-			c.Assert(ddl, qt.Not(qt.Contains), engine)
+			c.Assert(strings.Contains(ddl, engine), qt.Equals, !revisionTableTakesNoEngine(dialect))
 		})
 	}
 }

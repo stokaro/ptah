@@ -5,10 +5,14 @@ package migrator
 // with it.
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/platform"
+	"ptah.run/internal/clisurface"
 )
 
 // TestCreateMigrationsTableSQL_CarriesTheEngineClause pins the native revision
@@ -27,13 +31,19 @@ import (
 // came from the server rather than from Ptah, so a replicated deployment got a
 // local MergeTree holding a history the other replicas do not have
 // (stokaro/ptah#2234).
+//
+// createMigrationsTableSQL renders through ptahRevisionsTableDDL with the
+// connection's dialect, and a migrator without a connection renders the
+// generic statement, whose tables take no engine; so the dialect is passed
+// here.
 func TestCreateMigrationsTableSQL_CarriesTheEngineClause(t *testing.T) {
 	c := qt.New(t)
 
 	const replicated = "ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')"
-	m := (&Migrator{}).WithMigrationsEngine(replicated)
 
-	c.Assert(m.createMigrationsTableSQL(), qt.Contains, ") ENGINE = "+replicated)
+	ddl := ptahRevisionsTableDDL(platform.ClickHouse, "schema_migrations", "'schema_migrations'", replicated)
+
+	c.Assert(ddl, qt.Contains, ") ENGINE = "+replicated)
 }
 
 // TestCreateMigrationsTableSQL_NamesNoEngineWhereThereIsNone is the control.
@@ -54,16 +64,36 @@ func TestCreateMigrationsTableSQL_NamesNoEngineWhereThereIsNone(t *testing.T) {
 // `code: 36, message: Engine Log doesn't support ... ORDER_BY ...`, which says
 // what is wrong and not where the engine came from. On a deployment that set it
 // through PTAH_MIGRATIONS_ENGINE rather than on the command line, that is the
-// difference between a one-line fix and a search.
+// difference between a one-line fix and a search. ptah-compat has no engine
+// flag, so there the message names the variable alone.
 func TestMigrationsTableCreateError_NamesTheEngineAndWhereItCameFrom(t *testing.T) {
-	c := qt.New(t)
+	tests := []struct {
+		name    string
+		surface clisurface.Surface
+		want    string
+	}{
+		{
+			name:    "ptah names the flag and the variable",
+			surface: clisurface.Native,
+			want: `failed to create migrations table with ENGINE = Log ` +
+				`\(set --migrations-engine or PTAH_MIGRATIONS_ENGINE to choose another\): code: 36, .*`,
+		},
+		{
+			name:    "ptah-compat names the variable alone",
+			surface: clisurface.Compat,
+			want:    `failed to create migrations table with ENGINE = Log \(set PTAH_MIGRATIONS_ENGINE to choose another\): code: 36, .*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	m := (&Migrator{}).WithMigrationsEngine("Log")
+			err := engineCreateError(test.surface, revisionEngineClauseFor(platform.ClickHouse, "Log"), errServerRefused)
 
-	err := m.migrationsTableCreateError(errServerRefused)
-
-	c.Assert(err, qt.ErrorMatches, `.*ENGINE = Log.*--migrations-engine.*PTAH_MIGRATIONS_ENGINE.*`)
-	c.Assert(err, qt.ErrorIs, errServerRefused)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err, qt.ErrorIs, errServerRefused)
+		})
+	}
 }
 
 // TestMigrationsTableCreateError_SaysNothingExtraWithoutAnEngine is that
@@ -72,7 +102,7 @@ func TestMigrationsTableCreateError_NamesTheEngineAndWhereItCameFrom(t *testing.
 func TestMigrationsTableCreateError_SaysNothingExtraWithoutAnEngine(t *testing.T) {
 	c := qt.New(t)
 
-	err := (&Migrator{}).migrationsTableCreateError(errServerRefused)
+	err := (&Migrator{}).migrationsTableCreateError(context.Background(), errServerRefused)
 
 	c.Assert(err, qt.ErrorMatches, `failed to create migrations table: .*`)
 	c.Assert(err, qt.ErrorIs, errServerRefused)

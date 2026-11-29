@@ -29,6 +29,10 @@ func TestNewRegistry_RevisionTable_HappyPath(t *testing.T) {
 			QuerySizeLimit:   "SELECT 262144",
 			QuerySizeSetting: "max_query_size",
 		}},
+		{name: "a required engine with its engine clause", table: descriptor.RevisionTable{
+			EngineClause:   " ENGINE=InnoDB",
+			RequiredEngine: "InnoDB",
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -70,6 +74,11 @@ func TestNewRegistry_RevisionTable_FailurePath(t *testing.T) {
 			name:  "a query size limit with no setting",
 			table: descriptor.RevisionTable{QuerySizeLimit: "SELECT 262144"},
 			want:  `invalid dialect descriptor: dialect "alpha": a query size limit and the setting it reads are stated together`,
+		},
+		{
+			name:  "a required engine with no engine clause",
+			table: descriptor.RevisionTable{RequiredEngine: "InnoDB"},
+			want:  `invalid dialect descriptor: dialect "alpha": a required engine needs an engine clause, or every engine is refused`,
 		},
 		{
 			name:  "a query size setting with no limit",

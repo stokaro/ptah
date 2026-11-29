@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/cli/migrateshow"
 	"ptah.run/internal/cli/migrationstest"
 	"ptah.run/internal/cli/schema"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/cmdforward"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/rundiag"
@@ -298,7 +299,8 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	// file, as the community binary does. This is the only persistent pre-run
 	// in the tree, so it is the one every compat command reaches.
 	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		cmd.SetContext(execpolicy.With(cmd.Context(), execpolicy.Policy{Mode: execpolicy.RunAsAtlas}))
+		ctx := execpolicy.With(cmd.Context(), execpolicy.Policy{Mode: execpolicy.RunAsAtlas})
+		cmd.SetContext(clisurface.With(ctx, clisurface.Compat))
 		if !policy.IsStrictCE() {
 			return nil
 		}

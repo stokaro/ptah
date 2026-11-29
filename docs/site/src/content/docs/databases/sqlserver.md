@@ -79,13 +79,22 @@ A run that names no schema refuses to start when `dbo` holds no revision table
 and the default schema of the connection's user holds one, as it does after an
 account whose default schema is `app` migrated through `--migrations-schema app`
 or `schema=app`: reading the empty `dbo` would apply every migration again. The
-refusal names both schemas. Pass `--migrations-schema app` (`--revisions-schema
-app` in `ptah-compat`) or add `schema=app` to the URL to keep the history where
-it is, move the migration tables into `dbo`, or pass `--migrations-schema dbo`
-to start a new history in `dbo`. Only a table with the columns of Ptah's or
-Atlas's revision table counts as a history. A table of the same name that
-another tool keeps, such as golang-migrate's `schema_migrations`, is left alone,
-and the run starts its history in `dbo`.
+refusal names both schemas and the flag of the binary that ran. Pass
+`--migrations-schema app` (`--revisions-schema app` in `ptah-compat`) or add
+`schema=app` to the URL to keep the history where it is, or move the migration
+tables into `dbo`. Passing `--migrations-schema dbo` starts a new history in
+`dbo`, which applies every migration again: it suits a second project in the
+same database, not this one.
+
+The tag table sits beside the history, so the same refusal comes before a tag
+is read or written: `ptah migrations down --to-tag`, `ptah migrations tag` and
+`ptah-compat migrate down --to-tag` refuse rather than report a tag kept in
+`app` as not found.
+
+Only a table with the columns of Ptah's or Atlas's revision table in the
+default schema counts as a history. A table of the same name that another tool
+keeps there, such as golang-migrate's `schema_migrations`, is left alone, and
+the run starts its history in `dbo`.
 
 A user who cannot create a table in `dbo`, such as one outside `db_owner`,
 cannot start a history there, and the error names the same flag and parameter.
@@ -97,9 +106,13 @@ the log in the user's schema.
 applied as `sa` is skipped for an account whose default schema is `app`. A run
 that names no schema refuses to start when `dbo` holds no ledger and the default
 schema of the connection's user holds one with the ledger's columns: add
-`schema=app` to the URL to keep the ledger where it is, move the table into
-`dbo`, or add `schema=dbo` to start a new ledger in `dbo`. A user who cannot
-create the table in `dbo` is told to add `schema=app`.
+`schema=app` to the URL to keep the ledger where it is, or move the table into
+`dbo`. Adding `schema=dbo` starts a new ledger in `dbo`, which applies every
+seed again. A table named `schema_seeds` in `dbo` is the ledger the run reads,
+whatever its columns, so one without them fails the run, and the server's error
+names every missing column the run reads: `seed_path`, `checksum` and
+`applied_at`. A user who cannot create the table in `dbo` is told to add
+`schema=app`.
 
 ## Supported surface
 

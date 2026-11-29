@@ -24,13 +24,20 @@ import (
 // table of the history's name that another tool keeps there holds no history,
 // and the run starts its own in dbo.
 
-// sqlServerStrandedHistory is the refusal for an account whose default schema
-// is app, after the table name.
+// sqlServerStrandedHistory is the refusal ptah prints for an account whose
+// default schema is app, after the table name. ptah-compat prints
+// sqlServerStrandedRevisions, which names its own flag.
 const sqlServerStrandedHistory = `in schema "app", the default schema of the connection's user, and none in ` +
-	`schema "dbo", where this run keeps and reads it: pass --migrations-schema app (--revisions-schema app in ` +
-	`ptah-compat), or add schema=app to the URL, to keep using the table where it is; move the migration ` +
-	`tables into schema "dbo"; or pass --migrations-schema dbo (--revisions-schema dbo in ptah-compat) to start ` +
-	`a new history in schema "dbo"`
+	`schema "dbo", where this run keeps and reads it: pass --migrations-schema app, or add schema=app to the URL, ` +
+	`to keep using the table where it is; move the migration tables into schema "dbo"; or pass ` +
+	`--migrations-schema dbo to start a new history in schema "dbo", which applies every migration again`
+
+// sqlServerStrandedRevisions is the refusal ptah-compat prints for the same
+// account, after the table name.
+const sqlServerStrandedRevisions = `in schema "app", the default schema of the connection's user, and none in ` +
+	`schema "dbo", where this run keeps and reads it: pass --revisions-schema app, or add schema=app to the URL, ` +
+	`to keep using the table where it is; move the migration tables into schema "dbo"; or pass ` +
+	`--revisions-schema dbo to start a new history in schema "dbo", which applies every migration again`
 
 // sqlServerAppMigrations creates a table in app once and inserts one row into
 // it, so a run that applies them again leaves an extra row.
@@ -80,6 +87,7 @@ func TestMigrationsSQLServerRefuseAHistoryInTheAccountsSchemaE2E(t *testing.T) {
 			c.Assert(kept.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", kept.Stdout, kept.Stderr))
 			c.Assert(up.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 			c.Assert(up.Stderr, qt.Contains, `found revision table "schema_migrations" `+sqlServerStrandedHistory)
+			c.Assert(up.Stderr, qt.Not(qt.Contains), "--revisions-schema")
 			c.Assert(status.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", status.Stdout, status.Stderr))
 			c.Assert(status.Stderr, qt.Contains, `found revision table "schema_migrations" `+sqlServerStrandedHistory)
 			c.Assert(heldColumns(c, dbURL, sqlServerAppRows), qt.Equals, "1")
@@ -113,9 +121,10 @@ func TestMigrateApplySQLServerRefusesAHistoryInTheAccountsSchemaE2E(t *testing.T
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 	c.Assert(kept.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", kept.Stdout, kept.Stderr))
 	c.Assert(apply.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", apply.Stdout, apply.Stderr))
-	c.Assert(apply.Stderr, qt.Contains, `found revision table "atlas_schema_revisions" `+sqlServerStrandedHistory)
+	c.Assert(apply.Stderr, qt.Contains, `found revision table "atlas_schema_revisions" `+sqlServerStrandedRevisions)
+	c.Assert(apply.Stderr, qt.Not(qt.Contains), "--migrations-schema")
 	c.Assert(status.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", status.Stdout, status.Stderr))
-	c.Assert(status.Stderr, qt.Contains, `found revision table "atlas_schema_revisions" `+sqlServerStrandedHistory)
+	c.Assert(status.Stderr, qt.Contains, `found revision table "atlas_schema_revisions" `+sqlServerStrandedRevisions)
 	c.Assert(heldColumns(c, dbURL, sqlServerAppRows), qt.Equals, "1")
 	c.Assert(heldColumns(c, dbURL, sqlServerOwnTables), qt.Equals, "app.atlas_schema_revisions")
 }
@@ -303,8 +312,36 @@ func TestMigrationsUpSQLServerNamesTheSchemaForAUserOutsideDboE2E(t *testing.T) 
 
 	c.Assert(unnamed.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", unnamed.Stdout, unnamed.Stderr))
 	c.Assert(unnamed.Stderr, qt.Contains, `failed to create migrations table in schema "dbo", where Ptah keeps its history `+
-		`when no schema is named; for a user that cannot create tables there, pass --migrations-schema app `+
-		`(--revisions-schema app in ptah-compat), or add schema=app to the URL: `)
+		`when no schema is named; for a user that cannot create tables there, pass --migrations-schema app, `+
+		`or add schema=app to the URL: `)
 	c.Assert(named.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", named.Stdout, named.Stderr))
 	c.Assert(heldColumns(c, dbURL, sqlServerOwnTables), qt.Equals, "app.schema_migrations,app.schema_migrations_log")
+}
+
+// TestMigrateApplySQLServerNamesTheSchemaForAUserOutsideDboE2E is the same
+// through ptah-compat migrate apply. The error names --revisions-schema, the
+// flag ptah-compat takes, and the run that names app starts the history there.
+func TestMigrateApplySQLServerNamesTheSchemaForAUserOutsideDboE2E(t *testing.T) {
+	c := qt.New(t)
+	dbURL := sqlServerRoleScratchDatabase(c)
+	limited := sqlServerLimitedAccount(c, dbURL, "app")
+	dir := c.TempDir()
+	writeFiles(c, dir, map[string]string{"20260101000001_create.sql": "CREATE TABLE app.t1 (id INT NOT NULL);\n"})
+	dirURL := "file://" + filepath.ToSlash(dir)
+	compat := func(args ...string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{Timeout: time.Minute}, args...)
+	}
+	hashed := compat("migrate", "hash", "--dir", dirURL)
+	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
+
+	unnamed := compat("migrate", "apply", "--url", limited, "--dir", dirURL)
+	named := compat("migrate", "apply", "--url", limited, "--dir", dirURL, "--revisions-schema", "app")
+
+	c.Assert(unnamed.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", unnamed.Stdout, unnamed.Stderr))
+	c.Assert(unnamed.Stderr, qt.Contains, `failed to create migrations table in schema "dbo", where Ptah keeps its history `+
+		`when no schema is named; for a user that cannot create tables there, pass --revisions-schema app, `+
+		`or add schema=app to the URL: `)
+	c.Assert(unnamed.Stderr, qt.Not(qt.Contains), "--migrations-schema")
+	c.Assert(named.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", named.Stdout, named.Stderr))
+	c.Assert(heldColumns(c, dbURL, sqlServerOwnTables), qt.Equals, "app.atlas_schema_revisions")
 }

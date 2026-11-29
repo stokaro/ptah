@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
@@ -1011,21 +1012,29 @@ func (m *Migrator) WithMigrationsEngine(engine string) *Migrator {
 // what is wrong and not where the engine came from. On a deployment that set it
 // through PTAH_MIGRATIONS_ENGINE rather than on the command line, that is the
 // difference between a one-line fix and a search (stokaro/ptah#2234).
-func (m *Migrator) migrationsTableCreateError(err error) error {
+//
+// Each names what the surface the caller ran takes ([clisurface]): ptah-compat
+// has --revisions-schema for the schema and no engine flag at all.
+func (m *Migrator) migrationsTableCreateError(ctx context.Context, err error) error {
+	surface := clisurface.From(ctx)
 	if kept, connected, apart := m.metadataSchemaApart(); apart {
 		return fmt.Errorf(
 			"failed to create migrations table in schema %q, where Ptah keeps its history when no schema is named; "+
-				"for a user that cannot create tables there, pass --migrations-schema %s (--revisions-schema %s in "+
-				"ptah-compat), or add schema=%s to the URL: %w",
-			kept, connected, connected, connected, err)
+				"for a user that cannot create tables there, pass %s %s, or add schema=%s to the URL: %w",
+			kept, surface.SchemaFlag(), connected, connected, err)
 	}
-	clause := strings.TrimSpace(m.revisionEngineClause())
+	return engineCreateError(surface, m.revisionEngineClause(), err)
+}
+
+// engineCreateError reports a failed CREATE of the revision table, naming the
+// engine clause the statement carried and how surface chooses another.
+func engineCreateError(surface clisurface.Surface, clause string, err error) error {
+	clause = strings.TrimSpace(clause)
 	if clause == "" {
 		return fmt.Errorf("failed to create migrations table: %w", err)
 	}
-	return fmt.Errorf(
-		"failed to create migrations table with %s (set --migrations-engine or PTAH_MIGRATIONS_ENGINE to choose another): %w",
-		clause, err)
+	return fmt.Errorf("failed to create migrations table with %s (set %s to choose another): %w",
+		clause, surface.EngineSetting(), err)
 }
 
 // revisionEngineClause is the storage-engine clause the revision table carries.
@@ -1058,54 +1067,62 @@ func (m *Migrator) revisionEngineClause() string {
 // every later verb fails until an operator drops it by hand. Refusing first
 // leaves the database as it was.
 //
-// On SQL Server, Oracle and YDB the statement has no engine clause at all: both
-// DDL builders take a branch of their own for each, so a named engine is
-// dropped in silence while revisionEngineClause still reports one -- and an
-// unrelated create failure would then name a clause the server never saw.
+// A target whose tables take no engine clause states no EngineClause on its
+// revision table: the PostgreSQL family, SQLite, SQL Server and Oracle. A
+// named engine is refused there whatever it is. Rendered, a named engine is a syntax error on the first
+// statement -- SQLite answers `near "=": syntax error` -- or, in a statement of
+// the engine's own without {engine}, dropped in silence, and an unrelated
+// create failure would then name a clause the server never saw.
 //
-// ClickHouse is deliberately not in this list. Which engines a revision table
-// can be is the server's judgment there, it answers with its own message, and
-// the failure creates nothing.
-func revisionEngineRefusal(dialect, engine string) error {
+// ClickHouse takes any engine. Which engines a revision table can be is the
+// server's judgment there, it answers with its own message, and the failure
+// creates nothing.
+//
+// The refusal names what the surface the caller ran takes ([clisurface]):
+// ptah-compat chooses the engine through PTAH_MIGRATIONS_ENGINE alone.
+func revisionEngineRefusal(ctx context.Context, dialect, engine string) error {
 	engine = strings.TrimSpace(engine)
 	if engine == "" {
 		return nil
 	}
+	setting := clisurface.From(ctx).EngineSetting()
 	required := revisionTableFor(dialect).RequiredEngine
 	switch {
 	case required != "" && !strings.EqualFold(engine, required):
 		return fmt.Errorf(
 			"migrations engine %q is not usable for the revision table on %s: it must be %s, "+
 				"which records that a migration was applied even when the statement around it fails "+
-				"(unset --migrations-engine or PTAH_MIGRATIONS_ENGINE for this target)",
-			engine, dialect, required)
-	case revisionTableHasNoEngineClause(dialect):
+				"(unset %s for this target)",
+			engine, dialect, required, setting)
+	case revisionTableTakesNoEngine(dialect):
 		return fmt.Errorf(
 			"migrations engine %q cannot be named on %s: the revision table there has no engine clause "+
-				"(unset --migrations-engine or PTAH_MIGRATIONS_ENGINE for this target)",
-			engine, dialect)
+				"(unset %s for this target)",
+			engine, dialect, setting)
 	}
 	return nil
 }
 
-// revisionTableHasNoEngineClause reports whether both revision-table DDL
-// builders give this target a statement of its own with no engine clause in
-// it.
+// revisionTableTakesNoEngine reports whether the target's tables take no
+// engine clause, which its revision table states by naming no EngineClause.
 //
-// It is one predicate because the refusal above and the two builders have to
-// agree: a target listed here but rendered through the generic statement would
-// refuse an engine the table could carry, and a builder branch missing from
-// here would drop a named engine in silence.
-// TestRevisionTableHasNoEngineClause_AgreesWithBothBuilders holds the pair.
-func revisionTableHasNoEngineClause(dialect string) bool {
-	table := revisionTableFor(dialect)
-	return !strings.Contains(table.Create, "{engine}") && !strings.Contains(table.CreateAtlas, "{engine}")
+// It is one predicate because the refusal above and the expansion of {engine}
+// have to agree: a target listed here expands {engine} to nothing, so the
+// generic statement and an engine's own statement both carry no clause, and a
+// named engine is refused before either runs.
+// TestRevisionTableTakesNoEngine_AgreesWithBothBuilders holds the pair.
+func revisionTableTakesNoEngine(dialect string) bool {
+	return revisionTableFor(dialect).EngineClause == ""
 }
 
 // revisionEngineClauseFor is what a table statement's {engine} expands to on
-// dialect: the engine the caller named, or the clause the engine's revision
-// table states when the caller named none.
+// dialect: nothing on a target whose tables take no engine clause, else the
+// engine the caller named, or the clause the engine's revision table states
+// when the caller named none.
 func revisionEngineClauseFor(dialect, engine string) string {
+	if revisionTableTakesNoEngine(dialect) {
+		return ""
+	}
 	if engine = strings.TrimSpace(engine); engine != "" {
 		return " ENGINE = " + engine
 	}
@@ -1361,7 +1378,7 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 
 	// Before any statement, including the dry run's inspection: a named engine
 	// the revision table cannot be is a refusal, not a table.
-	if err := revisionEngineRefusal(m.connectionDialect(), m.migrationsEngine); err != nil {
+	if err := revisionEngineRefusal(ctx, m.connectionDialect(), m.migrationsEngine); err != nil {
 		return err
 	}
 
@@ -1380,10 +1397,7 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 
 	// Before the dry run as well: a status or a plan that read the empty
 	// placed table would report a migrated database as never migrated.
-	if err := m.refuseStrandedAtlasHistory(ctx); err != nil {
-		return err
-	}
-	if err := m.refuseStrandedConnectionHistory(ctx); err != nil {
+	if err := m.refuseStrandedHistory(ctx); err != nil {
 		return err
 	}
 
@@ -1449,7 +1463,7 @@ func (m *Migrator) createMigrationsTable(ctx context.Context) error {
 		}
 	}
 	if _, err := m.conn.ExecContext(ctx, m.createMigrationsTableSQL()); err != nil {
-		return m.migrationsTableCreateError(err)
+		return m.migrationsTableCreateError(ctx, err)
 	}
 	return nil
 }

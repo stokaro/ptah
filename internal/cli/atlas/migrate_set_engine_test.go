@@ -24,9 +24,10 @@ func setEngineFixture(c *qt.C) (dir, url string) {
 
 // TestAtlasMigrateSetMigrationsEngine_FailurePath runs `migrate set` with
 // PTAH_MIGRATIONS_ENGINE naming an engine SQLite has no clause for. The engine
-// reaches the revision table's CREATE, as it does for `migrate apply`, and
-// SQLite refuses the statement; a set that dropped the variable would create a
-// table with the dialect's default and record the version.
+// reaches the migrator, as it does for `migrate apply`, and is refused before
+// the revision table's CREATE; a set that dropped the variable would create a
+// table with the dialect's default and record the version. ptah-compat
+// registers no engine flag, so the refusal names the variable alone.
 func TestAtlasMigrateSetMigrationsEngine_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir, url := setEngineFixture(c)
@@ -35,7 +36,8 @@ func TestAtlasMigrateSetMigrationsEngine_FailurePath(t *testing.T) {
 	_, stderr, code := runCompat(c, "migrate", "set", "1", "--url", url, "--dir", dir)
 
 	c.Assert(code, qt.Equals, 1)
-	c.Assert(stderr, qt.Contains, "failed to create migrations table with ENGINE = MergeTree")
+	c.Assert(stderr, qt.Contains, `migrations engine "MergeTree" cannot be named on sqlite: `+
+		`the revision table there has no engine clause (unset PTAH_MIGRATIONS_ENGINE for this target)`)
 }
 
 // TestAtlasMigrateSetMigrationsEngine_HappyPath is the control: the same set

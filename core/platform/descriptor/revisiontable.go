@@ -23,8 +23,9 @@ import (
 //     statement that carries the CREATE TABLE inside a string literal;
 //   - {object}: the table's unquoted, schema-qualified name as a national
 //     string literal, N'schema.table';
-//   - {engine}: the table-engine clause: " ENGINE = <name>" when the caller
-//     names an engine, and EngineClause otherwise;
+//   - {engine}: the table-engine clause: nothing when EngineClause is empty,
+//     else " ENGINE = <name>" when the caller names an engine, and
+//     EngineClause otherwise;
 //   - {schema}, {schema_escaped} and {schema_object}: the same three forms of
 //     a schema name, in CreateSchema;
 //   - {assignments}: the SET list of an Update;
@@ -32,8 +33,6 @@ import (
 //     version a revision row records, both decimal digits, in Respell.
 type RevisionTable struct {
 	// Create creates the revision table in Ptah's layout when it is absent.
-	// A template that names no {engine} gives the table no engine clause, and
-	// when CreateAtlas names none either, a configured engine is refused.
 	Create string `json:"create"`
 	// CreateAtlas creates the revision table in Atlas's layout when it is
 	// absent.
@@ -64,7 +63,9 @@ type RevisionTable struct {
 	// or creating the table creates its schema.
 	CreateSchema string `json:"create_schema,omitempty"`
 	// EngineClause is what {engine} expands to when the caller names no
-	// table engine, such as " ENGINE=InnoDB".
+	// table engine, such as " ENGINE=InnoDB". Empty means the engine's tables
+	// take no engine clause: {engine} expands to nothing, and a configured
+	// engine is refused before any statement runs.
 	EngineClause string `json:"engine_clause,omitempty"`
 	// RequiredEngine is the one table engine a configured engine may name,
 	// compared without regard to case, such as "InnoDB". Empty means any.
@@ -219,6 +220,10 @@ func (d Dialect) validateRevisionTable() error {
 					ErrInvalidDescriptor, d.Name, table.RepeatableUpdate, placeholder)
 			}
 		}
+	}
+	if table.RequiredEngine != "" && table.EngineClause == "" {
+		return fmt.Errorf("%w: dialect %q: a required engine needs an engine clause, or every engine is refused",
+			ErrInvalidDescriptor, d.Name)
 	}
 	if (table.QuerySizeLimit == "") != (table.QuerySizeSetting == "") {
 		return fmt.Errorf("%w: dialect %q: a query size limit and the setting it reads are stated together",
