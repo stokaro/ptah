@@ -84,7 +84,7 @@ type SessionSetting struct {
 func (d Dialect) validateMigration() error {
 	migration := d.Migration
 	if migration.DirectivesWithoutDialect && d.Lexical.AlternativeQuoting {
-		return fmt.Errorf("%w: dialect %q: the shared lexer does not read alternative quoting, so the engine's reading cannot decide directives without a dialect",
+		return fmt.Errorf("%w: dialect %q: the lexer reads alternative quoting only under the dialect's options, so the engine's reading cannot decide directives without a dialect",
 			ErrInvalidDescriptor, d.Name)
 	}
 	if migration.EnumValuesCommitFirst && d.Preparation.Enums != "" {

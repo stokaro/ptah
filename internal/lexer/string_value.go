@@ -21,7 +21,10 @@ import (
 //     backslash escapes;
 //   - `$tag$...$tag$`, whose text is taken exactly as written;
 //   - `"..."`, read like `'...'`. Whether a double-quoted token is a string at
-//     all is the dialect's question, which the caller has answered by asking.
+//     all is the dialect's question, which the caller has answered by asking;
+//   - `q'[...]'` and `nq'[...]'` when opts.AlternativeQuoting is set, whose
+//     text is what stands between the delimiter and its closing form, taken
+//     exactly as written.
 //
 // With opts.PostgreSQLStringConstants set, a `'...'` or `E'...'` token may
 // hold continued segments, whose texts are joined, and `U&'...'` is read with
@@ -45,6 +48,8 @@ func StringValue(token string, opts Options) (string, bool) {
 		read = continuedValue
 	}
 	switch {
+	case opts.AlternativeQuoting && alternativeQuoteIntroducer(token) > 0:
+		return alternativeQuotedValue(token)
 	case strings.HasPrefix(token, "$"):
 		return dollarQuotedValue(token)
 	case opts.PostgreSQLStringConstants && hasUnicodeEscapePrefix(token):
@@ -60,6 +65,33 @@ func StringValue(token string, opts Options) (string, bool) {
 	default:
 		return read(token, nil)
 	}
+}
+
+// alternativeQuoteIntroducer is the length of the q or nq a token opens with
+// before its quote, or 0 when it opens with neither.
+func alternativeQuoteIntroducer(token string) int {
+	for _, introducer := range []string{"q'", "nq'"} {
+		if len(token) >= len(introducer) && strings.EqualFold(token[:len(introducer)], introducer) {
+			return len(introducer) - 1
+		}
+	}
+	return 0
+}
+
+// alternativeQuotedValue answers the text of `q'<d>...<c>'`, where <c> is the
+// mate of an opening bracket <d> and <d> itself otherwise, as
+// [Options.AlternativeQuoting] reads it.
+func alternativeQuotedValue(token string) (string, bool) {
+	body := token[alternativeQuoteIntroducer(token)+1:]
+	delimiter, size := utf8.DecodeRuneInString(body)
+	if size == 0 || delimiter == utf8.RuneError {
+		return "", false
+	}
+	closing := string(alternativeQuoteClosing(delimiter)) + "'"
+	if len(body) < size+len(closing) || !strings.HasSuffix(body, closing) {
+		return "", false
+	}
+	return body[size : len(body)-len(closing)], true
 }
 
 // dollarQuotedValue answers the text of `$tag$...$tag$`.

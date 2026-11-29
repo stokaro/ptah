@@ -233,13 +233,12 @@ var escapeRules = []escapeRule{
 		call:   packageCallAnyOf,
 	},
 	{
-		// Not a reach of its own: a spelling this scanner reads as something
-		// else. Oracle's alternative quoting picks its own delimiter, so
-		// `q'[x']'` ends at `]'` on the server and at the embedded quote here,
-		// and everything after it is scanned as string text -- including a
-		// package call the server executes. Refusing the spelling is the
-		// honest answer while the lexer does not implement the grammar; what
-		// it hides cannot be judged.
+		// Not a reach of its own: a literal whose text the scan does not
+		// follow. Oracle's alternative quoting picks its own delimiter, and
+		// the lexer reads `q'[x']'` whole, as the server does, so a package
+		// call after it is seen. The text inside is another matter: handed
+		// to EXECUTE IMMEDIATE it runs, and the scan reads no code in it, so
+		// the spelling is refused rather than judged.
 		construct: "Oracle alternative-quoted literal",
 		reach:     "hides its contents from this scanner, so what the statement runs cannot be judged",
 		match:     alternativeQuotedLiteral(),
@@ -724,6 +723,9 @@ func calledFunctionAnyOf(names ...string) tokenMatcher {
 func alternativeQuotedLiteral() tokenMatcher {
 	return func(ctx scanContext) bool {
 		for i, token := range ctx.tokens {
+			if token.Type == lexer.TokenString && alternativeQuoted(token.Value) {
+				return true
+			}
 			if token.Type != lexer.TokenIdentifier || i+1 >= len(ctx.tokens) {
 				continue
 			}
@@ -742,6 +744,13 @@ func alternativeQuotedLiteral() tokenMatcher {
 		}
 		return false
 	}
+}
+
+// alternativeQuoted reports whether a string token is spelled with Oracle's
+// alternative quoting, q'...' or nq'...', as the dialect's lexer reads it.
+func alternativeQuoted(value string) bool {
+	upper := strings.ToUpper(value)
+	return strings.HasPrefix(upper, "Q'") || strings.HasPrefix(upper, "NQ'")
 }
 
 func calledFunction(name string) tokenMatcher {

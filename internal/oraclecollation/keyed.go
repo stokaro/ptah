@@ -179,13 +179,10 @@ func expressionNames(expression, column string) bool {
 		return false
 	}
 	stored := strings.ToUpper(column)
-	// The descriptor's options leave alternative quoting unread, which
-	// internal/sqlreach depends on to refuse it. Here a literal's extent is what
-	// matters: q'[it's]' || a names a, and read without it the apostrophe would
-	// end the literal and swallow the name.
-	options := dialectlexer.Options(platform.Oracle)
-	options.AlternativeQuoting = true
-	tokens := lexer.NewLexerWithOptions(expression, options)
+	// The descriptor's options read alternative quoting, so q'[it's]' || a
+	// names a: read without it, the apostrophe would end the literal and
+	// swallow the name.
+	tokens := lexer.NewLexerWithOptions(expression, dialectlexer.Options(platform.Oracle))
 	for token := tokens.NextToken(); token.Type != lexer.TokenEOF; token = tokens.NextToken() {
 		switch {
 		case token.Type == lexer.TokenIdentifier:

@@ -68,7 +68,7 @@ func TestNewRegistry_Migration_FailurePath(t *testing.T) {
 		{
 			name:    "directives without a dialect on an engine with alternative quoting",
 			edit:    withMigration(func(d *descriptor.Dialect) { d.Lexical.AlternativeQuoting = true }),
-			wantErr: `invalid dialect descriptor: dialect "alpha": the shared lexer does not read alternative quoting, so the engine's reading cannot decide directives without a dialect`,
+			wantErr: `invalid dialect descriptor: dialect "alpha": the lexer reads alternative quoting only under the dialect's options, so the engine's reading cannot decide directives without a dialect`,
 		},
 		{
 			name:    "enum values on an engine whose enum is a column type",

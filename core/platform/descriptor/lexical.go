@@ -74,8 +74,8 @@ type Lexical struct {
 	NestedComments bool `json:"nested_comments,omitempty"`
 	// AlternativeQuoting reports that q'...' and nq'...' are string literals
 	// that choose their own closing delimiter, as Oracle's are. The shared
-	// lexer does not read them, so a scan that has to agree with the server
-	// about where a string ends refuses one.
+	// lexer reads them, and internal/sqlreach refuses one, since it does not
+	// read the code a dynamic executor would run from its text.
 	AlternativeQuoting bool `json:"alternative_quoting,omitempty"`
 	// LineCommentsEndAtLineFeed reports that a line comment, a -- comment or
 	// one a LineComments marker opens, ends at a line feed alone, so a

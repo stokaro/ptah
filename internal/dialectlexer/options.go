@@ -98,6 +98,7 @@ func FromDescriptor(described descriptor.Dialect) lexer.Options {
 		LineComments:                   slices.Clone(lexical.LineComments),
 		DisableHashComments:            lexical.HashNames,
 		NestedBlockComments:            lexical.NestedComments,
+		AlternativeQuoting:             lexical.AlternativeQuoting,
 		DollarTags:                     DollarTags(lexical),
 		LineCommentsEndAtLineFeed:      lexical.LineCommentsEndAtLineFeed,
 		LiteralBacktickBackslashes:     described.Quoting.Style == descriptor.QuoteBacktick && !lexical.IdentifierBackslashEscapes,

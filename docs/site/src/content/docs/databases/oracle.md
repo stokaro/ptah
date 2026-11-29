@@ -748,6 +748,11 @@ each branch is read from the point where the `$IF` stands. A subprogram after
 branch may also hold its own header for one body. A condition, and the message
 of `$ERROR ... $END`, are not read as code.
 
+A `q'[...]'` or `nq'[...]'` literal is one string, as Oracle reads it. It ends
+at the closing form of its delimiter followed by a quote, so a semicolon or an
+apostrophe inside it ends nothing. The brackets `[]`, `{}`, `()` and `<>` close
+with their mates, and any other delimiter closes with itself.
+
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
 its outermost `END`. It is sent whole, so a migration may hold one. A block

@@ -868,20 +868,14 @@ func TestValidateCheckAssertionStatically_RefusesBackupControl(t *testing.T) {
 	}
 }
 
-// An Oracle alternative-quoted literal picks its own delimiter, so the scanner
-// and the server disagree about where the string ends: `q'[x']'` ends at `]'`
-// on the server and at the embedded quote here, and a package call after it is
-// read as string text. Refusing the spelling is the answer while the lexer
-// does not implement the grammar.
+// An Oracle alternative-quoted literal picks its own delimiter, and the scan
+// does not read the code a dynamic executor would run from its text, so the
+// spelling is refused.
 func TestValidateCheckAssertionStatically_RefusesOracleAlternativeQuoting(t *testing.T) {
 	tests := []struct {
 		name      string
 		assertion string
 	}{
-		{
-			name:      "a package call hidden behind the delimiter",
-			assertion: `SELECT q'[x']' || UTL_HTTP.REQUEST('http://internal/') FROM dual`,
-		},
 		{
 			name:      "the plain spelling, with nothing hidden",
 			assertion: `SELECT q'{a}' FROM dual`,
@@ -900,6 +894,16 @@ func TestValidateCheckAssertionStatically_RefusesOracleAlternativeQuoting(t *tes
 				qt.ErrorMatches, `check assertion must not use Oracle alternative-quoted literal, which .*`)
 		})
 	}
+}
+
+// `q'[x']'` ends at `]'`, as the server reads it, so the package call after
+// the apostrophe inside it is read as a call and refused for what it reaches.
+func TestValidateCheckAssertionStatically_ReadsACallAfterAnOracleAlternativeQuotedLiteral(t *testing.T) {
+	c := qt.New(t)
+
+	err := validateCheckAssertionStatically(`SELECT q'[x']' || UTL_HTTP.REQUEST('http://internal/') FROM dual`, "oracle", "")
+
+	c.Assert(err, qt.ErrorMatches, `check assertion must not use Oracle network package, which .*`)
 }
 
 // The control the introducer needs. A column named `q` is an ordinary

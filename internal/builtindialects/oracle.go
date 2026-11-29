@@ -242,8 +242,8 @@ END;`,
 			EnumCheckQuotesColumn: true,
 		},
 
-		// Lexing and reach: what internal/sqlreach reads. The shared lexer
-		// does not read q'[...]' literals, so a scan refuses one.
+		// Lexing and reach: what the shared lexer and internal/sqlreach read.
+		// A q'[...]' literal is one string, and a scan refuses one.
 		Lexical: descriptor.Lexical{AlternativeQuoting: true},
 		Reach:   oracleReach(),
 
