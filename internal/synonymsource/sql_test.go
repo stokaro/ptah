@@ -129,3 +129,26 @@ func TestSQL_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestSQL_EndsAStatementAtAGoLine reads the script SQL Server's own tools
+// write, which ends each statement with a GO line and no semicolon. The
+// synonym's statement ends at its GO line, so its target is dbo.t and each
+// table after it is a table of the document. Without the GO line ending the
+// statement, the target runs on to the end of the file and the plan drops
+// every table after the synonym.
+func TestSQL_EndsAStatementAtAGoLine(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := readSQL(c, "sqlserver", "CREATE TABLE dbo.t (id INT)\nGO\nCREATE SYNONYM dbo.s FOR dbo.t\nGO\n"+
+		"CREATE TABLE dbo.t2 (id INT)\nGO\nCREATE TABLE dbo.t3 (id INT)\nGO 2\n")
+
+	c.Assert(err, qt.IsNil)
+	tables := make([]string, 0, len(db.Tables))
+	for _, table := range db.Tables {
+		tables = append(tables, table.QualifiedName())
+	}
+	c.Assert(tables, qt.DeepEquals, []string{"dbo.t", "dbo.t2", "dbo.t3"})
+	objects := must.Must(db.FeatureObjects.All())
+	c.Assert(objects, qt.HasLen, 1)
+	c.Assert(objects[0].Value, qt.DeepEquals, &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.t"}})
+}

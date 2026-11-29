@@ -233,9 +233,15 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 }
 
 // endsOwnerSpan reports whether the current top-level token ends every span
-// that opens at site.
+// that opens at site: a semicolon, and on a dialect with batches the batch
+// separator line, such as SQL Server's GO. A script that ends each statement
+// with GO and no semicolon is the shape SQL Server's own tools write, and
+// without the separator a span would run on into the statements after it.
 func (p *Parser) endsOwnerSpan(site sqlext.Site) bool {
 	if p.current.Type == lexer.TokenSemicolon {
+		return true
+	}
+	if p.target.batches && p.isCurrentSQLServerGoBatchSeparator() {
 		return true
 	}
 	switch site {

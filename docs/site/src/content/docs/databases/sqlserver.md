@@ -197,8 +197,11 @@ schemas that declare only synonyms. An explicit scope that names a different set
 
 A SQL schema file declares a synonym with `CREATE SYNONYM`, the statement
 `ptah schema inspect --format sql` writes, so the file it writes reads back.
-SQL Server has no `CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so
-the reader refuses it too.
+The statement ends at a semicolon or at a `GO` line, so a script that ends
+each statement with `GO` and no semicolon, as SQL Server Management Studio
+writes one, reads every statement after the synonym too. SQL Server has no
+`CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so the reader refuses
+it too.
 
 ## Extended properties
 

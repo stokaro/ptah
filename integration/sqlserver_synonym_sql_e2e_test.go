@@ -52,3 +52,43 @@ func TestSQLServerSchemaInspectSQLReadsSynonymsBackE2E(t *testing.T) {
 	c.Assert(dropped.Stdout, qt.Contains, "DROP SYNONYM IF EXISTS [dbo].[gone];")
 	c.Assert(dropped.Stdout, qt.Not(qt.Contains), "[dbo].[s];")
 }
+
+// sqlServerExecAll runs each statement on the database rawURL names.
+func sqlServerExecAll(c *qt.C, rawURL string, statements ...string) {
+	c.Helper()
+	db, err := sql.Open("sqlserver", rawURL)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(db.Close(), qt.IsNil) }()
+	for _, statement := range statements {
+		_, err := db.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+}
+
+// TestSQLServerSchemaPlanReadsAGoScriptWithNoSemicolonsE2E plans a script in
+// the shape SQL Server's own tools write, each statement ended by a GO line
+// and none by a semicolon, against the database it describes. The synonym's
+// statement ends at its GO line, so the tables after it are part of the
+// desired schema: the plan is empty and drops no table, the one holding a row
+// among them.
+func TestSQLServerSchemaPlanReadsAGoScriptWithNoSemicolonsE2E(t *testing.T) {
+	c := qt.New(t)
+	source := sqlServerBatchScratchDatabase(c)
+	sqlServerExecAll(c, source,
+		"CREATE TABLE dbo.t (id INT)",
+		"CREATE SYNONYM dbo.s FOR dbo.t",
+		"CREATE TABLE dbo.t2 (id INT)",
+		"INSERT INTO dbo.t2 (id) VALUES (1)",
+		"CREATE TABLE dbo.t3 (id INT)",
+	)
+	file := filepath.Join(c.TempDir(), "script.sql")
+	script := "CREATE TABLE dbo.t (id INT)\nGO\nCREATE SYNONYM dbo.s FOR dbo.t\nGO\n" +
+		"CREATE TABLE dbo.t2 (id INT)\nGO\nCREATE TABLE dbo.t3 (id INT)\nGO\n"
+	c.Assert(os.WriteFile(file, []byte(script), 0o600), qt.IsNil)
+
+	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "plan", "--db-url", source, "--schema-file", file)
+
+	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
+	c.Assert(plan.Stdout, qt.Contains, "Safety: no executable migration statements")
+	c.Assert(plan.Stdout, qt.Not(qt.Contains), "DROP")
+}
