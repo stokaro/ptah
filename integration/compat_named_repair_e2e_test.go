@@ -36,12 +36,13 @@ func namedPtahArgs(c *qt.C, text, identity string) []string {
 }
 
 // runNamedPtah runs ptah with args over the database at target and the
-// directory dir, and requires it to succeed.
-func runNamedPtah(c *qt.C, target, dir string, args []string) {
+// directory dir, requires it to succeed, and returns its standard output.
+func runNamedPtah(c *qt.C, target, dir string, args []string) string {
 	c.Helper()
 	env := append(environmentWithoutPtahVariables(), "PTAH_DB_URL="+target, "PTAH_MIGRATIONS_DIR="+dir)
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Timeout: time.Minute, Env: env}, args...)
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%v\n%s%s", args, got.Stdout, got.Stderr))
+	return got.Stdout
 }
 
 // compatNamedRepairOptions runs ptah-compat with no PTAH_* variable.
@@ -100,8 +101,9 @@ func TestCompatResumeRefusalNamesARepairThatRunsAsPrintedE2E(t *testing.T) {
 
 // TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E rolls
 // back a database whose record of repeatable migrations ptah-compat wrote. The
-// repair the refusal names, for the identity it names, removes the row, and
-// the rollback then runs.
+// repair the refusal names, for the identity it names, reads R__v1.sql as the
+// repeatable migration it is, removes the row although the file is still in
+// the directory, and the rollback then runs.
 func TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E(t *testing.T) {
 	c := qt.New(t)
 	target := sqliteScratchURL(c)
@@ -116,12 +118,14 @@ func TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E(t *test
 	refused := clirun.Run(c, clirun.Compat, compatNamedRepairOptions(),
 		"migrate", "down", "--url", target, "--dir", dirURL)
 	c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", refused.Stdout, refused.Stderr))
-	c.Assert(refused.Stderr, qt.Contains, "with 'ptah migrations repair --repeatable <identity> --revision-format atlas' "+
-		"first, or roll forward with a new migration instead; ptah-compat has no repair verb, so run the repair "+
-		"with the ptah binary\n")
+	c.Assert(refused.Stderr, qt.Contains, "with 'ptah migrations repair --repeatable <identity> --force "+
+		"--dir-format atlas --revision-format atlas' first, or roll forward with a new migration instead; ptah-compat "+
+		"has no repair verb, so run the repair with the ptah binary\n")
 
-	runNamedPtah(c, target, dir, namedPtahArgs(c, refused.Stderr, "v1"))
+	repaired := runNamedPtah(c, target, dir, namedPtahArgs(c, refused.Stderr, "v1"))
 
+	c.Assert(repaired, qt.Equals, "Removed the record of repeatable migration v1, state applied; its file is still "+
+		"in the directory, and the next up run executes it as new; no migration SQL ran\n")
 	c.Assert(heldColumns(c, target, "SELECT count(*) FROM atlas_schema_revisions_repeatable"), qt.Equals, "0")
 	rolledBack := clirun.Run(c, clirun.Compat, compatNamedRepairOptions(),
 		"migrate", "down", "--url", target, "--dir", dirURL)

@@ -117,3 +117,15 @@ func TestRepeatableRepairTemplate_HappyPath(t *testing.T) {
 	c.Assert(repaircommand.RepeatableRepairTemplate(repaircommand.AtlasTable), qt.Equals,
 		"'ptah migrations repair --repeatable <identity> --revision-format atlas'")
 }
+
+// TestRepeatableRollbackRepair_HappyPath names the placeholder where the
+// identity goes and carries --force before the selection: a rollback refusal
+// names records whose files are normally still in the directory, and the
+// repair removes such a row only when forced.
+func TestRepeatableRollbackRepair_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(repaircommand.RepeatableRollbackRepair(""), qt.Equals,
+		"'ptah migrations repair --repeatable <identity> --force'")
+	c.Assert(repaircommand.RepeatableRollbackRepair(repaircommand.AtlasDirectory+repaircommand.AtlasTable), qt.Equals,
+		"'ptah migrations repair --repeatable <identity> --force --dir-format atlas --revision-format atlas'")
+}

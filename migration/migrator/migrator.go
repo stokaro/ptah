@@ -251,7 +251,14 @@ type Migrator struct {
 	// atlasPlacedSchema reports that migrationsSchema holds Atlas's placement
 	// for its revision table rather than a schema the caller named. See
 	// placeAtlasRevisionTable.
-	atlasPlacedSchema    bool
+	atlasPlacedSchema bool
+	// namedSchema and namedTable are what the caller handed
+	// [Migrator.WithMigrationsTable], trimmed, and namedTable is empty again
+	// once a revision format replaces the name with its own default. Neither
+	// the placement nor a session scoped to one connection fills them in, so a
+	// recovery command names exactly the schema and the table the caller named.
+	namedSchema          string
+	namedTable           string
 	migrationsEngine     string
 	revisionTableFormat  RevisionTableFormat
 	execOrder            ExecOrder
@@ -1143,6 +1150,8 @@ func (m *Migrator) WithMigrationsTable(schema, table string) *Migrator {
 	tmp.migrationsSchema = strings.TrimSpace(schema)
 	tmp.atlasPlacedSchema = false
 	tmp.migrationsTable = strings.TrimSpace(table)
+	tmp.namedSchema = tmp.migrationsSchema
+	tmp.namedTable = tmp.migrationsTable
 	if tmp.migrationsTable == "" {
 		tmp.migrationsTable = tmp.defaultMigrationsTable()
 	}
@@ -1165,6 +1174,7 @@ func (m *Migrator) WithRevisionTableFormat(format RevisionTableFormat) *Migrator
 	tmp.revisionTableFormat = format
 	if tmp.migrationsTable == "" || tmp.migrationsTable == defaultPtahMigrationsTable {
 		tmp.migrationsTable = tmp.defaultMigrationsTable()
+		tmp.namedTable = ""
 	}
 	tmp.placeAtlasRevisionTable()
 	tmp.initialized = false

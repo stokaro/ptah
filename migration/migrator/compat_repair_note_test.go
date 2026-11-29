@@ -121,7 +121,7 @@ func TestRepeatableRefusals_NameWhoRunsTheRepair(t *testing.T) {
 
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
-			`'ptah migrations repair --repeatable <identity>' first, or roll forward with a new migration instead`+
+			`'ptah migrations repair --repeatable <identity> --force' first, or roll forward with a new migration instead`+
 			compatRepairNote+`$`)
 		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
 	})
@@ -231,7 +231,8 @@ func TestRepeatableRefusals_NameTheAtlasRevisionTable(t *testing.T) {
 
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
-			`'ptah migrations repair --repeatable <identity> --revision-format atlas' first, or roll forward with a `+
+			`'ptah migrations repair --repeatable <identity> --force --revision-format atlas' first, or roll forward `+
+			`with a `+
 			`new migration instead`+compatRepairNote+`$`)
 		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
 	})

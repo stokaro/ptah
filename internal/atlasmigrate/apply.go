@@ -131,10 +131,8 @@ type ApplyPlan struct {
 	DryRun                   bool
 	StartedAt                time.Time
 
-	mig     *migrator.Migrator
-	dialect string
-	// revisionsSchema is the schema [ApplyPlan.RevisionTable] reports.
-	revisionsSchema        string
+	mig                    *migrator.Migrator
+	dialect                string
 	opts                   ApplyOptions
 	assumedAppliedVersions []int64
 	assumedAppliedKeys     []string
@@ -269,7 +267,6 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 		StartedAt:                startedAt,
 		mig:                      mig,
 		dialect:                  conn.Info().Dialect,
-		revisionsSchema:          revisiontable.Schema(opts.RevisionsSchema, conn.Info().URL),
 		opts:                     opts,
 		assumedAppliedVersions:   assumedAppliedVersions,
 		assumedAppliedKeys:       assumedAppliedKeys,
@@ -326,10 +323,9 @@ func (p ApplyPlan) RevisionCount(ctx context.Context) (int, error) {
 // The table name is the Atlas default rather than a value read back from the
 // migrator because newApplyMigrator pins RevisionTableFormatAtlas and passes no
 // table-name override, so this path has exactly one answer. The schema is the
-// caller's --revisions-schema, or else where Atlas keeps the table for the
-// connection's URL ([revisiontable.Schema]), the one the migrator places it in.
+// caller's --revisions-schema, which is the only part a run can move.
 func (p ApplyPlan) RevisionTable() (schema, table string) {
-	return p.revisionsSchema, revisiontable.Atlas
+	return p.opts.RevisionsSchema, revisiontable.Atlas
 }
 
 // WithPlanGuard returns the plan with guard set to decide, under the migration

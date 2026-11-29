@@ -645,22 +645,20 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		// Resolved before the target line, so the line reports the version
 		// the rollback stops at rather than the numeric default a tag or a
 		// limit replaced.
-		if targetVersion, err = resolveStop(cmd, emit, mig, opts.limit, targetVersion, downTagResolution{
-			toTag:            resolvedOpts.toTag,
-			conn:             conn,
-			migrationsFS:     migrationsFS,
-			dirFormat:        dirFormat,
-			migrationsSchema: migrationsSchema,
-			migrationsTable:  migrationsTable,
-			migrationsEngine: opts.migrationsEngine,
-			revisionFormat:   revisionFormat,
-		}); err != nil {
+		tagResolution := downTagResolution{
+			toTag: resolvedOpts.toTag, conn: conn, migrationsFS: migrationsFS, dirFormat: dirFormat,
+			migrationsSchema: migrationsSchema, migrationsTable: migrationsTable,
+			migrationsEngine: opts.migrationsEngine, revisionFormat: revisionFormat,
+		}
+		if targetVersion, err = resolveStop(cmd, emit, mig, opts.limit, targetVersion, tagResolution); err != nil {
 			return err
 		}
 		emit.Printf("Target version: %s\n", mig.VersionLabel(targetVersion))
 		emit.Println()
 
-		status, err := rollbackStatus(cmd.Context(), mig, emit, rollbackHint{dialect: conn.Info().Dialect, selection: dirtyhint.Selection(migrationsFS, dirFormat, revisionFormat)})
+		status, err := rollbackStatus(cmd.Context(), mig, emit, rollbackHint{
+			dialect: conn.Info().Dialect, selection: tagResolution.hintReading().Selection(),
+		})
 		if err != nil {
 			return err
 		}
@@ -1504,6 +1502,18 @@ type downTagResolution struct {
 	migrationsTable  string
 	migrationsEngine string
 	revisionFormat   migrator.RevisionTableFormat
+}
+
+// hintReading is how the command built its migrator, for the commands a
+// rollback hint names.
+func (r downTagResolution) hintReading() dirtyhint.Reading {
+	return dirtyhint.Reading{
+		Dir:            r.migrationsFS,
+		DirFormat:      r.dirFormat,
+		RevisionFormat: r.revisionFormat,
+		Schema:         r.migrationsSchema,
+		Table:          r.migrationsTable,
+	}
 }
 
 // resolveDownTag turns --to-tag into the version the rollback stops at.

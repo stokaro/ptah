@@ -364,7 +364,15 @@ func runAtlasMigrateDownFormat(
 		DownError:        result.DownError,
 	})
 	if execErr != nil {
-		execErr = withDirtyRevisionHint(cmd.Context(), execErr, plan, conn.Info().Dialect, source.FileSystem)
+		// PrepareDown reads the directory in the Atlas format and keeps the
+		// Atlas revision table in the schema the run was given, as the
+		// forwarded rollback is told to.
+		execErr = withDirtyRevisionHint(cmd.Context(), execErr, plan, conn.Info().Dialect, dirtyhint.Reading{
+			Dir:            source.FileSystem,
+			DirFormat:      migrationfile.DirFormatAtlas,
+			RevisionFormat: migrator.RevisionTableFormatAtlas,
+			Schema:         opts.revisionsSchema,
+		})
 		// The template has no field for the server details, so they go to
 		// stderr beside it, as on `migrate apply --format`.
 		serverDetails.Options.Source = source.FileSystem
@@ -388,7 +396,7 @@ func withDirtyRevisionHint(
 	err error,
 	plan atlasmigrate.DownPlan,
 	dialect string,
-	dir fs.FS,
+	reading dirtyhint.Reading,
 ) error {
 	dirty, ok := errors.AsType[*migrator.DirtyMigrationError](err)
 	if !ok {
@@ -400,10 +408,8 @@ func withDirtyRevisionHint(
 		OwnTransactions:            plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
 		FileStatements:             dirtyhint.FileStatements(plan, dirty.Revision),
 		FailedStatementRunsSeveral: plan.RevisionFailedStatementRunsSeveral(dirty.Revision),
-		// PrepareDown reads the directory in the Atlas format and keeps the
-		// Atlas revision table, as the forwarded rollback is told to.
-		Selection: dirtyhint.Selection(dir, migrationfile.DirFormatAtlas, migrator.RevisionTableFormatAtlas),
-		Surface:   clisurface.From(ctx),
+		Selection:                  reading.Selection(),
+		Surface:                    clisurface.From(ctx),
 	}))
 }
 

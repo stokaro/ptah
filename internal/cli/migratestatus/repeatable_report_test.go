@@ -151,6 +151,31 @@ func TestMigrateStatusRepeatables_AtlasRevisionTable(t *testing.T) {
 	})
 }
 
+// TestMigrateStatusRepeatables_NamedTable reports a failed repeatable
+// migration whose file is gone and whose record sits beside a revision table
+// the command names. The repair the hint names carries the schema and the
+// table, without which it reads the record beside schema_migrations and finds
+// no row for the identity.
+func TestMigrateStatusRepeatables_NamedTable(t *testing.T) {
+	c := qt.New(t)
+	named := []string{"--migrations-schema", "main", "--migrations-table", "revisions"}
+	dir := writeRepeatableStatusDirectory(c, "THIS IS NOT SQL;\n")
+	dbPath := filepath.Join(c.TempDir(), "app.db")
+	cmd := migrateup.NewMigrateUpCommand()
+	var applyOut bytes.Buffer
+	cmd.SetOut(&applyOut)
+	cmd.SetErr(&applyOut)
+	cmd.SetArgs(append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", dir}, named...))
+	c.Assert(cmd.Execute(), qt.ErrorMatches, `(?s)error running migrations: repeatable migration widget_ids failed .*`)
+	c.Assert(os.Remove(filepath.Join(dir, "R__widget_ids.sql")), qt.IsNil)
+
+	out, err := runStatus(c, append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", dir}, named...)...)
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "check what it left behind, then remove its row with "+
+		"'ptah migrations repair --repeatable <identity> --migrations-schema main --migrations-table revisions'.")
+}
+
 // failRepeatableUnderTheAtlasTable runs a directory whose repeatable migration
 // fails, keeping the Atlas revision table. It returns the directory and the
 // database.

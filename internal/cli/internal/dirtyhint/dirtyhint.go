@@ -151,15 +151,33 @@ func (r Revision) setPrevious() string {
 	return repaircommand.SetPrevious(r.Selection)
 }
 
-// Selection is the field of that name for a migrator built over dir, read in
-// dirFormat, that keeps its revisions in revisionFormat: the inputs the
-// command handed [migrator.NewFSMigrator] and
-// [migrator.Migrator.WithRevisionTableFormat].
-func Selection(dir fs.FS, dirFormat migrationfile.DirFormat, revisionFormat migrator.RevisionTableFormat) repaircommand.Selection {
+// Reading is how a command built its migrator: the inputs it handed
+// [migrator.NewFSMigrator], [migrator.Migrator.WithRevisionTableFormat] and
+// [migrator.Migrator.WithMigrationsTable].
+type Reading struct {
+	// Dir is the migration directory.
+	Dir fs.FS
+	// DirFormat is the directory format the command selected.
+	DirFormat migrationfile.DirFormat
+	// RevisionFormat is the revision table format.
+	RevisionFormat migrator.RevisionTableFormat
+	// Schema is the schema of the revision table as the command was given it,
+	// and empty where it named none.
+	Schema string
+	// Table is the name of the revision table as the command was given it,
+	// and empty for the format's default name.
+	Table string
+}
+
+// Selection is the field of that name for the migrator the command built as
+// r says.
+func (r Reading) Selection() repaircommand.Selection {
 	return repaircommand.SelectionFor(repaircommand.Reading{
-		Dir:        dir,
-		DirFormat:  dirFormat,
-		AtlasTable: revisionFormat == migrator.RevisionTableFormatAtlas,
+		Dir:        r.Dir,
+		DirFormat:  r.DirFormat,
+		AtlasTable: r.RevisionFormat == migrator.RevisionTableFormatAtlas,
+		Schema:     r.Schema,
+		Table:      r.Table,
 	})
 }
 

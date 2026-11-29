@@ -383,8 +383,13 @@ the compat command used `--revisions-schema`, pass that value as
 `--migrations-schema` here. A refusal on this surface that names a
 `ptah migrations repair` command also says that this surface has no repair
 verb and that the `ptah` binary runs the repair. The command it names carries
-`--revision-format atlas`, and `--dir-format atlas` where the directory needs
-it, so it runs as printed with `PTAH_DB_URL` and `PTAH_MIGRATIONS_DIR` set.
+`--revision-format atlas`, `--dir-format atlas` where the directory needs it,
+and `--migrations-schema` with the schema the run was given on
+`--revisions-schema` or as `revisions_schema` in `atlas.hcl`. So it runs as
+printed with `PTAH_DB_URL` and `PTAH_MIGRATIONS_DIR` set. The repair of a
+repeatable migration's row over an Atlas directory always carries
+`--dir-format atlas`, so it tells a row whose file is still in the directory
+from one no file carries.
 
 `migrate down` refuses to roll back over a revision a failed run or rollback
 left dirty, with or without `--format`, and prints the command that ends it
@@ -594,6 +599,13 @@ anything, and creates no schema or table, rather than read an empty history:
 the message names `--revisions-schema <schema>` to keep using the table where
 it is. `migrate status` refuses too, rather than report no migration applied
 over a migrated database.
+
+`migrate status` and `migrate set` refuse under `PTAH_ATLAS_STRICT_COMPAT=1`
+as well, which is stricter than the community binary. Measured over a history
+in `public` and a URL that pins no `search_path`, its `migrate status` reports
+the database as pending from version 1, and its `migrate set` writes a second
+history into schema `atlas_schema_revisions`. Both answers tell the user to
+start again at version 1 over a database that is already migrated.
 
 The default is scoped to that family because the location is a per-dialect
 fact. On MySQL a schema is a database, so the table stays in the one the

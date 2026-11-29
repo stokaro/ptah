@@ -454,7 +454,7 @@ func (e *RepeatableRollbackError) Error() string {
 		"cannot roll back: this database records repeatable migrations %s, which have no rollback and were written "+
 			"against the latest schema; drop what they created and remove their rows from %s with "+
 			"%s first, or roll forward with a new migration instead%s",
-		strings.Join(e.Identities, ", "), e.Table, repaircommand.RepeatableRepairTemplate(e.selection),
+		strings.Join(e.Identities, ", "), e.Table, repaircommand.RepeatableRollbackRepair(e.selection),
 		e.surface.RepairNote())
 }
 

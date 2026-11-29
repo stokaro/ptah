@@ -652,7 +652,7 @@ func (m *Migrator) repeatableRollbackRefusal(ctx context.Context) error {
 	return &RepeatableRollbackError{
 		Identities: recorded,
 		Table:      m.repeatableTable(),
-		selection:  m.recoverySelection(),
+		selection:  m.repeatableRecoverySelection(),
 		surface:    clisurface.From(ctx),
 	}
 }

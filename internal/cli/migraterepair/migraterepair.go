@@ -251,8 +251,15 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		providerOptions = append(providerOptions, migrator.WithOwnTransactions())
 	}
 	// Only a repeatable repair reads the repeatable files, to tell a row no
-	// file carries from one whose file is still here.
-	if target.repeatable != "" {
+	// file carries from one whose file is still here. In an Atlas directory
+	// the record was written by a run that read R__<identity>.sql as a
+	// repeatable migration, which the Atlas reading does only when asked, so
+	// the repair asks; without it every row of that record reads as one no
+	// file carries.
+	switch {
+	case target.repeatable != "" && dirFormat == migrationfile.DirFormatAtlas:
+		providerOptions = append(providerOptions, migrator.WithAtlasRepeatableMigrations())
+	case target.repeatable != "":
 		providerOptions = append(providerOptions, migrator.WithRepeatableMigrations())
 	}
 	provider, err := migrator.NewFSMigrationProvider(source.FileSystem, providerOptions...)

@@ -36,7 +36,9 @@ const CommandPrefix = "'ptah migrations "
 // the revision table the command that names it reads, each with its leading
 // space, or nothing where the defaults read them. Every command a refusal or a
 // hint names carries it last: a repair of v1 without --revision-format atlas
-// reads the Ptah revision table, which refuses the directory.
+// reads the Ptah revision table, which refuses the directory, and one without
+// --migrations-schema reads the table of the default schema, which holds no
+// row of a history the command that named it kept in another.
 type Selection string
 
 const (
@@ -60,15 +62,24 @@ type Reading struct {
 	AtlasRepeatables bool
 	// AtlasTable reports that the command keeps an Atlas revision table.
 	AtlasTable bool
+	// Schema is the schema of the revision table as the command was given it,
+	// on a flag or in its project file, and empty where it named none and the
+	// default placement chose it.
+	Schema string
+	// Table is the name of the revision table as the command was given it,
+	// and empty for the revision format's default name.
+	Table string
 }
 
 // SelectionFor returns the flags a command that reads the directory and the
 // table as reading does carries: [AtlasDirectory] when it reads Atlas files the
-// default directory format would not read, and [AtlasTable] for an Atlas
-// revision table. It is empty where the defaults read both, so a command names
-// no flag it does not need. The migrator's refusals and the hints of the
-// commands that print a revision read it here, so a refusal and a hint name
-// the same command for the same row.
+// default directory format would not read, [AtlasTable] for an Atlas revision
+// table, and --migrations-schema and --migrations-table for a schema and a
+// table the command was given, each value written as one shell word. It is
+// empty where the defaults read all of them, so a command names no flag it
+// does not need. The migrator's refusals and the hints of the commands that
+// print a revision read it here, so a refusal and a hint name the same command
+// for the same row.
 func SelectionFor(reading Reading) Selection {
 	var selection Selection
 	if needsAtlasDirectory(reading) {
@@ -77,7 +88,24 @@ func SelectionFor(reading Reading) Selection {
 	if reading.AtlasTable {
 		selection += AtlasTable
 	}
+	if reading.Schema != "" {
+		selection += Selection(" --migrations-schema " + shellWord(reading.Schema))
+	}
+	if reading.Table != "" {
+		selection += Selection(" --migrations-table " + shellWord(reading.Table))
+	}
 	return selection
+}
+
+// RepeatableSelectionFor is [SelectionFor] for a command that repairs the
+// record of a repeatable migration. Over a directory read in the Atlas format,
+// the record was written by a run that read R__<identity>.sql as a repeatable
+// migration, so the repair reads the directory that way even where the command
+// that names it does not, and tells a row whose file is still in the directory
+// from one no file carries.
+func RepeatableSelectionFor(reading Reading) Selection {
+	reading.AtlasRepeatables = reading.DirFormat == migrationfile.DirFormatAtlas
+	return SelectionFor(reading)
 }
 
 // needsAtlasDirectory reports that reading reads Atlas files the default
@@ -138,19 +166,30 @@ const shellSafe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 // [AtlasTable] the repair reads the Ptah record, which holds no row an Atlas
 // revision table's record holds.
 func RepeatableRepair(identity string, selection Selection) string {
-	return repeatableRepair(shellWord(identity), selection)
+	return repeatableRepair(shellWord(identity), "", selection)
 }
 
 // RepeatableRepairTemplate is [RepeatableRepair] with the placeholder
-// <identity> where the identity goes, for a refusal that names several.
+// <identity> where the identity goes, for a hint that names several records no
+// file carries.
 func RepeatableRepairTemplate(selection Selection) string {
-	return repeatableRepair("<identity>", selection)
+	return repeatableRepair("<identity>", "", selection)
+}
+
+// RepeatableRollbackRepair is the repair a refusal to roll back over the
+// record of repeatable migrations names, with the placeholder <identity> where
+// each identity goes. It carries --force: the files are normally still in the
+// directory, the repair removes a row a file still carries only when forced,
+// and the next up run then executes the file as new against the rolled-back
+// schema, which is what the rollback asks for.
+func RepeatableRollbackRepair(selection Selection) string {
+	return repeatableRepair("<identity>", " --force", selection)
 }
 
 // repeatableRepair is the quoted repair of the record of identity, written as
-// the shell reads it.
-func repeatableRepair(identity string, selection Selection) string {
-	return CommandPrefix + "repair --repeatable " + identity + string(selection) + "'"
+// the shell reads it, with flags after the identity and selection last.
+func repeatableRepair(identity, flags string, selection Selection) string {
+	return CommandPrefix + "repair --repeatable " + identity + flags + string(selection) + "'"
 }
 
 // Reconciled returns the repair command that records the migration applied
