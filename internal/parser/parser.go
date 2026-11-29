@@ -6232,11 +6232,14 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 }
 
 // handleTableEngine reads `ENGINE = name`. On an engine whose grammar takes
-// engine arguments, and in a document of no dialect, an argument list after
-// the name is read with it, the arguments as written between the
-// parentheses, as ClickHouse prints `ENGINE = ReplacingMergeTree(ver)`; an
-// empty list is the name alone, which is how the server prints
-// `ENGINE = MergeTree()` back.
+// engine arguments, an argument list after the name is read with it, the
+// arguments as written between the parentheses, as ClickHouse prints
+// `ENGINE = ReplacingMergeTree(ver)`; an empty list is the name alone, which
+// is how the server prints `ENGINE = MergeTree()` back. Anywhere else,
+// including a document of no dialect and a dialect no descriptor names, the
+// list is not read and the statement is refused at it: the descriptor states
+// which grammar has the form, and read elsewhere, `ENGINE = InnoDB(x)` would
+// parse for an engine that defines no engine arguments.
 func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	p.advance()
 	p.skipWhitespace()
@@ -6249,7 +6252,7 @@ func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 		return fmt.Errorf("expected engine value: %w", err)
 	}
 	p.skipWhitespace()
-	if p.current.MatchOperatorValue("(") && (!p.target.known || p.target.grammar.Statements.EngineArguments) {
+	if p.current.MatchOperatorValue("(") && p.target.grammar.Statements.EngineArguments {
 		p.advance()
 		arguments, _ := p.captureExpression(func() bool { return false })
 		if err := p.expect(lexer.TokenOperator, ")"); err != nil {

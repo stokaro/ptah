@@ -16,7 +16,7 @@ func engineOf(c *qt.C, statements *ast.StatementList) string {
 
 // A ClickHouse engine is read with its arguments, as SHOW CREATE TABLE prints
 // it, and an empty argument list is the engine's name alone, which is how the
-// server prints it back. A document of no dialect reads the same.
+// server prints it back.
 func TestParse_EngineArguments_HappyPath(t *testing.T) {
 	rows := []struct {
 		name, dialect, engine, want string
@@ -32,7 +32,6 @@ func TestParse_EngineArguments_HappyPath(t *testing.T) {
 		{name: "an empty list", dialect: "clickhouse", engine: "MergeTree()", want: "MergeTree"},
 		{name: "space before the list", dialect: "clickhouse", engine: "ReplacingMergeTree (ver)", want: "ReplacingMergeTree(ver)"},
 		{name: "no list", dialect: "clickhouse", engine: "MergeTree", want: "MergeTree"},
-		{name: "a document of no dialect", dialect: "", engine: "ReplacingMergeTree(ver)", want: "ReplacingMergeTree(ver)"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -48,13 +47,25 @@ func TestParse_EngineArguments_HappyPath(t *testing.T) {
 }
 
 // An engine whose grammar takes no engine arguments keeps reading the engine
-// as one name, and an argument list that is never closed is refused.
+// as one name, and so does a document of no dialect and a dialect no
+// descriptor names, so the argument list after it is refused. An argument
+// list that is never closed is refused too.
 func TestParse_EngineArguments_FailurePath(t *testing.T) {
 	rows := []struct {
 		name, dialect, sql, wantErr string
 	}{
 		{
 			name: "an argument list on MySQL", dialect: "mysql",
+			sql:     "CREATE TABLE t (id int) ENGINE = InnoDB(x);",
+			wantErr: `line 1, column 40: expected SQL keyword, got Operator`,
+		},
+		{
+			name: "an argument list in a document of no dialect", dialect: "",
+			sql:     "CREATE TABLE t (id int) ENGINE = InnoDB(x);",
+			wantErr: `line 1, column 40: expected SQL keyword, got Operator`,
+		},
+		{
+			name: "an argument list for a dialect no descriptor names", dialect: "tidb",
 			sql:     "CREATE TABLE t (id int) ENGINE = InnoDB(x);",
 			wantErr: `line 1, column 40: expected SQL keyword, got Operator`,
 		},
