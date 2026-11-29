@@ -1762,6 +1762,15 @@ app.t1 from "r": the server keeps the grant option at the whole object, not at
 one privilege, so the revoke also takes it from INSERT, which the schema keeps
 grantable``. Measured on MySQL 8.4.13 and MariaDB 11.8.
 
+A SQL schema file may write the revoke in MySQL's own spelling,
+`REVOKE GRANT OPTION ON t1 FROM r`, which names `GRANT OPTION` as a privilege.
+It is read as `REVOKE GRANT OPTION FOR` each privilege the file grants `r` on
+`t1`, so the privileges stay held and lose the option. With no such grant in
+the file, it is refused and asks for the `GRANT` it would take the option
+from. `GRANT OPTION` written in one list with other privileges, as in
+`REVOKE SELECT, GRANT OPTION ON t1 FROM r`, is refused: write the option's
+revoke as a statement of its own.
+
 `ptah schema render` also writes one option revoke per grantee and object,
 after every declared grant. Privileges on a table and its columns share that
 revoke. This order leaves the base privileges in place, avoids a second

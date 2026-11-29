@@ -586,11 +586,12 @@ var mysqlCheckNameFolds = []descriptor.CodePointRange{
 
 // mysqlStatementGrammar is how MySQL spells the statements a schema file
 // holds: USE selects the database, CREATE ROLE takes IF NOT EXISTS, a grant
-// names a database as `db`.* and the selected one as *, and a grant names a
-// routine by its name alone.
+// names a database as `db`.* and the selected one as *, a grant names a
+// routine by its name alone, and REVOKE names GRANT OPTION as a privilege.
 func mysqlStatementGrammar() descriptor.StatementGrammar {
 	return descriptor.StatementGrammar{
 		UseSelectsDatabase: true, RoleIfNotExists: true, DatabaseWildcards: true, RoutineGrantsByName: true,
+		GrantOptionPrivilege: true,
 	}
 }
 

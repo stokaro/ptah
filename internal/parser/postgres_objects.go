@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -415,15 +416,20 @@ func (p *Parser) parseRevokeStatement() (*ast.RevokePrivilegeNode, error) {
 	if err := p.expect(lexer.TokenIdentifier, "REVOKE"); err != nil {
 		return nil, err
 	}
-	grantOptionFor, err := p.parseRevokeGrantOptionForPrefix()
+	grantOptionFor, onObject, err := p.parseRevokeGrantOptionForPrefix()
 	if err != nil {
 		return nil, err
 	}
 	p.skipWhitespace()
 
-	privileges, columns, err := p.parseObjectPrivileges("REVOKE")
-	if err != nil {
-		return nil, err
+	// MySQL's REVOKE GRANT OPTION ON t takes the option of every privilege
+	// on t, which is what GRANT OPTION FOR ALL says.
+	privileges, columns := []string{"ALL"}, []string(nil)
+	if !onObject {
+		privileges, columns, err = p.parseObjectPrivileges("REVOKE")
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	target, err := p.parseGrantTarget("REVOKE")
@@ -541,6 +547,9 @@ func (p *Parser) parseObjectPrivileges(statement string) (privileges, columns []
 			return nil, nil, fmt.Errorf("expected privilege name: %w", err)
 		}
 		privilege = p.readPrivilegeWords(strings.ToUpper(privilege))
+		if statement == "REVOKE" && privilege == "GRANT" && p.grantOptionPrivilege() && p.current.MatchIdentifierValue("OPTION") {
+			return nil, nil, ptaherr.At(p.current.Start, errGrantOptionBesidePrivileges)
+		}
 		if privilege == "ALL" && p.current.MatchIdentifierValue("PRIVILEGES") {
 			p.advance()
 			p.skipWhitespace()
@@ -809,21 +818,48 @@ func (p *Parser) parseGrantOptionSuffix() (bool, error) {
 // which leaves the privilege and takes away the right to pass it on. No
 // PostgreSQL privilege is spelled GRANT, so the keyword at this position can
 // only open the prefix.
-func (p *Parser) parseRevokeGrantOptionForPrefix() (bool, error) {
+//
+// On a target whose REVOKE names GRANT OPTION as a privilege
+// ([descriptor.StatementGrammar.GrantOptionPrivilege]), GRANT OPTION ON is
+// that privilege: onObject reports it, with the ON read, and the statement
+// takes the option of every privilege on the object. GRANT OPTION beside
+// other privileges is refused, since one node cannot say both.
+func (p *Parser) parseRevokeGrantOptionForPrefix() (prefix, onObject bool, err error) {
 	p.skipWhitespace()
 	if !p.current.MatchIdentifierValue("GRANT") {
-		return false, nil
+		return false, false, nil
 	}
 	p.advance()
 	p.skipWhitespace()
 	if err := p.expect(lexer.TokenIdentifier, "OPTION"); err != nil {
-		return false, fmt.Errorf("expected OPTION after REVOKE GRANT: %w", err)
+		return false, false, fmt.Errorf("expected OPTION after REVOKE GRANT: %w", err)
 	}
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "FOR"); err != nil {
-		return false, fmt.Errorf("expected FOR after REVOKE GRANT OPTION: %w", err)
+	if p.grantOptionPrivilege() {
+		if p.current.MatchIdentifierValue("ON") {
+			p.advance()
+			return true, true, nil
+		}
+		if p.current.MatchOperatorValue(",") {
+			return false, false, ptaherr.At(p.current.Start, errGrantOptionBesidePrivileges)
+		}
 	}
-	return true, nil
+	if err := p.expect(lexer.TokenIdentifier, "FOR"); err != nil {
+		return false, false, fmt.Errorf("expected FOR after REVOKE GRANT OPTION: %w", err)
+	}
+	return true, false, nil
+}
+
+// errGrantOptionBesidePrivileges refuses a MySQL REVOKE that names GRANT
+// OPTION in a list with other privileges.
+var errGrantOptionBesidePrivileges = errors.New(
+	"REVOKE names GRANT OPTION beside other privileges; write REVOKE GRANT OPTION ON ... FROM ... " +
+		"as a statement of its own")
+
+// grantOptionPrivilege reports whether the target's REVOKE names GRANT OPTION
+// as a privilege; see [descriptor.StatementGrammar.GrantOptionPrivilege].
+func (p *Parser) grantOptionPrivilege() bool {
+	return p.dialect != "" && p.target.grammar.Statements.GrantOptionPrivilege
 }
 
 // parseCreateMaterializedView parses
