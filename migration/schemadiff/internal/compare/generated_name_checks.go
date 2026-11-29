@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -40,20 +41,46 @@ func pairGeneratedNameChecks(
 	generated := unmatchedChecks(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
 		return constraint.GeneratedName && strings.TrimSpace(getStringValue(constraint.CheckClause)) != ""
 	})
-	for _, want := range declared {
-		wanted := genConstraints[want]
-		for i, have := range generated {
-			held := dbConstraints[have]
-			if have.table != want.table ||
-				wanted.NotEnforced != held.NotEnforced ||
-				deferralChanged(wanted, held) ||
-				!checkExpressionsAlike(wanted.CheckExpression, getStringValue(held.CheckClause), dialect) {
+	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
+		return wanted.NotEnforced == held.NotEnforced &&
+			!deferralChanged(wanted, held) &&
+			checkExpressionsAlike(wanted.CheckExpression, getStringValue(held.CheckClause), dialect)
+	})
+}
+
+// pairGeneratedNames gives each declared key the first generated database
+// constraint of its table that alike accepts, and removes the database
+// constraint's own key.
+//
+// A table may hold two server-named constraints of one definition, one in the
+// state the declaration asks for and one disabled or not validated. A first
+// pass pairs only a constraint that needs no validation ([needsValidation]),
+// and a second pairs what is left, so the declaration keeps the constraint
+// already in its state and the other is removed rather than validated: a
+// validation finds its constraint by definition and state, and pairing the
+// disabled one would leave the enabled twin unaccounted for.
+func pairGeneratedNames(
+	declared, generated []tableMemberKey,
+	genConstraints map[tableMemberKey]schemamodel.Constraint,
+	dbConstraints map[tableMemberKey]catalog.Constraint,
+	alike func(schemamodel.Constraint, catalog.Constraint) bool,
+) {
+	for _, inState := range []bool{true, false} {
+		for _, want := range declared {
+			if _, paired := dbConstraints[want]; paired {
 				continue
 			}
-			dbConstraints[want] = held
-			delete(dbConstraints, have)
-			generated = append(generated[:i], generated[i+1:]...)
-			break
+			wanted := genConstraints[want]
+			for i, have := range generated {
+				held := dbConstraints[have]
+				if have.table != want.table || !alike(wanted, held) || inState && needsValidation(wanted, held) {
+					continue
+				}
+				dbConstraints[want] = held
+				delete(dbConstraints, have)
+				generated = slices.Delete(generated, i, i+1)
+				break
+			}
 		}
 	}
 }

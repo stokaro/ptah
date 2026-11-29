@@ -32,6 +32,6 @@ func TestPlanner_OracleValidatesAGeneratedConstraintByDefinition(t *testing.T) {
 	c.Assert(sql, qt.Not(qt.Matches), `(?s).*SYS_C[0-9].*`)
 	c.Assert(sql, qt.Matches, `(?s).*AND REGEXP_REPLACE\(c\.search_condition_vc, '\^\\s\+\|\\s\+\$'\) = 'v > 0'.*`+
 		`ENABLE VALIDATE CONSTRAINT "' \|\| generated_name.*`)
-	c.Assert(sql, qt.Matches, `(?s).*WITHIN GROUP \(ORDER BY cc\.position\).* = '"X"';.*ENABLE VALIDATE CONSTRAINT "' \|\| generated_name.*`)
+	c.Assert(sql, qt.Matches, `(?s).*WITHIN GROUP \(ORDER BY cc\.position\).* = '"X"'\n    AND \(c\.status = 'DISABLED' OR c\.validated = 'NOT VALIDATED'\);.*ENABLE VALIDATE CONSTRAINT "' \|\| generated_name.*`)
 	c.Assert(sql, qt.Matches, `(?s).*ALTER TABLE T1 ENABLE VALIDATE CONSTRAINT CK_T1;.*`)
 }

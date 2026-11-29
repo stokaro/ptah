@@ -446,6 +446,14 @@ type DropConstraintOperation struct {
 	// with CheckExpression.
 	Deferrable bool
 	Initially  string
+	// TwinState reports that the table holds another constraint whose name
+	// the server chose with the same definition. Disabled and NotValid then
+	// say which one to drop, as the database holds it, and a renderer that
+	// finds the constraint by its definition finds it in that state too. A
+	// renderer reads them only with GeneratedName.
+	TwinState bool
+	Disabled  bool
+	NotValid  bool
 }
 
 // Accept implements the Node interface for DropConstraintOperation.

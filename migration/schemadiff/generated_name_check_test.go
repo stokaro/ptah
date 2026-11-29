@@ -321,3 +321,45 @@ func TestCompare_GeneratedNameColumnCheck_Replaced(t *testing.T) {
 		})
 	}
 }
+
+// TestCompare_GeneratedNameCheck_PrefersTheTwinInItsState compares an unnamed
+// declared CHECK with two CHECKs Oracle named for one condition, the first by
+// name disabled and the second enforced. The declaration pairs with the one
+// already in its state, and the disabled twin is removed, found by its state,
+// since the condition alone finds both. Paired with the first by name, the
+// plan validated the disabled twin and dropped the enforced one, and both
+// lookups matched two constraints and failed with TOO_MANY_ROWS.
+func TestCompare_GeneratedNameCheck_PrefersTheTwinInItsState(t *testing.T) {
+	c := qt.New(t)
+	held := thingsHolding(catalog.Constraint{Name: "SYS_C1", GeneratedName: true, Disabled: true, NotValid: true, CheckClause: new("id > 0")})
+	twin := held.Constraints[0]
+	twin.Name, twin.Disabled, twin.NotValid = "SYS_C2", false, false
+	held.Constraints = append(held.Constraints, twin)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithCheck("", "id > 0"), held,
+		oracleRead(), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsValidated, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
+	removed := diff.ConstraintsRemoved[0]
+	c.Assert(removed.Name, qt.Equals, "SYS_C1")
+	c.Assert([]bool{removed.TwinState, removed.Disabled, removed.NotValid}, qt.DeepEquals, []bool{true, true, true})
+}
+
+// TestCompare_GeneratedNameCheck_RemovesALoneCheckInAnyState is the control:
+// a server-named CHECK with no twin is removed by its condition alone, so the
+// migration finds it whatever state it is in where it runs.
+func TestCompare_GeneratedNameCheck_RemovesALoneCheckInAnyState(t *testing.T) {
+	c := qt.New(t)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("things"),
+		thingsHolding(catalog.Constraint{Name: "SYS_C1", GeneratedName: true, Disabled: true, NotValid: true, CheckClause: new("id > 0")}),
+		oracleRead(), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
+	removed := diff.ConstraintsRemoved[0]
+	c.Assert([]bool{removed.TwinState, removed.Disabled, removed.NotValid}, qt.DeepEquals, []bool{false, false, false})
+}
