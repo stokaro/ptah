@@ -109,6 +109,13 @@ type Scope struct {
 	// own inside the scope to exempt. In realm scope it is always set, and
 	// RevisionsSchema says which schema holds it.
 	RevisionTable string
+	// KeepsRepeatables is set when this run keeps repeatable migrations in the
+	// record beside its revision table, <RevisionTable>_repeatable. The refusal
+	// then leaves that record out, as it leaves out RevisionTable: the run
+	// writes it, so it is bookkeeping. Unset, a table of that name counts like
+	// any other, as it does for the pinned binary, which never creates one.
+	// The caller decides; this package reads no environment.
+	KeepsRepeatables bool
 
 	// Realm reports that the URL pinned no schema, so the operand is schemas
 	// rather than tables. See [Scope.Refusal] for the two shapes it produces.
@@ -483,7 +490,7 @@ func (s Scope) realmRefusal() error {
 	}
 	for _, schema := range s.Schemas {
 		if schema.Name == s.RevisionsSchema {
-			held := judgedTables(schema.Tables, s.RevisionTable)
+			held := s.judged(schema.Tables)
 			if len(held) > 1 {
 				return notClean("found %d tables in schema %q", len(held), schema.Name)
 			}
@@ -525,7 +532,7 @@ func (s Scope) serverRefusal() error {
 	if len(databases) > 1 {
 		return notClean("found multiple schemas: %d", len(databases))
 	}
-	if held := judgedTables(bookkeeping, s.RevisionTable); len(held) > 1 {
+	if held := s.judged(bookkeeping); len(held) > 1 {
 		return notClean("found multiple tables: %d", len(held))
 	}
 	return nil
@@ -549,27 +556,31 @@ func notClean(format string, args ...any) error {
 
 // candidates returns the sorted table names the refusal reasons about: every
 // table the probe saw, plus this run's revisions table when the probe did not
-// already see it, less the record of repeatable migrations beside it.
+// already see it, less the record of repeatable migrations a run that keeps
+// them writes beside it.
 func (s Scope) candidates() []string {
-	return judgedTables(s.Tables, s.RevisionTable)
+	return s.judged(s.Tables)
 }
 
-// judgedTables returns tables sorted by name with revisionTable added when it
-// is not already there, which is how every scope accounts for the table the
-// pinned binary creates before it checks. It leaves out the record of
-// repeatable migrations Ptah keeps beside the revision table,
-// <revisionTable>_repeatable: it is this run's bookkeeping, as the revision
-// table is, and the pinned binary never creates it, so no measurement counts
-// it. Counted, it refuses the database a rollback to version 0 leaves, holding
-// nothing but the two empty bookkeeping tables.
-func judgedTables(tables []string, revisionTable string) []string {
+// judged returns tables sorted by name with RevisionTable added when it is not
+// already there, which is how every scope accounts for the table the pinned
+// binary creates before it checks.
+//
+// Under KeepsRepeatables it leaves out <RevisionTable>_repeatable, this run's
+// record of repeatable migrations. Counted there, it refuses the database a
+// rollback to version 0 leaves, holding nothing but the two empty bookkeeping
+// tables. Without KeepsRepeatables the run never writes that table, so a table
+// of that name is somebody else's and counts, as the pinned binary counts it.
+func (s Scope) judged(tables []string) []string {
 	candidates := slices.Clone(tables)
-	if revisionTable != "" {
-		candidates = slices.DeleteFunc(candidates, func(table string) bool {
-			return table == revisionTable+revisiontable.RepeatableSuffix
-		})
-		if !slices.Contains(candidates, revisionTable) {
-			candidates = append(candidates, revisionTable)
+	if s.RevisionTable != "" {
+		if s.KeepsRepeatables {
+			candidates = slices.DeleteFunc(candidates, func(table string) bool {
+				return table == s.RevisionTable+revisiontable.RepeatableSuffix
+			})
+		}
+		if !slices.Contains(candidates, s.RevisionTable) {
+			candidates = append(candidates, s.RevisionTable)
 		}
 	}
 	slices.Sort(candidates)

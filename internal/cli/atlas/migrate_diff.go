@@ -394,7 +394,7 @@ func runAtlasMigrateDiff(
 		Diagnostics:               cmd.ErrOrStderr(),
 		Vars:                      schemaVars,
 		IgnoreUnknownHCLNames:     opts.policy.IgnoreUnknownHCLNames(),
-		RefuseUnrequestedSchemas:  opts.policy.IsStrictCE(),
+		UnrequestedSchemas:        atlasUnrequestedSchemas(opts.policy),
 		OmitNullBackfill:          !opts.policy.FillsNullRowsWithDefault(),
 		MarkFileModeRefusals:      !opts.policy.IsStrictCE(),
 		ValidateDesiredSchema:     opts.policy.ValidateDesiredSchema,

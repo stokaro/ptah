@@ -170,11 +170,18 @@ func applyEnv(prefix string, visited map[*pflag.Flag]bool, flags *pflag.FlagSet)
 		if flag.Name == "help" || envbinding.Disabled(flag) {
 			return
 		}
-		if flag.Changed {
-			return
-		}
 		envName := EnvName(prefix, flag.Name)
 		value, ok := os.LookupEnv(envName)
+		if flag.Changed {
+			// The flag wins and the value is never used, but a present boolean
+			// or unsigned value must parse on every invocation of the command
+			// that recognizes it, or a typo stays dormant until a run leaves the
+			// flag out (stokaro/ptah#6664).
+			if ok {
+				applyErr = checkEnvValue(flag, envName, value)
+			}
+			return
+		}
 		if !ok {
 			return
 		}
@@ -215,7 +222,11 @@ func typedNotDefault(flags *pflag.FlagSet, name string) bool {
 	return strings.TrimSpace(flag.Value.String()) != strings.TrimSpace(flag.DefValue)
 }
 
-func setEnvValue(flags *pflag.FlagSet, flag *pflag.Flag, envName, value string) error {
+// checkEnvValue refuses a value of envName that flag cannot hold: a boolean
+// that does not parse, an explicitly empty one among them, and an unsigned
+// integer that does not parse. An empty value of another type is not refused
+// here; [applyEnv] decides what it means.
+func checkEnvValue(flag *pflag.Flag, envName, value string) error {
 	switch flag.Value.Type() {
 	case "bool":
 		// One grammar and one error shape for every boolean PTAH_* variable,
@@ -225,9 +236,19 @@ func setEnvValue(flags *pflag.FlagSet, flag *pflag.Flag, envName, value string) 
 			return err
 		}
 	case "uint", "uint64":
+		if value == "" {
+			return nil
+		}
 		if _, err := strconv.ParseUint(value, 0, 64); err != nil {
 			return fmt.Errorf("invalid unsigned integer value %q for %s", value, envName)
 		}
+	}
+	return nil
+}
+
+func setEnvValue(flags *pflag.FlagSet, flag *pflag.Flag, envName, value string) error {
+	if err := checkEnvValue(flag, envName, value); err != nil {
+		return err
 	}
 	if err := flags.Set(flag.Name, value); err != nil {
 		return fmt.Errorf("invalid value %q for %s: %w", value, envName, err)

@@ -371,9 +371,10 @@ A `PTAH_<FLAG>` value must parse as the corresponding flag type. Ptah rejects a
 malformed value before argument validation, command hooks, or database work
 begins. For example, `PTAH_DRY_RUN=notabool` fails with
 `invalid boolean value "notabool" for PTAH_DRY_RUN` instead of running with
-the default `false` value. An explicit CLI flag wins without reading its
-environment twin, including when that environment value is malformed. An empty
-value remains unset for every flag type except boolean, where it is rejected.
+the default `false` value. An explicit CLI flag wins over its environment twin,
+but the twin is still read: a boolean or unsigned integer value that does not
+parse is rejected even when the flag is given. An empty value remains unset for
+every flag type except boolean, where it is rejected.
 
 Boolean `PTAH_*` variables — flag twins and direct feature toggles alike —
 follow one rule: absence selects the documented default, a present value must

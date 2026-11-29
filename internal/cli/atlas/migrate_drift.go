@@ -1,6 +1,7 @@
 package atlas
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,7 +14,9 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/migrationsdrift"
 	"ptah.run/internal/envbool"
 )
@@ -181,10 +184,43 @@ func newAtlasMigrateDriftCommand() *cobra.Command {
 		if !enabled {
 			return runAtlasWordAsGroupArgument(cmd, args)
 		}
-		return run(cmd, args)
+		return atlasDriftStatus(cmd, run(cmd, args))
 	}
 	return cmd
 }
+
+// Exit statuses of an enabled `migrate drift`, the ones `ptah migrations
+// drift` documents.
+const (
+	atlasDriftDriftedExitCode   = 1
+	atlasDriftUndecidedExitCode = 2
+)
+
+// atlasDriftStatus gives an enabled run of the report the exit statuses the
+// native report documents: 1 when a database differs from its history, and 2
+// for a run that could not decide, which includes a lock it could not take and
+// a refused invocation. The rest of this surface narrows every failure to 1,
+// the status the community binary gives one, and the pinned binary has no
+// drift verb whose status this would change. Narrowed here, a pipeline that
+// reads 1 as drift would read a check that never ran as drift.
+//
+// An error that carries a status has been reported by whoever set it; an
+// ordinary one has not, and is printed here.
+func atlasDriftStatus(cmd *cobra.Command, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, migrationsdrift.ErrDrifted):
+		return exitcode.Owned(atlasDriftDriftedExitCode, err)
+	case exitcode.Code(err, atlasDriftUnreportedCode) == atlasDriftUnreportedCode:
+		err = cmdutil.Fail(cmd, err)
+	}
+	return exitcode.Owned(atlasDriftUndecidedExitCode, err)
+}
+
+// atlasDriftUnreportedCode stands for no status in [exitcode.Code]; no error
+// carries it.
+const atlasDriftUnreportedCode = -1
 
 // runAtlasWordAsGroupArgument answers a run of cmd as its group answers the
 // same words in a tree without cmd: the group parses what follows the word,

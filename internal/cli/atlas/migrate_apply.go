@@ -466,6 +466,8 @@ func runAtlasMigrateApplyTarget(
 		allowDirty:      opts.allowDirty,
 		baselineVersion: runOpts.baselineVersion,
 		cleanScope:      cleanScope,
+		keepsRepeatables: atlasCleanGateKeepsRepeatables(policy,
+			atlasReadsRepeatables(runOpts.repeatables, resolvedDirFormat)),
 	}); err != nil {
 		return formatOutput, err
 	}

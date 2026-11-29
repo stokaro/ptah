@@ -74,6 +74,21 @@ run_mutation "allow-value-rounding no longer reaches generate" \
 run_mutation "allow-value-rounding is passed whatever the input says" \
 	'if [[ "${INPUT_ALLOW_VALUE_ROUNDING:-false}" == "true" ]]; then' \
 	'if true; then'
+run_mutation "schemas does not reach the plans" \
+	'	common_args+=(--schemas "$schemas")' \
+	'	:'
+run_mutation "schemas does not reach generate" \
+	'		generate_args+=(--schemas "$schemas")' \
+	'		:'
+run_mutation "an empty schemas input reads as left out" \
+	'if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:]]/}" ]]; then' \
+	'if false; then'
+run_mutation "a blank schemas input passes as a list" \
+	'-z "${schemas//[[:space:]]/}"' \
+	'-z "$schemas"'
+run_mutation "the marker passes as a schema" \
+	'schemas_unset='"'"'<from-url>'"'"'' \
+	'schemas_unset=unset-marker'
 run_mutation "the generate step no longer runs" \
 	'if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 	migration_dir=' \

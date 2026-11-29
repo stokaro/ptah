@@ -27,12 +27,12 @@ Configuration precedence is:
 | 4 | `ptah.yaml` selected environment |
 | 5 | Built-in defaults |
 
-A `PTAH_<FLAG>` value must parse as the corresponding flag type. Ptah rejects a
-malformed value before argument validation, command hooks, or database work
-begins. For example, `PTAH_DRY_RUN=notabool` fails with
+A `PTAH_<FLAG>` value must parse as the corresponding flag type, even beside a
+flag that wins over it. Ptah rejects a malformed value before
+argument validation, command hooks, or database work begins. For example,
+`PTAH_DRY_RUN=notabool` fails with
 `invalid boolean value "notabool" for PTAH_DRY_RUN` instead of running with
-the default `false`. An explicit CLI flag wins without reading its environment
-twin, even a malformed one. An empty value remains unset, except for a
+the default `false`. An empty value remains unset, except for a
 [boolean](#boolean-environment-variables), the
 [schema-selecting variables](#schema-selecting-variables), the
 [variables that narrow a write](#variables-that-narrow-a-write), the
@@ -214,8 +214,8 @@ normal boolean diagnostic.
 The check is based on Ptah's actual flag bindings and feature-toggle registry,
 not on the `PTAH_` prefix alone. An ordinary value that an `atlas.hcl` reads
 through `getenv`, such as `PTAH_DATABASE_PASSWORD`, remains available in strict
-mode. Naming project inputs with that prefix does not turn them into Ptah
-features.
+mode, and so does `PTAH_TARGET`, which no compatibility command reads. Naming
+project inputs with that prefix does not turn them into Ptah features.
 
 Strict mode also applies its object inventory to live schemas. `schema inspect`,
 `schema apply`, `schema diff`, and `schema clean` refuse a Pro-only object

@@ -31,11 +31,11 @@ Native Ptah commands use exit codes as a public scripting contract:
 This four-level contract applies to native Ptah commands. The Atlas-compatible
 surfaces intentionally use Atlas CE's narrower process contract: `0` for
 success and help, and `1` for command, usage, validation, and runtime failures.
-An internal panic recovered by Ptah's process boundary still exits `2`. An
-interrupt is a runtime failure there as well, so a canceled `ptah-compat`
-command exits `1` rather than reporting a signal status: a surface that
-promises two codes does not grow a third one because the operator pressed
-Ctrl-C.
+`ptah-compat migrate drift`, which the community binary lacks, exits `2` for a
+run that could not decide. An internal panic
+recovered by Ptah's process boundary still exits `2`. An interrupt is a runtime
+failure there as well, so a canceled `ptah-compat` command exits `1` rather
+than reporting a signal status.
 
 Common gates:
 

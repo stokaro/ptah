@@ -53,6 +53,10 @@ type DynamicRollbackOptions struct {
 	TargetVersion int64
 	// ProviderOptions are passed to the migration provider (e.g. dir format).
 	ProviderOptions []migrator.FSProviderOption
+	// RevisionTableFormat is the revision table layout the replay records the
+	// dev database's history in, as [RollbackVerifyOptions.RevisionTableFormat]
+	// describes it. The zero value is Ptah's layout.
+	RevisionTableFormat migrator.RevisionTableFormat
 	// ConnectTimeout bounds the dev database connection attempt.
 	ConnectTimeout time.Duration
 	// RevisionsTable names the revision table this run was configured with, so
@@ -177,7 +181,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (stat
 	if err != nil {
 		return nil, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}
-	mig = shadowdb.ReplayMigrator(lease, mig.WithAppliedHistoryReplay())
+	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateTo(ctx, opts.TargetVersion); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {

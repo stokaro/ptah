@@ -117,18 +117,20 @@ func TestScopeRefusal_CleanDatabases(t *testing.T) {
 			// is this run's bookkeeping, which the pinned binary never creates.
 			name: "sqlite revisions table and its repeatable record",
 			scope: migrateclean.Scope{
-				Dialect:       "sqlite",
-				Tables:        []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
-				RevisionTable: "atlas_schema_revisions",
+				Dialect:          "sqlite",
+				Tables:           []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
+				RevisionTable:    "atlas_schema_revisions",
+				KeepsRepeatables: true,
 			},
 		},
 		{
 			name: "postgres revisions table and its repeatable record",
 			scope: migrateclean.Scope{
-				Dialect:       "postgres",
-				Schema:        "public",
-				Tables:        []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
-				RevisionTable: "atlas_schema_revisions",
+				Dialect:          "postgres",
+				Schema:           "public",
+				Tables:           []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
+				RevisionTable:    "atlas_schema_revisions",
+				KeepsRepeatables: true,
 			},
 		},
 		{
@@ -248,9 +250,10 @@ func TestScopeRefusal_UncleanDatabases(t *testing.T) {
 			// creates it, would count the same database without it.
 			name: "sqlite one unrelated table beside the repeatable record",
 			scope: migrateclean.Scope{
-				Dialect:       "sqlite",
-				Tables:        []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable", "legacy_stuff"},
-				RevisionTable: "atlas_schema_revisions",
+				Dialect:          "sqlite",
+				Tables:           []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable", "legacy_stuff"},
+				RevisionTable:    "atlas_schema_revisions",
+				KeepsRepeatables: true,
 			},
 			wantErr: `sql/migrate: connected database is not clean: found multiple tables: 2. baseline version or allow-dirty is required`,
 		},
@@ -259,11 +262,35 @@ func TestScopeRefusal_UncleanDatabases(t *testing.T) {
 			// record of another revision table is a table like any other.
 			name: "sqlite the repeatable record of another revision table",
 			scope: migrateclean.Scope{
+				Dialect:          "sqlite",
+				Tables:           []string{"atlas_schema_revisions", "schema_migrations_repeatable"},
+				RevisionTable:    "atlas_schema_revisions",
+				KeepsRepeatables: true,
+			},
+			wantErr: `sql/migrate: connected database is not clean: found multiple tables: 2. baseline version or allow-dirty is required`,
+		},
+		{
+			// A run that keeps no repeatable migrations never writes the
+			// record, so a table of its name is somebody else's and counts,
+			// as the pinned binary counts it. So does every run under
+			// PTAH_ATLAS_STRICT_COMPAT=1, whose caller never sets the field.
+			name: "sqlite a table named like the record on a run that keeps no repeatable migrations",
+			scope: migrateclean.Scope{
 				Dialect:       "sqlite",
-				Tables:        []string{"atlas_schema_revisions", "schema_migrations_repeatable"},
+				Tables:        []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
 				RevisionTable: "atlas_schema_revisions",
 			},
 			wantErr: `sql/migrate: connected database is not clean: found multiple tables: 2. baseline version or allow-dirty is required`,
+		},
+		{
+			name: "postgres a table named like the record on a run that keeps no repeatable migrations",
+			scope: migrateclean.Scope{
+				Dialect:       "postgres",
+				Schema:        "public",
+				Tables:        []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"},
+				RevisionTable: "atlas_schema_revisions",
+			},
+			wantErr: `sql/migrate: connected database is not clean: found table "atlas_schema_revisions" in schema "public". baseline version or allow-dirty is required`,
 		},
 		{
 			// The count survives the dry run too: one real table plus the
@@ -339,8 +366,9 @@ func TestScopeRefusal_CleanRealms(t *testing.T) {
 					}},
 					{Name: "public"},
 				},
-				RevisionTable:   "atlas_schema_revisions",
-				RevisionsSchema: "atlas_schema_revisions",
+				RevisionTable:    "atlas_schema_revisions",
+				RevisionsSchema:  "atlas_schema_revisions",
+				KeepsRepeatables: true,
 			},
 		},
 		{
@@ -352,8 +380,9 @@ func TestScopeRefusal_CleanRealms(t *testing.T) {
 					{Name: "custom", Tables: []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"}},
 					{Name: "public"},
 				},
-				RevisionTable:   "atlas_schema_revisions",
-				RevisionsSchema: "custom",
+				RevisionTable:    "atlas_schema_revisions",
+				RevisionsSchema:  "custom",
+				KeepsRepeatables: true,
 			},
 		},
 		{
@@ -433,8 +462,9 @@ func TestScopeRefusal_CleanRealms(t *testing.T) {
 				Schemas: []migrateclean.RealmSchema{
 					{Name: "revs", Tables: []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"}},
 				},
-				RevisionTable:   "atlas_schema_revisions",
-				RevisionsSchema: "revs",
+				RevisionTable:    "atlas_schema_revisions",
+				RevisionsSchema:  "revs",
+				KeepsRepeatables: true,
 			},
 		},
 		{
@@ -586,10 +616,40 @@ func TestScopeRefusal_UncleanRealms(t *testing.T) {
 					}},
 					{Name: "public"},
 				},
+				RevisionTable:    "atlas_schema_revisions",
+				RevisionsSchema:  "atlas_schema_revisions",
+				KeepsRepeatables: true,
+			},
+			wantErr: `sql/migrate: connected database is not clean: found 2 tables in schema "atlas_schema_revisions". baseline version or allow-dirty is required`,
+		},
+		{
+			name: "a table named like the record in the bookkeeping schema of a run that keeps no repeatable migrations",
+			scope: migrateclean.Scope{
+				Dialect: "postgres",
+				Realm:   true,
+				Schemas: []migrateclean.RealmSchema{
+					{Name: "atlas_schema_revisions", Tables: []string{
+						"atlas_schema_revisions", "atlas_schema_revisions_repeatable",
+					}},
+					{Name: "public"},
+				},
 				RevisionTable:   "atlas_schema_revisions",
 				RevisionsSchema: "atlas_schema_revisions",
 			},
 			wantErr: `sql/migrate: connected database is not clean: found 2 tables in schema "atlas_schema_revisions". baseline version or allow-dirty is required`,
+		},
+		{
+			name: "a table named like the record in a MySQL bookkeeping database of a run that keeps no repeatable migrations",
+			scope: migrateclean.Scope{
+				Dialect: "mysql",
+				Realm:   true,
+				Schemas: []migrateclean.RealmSchema{
+					{Name: "revs", Tables: []string{"atlas_schema_revisions", "atlas_schema_revisions_repeatable"}},
+				},
+				RevisionTable:   "atlas_schema_revisions",
+				RevisionsSchema: "revs",
+			},
+			wantErr: `sql/migrate: connected database is not clean: found multiple tables: 2. baseline version or allow-dirty is required`,
 		},
 		{
 			// The count includes the revision table the binary creates before

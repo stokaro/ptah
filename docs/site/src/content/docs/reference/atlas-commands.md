@@ -943,8 +943,10 @@ flags. Strict mode removes the verb and refuses the variable.
 The report reads `atlas_schema_revisions` and a directory in the Atlas layout,
 as `migrate apply` writes them. With `--env`, it reads `url`, `dev` and the
 `migration` block from `atlas.hcl`, and an env with `for_each` is reported
-target by target. The run exits 1 when any target drifted or could not be
-compared, and 0 otherwise. The community binary has no `migrate drift`, so the
+target by target. The run exits 0 when every database matches its history, 1
+when one drifted and every one could be compared, and 2 for a run that could
+not decide, a lock it could not take and a refused flag among them, as
+`ptah migrations drift` does. The community binary has no `migrate drift`, so the
 flags follow the [Atlas documentation](https://atlasgo.io/versioned/drift-detection),
 and the output is Ptah's text report.
 

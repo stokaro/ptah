@@ -16,17 +16,19 @@ import (
 
 // trustForwardedVerbs are the forwarded verbs that replay a history on the
 // dev database, each with the arguments that reach the replay settings
-// before any connection.
+// before any connection, and the status the verb gives a refusal: `migrate
+// drift` keeps the native report's 2 for a run that could not decide.
 var trustForwardedVerbs = []struct {
 	name string
 	args []string
+	code int
 }{
 	{name: "migrate down", args: []string{"migrate", "down", "--dir", "file://migrations",
-		"--url", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}},
+		"--url", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}, code: 1},
 	{name: "migrate checkpoint", args: []string{"migrate", "checkpoint", "--dir", "file://migrations",
-		"--dev-url", "sqlite://dev.db"}},
+		"--dev-url", "sqlite://dev.db"}, code: 1},
 	{name: "migrate drift", args: []string{"migrate", "drift", "--dir", "file://migrations",
-		"--url", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}},
+		"--url", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}, code: 2},
 }
 
 func TestCompatTrustReplaySQL_FailurePathRefusesTheNativeFlag(t *testing.T) {
@@ -41,7 +43,7 @@ func TestCompatTrustReplaySQL_FailurePathRefusesTheNativeFlag(t *testing.T) {
 
 			c.Assert(got, qt.Equals, compatRun{
 				stderr: "Error: atlas " + verb.name + " does not accept native Ptah flag --trust-replay-sql\n",
-				code:   1,
+				code:   verb.code,
 			})
 		})
 	}
@@ -61,7 +63,7 @@ func TestCompatTrustReplaySQL_FailurePathReadsTheVariable(t *testing.T) {
 
 			c.Assert(got, qt.Equals, compatRun{
 				stderr: "Error: invalid boolean value \"sometimes\" for PTAH_TRUST_REPLAY_SQL\n",
-				code:   1,
+				code:   verb.code,
 			})
 		})
 	}

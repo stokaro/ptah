@@ -212,10 +212,10 @@ func TestCompatMigrateDriftE2E_HappyPathReplaysTheDirectoryEachTargetNames(t *te
 	}
 }
 
-// A drifted target and a database the server does not hold exit 1 together,
-// the status the community binary gives any failure, and the run goes past
-// both to the last target.
-func TestCompatMigrateDriftE2E_FailurePathReportsEveryTargetAndExitsOne(t *testing.T) {
+// A drifted target and a database the server does not hold exit 2 together,
+// the native report's status for a run with a target it could not compare,
+// and the run goes past both to the last target.
+func TestCompatMigrateDriftE2E_FailurePathReportsEveryTargetAndExitsTwo(t *testing.T) {
 	for _, engine := range driftEngines {
 		t.Run(engine.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -224,7 +224,7 @@ func TestCompatMigrateDriftE2E_FailurePathReportsEveryTargetAndExitsOne(t *testi
 			clean := project.migrated(c)
 			missing, missingName := missingDatabase(c, engine)
 
-			result := project.drift(c, 1, drifted, missing, clean)
+			result := project.drift(c, 2, drifted, missing, clean)
 
 			c.Assert(result.Stderr, qt.Equals, "")
 			c.Assert(result.Stdout, qt.Contains, "  - extra column drift_users.nickname\n")

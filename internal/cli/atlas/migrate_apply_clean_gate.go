@@ -5,6 +5,7 @@ import (
 	"io/fs"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/migrateclean"
@@ -31,6 +32,23 @@ type atlasMigrateApplyRefusalOperands struct {
 	// cleanScope is the catalog as it stood before this run prepared anything.
 	// See inspectThenPrepareApply for why it is read that early.
 	cleanScope migratecleanSnapshot
+	// keepsRepeatables is atlasCleanGateKeepsRepeatables for this run.
+	keepsRepeatables bool
+}
+
+// atlasCleanGateKeepsRepeatables reports whether the not-clean gate leaves out
+// the record of repeatable migrations beside the revision table. It does on a
+// run that reads R__ files as repeatable migrations, which writes that record,
+// and nowhere else.
+//
+// Every other run counts a table of that name as the pinned binary does, which
+// never creates one; leaving it out there would judge clean a database the
+// binary refuses. Strict mode always counts it. The ptah-compat process
+// refuses an enabled PTAH_ATLAS_REPEATABLE_MIGRATIONS under
+// PTAH_ATLAS_STRICT_COMPAT=1 before any command runs, but an embedded caller
+// hands the tree its policy directly, so the policy is read here too.
+func atlasCleanGateKeepsRepeatables(policy atlascompatpolicy.Policy, readsRepeatables bool) bool {
+	return readsRepeatables && !policy.IsStrictCE()
 }
 
 // migratecleanSnapshot is a catalog read that has happened but has not been
@@ -134,5 +152,7 @@ func checkConnectedDatabaseClean(ctx context.Context, operands atlasMigrateApply
 	if operands.cleanScope.err != nil {
 		return operands.cleanScope.err
 	}
-	return operands.cleanScope.scope.ForRevisions(operands.plan.RevisionTable()).Refusal()
+	scope := operands.cleanScope.scope.ForRevisions(operands.plan.RevisionTable())
+	scope.KeepsRepeatables = operands.keepsRepeatables
+	return scope.Refusal()
 }

@@ -60,9 +60,14 @@ inputs:
     required: false
     default: migrations
   schemas:
-    description: Comma-separated database schemas to inspect.
+    description: >-
+      Comma-separated database schemas to inspect. Leave the input out to let
+      db-url decide which schemas are read. A value the workflow sets to empty,
+      such as an unset repository variable, is refused, as an empty
+      PTAH_SCHEMAS is, rather than planning every schema the URL reaches. The
+      default is a marker no schema list uses; do not pass it.
     required: false
-    default: ""
+    default: "<from-url>"
   comment:
     description: Post or update a sticky pull request comment.
     required: false

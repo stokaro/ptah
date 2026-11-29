@@ -124,6 +124,23 @@ func TestNormalizeCommandError_RemapExplicitErrorWithoutDuplicateOutput(t *testi
 	c.Assert(stderr.String(), qt.Equals, "error: boom\n")
 }
 
+// A code the command owns keeps its value under a policy that narrows every
+// other failure, and is not printed again.
+func TestNormalizeCommandError_KeepsAnOwnedExitCode(t *testing.T) {
+	c := qt.New(t)
+
+	var stderr bytes.Buffer
+	cmd := &cobra.Command{Use: "atlas"}
+	cmd.SetErr(&stderr)
+	cmdutil.SetErrorCodePolicy(cmd, 1)
+
+	err := cmdutil.NormalizeCommandError(cmd, exitcode.Owned(2, errors.New("undecided")), 2)
+
+	c.Assert(err, qt.ErrorMatches, "undecided")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+	c.Assert(stderr.String(), qt.Equals, "")
+}
+
 func TestExactArgs_HappyPath(t *testing.T) {
 	c := qt.New(t)
 

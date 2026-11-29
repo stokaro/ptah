@@ -32,6 +32,13 @@ type RollbackVerifyOptions struct {
 	TargetVersion int64
 	// ProviderOptions are passed to the migration provider (e.g. dir format).
 	ProviderOptions []migrator.FSProviderOption
+	// RevisionTableFormat is the revision table layout the replay records the
+	// shadow database's history in; see [migrator.Migrator.WithRevisionTableFormat].
+	// Give it the layout the target run uses, so the replay keeps every version
+	// the target keeps: Atlas's table keeps a version that is not a number, such
+	// as the R an Atlas directory's R__view.sql carries, and Ptah's refuses it.
+	// The zero value is Ptah's layout.
+	RevisionTableFormat migrator.RevisionTableFormat
 	// ConnectTimeout bounds the shadow database connection attempt.
 	ConnectTimeout time.Duration
 	// SkipChecks waives the pre-migration checks the migration bodies carry,
@@ -132,8 +139,8 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 	if err != nil {
 		return fmt.Errorf("rollback verification failed: register migrations: %w", err)
 	}
-	mig = shadowdb.ReplayMigrator(lease, mig.WithSkipChecks(opts.SkipChecks).
-		WithValueRounding(opts.ValueRounding).WithAppliedHistoryReplay())
+	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).
+		WithSkipChecks(opts.SkipChecks).WithValueRounding(opts.ValueRounding).WithAppliedHistoryReplay())
 
 	// DropAllTables leaves the revision table behind, because it is metadata
 	// rather than part of the schema under test. Rows left in it name versions
@@ -160,4 +167,13 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 		return fmt.Errorf("rollback verification failed: roll back to version %d on shadow database: %w", opts.TargetVersion, err)
 	}
 	return nil
+}
+
+// withRevisionTableFormat returns mig recording its history in format, or mig
+// as it is for the zero value, which leaves the migrator's own default.
+func withRevisionTableFormat(mig *migrator.Migrator, format migrator.RevisionTableFormat) *migrator.Migrator {
+	if format == "" {
+		return mig
+	}
+	return mig.WithRevisionTableFormat(format)
 }

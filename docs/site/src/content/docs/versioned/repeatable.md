@@ -448,8 +448,7 @@ PTAH_ATLAS_REPEATABLE_MIGRATIONS=1 ptah-compat migrate apply --url "$DATABASE_UR
 The variable does not change `atlas.sum`. The community binary hashes every
 top-level `.sql` file, `R__` files included, and `ptah-compat migrate hash`
 writes the same file whatever the variable says, so `migrate validate` agrees
-with the community binary. Editing a repeatable migration needs `migrate hash`,
-as editing any file does.
+with the community binary. Editing a repeatable migration needs `migrate hash`.
 
 The revision table records the versioned files only. The record is
 `atlas_schema_revisions_repeatable`, beside `atlas_schema_revisions` and in the
@@ -457,7 +456,8 @@ same schema (`atlas_schema_revisions` on PostgreSQL unless `--revisions-schema`
 moves it). Native `ptah migrations up --revision-format atlas` keeps its record
 in the same place, `<revision table>_repeatable`. Its repair runs with the
 `ptah` binary and needs `--dir-format atlas --revision-format atlas`.
-Neither table makes `migrate apply` refuse a database as not clean.
+Unless the variable is set, `migrate apply` counts the record as a table it did
+not create.
 
 Both reports keep the Atlas-shaped part as the community binary prints it, and
 add the repeatable work after it, only when there is some:

@@ -712,6 +712,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			skipChecks:       resolvedOpts.skipChecks,
 			valueRounding:    resolvedOpts.valueRounding,
 			providerOptions:  settings.providerOptions,
+			revisionFormat:   revisionFormat,
 			trust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		}, emit); err != nil {
 			return err
@@ -722,6 +723,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			dirFormat: dirFormat,
 			atlasEnv:  resolvedOpts.atlasEnv, connectTimeout: settings.connectTimeout,
 			migrationsTable: migrationsTable, providerOptions: settings.providerOptions,
+			revisionFormat: revisionFormat,
 		}
 		derived, err := planRollback(cmd, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
 		if err != nil {
@@ -1375,6 +1377,9 @@ type shadowVerification struct {
 	// providerOptions are the rollback's own, so the shadow database runs each
 	// file the way the target will.
 	providerOptions []migrator.FSProviderOption
+	// revisionFormat is the target's revision table layout, so the shadow
+	// database keeps every version the target keeps.
+	revisionFormat migrator.RevisionTableFormat
 	// trust is the run's trust in the replayed SQL.
 	trust shadow.ReplayTrust
 }
@@ -1409,10 +1414,11 @@ func verifyRollbackOnShadow(
 			migrator.WithMigrationDirFormat(v.dirFormat),
 			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: v.atlasEnv}),
 		}, v.providerOptions...),
-		ConnectTimeout: v.connectTimeout,
-		SkipChecks:     v.skipChecks,
-		ValueRounding:  v.valueRounding,
-		Trust:          v.trust,
+		RevisionTableFormat: v.revisionFormat,
+		ConnectTimeout:      v.connectTimeout,
+		SkipChecks:          v.skipChecks,
+		ValueRounding:       v.valueRounding,
+		Trust:               v.trust,
 	})
 	if err != nil {
 		return err
@@ -1604,6 +1610,9 @@ type dynamicRollback struct {
 	// revisionsTable names the revision table this run was configured with,
 	// which the comparison leaves out.
 	revisionsTable string
+	// revisionFormat is the target's revision table layout, which the dev
+	// database's replay records its history in.
+	revisionFormat migrator.RevisionTableFormat
 	// exclude is the project's exclude list: the objects the derived plan
 	// leaves alone, as `schema apply` leaves them. excludeSources names where
 	// each selector was written.
@@ -1663,10 +1672,11 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 			migrator.WithMigrationDirFormat(r.dirFormat),
 			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: r.atlasEnv}),
 		}, r.providerOptions...),
-		ConnectTimeout: r.connectTimeout,
-		RevisionsTable: r.revisionsTable,
-		Exclude:        r.exclude,
-		ExcludeSources: r.excludeSources,
+		RevisionTableFormat: r.revisionFormat,
+		ConnectTimeout:      r.connectTimeout,
+		RevisionsTable:      r.revisionsTable,
+		Exclude:             r.exclude,
+		ExcludeSources:      r.excludeSources,
 		// The derived plan executes, as the plan of `schema apply` does, so a
 		// selector that protects nothing is refused before any statement runs.
 		RefuseUnmatchedExclude: !r.allowUnmatchedExclude,
@@ -1784,6 +1794,7 @@ type rollbackInputs struct {
 	connectTimeout  time.Duration
 	migrationsTable string
 	providerOptions []migrator.FSProviderOption
+	revisionFormat  migrator.RevisionTableFormat
 }
 
 func buildRollbackExecution(r rollbackRun, hook migrator.PreMigrationHook) rollbackExecution {
@@ -1816,6 +1827,7 @@ func newDynamicRollback(resolved options, opts *options, conn *dbschema.Database
 		excludeSources:        resolved.planExcludeSources,
 		allowUnmatchedExclude: resolved.allowUnmatchedExclude,
 		providerOptions:       in.providerOptions,
+		revisionFormat:        in.revisionFormat,
 		revisionsTable:        in.migrationsTable,
 	}
 }

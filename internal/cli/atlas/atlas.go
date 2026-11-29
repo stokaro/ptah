@@ -845,16 +845,16 @@ func atlasMigrateDownVerb() atlasVerb {
 			valuerounding.FlagName,
 		},
 		nativeProjectConfig: true,
-		flags: []atlasargs.Flag{
+		flags: atlasTargetEnvDisabled(atlasMigrateDownUnboundFlags, []atlasargs.Flag{
 			atlasargs.NativeString("url", "u", "Database URL", "db-url"),
 			atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
 			// Atlas uses --dev-url for dynamic down planning; Ptah replays and
 			// verifies the pre-planned rollback on the same throwaway database
 			// before touching the target (native --shadow-db).
 			atlasargs.NativeString("dev-url", "", "Dev database URL the rollback plan is verified on before applying it", "shadow-db"),
-			// The native name's variable, PTAH_TARGET, is read here as a value
-			// of --to-version, so the adapter sees every version it is given
-			// before it decides whether the run counts back instead.
+			// PTAH_TO_VERSION names the version on this surface. The native
+			// name's variable, PTAH_TARGET, is unbound on the target, so the
+			// forwarded run and the --format run stop at the same version.
 			atlasDownStopFlag("to-version", "Target version to roll back to", "target"),
 			// --to-tag resolves against the tags `ptah migrations tag` records
 			// in the database, not against a hosted registry. The waiver this
@@ -887,7 +887,7 @@ func atlasMigrateDownVerb() atlasVerb {
 			// --dev-url and compared against the live database, both locally
 			// (stokaro/ptah#1621).
 			atlasargs.NativeBool("plan", "", "Derive the rollback from the schema difference instead of running the down migrations", "plan"),
-		},
+		}),
 	}
 }
 
@@ -1430,7 +1430,7 @@ func newAtlasAdapterCommand(group string, verb atlasVerb) *cobra.Command {
 			atlasAdapterUse(verb),
 			verb.short,
 			verb.native,
-			atlasNativeHistoryOffTarget(atlasNativeEnvTarget(verb.factory, verb.flags)),
+			atlasPrefixOffTarget(atlasNativeHistoryOffTarget(atlasNativeEnvTarget(verb.factory, verb.flags)), verb.prefixArgs),
 			mapper,
 			verb.prefixArgs...,
 		)
@@ -1519,6 +1519,33 @@ func atlasNativeHistoryOffTarget(factory func() *cobra.Command) func() *cobra.Co
 			if target.Flags().Lookup(name) == nil {
 				continue
 			}
+			if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
+				panic(err)
+			}
+		}
+		return target
+	}
+}
+
+// atlasPrefixOffTarget returns factory with the environment binding disabled on
+// every flag prefixArgs names. The adapter types those flags on every forwarded
+// run, `--confirm` on `migrate down` and `--verify-sum` on `migrate ls`, so
+// their native variables decide nothing here; left bound, the target would
+// still check a present value and refuse a malformed PTAH_CONFIRM on a verb
+// that takes no such variable.
+func atlasPrefixOffTarget(factory func() *cobra.Command, prefixArgs []string) func() *cobra.Command {
+	var names []string
+	for _, arg := range prefixArgs {
+		name, isFlag := strings.CutPrefix(arg, "--")
+		if !isFlag {
+			continue
+		}
+		name, _, _ = strings.Cut(name, "=")
+		names = append(names, name)
+	}
+	return func() *cobra.Command {
+		target := factory()
+		for _, name := range names {
 			if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
 				panic(err)
 			}
@@ -1621,7 +1648,12 @@ func registerAtlasFlags(cmd *cobra.Command, flags []atlasargs.Flag) {
 				panic(err)
 			}
 		}
-		if flag.NativeName != "" {
+		// A target whose binding of the native flag is disabled reads nothing,
+		// and unless the adapter reads the variable itself, as it does for a
+		// flag marked NativeEnv, nothing on the command does. Recorded, the
+		// variable would be refused under strict mode on every command of the
+		// tree, though no run reads it.
+		if flag.NativeName != "" && (flag.NativeEnv || !flag.TargetEnvDisabled) {
 			if err := cmdflags.AddForwardedEnvBinding(
 				cmd.Flags(),
 				flag.Name,

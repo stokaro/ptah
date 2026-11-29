@@ -140,8 +140,10 @@ export PTAH_DRY_RUN=true
 ptah migrations up --db-url "$DATABASE_URL" --migrations-dir ./migrations
 ```
 
-An explicit CLI flag wins without reading its environment twin. Ptah validates
-a malformed non-empty value before command hooks or database work.
+An explicit CLI flag wins over its environment twin, but the twin is still
+read: a boolean or unsigned value that does not parse is refused even when the
+flag is given, on `ptah` and `ptah-compat` alike. Ptah validates the value
+before command hooks or database work.
 
 **Verify**
 

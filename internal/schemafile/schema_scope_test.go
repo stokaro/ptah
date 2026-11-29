@@ -347,7 +347,7 @@ func TestLoadPath_RequestedSchemas_HappyPath(t *testing.T) {
 
 			got, err := schemafile.LoadPath(c.Context(), path, schemafile.Options{
 				YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "postgres",
-				RequestedSchemas: test.requested, RefuseUnrequestedSchemas: true,
+				RequestedSchemas: test.requested, UnrequestedSchemas: schemafile.RefuseUnrequestedSchemas,
 			})
 
 			c.Assert(err, qt.IsNil)
@@ -380,7 +380,7 @@ func TestLoadPath_RequestedSchemas_FailurePath(t *testing.T) {
 
 			got, err := schemafile.LoadPath(c.Context(), path, schemafile.Options{
 				YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "postgres",
-				RequestedSchemas: test.requested, RefuseUnrequestedSchemas: true,
+				RequestedSchemas: test.requested, UnrequestedSchemas: schemafile.RefuseUnrequestedSchemas,
 			})
 
 			c.Assert(err, qt.ErrorMatches, `schema "`+test.wantSchema+`" from paths \[".*schema\.hcl"\] is not requested \(all schemas in HCL must be requested\)`)
@@ -402,7 +402,7 @@ func TestLoadSources_RequestedSchemas_NamesEverySource(t *testing.T) {
 
 	got, err := schemafile.LoadSources(c.Context(), []schemafile.Source{{URL: first}, {URL: second}}, schemafile.Options{
 		YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "postgres",
-		RequestedSchemas: []string{"public"}, RefuseUnrequestedSchemas: true,
+		RequestedSchemas: []string{"public"}, UnrequestedSchemas: schemafile.RefuseUnrequestedSchemas,
 	})
 
 	c.Assert(err, qt.ErrorMatches, `schema "app" from paths \[".*first\.hcl" ".*second\.hcl"\] is not requested .*`)
@@ -425,4 +425,84 @@ func TestLoadPath_RequestedSchemas_ARunThatDoesNotRefuse(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.IsNotNil)
+}
+
+// TestLoadPath_UnnarrowableSchemas_HappyPath loads what RefuseUnnarrowableSchemas
+// keeps: a block outside the selection on an engine with schemas to choose from,
+// where the read narrows to the selection, and a single-namespace document whose
+// namespace the selection names. NarrowToRequestedSchemas refuses nothing on any
+// engine.
+func TestLoadPath_UnnarrowableSchemas_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, dialect, body string
+		requested           []string
+		policy              schemafile.UnrequestedSchemaPolicy
+	}{
+		{
+			name: "PostgreSQL narrows", dialect: "postgres", body: "schema \"app\" {\n}\n",
+			requested: []string{"public"}, policy: schemafile.RefuseUnnarrowableSchemas,
+		},
+		{
+			name: "MySQL narrows", dialect: "mysql", body: "schema \"app\" {\n}\n",
+			requested: []string{"other"}, policy: schemafile.RefuseUnnarrowableSchemas,
+		},
+		{
+			name: "SQLite, the namespace requested", dialect: "sqlite", body: "schema \"main\" {\n}\n",
+			requested: []string{"main"}, policy: schemafile.RefuseUnnarrowableSchemas,
+		},
+		{
+			name: "SQLite, the namespace beside another name", dialect: "sqlite", body: "schema \"main\" {\n}\n",
+			requested: []string{"main", "other"}, policy: schemafile.RefuseUnnarrowableSchemas,
+		},
+		{
+			name: "SQLite under the narrowing policy", dialect: "sqlite", body: "schema \"main\" {\n}\n",
+			requested: []string{"other"}, policy: schemafile.NarrowToRequestedSchemas,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(path, []byte(test.body), 0o600), qt.IsNil)
+			runtime := builtintest.Runtime()
+
+			got, err := schemafile.LoadPath(c.Context(), path, schemafile.Options{
+				YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: test.dialect,
+				RequestedSchemas: test.requested, UnrequestedSchemas: test.policy,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.IsNotNil)
+		})
+	}
+}
+
+// TestLoadPath_UnnarrowableSchemas_FailurePath refuses a single-namespace
+// document whose namespace the selection leaves out, in the community binary's
+// words: the read describes that namespace whatever the selection names, so
+// narrowing cannot take it out.
+func TestLoadPath_UnnarrowableSchemas_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		requested []string
+	}{
+		{name: "another name", requested: []string{"other"}},
+		{name: "another spelling", requested: []string{"MAIN"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(path, []byte("schema \"main\" {\n}\n"), 0o600), qt.IsNil)
+			runtime := builtintest.Runtime()
+
+			got, err := schemafile.LoadPath(c.Context(), path, schemafile.Options{
+				YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "sqlite",
+				RequestedSchemas: test.requested, UnrequestedSchemas: schemafile.RefuseUnnarrowableSchemas,
+			})
+
+			c.Assert(err, qt.ErrorMatches, `schema "main" from paths \[".*schema\.hcl"\] is not requested \(all schemas in HCL must be requested\)`)
+			c.Assert(got, qt.IsNil)
+		})
+	}
 }

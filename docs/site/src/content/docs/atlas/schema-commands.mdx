@@ -237,7 +237,11 @@ schema scoping, and outranks the URL's scope: naming a schema that does not
 exist renders an empty document rather than falling back to the connection's
 own schema. SQLite has the one namespace `main`, and `--schema` does not narrow
 it, as on Atlas CE: an empty database renders `schema "main" {}` with any
-`--schema` value.
+`--schema` value. An HCL document is described by reading it back from the dev
+database, so on SQLite `--schema other` cannot leave out the `schema "main"` it
+declares. `ptah-compat` refuses that run in Atlas CE's words, `schema "main"
+from paths ["schema.hcl"] is not requested (all schemas in HCL must be
+requested)`, rather than describe `main`.
 
 Every verb reads a `--schema` value as one line of comma-separated fields, as
 Atlas CE does. `-s one,two` names two schemas, `-s '"a,b"'` names the one schema

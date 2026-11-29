@@ -182,14 +182,11 @@ type Options struct {
 
 	// RequestedSchemas names the schemas a run selected, one name per value: the
 	// surface that read the flag has already split its value, so a comma is part
-	// of the name it appears in. RefuseUnrequestedSchemas holds an HCL
-	// desired state to them: a top-level `schema` block outside them is refused in
-	// the pinned Atlas community binary's words, measured on v1.3.0. A default
-	// compatibility run narrows the document to the selection instead, which is
-	// the capability strict mode leaves out. A SQL document is not held to it, on
-	// either binary. An empty selection refuses nothing.
-	RequestedSchemas         []string
-	RefuseUnrequestedSchemas bool
+	// of the name it appears in. UnrequestedSchemas says what happens to a
+	// top-level HCL `schema` block outside them. A SQL document is not held to
+	// the selection, on either binary. An empty selection refuses nothing.
+	RequestedSchemas   []string
+	UnrequestedSchemas UnrequestedSchemaPolicy
 
 	// collect gathers the top-level `schema` blocks of every HCL file one load
 	// reached, so the [Options.SchemaScope] gate counts the whole desired state
@@ -292,11 +289,35 @@ func gateSchemaScope(ctx context.Context, opts Options, paths []string, load fun
 	return db, nil
 }
 
+// UnrequestedSchemaPolicy is what a load does with a top-level HCL `schema` block
+// outside [Options.RequestedSchemas]. A refusal uses the pinned Atlas community
+// binary's words, measured on v1.4.0: `schema "main" from paths ["schema.hcl"] is
+// not requested (all schemas in HCL must be requested)`.
+type UnrequestedSchemaPolicy int
+
+const (
+	// NarrowToRequestedSchemas loads the block and refuses nothing. The read
+	// that describes the desired state then keeps the requested schemas only.
+	NarrowToRequestedSchemas UnrequestedSchemaPolicy = iota
+	// RefuseUnnarrowableSchemas narrows as [NarrowToRequestedSchemas] does where
+	// the engine has schemas to choose from, and refuses the block on an engine
+	// with a single namespace ([descriptor.SchemaSelectionSingle]). It is for a
+	// run that describes the document by reading it back from a database, as
+	// the default compatibility `schema inspect` does: on such an engine the
+	// read describes the one namespace whatever the selection names, so
+	// accepting the block would ignore the selection rather than narrow to it.
+	RefuseUnnarrowableSchemas
+	// RefuseUnrequestedSchemas refuses every block outside the selection, as the
+	// community binary does on every engine. Strict compatibility selects it.
+	RefuseUnrequestedSchemas
+)
+
 // checkRequestedSchemas refuses a top-level `schema` block outside
-// [Options.RequestedSchemas], on a run that holds the document to them. paths are
-// the sources the run named, as the community binary lists them.
+// [Options.RequestedSchemas], where [Options.UnrequestedSchemas] says the run
+// cannot narrow to them. paths are the sources the run named, as the community
+// binary lists them.
 func (o Options) checkRequestedSchemas(blocks []atlashcl.SchemaBlock, paths []string) error {
-	if !o.RefuseUnrequestedSchemas || len(o.RequestedSchemas) == 0 {
+	if len(o.RequestedSchemas) == 0 || !o.refusesUnrequestedSchemas() {
 		return nil
 	}
 	for _, block := range blocks {
@@ -305,6 +326,20 @@ func (o Options) checkRequestedSchemas(blocks []atlashcl.SchemaBlock, paths []st
 		}
 	}
 	return nil
+}
+
+// refusesUnrequestedSchemas reports whether [Options.UnrequestedSchemas] refuses
+// a block outside the selection on this run's dialect.
+func (o Options) refusesUnrequestedSchemas() bool {
+	switch o.UnrequestedSchemas {
+	case RefuseUnrequestedSchemas:
+		return true
+	case RefuseUnnarrowableSchemas:
+		described, _ := platform.Lookup(o.Dialect)
+		return described.Schemas.Selection == descriptor.SchemaSelectionSingle
+	default:
+		return false
+	}
 }
 
 // checkSchemaScope refuses a desired state that declares more schemas than the
