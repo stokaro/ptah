@@ -236,6 +236,13 @@ place, and the new start takes effect only where the sequence is created. A
 declared start it has not reached, above `LAST_NUMBER` for an ascending
 sequence, is a change, and the plan refuses it rather than move the counter.
 
+A sequence declared with a cache of 0 is written `NOCACHE`, and a SQL schema
+file for Oracle may write `NOCACHE` itself. Oracle stores it as a
+`CACHE_SIZE` of 0, which is how the read reports it and how `schema inspect`
+writes it back. Oracle answers `CACHE 0` and `CACHE 1` with `ORA-04010`, so a
+declared cache of 1 or below 0 is refused before anything runs: declare 0 for
+`NOCACHE`, or 2 or more. Measured on 21.3 and 23.26.3.
+
 ## What the 23 and 21 lines do differently
 
 The `IF [NOT] EXISTS` guards are a 23-line feature. On 21 they are refused, and

@@ -314,7 +314,7 @@ END;`,
 			},
 			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
-			Statements: descriptor.StatementGrammar{UserTypes: true},
+			Statements: descriptor.StatementGrammar{UserTypes: true, SequenceNoCache: true},
 			Forms: descriptor.StatementForms{
 				// The object privileges of more than one word on a table, a
 				// view and a sequence, as TABLE_PRIVILEGE_MAP lists them on

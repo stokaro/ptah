@@ -577,8 +577,11 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if node.IfNotExists {
 		create += r.createGuard()
 	}
-	parts := []string{create, escapeQualifiedIdentifier(node.Name)}
-	parts = append(parts, sequenceOptions(node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, &node.Cycle)...)
+	options, err := sequenceOptions(node.Name, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, &node.Cycle)
+	if err != nil {
+		return err
+	}
+	parts := append([]string{create, escapeQualifiedIdentifier(node.Name)}, options...)
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
 }
@@ -594,7 +597,10 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		// cannot silently renumber a key column.
 		return unsupportedFeaturef("ALTER SEQUENCE %s: changing the start counter is not rendered for Oracle", node.Name)
 	}
-	options := sequenceOptions(nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
+	options, err := sequenceOptions(node.Name, nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
+	if err != nil {
+		return err
+	}
 	if len(options) == 0 {
 		return nil
 	}
