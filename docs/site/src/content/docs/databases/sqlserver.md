@@ -1201,15 +1201,17 @@ not run such a `DENY` without the role, so the plan cannot tell which `DENY`
 they added. The lines name every `DENY` of the database that the target
 version does not declare, whoever added it. The run exits 0.
 
-A permission on another securable class, such as a role, a user, a type or a
-certificate, is outside the schema. The read keeps it out of the grants it
-compares, so no plan grants, denies or revokes it, and names it the way the
-statement that gives it does: `schema compare` lists it under the report, and
-`db read`, `schema apply`, `schema diff` and `migrations plan` warn on
-standard error:
+A permission on the database itself, such as `GRANT CREATE TABLE TO app` or
+`GRANT EXECUTE TO app`, and a permission on another securable class, such as
+a role, a user, a type or a certificate, are outside the schema. The read keeps
+each out of the grants it compares, so no plan grants, denies or revokes it,
+and names it the way the statement that gives it does: `schema compare` lists
+it under the report, and `db read`, `schema apply`, `schema diff`,
+`migrations plan` and `migrations generate` warn on standard error and compare
+the rest:
 
 ```text
-warning: permission "GRANT ALTER ON ROLE::auditor TO app" in the database is left out: Ptah compares permissions on the database, a schema, an object or a column, and no permission on another securable class, so no plan grants, denies or revokes it
+warning: permission "GRANT ALTER ON ROLE::auditor TO app" in the database is left out: Ptah compares permissions on a schema, an object or a column, and no permission on the database or on another securable class, so no plan grants, denies or revokes it
 ```
 
 A class the read cannot name, such as an external language, is named by its

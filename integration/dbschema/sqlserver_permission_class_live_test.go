@@ -63,6 +63,9 @@ var sqlServerPermissionClassFixture = []string{
 	"GRANT SELECT ON SCHEMA::app TO r",
 	"GRANT SELECT ON dbo.u TO r",
 	"GRANT EXECUTE ON dbo.p TO r",
+	"GRANT CREATE TABLE TO r",
+	"DENY CREATE VIEW TO r",
+	"GRANT EXECUTE TO r",
 }
 
 // TestSQLServerLiveReaderNamesEachPermissionClass reads a permission on each
@@ -72,10 +75,10 @@ var sqlServerPermissionClassFixture = []string{
 // spaces overlap: OBJECT_NAME of a schema_id or of a role's principal_id names
 // a system object, so a read that named every major_id as an object read
 // `GRANT ALTER ON ROLE::rb_other` as a grant on sysclones and a grant on a
-// type under no name. The schema models permissions on the database, a
-// schema, an object and a column; a permission on any other class is kept out
-// of the grants a comparison reads and reported as the statement that gives
-// it. A grant on a schema, a table and a procedure is read under its name,
+// type under no name. The schema models permissions on a schema, an object
+// and a column; a permission on the database itself or on any other class is
+// kept out of the grants a comparison reads and reported as the statement
+// that gives it, which names the database with no ON. A grant on a schema, a table and a procedure is read under its name,
 // with the owner of its securable, which a statement run by sysadmin names as
 // its grantor.
 //
@@ -97,8 +100,8 @@ func TestSQLServerLiveReaderNamesEachPermissionClass(t *testing.T) {
 		{Role: "r", Privilege: "SELECT", ObjectType: "TABLE", Schema: "dbo", ObjectName: "u", GrantedBy: "rb_u", ObjectOwner: "rb_u"},
 		{Role: "r", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: "app", GrantedBy: "rb_u", ObjectOwner: "rb_u"},
 	})
-	reason := "Ptah compares permissions on the database, a schema, an object or a column, " +
-		"and no permission on another securable class, so no plan grants, denies or revokes it"
+	reason := "Ptah compares permissions on a schema, an object or a column, " +
+		"and no permission on the database or on another securable class, so no plan grants, denies or revokes it"
 	unmodeled := func(name string) catalog.UnmodeledObject {
 		return catalog.UnmodeledObject{Kind: "permission", Name: name, Reason: reason}
 	}
@@ -117,6 +120,9 @@ func TestSQLServerLiveReaderNamesEachPermissionClass(t *testing.T) {
 		unmodeled("GRANT CONTROL ON FULLTEXT STOPLIST::sl TO r"),
 		unmodeled("GRANT CONTROL ON SEARCH PROPERTY LIST::spl TO r"),
 		unmodeled("GRANT CONTROL ON DATABASE SCOPED CREDENTIAL::dc TO r"),
+		unmodeled("GRANT CREATE TABLE TO r"),
+		unmodeled("DENY CREATE VIEW TO r"),
+		unmodeled("GRANT EXECUTE TO r"),
 		unmodeled("GRANT EXECUTE ON TYPE::dbo.money_t TO r WITH GRANT OPTION"),
 		unmodeled("GRANT IMPERSONATE ON USER::rb_u TO r"),
 		unmodeled("GRANT SEND ON SERVICE::sv TO r"),

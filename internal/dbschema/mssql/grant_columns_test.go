@@ -213,7 +213,7 @@ func TestReader_ReadsTheOwnerOfEachSecurable_HappyPath(t *testing.T) {
 // securable's name.
 func answeringUnmodeledPermissions(rows [][]driver.Value) dbtest.QueryHandler {
 	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-		if !strings.Contains(query, "pe.class NOT IN (0, 1, 3)") {
+		if !strings.Contains(query, "pe.class NOT IN (1, 3)") {
 			return dbtest.QueryResult{}, nil
 		}
 		return dbtest.QueryResult{
@@ -224,14 +224,18 @@ func answeringUnmodeledPermissions(rows [][]driver.Value) dbtest.QueryHandler {
 }
 
 // TestReader_ReportsAPermissionOnAnUnmodeledClass_HappyPath keeps a permission
-// on a role, a user, a type or a certificate out of the grants and reports it
-// as the statement that gives it, by the securable's own name: read with the
-// object or schema name of its major_id, a grant on a role reads as a grant on
-// sysclones. A class the read cannot name is named by its major_id. A
-// principal's trailing spaces, which the server ignores, are left out.
+// on the database, a role, a user, a type or a certificate out of the grants
+// and reports it as the statement that gives it, by the securable's own name:
+// read with the object or schema name of its major_id, a grant on a role reads
+// as a grant on sysclones. A permission on the database is named with no ON,
+// as a statement names it. A class the read cannot name is named by its
+// major_id. A principal's trailing spaces, which the server ignores, are left
+// out.
 func TestReader_ReportsAPermissionOnAnUnmodeledClass_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringUnmodeledPermissions([][]driver.Value{
+		{int64(0), "DATABASE", int64(0), "CREATE TABLE", "GRANT", "app", "", "", ""},
+		{int64(0), "DATABASE", int64(0), "EXECUTE", "DENY", "app", "", "", ""},
 		{int64(4), "DATABASE_PRINCIPAL", int64(6), "ALTER", "GRANT", "app", "R", "", "auditor"},
 		{int64(4), "DATABASE_PRINCIPAL", int64(9), "ALTER", "GRANT", "app", "A", "", "reporting"},
 		{int64(4), "DATABASE_PRINCIPAL", int64(7), "IMPERSONATE", "GRANT", "app", "S", "", "worker"},
@@ -245,9 +249,11 @@ func TestReader_ReportsAPermissionOnAnUnmodeledClass_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(live.Grants, qt.HasLen, 0)
-	reason := "Ptah compares permissions on the database, a schema, an object or a column, " +
-		"and no permission on another securable class, so no plan grants, denies or revokes it"
+	reason := "Ptah compares permissions on a schema, an object or a column, " +
+		"and no permission on the database or on another securable class, so no plan grants, denies or revokes it"
 	c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{
+		{Kind: "permission", Name: "GRANT CREATE TABLE TO app", Reason: reason},
+		{Kind: "permission", Name: "DENY EXECUTE TO app", Reason: reason},
 		{Kind: "permission", Name: "GRANT ALTER ON ROLE::auditor TO app", Reason: reason},
 		{Kind: "permission", Name: "GRANT ALTER ON APPLICATION ROLE::reporting TO app", Reason: reason},
 		{Kind: "permission", Name: "GRANT IMPERSONATE ON USER::worker TO app", Reason: reason},
