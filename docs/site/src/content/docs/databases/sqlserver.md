@@ -1061,6 +1061,13 @@ schema and on an object alike. So what `ptah db read` writes for them reads
 back, and a plan against the database it came from is empty. Measured on SQL
 Server 2025.
 
+SQL Server has no `ALL` permission on a schema: a `GRANT`, a `REVOKE` or a
+`DENY` of `ALL` on `SCHEMA::` fails with Msg 4623. Ptah refuses such a
+declaration before anything runs, so an apply stops with no statement sent,
+and the schema lists the permissions it means, such as `SELECT`, `INSERT`,
+`UPDATE`, `DELETE`, `EXECUTE` or `VIEW DEFINITION`. `ALL` on a table, a view
+or a routine stays as written.
+
 ## Denying a permission
 
 `DENY SELECT ON dbo.t TO reader` withholds a permission from the grantee and
