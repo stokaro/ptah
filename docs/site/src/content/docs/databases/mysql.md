@@ -2071,6 +2071,12 @@ started with `lower_case_table_names=1`, a URL may spell the database in any
 case: the server folds the name, and the read describes the database under the
 name the server gives it.
 
+Under every setting, accents count. The server keeps `áb_c` and `ab_c` apart
+and reaches neither through the other, while the privilege views compare names
+without regard to accents. A read of `ab_c` reports no grant on `áb_c`, and a
+declared revoke on a table of `ab_c` is not refused because of such a grant.
+Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+
 On a server started with `lower_case_table_names` 1 or 2, a schema file may
 spell a database or a table in any case too. The comparison matches each name
 to the spelling the server holds: a table, view, routine, trigger, foreign key,
@@ -2134,9 +2140,19 @@ An `--include` or `--exclude` pattern follows the same rule. On a server that
 folds names, `--exclude Sales.u` and `--exclude sales.U` both name the table
 `sales.u`, as the server reads it, and `--include T` selects `t`. Both names are
 lowered by the server's table, so `--include ß` selects `ß` and not `ẞ`, and
-`ſ` still matches only `ſ`. A read that holds two names this rule lowers to one
-shows a server that lowers by another table, and a selector that meets both is
-refused rather than applied to each.
+`ſ` still matches only `ſ`.
+
+A server that folds names holds two names that lower to one only when
+`lower_case_table_names` was raised after both were created. MariaDB starts on
+such a data directory, and MySQL refuses to start on it. The server then
+reaches the lowered name by either spelling: with `NM2` beside `nm2`, `DROP
+DATABASE NM2` drops `nm2` and every table in it. So a run whose selection
+covers both names is refused before anything is planned, and the error names
+both. The selection can be a `--schemas` name, an `--include` or `--exclude`
+pattern, or no selector at all, which covers every name the server holds. Drop
+or rename all but one of the names under the setting they were created with,
+or select neither. Measured on MariaDB 12.3.3 started again with
+`lower_case_table_names=1`.
 
 With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
 `sales.u`. A pattern that names nothing is refused by the apply, as it refuses
