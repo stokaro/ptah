@@ -29,6 +29,7 @@
 package sqlcompound
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -61,6 +62,14 @@ type State struct {
 	pendingBody bool
 	// pendingCompound holds a trigger's COMPOUND until the TRIGGER after it.
 	pendingCompound bool
+	// headerParens counts the parentheses open in a PL/SQL unit's header,
+	// whose parameters may hold an AS or an IS that opens nothing, as the AS
+	// of a default's CAST(1 AS NUMBER) does.
+	headerParens int
+	// headerCondition records a conditional compilation $IF or $ELSIF in a
+	// PL/SQL unit's header whose $THEN has not been read, so an IS NULL in
+	// the condition opens nothing.
+	headerCondition bool
 	// begun records that the statement has a word or a punctuation token, so
 	// a PL/SQL BEGIN or DECLARE read later does not open an anonymous block.
 	begun bool
@@ -282,12 +291,10 @@ func (s *State) transactSQLWord(value string) {
 }
 
 // Symbol feeds one punctuation token, such as `{` or `)`. YQL reads the
-// braces around a lambda's body. Inside a PL/SQL unit, PL/SQL reads
-// parentheses, inside which an IS or an AS opens no block. For every other
-// grammar, and before a PL/SQL unit's body opens, it does nothing: a
-// standalone routine's parameters hold no IS or AS that could open its body
-// early and still compile, since a call spec, the one body an early opening
-// would leave open, takes no parameter default.
+// braces around a lambda's body. PL/SQL reads parentheses, in a unit's header
+// and inside its body, and an IS or an AS inside them opens nothing: a
+// parameter's default may be CAST(1 AS NUMBER), and an IS NULL may stand in
+// a condition. For every other grammar it does nothing.
 func (s *State) Symbol(value string) {
 	s.begun = true
 	switch {
@@ -295,6 +302,20 @@ func (s *State) Symbol(value string) {
 		s.yql.symbol(value)
 	case s.plsqlBody:
 		s.blocks.symbol(value)
+	case s.plsql() && (s.createPrefix == createPrefixCreateObject || s.createPrefix == createPrefixCreateObjectBeforeBody):
+		s.headerParens = parenDepth(s.headerParens, value)
+	}
+}
+
+// parenDepth is the depth of parentheses after value, read at depth.
+func parenDepth(depth int, value string) int {
+	switch value {
+	case "(":
+		return depth + 1
+	case ")":
+		return max(depth-1, 0)
+	default:
+		return depth
 	}
 }
 
@@ -388,6 +409,17 @@ func (s *State) observePLSQLBeforeBody(value string) {
 		}
 		s.openPLSQL(true)
 		s.blocks.word(value)
+		return
+	}
+	// A conditional compilation directive's condition, written between $IF
+	// or $ELSIF and $THEN, opens nothing: $IF $$debug IS NULL $THEN AUTHID
+	// CURRENT_USER $END is a header clause. Neither does an IS or an AS
+	// inside the parameters.
+	if s.headerCondition || value == "$IF" || value == "$ELSIF" {
+		s.headerCondition = value != "$THEN"
+		return
+	}
+	if s.headerParens > 0 {
 		return
 	}
 	// PL/SQL opens a routine body with IS or AS, and what follows may be a
@@ -602,9 +634,14 @@ func (s State) plsqlRoutineObject() bool {
 // EACH ROW, written as the first word of a declaration in the trigger's own
 // section, opens a block with its IS, closed by END BEFORE STATEMENT.
 //
-// A conditional compilation directive's $IF, $THEN, $ELSE and $END are words
-// of their own to every scanner that feeds this state, never IF or END, so
-// they open and close nothing.
+// A conditional compilation directive's $IF, $THEN, $ELSIF, $ELSE, $END and
+// $ERROR are words of their own to every scanner that feeds this state, never
+// IF or END, and they open and close no block. The server compiles one branch
+// of a $IF and drops the rest, so each branch is read from the state the $IF
+// found, and the code after $END is read from the state the last branch left:
+// a FUNCTION after $END starts a declaration when one could start before the
+// $IF, whatever the branches hold. A condition, between $IF or $ELSIF and
+// $THEN, and an error message, between $ERROR and its $END, are not code.
 type plsqlBlocks struct {
 	// open holds one entry per open block, the innermost last, true while
 	// the block is still in its declaration section.
@@ -638,6 +675,83 @@ type plsqlBlocks struct {
 	compound bool
 	// inline is how much of an inline MLE call spec's head has been read.
 	inline inlineStage
+	// directive is what a conditional compilation directive left to read:
+	// its condition or its error message.
+	directive directiveStage
+	// branches holds, for each $IF open, the innermost last, the state the
+	// $IF found, which each of its branches is read from.
+	branches []plsqlBlocks
+}
+
+// directiveStage is the part of a conditional compilation directive being
+// read; see [plsqlBlocks].
+type directiveStage int
+
+const (
+	directiveNone directiveStage = iota
+	// directiveCondition reads the condition of a $IF or a $ELSIF, up to
+	// its $THEN.
+	directiveCondition
+	// directiveMessage reads the message of a $ERROR, up to its $END.
+	directiveMessage
+)
+
+// directiveWord reads value as a word of a conditional compilation
+// directive, and reports whether it was one; see [plsqlBlocks].
+func (b *plsqlBlocks) directiveWord(value string) bool {
+	switch b.directive {
+	case directiveCondition:
+		if value == "$THEN" {
+			b.directive = directiveNone
+		}
+		return true
+	case directiveMessage:
+		if value == "$END" {
+			b.directive = directiveNone
+		}
+		return true
+	}
+	switch value {
+	case "$IF":
+		b.branches = append(b.branches, b.branchStart())
+		b.directive = directiveCondition
+	case "$ELSIF":
+		b.restartBranch()
+		b.directive = directiveCondition
+	case "$ELSE":
+		b.restartBranch()
+	case "$END":
+		if last := len(b.branches) - 1; last >= 0 {
+			b.branches = b.branches[:last]
+		}
+	case "$ERROR":
+		b.directive = directiveMessage
+	default:
+		return false
+	}
+	return true
+}
+
+// branchStart is a copy of the state that a branch of a $IF read now starts
+// from.
+func (b *plsqlBlocks) branchStart() plsqlBlocks {
+	start := *b
+	start.open = slices.Clone(b.open)
+	start.branches = nil
+	return start
+}
+
+// restartBranch returns to the state the innermost $IF found, so the branch
+// that starts now is read as if the ones before it were not there.
+func (b *plsqlBlocks) restartBranch() {
+	last := len(b.branches) - 1
+	if last < 0 {
+		return
+	}
+	branches := b.branches
+	*b = branches[last]
+	b.open = slices.Clone(b.open)
+	b.branches = branches
 }
 
 // inlineStage follows the head of an inline MLE call spec, MLE LANGUAGE
@@ -686,6 +800,9 @@ func (b *plsqlBlocks) inlineWord(value string) bool {
 }
 
 func (b *plsqlBlocks) word(value string) {
+	if b.directiveWord(value) {
+		return
+	}
 	previous := b.previous
 	b.previous = value
 	b.words++

@@ -737,7 +737,16 @@ declaration in a declaration section, after modifiers such as `MEMBER` or
 `CONSTRUCTOR`. SQL reserves neither word, so a statement in a body may select a
 column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
 its last `END`. A `CASE` expression followed by an operator, as in `CASE ... END
-|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another.
+|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another. An
+`AS` or an `IS` inside a unit's parameters, such as the `AS` of `CAST(1 AS
+NUMBER)` in a default, opens nothing.
+
+A conditional compilation directive opens and closes no block. The server
+compiles one branch of a `$IF ... $THEN ... $ELSIF ... $ELSE ... $END`, so
+each branch is read from the point where the `$IF` stands. A subprogram after
+`$END` is a declaration, as it would be with no directive before it. Each
+branch may also hold its own header for one body. A condition, and the message
+of `$ERROR ... $END`, are not read as code.
 
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
