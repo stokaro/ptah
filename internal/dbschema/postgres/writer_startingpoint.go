@@ -26,7 +26,10 @@ func (w *PostgreSQLWriter) CaptureStartingPoint(ctx context.Context) (*pgsnapsho
 }
 
 // returnToStartingPoint returns the database to kept.StartingPoint in one
-// transaction, and refuses to commit a database that does not match it.
+// transaction, and refuses to commit a database that does not match it. On a
+// server whose cleanup runs outside a transaction it runs on one session and
+// refuses with what it ran already applied; see
+// [postgresCleanupCapabilities.cleansOutsideTransaction].
 //
 // It drops a publication the run created and refuses any other
 // database-scoped object the run created, as every realm cleanup does, a
@@ -36,18 +39,19 @@ func (w *PostgreSQLWriter) CaptureStartingPoint(ctx context.Context) (*pgsnapsho
 // different state without saying so. The checks on the starting point run
 // again after the statements, since a CASCADE drop of something the run added
 // can take a starting-point object that the run made depend on it.
-func (w *PostgreSQLWriter) returnToStartingPoint(ctx context.Context, kept dbreset.Kept) (resultErr error) {
-	tx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() {
-		finishPostgresCleanupTransaction(tx, &resultErr)
-	}()
-	capabilities, err := inspectCleanupCapabilities(ctx, tx)
-	if err != nil {
-		return err
-	}
+func (w *PostgreSQLWriter) returnToStartingPoint(ctx context.Context, kept dbreset.Kept) error {
+	return w.inCleanupSession(ctx, func(tx cleanupConn, capabilities postgresCleanupCapabilities) error {
+		return w.returnToStartingPointOver(ctx, tx, kept, capabilities)
+	})
+}
+
+// returnToStartingPointOver is [PostgreSQLWriter.returnToStartingPoint] over tx.
+func (w *PostgreSQLWriter) returnToStartingPointOver(
+	ctx context.Context,
+	tx cleanupConn,
+	kept dbreset.Kept,
+	capabilities postgresCleanupCapabilities,
+) error {
 	if w.readsDatabaseArtifacts(capabilities) {
 		if err := settleDatabaseScopedArtifacts(ctx, tx, kept); err != nil {
 			return err
@@ -83,9 +87,6 @@ func (w *PostgreSQLWriter) returnToStartingPoint(ctx context.Context, kept dbres
 		if err := verifyKeptDatabaseScopedArtifacts(ctx, tx, kept.Artifacts); err != nil {
 			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 	return nil
 }

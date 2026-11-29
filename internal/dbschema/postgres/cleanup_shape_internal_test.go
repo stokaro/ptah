@@ -7,6 +7,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/dbschema/dbtest"
 )
 
 // viewOrderingRow is one server shape and what its cleanup query may contain.
@@ -125,31 +128,43 @@ func TestCollectAllObjectsKeepsTheKeptExtensionsPolicies(t *testing.T) {
 	c.Assert(policies, qt.Contains, "owned.objid = c.oid")
 }
 
-// beganTx records whether the cleanup asked for a transaction. It is the only
-// offline way to tell the two paths apart: both fail on the fake runner, and
-// the difference is which call they made first.
-var beganTx bool
+// versionOnly answers SELECT version() with version and refuses every other
+// query, so a cleanup stops at its first catalog read, inside its transaction
+// where it took one.
+func versionOnly(version string) dbtest.QueryHandler {
+	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		if query != "SELECT version()" {
+			return dbtest.QueryResult{}, errors.New("no catalog behind this fake")
+		}
+		return dbtest.QueryResult{Columns: []string{"version"}, Rows: [][]driver.Value{{version}}}, nil
+	}
+}
 
 func TestDropAllTablesTakesATransactionOnlyWhereTheServerAcceptsDDLInOne(t *testing.T) {
 	rows := []struct {
-		name   string
-		caps   capability.Capabilities
-		wantTx bool
+		name       string
+		version    string
+		caps       capability.Capabilities
+		wantBegins int
 	}{
-		{name: "postgres takes one", caps: capability.Postgres16(), wantTx: true},
+		{name: "postgres takes one", version: "PostgreSQL 16.4", caps: capability.Postgres16(), wantBegins: 1},
 		// A server that refuses DDL inside an explicit transaction is not
 		// asked for one, because asking cannot work.
-		{name: "a server without DDL in a transaction does not", caps: capability.Postgres16().With(capability.DDLInsideTransaction, false), wantTx: false},
+		{name: "a server without DDL in a transaction does not", version: "PostgreSQL 16.4", caps: capability.Postgres16().With(capability.DDLInsideTransaction, false), wantBegins: 0},
+		// YugabyteDB takes the statement inside one and commits it on its own,
+		// so the transaction holds a catalog snapshot and none of the drops.
+		{name: "yugabytedb does not", version: "PostgreSQL 15.12-YB-2026.1.2.0-b0", caps: capability.YugabyteDB25(), wantBegins: 0},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			beganTx = false
-			writer := NewPostgreSQLWriterForRunnerWithCapabilities(newRecordingRunner(t), "public", "", row.caps)
+			db := dbtest.Open(t, versionOnly(row.version))
+			writer := NewPostgreSQLWriterForRunnerWithCapabilities(db.SQL, "public", "", row.caps)
 
-			_ = writer.DropAllTables(context.Background())
+			err := writer.DropAllTables(context.Background())
 
-			c.Assert(beganTx, qt.Equals, row.wantTx)
+			c.Assert(err, qt.ErrorMatches, `(?s).*no catalog behind this fake.*`)
+			c.Assert(db.BeginCount(), qt.Equals, row.wantBegins)
 		})
 	}
 }
@@ -217,7 +232,6 @@ func (r recordingRunner) QueryRowContext(ctx context.Context, query string, args
 }
 
 func (r recordingRunner) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
-	beganTx = true
 	return r.db.BeginTx(ctx, opts)
 }
 

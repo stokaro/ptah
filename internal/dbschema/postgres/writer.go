@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -390,11 +391,29 @@ type postgresCleanupCapabilities struct {
 	// whether a refused drop may be attempted again once a later one has
 	// removed what it was waiting on.
 	retryFailedDDLWithoutTransaction bool
-	lockManagedRelations             bool
-	inspectPartitionEdges            bool
-	inspectDatabaseArtifacts         bool
-	cleanupLargeObjects              bool
-	preservePublicSchema             bool
+	// cleansOutsideTransaction reports a server whose cleanup runs on one
+	// session with no transaction around it.
+	//
+	// YugabyteDB runs each schema statement in a transaction of its own, even
+	// inside a transaction block: on 2026.1.2, with
+	// yb_ddl_transaction_block_enabled at its default (off), a CREATE TABLE
+	// between BEGIN and ROLLBACK stays. A transaction around the cleanup rolls
+	// none of its drops back. What it does hold is a catalog snapshot, and a
+	// breaking catalog change by any other session -- a role created anywhere
+	// on the server, or a grant in this database -- fails the transaction's
+	// next catalog read with SQLSTATE 40001 (MISMATCHED_SCHEMA). A rollback to
+	// a savepoint taken before the read fails the same way, so the transaction
+	// cannot recover. Outside a transaction block the server retries a
+	// statement itself where it can ("even for single statements, which are
+	// implicitly considered transactions", YugabyteDB's YSQL transaction
+	// retries page), and a change fails only a statement it lands on, which
+	// [PostgreSQLWriter.inCleanupSession] starts again from the catalog.
+	cleansOutsideTransaction bool
+	lockManagedRelations     bool
+	inspectPartitionEdges    bool
+	inspectDatabaseArtifacts bool
+	cleanupLargeObjects      bool
+	preservePublicSchema     bool
 	// runsEachDDLAlone reports that the session commits the open transaction
 	// ahead of each schema statement
 	// ([dbreset.AutocommitBeforeDDL.CommitsEachSchemaStatement]), as
@@ -503,6 +522,7 @@ func inspectCleanupCapabilities(
 		strings.Contains(version, "-yb-"):
 		return postgresCleanupCapabilities{
 			retryFailedDDL:           true,
+			cleansOutsideTransaction: true,
 			inspectPartitionEdges:    true,
 			inspectDatabaseArtifacts: true,
 			readsSchemaOwnership:     true,
@@ -694,7 +714,7 @@ type postgresDatabaseCleanupPlan struct {
 // keptExtensionSchemas returns the schemas the named extensions are installed
 // in, less the ones the server of dialect owns, sorted. The cleanup empties
 // those in place.
-func keptExtensionSchemas(ctx context.Context, tx *sql.Tx, dialect string, keep []string) ([]string, error) {
+func keptExtensionSchemas(ctx context.Context, tx cleanupConn, dialect string, keep []string) ([]string, error) {
 	if len(keep) == 0 {
 		return nil, nil
 	}
@@ -2116,7 +2136,7 @@ func (w *PostgreSQLWriter) DropAllTablesKeeping(ctx context.Context, kept dbrese
 // kept.Extensions names it; the schema did not exist at the claim, so the
 // extension is the run's. Every object is dropped with RESTRICT, so one that
 // something in a kept schema still depends on refuses the cleanup by name.
-func (w *PostgreSQLWriter) DropSchemasAddedSince(ctx context.Context, kept dbreset.Kept) (resultErr error) {
+func (w *PostgreSQLWriter) DropSchemasAddedSince(ctx context.Context, kept dbreset.Kept) error {
 	if w.dryRun {
 		return nil
 	}
@@ -2124,34 +2144,24 @@ func (w *PostgreSQLWriter) DropSchemasAddedSince(ctx context.Context, kept dbres
 		return fmt.Errorf("no database connection")
 	}
 	if !w.caps.Has(capability.DDLInsideTransaction) {
-		return w.dropSchemasAddedSince(ctx, w.db, kept, func(capabilities postgresCleanupCapabilities) postgresCleanupCapabilities {
-			return capabilities.withoutTransaction()
-		})
+		capabilities, err := inspectCleanupCapabilities(ctx, w.db)
+		if err != nil {
+			return err
+		}
+		return w.dropSchemasAddedSince(ctx, w.db, kept, capabilities.withoutTransaction())
 	}
-	sqlTx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() {
-		finishPostgresCleanupTransaction(sqlTx, &resultErr)
-	}()
-	if err := w.dropSchemasAddedSince(ctx, sqlTx, kept, nil); err != nil {
-		return err
-	}
-	if err := sqlTx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-	return nil
+	return w.inCleanupSession(ctx, func(tx cleanupConn, capabilities postgresCleanupCapabilities) error {
+		return w.dropSchemasAddedSince(ctx, tx, kept, capabilities)
+	})
 }
 
-// dropSchemasAddedSince is [PostgreSQLWriter.DropSchemasAddedSince] over tx.
-// adjust, when set, changes the capabilities the server reports, as a server
-// that refuses DDL inside a transaction needs.
+// dropSchemasAddedSince is [PostgreSQLWriter.DropSchemasAddedSince] over tx,
+// with the capabilities as they apply there.
 func (w *PostgreSQLWriter) dropSchemasAddedSince(
 	ctx context.Context,
 	tx cleanupConn,
 	kept dbreset.Kept,
-	adjust func(postgresCleanupCapabilities) postgresCleanupCapabilities,
+	capabilities postgresCleanupCapabilities,
 ) error {
 	schemas, err := collectCleanupSchemas(ctx, tx, w.systemSchemaDialect(), w.caps)
 	if err != nil {
@@ -2160,13 +2170,6 @@ func (w *PostgreSQLWriter) dropSchemasAddedSince(
 	added := excludeStrings(excludeString(schemas, w.schema), kept.Schemas)
 	if len(added) == 0 {
 		return nil
-	}
-	capabilities, err := inspectCleanupCapabilities(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if adjust != nil {
-		capabilities = adjust(capabilities)
 	}
 	scope := postgresSchemaCleanupScope(added, keptCleanupExtensions(capabilities.systemExtensions, kept.Extensions))
 	objects, err := w.collectAllObjects(ctx, tx, scope, capabilities)
@@ -2450,7 +2453,7 @@ func (w *PostgreSQLWriter) InstalledExtensions(ctx context.Context) ([]string, e
 
 func rejectProtectedPostgresDatabase(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	protected protectedDatabases,
 	server dbreset.Server,
 ) error {
@@ -2658,7 +2661,7 @@ func readDatabaseScopedArtifacts(ctx context.Context, q cleanupConn) ([]dbreset.
 // the run's publication from a Supabase or Debezium one, so every publication
 // it does not name is refused. The refusal comes first, so a refused cleanup
 // changes nothing.
-func settleDatabaseScopedArtifacts(ctx context.Context, tx *sql.Tx, kept dbreset.Kept) error {
+func settleDatabaseScopedArtifacts(ctx context.Context, tx cleanupConn, kept dbreset.Kept) error {
 	artifacts, err := readDatabaseScopedArtifacts(ctx, tx)
 	if err != nil {
 		return err
@@ -2730,7 +2733,7 @@ func dropPublicationsOutside(ctx context.Context, q cleanupConn, artifacts, kept
 // artifact kept names gone. The cleanup does not drop one, so the run did, and
 // the cleanup cannot create it again: committed, the next claim would take a
 // dev database that lost part of its environment without saying so.
-func verifyKeptDatabaseScopedArtifacts(ctx context.Context, tx *sql.Tx, kept []dbreset.Object) error {
+func verifyKeptDatabaseScopedArtifacts(ctx context.Context, tx cleanupConn, kept []dbreset.Object) error {
 	if len(kept) == 0 {
 		return nil
 	}
@@ -2751,7 +2754,7 @@ func verifyKeptDatabaseScopedArtifacts(ctx context.Context, tx *sql.Tx, kept []d
 	return nil
 }
 
-func cleanupPostgresLargeObjects(ctx context.Context, tx *sql.Tx) error {
+func cleanupPostgresLargeObjects(ctx context.Context, tx cleanupConn) error {
 	if _, err := tx.ExecContext(ctx, `
 		SELECT lo_unlink(oid)
 		FROM pg_largeobject_metadata
@@ -2762,7 +2765,7 @@ func cleanupPostgresLargeObjects(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func verifyPostgresLargeObjects(ctx context.Context, tx *sql.Tx) error {
+func verifyPostgresLargeObjects(ctx context.Context, tx cleanupConn) error {
 	var oid uint32
 	err := tx.QueryRowContext(ctx, `
 		SELECT oid
@@ -2779,7 +2782,7 @@ func verifyPostgresLargeObjects(ctx context.Context, tx *sql.Tx) error {
 	return fmt.Errorf("PostgreSQL database realm cleanup left residual large object %d", oid)
 }
 
-func (w *PostgreSQLWriter) dropSchemaObjects(ctx context.Context, kept dbreset.Kept) (resultErr error) {
+func (w *PostgreSQLWriter) dropSchemaObjects(ctx context.Context, kept dbreset.Kept) error {
 	if w.dryRun {
 		return nil
 	}
@@ -2795,25 +2798,19 @@ func (w *PostgreSQLWriter) dropSchemaObjects(ctx context.Context, kept dbreset.K
 	if !w.caps.Has(capability.DDLInsideTransaction) {
 		return w.dropSchemaObjectsWithoutTransaction(ctx, kept)
 	}
+	return w.inCleanupSession(ctx, func(sqlTx cleanupConn, capabilities postgresCleanupCapabilities) error {
+		return w.cleanSchemaObjects(ctx, sqlTx, kept, capabilities)
+	})
+}
 
-	sqlTx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			rollbackErr := sqlTx.Rollback()
-			if rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-				resultErr = errors.Join(resultErr, fmt.Errorf("failed to roll back transaction: %w", rollbackErr))
-			}
-		}
-	}()
-
-	capabilities, err := inspectCleanupCapabilities(ctx, sqlTx)
-	if err != nil {
-		return err
-	}
+// cleanSchemaObjects is [PostgreSQLWriter.dropSchemaObjects] over sqlTx, with
+// the capabilities as they apply there.
+func (w *PostgreSQLWriter) cleanSchemaObjects(
+	ctx context.Context,
+	sqlTx cleanupConn,
+	kept dbreset.Kept,
+	capabilities postgresCleanupCapabilities,
+) error {
 	if err := w.rejectSchemaScopedExtensions(ctx, sqlTx, kept.Extensions); err != nil {
 		return err
 	}
@@ -2837,16 +2834,7 @@ func (w *PostgreSQLWriter) dropSchemaObjects(ctx context.Context, kept dbreset.K
 	if dropErr != nil {
 		return fmt.Errorf("refusing to clean schema %q: %w", w.schema, dropErr)
 	}
-	if err := w.verifyKeptDefaultPrivileges(ctx, sqlTx, keptDefaultPrivilegesIn(scope, capabilities)); err != nil {
-		return err
-	}
-
-	if err := sqlTx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-	committed = true
-
-	return nil
+	return w.verifyKeptDefaultPrivileges(ctx, sqlTx, keptDefaultPrivilegesIn(scope, capabilities))
 }
 
 // dropSchemaObjectsWithoutTransaction is dropSchemaObjects for a server that
@@ -2895,38 +2883,140 @@ func (w *PostgreSQLWriter) schemaCleanupScope(kept dbreset.Kept) postgresCleanup
 	return scope
 }
 
-func (w *PostgreSQLWriter) dropDatabaseRealm(ctx context.Context, kept dbreset.Kept) (resultErr error) {
-	sqlTx, err := w.db.BeginTx(ctx, nil)
+func (w *PostgreSQLWriter) dropDatabaseRealm(ctx context.Context, kept dbreset.Kept) error {
+	return w.inCleanupSession(ctx, func(conn cleanupConn, capabilities postgresCleanupCapabilities) error {
+		return w.cleanDatabaseRealm(ctx, conn, kept, capabilities)
+	})
+}
+
+// cleanupAttempts bounds the attempts [PostgreSQLWriter.inCleanupSession]
+// makes on a server that runs its cleanup outside a transaction, and
+// cleanupRetryDelay is the wait before the second, doubled before each one
+// after it.
+const (
+	cleanupAttempts   = 5
+	cleanupRetryDelay = 100 * time.Millisecond
+)
+
+// inCleanupSession runs clean on one session, with the capabilities the server
+// reports: inside a transaction it commits when clean succeeds and rolls back
+// otherwise, or, on a server whose cleanup runs outside one
+// ([postgresCleanupCapabilities.cleansOutsideTransaction]), on the session
+// itself, with the capabilities as they apply there. The session is one of
+// the pool's when the writer holds a pool, so that no statement of the
+// cleanup lands on another, and the writer's own runner otherwise.
+//
+// On a server whose cleanup runs outside a transaction, an attempt that fails
+// with SQLSTATE 40001 is made again, up to [cleanupAttempts] in all, after a
+// wait that doubles from [cleanupRetryDelay]. Outside a transaction block
+// YugabyteDB 2026.1.2 still fails a statement with 40001 (MISMATCHED_SCHEMA)
+// when another session changes the catalog under it, a drop as well as a
+// catalog read, and its YSQL transaction retries page says the correct way to
+// handle 40001 "is with a retry loop with exponential backoff"
+// (https://docs.yugabyte.com/stable/develop/learn/transactions/transactions-retries-ysql/).
+// A drop is never sent again on its own: each attempt reads the catalog
+// afresh and plans only what is left, and what an earlier attempt dropped
+// stays dropped, since that server commits each drop as it runs. A server
+// that holds its cleanup in a transaction makes one attempt.
+func (w *PostgreSQLWriter) inCleanupSession(
+	ctx context.Context,
+	clean func(conn cleanupConn, capabilities postgresCleanupCapabilities) error,
+) error {
+	delay := cleanupRetryDelay
+	for attempt := 1; ; attempt++ {
+		retries, err := w.cleanupAttempt(ctx, clean)
+		if err == nil || !retries || !isSerializationFailure(err) {
+			return err
+		}
+		if attempt == cleanupAttempts {
+			return fmt.Errorf("%w; another session changed the catalog under each of %d attempts", err, cleanupAttempts)
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(delay):
+		}
+		delay *= 2
+	}
+}
+
+// isSerializationFailure reports whether err carries SQLSTATE 40001.
+func isSerializationFailure(err error) bool {
+	serverErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && serverErr.Code == "40001"
+}
+
+// cleanupAttempt is one attempt of [PostgreSQLWriter.inCleanupSession]. It
+// reports whether the server's cleanup runs outside a transaction, which is
+// where a failed attempt may be made again; a server it could not ask reports
+// false.
+func (w *PostgreSQLWriter) cleanupAttempt(
+	ctx context.Context,
+	clean func(conn cleanupConn, capabilities postgresCleanupCapabilities) error,
+) (retries bool, resultErr error) {
+	session := w.db
+	if connector, ok := w.db.(sqlrunner.Connector); ok {
+		conn, err := connector.Conn(ctx)
+		if err != nil {
+			return false, fmt.Errorf("failed to open a cleanup session: %w", err)
+		}
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("failed to close the cleanup session: %w", closeErr))
+			}
+		}()
+		session = sqlrunner.NewConn(ctx, conn)
+	}
+	capabilities, err := inspectCleanupCapabilities(ctx, session)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return false, err
+	}
+	if capabilities.cleansOutsideTransaction {
+		return true, clean(session, capabilities.withoutTransaction())
+	}
+	sqlTx, err := session.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() {
 		finishPostgresCleanupTransaction(sqlTx, &resultErr)
 	}()
+	if err := clean(sqlTx, capabilities); err != nil {
+		return false, err
+	}
+	if err := sqlTx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return false, nil
+}
 
-	plan, err := w.planDatabaseRealmCleanup(ctx, sqlTx, kept)
+// cleanDatabaseRealm plans, runs and verifies a realm cleanup over conn.
+func (w *PostgreSQLWriter) cleanDatabaseRealm(
+	ctx context.Context,
+	conn cleanupConn,
+	kept dbreset.Kept,
+	capabilities postgresCleanupCapabilities,
+) error {
+	plan, err := w.planDatabaseRealmCleanup(ctx, conn, kept, capabilities)
 	if err != nil {
 		return err
 	}
-	preservedSchemas, err := w.executeDatabaseRealmCleanup(ctx, sqlTx, plan)
+	preservedSchemas, err := w.executeDatabaseRealmCleanup(ctx, conn, plan)
 	if err != nil {
 		return err
 	}
 	if err := verifyCompletedPostgresDatabaseCleanup(
-		ctx, sqlTx, preservedSchemas, plan, w.systemSchemaDialect(), w.caps,
+		ctx, conn, preservedSchemas, plan, w.systemSchemaDialect(), w.caps,
 	); err != nil {
 		return err
 	}
-	if err := w.verifyKeptDefaultPrivileges(ctx, sqlTx, plan.keptDefaultPrivileges); err != nil {
+	if err := w.verifyKeptDefaultPrivileges(ctx, conn, plan.keptDefaultPrivileges); err != nil {
 		return err
 	}
 	if w.readsDatabaseArtifacts(plan.capabilities) {
-		if err := verifyKeptDatabaseScopedArtifacts(ctx, sqlTx, kept.Artifacts); err != nil {
+		if err := verifyKeptDatabaseScopedArtifacts(ctx, conn, kept.Artifacts); err != nil {
 			return err
 		}
-	}
-	if err := sqlTx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 	return nil
 }
@@ -2940,14 +3030,11 @@ func finishPostgresCleanupTransaction(tx *sql.Tx, resultErr *error) {
 
 func (w *PostgreSQLWriter) planDatabaseRealmCleanup(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	kept dbreset.Kept,
+	capabilities postgresCleanupCapabilities,
 ) (postgresDatabaseCleanupPlan, error) {
 	keep, untouched := kept.Extensions, kept.Schemas
-	capabilities, err := inspectCleanupCapabilities(ctx, tx)
-	if err != nil {
-		return postgresDatabaseCleanupPlan{}, err
-	}
 	if err := rejectProtectedPostgresDatabase(ctx, tx, capabilities.protectedDatabases, kept.Server); err != nil {
 		return postgresDatabaseCleanupPlan{}, err
 	}
@@ -3044,7 +3131,7 @@ func untouchedCleanupSchemas(untouched []string, root string) []string {
 
 func (w *PostgreSQLWriter) executeDatabaseRealmCleanup(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	plan postgresDatabaseCleanupPlan,
 ) ([]string, error) {
 	dropErr := plan.capabilities.dropObjects(ctx, tx, plan.objects)
@@ -3127,7 +3214,7 @@ func (w *PostgreSQLWriter) executeDatabaseRealmCleanup(
 
 func verifyCompletedPostgresDatabaseCleanup(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	preservedSchemas []string,
 	plan postgresDatabaseCleanupPlan,
 	dialect string,
@@ -3427,7 +3514,7 @@ func schemaDependents(err error) string {
 
 func restorePostgresSchema(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	schema string,
 	metadata postgresSchemaMetadata,
 ) error {
@@ -3449,7 +3536,7 @@ func restorePostgresSchema(
 // returnPostgresSchema gives schema, which a cleanup emptied in place, the
 // owner, access list and comment claimed records for it. A schema the claim
 // recorded nothing for is left as it is.
-func returnPostgresSchema(ctx context.Context, tx *sql.Tx, claimed []dbreset.SchemaState, schema string) error {
+func returnPostgresSchema(ctx context.Context, tx cleanupConn, claimed []dbreset.SchemaState, schema string) error {
 	position := slices.IndexFunc(claimed, func(state dbreset.SchemaState) bool { return state.Name == schema })
 	if position < 0 {
 		return nil
@@ -3472,7 +3559,7 @@ func returnPostgresSchema(ctx context.Context, tx *sql.Tx, claimed []dbreset.Sch
 // not checked.
 func verifyUnownedPostgresSchema(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	claimed []dbreset.SchemaState,
 	schema, owner string,
 ) error {
@@ -3508,7 +3595,7 @@ func validatePostgresSchemaPrivileges(privileges []dbreset.SchemaPrivilege) erro
 
 func verifyPostgresDatabaseRealm(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	preservedSchemas,
 	untouchedSchemas,
 	keptExtensions,
@@ -3702,7 +3789,7 @@ func residualObjectsQuery(
 
 func verifyPostgresUserExtensions(
 	ctx context.Context,
-	tx *sql.Tx,
+	tx cleanupConn,
 	systemExtensions []string,
 ) error {
 	query := "SELECT e.extname FROM pg_extension e"
