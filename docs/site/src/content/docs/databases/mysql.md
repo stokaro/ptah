@@ -2150,13 +2150,30 @@ A server that folds names holds two names that lower to one only when
 `lower_case_table_names` was raised after both were created. MariaDB starts on
 such a data directory, and MySQL refuses to start on it. The server then
 reaches the lowered name by either spelling: with `NM2` beside `nm2`, `DROP
-DATABASE NM2` drops `nm2` and every table in it. So a run whose selection
-covers both names is refused before anything is planned, and the error names
-both. The selection can be a `--schemas` name, an `--include` or `--exclude`
-pattern, or no selector at all, which covers every name the server holds. Drop
-or rename all but one of the names under the setting they were created with,
-or select neither. Measured on MariaDB 12.3.3 started again with
-`lower_case_table_names=1`.
+DATABASE NM2` drops `nm2` and every table in it, and a URL naming `NM2` opens a
+session on `nm2`. The server also describes `nm2` by the rows of both
+databases, so a primary key on `id` reads as `(id, id)`. Measured on MariaDB
+12.3.3 started again with `lower_case_table_names=1`.
+
+So a run that keeps both names after its selection is refused before anything
+is planned, and the error names both. Each of these keeps them:
+
+- a `--schemas` name or an `--include` pattern that meets both;
+- no selector at all, which covers every name the server holds, and an
+  `--exclude` pattern that leaves both databases in, such as one that names a
+  table in them;
+- a URL that names either database. It is refused when it connects, so every
+  command on it is refused: `schema apply`, `migrations generate`, `db
+  drop-all`, and `schema apply` and `schema clean` in `ptah-compat` among them;
+- a read that keeps two tables or views of one database held the same way,
+  such as `T` beside `t`. A `db read`, and a `schema inspect` with no
+  selector, keeps every one it reads.
+
+Drop or rename all but one of the names under the setting they were created
+with, or leave both out of the run. A `--schemas` name or an `--include`
+pattern that meets neither name leaves both out, and so does an `--exclude`
+pattern, which meets every spelling the server lowers to one name: `--include
+'plain.*'` and `--exclude NM2` each run on the server above.
 
 With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
 `sales.u`. A pattern that names nothing is refused by the apply, as it refuses

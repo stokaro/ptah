@@ -185,6 +185,11 @@ func (Service) Describe(
 		if err != nil {
 			return info, err
 		}
+		if folds {
+			if err := refuseNamesakeDatabase(ctx, opened, info.Schema); err != nil {
+				return info, err
+			}
+		}
 		info.Schema = selected
 	}
 	// A MySQL-family schema is a database, so no static dialect rule can
@@ -220,6 +225,41 @@ func selectedDatabase(ctx context.Context, opened *connector.Pool) (string, erro
 	return selected.String, nil
 }
 
+// refuseNamesakeDatabase refuses a connection to the database written, on a
+// server that folds names, where the server holds that database beside a
+// namesake ([mysqlname.FoldedNamesakeError]). The session reaches the lowered
+// name whichever spelling the URL wrote, so every verb on the connection
+// describes and changes that database: measured on MariaDB 12.3.3 restarted
+// with lower_case_table_names=1 over NM2 and nm2, an apply on a URL naming NM2
+// for a file declaring keep alone dropped nm2.other, `migrations generate`
+// wrote `DROP TABLE other;`, and `db drop-all` and `ptah-compat schema clean`
+// listed the tables of nm2. The read behind each of them also described the
+// primary key of keep as (id, id), merging the rows information_schema answers
+// for both directories. A whole-server connection selects no database, and its
+// read refuses the namesakes it covers.
+func refuseNamesakeDatabase(ctx context.Context, opened *connector.Pool, written string) error {
+	rows, err := opened.DB.QueryContext(ctx, mysqlname.NamesakeDatabasesQuery())
+	if err != nil {
+		return fmt.Errorf("failed to list the MySQL/MariaDB databases that share the selected database's name: %w", err)
+	}
+	defer rows.Close()
+	var held []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("failed to list the MySQL/MariaDB databases that share the selected database's name: %w", err)
+		}
+		held = append(held, name)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("failed to list the MySQL/MariaDB databases that share the selected database's name: %w", err)
+	}
+	if len(held) > 1 {
+		return &mysqlname.FoldedNamesakeError{URLDatabase: written, Names: held}
+	}
+	return nil
+}
+
 // detectMySQLWireDialect names the product behind a MySQL-wire connection from its
 // VERSION() banner, reading the table the PostgreSQL wire's detection reads.
 //
@@ -245,7 +285,9 @@ func detectMySQLWireDialect(version string) string {
 // that column is a MariaDB extension -- so without this every MySQL schema
 // read spent a round trip being told error 1054 (stokaro/ptah#916).
 func (Service) NewReader(_ *connector.Pool, info catalog.ServerInfo, runner sqlrunner.Runner) catalog.SchemaReader {
-	return mysql.NewMySQLReaderWithCapabilities(runner, info.Schema, info.Capabilities)
+	reader := mysql.NewMySQLReaderWithCapabilities(runner, info.Schema, info.Capabilities)
+	reader.SetNameFolding(info.NameFolding)
+	return reader
 }
 
 // NewWriter returns the MySQL-family writer, bound to the pinned session when

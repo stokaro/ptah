@@ -87,6 +87,12 @@ type ResolveOptions struct {
 	// Dialect pins the SQL dialect used to parse local schema files and to
 	// validate database-backed sources.
 	Dialect string
+	// NameFolding is how the server a local schema file is applied to
+	// compares database and table names, from that connection's
+	// [catalog.ServerInfo.NameFolding]; see
+	// [ptah.run/internal/schemafile.Options.NameFolding]. The zero value is a
+	// file read with no such connection.
+	NameFolding catalog.NameFolding
 	// DialectSource names what pinned Dialect (--url for schema apply;
 	// --dev-url, --from, or --to for schema diff, or the dev database a
 	// project file names). It is used in dialect-mismatch errors.
@@ -412,6 +418,7 @@ func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) 
 			Contexts:                 opts.Runtime,
 			DatabaseURL:              opts.DatabaseURL,
 			Dialect:                  opts.Dialect,
+			NameFolding:              opts.NameFolding,
 			YAML:                     opts.Runtime.YAML(),
 			SQL:                      opts.Runtime.SQL(),
 			HCL:                      opts.Runtime.HCL(),

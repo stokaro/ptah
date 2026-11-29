@@ -1223,6 +1223,7 @@ func loadDesiredApplySchema(
 		Runtime:           opts.Runtime,
 		DatabaseURL:       conn.Info().URL,
 		Dialect:           conn.Info().Dialect,
+		NameFolding:       conn.Info().NameFolding,
 		DialectSource:     urlname.Flag("--url"),
 		DialectFromServer: true,
 		// A --to database naming no database is read as the whole server, so

@@ -144,9 +144,9 @@ func DeclaredNamesOf(database *schemamodel.Database, session, dialect string) Re
 // A read is what the comparison compares, after its selection. On a server a
 // connection said folds names, a read that holds two databases, or two
 // tables, views or sequences of one database, that the server reads as one
-// name is refused with a [*FoldedNamesakeError] before anything is respelled:
-// the server reaches one of them by either spelling, so a plan that drops the
-// other drops it.
+// name is refused with a [*mysqlname.FoldedNamesakeError] before anything is
+// respelled: the server reaches one of them by either spelling, so a plan that
+// drops the other drops it.
 //
 // On a server whose folding no connection read, [catalog.NameFoldingUnknown],
 // nothing is respelled. A name that would be is refused with an

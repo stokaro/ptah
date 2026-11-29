@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 )
@@ -194,9 +195,9 @@ func TestTarget_SpellAsHeld_FoldedNamesakes_FailurePath(t *testing.T) {
 
 			got, err := schemascope.Target{Info: mysqlFolds}.SpellAsHeld(t.Context(), []string{"other", requested}, []string{"nm2", "other", "NM2"})
 
-			var namesakes *schemaprep.FoldedNamesakeError
+			var namesakes *mysqlname.FoldedNamesakeError
 			c.Assert(err, qt.ErrorAs, &namesakes)
-			c.Assert(namesakes, qt.DeepEquals, &schemaprep.FoldedNamesakeError{Selector: requested, Names: []string{"NM2", "nm2"}})
+			c.Assert(namesakes, qt.DeepEquals, &mysqlname.FoldedNamesakeError{Selector: requested, Names: []string{"NM2", "nm2"}})
 			c.Assert(got, qt.IsNil)
 		})
 	}

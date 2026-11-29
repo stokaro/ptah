@@ -39,8 +39,8 @@ type NameRule struct {
 	// says it; empty is without regard to case.
 	reading string
 	// namesakes reports that two names the server holds apart and the rule
-	// reads as one are refused, as a [FoldedNamesakeError]: a server that a
-	// connection said folds names reaches only one of them.
+	// reads as one are refused, as a [mysqlname.FoldedNamesakeError]: a
+	// server that a connection said folds names reaches only one of them.
 	namesakes bool
 }
 

@@ -16,10 +16,12 @@ import (
 )
 
 // describeServer answers the banner, folds for whether the server folds
-// names, and, for SELECT DATABASE(), selected. A non-nil foldsErr fails the
-// folding read. It records every query it is asked.
+// names, for SELECT DATABASE() selected, and for the databases that share the
+// selected database's name held, or selected alone where held is nil. A
+// non-nil foldsErr fails the folding read. It records every query it is asked.
 type describeServer struct {
 	selected driver.Value
+	held     []string
 	folds    int64
 	foldsErr error
 	queries  []string
@@ -27,10 +29,18 @@ type describeServer struct {
 
 func (s *describeServer) answer(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	s.queries = append(s.queries, query)
+	held := dbtest.QueryResult{Columns: []string{"SCHEMA_NAME"}, Rows: [][]driver.Value{{s.selected}}}
+	if s.held != nil {
+		held.Rows = nil
+		for _, name := range s.held {
+			held.Rows = append(held.Rows, []driver.Value{name})
+		}
+	}
 	results := map[string]dbtest.QueryResult{
-		"SELECT VERSION()":        {Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{"8.4.13"}}},
-		"SELECT DATABASE()":       {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{s.selected}}},
-		mysqlname.FoldsNamesQuery: {Columns: []string{"folds"}, Rows: [][]driver.Value{{s.folds}}},
+		"SELECT VERSION()":                 {Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{"8.4.13"}}},
+		"SELECT DATABASE()":                {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{s.selected}}},
+		mysqlname.FoldsNamesQuery:          {Columns: []string{"folds"}, Rows: [][]driver.Value{{s.folds}}},
+		mysqlname.NamesakeDatabasesQuery(): held,
 	}
 	errs := map[string]error{mysqlname.FoldsNamesQuery: s.foldsErr}
 	return results[query], errs[query]
@@ -49,7 +59,8 @@ func describe(c *qt.C, server *describeServer, path string) (catalog.ServerInfo,
 // and every catalog row names the folded database, so the URL's spelling keys
 // a description by a name no object carries. A URL naming no database is a
 // whole server and selects nothing. Whether the server folds database names is
-// read on every connection, as the server answers it.
+// read on every connection, as the server answers it. On a server that folds
+// names, a connection to one database asks which databases share its name.
 func TestDescribe_HappyPath(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -64,7 +75,9 @@ func TestDescribe_HappyPath(t *testing.T) {
 		{
 			name: "a name the server folds", path: "/R_LC", selected: "r_lc", folds: 1, wantSchema: "r_lc",
 			wantFolding: catalog.NameFoldingFolds,
-			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery, "SELECT DATABASE()"},
+			wantQueries: []string{
+				"SELECT VERSION()", mysqlname.FoldsNamesQuery, "SELECT DATABASE()", mysqlname.NamesakeDatabasesQuery(),
+			},
 		},
 		{
 			name: "a name the server keeps", path: "/App", selected: "App", wantSchema: "App",
@@ -107,6 +120,19 @@ func TestDescribe_FailurePath(t *testing.T) {
 		_, err := describe(c, server, "/app")
 
 		c.Assert(err, qt.ErrorMatches, "the MySQL/MariaDB session selected no database although the URL names one")
+	})
+	// A server that folds names and holds the selected database beside a
+	// namesake reaches the lowered one by either spelling, so the connection
+	// is refused naming what the URL wrote and every name the server holds.
+	t.Run("a database held beside a namesake", func(t *testing.T) {
+		c := qt.New(t)
+		server := &describeServer{selected: "nm2", held: []string{"NM2", "nm2"}, folds: 1}
+
+		_, err := describe(c, server, "/NM2")
+
+		var namesakes *mysqlname.FoldedNamesakeError
+		c.Assert(err, qt.ErrorAs, &namesakes)
+		c.Assert(namesakes, qt.DeepEquals, &mysqlname.FoldedNamesakeError{URLDatabase: "NM2", Names: []string{"NM2", "nm2"}})
 	})
 	// A connection that could not learn whether the server folds names is
 	// refused rather than taken to compare names as bytes, which on a server

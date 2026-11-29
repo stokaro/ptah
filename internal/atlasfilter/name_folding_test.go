@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/builtintest"
-	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/mysqlname"
 )
 
 // A MySQL or MariaDB server started with lower_case_table_names 1 or 2 reads
@@ -249,37 +249,27 @@ func namesakeResources() []atlasfilter.Resource {
 	}
 }
 
-// TestScope_FoldedNamesakes_FailurePath refuses a folded selector that meets
-// two names the server holds apart: both existing proves the server does not
-// read them as one, and matched to both, a selection keeps or leaves out a
+// TestScope_FoldedNamesakes_FailurePath refuses a folded include selector
+// that meets two names the server holds apart: both existing proves the
+// server does not read them as one, and matched to both, a selection keeps a
 // table the selector does not name.
 func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
-	want := &schemaprep.FoldedNamesakeError{Selector: "t", Names: []string{"m_sales.T", "m_sales.t"}}
+	want := &mysqlname.FoldedNamesakeError{Selector: "t", Names: []string{"m_sales.T", "m_sales.t"}}
 	message := `selector "t" meets "m_sales.T" and "m_sales.t", which the server holds as separate names although ` +
 		`it folds names and reads them all as "m_sales.t": a server started with lower_case_table_names 1 or 2 holds ` +
 		`such names only when the setting was raised after they were created, and a statement that names any of them ` +
 		`reaches "m_sales.t", so the run is refused; drop or rename all but one of them under the setting they ` +
 		`were created with, or select neither with --schemas or --include`
 
-	t.Run("exclude", func(t *testing.T) {
-		c := qt.New(t)
-
-		scoped, _, err := atlasfilter.ScopeDatabaseReport(namesakeServer(), sharpSScope(nil, []string{"t"}))
-
-		var refused *schemaprep.FoldedNamesakeError
-		c.Assert(err, qt.ErrorAs, &refused)
-		c.Assert(refused, qt.DeepEquals, want)
-		c.Assert(err, qt.ErrorMatches, message)
-		c.Assert(scoped, qt.IsNil)
-	})
 	t.Run("include", func(t *testing.T) {
 		c := qt.New(t)
 
 		scoped, err := atlasfilter.ScopeDatabase(namesakeServer(), sharpSScope([]string{"t"}, nil))
 
-		var refused *schemaprep.FoldedNamesakeError
+		var refused *mysqlname.FoldedNamesakeError
 		c.Assert(err, qt.ErrorAs, &refused)
 		c.Assert(refused, qt.DeepEquals, want)
+		c.Assert(err, qt.ErrorMatches, message)
 		c.Assert(scoped, qt.IsNil)
 	})
 	t.Run("cleanup", func(t *testing.T) {
@@ -287,7 +277,7 @@ func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
 
 		selected, err := atlasfilter.ScopeResources(namesakeResources(), sharpSScope([]string{"t"}, nil))
 
-		var refused *schemaprep.FoldedNamesakeError
+		var refused *mysqlname.FoldedNamesakeError
 		c.Assert(err, qt.ErrorAs, &refused)
 		c.Assert(refused, qt.DeepEquals, want)
 		c.Assert(selected, qt.IsNil)
@@ -295,8 +285,25 @@ func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
 }
 
 // TestScope_FoldedNamesakes_HappyPath applies a selector that meets neither
-// name of the pair, and any selector on a server that keeps names apart.
+// name of the pair, an exclude selector that meets both and leaves both out,
+// and any selector on a server that keeps names apart.
 func TestScope_FoldedNamesakes_HappyPath(t *testing.T) {
+	t.Run("an exclude that meets both", func(t *testing.T) {
+		c := qt.New(t)
+
+		scoped, _, err := atlasfilter.ScopeDatabaseReport(namesakeServer(), sharpSScope(nil, []string{"t"}))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(readTableNames(scoped), qt.DeepEquals, []string{"w"})
+	})
+	t.Run("a cleanup exclude that meets both", func(t *testing.T) {
+		c := qt.New(t)
+
+		selected, err := atlasfilter.ScopeResources(namesakeResources(), sharpSScope(nil, []string{"t"}))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(selected, qt.DeepEquals, []bool{false, false, true})
+	})
 	t.Run("a selector that meets neither", func(t *testing.T) {
 		c := qt.New(t)
 

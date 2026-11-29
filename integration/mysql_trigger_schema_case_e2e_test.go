@@ -72,6 +72,36 @@ func TestSchemaApplyMySQLFamilyTriggerSchemaCaseE2E_HappyPath(t *testing.T) {
 	}
 }
 
+// ptah-compat reads the file by the target's folding too: on a server that
+// folds names `schema apply --to file://...` creates trg_q on u, and the next
+// plan finds nothing to change. Read with no folding, the file was refused
+// with "no connection said whether this one does". The dev database rehearses
+// the plan, and a trigger body runs there only on SQL the run trusts.
+func TestSchemaApplyCompatMySQLFamilyTriggerSchemaCaseE2E_HappyPath(t *testing.T) {
+	for _, server := range foldedScopeServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, server.server)
+			database, url := scratch.builtAs(c, "trgcase", "CREATE TABLE u (id INT NOT NULL PRIMARY KEY, v INT);\n")
+			_, devURL := scratch.database(c, "trgdev")
+			declared := writeSchema(c, "schema.sql", fmt.Sprintf(triggerSchemaCase, strings.ToUpper(database), database))
+			options := clirun.Options{
+				Dir: c.TempDir(), Timeout: time.Minute, Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+			}
+
+			applied := clirun.Run(c, clirun.Compat, options,
+				"schema", "apply", "--url", url, "--to", "file://"+declared, "--dev-url", devURL, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(triggersOf(c, scratch, database), qt.DeepEquals, []string{"trg_q u"})
+			again := clirun.Run(c, clirun.Compat, options,
+				"schema", "apply", "--url", url, "--to", "file://"+declared, "--dev-url", devURL, "--dry-run")
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made")
+		})
+	}
+}
+
 // On a server that keeps names apart the apply is refused before anything is
 // planned, and the database holds no trigger.
 func TestSchemaApplyMySQLFamilyTriggerSchemaCaseE2E_FailurePath(t *testing.T) {
