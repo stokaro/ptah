@@ -336,10 +336,13 @@ func runAtlasMigrateDownFormat(
 			CurrentVersion:    plan.CurrentVersion,
 			TargetVersion:     targetVersion,
 			ProviderOptions:   providerOptions,
-			ConnectTimeout:    dbcli.DefaultConnectTimeout,
-			SkipChecks:        opts.skipChecks,
-			ValueRounding:     valuerounding.MigrationPolicy(cmd.Context(), false),
-			Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
+			// The target run's own layout, which keeps a version that is not
+			// a number.
+			RevisionTableFormat: migrator.RevisionTableFormatAtlas,
+			ConnectTimeout:      dbcli.DefaultConnectTimeout,
+			SkipChecks:          opts.skipChecks,
+			ValueRounding:       valuerounding.MigrationPolicy(cmd.Context(), false),
+			Trust:               dbcli.ShadowReplayTrust(cmd.Context()),
 		})
 		if err != nil {
 			return err
