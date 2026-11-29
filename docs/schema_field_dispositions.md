@@ -473,7 +473,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.Initially` | `ddl` | — |
 | `schemamodel.Constraint.Match` | `ddl` | — |
 | `schemamodel.Constraint.Name` | `ddl` | — |
-| `schemamodel.Constraint.NameDerived` | `derived` | set where default foreign key names are assigned, so a comparison can tell a derived name from a written one |
+| `schemamodel.Constraint.NameDerived` | `derived` | set where default foreign key and column CHECK names are assigned, so a comparison can tell a derived name from a written one |
 | `schemamodel.Constraint.NotEnforced` | `ddl` | — |
 | `schemamodel.Constraint.NotValid` | `ddl` | — |
 | `schemamodel.Constraint.NullsDistinct` | `ddl` | — |

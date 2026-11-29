@@ -30,11 +30,13 @@ Schemas are synced, no changes to be made.
 
 A **declared file** converges too. Names fold across case, so a `CHECK`
 declared on a column is named `orders_total_check`, stored as
-`ORDERS_TOTAL_CHECK` and matched on the next run. Oracle names an unnamed table
+`ORDERS_TOTAL_CHECK` and matched on the next run. Oracle names an unnamed
 `CHECK` or `UNIQUE` itself, `SYS_C<n>`, so the comparison matches it to the
 unnamed declaration by its condition, ignoring case and spacing, or by its
-columns in order. A changed condition is a drop and an add. `schema inspect`
-writes such a constraint with no name.
+columns in order. That holds for a `CHECK` written on a column in a table
+created outside Ptah, whose declaration takes the name `orders_total_check`
+but whose constraint the server named. A changed condition is a drop and an
+add. `schema inspect` writes such a constraint with no name.
 
 A foreign key works the same way. Oracle names an unnamed one `SYS_C<n>`, and
 the declaration is satisfied by it when the local columns and the referenced
