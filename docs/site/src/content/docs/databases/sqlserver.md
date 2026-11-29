@@ -559,10 +559,14 @@ database from a `docker://` URL, so you create it.
 
 A database role belongs to the database that holds it, so `schema apply
 --dev-url` runs the `CREATE ROLE` of a role the plan adds on the dev database,
-and creates there the roles the target holds. The cleanup after the rehearsal
-drops each role the dev database did not hold when the run began, with its
-memberships, so no role outlives the run. A dev database that holds a role of
-its own is refused, because the cleanup cannot tell whose the role is.
+and creates there the roles the target holds. A verification on a shadow
+database, such as `ptah migrations down --shadow-db`, runs the `CREATE ROLE`
+and `DROP ROLE` a migration history writes the same way. The cleanup after the
+rehearsal or the replay drops each role the database did not hold when the run
+began, with its memberships, so no role outlives the run. A dev or shadow
+database that holds a role of its own is refused, because the cleanup cannot
+tell whose the role is. A shadow database is refused after the replay, so it
+keeps what the replay created (stokaro/ptah#6924).
 
 A `GRANT`, `DENY` or `REVOKE` runs on the dev database when every principal it
 names after `TO` or `FROM` is a role the run created. Dropping a role removes
