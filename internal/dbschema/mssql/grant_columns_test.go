@@ -134,7 +134,9 @@ func TestReader_RefusesAnAmbiguousPrincipal_FailurePath(t *testing.T) {
 
 // answeringRole scripts a database role and the connected role with the same
 // name, and answers every other catalog read with no rows.
-func answeringRole(name string) dbtest.QueryHandler {
+// answeringRole answers the role read with one role, in use or not, and the
+// connected user with the same name.
+func answeringRole(name string, inUse bool) dbtest.QueryHandler {
 	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		if query == "SELECT USER_NAME()" {
 			return dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{name}}}, nil
@@ -142,13 +144,13 @@ func answeringRole(name string) dbtest.QueryHandler {
 		if !strings.Contains(query, "p.type = 'R' AND p.is_fixed_role = 0") {
 			return dbtest.QueryResult{}, nil
 		}
-		return dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{name}}}, nil
+		return dbtest.QueryResult{Columns: []string{"name", "in_use"}, Rows: [][]driver.Value{{name, inUse}}}, nil
 	}
 }
 
 func TestReader_SQLServerRoleIgnoresTrailingSpaces(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answeringRole("reader "))
+	db := dbtest.Open(t, answeringRole("reader ", true))
 
 	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
 
@@ -158,10 +160,33 @@ func TestReader_SQLServerRoleIgnoresTrailingSpaces(t *testing.T) {
 	c.Assert(live.ConnectedRole, qt.Equals, "reader")
 }
 
+// TestReader_LeavesOutAnUnusedAmbiguousRole_HappyPath reads a database role a
+// comparison would take for another principal and nothing uses: a role named
+// PUBLIC, which a case-sensitive database accepts beside the fixed role
+// public, and a role whose leading white space the comparison trims. The read
+// leaves it out of the roles and reports it, so no plan pairs or drops it.
+func TestReader_LeavesOutAnUnusedAmbiguousRole_HappyPath(t *testing.T) {
+	for _, role := range []string{"PUBLIC", " r"} {
+		t.Run(role, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringRole(role, false))
+
+			live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(live.Roles, qt.HasLen, 0)
+			c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{{
+				Kind: "role", Name: role,
+				Reason: "a comparison cannot tell its name from another principal's, and nothing in the database uses it, so no plan reads, pairs or drops it",
+			}})
+		})
+	}
+}
+
 // TestReader_RefusesAnAmbiguousRole_FailurePath refuses a database role a
-// comparison would take for another principal, with no grant to it: a role
-// named PUBLIC, which a case-sensitive database accepts beside the fixed role
-// public, and a role whose leading white space this reader does not support.
+// comparison would take for another principal when something uses it: a
+// membership, an owner or a grantor names the role, and would name another
+// principal in a comparison.
 func TestReader_RefusesAnAmbiguousRole_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -174,12 +199,13 @@ func TestReader_RefusesAnAmbiguousRole_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, answeringRole(test.role))
+			db := dbtest.Open(t, answeringRole(test.role, true))
 
 			live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `sqlserver: read roles: unsupported feature: `+test.wantErr)
+			c.Assert(err, qt.ErrorMatches,
+				`sqlserver: read roles: a role in use as a member, a role with members, an owner or a grantor: unsupported feature: `+test.wantErr)
 			c.Assert(live, qt.IsNil)
 		})
 	}

@@ -1141,20 +1141,32 @@ that name exists, and it accepts a role named `[Public]` beside `public`, which
 stays a role of its own. On a case-insensitive database `[Public]`, and every
 bracketed spelling but `[public]` and `[PUBLIC]`, reaches `public` as well, but
 a schema file records it as a role named `Public`, so a plan never settles
-there; write `PUBLIC` or `[public]`. A database that holds a role or a user named `PUBLIC`,
-spaces aside, is refused before anything runs, because its grants could not be
-told from those of `public`:
+there; write `PUBLIC` or `[public]`.
+
+A role named `PUBLIC`, spaces aside, cannot be told from `public` in a
+comparison, and a principal whose name starts with a space, such as `[ x]`,
+cannot be told from `x`. The SQL Server restriction also covers leading or
+trailing tabs; other engines keep the complete principal name. Where nothing in
+the database uses such a role, the read leaves it out and names it on standard
+error, so a plan neither drops it nor pairs a declared role `x` with it, and a
+declared `x` is created beside it:
 
 ```text
-sqlserver: read roles: unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public, so a grant to one cannot be told from a grant to the other; rename the principal
+warning: role " x" in the database is left out: a comparison cannot tell its name from another principal's, and nothing in the database uses it, so no plan reads, pairs or drops it
 ```
 
-A principal whose name starts with a space, such as `[ public]`, is refused
-the same way, in the database and as a grantee in a schema file. This SQL
-Server restriction also covers leading or trailing tabs. Other engines keep
-the complete principal name. SQL Server ignores trailing spaces when it
-compares names, so `[r ]` names `r` in the database and in a schema file, and
-is read as `r`.
+Where a grant on a schema, an object or a column, a role membership, the
+ownership of a schema or an object, or a permission it granted names the
+principal, the database is refused before anything runs, because a plan would
+read those for another principal's:
+
+```text
+sqlserver: read roles: a role in use as a member, a role with members, an owner or a grantor: unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public, so a grant to one cannot be told from a grant to the other; rename the principal
+```
+
+A schema file refuses such a grantee too. SQL Server ignores trailing spaces
+when it compares names, so `[r ]` names `r` in the database and in a schema
+file, and is read as `r`.
 
 A `DENY` the database holds and the schema leaves out stays, and the run names
 it on standard error:

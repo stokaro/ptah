@@ -128,11 +128,12 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Sequences = sequences
 
-	roles, err := r.readRoles(ctx)
+	roles, unused, err := r.readRoles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read roles: %w", err)
 	}
 	schema.Roles = roles
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unused...)
 
 	if err := r.readPermissions(ctx, schema); err != nil {
 		return nil, err
@@ -904,32 +905,51 @@ func (f sequenceCacheFacts) managedOption() *int64 {
 // any database a name with a space before it.
 //
 // A role named PUBLIC, and one with white space around its name that the
-// server keeps, is refused ([refuseAmbiguousPrincipal]).
+// server keeps, would key as another principal in a comparison
+// ([refuseAmbiguousPrincipal]). Such a role is refused where the ambiguity can
+// reach a plan: when it is a member of a role or has members, owns a schema or
+// an object, or granted a permission. A grant it holds on a schema, an object
+// or a column is refused by [Reader.readGrants]. Any other such role is left
+// out of the roles a comparison reads and reported as an object Ptah does not
+// model, so a declared role of the trimmed name is created beside it rather
+// than paired with it, and no plan drops it.
 //
 // Attributes are deliberately absent. A database role has none of PostgreSQL's
 // -- no login, no password, no superuser -- so reporting false for each is not
 // a loss of information; it is the only truth available, and the renderer says
 // so when a declaration asks for one.
-func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
+func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, []catalog.UnmodeledObject, error) {
 	query := `
-		SELECT p.name
+		SELECT p.name,
+		       CASE WHEN EXISTS (SELECT 1 FROM sys.database_role_members AS rm
+		                         WHERE rm.role_principal_id = p.principal_id OR rm.member_principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.schemas AS s WHERE s.principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.objects AS o WHERE o.principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.database_permissions AS pe WHERE pe.grantor_principal_id = p.principal_id)
+		            THEN 1 ELSE 0 END AS in_use
 		FROM sys.database_principals AS p
 		WHERE p.type = 'R' AND p.is_fixed_role = 0 AND p.principal_id <> 0
 		ORDER BY p.name`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var roles []catalog.Role
+	var unused []catalog.UnmodeledObject
 	for rows.Next() {
 		var role catalog.Role
-		if err := rows.Scan(&role.Name); err != nil {
-			return nil, err
+		var inUse bool
+		if err := rows.Scan(&role.Name, &inUse); err != nil {
+			return nil, nil, err
 		}
 		if err := refuseAmbiguousPrincipal(role.Name); err != nil {
-			return nil, err
+			if inUse {
+				return nil, nil, fmt.Errorf("a role in use as a member, a role with members, an owner or a grantor: %w", err)
+			}
+			unused = append(unused, catalog.UnmodeledObject{Kind: "role", Name: role.Name, Reason: ambiguousRoleReason})
+			continue
 		}
 		role.Name = strings.TrimRight(role.Name, " ")
 		// Inherit is the one attribute whose T-SQL answer is not false: a
@@ -939,10 +959,15 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 		roles = append(roles, role)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return roles, nil
+	return roles, unused, nil
 }
+
+// ambiguousRoleReason says why [Reader.readRoles] leaves out a role whose name
+// a comparison cannot tell from another principal's.
+const ambiguousRoleReason = "a comparison cannot tell its name from another principal's, " +
+	"and nothing in the database uses it, so no plan reads, pairs or drops it"
 
 // readRoleGraph reads who holds which database role, and which database user
 // this connection runs as.
