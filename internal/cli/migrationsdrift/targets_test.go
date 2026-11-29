@@ -329,8 +329,8 @@ func TestMigrationsDrift_HappyPathWarnsOnceOfAnIgnoredName(t *testing.T) {
 }
 
 // An operator who stops the run stops it: the target being reported fails,
-// no target after it is tried, and the run prints the failure rather than a
-// report over the targets.
+// no target after it is tried, and the run prints the report over the targets
+// it finished, none here, with the reason it stopped as its error.
 func TestMigrationsDrift_FailurePathStopsWhenTheRunIsCanceled(t *testing.T) {
 	c := qt.New(t)
 	first, second := newTarget(c, "1"), newTarget(c, "1")
@@ -346,11 +346,12 @@ func TestMigrationsDrift_FailurePathStopsWhenTheRunIsCanceled(t *testing.T) {
 		"--migrations-dir", first.dir)
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", out.String(), diagnostics.String()))
-	var failure errorkind.Failure
-	c.Assert(json.Unmarshal(out.Bytes(), &failure), qt.IsNil, qt.Commentf("%s", out.String()))
-	c.Assert(failure.Command, qt.Equals, migrationsdrift.Command)
-	c.Assert(failure.Error, qt.IsNotNil)
-	c.Assert(failure.Error.Message, qt.Equals, "error connecting to database: failed to ping database: context canceled")
+	var stopped migrationsdrift.TargetsDocument
+	c.Assert(json.Unmarshal(out.Bytes(), &stopped), qt.IsNil, qt.Commentf("%s", out.String()))
+	c.Assert(stopped.Command, qt.Equals, migrationsdrift.Command)
+	c.Assert(stopped.Targets, qt.DeepEquals, make([]migrationsdrift.Target, 0))
+	c.Assert(stopped.Error, qt.IsNotNil)
+	c.Assert(stopped.Error.Message, qt.Equals, "error connecting to database: failed to ping database: context canceled")
 }
 
 // Each target reads the migration directory its own instance names. The

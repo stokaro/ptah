@@ -256,6 +256,11 @@ Summary: 2 targets: 1 without drift, 0 with drift, 1 not compared.
 The run exits with the most serious status of any target: 2 when a target
 could not be compared, otherwise 1 when a target drifted, otherwise 0.
 
+Each line a target writes to standard error, a warning or a note, begins with
+the target's heading, as in
+`Instance 2 of env "tenants": postgres://db2.example/app: Warning: ...`, so it
+names the database it is about.
+
 With `--json` the run prints one document with the `env` it selected and a
 `targets` list. Each entry holds:
 
@@ -263,6 +268,11 @@ With `--json` the run prints one document with the `env` it selected and a
 - `url`: the target database, with its password and secret parameters hidden;
 - `exit_code`: the status a run over that target alone exits with;
 - `report`: the document that run prints, or `error`, the reason it made none.
+
+A run stopped before it reported every target, such as one canceled with
+SIGINT or SIGTERM, still prints the document: `targets` lists the targets it
+finished, and an `error` beside `targets` says why it stopped. It exits with
+the interrupt's status.
 
 The run of the text example above prints:
 
@@ -300,7 +310,8 @@ The run of the text example above prints:
 
 `contract_version` 1 covers the report over one database, which carries
 `check`; the report over the targets of an env, which carries `targets` and no
-`check`; and the failure document, which carries `error` and no `check`.
+`check`, and `error` too when the run stopped early; and the failure document,
+which carries `error` and no `check` or `targets`.
 
 A `for_each` env whose `name` selects one instance prints this shape too, so a
 script reads the same document however many targets the env holds.
