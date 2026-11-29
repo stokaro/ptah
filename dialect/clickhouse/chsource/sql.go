@@ -290,15 +290,6 @@ func (t *sqlTokens) expression(stop func() bool) (string, int) {
 	return lexer.SourceText(t.tokens[from:t.pos]), t.offset + start
 }
 
-// skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
-// <n>]`.
-//
-// The expression and the type are both kept as source text: an expression is
-// arbitrary, and a type carries its own parameters -- `set(100)`,
-// `bloom_filter(0.01)`, `tokenbf_v1(256, 2, 0)` -- so neither survives being
-// rebuilt from tokens. GRANULARITY is optional and, when present, a positive
-// unsigned 64-bit number; a missing one is zero here, which the operation
-// reads as ClickHouse defines it: one granule.
 // projection refuses the projection a table's column list declares. Ptah
 // models no declared projection: a plan leaves the projections a table holds
 // as they are, and a rebuild copies them, so the schema file leaves the
@@ -316,6 +307,15 @@ func (t *sqlTokens) projection(table string) error {
 		ptaherr.ErrUnsupportedFeature, table, name))
 }
 
+// skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
+// <n>]`.
+//
+// The expression and the type are both kept as source text: an expression is
+// arbitrary, and a type carries its own parameters -- `set(100)`,
+// `bloom_filter(0.01)`, `tokenbf_v1(256, 2, 0)` -- so neither survives being
+// rebuilt from tokens. GRANULARITY is optional and, when present, a positive
+// unsigned 64-bit number; a missing one is zero here, which the operation
+// reads as ClickHouse defines it: one granule.
 func (t *sqlTokens) skippingIndex() (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
 	name, err := t.identifier()

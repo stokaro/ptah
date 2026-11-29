@@ -1648,27 +1648,50 @@ func valueOrDefault(value stringScalar, fallback string) string {
 // An object's name keeps its bytes. The catalog holds " note" and "note" as two
 // columns, so a column, an index or a constraint named with a space names the
 // live object of that name, and trimming it planned a DROP of that object.
-// refuseDottedTableName refuses a bare table name that holds a dot, in a
-// table's key or its name field. Every other place a document names a table,
-// such as a row policy's table, reads `db.t` as table t in db, while a table
-// entry keeps its name whole, so a dotted key would create a table named
-// "db.t" that nothing naming db.t reaches. The schema field states the
-// database or schema, and a name written as one quoted identifier in double
-// quotes keeps its dot.
-func refuseDottedTableName(value string) error {
-	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, `"`) || !strings.Contains(trimmed, ".") {
-		return nil
-	}
-	schema, name, _ := strings.Cut(trimmed, ".")
-	return fmt.Errorf("%w: table name %q holds a dot, which a table entry would keep as one name while a reference "+
-		"to it reads %q as table %q in %q: write %q in the table's schema field and %q as its key, "+
-		"or write the name as one quoted identifier, '\"%s\"', to keep the dot",
-		ptaherr.ErrInvalidAttributeValue, trimmed, trimmed, name, schema, schema, name, trimmed)
-}
-
 func schemaName(value stringScalar) (string, error) {
 	return declaredName("schema name", string(value))
+}
+
+// refuseDottedTableName refuses a table name, in a table's key or its name
+// field, that holds a dot outside one quoted identifier: a bare `db.t`, a
+// qualified `"db".t`, or a dot with nothing on one side of it. Every other
+// place a document names a table, such as a row policy's table, reads `db.t`
+// as table t in db, while a table entry keeps its name whole, so a dotted key
+// would create a table named "db.t" that nothing naming db.t reaches. The
+// schema field states the database or schema, and a name written as one
+// quoted identifier in double quotes, '"db.t"', keeps its dot.
+func refuseDottedTableName(value string) error {
+	trimmed := strings.TrimSpace(value)
+	if !strings.Contains(trimmed, ".") {
+		return nil
+	}
+	ref, ok := tableref.Parse(trimmed)
+	if ok && !ref.Qualified && strings.HasPrefix(trimmed, `"`) {
+		return nil
+	}
+	whole := documentPart(trimmed)
+	if ok && ref.Qualified {
+		return fmt.Errorf("%w: table name %q holds a dot, which a table entry would keep as one name while a reference "+
+			"to it reads %q as table %q in %q: write %q in the table's schema field and %q as its key, "+
+			"or write the name as one quoted identifier, '%s', to keep the dot",
+			ptaherr.ErrInvalidAttributeValue, trimmed, trimmed, ref.Name, ref.Schema,
+			documentPart(ref.Schema), documentPart(ref.Name), whole)
+	}
+	return fmt.Errorf("%w: table name %q holds a dot, which a table entry would keep as one name while a reference "+
+		"to a table reads a dot as the end of its schema's name: write the table's own name as its key and its schema "+
+		"in the schema field, or write the name as one quoted identifier, '%s', to keep the dot",
+		ptaherr.ErrInvalidAttributeValue, trimmed, whole)
+}
+
+// documentPart is how a document writes name so that [declaredName] reads it
+// back: as it is, or as one quoted identifier in double quotes, each double
+// quote inside doubled, when the bare spelling would hold a dot, keep white
+// space at one end, or open with a quote.
+func documentPart(name string) string {
+	if name == strings.TrimSpace(name) && !strings.Contains(name, ".") && !strings.HasPrefix(name, `"`) {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 // declaredName is the name a table entry or a schema field declares, read as
