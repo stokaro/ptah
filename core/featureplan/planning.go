@@ -240,9 +240,9 @@ const (
 	// the host removes tables, routines and roles, and before it removes
 	// enums. The owner orders its own steps in each window, the drop of a
 	// rebuilt type before its creation among them. The migration planners of
-	// the PostgreSQL family accept it, and a whole-schema render runs such a
-	// step after its enums and before the routines that name a type and the
-	// tables; every other host refuses it.
+	// the PostgreSQL family and of Oracle accept it, and a whole-schema render
+	// runs such a step after its enums and before the routines that name a
+	// type and the tables; every other host refuses it.
 	//
 	// A type that names a relation's row type, such as a composite type with
 	// an attribute of a table's row type, fits neither window when the plan

@@ -1052,3 +1052,12 @@ v0.36.0 ptah.run/core/annotation
 # index names alone would misstate what the semantics resolve. Pre-v1, so no
 # compatibility is owed.
 v0.37.1 ptah.run/core/platform/identifier
+
+# DropConstraintOperation carries what finds a constraint whose name the
+# server chose: GeneratedName, the key's Columns, and a CHECK's condition and
+# deferral. A migration generated from one Oracle account drops such a
+# constraint by its definition, because another account holds it under
+# another SYS_C name (stokaro/ptah#6764). The slice field makes the operation
+# no longer comparable with ==; nothing in Ptah compares operations by value.
+# Pre-v1, so no compatibility is owed.
+v0.37.1 ptah.run/core/ast

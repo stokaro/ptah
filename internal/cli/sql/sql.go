@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
-	"ptah.run/core/platform"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -22,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/migrationlintreport"
 	"ptah.run/internal/servertarget"
@@ -37,16 +37,12 @@ const (
 
 // sqlLintDialects is the one spelling of the list --dialect advertises. The
 // flag's help and its refusal both read it, so the two cannot come to disagree
-// about what this command takes.
-//
-// It is deliberately NOT capability.DefaultDialects, which "ptah schema render"
-// uses. builtInDialect accepts whatever platform.NormalizeDialect
-// resolves, so `--dialect oracle` is accepted here and exits 0, while nothing
-// in internal/sqllint has been measured to analyze Oracle. Naming Oracle would
-// claim coverage nobody established, and refusing it is a behavior change this
-// help-text change does not get to make. An engine of a selected provider,
+// about what this command takes. It is the list `ptah migrations lint` takes,
+// and builtInDialect accepts the same dialects, so the two linters refuse the
+// same ones: Oracle among them, since lint has no Oracle rule and no Oracle
+// scanner (internal/lintdialect says why). An engine of a selected provider,
 // such as YDB, is accepted beside them; see providedDialect.
-const sqlLintDialects = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, cockroachdb, or yugabytedb"
+const sqlLintDialects = lintdialect.Expected
 
 var errSQLLintFindings = errors.New("sql lint findings found")
 
@@ -256,11 +252,15 @@ func validateSQLLintOptions(opts sqlLintOptions) error {
 	return nil
 }
 
-// builtInDialect is the canonical name of a dialect Ptah reads itself, empty
-// when the run names none.
+// builtInDialect is the canonical name of a dialect Ptah lints itself, empty
+// when the run names none. A dialect Ptah knows but lint does not analyze is
+// refused as an unknown one is: accepted, a run that named Oracle cut a
+// package body at a column named FUNCTION, ran no rule written for it, and
+// reported the script clean or flagged it for statements the migrator runs
+// (stokaro/ptah#6901).
 func builtInDialect(dialect string) (string, error) {
-	normalized := platform.NormalizeDialect(dialect)
-	if dialect != "" && normalized == "" {
+	normalized, ok := lintdialect.Canonical(dialect)
+	if !ok {
 		return "", fmt.Errorf("invalid --dialect value %q: expected %s", dialect, sqlLintDialects)
 	}
 	return normalized, nil

@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
@@ -41,6 +42,52 @@ func TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges(t *testing.T) {
 			diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: retarget.After.Ref(), Value: test.change}}}
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), diff, test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQLStatements_OrdersASynonymAgainstARoutine plans a
+// synonym the plan creates beside a function whose signature names it, and a
+// synonym the plan drops beside a function it drops. On Oracle the synonym is
+// created first and dropped last: Oracle compiles a routine whose signature
+// names a missing synonym INVALID and reports no error.
+func TestGenerateSchemaDiffSQLStatements_OrdersASynonymAgainstARoutine(t *testing.T) {
+	nums := synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}
+	function := difftypes.FunctionChanges{{Function: schemamodel.Function{
+		Name: "first_of", Parameters: "p IN nums", Returns: "NUMBER", Language: "plsql", Body: "BEGIN RETURN p(1); END;",
+	}}}
+	tests := []struct {
+		name    string
+		dialect string
+		diff    *difftypes.SchemaDiff
+		want    []string
+	}{
+		{
+			name: "an Oracle creation", dialect: platform.Oracle,
+			diff: &difftypes.SchemaDiff{FunctionsAdded: function, FeatureChanges: []schemaext.ChangeRecord{
+				{Subject: (&synonym.DesiredSynonym{Synonym: nums}).Ref(), Value: &synonym.Change{After: &synonym.DesiredSynonym{Synonym: nums}}},
+			}},
+			want: []string{
+				"CREATE SYNONYM nums FOR sys.odcinumberlist",
+				"CREATE OR REPLACE FUNCTION first_of(p IN nums) RETURN NUMBER IS\nBEGIN RETURN p(1); END;",
+			},
+		},
+		{
+			name: "an Oracle removal", dialect: platform.Oracle,
+			diff: &difftypes.SchemaDiff{FunctionsRemoved: function, FeatureChanges: []schemaext.ChangeRecord{
+				{Subject: (&synonym.ObservedSynonym{Synonym: nums}).Ref(), Value: &synonym.Change{Before: &synonym.ObservedSynonym{Synonym: nums}}},
+			}},
+			want: []string{"-- WARNING: Ensure no other objects depend on this function\nDROP FUNCTION IF EXISTS first_of", "DROP SYNONYM IF EXISTS nums"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), test.diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.DeepEquals, test.want)

@@ -351,10 +351,10 @@ func TestCompareService_CountsWhatItCompares(t *testing.T) {
 	}
 }
 
-// TestPlanService_PlansEachChangeInTheDependentWindow plans each change as one
-// step in the dependent window: after the objects a target may name are
-// created and before any of them is dropped. Neither engine resolves the target
-// when the alias is created, so the step reads nothing else.
+// TestPlanService_PlansEachChangeInTheDependentWindow plans each SQL Server
+// change as one step in the dependent window: after the objects a target may
+// name are created and before any of them is dropped. Neither engine resolves
+// the target when the alias is created, so the step reads nothing else.
 func TestPlanService_PlansEachChangeInTheDependentWindow(t *testing.T) {
 	before := &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.orders"}}
 	after := &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.orders_v2"}}
@@ -381,6 +381,37 @@ func TestPlanService_PlansEachChangeInTheDependentWindow(t *testing.T) {
 			c.Assert(step.Payload.Phase, qt.Equals, featureplan.PhaseDependent)
 			c.Assert(step.Payload.Payload.(*synonym.Operation).Action, qt.Equals, test.action)
 			c.Assert(step.Effects, qt.DeepEquals, []plangraph.Effect{{Subject: before.Ref(), Action: test.effect}})
+		})
+	}
+}
+
+// TestPlanService_PlansEachOracleChangeInTheTypeWindow plans each Oracle change
+// in the type window, created before the routines and tables and dropped after
+// them: a routine whose signature names a synonym that does not exist yet
+// compiles INVALID, and the read lists none of its arguments.
+func TestPlanService_PlansEachOracleChangeInTheTypeWindow(t *testing.T) {
+	before := &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "APP", Name: "NUMS", Target: "SYS.ODCINUMBERLIST"}}
+	after := &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: "APP", Name: "NUMS", Target: "SYS.ODCIVARCHAR2LIST"}}
+	tests := []struct {
+		name   string
+		change *synonym.Change
+	}{
+		{name: "create", change: &synonym.Change{After: after}},
+		{name: "drop", change: &synonym.Change{Before: before}},
+		{name: "retarget", change: &synonym.Change{Before: before, After: after}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result, err := synonym.PlanService{}.PlanFeatures(c.Context(), featureplan.Request{
+				Target: platform.Oracle, Identifiers: identifier.ForDialect(platform.Oracle),
+				Changes: []schemaext.ChangeRecord{{Subject: before.Ref(), Value: test.change}},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			c.Assert(result.Contributions[0].Steps[0].Payload.Phase, qt.Equals, featureplan.PhaseType)
+			c.Assert(result.Changes[0].Strategy, qt.Equals,
+				"create or retarget the synonym before the routines and tables that may name it, and drop it after them")
 		})
 	}
 }

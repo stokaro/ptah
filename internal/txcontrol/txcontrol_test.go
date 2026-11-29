@@ -61,6 +61,12 @@ func TestControls_HappyPath(t *testing.T) {
 		{name: "SQL Server transaction a TRY block opens and commits", statement: "BEGIN TRY BEGIN TRAN; INSERT INTO dbo.log VALUES (1); COMMIT; END TRY BEGIN CATCH SELECT 1; END CATCH", dialect: "sqlserver"},
 		{name: "SQL Server save transaction in a WHILE", statement: "WHILE 1 = 0 SAVE TRANSACTION s", dialect: "sqlserver"},
 		{name: "SQL Server implicit transactions after another statement", statement: "SELECT 1 SET IMPLICIT_TRANSACTIONS ON", dialect: "sqlserver"},
+		{name: "Oracle commit", statement: "COMMIT", dialect: "oracle"},
+		{name: "Oracle commit inside an anonymous block", statement: "BEGIN\n  INSERT INTO t VALUES (1);\n  COMMIT;\nEND;", dialect: "oracle"},
+		{name: "Oracle rollback in an exception handler", statement: "DECLARE n NUMBER; BEGIN n := 1; EXCEPTION WHEN OTHERS THEN ROLLBACK; END;", dialect: "oracledb"},
+		{name: "Oracle savepoint after a label", statement: "BEGIN <<l>> SAVEPOINT s; END;", dialect: "oracle"},
+		{name: "Oracle set transaction in a block", statement: "BEGIN SET TRANSACTION READ ONLY; END;", dialect: "oracle"},
+		{name: "Oracle commit an EXECUTE IMMEDIATE runs", statement: "BEGIN EXECUTE IMMEDIATE 'COMMIT'; END;", dialect: "oracle"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -96,6 +102,11 @@ func TestControls_FailurePath(t *testing.T) {
 		{name: "SQL Server commit in a string", statement: "BEGIN INSERT INTO t VALUES (N'COMMIT'); END", dialect: "sqlserver"},
 		{name: "SQL Server commit in an EXEC of a variable, which is not read", statement: "DECLARE @s nvarchar(20) = N'COMMIT'; EXEC(@s)", dialect: "sqlserver"},
 		{name: "SQL Server commit in a procedure EXEC names", statement: "EXEC dbo.commit_work", dialect: "sqlserver"},
+		{name: "Oracle anonymous block", statement: "BEGIN\n  INSERT INTO t VALUES (1);\nEND;", dialect: "oracle"},
+		{name: "Oracle anonymous block with a declaration section", statement: "DECLARE n NUMBER := 1; BEGIN INSERT INTO t VALUES (n); END;", dialect: "oracle"},
+		{name: "Oracle column named commit in a block", statement: "BEGIN UPDATE t SET commit = 1; END;", dialect: "oracle"},
+		{name: "Oracle commit in a string a block inserts", statement: "BEGIN INSERT INTO t VALUES ('COMMIT'); END;", dialect: "oracle"},
+		{name: "Oracle procedure body that commits", statement: "CREATE PROCEDURE p AS BEGIN COMMIT; END;", dialect: "oracle"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

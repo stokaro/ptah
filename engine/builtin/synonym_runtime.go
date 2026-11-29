@@ -5,12 +5,15 @@ import (
 	"ptah.run/core/hclext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
+	"ptah.run/core/sqlext"
 	"ptah.run/engine"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/synonymsource"
 )
 
 // synonymProvider assembles the synonym owner on the targets that have
-// synonyms, SQL Server and Oracle. Its rendering joins the targets'
+// synonyms, SQL Server and Oracle. An Oracle SQL document declares synonyms
+// too; a SQL Server one does not. Its rendering joins the targets'
 // compositions in [ownersFor] through [mssqlRegistry] and [oracleRegistry].
 func synonymProvider() engine.Provider {
 	models := []schemaext.Kind{synonym.Kind}
@@ -20,6 +23,7 @@ func synonymProvider() engine.Provider {
 		ID:          synonym.Owner,
 		Annotations: []annotation.Extension{synonym.Annotations()},
 		HCL:         []hclext.Extension{synonym.HCL()},
+		SQL:         []sqlext.Extension{synonymsource.SQL()},
 		Selections:  []selectext.Extension{synonym.Selections()},
 		Codecs:      synonym.Codecs(),
 	}

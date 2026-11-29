@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -183,11 +184,32 @@ func collect[V interface {
 // PlanService plans synonym changes and the synonyms a whole-schema render
 // declares. Its zero value is ready for concurrent use.
 //
-// Every statement joins the host's dependent window: after the tables, views
-// and routines a target may name are created, and before any of them is
-// dropped. Neither engine requires the target to exist, so a statement reads
-// nothing else and its owner orders it by the synonym alone.
+// Neither engine requires the target to exist, so a statement reads nothing
+// else and its owner orders it by the synonym alone. The window it joins
+// depends on what may name the synonym, see [changePhase].
 type PlanService struct{}
+
+// changePhase is the host window a synonym change joins on target, and the
+// strategy its receipt states.
+//
+// On Oracle a synonym may stand for a type, and a routine's signature or a
+// column may name the type through it. Oracle compiles a routine whose
+// signature names a synonym that does not exist yet as INVALID, reports no
+// error, and lists none of its arguments in ALL_ARGUMENTS, so the next read
+// finds no result type and every plan replaces the routine; measured on
+// 21.3.0.0.0 and 23.26.3.0.0 (stokaro/ptah#6892). A change there joins the type
+// window: created and retargeted before the routines and tables, and dropped
+// after them.
+//
+// A SQL Server synonym names a table, a view or a routine and never a type, and
+// the change joins the dependent window: after the tables, views and routines
+// a target may name are created, and before any of them is dropped.
+func changePhase(target string) (featureplan.Phase, string) {
+	if platform.NormalizeDialect(target) == platform.Oracle {
+		return featureplan.PhaseType, "create or retarget the synonym before the routines and tables that may name it, and drop it after them"
+	}
+	return featureplan.PhaseDependent, "create, drop or retarget the synonym once the objects it may name exist, and before any of them is dropped"
+}
 
 // PlanFeatures returns complete receipts. Errors describe invalid requests or
 // cancellation.
@@ -211,11 +233,11 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 		if err := ValidateChange(value); err != nil {
 			return featureplan.Result{}, err
 		}
-		step := planStep(index, value, featureplan.PhaseDependent)
+		phase, strategy := changePhase(request.Target)
+		step := planStep(index, value, phase)
 		contribution.Steps = append(contribution.Steps, step)
 		result.Changes = append(result.Changes, featureplan.ChangePlan{Subject: change.Subject, Kind: ChangeKind,
-			Strategy: "create, drop or retarget the synonym once the objects it may name exist, and before any of them is dropped",
-			Steps:    []plangraph.StepID{step.ID}})
+			Strategy: strategy, Steps: []plangraph.StepID{step.ID}})
 	}
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
@@ -223,8 +245,26 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 	return result, ctx.Err()
 }
 
+// declarationPlacement is how a whole-schema render places a declared synonym
+// on target: the phase its step asks for, the strategy its receipt states, and
+// whether it follows every common step.
+//
+// On Oracle it is a prerequisite, created after the schema statements and
+// before the rest, for the reason [changePhase] gives. It is not the type span
+// a migration plan uses: a render places a routine whose signature names no
+// type it declares before that span, and a synonym is not a declared type.
+//
+// On SQL Server it follows every object the render creates, since a target may
+// be any of them.
+func declarationPlacement(target string) (featureplan.Phase, string, bool) {
+	if platform.NormalizeDialect(target) == platform.Oracle {
+		return featureplan.PhasePrerequisite, "create the synonym before the routines and tables that may name it", false
+	}
+	return featureplan.PhaseDefault, "create the synonym after every object the render creates", true
+}
+
 // PlanDeclarations creates each declared synonym for a whole-schema render,
-// after every common step: a target may be any object the render creates.
+// placed as [declarationPlacement] says.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
 	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
@@ -242,13 +282,16 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 		if err := ValidateDesired(declared); err != nil {
 			return featureplan.DeclarationResult{}, err
 		}
-		step := planStep(index, &Change{After: declared}, featureplan.PhaseDefault)
-		for _, common := range request.CommonSteps {
-			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: step.ID})
+		phase, strategy, last := declarationPlacement(request.Target)
+		step := planStep(index, &Change{After: declared}, phase)
+		if last {
+			for _, common := range request.CommonSteps {
+				contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: step.ID})
+			}
 		}
 		contribution.Steps = append(contribution.Steps, step)
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref,
-			Strategy: "create the synonym after every object the render creates", Steps: []plangraph.StepID{step.ID}})
+			Strategy: strategy, Steps: []plangraph.StepID{step.ID}})
 	}
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}

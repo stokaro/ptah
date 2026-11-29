@@ -61,6 +61,12 @@ type State struct {
 	pendingBody bool
 	// pendingCompound holds a trigger's COMPOUND until the TRIGGER after it.
 	pendingCompound bool
+	// begun records that the statement has a word or a punctuation token, so
+	// a PL/SQL BEGIN or DECLARE read later does not open an anonymous block.
+	begun bool
+	// inlineOpen records inline MLE code whose closing delimiter is missing;
+	// see [State.InlineBody].
+	inlineOpen bool
 	// terminatorBelongsToStatement is set for the one semicolon that closed a
 	// PL/SQL routine, so a flush can write it back before the reset.
 	terminatorBelongsToStatement bool
@@ -183,7 +189,17 @@ func (s *State) Word(value string) {
 		s.yql.word(value)
 		return
 	}
+	begun := s.begun
+	s.begun = true
 	if !s.inCompoundCreate {
+		// An anonymous PL/SQL block is a statement that starts with BEGIN, or
+		// with DECLARE and a declaration section. Oracle's SQL has no
+		// statement of its own that starts with either word, and the block's
+		// statements end at semicolons until its outermost END.
+		if s.plsql() && !begun && (value == "BEGIN" || value == "DECLARE") {
+			s.openPLSQL(value == "DECLARE")
+			return
+		}
 		s.observeCreatePrefix(value)
 		return
 	}
@@ -273,6 +289,7 @@ func (s *State) transactSQLWord(value string) {
 // early and still compile, since a call spec, the one body an early opening
 // would leave open, takes no parameter default.
 func (s *State) Symbol(value string) {
+	s.begun = true
 	switch {
 	case s.bodies == descriptor.BodiesYQL:
 		s.yql.symbol(value)
@@ -366,6 +383,7 @@ func (s *State) observePLSQLBeforeBody(value string) {
 			// as the semicolon after a block's END does.
 			s.openPLSQL(true)
 			s.blocks.open = nil
+			s.blocks.inline = inlineCallSpec(value)
 			return
 		}
 		s.openPLSQL(true)
@@ -412,7 +430,96 @@ func (s *State) openPLSQL(declaring bool) {
 	s.inCompoundCreate = true
 	s.routineBodyOpener = true
 	s.plsqlBody = true
-	s.blocks = plsqlBlocks{open: []bool{declaring}}
+	s.blocks = plsqlBlocks{open: []bool{declaring}, leading: true}
+}
+
+// InlineBody reports whether the token that starts at text[start], the first
+// one after whitespace and comments, opens the JavaScript code of an inline
+// MLE call spec, and if it does, returns the offset just past the code's
+// closing delimiter. The state then reads on past the code, so a scanner
+// takes text[start:end] into the statement whole, and resumes at end. A
+// scanner asks before it feeds a token to [State.Word] or [State.Symbol], and
+// the answer is false for every dialect but one whose bodies are PL/SQL, and
+// everywhere but after MLE LANGUAGE JAVASCRIPT and its optional PURE.
+//
+// The code is text no SQL scanner can read: a JavaScript string or comment
+// holds an apostrophe or a semicolon as readily as code does. So the state
+// reads it the way Oracle does, measured on 23.26.3: the opening delimiter is
+// the run of characters up to the next whitespace, {{ in the usual spelling;
+// the code ends at the first occurrence of the closing delimiter, wherever it
+// stands, even inside a JavaScript string. An opening delimiter made only of
+// opening brackets closes with their mates in reverse order, so {{ closes
+// with }} and ({ with }); any other opening delimiter, such as ~~ or js,
+// closes with itself. Code whose closing delimiter is missing runs to the end
+// of text, and the unit is [State.Unterminated].
+func (s *State) InlineBody(text string, start int) (end int, ok bool) {
+	if !s.plsqlBody || start >= len(text) || (s.blocks.inline != inlineReady && s.blocks.inline != inlinePure) {
+		return 0, false
+	}
+	if s.blocks.inline == inlineReady && pureKeywordAt(text, start) {
+		return 0, false
+	}
+	s.blocks.inline = inlineNone
+	run := start
+	for run < len(text) && !isSpaceByte(text[run]) {
+		run++
+	}
+	closing := closingDelimiter(text[start:run])
+	at := strings.Index(text[run:], closing)
+	if at < 0 {
+		s.inlineOpen = true
+		return len(text), true
+	}
+	return run + at + len(closing), true
+}
+
+// pureKeywordAt reports whether text[start:] begins with the word PURE, which
+// marks the code that follows it as unable to reach the database.
+func pureKeywordAt(text string, start int) bool {
+	const pure = "PURE"
+	if len(text)-start < len(pure) || !strings.EqualFold(text[start:start+len(pure)], pure) {
+		return false
+	}
+	next := start + len(pure)
+	return next == len(text) || !isWordByte(text[next])
+}
+
+// closingDelimiter is the delimiter that closes inline code opened by
+// opening; see [State.InlineBody].
+func closingDelimiter(opening string) string {
+	closing := make([]byte, len(opening))
+	for i := range len(opening) {
+		mate, ok := closingBracket(opening[i])
+		if !ok {
+			return opening
+		}
+		closing[len(opening)-1-i] = mate
+	}
+	return string(closing)
+}
+
+// closingBracket is the mate of an opening bracket.
+func closingBracket(c byte) (byte, bool) {
+	switch c {
+	case '{':
+		return '}', true
+	case '(':
+		return ')', true
+	case '[':
+		return ']', true
+	case '<':
+		return '>', true
+	default:
+		return 0, false
+	}
+}
+
+func isSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c == '$' || c == '#' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // plsqlCallSpec reports whether value, the word after a subprogram's IS or
@@ -513,6 +620,10 @@ type plsqlBlocks struct {
 	pendingCaseEnd bool
 	// subprogram records FUNCTION or PROCEDURE since the last semicolon.
 	subprogram bool
+	// leading reports that every word read since the innermost block opened,
+	// or since the last semicolon, is a subprogram modifier such as MEMBER or
+	// CONSTRUCTOR, so a FUNCTION or a PROCEDURE read now starts a declaration.
+	leading bool
 	// parens counts the parentheses open since the last semicolon.
 	parens int
 	// previous is the word read last, so the AS after SELF opens nothing.
@@ -525,6 +636,53 @@ type plsqlBlocks struct {
 	pendingOpen bool
 	// compound reports a compound trigger, whose timing points open blocks.
 	compound bool
+	// inline is how much of an inline MLE call spec's head has been read.
+	inline inlineStage
+}
+
+// inlineStage follows the head of an inline MLE call spec, MLE LANGUAGE
+// JAVASCRIPT [PURE], up to the delimited code that follows it; see
+// [State.InlineBody].
+type inlineStage int
+
+const (
+	inlineNone inlineStage = iota
+	// inlineMLE has read the MLE that started a call spec.
+	inlineMLE
+	// inlineLanguage has read LANGUAGE after it.
+	inlineLanguage
+	// inlineReady has read the language's name, so the code or PURE follows.
+	inlineReady
+	// inlinePure has read PURE, so the code follows.
+	inlinePure
+)
+
+// inlineCallSpec is the stage a call spec started by value enters: one
+// started by MLE may be an inline one, and every other call spec is not.
+func inlineCallSpec(value string) inlineStage {
+	if value == "MLE" {
+		return inlineMLE
+	}
+	return inlineNone
+}
+
+// inlineWord reads value as a word of an inline MLE call spec's head, and
+// reports whether it was one. MLE MODULE starts a call spec that names a
+// module, and holds no code of its own.
+func (b *plsqlBlocks) inlineWord(value string) bool {
+	stage := b.inline
+	b.inline = inlineNone
+	switch {
+	case stage == inlineMLE && value == "LANGUAGE":
+		b.inline = inlineLanguage
+	case stage == inlineLanguage:
+		b.inline = inlineReady
+	case stage == inlineReady && value == "PURE":
+		b.inline = inlinePure
+	default:
+		return false
+	}
+	return true
 }
 
 func (b *plsqlBlocks) word(value string) {
@@ -532,8 +690,14 @@ func (b *plsqlBlocks) word(value string) {
 	b.previous = value
 	b.words++
 	if b.resolvePending(value) {
+		b.leading = false
 		return
 	}
+	if b.inlineWord(value) {
+		return
+	}
+	leading := b.leading
+	b.leading = leading && subprogramModifier(value)
 	switch value {
 	case "CASE":
 		b.cases++
@@ -553,8 +717,9 @@ func (b *plsqlBlocks) word(value string) {
 		b.subprogram = false
 	case "DECLARE":
 		b.open = append(b.open, true)
+		b.leading = true
 	default:
-		b.header(value, previous)
+		b.header(value, previous, leading)
 	}
 }
 
@@ -566,9 +731,11 @@ func (b *plsqlBlocks) resolvePending(value string) bool {
 	if b.pendingOpen {
 		b.pendingOpen = false
 		if plsqlCallSpec(value) {
+			b.inline = inlineCallSpec(value)
 			return true
 		}
 		b.open = append(b.open, true)
+		b.leading = true
 	}
 	if b.pendingEnd {
 		b.pendingEnd = false
@@ -586,11 +753,20 @@ func (b *plsqlBlocks) resolvePending(value string) bool {
 }
 
 // header reads the words of a subprogram's or a timing point's header, up to
-// the IS or AS that opens its block. previous is the word before value.
-func (b *plsqlBlocks) header(value, previous string) {
+// the IS or AS that opens its block. previous is the word before value, and
+// leading reports that value starts a declaration.
+//
+// FUNCTION and PROCEDURE start a header only there: as the first word of a
+// declaration, after its modifiers, in a declaration section. Neither is
+// reserved in SQL, so a column may carry either name, and a statement such as
+// SELECT function INTO v FROM t WHERE id IS NULL, read as a header, would
+// open a block at its IS that nothing closes (stokaro/ptah#6901). A cursor's
+// query in a declaration section starts with CURSOR, so a FUNCTION inside it
+// starts nothing either.
+func (b *plsqlBlocks) header(value, previous string, leading bool) {
 	switch value {
 	case "FUNCTION", "PROCEDURE":
-		b.subprogram = true
+		b.subprogram = leading && b.declaring()
 	case "BEFORE", "AFTER", "INSTEAD":
 		if b.compound && b.words == 1 && len(b.open) == 1 && b.open[0] {
 			b.subprogram = true
@@ -603,8 +779,14 @@ func (b *plsqlBlocks) header(value, previous string) {
 	}
 }
 
-// symbol reads a punctuation token.
+// symbol reads a punctuation token. Punctuation after a CASE's END ends the
+// CASE, so the word after it is not the CASE of END CASE: in
+// CASE ... END || CASE ... END, the second CASE opens an expression of its
+// own (stokaro/ptah#6902). It also ends the words of an inline MLE call
+// spec's head that a scanner did not take its body after.
 func (b *plsqlBlocks) symbol(value string) {
+	b.pendingCaseEnd = false
+	b.inline = inlineNone
 	switch value {
 	case "(":
 		b.parens++
@@ -623,9 +805,31 @@ func (b *plsqlBlocks) semicolon() bool {
 	b.pendingCaseEnd = false
 	b.subprogram = false
 	b.pendingOpen = false
+	b.inline = inlineNone
 	b.parens = 0
 	b.words = 0
+	b.leading = true
 	return len(b.open) > 0
+}
+
+// declaring reports whether the innermost open block is still in its
+// declaration section.
+func (b *plsqlBlocks) declaring() bool {
+	last := len(b.open) - 1
+	return last >= 0 && b.open[last]
+}
+
+// subprogramModifier reports whether value may stand before FUNCTION or
+// PROCEDURE in a declaration: the words of a type body's MEMBER, STATIC, MAP
+// MEMBER, ORDER MEMBER, CONSTRUCTOR and OVERRIDING subprograms, and the FINAL,
+// INSTANTIABLE and NOT that may precede them.
+func subprogramModifier(value string) bool {
+	switch value {
+	case "CONSTRUCTOR", "MEMBER", "STATIC", "MAP", "ORDER", "OVERRIDING", "FINAL", "INSTANTIABLE", "NOT":
+		return true
+	default:
+		return false
+	}
 }
 
 func (b *plsqlBlocks) close() {
@@ -658,7 +862,7 @@ func isEndContinuationKeyword(value string) bool {
 // state does not read. Sent as it is, the unit is created INVALID, with every
 // statement after it inside its text.
 func (s State) Unterminated() bool {
-	return s.pendingBody || s.plsqlBody && s.inCompoundCreate
+	return s.pendingBody || s.inlineOpen || s.plsqlBody && s.inCompoundCreate
 }
 
 // TerminatorBelongsToStatement reports that the semicolon just declined by

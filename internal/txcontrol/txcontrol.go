@@ -13,6 +13,8 @@ package txcontrol
 import (
 	"slices"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
@@ -43,6 +45,14 @@ import (
 // whose statement boundaries the reader cannot find is read by its first
 // words, as on any other engine: the migrator cuts such a batch at each
 // semicolon, so each piece holds one statement.
+//
+// On a dialect whose bodies are PL/SQL, as Oracle's are, a statement that
+// starts with BEGIN or DECLARE is an anonymous block, which the migrator sends
+// whole. The block controls transaction state when a statement in it does: a
+// COMMIT, a ROLLBACK, a SAVEPOINT or a SET TRANSACTION where a statement
+// starts, after a semicolon, a BEGIN, a THEN, an ELSE, a LOOP or a label, or
+// an EXECUTE IMMEDIATE of a literal that controls it. The block itself does
+// not: Oracle opens no transaction with BEGIN.
 func Controls(statement, dialect string) bool {
 	options := dialectlexer.Options(dialect)
 	services := builtin.Lookup(dialect)
@@ -53,7 +63,57 @@ func Controls(statement, dialect string) bool {
 			})
 		}
 	}
+	if described, ok := platform.Lookup(dialect); ok && described.Scripts.Bodies == descriptor.BodiesPLSQL {
+		if tokens := significantTokens(statement, options); anonymousBlock(tokens) {
+			return blockControls(tokens, options, services)
+		}
+	}
 	return controls(statement, options, services)
+}
+
+// anonymousBlock reports whether tokens, a PL/SQL statement's significant
+// tokens, are an anonymous block's.
+func anonymousBlock(tokens []lexer.Token) bool {
+	return len(tokens) > 0 && matchesAny(tokens[0], "BEGIN", "DECLARE")
+}
+
+// blockControls reports whether an anonymous PL/SQL block holds a statement
+// that controls transaction state; see [Controls].
+func blockControls(tokens []lexer.Token, options lexer.Options, services migratorext.Services) bool {
+	for i := 1; i < len(tokens); i++ {
+		if !startsBlockStatement(tokens[i-1]) {
+			continue
+		}
+		if matchesAny(tokens[i], "COMMIT", "ROLLBACK", "SAVEPOINT") {
+			return true
+		}
+		if tokens[i].MatchIdentifierValue("SET") && i+1 < len(tokens) && tokens[i+1].MatchIdentifierValue("TRANSACTION") {
+			return true
+		}
+		if executesControl(tokens[i:], options, services) {
+			return true
+		}
+	}
+	return false
+}
+
+// executesControl reports whether tokens start an EXECUTE IMMEDIATE of a
+// string literal that controls transaction state.
+func executesControl(tokens []lexer.Token, options lexer.Options, services migratorext.Services) bool {
+	if len(tokens) < 3 || !tokens[0].MatchIdentifierValue("EXECUTE") || !tokens[1].MatchIdentifierValue("IMMEDIATE") ||
+		tokens[2].Type != lexer.TokenString {
+		return false
+	}
+	text, ok := lexer.StringValue(tokens[2].Value, options)
+	return ok && controls(text, options, services)
+}
+
+// startsBlockStatement reports whether a PL/SQL statement may start after
+// previous: a semicolon, a BEGIN, a THEN, an ELSE, a LOOP, or the >> that
+// closes a label, which the lexer may read as two > tokens.
+func startsBlockStatement(previous lexer.Token) bool {
+	return previous.Type == lexer.TokenSemicolon || matchesAny(previous, "BEGIN", "THEN", "ELSE", "LOOP") ||
+		previous.MatchOperatorValue(">>") || previous.MatchOperatorValue(">")
 }
 
 // controls reports whether statement, read by its own words, controls

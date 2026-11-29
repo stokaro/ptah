@@ -545,6 +545,22 @@ is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link, so it is neither dropped nor declared again. Public
 synonyms belong to `PUBLIC` and are not read.
 
+A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
+target`, the statement `schema inspect --format sql` writes, so an inspected
+file applies to another account and plans nothing on the one it came from. Like
+an HCL document, a SQL file describes every synonym of the schema: a synonym
+the database holds and the file leaves out is dropped. `CREATE PUBLIC SYNONYM`
+and a target through a database link are refused.
+
+A migration plan creates and retargets synonyms before the routines and tables,
+and drops them after; `schema render` writes them before the routines too.
+Oracle does not need the target to exist, while a routine whose signature names
+a synonym does. Created without it, the routine is
+`INVALID`, the server reports no error, and `ALL_ARGUMENTS` lists none of its
+arguments, so every later plan would replace it. A synonym created before the
+table it names reads `INVALID` in `USER_OBJECTS` once the table exists, and
+Oracle validates it again on its first use.
+
 Go export preserves synonym names, schemas, targets, and declaration comments,
 binds the alias to Oracle and SQL Server, and refuses incomplete coverage and a
 target scope the annotation cannot preserve.
@@ -657,11 +673,23 @@ refused, because Oracle reports determinism as `YES` or `NO` only — `IMMUTABLE
 is the `DETERMINISTIC` clause and `VOLATILE` is its absence, and there is no
 third cell that does not either lie to a function-based index or diff forever.
 
+A SQL schema file reads the routines `schema inspect --format sql` writes:
+`CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`, parameters with their modes,
+`RETURN` and its type, `AUTHID DEFINER` or `AUTHID CURRENT_USER`,
+`DETERMINISTIC`, and the body after `IS` or `AS` through the semicolon after
+its `END`. The body is kept as written. Any other header clause, such as
+`PARALLEL_ENABLE`, `RESULT_CACHE` or `ACCESSIBLE BY`, is refused by name, since
+Ptah could neither write it nor compare it back.
+
 A parameter or a result may be a user-defined type, such as a nested table, a
 varray or an object type. The read names it as a declaration writes it:
 `rv_nums` for a type of the schema read, `pk.tt` for a type declared in a
 package, `sys.odcinumberlist` for a type of another schema, and `"MyColl"` for
-a type created under a quoted name. `ALL_ARGUMENTS` reports such a type's kind
+a type created under a quoted name. A type named through a synonym keeps the
+synonym's name: `ALL_ARGUMENTS` reports the synonym, with `PUBLIC` or the schema
+read as `TYPE_OWNER`, so a declaration that writes `odcinumberlist` through a
+public synonym and one that writes `sys.odcinumberlist` both read back as
+written. `ALL_ARGUMENTS` reports such a type's kind
 in `DATA_TYPE` and its name in `TYPE_OWNER`, `TYPE_NAME` and `TYPE_SUBNAME`, so a
 function declared `returns="rv_nums"` compares equal to the one it created.
 
@@ -704,11 +732,37 @@ semicolon, standalone or inside a package body. The `EDITIONABLE` and
 `NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
 are read past, so the text it returns for one unit applies as it comes.
 
+`FUNCTION` and `PROCEDURE` start a subprogram only as the first word of a
+declaration in a declaration section, after modifiers such as `MEMBER` or
+`CONSTRUCTOR`. SQL reserves neither word, so a statement in a body may select a
+column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
+its last `END`. A `CASE` expression followed by an operator, as in `CASE ... END
+|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another.
+
+An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
+and a declaration section, is one statement that ends at the semicolon after
+its outermost `END`. It is sent whole, so a migration may hold one. A block
+that commits, rolls back or sets a savepoint where one of its statements
+starts is refused, as a `COMMIT` statement is, because it would end the
+transaction the migrator holds.
+
+The JavaScript code of an inline MLE call spec, `AS MLE LANGUAGE JAVASCRIPT {{
+... }}`, is sent as written, with the semicolons and quotes it holds. Measured
+on 23.26.3, Oracle takes the opening delimiter up to the next whitespace and
+ends the code at the first occurrence of the closing one, even inside a
+JavaScript string: `{{` closes with `}}`, `({` with `})`, and a delimiter that
+is not made of opening brackets only, such as `js`, with itself. Ptah ends the
+code there too.
+
 A migration that ends inside such a unit, such as a package body that lost
-its last `END`, is refused before its first statement runs, and the error
-names the unit's first line. Sent as written, the unit and every statement
+its last `END` or inline code that lost its closing delimiter, is refused
+before its first statement runs, and the error names the unit's first line. Sent as written, the unit and every statement
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
+
+Lint has no Oracle rule and does not read these units, so `ptah sql lint` and
+`ptah migrations lint` refuse `--dialect oracle`, with the exit code of any
+other dialect they do not take.
 
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up
@@ -911,8 +965,26 @@ that table out of the run.
 
 A constraint that its author left unnamed has a name Oracle made, such as
 `SYS_C008719`, and that name differs in every account. A file that drops one
-by that name answers `ORA-02443` in another account, so name each constraint a
-migration may drop. Measured on 23.26.3.
+by that name answers `ORA-02443` in another account, after the statements
+before it have committed, so a plan never writes such a name:
+
+- a primary key is dropped with `DROP PRIMARY KEY`, a unique key with
+  `DROP UNIQUE` over its columns, and a `NOT NULL` with `MODIFY (column NULL)`;
+- a `CHECK` and a foreign key are dropped with a PL/SQL block. It finds the one
+  constraint of that kind on the table whose name Oracle made and whose
+  condition and deferral, or whose columns in order, are the ones read, and
+  drops it by the name it finds. The condition is compared without the spaces
+  around it. A plan that changes only a `CHECK`'s deferral adds the new
+  `CHECK` first, and the deferral tells the two apart;
+- a rollback adds such a constraint back without a name, so Oracle makes one
+  again.
+
+When no constraint matches, or more than one does, the block raises
+`ORA-20001` naming the table and the condition or the columns, and drops
+nothing. Measured on 21.3 and 23.26.3: a migration generated from one account
+applies up and down in another. In the JSON form of a diff, such a removal
+carries `"generated_name": true`, and a `CHECK` also its `check_expression`
+and, when it is deferrable, `deferrable` and `initially`.
 
 ### The migration lock
 

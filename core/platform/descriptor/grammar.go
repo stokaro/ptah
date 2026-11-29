@@ -662,7 +662,8 @@ func OwnerKinds() []string {
 // anonymous code block.
 type RoutineGrammar struct {
 	// Body is how CREATE FUNCTION and CREATE PROCEDURE write a routine:
-	// [RoutineQuotedBody], [RoutineCompoundStatement] or [RoutineTransactSQL].
+	// [RoutineQuotedBody], [RoutineCompoundStatement], [RoutineTransactSQL] or
+	// [RoutinePLSQL].
 	// Empty reads a routine best effort, as a statement whose end the parser
 	// finds.
 	Body string `json:"body,omitempty"`
@@ -706,11 +707,15 @@ const (
 	// RoutineTransactSQL is SQL Server's grammar: CREATE [OR ALTER] FUNCTION
 	// and PROC[EDURE], with the body after AS.
 	RoutineTransactSQL = "transact-sql"
+	// RoutinePLSQL is Oracle's grammar: CREATE [OR REPLACE] FUNCTION and
+	// PROCEDURE with a PL/SQL header, the body after IS or AS, and the
+	// semicolon after the body's END ending the statement.
+	RoutinePLSQL = "plsql"
 )
 
 // RoutineGrammars returns the values a [RoutineGrammar.Body] may be.
 func RoutineGrammars() []string {
-	return []string{RoutineQuotedBody, RoutineCompoundStatement, RoutineTransactSQL}
+	return []string{RoutineQuotedBody, RoutineCompoundStatement, RoutineTransactSQL, RoutinePLSQL}
 }
 
 // TriggerTransactSQL is SQL Server's CREATE TRIGGER: `CREATE [OR ALTER]

@@ -254,6 +254,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
 		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
+		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 	},
 }
 

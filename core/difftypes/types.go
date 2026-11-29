@@ -545,6 +545,26 @@ type ConstraintRemovalInfo struct {
 	// Name and TableName stay because they are the spellings a statement and a
 	// diagnostic are written with; this is the comparison form.
 	Identity ConstraintIdentity `json:"identity,omitzero"`
+
+	// GeneratedName reports that the server chose Name because the
+	// constraint's declaration gave none; see
+	// [ptah.run/catalog.Constraint.GeneratedName]. Another database holding
+	// the same constraint has another name for it, so a planner hands the
+	// renderer the definition to find it by.
+	GeneratedName bool `json:"generated_name,omitempty"`
+
+	// CheckExpression is the condition of a CHECK constraint whose name the
+	// server chose, as the database holds it: what finds the constraint where
+	// its name differs. It is empty for every other constraint.
+	CheckExpression string `json:"check_expression,omitempty"`
+
+	// Deferrable and Initially are the deferral of that CHECK, as the
+	// database holds it, with Initially "deferred" or "immediate". A
+	// replacement that changes only the deferral holds the same condition and
+	// is added before the old CHECK is dropped, so the condition alone finds
+	// both. They are set only where CheckExpression is.
+	Deferrable bool   `json:"deferrable,omitempty"`
+	Initially  string `json:"initially,omitempty"`
 }
 
 // ForeignKeyRemovalInfo supplies the local and referenced columns needed to
@@ -594,6 +614,14 @@ type ConstraintAdditionInfo struct {
 	Facets schemaext.Facets `json:"facets,omitzero"`
 	// Name is the name of the constraint to be added.
 	Name string `json:"name"`
+
+	// GeneratedName reports that the server chose Name for the constraint this
+	// addition restores, because its declaration gave none, as a down
+	// migration restores a constraint the up migration dropped. A planner adds
+	// the constraint without the name, so the server chooses one again: the
+	// name belongs to the database it was read from, and another database may
+	// already use it.
+	GeneratedName bool `json:"generated_name,omitempty"`
 
 	// TableName is the concrete database table the constraint is added to.
 	TableName string `json:"table_name"`

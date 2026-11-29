@@ -298,13 +298,19 @@ func appendConstraintRemoval(
 	dbConstraint catalog.Constraint,
 	semantics identifier.Semantics,
 ) difftypes.ConstraintRemovals {
-	return append(infos, difftypes.ConstraintRemovalInfo{
-		Name:      dbConstraint.Name,
-		TableName: dbConstraint.QualifiedTableName(),
-		Type:      dbConstraint.Type,
-		Columns:   slices.Clone(dbConstraint.ColumnNamesOrDefault()),
-		Identity:  constraintIdentity(dbConstraint.QualifiedTableName(), dbConstraint.Name, semantics),
-	})
+	info := difftypes.ConstraintRemovalInfo{
+		Name:          dbConstraint.Name,
+		TableName:     dbConstraint.QualifiedTableName(),
+		Type:          dbConstraint.Type,
+		Columns:       slices.Clone(dbConstraint.ColumnNamesOrDefault()),
+		Identity:      constraintIdentity(dbConstraint.QualifiedTableName(), dbConstraint.Name, semantics),
+		GeneratedName: dbConstraint.GeneratedName,
+	}
+	if dbConstraint.GeneratedName && strings.EqualFold(dbConstraint.Type, "CHECK") && dbConstraint.CheckClause != nil {
+		info.CheckExpression = *dbConstraint.CheckClause
+		info.Deferrable, info.Initially = dbConstraint.Deferrable, dbConstraint.Initially
+	}
+	return append(infos, info)
 }
 
 func appendForeignKeyRemoval(
