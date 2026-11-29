@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -38,6 +39,10 @@ const (
 // no place for the link. SQL Server has no OR REPLACE and no OR ALTER for a
 // synonym and answers either with Msg 102, so a SQL Server document that
 // writes OR REPLACE is refused rather than read.
+//
+// A SQL Server statement ends at a semicolon or at a GO line, as the shared
+// reader reads every other statement. A word after the target is a statement
+// that has neither, and is refused rather than read as part of the target.
 func SQL() sqlext.Extension {
 	return sqlext.Extension{Owner: synonym.Owner, Targets: []string{platform.Oracle, platform.SQLServer}, Kinds: []schemaext.Kind{synonym.Kind},
 		Patterns: []sqlext.Pattern{
@@ -75,8 +80,7 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 
 // createSynonym reads one CREATE [OR REPLACE] SYNONYM statement of a document
 // for target. The name keeps its spelling, a quoted part without its quotes,
-// as an HCL label does; the target keeps its source text, since the owner
-// compares targets without their quoting and case.
+// as an HCL label does, and so does each part of the target.
 func createSynonym(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	t := newTokens(target, claim)
 	if err := t.words("CREATE"); err != nil {
@@ -84,7 +88,8 @@ func createSynonym(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	}
 	if t.keyword("OR") && target == platform.SQLServer {
 		return sqlext.Value{}, ptaherr.At(t.position(), fmt.Errorf(
-			"sqlserver has no CREATE OR REPLACE SYNONYM (Msg 102); write CREATE SYNONYM, after DROP SYNONYM IF EXISTS where the synonym may exist"))
+			"sqlserver has no CREATE OR REPLACE SYNONYM (Msg 102); write CREATE SYNONYM: the document declares the synonym, "+
+				"and a plan drops and creates it where the database holds it with another target"))
 	}
 	if t.keyword("OR") {
 		if err := t.words("OR", "REPLACE"); err != nil {
@@ -94,7 +99,7 @@ func createSynonym(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	if err := t.words("SYNONYM"); err != nil {
 		return sqlext.Value{}, err
 	}
-	schema, name, err := t.qualifiedName()
+	schema, name, err := t.qualifiedName(target)
 	if err != nil {
 		return sqlext.Value{}, err
 	}
@@ -149,6 +154,12 @@ func (t *tokens) keyword(word string) bool {
 	return token.MatchIdentifierValue(word)
 }
 
+// dot reports whether the current token is the dot between name parts.
+func (t *tokens) dot() bool {
+	token := t.current()
+	return token.MatchOperatorValue(".")
+}
+
 func (t *tokens) position() int { return t.offset + t.current().Start }
 
 func (t *tokens) words(words ...string) error {
@@ -163,7 +174,12 @@ func (t *tokens) words(words ...string) error {
 
 // part reads one name part: an identifier as written, or a bracket-quoted or
 // double-quoted one without its quotes.
-func (t *tokens) part(label string) (string, error) {
+//
+// A SQL Server identifier may hold @, # and $ after its first character, as
+// t@x does, and the server stores it as one name, [t@x]. The lexer splits it
+// at an @ and at a #, so the part takes the tokens that touch it and hold only
+// such characters.
+func (t *tokens) part(dialect, label string) (string, error) {
 	token := t.current()
 	switch {
 	case token.Type == lexer.TokenIdentifier && len(token.Value) >= 2 && strings.HasPrefix(token.Value, "[") && strings.HasSuffix(token.Value, "]"):
@@ -171,7 +187,12 @@ func (t *tokens) part(label string) (string, error) {
 		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], "]]", "]"), nil
 	case token.Type == lexer.TokenIdentifier:
 		t.pos++
-		return token.Value, nil
+		value, end := token.Value, token.End
+		for dialect == platform.SQLServer && t.continuesIdentifier(end) {
+			value, end = value+t.current().Value, t.current().End
+			t.pos++
+		}
+		return value, nil
 	case token.Type == lexer.TokenString && len(token.Value) >= 2 && strings.HasPrefix(token.Value, `"`) && strings.HasSuffix(token.Value, `"`):
 		t.pos++
 		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`), nil
@@ -180,15 +201,28 @@ func (t *tokens) part(label string) (string, error) {
 	}
 }
 
-// dot reports whether the current token is the dot between name parts.
-func (t *tokens) dot() bool {
+// continuesIdentifier reports whether the current token starts where an
+// unquoted SQL Server identifier ends, at end, and holds only characters such
+// an identifier may hold after its first one: letters, digits, _, @, # and $.
+func (t *tokens) continuesIdentifier(end int) bool {
 	token := t.current()
-	return token.MatchOperatorValue(".")
+	if token.Start != end || token.Value == "" {
+		return false
+	}
+	if token.Type != lexer.TokenIdentifier && !token.MatchOperatorValue("@") && !token.MatchOperatorValue("#") && !token.MatchOperatorValue("$") {
+		return false
+	}
+	for _, r := range token.Value {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_@#$", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // qualifiedName reads the synonym's name with an optional schema.
-func (t *tokens) qualifiedName() (schema, name string, err error) {
-	first, err := t.part("synonym name")
+func (t *tokens) qualifiedName(dialect string) (schema, name string, err error) {
+	first, err := t.part(dialect, "synonym name")
 	if err != nil {
 		return "", "", err
 	}
@@ -197,7 +231,7 @@ func (t *tokens) qualifiedName() (schema, name string, err error) {
 		return "", first, nil
 	}
 	t.pos++
-	name, err = t.part("synonym name after schema")
+	name, err = t.part(dialect, "synonym name after schema")
 	return first, name, err
 }
 
@@ -205,39 +239,52 @@ func (t *tokens) qualifiedName() (schema, name string, err error) {
 // or double-quoted parts, and refuses any text after it. An Oracle target is
 // [schema.]object, and an @ after it names a database link, which a
 // declaration has no place for. A SQL Server target is a name of up to four
-// parts, where a part may be empty ([srv]..[dbo].[t]), and has no place for an
-// @. The target keeps its source text.
+// parts, where a middle part may be empty, as srv..dbo.t names no database.
+//
+// Each part is read as a token, so a comment between two parts is no part of
+// the name, and the target is written as [synonym.DeclaredTarget] writes the
+// parts. A word after the target is a statement that did not end: a SQL
+// Server statement ends at a semicolon or at a GO line.
 func (t *tokens) target(dialect string) (string, error) {
-	start := t.current()
-	if start.Type == lexer.TokenEOF {
+	if t.current().Type == lexer.TokenEOF {
 		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target"))
 	}
-	parts := 2
+	limit := 2
 	if dialect == platform.SQLServer {
-		parts = 4
+		limit = 4
 	}
-	if _, err := t.part("the synonym's target"); err != nil {
+	first, err := t.part(dialect, "the synonym's target")
+	if err != nil {
 		return "", err
 	}
-	for read := 1; read < parts && t.dot(); read++ {
+	parts := []string{first}
+	for len(parts) < limit && t.dot() {
 		t.pos++
 		if dialect == platform.SQLServer && t.dot() {
+			parts = append(parts, "")
 			continue
 		}
-		if _, err := t.part("the synonym's target after its schema"); err != nil {
+		next, err := t.part(dialect, "the synonym's target after its schema")
+		if err != nil {
 			return "", err
 		}
+		parts = append(parts, next)
 	}
-	end := t.tokens[t.pos-1]
 	token := t.current()
 	switch {
+	case parts[len(parts)-1] == "":
+		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target after its schema, got %s", token.Value))
 	case token.Type == lexer.TokenEOF:
-		return t.text[start.Start:end.End], nil
-	case token.MatchOperatorValue("@") && dialect == platform.SQLServer:
-		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym's target is a name of up to four parts, and @ is not part of one"))
-	case token.MatchOperatorValue("@"):
+		var placed [4]string
+		copy(placed[4-len(parts):], parts)
+		return synonym.DeclaredTarget(placed), nil
+	case token.MatchOperatorValue("@") && dialect != platform.SQLServer:
 		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym through a database link is not read: a declaration has no place for the link"))
-	default:
-		return "", ptaherr.At(t.position(), fmt.Errorf("expected the end of the statement after the synonym's target, got %s", token.Value))
 	}
+	ending := "a semicolon"
+	if dialect == platform.SQLServer {
+		ending = "a semicolon or a GO line"
+	}
+	return "", ptaherr.At(t.position(), fmt.Errorf(
+		"expected the end of the statement after the synonym's target, got %s; end the statement with %s", token.Value, ending))
 }

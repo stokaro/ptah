@@ -197,8 +197,13 @@ schemas that declare only synonyms. An explicit scope that names a different set
 
 A SQL schema file declares a synonym with `CREATE SYNONYM`, the statement
 `ptah schema inspect --format sql` writes, so the file it writes reads back.
-SQL Server has no `CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so
-the reader refuses it too.
+The statement ends at a semicolon or at a `GO` line, so a script that ends
+each statement with `GO` and no semicolon, as SQL Server Management Studio
+writes one, reads every statement after the synonym too. SQL Server has no
+`CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so the reader refuses
+it too. Write `CREATE SYNONYM` instead, and no `DROP SYNONYM` before it: the
+file declares the synonym, and a plan drops and creates it where the database
+holds it with another target.
 
 ## Extended properties
 
@@ -1061,8 +1066,8 @@ are read, as a role's are. Measured on SQL Server 2025:
   [Denying a permission](#denying-a-permission).
 - `ptah schema security` reports them: a grant to `public` raises the warning
   `PRV03`, so `--fail-on any` can fail on a database it passed. A grant on a
-  procedure or a function raises no `PRV01`, since row-level security is a
-  property of a table.
+  procedure, a function, a sequence or a synonym raises no `PRV01`, since
+  row-level security is a property of a table.
 - `ptah schema diff` between two databases reads `--to` as complete, so it
   revokes a grant of a user or of `public` that `--to` lacks, and takes away a
   `DENY` that `--to` lacks.

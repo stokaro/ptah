@@ -823,7 +823,7 @@ The rules:
 
 | Code | Finding | Severity |
 | --- | --- | --- |
-| `PRV01` | a table or a view whose privileges reach a role, with row-level security not enabled; a grant on a routine is not one | info |
+| `PRV01` | a table or a view whose privileges reach a role, with row-level security not enabled; a grant on a routine, a sequence or a synonym is not one | info |
 | `PRV02` | a `SECURITY DEFINER` routine, which runs with its owner's privileges | info |
 | `PRV03` | a privilege granted to `PUBLIC`, which every current and future role holds | warning |
 | `ROL01` | a role holding privileges on an object it was not observed using | warning |

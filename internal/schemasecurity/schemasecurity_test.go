@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/feature/synonym"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/migration/risk"
 )
@@ -632,13 +633,13 @@ func TestAnalyze_ARoleNamedPUBLICHoldsItsOwnGrants(t *testing.T) {
 }
 
 // Row-level security is a property of a table, so PRV01 leaves out a grant
-// on a routine. SQL Server names a routine in a grant with no kind, `GRANT
-// EXECUTE ON dbo.p`, and its grants carry the routine in OnTable. A routine
-// keeps its schema in its name, and a read of SQL Server names one of dbo, the
-// default schema, without it while the grant names dbo. A name a table or a
-// view holds as well as a routine, as PostgreSQL allows, is the relation, and
-// a grant on a name no routine holds is reported.
-func TestAnalyze_GrantedTablesLeaveRoutinesOut_HappyPath(t *testing.T) {
+// on a routine, a sequence or a synonym. SQL Server names such an object in a
+// grant with no kind, `GRANT EXECUTE ON dbo.p`, and its grants carry it in
+// OnTable. A routine keeps its schema in its name, and a read of SQL Server
+// names one of dbo, the default schema, without it while the grant names dbo.
+// A name a table or a view holds as well as a routine, as PostgreSQL allows,
+// is the relation, and a grant on a name no such object holds is reported.
+func TestAnalyze_GrantedTablesLeaveOtherObjectsOut_HappyPath(t *testing.T) {
 	rows := []struct {
 		name, dialect, defaultSchema string
 		database                     *schemamodel.Database
@@ -655,6 +656,36 @@ func TestAnalyze_GrantedTablesLeaveRoutinesOut_HappyPath(t *testing.T) {
 				},
 			},
 			wantSubjects: []string{"dbo.t"},
+		},
+		{
+			name: "a sequence a read converts", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				Tables:    []schemamodel.Table{{Name: "t"}},
+				Sequences: []schemamodel.Sequence{{Schema: "dbo", Name: "order_seq"}},
+				Grants: []schemamodel.Grant{
+					{Role: "app", Privileges: []string{"UPDATE"}, OnTable: "dbo.order_seq"},
+					{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.t"},
+				},
+			},
+			wantSubjects: []string{"dbo.t"},
+		},
+		{
+			name: "a synonym a read converts", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				FeatureObjects: must.Must(schemaext.NewObjects(synonym.DesiredObject(synonym.DesiredSynonym{
+					Synonym: synonym.Synonym{Schema: "dbo", Name: "syn", Target: "dbo.t"},
+				}))),
+				Grants: []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.syn"}},
+			},
+			wantSubjects: make([]string, 0),
+		},
+		{
+			name: "a sequence a schema file declares without a schema", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				Sequences: []schemamodel.Sequence{{Name: "order_seq"}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"UPDATE"}, OnTable: "dbo.order_seq"}},
+			},
+			wantSubjects: make([]string, 0),
 		},
 		{
 			name: "a procedure of another schema", dialect: "sqlserver", defaultSchema: "dbo",

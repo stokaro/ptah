@@ -31,10 +31,12 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/feature/synonym"
 	"ptah.run/migration/risk"
 )
 
@@ -422,13 +424,14 @@ func findDefinerRoutines(db *schemamodel.Database) []Finding {
 // decision worth making explicitly rather than by omission -- so the finding is
 // info: plenty of tables are meant to be read whole.
 //
-// Row-level security is a property of a table, so a grant on a routine is not
-// one. SQL Server and Oracle name a routine in a grant with no kind, as
-// `GRANT EXECUTE ON dbo.p` does, and their grants carry it in OnTable; a grant
-// whose target names a routine the schema holds, and no table or view, is left
-// out ([routineOnlyTargets]).
+// Row-level security is a property of a table, so a grant on a routine, a
+// sequence or a synonym is not one. SQL Server and Oracle name such an object
+// in a grant with no kind, as `GRANT EXECUTE ON dbo.p` and `GRANT SELECT ON
+// dbo.syn` do, and their grants carry it in OnTable; a grant whose target names
+// such an object of the schema, and no table or view, is left out
+// ([otherObjectTargets]).
 func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string) []Finding {
-	routines := routineOnlyTargets(db, defaultSchema)
+	others := otherObjectTargets(db, defaultSchema)
 	protected := make(map[string]bool, len(db.RLSEnabledTables))
 	for _, enabled := range db.RLSEnabledTables {
 		protected[enabled.Table] = true
@@ -445,7 +448,7 @@ func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string)
 	privileges := make(map[string]map[string]bool, len(db.Grants))
 	for _, grant := range db.Grants {
 		table := strings.TrimSpace(grant.OnTable)
-		if table == "" || protected[table] || routines[relationKey(table, defaultSchema)] {
+		if table == "" || protected[table] || others[relationKey(table, defaultSchema)] {
 			continue
 		}
 		if roles[table] == nil {
@@ -477,21 +480,39 @@ func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string)
 	return findings
 }
 
-// routineOnlyTargets is the names of the routines db holds, less the names a
-// table or a view of db holds as well, each as [relationKey] spells it. A
-// routine, like a view, keeps its schema in its name.
-func routineOnlyTargets(db *schemamodel.Database, defaultSchema string) map[string]bool {
-	routines := make(map[string]bool, len(db.Functions))
+// otherObjectTargets is the names of the routines, the sequences and the
+// synonyms db holds, less the names a table or a view of db holds as well,
+// each as [relationKey] spells it. A routine, like a view, keeps its schema in
+// its name. A type is not among them: SQL Server grants on a type through
+// TYPE::, a class of its own that no grant in OnTable carries.
+func otherObjectTargets(db *schemamodel.Database, defaultSchema string) map[string]bool {
+	others := make(map[string]bool, len(db.Functions)+len(db.Sequences))
 	for _, function := range db.Functions {
-		routines[relationKey(function.Name, defaultSchema)] = true
+		others[relationKey(function.Name, defaultSchema)] = true
+	}
+	for _, sequence := range db.Sequences {
+		others[relationKey(qualifiedName(sequence.Schema, sequence.Name), defaultSchema)] = true
+	}
+	for _, ref := range db.FeatureObjects.Refs() {
+		if ref.Kind == objectidentity.Kind(synonym.Kind) {
+			others[relationKey(qualifiedName(ref.Schema.Source, ref.Name.Source), defaultSchema)] = true
+		}
 	}
 	for _, table := range db.Tables {
-		delete(routines, relationKey(table.QualifiedName(), defaultSchema))
+		delete(others, relationKey(table.QualifiedName(), defaultSchema))
 	}
 	for _, view := range db.Views {
-		delete(routines, relationKey(view.Name, defaultSchema))
+		delete(others, relationKey(view.Name, defaultSchema))
 	}
-	return routines
+	return others
+}
+
+// qualifiedName is schema.name, or name alone without a schema.
+func qualifiedName(schema, name string) string {
+	if strings.TrimSpace(schema) == "" {
+		return name
+	}
+	return schema + "." + name
 }
 
 // relationKey is a qualified name without the qualifier of the default
