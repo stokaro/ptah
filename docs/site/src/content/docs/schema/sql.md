@@ -159,7 +159,8 @@ trigger on `orders` in `main`.
 A MySQL or MariaDB server compares the two schemas without regard to case only
 when it was started with `lower_case_table_names` 1 or 2. `schema apply`,
 `schema plan`, `schema compare` and `migrations plan` read the setting before
-they read the file, so on such a server `APP.audit_insert ON app.orders`
+they read the file, and so does `schema apply` in `ptah-compat` for a `--to`
+file, so on such a server `APP.audit_insert ON app.orders`
 declares `audit_insert` on `app.orders`, as the server creates it. A server
 started with 0 refuses it with `ERROR 1435`, and so does Ptah, for that server
 and for a file read without a connection. The refusal says to write the
