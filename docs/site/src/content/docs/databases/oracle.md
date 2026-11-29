@@ -657,6 +657,14 @@ refused, because Oracle reports determinism as `YES` or `NO` only — `IMMUTABLE
 is the `DETERMINISTIC` clause and `VOLATILE` is its absence, and there is no
 third cell that does not either lie to a function-based index or diff forever.
 
+A parameter or a result may be a user-defined type, such as a nested table, a
+varray or an object type. The read names it as a declaration writes it:
+`rv_nums` for a type of the schema read, `pk.tt` for a type declared in a
+package, `sys.odcinumberlist` for a type of another schema, and `"MyColl"` for
+a type created under a quoted name. `ALL_ARGUMENTS` reports such a type's kind
+in `DATA_TYPE` and its name in `TYPE_OWNER`, `TYPE_NAME` and `TYPE_SUBNAME`, so a
+function declared `returns="rv_nums"` compares equal to the one it created.
+
 A standalone routine has no overloads. A schema that declares two functions, or
 two procedures, of one name with different parameters is refused before any
 statement is planned. Ptah writes `CREATE OR REPLACE`, and on Oracle 23.26 the

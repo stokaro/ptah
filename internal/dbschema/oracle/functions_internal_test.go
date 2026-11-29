@@ -190,15 +190,15 @@ func routineRows() dbtest.QueryResult {
 // at all, which is what leaves its Returns empty without a rule saying so.
 func routineArgumentRows() dbtest.QueryResult {
 	return dbtest.QueryResult{
-		Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT"},
+		Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME"},
 		Rows: [][]driver.Value{
-			{"FN_DET", int64(0), " ", "NUMBER", "OUT"},
-			{"FN_DET", int64(1), "P", "NUMBER", "IN"},
-			{"FN_DOUBLE", int64(0), " ", "NUMBER", "OUT"},
-			{"FN_DOUBLE", int64(1), "P", "NUMBER", "IN"},
-			{"PR_OUT", int64(1), "A", "NUMBER", "IN"},
-			{"PR_OUT", int64(2), "B", "NUMBER", "OUT"},
-			{"PR_OUT", int64(3), "C", "VARCHAR2", "IN/OUT"},
+			{"FN_DET", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
+			{"FN_DET", int64(1), "P", "NUMBER", "IN", " ", " ", " "},
+			{"FN_DOUBLE", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
+			{"FN_DOUBLE", int64(1), "P", "NUMBER", "IN", " ", " ", " "},
+			{"PR_OUT", int64(1), "A", "NUMBER", "IN", " ", " ", " "},
+			{"PR_OUT", int64(2), "B", "NUMBER", "OUT", " ", " ", " "},
+			{"PR_OUT", int64(3), "C", "VARCHAR2", "IN/OUT", " ", " ", " "},
 		},
 	}
 }
@@ -223,4 +223,59 @@ func routineSourceRows() dbtest.QueryResult {
 			{"PR_OUT", "PROCEDURE", "END;\n"},
 		},
 	}
+}
+
+// TestReadFunctions_NamesAUserDefinedTypeByItsName reads a function whose
+// result and parameters are user-defined types, with the rows ALL_ARGUMENTS
+// answered on 21.3 and 23.26.3 for
+//
+//	FUNCTION fn_coll(a rv_nums, b "MyColl", d pk.tt) RETURN rv_nums
+//
+// DATA_TYPE holds each type's kind. Read by it, the function returns `table`
+// and is replaced on every apply against a declaration saying rv_nums.
+func TestReadFunctions_NamesAUserDefinedTypeByItsName(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, collectionRoutineCatalog)
+	reader := NewOracleReader(db.SQL, "APP")
+
+	functions, err := reader.readFunctions(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(functions, qt.DeepEquals, []catalog.Function{{
+		Name:       "FN_COLL",
+		Parameters: `a in rv_nums, b in "MyColl", d in pk.tt`,
+		Returns:    "rv_nums",
+		Language:   "plsql",
+		Security:   "DEFINER",
+		Volatility: "VOLATILE",
+		Body:       "BEGIN\n  RETURN a;\nEND;",
+	}})
+}
+
+// collectionRoutineCatalog answers the routine views with the rows of
+// [TestReadFunctions_NamesAUserDefinedTypeByItsName].
+func collectionRoutineCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	folded := strings.ToLower(query)
+	switch {
+	case strings.Contains(folded, "from all_procedures"):
+		return dbtest.QueryResult{
+			Columns: []string{"OBJECT_NAME", "OBJECT_TYPE", "AUTHID", "DETERMINISTIC"},
+			Rows:    [][]driver.Value{{"FN_COLL", "FUNCTION", "DEFINER", "NO"}},
+		}, nil
+	case strings.Contains(folded, "from all_arguments"):
+		return dbtest.QueryResult{
+			Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME"},
+			Rows: [][]driver.Value{
+				{"FN_COLL", int64(0), " ", "TABLE", "OUT", "APP", "RV_NUMS", " "},
+				{"FN_COLL", int64(1), "A", "TABLE", "IN", "APP", "RV_NUMS", " "},
+				{"FN_COLL", int64(2), "B", "VARRAY", "IN", "APP", "MyColl", " "},
+				{"FN_COLL", int64(3), "D", "TABLE", "IN", "APP", "PK", "TT"},
+			},
+		}, nil
+	case strings.Contains(folded, "from all_source"):
+		return dbtest.QueryResult{Columns: []string{"NAME", "TYPE", "TEXT"}, Rows: [][]driver.Value{
+			{"FN_COLL", "FUNCTION", "FUNCTION fn_coll(a rv_nums, b \"MyColl\", d pk.tt) RETURN rv_nums IS\nBEGIN\n  RETURN a;\nEND;"},
+		}}, nil
+	}
+	return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 }

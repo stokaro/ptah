@@ -1673,8 +1673,8 @@ type Function struct {
 	// SQL Server reader sets it. Every other reader leaves it false, a
 	// PostgreSQL function declared RETURNS TABLE (...) included, and so does a
 	// function converted from a declaration rather than read from a database.
-	// Returns alone does not imply it: Oracle reports `table` as the return
-	// type of a function returning a nested-table collection, which takes the
+	// Returns alone does not imply it: a PostgreSQL function's TABLE (...)
+	// result, or an Oracle function returning a collection, takes the
 	// privileges of a function.
 	ReturnsTable bool `json:"returns_table,omitempty"`
 }
