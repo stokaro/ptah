@@ -711,9 +711,24 @@ column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
 its last `END`. A `CASE` expression followed by an operator, as in `CASE ... END
 || CASE ... END`, ends at its own `END`, and the next `CASE` opens another.
 
+An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
+and a declaration section, is one statement that ends at the semicolon after
+its outermost `END`. It is sent whole, so a migration may hold one. A block
+that commits, rolls back or sets a savepoint where one of its statements
+starts is refused, as a `COMMIT` statement is, because it would end the
+transaction the migrator holds.
+
+The JavaScript code of an inline MLE call spec, `AS MLE LANGUAGE JAVASCRIPT {{
+... }}`, is sent as written, with the semicolons and quotes it holds. Measured
+on 23.26.3, Oracle takes the opening delimiter up to the next whitespace and
+ends the code at the first occurrence of the closing one, even inside a
+JavaScript string: `{{` closes with `}}`, `({` with `})`, and a delimiter that
+is not made of opening brackets only, such as `js`, with itself. Ptah ends the
+code there too.
+
 A migration that ends inside such a unit, such as a package body that lost
-its last `END`, is refused before its first statement runs, and the error
-names the unit's first line. Sent as written, the unit and every statement
+its last `END` or inline code that lost its closing delimiter, is refused
+before its first statement runs, and the error names the unit's first line. Sent as written, the unit and every statement
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
 

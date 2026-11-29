@@ -1,0 +1,94 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
+)
+
+// TestMigrationsOracleAnonymousBlocksAndInlineCodeE2E applies anonymous
+// blocks, one ended by a `/` line and one with a declaration section ended by
+// its semicolon, and an inline MLE function whose JavaScript holds semicolons
+// and an apostrophe, each followed by a table. Cut at every semicolon, the
+// blocks were refused as statements that control transaction state, and the
+// function was created from its code's first line while the rest failed as
+// SQL. Applied whole, the blocks insert their rows, the tables after them
+// exist, and the server compiles the function from all of its code: the
+// slim image, which has no MLE, reports ORA-00439 for it, and no PLS-00881
+// for a missing closing delimiter.
+func TestMigrationsOracleAnonymousBlocksAndInlineCodeE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE, CREATE MLE")
+	grantOracleJavaScript(c, account.name)
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_blocks.up.sql", `CREATE TABLE plu_anon (id NUMBER);
+BEGIN
+  INSERT INTO plu_anon VALUES (1);
+  INSERT INTO plu_anon VALUES (2);
+END;
+/
+DECLARE
+  n NUMBER := 3;
+BEGIN
+  INSERT INTO plu_anon VALUES (n);
+END;
+CREATE TABLE after_anon (id NUMBER);
+CREATE OR REPLACE FUNCTION plu_mle RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ let a = 1; /* it's */ return a; }};
+CREATE TABLE after_mle (id NUMBER);
+`)
+	writeRoutineMigration(c, dir, "1700000000_blocks.down.sql",
+		"DROP FUNCTION plu_mle;\nDROP TABLE after_mle;\nDROP TABLE after_anon;\nDROP TABLE plu_anon;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(id) FROM plu_anon ORDER BY id"), qt.DeepEquals, []string{"1", "2", "3"})
+	c.Assert(oracleTexts(c, account.owner, "SELECT table_name FROM user_tables WHERE table_name LIKE 'AFTER%' ORDER BY 1"),
+		qt.DeepEquals, []string{"AFTER_ANON", "AFTER_MLE"})
+	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM user_errors WHERE name = 'PLU_MLE' AND text LIKE 'PLS-%'"),
+		qt.DeepEquals, []string{"0"})
+}
+
+// TestMigrationsOracleRefusesABlockThatCommitsE2E applies an anonymous block
+// that commits. Sent whole, it would commit the transaction the migrator
+// holds; the run is refused before its first statement, and the table before
+// the block does not exist.
+func TestMigrationsOracleRefusesABlockThatCommitsE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_commit.up.sql", `CREATE TABLE before_commit (id NUMBER);
+BEGIN
+  INSERT INTO before_commit VALUES (1);
+  COMMIT;
+END;
+`)
+	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(up.Stderr, qt.Contains, "controls transaction state")
+	c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.IsNil)
+}
+
+// grantOracleJavaScript lets account create inline MLE code, which needs the
+// EXECUTE privilege on the JAVASCRIPT language beside CREATE MLE: without it
+// CREATE FUNCTION fails with ORA-01031.
+func grantOracleJavaScript(c *qt.C, account string) {
+	c.Helper()
+	admin, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.OracleAdmin))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(admin)
+	execOracle(context.Background(), c, admin, "GRANT EXECUTE ON JAVASCRIPT TO "+account)
+}

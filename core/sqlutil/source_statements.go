@@ -92,6 +92,12 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 			skippingLine, started = true, false
 			continue
 		}
+		if end, ok := inlineBody(&state, normalized, token); ok {
+			current.WriteString(normalized[token.Start:end])
+			lexr = lexr.Range(end, len(normalized))
+			started = true
+			continue
+		}
 		started = started || !isTrivia(token)
 		if token.Type == lexer.TokenSemicolon && !state.KeepSemicolonInsideStatement() {
 			statements = appendSourceStatement(statements, SourceStatement{

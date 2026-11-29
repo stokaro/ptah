@@ -204,12 +204,16 @@ func VerifyUnitsTerminated(sql, dialect string) error {
 	if unterminated == "" {
 		return nil
 	}
-	first, _, _ := strings.Cut(unterminated, "\n")
+	// The comments above the unit are not its first line. The line is
+	// followed by a semicolon of the sentence's own, so one it ends in would
+	// be written twice.
+	first, _, _ := strings.Cut(trimLeadingSQLTrivia(unterminated, dialectlexer.Options(dialect)), "\n")
+	first = strings.TrimSuffix(strings.TrimSpace(first), ";")
 	if line := scriptFacts.Get(dialect).scripts.TerminatorLine; line != "" {
 		return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon, or with a line holding only %s",
-			ErrUnterminatedUnit, strings.TrimSpace(first), line)
+			ErrUnterminatedUnit, first, line)
 	}
-	return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon", ErrUnterminatedUnit, strings.TrimSpace(first))
+	return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon", ErrUnterminatedUnit, first)
 }
 
 // cutSQLStatements is [splitSQLStatements], and also returns the text of a
@@ -260,6 +264,12 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 		if endsAtTerminatorLine(sql, token, terminatorLine) {
 			statements = endStatement(statements, &currentStatement, &state)
 			skippingLine, started = true, false
+			continue
+		}
+		if end, ok := inlineBody(&state, sql, token); ok {
+			currentStatement.WriteString(sql[token.Start:end])
+			lexr = lexr.Range(end, len(sql))
+			started = true
 			continue
 		}
 		started = started || !isTrivia(token)
@@ -446,6 +456,17 @@ func observeToken(state *sqlcompound.State, token lexer.Token) {
 	case lexer.TokenOperator:
 		state.Symbol(token.Value)
 	}
+}
+
+// inlineBody reports whether token opens the code of an inline MLE call spec,
+// and returns the offset past the code's closing delimiter in sql, the text
+// the lexer reads; see [sqlcompound.State.InlineBody]. The code is no SQL, so
+// the caller takes it into the statement whole and lexes on from there.
+func inlineBody(state *sqlcompound.State, sql string, token lexer.Token) (int, bool) {
+	if isTrivia(token) {
+		return 0, false
+	}
+	return state.InlineBody(sql, token.Start)
 }
 
 // endsAtTerminatorLine reports whether token opens the dialect's terminator
