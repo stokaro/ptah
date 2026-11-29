@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/clisurface"
 )
 
 // refuseStrandedAtlasHistory refuses an Atlas-layout run that would read an
@@ -20,7 +21,8 @@ import (
 // choice, so this refuses rather than picking one.
 //
 // Only a placed schema is checked. A schema the caller named is the answer to
-// this question already.
+// this question already. The refusal names the flag of the surface the caller
+// ran ([clisurface]): the forwarded ptah-compat migrate down reaches it.
 func (m *Migrator) refuseStrandedAtlasHistory(ctx context.Context) error {
 	if !m.atlasPlacedSchema || revisionTableFor(m.connectionDialect()).AtlasSchema != "search-path" {
 		return nil
@@ -58,8 +60,8 @@ func (m *Migrator) refuseStrandedAtlasHistory(ctx context.Context) error {
 	}
 	return fmt.Errorf(
 		"found revision table %q in schema %q, and none in schema %q, where Atlas keeps it for a URL "+
-			"that pins no search_path and where this run reads it: pass --migrations-schema %s to keep "+
+			"that pins no search_path and where this run reads it: pass %s %s to keep "+
 			"using the table where it is, or move it into schema %q",
-		m.migrationsTable, connected, m.migrationsSchema, connected, m.migrationsSchema,
+		m.migrationsTable, connected, m.migrationsSchema, clisurface.From(ctx).SchemaFlag(), connected, m.migrationsSchema,
 	)
 }

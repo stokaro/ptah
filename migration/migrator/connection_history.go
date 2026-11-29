@@ -13,8 +13,9 @@ import (
 // history in the schema the connection works in
 // ([Migrator.refuseStrandedConnectionHistory]).
 //
-// Initialize runs it before any statement, and so does every tag operation,
-// which reads and writes the tag table beside the revision table. Without it
+// Initialize runs it before any statement, and so does every tag operation
+// ([Migrator.refuseTagRun]), which reads and writes the tag table beside the
+// revision table. Without it
 // a rollback by tag reports a tag recorded beside the history as not found,
 // and a tag listing reports none.
 func (m *Migrator) refuseStrandedHistory(ctx context.Context) error {

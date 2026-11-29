@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasretry"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/ddltx"
 	"ptah.run/internal/execoutcome"
@@ -1741,6 +1742,7 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 	}
 	resumeFrom, err := resumeStatementFor(
 		*revision, m.migrationStatementCount(migration.UpSQL), m.repairRunner(*revision), m.recoverySelection(),
+		clisurface.From(ctx),
 	)
 	if err != nil {
 		return upRetryPlan{}, err
@@ -1780,16 +1782,20 @@ func resumeStatementFor(
 	total int,
 	runner repaircommand.Runner,
 	selection repaircommand.Selection,
+	surface clisurface.Surface,
 ) (int, error) {
 	if err := validateRevisionProgress(revision, "resume automatically"); err != nil {
 		return 0, err
 	}
 	if revision.RollbackLeftUnknown() {
-		return 0, &rollbackLeftUnknownResumeError{version: revision.VersionLabel(), runner: runner, selection: selection}
+		return 0, &rollbackLeftUnknownResumeError{
+			version: revision.VersionLabel(), runner: runner, selection: selection, surface: surface,
+		}
 	}
 	if revision.Error == unknownStatementOutcomeError {
 		return 0, &unknownOutcomeError{
 			version: revision.VersionLabel(), statement: revision.Applied + 1, runner: runner, selection: selection,
+			surface: surface,
 		}
 	}
 	if revision.Applied <= 0 {
@@ -1797,12 +1803,13 @@ func resumeStatementFor(
 	}
 	if revision.Total != total {
 		return 0, fmt.Errorf(
-			"migration %s cannot resume automatically: the previous attempt applied %d of %d statements but the file now has %d; inspect the database, then use %s",
+			"migration %s cannot resume automatically: the previous attempt applied %d of %d statements but the file now has %d; inspect the database, then use %s%s",
 			revision.VersionLabel(),
 			revision.Applied,
 			revision.Total,
 			total,
 			repaircommand.Reconciled(revision.VersionLabel(), runner, selection),
+			surface.RepairNote(),
 		)
 	}
 	return revision.Applied + 1, nil

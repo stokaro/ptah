@@ -380,7 +380,9 @@ ptah migrations repair \
 
 Use the failed version and next down-statement number reported by status. If
 the compat command used `--revisions-schema`, pass that value as
-`--migrations-schema` here.
+`--migrations-schema` here. A refusal on this surface that names a
+`ptah migrations repair` command also says that this surface has no repair
+verb and that the `ptah` binary runs the repair.
 
 Add `--dev-url` to reset a disposable dev database, replay the migration
 directory to the target's current version, and verify the rollback there before
@@ -574,6 +576,12 @@ whenever the URL names a PostgreSQL-family database and neither
 same database be handed between the two binaries: each reads the history the
 other wrote, and reports `No migration files to execute` rather than treating
 the database as never migrated.
+
+`migrate down` reads the history there too, with or without `--format`. When
+that schema holds no revision table and the connection's schema holds one, it
+refuses before it changes anything rather than read an empty history: the
+message names `--revisions-schema <schema>` to keep using the table where it
+is.
 
 The default is scoped to that family because the location is a per-dialect
 fact. On MySQL a schema is a database, so the table stays in the one the

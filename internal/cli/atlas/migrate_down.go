@@ -32,7 +32,6 @@ import (
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/migrationintegrity"
-	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -278,13 +277,16 @@ func runAtlasMigrateDownFormat(
 	}
 
 	plan, err := atlasmigrate.PrepareDown(cmd.Context(), conn, atlasmigrate.DownOptions{
-		MigrationsEngine:     opts.migrationsEngine,
-		Dir:                  dir,
-		FS:                   source.FileSystem,
-		TargetVersion:        targetVersion,
-		Limit:                limit,
-		DryRun:               opts.dryRun,
-		RevisionsSchema:      revisiontable.Schema(opts.revisionsSchema, opts.url),
+		MigrationsEngine: opts.migrationsEngine,
+		Dir:              dir,
+		FS:               source.FileSystem,
+		TargetVersion:    targetVersion,
+		Limit:            limit,
+		DryRun:           opts.dryRun,
+		// The schema as given: the migrator places Atlas's table where Atlas
+		// keeps it, as the forwarded rollback does, and refuses a history it
+		// would read past.
+		RevisionsSchema:      opts.revisionsSchema,
 		MigrationLockTimeout: migrationLockTimeout,
 		SkipChecks:           opts.skipChecks,
 		ValueRounding:        valuerounding.MigrationPolicy(cmd.Context(), false),
@@ -659,6 +661,12 @@ func parseAtlasMigrateDownTarget(value string) (int64, error) {
 // mapper and parseAtlasMigrateDownFormatArgs -- and a fix to one is not a fix
 // to the other, which is the whole reason the refusal tests always covered
 // both paths (stokaro/ptah#1621).
+//
+// The revisions schema goes to the migrator as given, as the forwarded path
+// hands it to the native command. The migrator then places Atlas's table where
+// Atlas keeps it and refuses a history in another schema, so both paths give
+// one answer; a schema resolved here would skip that refusal and report the
+// tag as not found.
 func resolveAtlasDownFormatTag(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -678,7 +686,7 @@ func resolveAtlasDownFormatTag(
 		return 0, fmt.Errorf("error registering migrations: %w", err)
 	}
 	resolver = resolver.
-		WithMigrationsTable(revisiontable.Schema(opts.revisionsSchema, opts.url), "").
+		WithMigrationsTable(opts.revisionsSchema, "").
 		WithMigrationsEngine(opts.migrationsEngine).
 		WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 	return resolver.ResolveMigrationTag(ctx, opts.toTag)

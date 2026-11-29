@@ -115,7 +115,7 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 	if err != nil {
 		return err
 	}
-	if err := m.refuseStrandedHistory(ctx); err != nil {
+	if err := m.refuseTagRun(ctx); err != nil {
 		return err
 	}
 	store, err := m.conn.MigrationTagsStore()
@@ -145,6 +145,28 @@ func (m *Migrator) upsertMigrationTagSQL() string {
 	return strings.NewReplacer("{table}", m.qualifiedMigrationTagsTable()).Replace(m.revisionTable().UpsertTag)
 }
 
+// refuseTagRun refuses what Initialize refuses before it reads or writes the
+// migrator's tables: a named engine the history cannot take, and a revision
+// history kept in another schema ([Migrator.refuseStrandedHistory]).
+//
+// A tag operation reads and writes the tag table beside the history, and not
+// every one runs Initialize: `ptah migrations tag NAME` reads the current
+// version through it, and `ptah migrations tag NAME --version N` does not.
+// Without this, the second records the tag under an engine the first refuses.
+func (m *Migrator) refuseTagRun(ctx context.Context) error {
+	store, err := m.conn.HistoryStore()
+	if err != nil {
+		return err
+	}
+	if store != nil {
+		return providerEngineRefusal(m.migrationsEngine)
+	}
+	if err := revisionEngineRefusal(ctx, m.connectionDialect(), m.migrationsEngine); err != nil {
+		return err
+	}
+	return m.refuseStrandedHistory(ctx)
+}
+
 // ResolveMigrationTag returns the version a tag selects.
 //
 // A tag that was never recorded returns ErrMigrationTagNotFound rather than
@@ -152,14 +174,15 @@ func (m *Migrator) upsertMigrationTagSQL() string {
 // caller that could not tell the two apart would revert everything when it
 // meant to report a typo.
 //
-// Like every tag operation, it first refuses a run whose tables would miss a
-// revision history kept in another schema, as Initialize does: the tag table
-// stands beside that history, so the lookup would report the tag as not found.
+// Like every tag operation, it first refuses what Initialize refuses
+// ([Migrator.refuseTagRun]): the tag table stands beside the history, so a
+// lookup that missed a history kept in another schema would report the tag as
+// not found.
 func (m *Migrator) ResolveMigrationTag(ctx context.Context, tag string) (int64, error) {
 	if err := m.refuseTagsUnderPositions(); err != nil {
 		return 0, err
 	}
-	if err := m.refuseStrandedHistory(ctx); err != nil {
+	if err := m.refuseTagRun(ctx); err != nil {
 		return 0, err
 	}
 	return m.resolveMigrationTag(ctx, tag)
@@ -217,7 +240,7 @@ func (m *Migrator) resolveMigrationTag(ctx context.Context, tag string) (int64, 
 // never been tagged has no tags, and reporting that as an error would make
 // `migrations status` fail on every project that does not use them.
 func (m *Migrator) MigrationTags(ctx context.Context) ([]MigrationTag, error) {
-	if err := m.refuseStrandedHistory(ctx); err != nil {
+	if err := m.refuseTagRun(ctx); err != nil {
 		return nil, err
 	}
 	store, err := m.conn.MigrationTagsStore()
@@ -269,7 +292,7 @@ func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.refuseStrandedHistory(ctx); err != nil {
+	if err := m.refuseTagRun(ctx); err != nil {
 		return err
 	}
 	store, err := m.conn.MigrationTagsStore()

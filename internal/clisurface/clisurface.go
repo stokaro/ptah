@@ -8,7 +8,9 @@
 // PTAH_MIGRATIONS_ENGINE. ptah-compat names the schema with
 // --revisions-schema, as the Atlas CLI does, and the engine with
 // PTAH_MIGRATIONS_ENGINE alone, because the community binary registers no
-// engine flag. A context without a surface answers [Native].
+// engine flag. Only ptah has a repair verb, so a refusal that names a `ptah
+// migrations repair` command tells a ptah-compat user which binary runs it. A
+// context without a surface answers [Native].
 //
 // ptah-compat attaches [Compat] to the command's context once, with [With],
 // beside its execpolicy. migration/migrator reads it with [From] where a
@@ -55,4 +57,14 @@ func (s Surface) EngineSetting() string {
 		return "PTAH_MIGRATIONS_ENGINE"
 	}
 	return "--migrations-engine or PTAH_MIGRATIONS_ENGINE"
+}
+
+// RepairNote is what a refusal adds after the `ptah migrations repair` command
+// it names: nothing on ptah, and on ptah-compat, which has no repair verb, that
+// the ptah binary runs it.
+func (s Surface) RepairNote() string {
+	if s == Compat {
+		return "; ptah-compat has no repair verb, so run the repair with the ptah binary"
+	}
+	return ""
 }

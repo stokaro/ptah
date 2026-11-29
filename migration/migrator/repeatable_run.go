@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/migration/migrationfile"
 )
@@ -256,7 +257,7 @@ func (m *Migrator) planRepeatables(
 	if err != nil || state == nil {
 		return nil, nil, err
 	}
-	if err := state.refuseDirtyRepeatables(opts, m.repeatableTable()); err != nil {
+	if err := state.refuseDirtyRepeatables(opts, m.repeatableTable(), clisurface.From(ctx)); err != nil {
 		return nil, nil, err
 	}
 	work := state.work(opts.AllowDirty)
@@ -297,7 +298,7 @@ func (m *Migrator) refuseUnaddressableRepeatableRecord(work []RepeatableWork) er
 // refuseDirtyRepeatables refuses a run over a dirty repeatable migration
 // unless it asked to retry dirty work, and over a dirty record no file
 // carries in any case, since there is nothing to retry.
-func (s *repeatableState) refuseDirtyRepeatables(opts MigrateUpOptions, table string) error {
+func (s *repeatableState) refuseDirtyRepeatables(opts MigrateUpOptions, table string, surface clisurface.Surface) error {
 	var blocking []RepeatableRecord
 	for _, record := range s.dirty() {
 		if record.Orphaned || !opts.AllowDirty {
@@ -305,7 +306,7 @@ func (s *repeatableState) refuseDirtyRepeatables(opts MigrateUpOptions, table st
 		}
 	}
 	if len(blocking) > 0 {
-		return &DirtyRepeatableError{Records: blocking, Table: table}
+		return &DirtyRepeatableError{Records: blocking, Table: table, surface: surface}
 	}
 	return nil
 }
@@ -642,5 +643,5 @@ func (m *Migrator) repeatableRollbackRefusal(ctx context.Context) error {
 		recorded = append(recorded, identity)
 	}
 	slices.Sort(recorded)
-	return &RepeatableRollbackError{Identities: recorded, Table: m.repeatableTable()}
+	return &RepeatableRollbackError{Identities: recorded, Table: m.repeatableTable(), surface: clisurface.From(ctx)}
 }
