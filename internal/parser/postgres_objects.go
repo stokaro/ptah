@@ -163,11 +163,13 @@ func (p *Parser) applySequenceOwnedBy(sequence *ast.CreateSequenceNode) error {
 
 // parseSignedInteger reads an optionally signed integer literal. The lexer
 // emits numbers as identifiers and a leading '-' as an operator, so the sign
-// has to be reassembled here.
+// has to be reassembled here. The digits are parsed with their sign, because
+// the most negative 64-bit value, the MINVALUE a reader writes for a bigint
+// sequence with the default range, has no positive counterpart.
 func (p *Parser) parseSignedInteger() (int64, error) {
-	sign := int64(1)
+	sign := ""
 	if p.current.MatchOperatorValue("-") {
-		sign = -1
+		sign = "-"
 		p.advance()
 	} else if p.current.MatchOperatorValue("+") {
 		p.advance()
@@ -175,12 +177,12 @@ func (p *Parser) parseSignedInteger() (int64, error) {
 	if p.current.Type != lexer.TokenIdentifier {
 		return 0, ptaherr.At(p.current.Start, fmt.Errorf("expected integer, got %s", p.current.Type))
 	}
-	value, err := strconv.ParseInt(p.current.Value, 10, 64)
+	value, err := strconv.ParseInt(sign+p.current.Value, 10, 64)
 	if err != nil {
-		return 0, ptaherr.At(p.current.Start, fmt.Errorf("invalid integer %q", p.current.Value))
+		return 0, ptaherr.At(p.current.Start, fmt.Errorf("invalid integer %q", sign+p.current.Value))
 	}
 	p.advance()
-	return sign * value, nil
+	return value, nil
 }
 
 // parseCreateRole parses CREATE ROLE name [WITH] [attribute ...].
