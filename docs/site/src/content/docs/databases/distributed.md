@@ -294,6 +294,10 @@ CREATE TABLE "sessions" (
 ) WITH (ttl_expiration_expression = 'expires_at', ttl_job_cron = '@daily');
 ```
 
+A SQL schema file declares the same policy in that `WITH (...)` list. A quoted
+value is read by its content, so `ttl_expire_after = '3 days'` declares
+`3 days`, as the YAML form does.
+
 Changing the policy emits `ALTER TABLE ... SET (...)`, and removing it emits
 `ALTER TABLE ... RESET (ttl)`, which drops the whole configuration in one
 statement and leaves the table alone. A table in a Go or YAML schema that names

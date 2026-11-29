@@ -6593,22 +6593,13 @@ func (p *Parser) parsePostgreSQLWithClause(table *ast.CreateTableNode) error {
 
 		p.skipWhitespace()
 
-		// Get option value (can be identifier, number, or boolean)
-		var optionValue string
-		switch p.current.Type {
-		case lexer.TokenIdentifier:
-			optionValue = p.current.Value
-			p.advance()
-		case lexer.TokenString:
-			optionValue = p.current.Value
-			p.advance()
-		default:
-			// Handle numeric values and other tokens
-			optionValue = p.current.Value
-			p.advance()
+		// The value is stored as the statement means it: a string literal
+		// by its content, as a YAML or Go declaration states the same
+		// option, and a word or a number as written.
+		optionValue := sqlStringContent(p.collectRelationOptionPart(endsRelationOption))
+		if optionValue == "" {
+			return ptaherr.At(p.current.Start, fmt.Errorf("expected a value after '%s =' in WITH clause", optionName))
 		}
-
-		// Store the option
 		table.SetOption(optionName, optionValue)
 
 		p.skipWhitespace()
@@ -6632,6 +6623,16 @@ func (p *Parser) parsePostgreSQLWithClause(table *ast.CreateTableNode) error {
 	}
 
 	return nil
+}
+
+// sqlStringContent is value without the single quotes of a SQL string
+// literal, each quote doubled inside it read as one, or value unchanged when
+// it is not one: `'3 days'` is `3 days`.
+func sqlStringContent(value string) string {
+	if len(value) < 2 || value[0] != '\'' || value[len(value)-1] != '\'' {
+		return value
+	}
+	return strings.ReplaceAll(value[1:len(value)-1], "''", "'")
 }
 
 // parseAlterStatement dispatches on the keyword after ALTER, the way
