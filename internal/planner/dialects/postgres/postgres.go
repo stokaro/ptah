@@ -2070,6 +2070,16 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 1. Add new roles (roles may be referenced by RLS policies and functions)
 	result = p.addNewRoles(result, diff)
 
+	// 1b. Add new sequences before the routines and the tables. A column may
+	// draw its DEFAULT from a sequence, and a LANGUAGE sql body that names one,
+	// `nextval('s')`, is resolved when the routine is created: created after
+	// it, the sequence is missing and the server refuses the routine with
+	// `relation "s" does not exist`. A sequence names no routine, type or
+	// table, so nothing has to precede it but the roles. OWNED BY is applied
+	// later, after the tables exist.
+	result = identitiesLeavingForSequences(result, diff, diff.DeclaredUserTypes)
+	result = p.addNewSequences(result, diff)
+
 	// 2. Add the routines whose definitions name nothing this plan creates.
 	// They go first because a domain CHECK, a column DEFAULT, a policy or a
 	// trigger may call them. A routine that names a type or a relation this plan
@@ -2088,11 +2098,6 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// change the server refuses to replace is a drop and a create instead; see
 	// replacementIsRefused.
 	result = p.modifyExistingFunctions(result, diff, placements, deporder.RoutineBeforeTypes)
-
-	// 2c. Add new sequences before tables, since a table column may draw its
-	// DEFAULT from a sequence. OWNED BY is applied later, after tables exist.
-	result = identitiesLeavingForSequences(result, diff, diff.DeclaredUserTypes)
-	result = p.addNewSequences(result, diff)
 
 	// 3. Add new enums (PostgreSQL requires enum types to exist before tables use them)
 	result = p.addNewEnums(result, diff)

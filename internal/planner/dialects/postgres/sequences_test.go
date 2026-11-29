@@ -116,3 +116,48 @@ func TestPlanner_SequencesModified_AltersTheCacheInItsScope(t *testing.T) {
 
 	c.Assert(sql, qt.Contains, `ALTER SEQUENCE "counter" PER SESSION CACHE 3;`)
 }
+
+// TestPlanner_SequencesAdded_OrderedBeforeRoutines plans a sequence beside a
+// routine whose LANGUAGE sql body takes the sequence's next value, added and
+// replaced. The server resolves such a body when it creates the routine, so
+// the sequence goes first; after the routine, the server refuses it with
+// `relation "order_seq" does not exist`.
+func TestPlanner_SequencesAdded_OrderedBeforeRoutines(t *testing.T) {
+	routine := schemamodel.Function{Name: "next_order", Returns: "bigint", Language: "sql", Body: "SELECT nextval('order_seq')"}
+	tests := []struct {
+		name string
+		diff *difftypes.SchemaDiff
+		want string
+	}{
+		{
+			name: "an added routine",
+			diff: &difftypes.SchemaDiff{
+				SequencesAdded: difftypes.SequenceChanges{{Name: "order_seq"}},
+				FunctionsAdded: difftypes.FunctionChanges{{Function: routine}},
+			},
+			want: `(?s).*CREATE SEQUENCE "order_seq".*\nCREATE FUNCTION "next_order"\(\) RETURNS bigint.*`,
+		},
+		{
+			name: "a replaced routine",
+			diff: &difftypes.SchemaDiff{
+				SequencesAdded: difftypes.SequenceChanges{{Name: "order_seq"}},
+				FunctionsModified: []difftypes.FunctionDiff{{
+					FunctionName: "next_order",
+					Changes:      map[string]string{"body": "SELECT 1 -> SELECT nextval('order_seq')"},
+					Desired:      routine,
+				}},
+			},
+			want: `(?s).*CREATE SEQUENCE "order_seq".*\nCREATE OR REPLACE FUNCTION "next_order"\(\) RETURNS bigint.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), test.diff)
+			c.Assert(err, qt.IsNil)
+			sql, err := builtin.RenderSQL("postgres", nodes...)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Matches, test.want)
+		})
+	}
+}
