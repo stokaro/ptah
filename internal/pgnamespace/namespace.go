@@ -1,9 +1,19 @@
-package pgname
+// Package pgnamespace collects the names one namespace of a PostgreSQL schema
+// holds across schema models: the constraint names, and the relation names an
+// index behind a UNIQUE has to avoid. A name derived through
+// [ptah.run/internal/pgname] is checked against such a set, because PostgreSQL
+// picks a name nothing in the schema carries yet.
+//
+// It reads schema models, which is why it is not part of pgname: the schema
+// model orders tables by the sequence names pgname derives, so pgname cannot
+// import it.
+package pgnamespace
 
 import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
 )
 
@@ -162,7 +172,7 @@ func constraintSchema(ref objectidentity.ID) string {
 // The namespace holds catalog spellings; projections retain SQL quoting.
 func storedConstraintPart(part objectidentity.Part) string {
 	if part.Quoted {
-		return unquoteIdentifier(part.Source)
+		return pgname.UnquoteIdentifier(part.Source)
 	}
-	return foldUnquoted(part.Source)
+	return pgname.FoldUnquoted(part.Source)
 }

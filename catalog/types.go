@@ -890,10 +890,20 @@ type Column struct {
 	//
 	// Empty for a non-identity column, and for an identity column whose reader
 	// does not report them. The YDB reader reports them for a Serial column
-	// whose sequence starts or steps at something other than 1, and leaves
-	// each empty where it is 1, the value a sequence nobody altered has.
+	// whose sequence starts or steps at something other than 1, and the
+	// PostgreSQL-family reader for an identity column whose sequence does;
+	// each leaves a value empty where it is 1, the value a sequence nobody
+	// altered has.
 	IdentityStart     string `json:"identity_start,omitempty"`
 	IdentityIncrement string `json:"identity_increment,omitempty"`
+
+	// IdentityOptions is the option list of an identity column's sequence,
+	// as GENERATED ... AS IDENTITY (...) takes it, where the sequence differs
+	// from a default one in more than its start and increment: a bound, a
+	// cache or CYCLE. It is the whole list then, START WITH and INCREMENT BY
+	// included where they are not 1, and empty otherwise. The
+	// PostgreSQL-family reader fills it; other readers leave it empty.
+	IdentityOptions string `json:"identity_options,omitempty"`
 
 	// SequenceRestart is the value the last RESTART of a YDB Serial column's
 	// sequence moved it to, and empty for a sequence nobody restarted and for
@@ -920,6 +930,21 @@ type Column struct {
 	// description carries on its own. The PostgreSQL-family readers fill it;
 	// other readers leave it empty.
 	OwnedSequence string `json:"owned_sequence,omitempty"`
+
+	// DefaultSequenceSchema and DefaultSequence name the sequence the
+	// column's default draws from, as the catalog links the two rather than
+	// as the default's text spells the name. The text is written for the
+	// reading session's search_path: a sequence in a schema on that path
+	// prints unqualified, whichever schema the table is in. The schema is
+	// empty for a sequence in the schema the read describes without a name,
+	// as a table's is.
+	//
+	// Both are empty for a column that owns the sequence it draws from, which
+	// [Column.OwnedSequence] names, for a default that draws from no sequence
+	// or from more than one, and for a column of a reader other than the
+	// PostgreSQL family's.
+	DefaultSequenceSchema string `json:"default_sequence_schema,omitempty"`
+	DefaultSequence       string `json:"default_sequence,omitempty"`
 }
 
 // Enum represents a database enum type (PostgreSQL)

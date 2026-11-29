@@ -30,8 +30,10 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 		literals: descriptor.Literals{BinaryPrefix: `'\x`, BinarySuffix: `'::bytea`, TimestampOffset: true},
 		managedData: descriptor.ManagedData{
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
-			SequenceSeed: "SELECT setval(pg_get_serial_sequence('{{table_text}}', '{{column_text}}'), max({{column}})) " +
-				"FROM {{table}} HAVING max({{column}}) >= {{start}}",
+			SequenceSeed: "SELECT setval(pg_get_serial_sequence('{{table_text}}', '{{column_text}}'), {{aggregate}}({{column}})) " +
+				"FROM {{table}} HAVING {{aggregate}}({{column}}) {{comparison}} {{start}}",
+			SharedSequenceSeed: "SELECT setval('{{sequence_text}}', {{aggregate}}(seed.value)) FROM ({{values}}) AS seed (value) " +
+				"HAVING {{aggregate}}(seed.value) {{comparison}} {{start}}",
 		},
 		seeds:     descriptor.Seeds{Transactional: true},
 		savepoint: portableSavepoint,

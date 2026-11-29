@@ -248,7 +248,7 @@ var roundTripGaps = []Unreached{
 		Field:      "schemamodel.Field.IdentityOptions",
 		Dialects:   []string{"cockroachdb", "oracle", "postgres", "yugabytedb"},
 		Directions: nil,
-		Reason:     gapToCatalog,
+		Reason:     gapComparison,
 	},
 	{Field: "schemamodel.Field.IdentityStart", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.Overrides", Dialects: []string{"mysql"}, Directions: nil, Reason: gapToCatalog},

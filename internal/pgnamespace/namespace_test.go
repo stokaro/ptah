@@ -1,4 +1,4 @@
-package pgname_test
+package pgnamespace_test
 
 import (
 	"testing"
@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -52,8 +52,8 @@ func TestOwnedConstraintNamespaces(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			database := &schemamodel.Database{FeatureObjects: constraintProjection(c, test.table, test.constraint, test.indexed)}
-			constraints := pgname.ConstraintNames([]*schemamodel.Database{nil, database}, test.schema)
-			relations := pgname.RelationNames([]*schemamodel.Database{nil, database}, test.schema)
+			constraints := pgnamespace.ConstraintNames([]*schemamodel.Database{nil, database}, test.schema)
+			relations := pgnamespace.RelationNames([]*schemamodel.Database{nil, database}, test.schema)
 			c.Assert(constraints.Taken(test.stored), qt.Equals, test.inSchema)
 			c.Assert(relations.Taken(test.stored), qt.Equals, test.inSchema && test.indexed)
 		})

@@ -971,8 +971,8 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 	if field.IdentityGeneration != "" || field.IdentityStart != "" || field.IdentityIncrement != "" || field.IdentityOptions != "" {
 		r.line("    identity {")
 		r.stringAttr(3, "generated", field.IdentityGeneration)
-		r.stringAttr(3, "start", field.IdentityStart)
-		r.stringAttr(3, "increment", field.IdentityIncrement)
+		r.integerAttr(3, "start", field.IdentityStart)
+		r.integerAttr(3, "increment", field.IdentityIncrement)
 		r.stringAttr(3, "options", field.IdentityOptions)
 		r.line("  }")
 	}
@@ -1413,6 +1413,18 @@ func (r *renderer) stringAttr(indent int, name, value string) {
 		return
 	}
 	r.rawAttr(indent, name, quote(value))
+}
+
+// integerAttr writes value as an HCL number where it is an integer, and as a
+// string otherwise. The community binary reads an identity's start and
+// increment as numbers only: given `start = "100"`, it refuses the whole
+// document with `value of attr "start" cannot be read as integer`.
+func (r *renderer) integerAttr(indent int, name, value string) {
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		r.stringAttr(indent, name, value)
+		return
+	}
+	r.rawAttr(indent, name, value)
 }
 
 func (r *renderer) boolPtrAttr(indent int, name string, value *bool) {

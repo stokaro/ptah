@@ -86,6 +86,7 @@ func cockroachDB() descriptor.Dialect {
 		ManagedData: descriptor.ManagedData{
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 			SequenceSeed:          postgresFamilySequenceSeed,
+			SharedSequenceSeed:    postgresFamilySharedSequenceSeed,
 		},
 		Seeds: descriptor.Seeds{
 			Transactional: true,

@@ -447,7 +447,10 @@ func TableDropOrderWithObservedDependencies(
 }
 
 // GeneratedTableDependencies returns table dependency edges derived from
-// finalized metadata plus inline field and table-level FK definitions.
+// finalized metadata plus inline field and table-level FK definitions, facet
+// parents, and the sequences column defaults draw from
+// ([schemamodel.SequenceDefaultDependencies]). A read state is never
+// finalized, so the derivation cannot rely on the metadata alone.
 func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]string {
 	dependencies := make(map[string][]string, len(schema.Tables))
 	for _, table := range schema.Tables {
@@ -490,6 +493,16 @@ func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]strin
 	for _, table := range schema.Tables {
 		if parent, found := schemamodel.FacetParentTable(schema.Tables, table); found {
 			addGeneratedTableDependency(dependencies, schema.Tables, table, parent)
+		}
+	}
+
+	// The edges name tables as tables spell them already, so they join the
+	// graph without the resolution a written reference needs.
+	for tableName, creators := range schemamodel.SequenceDefaultDependencies(schema) {
+		for _, creator := range creators {
+			if !slices.Contains(dependencies[tableName], creator) {
+				dependencies[tableName] = append(dependencies[tableName], creator)
+			}
 		}
 	}
 

@@ -49,7 +49,7 @@ func Tokens(text string) []string {
 		value := token.Value
 		switch {
 		case token.Type == lexer.TokenIdentifier:
-			value = foldUnquoted(value)
+			value = FoldUnquoted(value)
 		case isOperatorRun(token) && len(entries) > 0 && previousEnd == token.Start &&
 			strings.Trim(entries[len(entries)-1], operatorCharacters) == "":
 			entries[len(entries)-1] += value
@@ -121,7 +121,7 @@ func (t tokenList) stringLiteralAt(position int) bool {
 // keywordAt reports whether the token at position is word written unquoted.
 func (t tokenList) keywordAt(position int, word string) bool {
 	return position < len(t) && t[position].Type == lexer.TokenIdentifier &&
-		foldUnquoted(t[position].Value) == word
+		FoldUnquoted(t[position].Value) == word
 }
 
 func (t tokenList) keywordIn(position int, words []string) bool {
@@ -143,17 +143,18 @@ func (t tokenList) nameAt(position int) (string, bool) {
 	token := t[position]
 	switch {
 	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`):
-		return unquoteIdentifier(token.Value), true
+		return UnquoteIdentifier(token.Value), true
 	case token.Type == lexer.TokenIdentifier && token.Value != "" && !isDigit(token.Value[0]):
-		return foldUnquoted(token.Value), true
+		return FoldUnquoted(token.Value), true
 	default:
 		return "", false
 	}
 }
 
-// foldUnquoted folds an unquoted identifier as PostgreSQL does: ASCII letters
-// to lower case, every other character kept.
-func foldUnquoted(value string) string {
+// FoldUnquoted folds an unquoted identifier as PostgreSQL does: ASCII letters
+// to lower case, every other character kept. The result is the name the
+// catalog stores for the identifier.
+func FoldUnquoted(value string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' {
 			return r + ('a' - 'A')
@@ -162,9 +163,10 @@ func foldUnquoted(value string) string {
 	}, value)
 }
 
-// unquoteIdentifier removes the double quotes around an identifier and undoes
-// the doubling of a quote inside it.
-func unquoteIdentifier(value string) string {
+// UnquoteIdentifier removes the double quotes around an identifier and undoes
+// the doubling of a quote inside it. The result is the name the catalog stores
+// for a quoted identifier.
+func UnquoteIdentifier(value string) string {
 	value = strings.TrimPrefix(value, `"`)
 	value = strings.TrimSuffix(value, `"`)
 	return strings.ReplaceAll(value, `""`, `"`)

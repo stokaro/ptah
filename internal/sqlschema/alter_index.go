@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/columnsequence"
-	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 )
 
 // applyAlterIndex renames an index, as PostgreSQL reads `ALTER INDEX [IF
@@ -90,7 +90,7 @@ func (t alterTarget) holdsConstraint(name string) bool {
 // its name; an enum, which is a type and not a relation, does not.
 func relationHeld(databases []*schemamodel.Database, document *Document, schema, name, sourcePlatform string) bool {
 	for _, spelling := range schemaSpellings(sourcePlatform, schema) {
-		if pgname.RelationNames(databases, spelling).Taken(name) {
+		if pgnamespace.RelationNames(databases, spelling).Taken(name) {
 			return true
 		}
 	}
@@ -112,7 +112,7 @@ func relationHeld(databases []*schemamodel.Database, document *Document, schema,
 
 // schemaSpellings answers the schema names the model may record for the
 // objects of schema. The default schema is recorded bare or as public, and
-// [pgname.RelationNames] compares a schema name as written.
+// [pgnamespace.RelationNames] compares a schema name as written.
 func schemaSpellings(sourcePlatform, schema string) []string {
 	if sameSchema(sourcePlatform, schema, "") {
 		return []string{"", "public"}

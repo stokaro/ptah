@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/rundiag"
 )
@@ -1092,7 +1093,7 @@ func (s *storedNames) seed(base *schemamodel.Database) {
 	}
 	for schema := range schemas {
 		owner := cmp.Or(schema, s.defaultSchema)
-		for name := range pgname.RelationNames([]*schemamodel.Database{base}, schema) {
+		for name := range pgnamespace.RelationNames([]*schemamodel.Database{base}, schema) {
 			s.claimDerived(relationSpace, owner, "relation", name, ownership{})
 		}
 		s.seedKeys(base, schema, owner)

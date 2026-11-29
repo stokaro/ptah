@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 	"ptah.run/internal/tableref"
 )
 
@@ -313,7 +314,7 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 			constraint.Name = claimCheckName(table, constraint.CheckExpression, columns, constraints)
 			return nil
 		}
-		nameIndexedConstraint(constraint, table, constraints, pgname.RelationNames(target.databases, schema))
+		nameIndexedConstraint(constraint, table, constraints, pgnamespace.RelationNames(target.databases, schema))
 		return nil
 	}
 	if !namesConstraintsLikePostgres(target.sourcePlatform) {
@@ -326,7 +327,7 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 		_, columns := tableColumns(target.databases, target.structName)
 		constraint.Name = claimCheckName(table, constraint.CheckExpression, columns, constraints)
 	case strings.EqualFold(constraint.Type, "UNIQUE"):
-		nameIndexedConstraint(constraint, table, constraints, pgname.RelationNames(target.databases, schema))
+		nameIndexedConstraint(constraint, table, constraints, pgnamespace.RelationNames(target.databases, schema))
 	case strings.EqualFold(constraint.Type, "FOREIGN KEY"):
 		constraint.Name = claimDerivedName(table, constraint.Columns, foreignKeyLabel, constraints)
 	}
@@ -340,7 +341,7 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 func nameIndexedConstraint(
 	constraint *schemamodel.Constraint,
 	table string,
-	constraints, relations pgname.Names,
+	constraints, relations pgnamespace.Names,
 ) {
 	if constraint.Name != "" || !isIndexedConstraint(*constraint) {
 		return
@@ -368,7 +369,7 @@ func indexedConstraintName(constraint schemamodel.Constraint, table string, take
 // the constraint namespace. A CHECK has no index behind it, so the relation
 // namespace does not constrain it: measured, an index already called
 // `l_a_check` leaves `CHECK (a > 0)` on `l` named `l_a_check`.
-func claimCheckName(table, expression string, columns []string, constraints pgname.Names) string {
+func claimCheckName(table, expression string, columns []string, constraints pgnamespace.Names) string {
 	name := pgname.Check(table, expression, columns, constraints.Taken)
 	constraints.Claim(name)
 	return name
@@ -376,7 +377,7 @@ func claimCheckName(table, expression string, columns []string, constraints pgna
 
 // claimDerivedName derives the first name none of the sets holds and claims it
 // in the first set, which is the constraint namespace.
-func claimDerivedName(table string, columns []string, label string, sets ...pgname.Names) string {
+func claimDerivedName(table string, columns []string, label string, sets ...pgnamespace.Names) string {
 	name := pgname.Constraint(table, columns, label, func(candidate string) bool {
 		for _, set := range sets {
 			if set.Taken(candidate) {
@@ -390,7 +391,7 @@ func claimDerivedName(table string, columns []string, label string, sets ...pgna
 }
 
 // constraintNamesInSchema collects every constraint name the databases give
-// the tables of one schema, as [pgname.ConstraintNames] reads them, and the
+// the tables of one schema, as [pgnamespace.ConstraintNames] reads them, and the
 // name of each column's own UNIQUE.
 //
 // A column's own UNIQUE holds `<table>_<column>_key` although the model keeps
@@ -400,8 +401,8 @@ func claimDerivedName(table string, columns []string, label string, sets ...pgna
 // UNIQUE is c_b_key1. Named c_b_key here, the table's key would pair with the
 // column's in the database, and the comparison would plan the column's key
 // under a name the database holds.
-func constraintNamesInSchema(databases []*schemamodel.Database, schema string) pgname.Names {
-	names := pgname.ConstraintNames(databases, schema)
+func constraintNamesInSchema(databases []*schemamodel.Database, schema string) pgnamespace.Names {
+	names := pgnamespace.ConstraintNames(databases, schema)
 	for _, database := range databases {
 		if database == nil {
 			continue

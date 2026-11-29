@@ -80,6 +80,7 @@ func postgres() descriptor.Dialect {
 		ManagedData: descriptor.ManagedData{
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 			SequenceSeed:          postgresFamilySequenceSeed,
+			SharedSequenceSeed:    postgresFamilySharedSequenceSeed,
 		},
 		Seeds: descriptor.Seeds{
 			Transactional: true,
@@ -395,6 +396,28 @@ func postgresAtlasColumnTypes() []string {
 	}
 }
 
+// postgresFamilySequenceSeed moves the sequence a serial or identity column
+// owns past the values the column holds. pg_get_serial_sequence reads its
+// first argument as an identifier and its second as a stored name. A table
+// with no row at or past the first value leaves the sequence alone, and so
+// does one with no row at or below it, for a sequence that counts down:
+// setval to the smallest value then makes the next one a step below it. On
+// CockroachDB a SERIAL column takes unique_rowid() by default and owns no
+// sequence: measured on v26.4.1, pg_get_serial_sequence answers NULL for it
+// and setval of NULL answers NULL rather than an error.
+const postgresFamilySequenceSeed = "SELECT setval(pg_get_serial_sequence('" + descriptor.SeedTableText + "', '" +
+	descriptor.SeedColumnText + "'), " + descriptor.SeedAggregate + "(" + descriptor.SeedColumn + ")) FROM " +
+	descriptor.SeedTable + " HAVING " + descriptor.SeedAggregate + "(" + descriptor.SeedColumn + ") " +
+	descriptor.SeedComparison + " " + descriptor.SeedStart
+
+// postgresFamilySharedSequenceSeed moves a sequence that several columns draw
+// from past the values of all of them. setval reads its first argument as a
+// regclass literal, which takes the sequence's name as an identifier, quoted
+// and qualified where it needs to be.
+const postgresFamilySharedSequenceSeed = "SELECT setval('" + descriptor.SeedSequenceText + "', " +
+	descriptor.SeedAggregate + "(seed.value)) FROM (" + descriptor.SeedValues + ") AS seed (value) HAVING " +
+	descriptor.SeedAggregate + "(seed.value) " + descriptor.SeedComparison + " " + descriptor.SeedStart
+
 // postgresFamilyRounding reads a value the PostgreSQL family's conversion would
 // change, with the server's own CAST, which rounds as ALTER COLUMN TYPE does: measured
 // on PostgreSQL 18.6, YugabyteDB 2026.1 and CockroachDB 26.4, CAST and the ALTER read
@@ -407,17 +430,6 @@ func postgresAtlasColumnTypes() []string {
 // An interval compares with no field limit, so a coarser last field reads as
 // a change. A conversion removing a zone is checked separately by counting
 // non-NULL values: a clock time does not preserve its offset or instant.
-// postgresFamilySequenceSeed moves the sequence a serial or identity column
-// owns past the values the column holds. pg_get_serial_sequence reads its
-// first argument as an identifier and its second as a stored name. A table
-// with no row at or past the first value leaves the sequence alone. On
-// CockroachDB a SERIAL column takes unique_rowid() by default and owns no
-// sequence: measured on v26.4.1, pg_get_serial_sequence answers NULL for it
-// and setval of NULL answers NULL rather than an error.
-const postgresFamilySequenceSeed = "SELECT setval(pg_get_serial_sequence('" + descriptor.SeedTableText + "', '" +
-	descriptor.SeedColumnText + "'), max(" + descriptor.SeedColumn + ")) FROM " + descriptor.SeedTable +
-	" HAVING max(" + descriptor.SeedColumn + ") >= " + descriptor.SeedStart
-
 var postgresFamilyRounding = descriptor.Rounding{
 	Decimal:  "CAST({column} AS numeric) IS DISTINCT FROM CAST({column} AS {type})",
 	Temporal: "CAST({column} AS {domain}) IS DISTINCT FROM CAST({column} AS {type})",
