@@ -34,6 +34,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/sqlbatch"
 )
 
 // State tracks one scanner's position relative to a compound routine body.
@@ -44,7 +45,10 @@ import (
 // terminator that belongs to the block rather than to the client, and YQL's
 // actions and lambdas.
 type State struct {
-	bodies           descriptor.Bodies
+	bodies descriptor.Bodies
+	// terminator is the line that ends a statement in the dialect's scripts,
+	// Scripts.TerminatorLine, which ends an MLE module's code.
+	terminator       string
 	createPrefix     createStatementPrefix
 	createObject     string
 	inCompoundCreate bool
@@ -70,10 +74,14 @@ type State struct {
 	// PL/SQL unit's header whose $THEN has not been read, so an IS NULL in
 	// the condition opens nothing.
 	headerCondition bool
+	// moduleCode records the AS of CREATE MLE MODULE, after which the
+	// module's code starts; see [State.InlineBody].
+	moduleCode bool
 	// begun records that the statement has a word or a punctuation token, so
 	// a PL/SQL BEGIN or DECLARE read later does not open an anonymous block.
 	begun bool
-	// inlineOpen records inline MLE code whose closing delimiter is missing;
+	// inlineOpen records inline MLE code whose closing delimiter is missing,
+	// or MLE module code that never reaches its terminator line;
 	// see [State.InlineBody].
 	inlineOpen bool
 	// terminatorBelongsToStatement is set for the one semicolon that closed a
@@ -175,20 +183,20 @@ func (b *yqlBodies) inside() bool {
 // whatever spelling it was given; an unknown dialect reads the dialect-blind
 // forms, as the zero value does.
 func New(dialect string) State {
-	return State{bodies: bodiesByDialect.Get(dialect)}
+	scripts := scriptsByDialect.Get(dialect)
+	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine}
 }
 
-// bodiesByDialect holds every dialect's Scripts.Bodies. A splitter builds a
-// state for every script it reads, so the grammars are read once per
-// registry rather than copied out of a descriptor per call.
-var bodiesByDialect = descriptortable.New(func(described descriptor.Dialect) descriptor.Bodies {
-	return described.Scripts.Bodies
+// scriptsByDialect holds every dialect's Scripts. A splitter builds a state
+// for every script it reads, so the grammars are read once per registry
+// rather than copied out of a descriptor per call.
+var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) descriptor.Scripts {
+	return described.Scripts
 })
 
 // Reset returns to the start of a statement, keeping the grammar.
 func (s *State) Reset() {
-	bodies := s.bodies
-	*s = State{bodies: bodies}
+	*s = State{bodies: s.bodies, terminator: s.terminator}
 }
 
 // Word feeds one identifier-like word, in the spelling it was written.
@@ -337,20 +345,7 @@ func (s *State) observeCreatePrefix(value string) {
 		return
 
 	case createPrefixCreate:
-		if s.isCompoundCreateObject(value) {
-			s.createPrefix = createPrefixCreateObject
-			s.createObject = value
-			return
-		}
-		if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
-			return
-		}
-		// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
-		// BODY, and NONEDITIONABLE takes the same place.
-		if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
-			return
-		}
-		s.createPrefix = createPrefixNone
+		s.observeCreateModifier(value)
 		return
 
 	case createPrefixCreateObject:
@@ -371,6 +366,33 @@ func (s *State) observeCreatePrefix(value string) {
 	case createPrefixCreateObjectBeforeBody:
 		s.observeBeforeBody(value)
 	}
+}
+
+// observeCreateModifier reads the word after CREATE: the kind of a compound
+// object, a modifier that may stand before one, or a word that makes the
+// statement no compound CREATE.
+func (s *State) observeCreateModifier(value string) {
+	if s.isCompoundCreateObject(value) {
+		s.createPrefix = createPrefixCreateObject
+		s.createObject = value
+		return
+	}
+	if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
+		return
+	}
+	// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
+	// BODY, and NONEDITIONABLE takes the same place.
+	if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
+		return
+	}
+	// CREATE MLE MODULE holds JavaScript code after an AS; CREATE MLE ENV
+	// has no AS outside parentheses, so it holds none.
+	if s.plsql() && value == "MLE" {
+		s.createPrefix = createPrefixCreateObjectBeforeBody
+		s.createObject = value
+		return
+	}
+	s.createPrefix = createPrefixNone
 }
 
 // observeBeforeBody watches the words of a compound CREATE after its object
@@ -396,6 +418,10 @@ func (s *State) observeBeforeBody(value string) {
 // observePLSQLBeforeBody watches the header of a PL/SQL CREATE for the word
 // that opens its body.
 func (s *State) observePLSQLBeforeBody(value string) {
+	if s.createObject == "MLE" {
+		s.observeModuleHeader(value)
+		return
+	}
 	if s.pendingBody {
 		s.pendingBody = false
 		if plsqlCallSpec(value) {
@@ -455,6 +481,18 @@ func (s *State) observePLSQLBeforeBody(value string) {
 	}
 }
 
+// observeModuleHeader watches the header of CREATE MLE MODULE, [IF NOT
+// EXISTS] name [LANGUAGE JAVASCRIPT] [VERSION '...'], for the AS after which
+// its code starts. A module read from a file or a large object, USING BFILE,
+// BLOB or CLOB, has no such AS outside parentheses, so it holds no code in
+// the statement, which ends at its semicolon.
+func (s *State) observeModuleHeader(value string) {
+	if value == "AS" && s.headerParens == 0 {
+		s.moduleCode = true
+		s.createPrefix = createPrefixNone
+	}
+}
+
 // openPLSQL enters the body of a PL/SQL CREATE with its outermost block open:
 // in its declaration section when IS, AS or DECLARE opened it, and past it
 // when BEGIN did.
@@ -467,12 +505,16 @@ func (s *State) openPLSQL(declaring bool) {
 
 // InlineBody reports whether the token that starts at text[start], the first
 // one after whitespace and comments, opens the JavaScript code of an inline
-// MLE call spec, and if it does, returns the offset just past the code's
-// closing delimiter. The state then reads on past the code, so a scanner
-// takes text[start:end] into the statement whole, and resumes at end. A
-// scanner asks before it feeds a token to [State.Word] or [State.Symbol], and
-// the answer is false for every dialect but one whose bodies are PL/SQL, and
-// everywhere but after MLE LANGUAGE JAVASCRIPT and its optional PURE.
+// MLE call spec or of an MLE module, and if it does, returns the offset where
+// the code ends. The state then reads on past the code, so a scanner takes
+// text[start:end] into the statement whole, and resumes at end. A scanner asks
+// before it feeds a token to [State.Word] or [State.Symbol], and the answer is
+// false for every dialect but one whose bodies are PL/SQL, and everywhere but
+// after MLE LANGUAGE JAVASCRIPT and its optional PURE, and after the AS of
+// CREATE MLE MODULE.
+//
+// A module's code has no delimiter, so it ends at the start of the dialect's
+// terminator line, the `/` alone on its line in SQL*Plus.
 //
 // The code is text no SQL scanner can read: a JavaScript string or comment
 // holds an apostrophe or a semicolon as readily as code does. So the state
@@ -485,6 +527,10 @@ func (s *State) openPLSQL(declaring bool) {
 // closes with itself. Code whose closing delimiter is missing runs to the end
 // of text, and the unit is [State.Unterminated].
 func (s *State) InlineBody(text string, start int) (end int, ok bool) {
+	if s.moduleCode && start < len(text) {
+		s.moduleCode = false
+		return s.moduleCodeEnd(text, start)
+	}
 	if !s.plsqlBody || start >= len(text) || (s.blocks.inline != inlineReady && s.blocks.inline != inlinePure) {
 		return 0, false
 	}
@@ -503,6 +549,31 @@ func (s *State) InlineBody(text string, start int) (end int, ok bool) {
 		return len(text), true
 	}
 	return run + at + len(closing), true
+}
+
+// moduleCodeEnd returns the offset where the code of an MLE module that
+// starts at text[start] ends: the start of the dialect's terminator line, the
+// `/` alone on its line that ends the statement in SQL*Plus. The code has no
+// delimiter of its own and holds semicolons as readily as any JavaScript, so
+// the line is the one end there is. Code that never reaches such a line runs
+// to the end of text, and the unit is [State.Unterminated].
+func (s *State) moduleCodeEnd(text string, start int) (int, bool) {
+	for line := start; line < len(text); {
+		at := line
+		for at < len(text) && (text[at] == ' ' || text[at] == '\t') {
+			at++
+		}
+		if sqlbatch.TerminatorLineAt(text, at, s.terminator) {
+			return at, true
+		}
+		next := strings.IndexAny(text[line:], "\r\n")
+		if next < 0 {
+			break
+		}
+		line += next + 1
+	}
+	s.inlineOpen = true
+	return len(text), true
 }
 
 // pureKeywordAt reports whether text[start:] begins with the word PURE, which

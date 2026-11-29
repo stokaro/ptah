@@ -776,8 +776,15 @@ JavaScript string: `{{` closes with `}}`, `({` with `})`, and a delimiter that
 is not made of opening brackets only, such as `js`, with itself. Ptah ends the
 code there too.
 
+The JavaScript code of `CREATE MLE MODULE ... AS` has no delimiter of its own,
+so it ends at the line holding only `/`, as in SQL*Plus, and the semicolons,
+quotes and slashes it holds end nothing. A module read with `USING BFILE`,
+`BLOB` or `CLOB`, and `CREATE MLE ENV`, hold no code and end at their
+semicolon.
+
 A migration that ends inside such a unit, such as a package body that lost
-its last `END` or inline code that lost its closing delimiter, is refused
+its last `END`, inline code that lost its closing delimiter, or a module
+whose code never reaches a `/` line, is refused
 before its first statement runs, and the error names the unit's first line. Sent as written, the unit and every statement
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
