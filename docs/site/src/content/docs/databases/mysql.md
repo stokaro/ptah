@@ -2155,19 +2155,25 @@ session on `nm2`. The server also describes `nm2` by the rows of both
 databases, so a primary key on `id` reads as `(id, id)`. Measured on MariaDB
 12.3.3 started again with `lower_case_table_names=1`.
 
-So a run that covers both names is refused before anything is planned, and the
-error names both. Each of these covers them:
+So a run that keeps both names after its selection is refused before anything
+is planned, and the error names both. Each of these keeps them:
 
-- a `--schemas` name, or an `--include` or `--exclude` pattern;
-- no selector at all, which covers every name the server holds;
+- a `--schemas` name or an `--include` pattern that meets both;
+- no selector at all, which covers every name the server holds, and an
+  `--exclude` pattern that leaves both databases in, such as one that names a
+  table in them;
 - a URL that names either database. It is refused when it connects, so every
   command on it is refused: `schema apply`, `migrations generate`, `db
   drop-all`, and `schema apply` and `schema clean` in `ptah-compat` among them;
-- a read of a database that holds two tables the same way, such as `T` beside
-  `t`.
+- a read that keeps two tables or views of one database held the same way,
+  such as `T` beside `t`. A `db read`, and a `schema inspect` with no
+  selector, keeps every one it reads.
 
 Drop or rename all but one of the names under the setting they were created
-with, or leave both out of the run.
+with, or leave both out of the run. A `--schemas` name or an `--include`
+pattern that meets neither name leaves both out, and so does an `--exclude`
+pattern, which meets every spelling the server lowers to one name: `--include
+'plain.*'` and `--exclude NM2` each run on the server above.
 
 With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
 `sales.u`. A pattern that names nothing is refused by the apply, as it refuses

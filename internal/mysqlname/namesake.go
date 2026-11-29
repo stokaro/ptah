@@ -36,7 +36,7 @@ import (
 // a run that covers both is refused before anything is planned.
 type FoldedNamesakeError struct {
 	// Selector is the selector that meets both names, as written: a
-	// --schemas name, or an --include or --exclude pattern.
+	// --schemas name or an --include pattern.
 	Selector string
 	// URLDatabase is the database a URL that selects one database names, as
 	// written, where the server holds that database beside a namesake.

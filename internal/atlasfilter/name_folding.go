@@ -105,10 +105,12 @@ func heldRelation(kind, schema, name string) heldName {
 	}
 }
 
-// refuseFoldedNamesakes refuses a folded pattern that meets two names held
-// holds apart and the fold reads as one; see
-// [mysqlname.FoldedNamesakeError]. A pattern
-// that is not folded meets each name as written and is not asked.
+// refuseFoldedNamesakes refuses a folded selector that meets two names held
+// holds apart and the fold reads as one; see [mysqlname.FoldedNamesakeError].
+// It is asked of an include pattern, which keeps what it meets. A folded
+// pattern lowers the name it meets, so an exclude pattern meets every such
+// name or none of them and leaves out what it meets: it is not asked. A
+// pattern that is not folded meets each name as written and is not asked.
 func refuseFoldedNamesakes(patterns []resourcePattern, held []heldName) error {
 	byFolded := make(map[string][]heldName)
 	for _, name := range held {

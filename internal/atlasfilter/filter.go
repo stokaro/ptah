@@ -132,12 +132,11 @@ func excludeDatabase(
 	if schema == nil || len(filters) == 0 {
 		return schema, unfilteredReport(filters), nil
 	}
+	// A folded pattern meets every name the server reads as one, so it leaves
+	// all of them out, and no exclusion keeps one name of such a pair while
+	// it changes the other; the comparison refuses a pair the selection
+	// keeps ([refuseFoldedNamesakes] holds only an inclusion to it).
 	foldPatterns(filters, target.nameFolding)
-	if target.nameFolding == catalog.NameFoldingFolds {
-		if err := refuseFoldedNamesakes(filters, heldDatabaseNames(schema, defaultSchema)); err != nil {
-			return nil, ExcludeReport{}, err
-		}
-	}
 
 	state := newDatabaseExclusion(filters, patternScope, defaultSchema, words, target)
 	filtered, err := state.exclude(schema, target, bindings)

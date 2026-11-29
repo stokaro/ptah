@@ -180,7 +180,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 			return nil, err
 		}
 		server.CharsetDefaultCollations, server.CharsetAliases = defaults, aliases
-		if err := r.refuseNamesakes(server); err != nil {
+		if err := r.refuseNamesakes(ctx, account.dialect(), server); err != nil {
 			return nil, err
 		}
 		return server, nil
@@ -191,7 +191,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.CharsetDefaultCollations, schema.CharsetAliases = defaults, aliases
 	schema.CurrentDatabase = selected.String
-	if err := r.refuseNamesakes(schema); err != nil {
+	if err := r.refuseNamesakes(ctx, account.dialect(), schema); err != nil {
 		return nil, err
 	}
 	// Roles and their grants are read only where the preset claims them, the

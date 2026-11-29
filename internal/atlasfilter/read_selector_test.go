@@ -22,6 +22,17 @@ var appRead = readscope.Read{Dialect: "mysql", Current: "app", Objects: []readsc
 	{Kind: readscope.Views, Name: "recent"},
 }}
 
+// foldingServerRead is a read of a whole server holding the databases NM2,
+// nm2 and plain, one table each, on a server that folds names where folds
+// says so.
+func foldingServerRead(folds bool) readscope.Read {
+	return readscope.Read{Dialect: "mysql", FoldsNames: folds, Objects: []readscope.Object{
+		{Kind: readscope.Tables, Schema: "NM2", Name: "keep"},
+		{Kind: readscope.Tables, Schema: "nm2", Name: "keep"},
+		{Kind: readscope.Tables, Schema: "plain", Name: "t"},
+	}}
+}
+
 // ObjectSelector keeps an object of a read where the projection the run
 // applies after the read keeps it: a trigger leaves with its table, and an
 // include selector keeps the triggers of the tables it names.
@@ -89,6 +100,24 @@ func TestObjectSelector_KeepsWhatTheProjectionKeeps(t *testing.T) {
 			}},
 			exclude: []string{"ops.audit"},
 			want:    []bool{true, false, true, false},
+		},
+		{
+			name:    "a server that folds names meets every spelling the server lowers to one",
+			read:    foldingServerRead(true),
+			exclude: []string{"NM2"},
+			want:    []bool{false, false, true},
+		},
+		{
+			name:    "a read that does not say so meets each spelling as written",
+			read:    foldingServerRead(false),
+			exclude: []string{"NM2"},
+			want:    []bool{false, true, true},
+		},
+		{
+			name:    "an include on a server that folds names",
+			read:    foldingServerRead(true),
+			include: []string{"PLAIN.*"},
+			want:    []bool{false, false, true},
 		},
 	}
 	for _, test := range tests {

@@ -47,6 +47,7 @@ func ObjectSelector(selections selectext.Set, exclude, include []string) readsco
 				Dialect:               read.Dialect,
 				DefaultSchema:         read.Current,
 				RealmRelativePatterns: realm,
+				NameFolding:           readFolding(read),
 			}
 			filtered, _, err := ScopeDatabaseSelectionReport(state, scope)
 			if err != nil {
@@ -67,6 +68,16 @@ func ObjectSelector(selections selectext.Set, exclude, include []string) readsco
 	}
 }
 
+// readFolding is how the server read compares database and table names, as
+// far as the read says: [catalog.NameFoldingFolds] where it folds them, and
+// [catalog.NameFoldingUnknown], which meets each name as written, otherwise.
+func readFolding(read readscope.Read) catalog.NameFolding {
+	if read.FoldsNames {
+		return catalog.NameFoldingFolds
+	}
+	return catalog.NameFoldingUnknown
+}
+
 // patternCounts are the ways a run reading a connection whose current schema
 // is current can count a pattern's parts: from the realm, and from current
 // where there is one.
@@ -77,10 +88,18 @@ func patternCounts(current string) []bool {
 	return []bool{false, true}
 }
 
-// readState is the state holding the objects of read and nothing else.
+// readState is the state holding the objects of read and nothing else. A read
+// of the realm, which qualifies every object, also holds each schema an
+// object names, as the state the run projects after the read does: a pattern
+// naming a whole schema leaves its objects out only through the schema.
 func readState(read readscope.Read) *catalog.Database {
 	state := &catalog.Database{}
 	for _, object := range read.Objects {
+		if read.Current == "" && object.Schema != "" && !slices.ContainsFunc(state.Schemas, func(schema catalog.Schema) bool {
+			return schema.Name == object.Schema
+		}) {
+			state.Schemas = append(state.Schemas, catalog.Schema{Name: object.Schema})
+		}
 		switch object.Kind {
 		case readscope.Tables:
 			state.Tables = append(state.Tables, catalog.Table{Schema: object.Schema, Name: object.Name})

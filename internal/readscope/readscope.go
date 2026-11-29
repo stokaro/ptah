@@ -145,11 +145,15 @@ type Object struct {
 // read leaves unqualified, and "" for a read that qualifies every object.
 // Objects holds the ones it may send a statement for and every object a
 // selector could name to keep or leave out one of them: a trigger leaves with
-// its table.
+// its table. FoldsNames says the server compares database and table names
+// without regard to case, as a MySQL or MariaDB server started with
+// lower_case_table_names 1 or 2 does, so a selector meets a name in every
+// letter case the server lowers to one; false meets each name as written.
 type Read struct {
-	Dialect string
-	Current string
-	Objects []Object
+	Dialect    string
+	Current    string
+	Objects    []Object
+	FoldsNames bool
 }
 
 // Selector reports, for each object of a read, whether the run keeps it. It

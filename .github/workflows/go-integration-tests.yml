@@ -552,8 +552,9 @@ jobs:
             --lower-case-table-names=1
 
       # A MariaDB server whose lower_case_table_names was raised from 0 to 1
-      # after PTAH_REFOLD and ptah_refold_t.T were created, so it holds names
-      # its fold reads as ptah_refold and ptah_refold_t.t. Only a data
+      # after PTAH_REFOLD, ptah_refold_t.T and the view ptah_refold_v.V were
+      # created, so it holds names its fold reads as ptah_refold,
+      # ptah_refold_t.t and ptah_refold_v.v. Only a data
       # directory written under another setting holds them, so the server is
       # started twice over one volume. Only the tests that ask for
       # dbtarget.MariaDBRefoldedServer use it.
@@ -570,7 +571,9 @@ jobs:
             sleep 2
           done
           docker exec ptah-mariadb-refolded mariadb -h 127.0.0.1 -u root -proot_password \
-            -e 'CREATE DATABASE PTAH_REFOLD; CREATE DATABASE ptah_refold_t; CREATE TABLE ptah_refold_t.T (id INT PRIMARY KEY)'
+            -e 'CREATE DATABASE PTAH_REFOLD; CREATE DATABASE ptah_refold_t; CREATE TABLE ptah_refold_t.T (id INT PRIMARY KEY);
+              CREATE DATABASE ptah_refold_v; CREATE TABLE ptah_refold_v.base (id INT PRIMARY KEY);
+              CREATE VIEW ptah_refold_v.V AS SELECT id FROM ptah_refold_v.base'
           docker stop ptah-mariadb-refolded
           docker rm ptah-mariadb-refolded
           # renovate: datasource=docker depName=mariadb

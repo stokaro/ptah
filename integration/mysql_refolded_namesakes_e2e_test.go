@@ -16,14 +16,15 @@ import (
 )
 
 // A MariaDB server whose lower_case_table_names was raised from 0 to 1 holds
-// the database PTAH_REFOLD beside the ptah_refold these tests create, and the
-// table T of ptah_refold_t beside their t. It reaches ptah_refold and t by
-// either spelling, so a plan that drops PTAH_REFOLD drops ptah_refold with
-// every table in it. Every run that covers both names is refused before
-// anything is planned: --schemas, --include and --exclude, a run with no
-// selector, which covers every name the server holds, a URL naming either
-// database, and a read of either pair. Each test reads the rows back after the
-// run.
+// the database PTAH_REFOLD beside the ptah_refold these tests create, the
+// table T of ptah_refold_t beside their t, and the view V of ptah_refold_v
+// beside their v. It reaches ptah_refold, t and v by either spelling, so a
+// plan that drops PTAH_REFOLD drops ptah_refold with every table in it. Every
+// run that keeps both names of a pair after its selection is refused before
+// anything is planned: a --schemas name or an --include pattern that meets
+// both, a run with no selector, which covers every name the server holds, a
+// URL naming either database, and a read of either pair. A run that leaves
+// both out runs. Each test reads the rows back after the run.
 
 // refoldedDatabase is the database the tests create beside PTAH_REFOLD, which
 // the CI step created before the server was started again with
@@ -33,6 +34,13 @@ const refoldedDatabase = "ptah_refold"
 // refoldedTables is the database whose table T the CI step created, beside
 // the t the tests create.
 const refoldedTables = "ptah_refold_t"
+
+// refoldedViews is the database whose view V the CI step created, beside the
+// v the tests create.
+const refoldedViews = "ptah_refold_v"
+
+// refoldedOther is a database the tests create that no name of a pair is in.
+const refoldedOther = "ptah_refold_other"
 
 // refoldedSchema declares ptah_refold with the table keep.
 const refoldedSchema = "CREATE DATABASE `ptah_refold`;\n" +
@@ -55,6 +63,24 @@ table "keep" {
 }
 `
 
+// refoldedOtherSchema declares ptah_refold_other with the table t, as the
+// tests create it.
+const refoldedOtherSchema = "CREATE DATABASE `ptah_refold_other`;\n" +
+	"CREATE TABLE `ptah_refold_other`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"
+
+// refoldedOtherHCL is [refoldedOtherSchema] in Atlas HCL.
+const refoldedOtherHCL = `schema "ptah_refold_other" {}
+table "t" {
+  schema = schema.ptah_refold_other
+  column "id" {
+    type = int
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`
+
 // refoldedRun is the server and the rows a test reads back.
 type refoldedRun struct {
 	admin *sql.DB
@@ -62,8 +88,9 @@ type refoldedRun struct {
 }
 
 // newRefoldedRun asserts the server's setting and the names it holds, and
-// creates ptah_refold.keep, ptah_refold.other and ptah_refold_t.t with one row
-// each, removed when the test ends.
+// creates ptah_refold.keep, ptah_refold.other, ptah_refold_t.t and
+// ptah_refold_other.t with one row each, and the view ptah_refold_v.v, removed
+// when the test ends.
 func newRefoldedRun(c *qt.C) refoldedRun {
 	c.Helper()
 	scratch := newMySQLFamilyScratch(c, dbtarget.MariaDBRefoldedServer)
@@ -72,8 +99,8 @@ func newRefoldedRun(c *qt.C) refoldedRun {
 	c.Assert(setting, qt.Equals, 1)
 	var held int
 	c.Assert(scratch.admin.QueryRowContext(c.Context(), `SELECT COUNT(*) FROM information_schema.SCHEMATA
-		WHERE CAST(SCHEMA_NAME AS BINARY) IN (CAST('PTAH_REFOLD' AS BINARY), CAST('ptah_refold_t' AS BINARY))`).Scan(&held), qt.IsNil)
-	c.Assert(held, qt.Equals, 2, qt.Commentf("the server must hold PTAH_REFOLD and ptah_refold_t.T from the CI step"))
+		WHERE CAST(SCHEMA_NAME AS BINARY) IN (CAST('PTAH_REFOLD' AS BINARY), CAST('ptah_refold_t' AS BINARY), CAST('ptah_refold_v' AS BINARY))`).Scan(&held), qt.IsNil)
+	c.Assert(held, qt.Equals, 3, qt.Commentf("the server must hold PTAH_REFOLD, ptah_refold_t.T and ptah_refold_v.V from the CI step"))
 	for _, statement := range []string{
 		"CREATE DATABASE `ptah_refold`",
 		"CREATE TABLE `ptah_refold`.`keep` (`id` int NOT NULL, PRIMARY KEY (`id`))",
@@ -82,6 +109,10 @@ func newRefoldedRun(c *qt.C) refoldedRun {
 		"INSERT INTO `ptah_refold`.`other` (`id`) VALUES (1)",
 		"CREATE TABLE `ptah_refold_t`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`))",
 		"INSERT INTO `ptah_refold_t`.`t` (`id`) VALUES (1)",
+		"CREATE VIEW `ptah_refold_v`.`v` AS SELECT `id` FROM `ptah_refold_v`.`base`",
+		"CREATE DATABASE `ptah_refold_other`",
+		"CREATE TABLE `ptah_refold_other`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`))",
+		"INSERT INTO `ptah_refold_other`.`t` (`id`) VALUES (1)",
 	} {
 		_, err := scratch.admin.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil)
@@ -89,7 +120,10 @@ func newRefoldedRun(c *qt.C) refoldedRun {
 	c.Cleanup(func() {
 		ctx := context.Background()
 		dropMySQLDatabase(c, ctx, scratch.admin, refoldedDatabase)
+		dropMySQLDatabase(c, ctx, scratch.admin, refoldedOther)
 		_, err := scratch.admin.ExecContext(ctx, "DROP TABLE IF EXISTS `ptah_refold_t`.`t`")
+		c.Check(err, qt.IsNil)
+		_, err = scratch.admin.ExecContext(ctx, "DROP VIEW IF EXISTS `ptah_refold_v`.`v`")
 		c.Check(err, qt.IsNil)
 	})
 	return refoldedRun{admin: scratch.admin, url: scratch.adminURL}
@@ -114,6 +148,10 @@ func (r refoldedRun) args(c *qt.C, args []string) []string {
 		"<tables>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, refoldedTables)),
 		"<upper>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, "PTAH_REFOLD")),
 		"<lower>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, refoldedDatabase)),
+		"<views>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, refoldedViews)),
+		"<otherurl>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, refoldedOther)),
+		"<other>", writeSchema(c, "other.sql", refoldedOtherSchema),
+		"<otherhcl>", writeSchema(c, "other.hcl", refoldedOtherHCL),
 		"<dir>", c.TempDir(),
 		"<keep>", writeSchema(c, "keep.sql", refoldedKeep),
 		"<sql>", writeSchema(c, "schema.sql", refoldedSchema),
@@ -127,21 +165,23 @@ func (r refoldedRun) args(c *qt.C, args []string) []string {
 	return replaced
 }
 
-// Each run that covers PTAH_REFOLD and ptah_refold, or T and t, is refused
-// naming both, and ptah_refold.keep, ptah_refold.other and ptah_refold_t.t
-// keep their rows. Without the refusal the whole-server apply drops
+// Each run that keeps PTAH_REFOLD and ptah_refold, T and t, or V and v, is
+// refused naming both, and ptah_refold.keep, ptah_refold.other and
+// ptah_refold_t.t keep their rows. Without the refusal the whole-server apply drops
 // ptah_refold through `DROP DATABASE PTAH_REFOLD`, the run on ptah_refold_t
 // drops t through `DROP TABLE T`, `--schemas PTAH_REFOLD` drops ptah_refold the
 // same way, and every verb on a URL naming PTAH_REFOLD reaches ptah_refold: the
 // apply for a file declaring keep alone drops other, and so do the generated
 // migration, drop-all and clean. A read of either pair describes the primary
-// key of a table as (id, id).
+// key of a table as (id, id). An exclusion that leaves one table out keeps
+// both databases, and an include pattern that meets both keeps them.
 //
-// In args, <server> is the server's URL, <tables> the URL of ptah_refold_t,
-// <upper> and <lower> the URLs naming PTAH_REFOLD and ptah_refold, <dir> an
-// empty directory, <keep> a file that declares keep alone, <sql> a file that
-// declares ptah_refold.keep, <tablesql> one that declares t, and <hcl> the HCL
-// file that declares ptah_refold.keep.
+// In args, <server> is the server's URL, <tables> and <views> the URLs of
+// ptah_refold_t and ptah_refold_v, <upper> and <lower> the URLs naming
+// PTAH_REFOLD and ptah_refold, <dir> an empty directory, <keep> a file that
+// declares keep alone, <sql> a file that declares ptah_refold.keep,
+// <tablesql> one that declares t, and <hcl> the HCL file that declares
+// ptah_refold.keep.
 func TestRefoldedNamesakesMariaDBE2E_FailurePath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -167,6 +207,16 @@ func TestRefoldedNamesakesMariaDBE2E_FailurePath(t *testing.T) {
 		{
 			name: "apply with --include", target: clirun.Ptah,
 			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<sql>", "--auto-approve", "--include", "ptah_refold.keep"},
+			stderr: `the read covers "PTAH_REFOLD" and "ptah_refold", which the server holds as separate names`,
+		},
+		{
+			name: "apply with --include of a whole database", target: clirun.Ptah,
+			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<sql>", "--auto-approve", "--include", "ptah_refold.*"},
+			stderr: `the read covers "PTAH_REFOLD" and "ptah_refold", which the server holds as separate names`,
+		},
+		{
+			name: "apply with --exclude of one table", target: clirun.Ptah,
+			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<sql>", "--auto-approve", "--exclude", "ptah_refold.other"},
 			stderr: `the read covers "PTAH_REFOLD" and "ptah_refold", which the server holds as separate names`,
 		},
 		{
@@ -229,6 +279,16 @@ func TestRefoldedNamesakesMariaDBE2E_FailurePath(t *testing.T) {
 			args:   []string{"schema", "inspect", "--db-url", "<tables>"},
 			stderr: `the read covers "ptah_refold_t.T" and "ptah_refold_t.t", which the server holds as separate names`,
 		},
+		{
+			name: "inspect of the database that holds V and v", target: clirun.Ptah,
+			args:   []string{"schema", "inspect", "--db-url", "<views>"},
+			stderr: `the read covers "ptah_refold_v.V" and "ptah_refold_v.v", which the server holds as separate names`,
+		},
+		{
+			name: "db read of the database that holds V and v", target: clirun.Ptah,
+			args:   []string{"db", "read", "--db-url", "<views>"},
+			stderr: `the read covers "ptah_refold_v.V" and "ptah_refold_v.v", which the server holds as separate names`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -248,25 +308,85 @@ func TestRefoldedNamesakesMariaDBE2E_FailurePath(t *testing.T) {
 	}
 }
 
-// A run that covers neither name of a pair runs: `--schemas` of another
-// database applies the file's table there, a URL naming that database plans
-// nothing more for it, and ptah_refold.keep keeps its row.
+// A run that keeps no two names of a pair after its selection runs, and plans
+// nothing for the database it keeps: --schemas or --include of another
+// database, in either letter case, an exclusion of every database that holds
+// a pair, and a URL naming another database, on both binaries; and a read-only
+// inspect with the same selections. No plan rebuilds a primary key, which a
+// read that merged a pair's keys into (id, id) would, and ptah_refold.keep and
+// ptah_refold_other.t keep their rows.
+//
+// The placeholders in args are [TestRefoldedNamesakesMariaDBE2E_FailurePath]'s,
+// and <otherurl> is the URL naming ptah_refold_other, <other> a file that
+// declares ptah_refold_other.t and <otherhcl> the same in HCL.
 func TestRefoldedNamesakesMariaDBE2E_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	run := newRefoldedRun(c)
-	c.Cleanup(func() { dropMySQLDatabase(c, context.Background(), run.admin, "ptah_refold_other") })
-	document := writeSchema(c, "other.sql", "CREATE DATABASE `ptah_refold_other`;\n"+
-		"CREATE TABLE `ptah_refold_other`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n")
+	excludePairs := []string{"--exclude", "PTAH_REFOLD", "--exclude", "ptah_refold", "--exclude", "ptah_refold_t", "--exclude", "ptah_refold_v"}
+	tests := []struct {
+		name   string
+		target clirun.Target
+		args   []string
+		stdout string
+	}{
+		{
+			name: "apply with --schemas", target: clirun.Ptah,
+			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<other>", "--dry-run", "--schemas", "ptah_refold_other"},
+			stdout: "Schema is synced, no changes to be made.",
+		},
+		{
+			name: "apply with --include", target: clirun.Ptah,
+			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<other>", "--dry-run", "--include", "ptah_refold_other.*"},
+			stdout: "Schema is synced, no changes to be made.",
+		},
+		{
+			name: "apply with --include in upper case", target: clirun.Ptah,
+			args:   []string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<other>", "--dry-run", "--include", "PTAH_REFOLD_OTHER.*"},
+			stdout: "Schema is synced, no changes to be made.",
+		},
+		{
+			name: "apply that excludes every database holding a pair", target: clirun.Ptah,
+			args:   append([]string{"schema", "apply", "--db-url", "<server>", "--schema-file", "<other>", "--dry-run"}, excludePairs...),
+			stdout: "Schema is synced, no changes to be made.",
+		},
+		{
+			name: "apply on a URL naming another database", target: clirun.Ptah,
+			args: []string{
+				"schema", "apply", "--db-url", "<otherurl>", "--schema-file", "<tablesql>", "--dry-run",
+			},
+			stdout: "Schema is synced, no changes to be made.",
+		},
+		{
+			name: "compat apply with --include", target: clirun.Compat,
+			args:   []string{"schema", "apply", "--url", "<server>", "--to", "file://<otherhcl>", "--dry-run", "--include", "ptah_refold_other.*"},
+			stdout: "Schema is synced, no changes to be made",
+		},
+		{
+			name: "compat apply that excludes every database holding a pair", target: clirun.Compat,
+			args:   append([]string{"schema", "apply", "--url", "<server>", "--to", "file://<otherhcl>", "--dry-run"}, excludePairs...),
+			stdout: "Schema is synced, no changes to be made",
+		},
+		{
+			name: "inspect with --include", target: clirun.Ptah,
+			args:   []string{"schema", "inspect", "--db-url", "<server>", "--include", "ptah_refold_other.*"},
+			stdout: "ptah_refold_other",
+		},
+		{
+			name: "inspect that excludes every database holding a pair", target: clirun.Ptah,
+			args:   append([]string{"schema", "inspect", "--db-url", "<server>"}, excludePairs...),
+			stdout: "ptah_refold_other",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newRefoldedRun(c)
 
-	ran := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
-		"schema", "apply", "--db-url", run.url, "--schema-file", document, "--auto-approve", "--schemas", "ptah_refold_other")
+			ran := clirun.Run(c, test.target, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, run.args(c, test.args)...)
 
-	c.Assert(ran.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", ran.Stdout, ran.Stderr))
-	c.Assert(run.rows(c, "ptah_refold_other", "t"), qt.Equals, 0)
-	again := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
-		"schema", "apply", "--db-url", asMySQLURL(replaceMySQLDatabaseName(c, run.url, "ptah_refold_other")),
-		"--schema-file", writeSchema(c, "t.sql", "CREATE TABLE `t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"), "--dry-run")
-	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
-	c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
-	c.Assert(run.rows(c, refoldedDatabase, "keep"), qt.Equals, 1)
+			c.Assert(ran.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", ran.Stdout, ran.Stderr))
+			c.Assert(ran.Stdout, qt.Contains, test.stdout)
+			c.Assert(ran.Stdout, qt.Not(qt.Contains), "DROP PRIMARY KEY")
+			c.Assert(run.rows(c, refoldedDatabase, "keep"), qt.Equals, 1)
+			c.Assert(run.rows(c, refoldedOther, "t"), qt.Equals, 1)
+		})
+	}
 }

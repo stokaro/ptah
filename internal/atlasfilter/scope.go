@@ -231,7 +231,7 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 	foldPatterns(selectors, scope.NameFolding)
 	foldPatterns(patterns, scope.NameFolding)
 	if scope.NameFolding == catalog.NameFoldingFolds {
-		if err := refuseFoldedNamesakes(slices.Concat(selectors, patterns), heldResourceNames(resources, scope.DefaultSchema)); err != nil {
+		if err := refuseFoldedNamesakes(selectors, heldResourceNames(resources, scope.DefaultSchema)); err != nil {
 			return nil, err
 		}
 	}
