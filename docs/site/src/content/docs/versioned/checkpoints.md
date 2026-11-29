@@ -140,10 +140,11 @@ that counts down is moved past its smallest id with `min` and `<=`. The schema
 declares each identity with its sequence's options (start, increment, bounds,
 cache and `CYCLE`), so the fresh database numbers rows the way the history's
 does. On CockroachDB the cache of every sequence is read from
-`pg_sequences.cache_size`, because `pg_sequence.seqcache` reads 1 there. The
-checkpoint writes the cache as `CACHE n`, which CockroachDB takes as
-`PER NODE CACHE n`: a sequence created with `PER SESSION CACHE n` keeps its
-size in the fresh database, and caches per node.
+`pg_sequences.cache_size`, because `pg_sequence.seqcache` reads 1 there.
+CockroachDB keeps a cache per node, which `CACHE n` sets, and one per session,
+which `PER SESSION CACHE n` sets. The checkpoint writes each cache in its
+scope, for a sequence of its own and for an identity, so the fresh sequence
+caches the way the history's does.
 
 A sequence that more than one carried column draws from, or that a column
 draws from through a `nextval` default without owning it, is moved once, after

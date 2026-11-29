@@ -937,6 +937,13 @@ type Sequence struct {
 	IfNotExists bool             // Whether to use IF NOT EXISTS clause
 	Comment     string           // Optional comment for documentation
 
+	// CachePerSession reports that each session caches Cache values, as a
+	// CockroachDB sequence created with PER SESSION CACHE does. False is the
+	// engine's default scope, per node on CockroachDB. No annotation sets it:
+	// a read of a CockroachDB database does, and a comparison keeps the scope
+	// the database holds.
+	CachePerSession bool
+
 	// Dialects scopes this declaration to the named target dialects. See
 	// [ScopeToTarget].
 	Dialects []string `json:",omitempty"`

@@ -31,8 +31,13 @@ import (
 // of cache=10 over a sequence created with CACHE 10 plans `CACHE 10` on every
 // comparison, and one of cache=1 over the same sequence plans nothing while
 // the sequence caches 10 values. The cache's scope, PER NODE or PER SESSION,
-// is not compared: a declaration cannot name it, so a sequence moved to PER
-// SESSION with the same size compares as synced.
+// is read and not compared: a declaration cannot name it, so a sequence moved
+// to PER SESSION with the same size compares as synced, and a changed size
+// keeps the scope. CACHE n changes the cache each node keeps, which v26.4.1
+// leaves out of effect while the sequence keeps one per session, so an ALTER
+// with it plans the same change on every comparison. A declared cache of 1
+// over a session cache reaches 1 in one plan, though a node cache of 10 waits
+// behind the session cache and takes effect once the session cache is 1.
 func TestCockroachDBSequenceCache_LiveComparesTheCreatedCache(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
@@ -54,7 +59,7 @@ func TestCockroachDBSequenceCache_LiveComparesTheCreatedCache(t *testing.T) {
 		c.Assert(err, qt.IsNil, qt.Commentf("statement:\n%s", statement))
 	}
 
-	c.Assert(readSequenceCache(c, ctx, conn, schemaName), qt.Equals, int64(10))
+	c.Assert(readSequenceCache(c, ctx, conn, schemaName), qt.Equals, sequenceCacheRead{Cache: 10})
 	c.Assert(compareCachedSequence(c, ctx, conn, schemaName, 10).SequencesModified, qt.HasLen, 0)
 
 	smaller := compareCachedSequence(c, ctx, conn, schemaName, 1)
@@ -66,8 +71,33 @@ func TestCockroachDBSequenceCache_LiveComparesTheCreatedCache(t *testing.T) {
 
 	_, err = conn.ExecContext(ctx, "ALTER SEQUENCE "+schema+".counter PER SESSION CACHE 10")
 	c.Assert(err, qt.IsNil)
-	c.Assert(readSequenceCache(c, ctx, conn, schemaName), qt.Equals, int64(10))
+	c.Assert(readSequenceCache(c, ctx, conn, schemaName), qt.Equals, sequenceCacheRead{Cache: 10, PerSession: true})
 	c.Assert(compareCachedSequence(c, ctx, conn, schemaName, 10).SequencesModified, qt.HasLen, 0)
+
+	resized := compareCachedSequence(c, ctx, conn, schemaName, 3)
+	c.Assert(resized.SequencesModified, qt.HasLen, 1)
+	c.Assert(resized.SequencesModified[0].Changes, qt.DeepEquals, map[string]string{"cache": "10 -> 3"})
+	applyCachedSequencePlan(c, ctx, conn, resized)
+	c.Assert(readServerSequenceCache(c, ctx, conn, schemaName), qt.Equals, int64(3))
+	c.Assert(readServerCreateSequence(c, ctx, conn, schema), qt.Matches, `.* PER SESSION CACHE 3;`)
+	c.Assert(compareCachedSequence(c, ctx, conn, schemaName, 3).SequencesModified, qt.HasLen, 0)
+
+	_, err = conn.ExecContext(ctx, "ALTER SEQUENCE "+schema+".counter PER NODE CACHE 10")
+	c.Assert(err, qt.IsNil)
+	c.Assert(readSequenceCache(c, ctx, conn, schemaName), qt.Equals, sequenceCacheRead{Cache: 3, PerSession: true})
+	uncached := compareCachedSequence(c, ctx, conn, schemaName, 1)
+	c.Assert(uncached.SequencesModified, qt.HasLen, 1)
+	c.Assert(uncached.SequencesModified[0].Changes, qt.DeepEquals, map[string]string{"cache": "3 -> 1"})
+	applyCachedSequencePlan(c, ctx, conn, uncached)
+	c.Assert(readServerSequenceCache(c, ctx, conn, schemaName), qt.Equals, int64(1))
+	c.Assert(compareCachedSequence(c, ctx, conn, schemaName, 1).SequencesModified, qt.HasLen, 0)
+}
+
+// sequenceCacheRead is the cache a read reports for a sequence, and whether
+// each session keeps it.
+type sequenceCacheRead struct {
+	Cache      int64
+	PerSession bool
 }
 
 // cachedSequence declares schemaName.counter as the test created it, with a
@@ -82,13 +112,22 @@ func cachedSequence(schemaName string, cache int64) *schemamodel.Database {
 
 // readSequenceCache is the cache Ptah's read of schemaName reports for
 // schemaName.counter.
-func readSequenceCache(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, schemaName string) int64 {
+func readSequenceCache(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, schemaName string) sequenceCacheRead {
 	c.Helper()
 	read, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.Sequences, qt.HasLen, 1)
 	c.Assert(read.Sequences[0].Cache, qt.IsNotNil)
-	return *read.Sequences[0].Cache
+	return sequenceCacheRead{Cache: *read.Sequences[0].Cache, PerSession: read.Sequences[0].CachePerSession}
+}
+
+// readServerCreateSequence is what SHOW CREATE SEQUENCE prints for
+// schema.counter, schema quoted.
+func readServerCreateSequence(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, schema string) string {
+	c.Helper()
+	var statement string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT create_statement FROM [SHOW CREATE SEQUENCE "+schema+".counter]").Scan(&statement), qt.IsNil)
+	return statement
 }
 
 // readServerSequenceCache is the cache the server reports for

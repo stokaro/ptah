@@ -2805,8 +2805,9 @@ func (r *Renderer) sequenceOwnedByClause(ownedBy, schema string) string {
 }
 
 // sequenceOptions renders the shared CREATE/ALTER SEQUENCE option clauses in a
-// stable order. Only set options are emitted.
-func sequenceOptions(asType string, start, increment, minValue, maxValue, cache *int64, cycle *bool) []string {
+// stable order. Only set options are emitted; cache is the clause
+// [Renderer.sequenceCache] renders, empty for none.
+func sequenceOptions(asType string, start, increment, minValue, maxValue *int64, cache string, cycle *bool) []string {
 	var parts []string
 	if asType != "" {
 		parts = append(parts, "AS "+asType)
@@ -2823,8 +2824,8 @@ func sequenceOptions(asType string, start, increment, minValue, maxValue, cache 
 	if start != nil {
 		parts = append(parts, fmt.Sprintf("START WITH %d", *start))
 	}
-	if cache != nil {
-		parts = append(parts, fmt.Sprintf("CACHE %d", *cache))
+	if cache != "" {
+		parts = append(parts, cache)
 	}
 	if cycle != nil {
 		if *cycle {
@@ -2834,6 +2835,30 @@ func sequenceOptions(asType string, start, increment, minValue, maxValue, cache 
 		}
 	}
 	return parts
+}
+
+// sequenceCache renders a sequence's cache of cache values, or nothing for a
+// nil cache. On CockroachDB a cache kept per session is PER SESSION CACHE n;
+// CACHE n there is the cache each node keeps, and v26.4.1 keeps the two apart.
+// PostgreSQL and YugabyteDB know no scope, so CACHE n is the cache everywhere
+// else.
+//
+// A session cache of 1 sets the node cache to 1 too. PER SESSION CACHE 1
+// turns the session cache off, and the node cache behind it takes effect: on
+// v26.4.1 a sequence with PER NODE CACHE 10 behind PER SESSION CACHE 5 reads
+// 10 after PER SESSION CACHE 1, and the next comparison plans the cache
+// again. With both clauses it reads 1, the cache a cache of 1 means.
+func (r *Renderer) sequenceCache(cache *int64, perSession bool) string {
+	switch {
+	case cache == nil:
+		return ""
+	case perSession && r.dialect == platform.CockroachDB && *cache > 1:
+		return fmt.Sprintf("PER SESSION CACHE %d", *cache)
+	case perSession && r.dialect == platform.CockroachDB:
+		return fmt.Sprintf("PER SESSION CACHE %d PER NODE CACHE %d", *cache, *cache)
+	default:
+		return fmt.Sprintf("CACHE %d", *cache)
+	}
 }
 
 // writeObjectSkipped records that a declared object is not emitted for this
@@ -3019,7 +3044,8 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 		return nil
 	}
 
-	parts = append(parts, sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, cycle)...)
+	parts = append(parts, sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue,
+		r.sequenceCache(node.Cache, node.CachePerSession), cycle)...)
 
 	if node.OwnedBy != "" {
 		parts = append(parts, "OWNED BY "+r.sequenceOwnedByClause(node.OwnedBy, node.Schema))
@@ -3105,7 +3131,8 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		return r.renderStartCounterAlter(node)
 	}
 
-	options := sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
+	options := sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue,
+		r.sequenceCache(node.Cache, node.CachePerSession), node.Cycle)
 	if node.OwnedBy != "" {
 		options = append(options, "OWNED BY "+r.sequenceOwnedByClause(node.OwnedBy, node.Schema))
 	}

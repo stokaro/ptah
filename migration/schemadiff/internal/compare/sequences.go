@@ -87,6 +87,13 @@ func sequencesWithSemantics(
 		}
 		diff.Matched.Sequences++
 		if changes := sequenceChanges(generatedSequence, databaseSequence, comparisonOf(dialect)); len(changes) > 0 {
+			// A declaration cannot name the cache's scope, so the change keeps
+			// the scope the database holds. On CockroachDB a cache set with
+			// CACHE n changes the cache each node keeps, and while the sequence
+			// keeps one per session that cache is the one in effect: v26.4.1
+			// still reads the old size after the ALTER, and every comparison
+			// plans it again.
+			generatedSequence.CachePerSession = databaseSequence.CachePerSession
 			diff.SequencesModified = append(diff.SequencesModified, difftypes.SequenceDiff{
 				SequenceName: generatedNames[identity],
 				Changes:      changes,
@@ -392,6 +399,8 @@ func sequenceFromCatalog(reported catalog.Sequence) schemamodel.Sequence {
 		Cycle:     reported.Cycle,
 		OwnedBy:   reported.OwnedBy,
 		Comment:   reported.Comment,
+
+		CachePerSession: reported.CachePerSession,
 	}
 }
 

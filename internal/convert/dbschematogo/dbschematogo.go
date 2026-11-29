@@ -534,6 +534,8 @@ func convertSequences(database *schemamodel.Database, dbSequences []catalog.Sequ
 			Cycle:     dbSequence.Cycle,
 			OwnedBy:   dbSequence.OwnedBy,
 			Comment:   dbSequence.Comment,
+
+			CachePerSession: dbSequence.CachePerSession,
 		})
 	}
 }

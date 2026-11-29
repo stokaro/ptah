@@ -840,6 +840,8 @@ func toDBSequences(sequences []schemamodel.Sequence) []catalog.Sequence {
 			Cycle:     sequence.Cycle,
 			OwnedBy:   sequence.OwnedBy,
 			Comment:   sequence.Comment,
+
+			CachePerSession: sequence.CachePerSession,
 		})
 	}
 	return out

@@ -724,7 +724,7 @@ Declares a standalone PostgreSQL sequence.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `as` | No | Underlying integer type, such as bigint. |
-| `cache` | No | CACHE size. |
+| `cache` | No | CACHE size. CockroachDB keeps a cache per node or per session, and no attribute names which: a changed size keeps the scope the database holds. |
 | `comment` | No | Sequence comment. |
 | `cycle` | No | Enables CYCLE wrap-around. Exactly `true` or `false`; bare form allowed. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |

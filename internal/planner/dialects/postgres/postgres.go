@@ -2840,6 +2840,7 @@ func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]strin
 	}
 	if _, ok := changes["cache"]; ok && target.Cache != nil {
 		node.SetCache(*target.Cache)
+		node.SetCachePerSession(target.CachePerSession)
 	}
 	if _, ok := changes["cycle"]; ok {
 		node.SetCycle(target.Cycle)
