@@ -138,6 +138,11 @@ resolves where the session finds it: a trigger that runs the built-in
   database resolves them, as the community binary creates each file on its dev
   database and reads it back: `DROP INDEX "public"."i"` on a dev URL that pins
   no `search_path`, `DROP INDEX "i"` on one that pins `public`.
+- `schema diff` between two URLs that each pin one schema, `search_path=a` and
+  `search_path=b`, compares the objects of `a` with the objects of `b` and names
+  them bare. The schema `b` is the scope of the `--to` side, not an object the
+  diff creates, so the diff writes no `CREATE SCHEMA`, as the community binary
+  writes none.
 
 Where the two readings of a name differ, the target's current schema and the
 schema the name is placed in, a plan may create a table in one and drop the
