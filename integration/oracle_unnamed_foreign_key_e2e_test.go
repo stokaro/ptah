@@ -170,9 +170,9 @@ func TestOracleUnnamedForeignKeyE2E_Rollback(t *testing.T) {
 		"migrations", "down", "--db-url", dbURL, "--migrations-dir", dir, "--target", "0", "--confirm")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", down, stderr))
-	// The rollback restores the key under the name the server gave it, which
-	// the migration recorded; the delete rule is the old one.
-	keys := accountNames(c, ctx, conn, unnamedForeignKeyKeys)
-	c.Assert(keys, qt.HasLen, 1)
-	c.Assert(keys[0], qt.Matches, `CH USER NAME NO ACTION SYS_C[0-9]+`)
+	// The rollback restores the key without a name, as it was declared, and
+	// the server names it again; the delete rule is the old one. The name the
+	// migration read belongs to this account, and written out it would make
+	// the key a named one (stokaro/ptah#6764).
+	c.Assert(accountNames(c, ctx, conn, unnamedForeignKeyKeys), qt.DeepEquals, []string{"CH GENERATED NAME NO ACTION"})
 }

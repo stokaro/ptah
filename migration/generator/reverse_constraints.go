@@ -158,6 +158,22 @@ func reverseConstraintAdditions(
 	return infos
 }
 
+// generatedNameRemoval is removal, the reversal of add, marked as the removal
+// of a constraint whose name the server chose where add writes none: the
+// server names the constraint add creates, so the removal finds it by its
+// definition rather than by the name add carries.
+func generatedNameRemoval(add difftypes.ConstraintAdditionInfo, removal difftypes.ConstraintRemovalInfo) difftypes.ConstraintRemovalInfo {
+	if !add.GeneratedName {
+		return removal
+	}
+	removal.GeneratedName = true
+	if strings.EqualFold(add.Type, "CHECK") {
+		removal.CheckExpression = add.CheckExpression
+		removal.Deferrable, removal.Initially = add.Deferrable, add.Initially
+	}
+	return removal
+}
+
 // priorConstraintAddition restores the full definition read before removal.
 // Validation status belongs to that definition too.
 func priorConstraintAddition(removed difftypes.ConstraintRemovalInfo, current catalog.Constraint, semantics identifier.Semantics) (difftypes.ConstraintAdditionInfo, bool) {
@@ -178,7 +194,7 @@ func priorConstraintAddition(removed difftypes.ConstraintRemovalInfo, current ca
 		return difftypes.ConstraintAdditionInfo{}, false
 	}
 	return difftypes.ConstraintAdditionInfo{
-		Name: removed.Name, TableName: removed.TableName,
+		Name: removed.Name, TableName: removed.TableName, GeneratedName: current.GeneratedName,
 		Identity: constraintscope.Identity(semantics, removed.TableName, removed.Name),
 		Type:     removed.Type, Columns: slices.Clone(columns),
 		// The settings owners keep on the constraint are restored as read,
@@ -222,6 +238,10 @@ func foreignKeyAdditionFromDBConstraint(
 		NotEnforced: dbFK.NotEnforced,
 		NotValid:    dbFK.NotValid,
 		Period:      dbFK.Period,
+
+		// A name the server chose is not written back; see
+		// [difftypes.ConstraintAdditionInfo.GeneratedName].
+		GeneratedName: dbFK.GeneratedName,
 	}
 	if columns := dbFK.ColumnNamesOrDefault(); len(columns) > 0 {
 		info.Columns = uniqueStringsPreserveOrder(columns)
@@ -279,13 +299,13 @@ func reverseConstraintRemovals(
 		if add.TableName == "" {
 			continue
 		}
-		infos = appendConstraintRemovalInfo(infos, seen, difftypes.ConstraintRemovalInfo{
+		infos = appendConstraintRemovalInfo(infos, seen, generatedNameRemoval(add, difftypes.ConstraintRemovalInfo{
 			Name: add.Name, TableName: add.TableName, Type: add.Type, Columns: slices.Clone(add.Columns),
 			// Carried, not re-derived: this record IS the forward addition,
 			// turned around. Deriving it again would be a second answer to a
 			// question the comparator already answered.
 			Identity: add.Identity,
-		})
+		}))
 		handled[add.Name] = struct{}{}
 	}
 	infos = appendAddedTableForeignKeyRemovals(infos, seen, diff.TablesAdded.Names(), schema)

@@ -409,6 +409,28 @@ type DropConstraintOperation struct {
 	// and MariaDB do not accept a generic DROP CONSTRAINT form for primary keys,
 	// and the primary key name is always implicit in that syntax.
 	PrimaryKey bool
+	// GeneratedName reports that the server chose ConstraintName because the
+	// constraint's declaration gave none, as Oracle names an unnamed CHECK
+	// SYS_C008933. Another database holding the same constraint has another
+	// name for it, so a renderer that can find the constraint by its
+	// definition drops it that way: by Columns for a key or a foreign key, and
+	// by CheckExpression for a CHECK. A renderer that cannot drops it by
+	// ConstraintName.
+	GeneratedName bool
+	// Columns are the constraint's columns in constraint order, where they are
+	// known. A renderer reads them only with GeneratedName.
+	Columns []string
+	// CheckExpression is a CHECK constraint's condition as the database holds
+	// it, and empty for every other kind. A renderer reads it only with
+	// GeneratedName.
+	CheckExpression string
+	// Deferrable and Initially are that CHECK's deferral as the database holds
+	// it, with Initially "deferred" or "immediate". A replacement that changes
+	// only the deferral holds the same condition, so a renderer that finds
+	// the CHECK by its condition reads them too. A renderer reads them only
+	// with CheckExpression.
+	Deferrable bool
+	Initially  string
 }
 
 // Accept implements the Node interface for DropConstraintOperation.

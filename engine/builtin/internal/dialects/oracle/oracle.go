@@ -371,17 +371,23 @@ func quotedColumnsAreQuotedInExpressions(node *ast.CreateTableNode) error {
 // presets for that reason, and this is where it is spent.
 //
 // The key Oracle named for a column has a name no declaration knows, so a
-// primary key dropped with no name is DROP PRIMARY KEY, which finds it.
+// primary key dropped with no name is DROP PRIMARY KEY, which finds it. A
+// constraint whose name the server chose is dropped by its definition, as
+// [Renderer.renderDropGeneratedConstraint] writes it.
 func (r *Renderer) renderDropConstraint(table string, op *ast.DropConstraintOperation) {
+	escaped := escapeQualifiedIdentifier(table)
 	if op.PrimaryKey && op.ConstraintName == "" {
-		r.w.WriteLinef("ALTER TABLE %s DROP PRIMARY KEY;", table)
+		r.w.WriteLinef("ALTER TABLE %s DROP PRIMARY KEY;", escaped)
+		return
+	}
+	if op.GeneratedName && r.renderDropGeneratedConstraint(table, op) {
 		return
 	}
 	guard := ""
 	if op.IfExists && r.capabilities().Has(capability.DropConstraintIfExists) {
 		guard = "IF EXISTS "
 	}
-	r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;", table, guard, escapeIdentifier(op.ConstraintName))
+	r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;", escaped, guard, escapeIdentifier(op.ConstraintName))
 }
 
 func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
@@ -425,7 +431,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			}
 			r.w.WriteLinef("ALTER TABLE %s ADD %s;", table, strings.TrimSpace(line))
 		case *ast.DropConstraintOperation:
-			r.renderDropConstraint(table, op)
+			r.renderDropConstraint(node.Name, op)
 		case *ast.ValidateConstraintOperation:
 			// ENABLE VALIDATE checks every row and enforces the constraint
 			// from then on. A row the constraint refuses answers ORA-02293

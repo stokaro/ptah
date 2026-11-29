@@ -937,8 +937,26 @@ that table out of the run.
 
 A constraint that its author left unnamed has a name Oracle made, such as
 `SYS_C008719`, and that name differs in every account. A file that drops one
-by that name answers `ORA-02443` in another account, so name each constraint a
-migration may drop. Measured on 23.26.3.
+by that name answers `ORA-02443` in another account, after the statements
+before it have committed, so a plan never writes such a name:
+
+- a primary key is dropped with `DROP PRIMARY KEY`, a unique key with
+  `DROP UNIQUE` over its columns, and a `NOT NULL` with `MODIFY (column NULL)`;
+- a `CHECK` and a foreign key are dropped with a PL/SQL block. It finds the one
+  constraint of that kind on the table whose name Oracle made and whose
+  condition and deferral, or whose columns in order, are the ones read, and
+  drops it by the name it finds. The condition is compared without the spaces
+  around it. A plan that changes only a `CHECK`'s deferral adds the new
+  `CHECK` first, and the deferral tells the two apart;
+- a rollback adds such a constraint back without a name, so Oracle makes one
+  again.
+
+When no constraint matches, or more than one does, the block raises
+`ORA-20001` naming the table and the condition or the columns, and drops
+nothing. Measured on 21.3 and 23.26.3: a migration generated from one account
+applies up and down in another. In the JSON form of a diff, such a removal
+carries `"generated_name": true`, and a `CHECK` also its `check_expression`
+and, when it is deferrable, `deferrable` and `initially`.
 
 ### The migration lock
 

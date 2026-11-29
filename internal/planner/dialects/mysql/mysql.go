@@ -3041,6 +3041,7 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 	if add.TableName == "" {
 		return nil
 	}
+	name := writtenAdditionName(add)
 	switch add.Type {
 	case "CHECK":
 		if add.CheckExpression == "" || !p.capabilities().Has(capability.CheckConstraintsEnforced) {
@@ -3048,7 +3049,7 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		}
 		return &ast.ConstraintNode{
 			Type:        ast.CheckConstraint,
-			Name:        add.Name,
+			Name:        name,
 			Expression:  add.CheckExpression,
 			Deferrable:  add.Deferrable,
 			Initially:   add.Initially,
@@ -3058,12 +3059,24 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		if len(add.Columns) == 0 {
 			return nil
 		}
-		unique := ast.NewUniqueConstraint(add.Name, add.Columns...)
+		unique := ast.NewUniqueConstraint(name, add.Columns...)
 		unique.Deferrable, unique.Initially = add.Deferrable, add.Initially
 		return unique
 	default:
 		return nil
 	}
+}
+
+// writtenAdditionName is the name an added constraint is written with: none
+// for one whose name the server chose, which a down migration restores. That
+// name belongs to the database it was read from. Written out, it fails where
+// another constraint already holds it, with ORA-02264 on Oracle, and keeps a
+// server-chosen name on a constraint a later migration then finds by it.
+func writtenAdditionName(add difftypes.ConstraintAdditionInfo) string {
+	if add.GeneratedName {
+		return ""
+	}
+	return add.Name
 }
 
 // appendScopedDrop appends a single table-qualified, type-aware constraint
@@ -3107,7 +3120,7 @@ func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		Match:       add.Match,
 		NotEnforced: add.NotEnforced,
 	}
-	node := p.createForeignKeyAlterStatement(add.TableName, add.Name, add.Columns, fkRef)
+	node := p.createForeignKeyAlterStatement(add.TableName, writtenAdditionName(add), add.Columns, fkRef)
 	node.Operations[0].(*ast.AddConstraintOperation).Constraint.Facets = add.Facets
 	return node
 }
@@ -3281,6 +3294,13 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 		ConstraintName: info.Name,
 		ForeignKey:     strings.EqualFold(info.Type, "FOREIGN KEY"),
 		IfExists:       caps.Has(capability.DropConstraintIfExists),
+		// A name the server chose is not the name another database gives the
+		// same constraint, so the renderer is handed what finds it there.
+		GeneratedName:   info.GeneratedName,
+		Columns:         slices.Clone(info.Columns),
+		CheckExpression: info.CheckExpression,
+		Deferrable:      info.Deferrable,
+		Initially:       info.Initially,
 	}
 	switch {
 	case op.ForeignKey:
