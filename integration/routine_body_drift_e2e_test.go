@@ -13,12 +13,12 @@ import (
 	"ptah.run/internal/clirun"
 )
 
-// routineBodyDriftHistories hold a routine whose body CockroachDB stores in a
-// form of its own. Measured on v26.4.1, a body names each relation with the
-// database qualified, `INSERT INTO db.public.p VALUES (1);`, and a relation
-// cast to REGCLASS by its OID, `nextval(2675:::REGCLASS)`. The replay
+// routineBodyDriftHistories hold a routine or a view whose body CockroachDB
+// stores in a form of its own. Measured on v26.4.1, a body names each relation
+// with the database qualified, `INSERT INTO db.public.p VALUES (1);`, and a
+// relation cast to REGCLASS by its OID, `nextval(2675:::REGCLASS)`. The replay
 // database and the target differ in both, so without the read taking them off
-// `migrations drift` reports a change in each routine, and exits 1.
+// `migrations drift` reports a change in each routine and view, and exits 1.
 var routineBodyDriftHistories = []struct {
 	name string
 	up   string
@@ -48,6 +48,18 @@ CREATE VIEW v AS SELECT g() AS x;
 		up: `CREATE SEQUENCE s;
 CREATE FUNCTION nx() RETURNS int8 LANGUAGE sql AS $$ SELECT nextval('s') $$;
 CREATE TABLE t (id int8 DEFAULT nx());
+`,
+	},
+	{
+		name: "a view over a table",
+		up: `CREATE TABLE p (id int8);
+CREATE VIEW v AS SELECT id FROM p WHERE id > 0;
+`,
+	},
+	{
+		name: "a materialized view over a table",
+		up: `CREATE TABLE p (id int8);
+CREATE MATERIALIZED VIEW mv AS SELECT id FROM p WHERE id > 0;
 `,
 	},
 }
@@ -118,11 +130,13 @@ CREATE FUNCTION nx() RETURNS int8 LANGUAGE sql AS $$ SELECT nextval('s') $$;
 }
 
 // TestSchemaApplySettlesAStoredRoutineBodyE2E applies a schema file whose
-// functions read a table and take the next value of a sequence, and plans
-// once more: the plan is empty. The comparison asks the server how it stores
-// each declared body and reads that answer as the catalog read reads the held
-// body; read two ways, the two sides differ in the database qualifier and in
-// the OID, and every plan replaces both functions.
+// functions read a table and take the next value of a sequence, with views
+// over the table, and plans once more: the plan is empty. The comparison asks
+// the server how it stores each declared body and reads that answer as the
+// catalog read reads the held body; read two ways, the two sides differ in the
+// database qualifier and in the OID, and every plan replaces each function and
+// view. The cast to text in v2 is a body only the server's spelling settles:
+// CockroachDB stores it as `::STRING`.
 func TestSchemaApplySettlesAStoredRoutineBodyE2E(t *testing.T) {
 	for _, engine := range replayCleanupEngines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -132,6 +146,8 @@ func TestSchemaApplySettlesAStoredRoutineBodyE2E(t *testing.T) {
 CREATE TABLE src (id int8 PRIMARY KEY);
 CREATE FUNCTION f() RETURNS int8 LANGUAGE sql AS $$ SELECT count(*) FROM src $$;
 CREATE FUNCTION nx() RETURNS int8 LANGUAGE sql AS $$ SELECT nextval('s') $$;
+CREATE VIEW v AS SELECT id FROM src WHERE id > 0;
+CREATE VIEW v2 AS SELECT id::text AS s FROM src;
 `)
 
 			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")

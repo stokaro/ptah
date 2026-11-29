@@ -1,17 +1,19 @@
-// Package storedbody takes a routine body from the form a server stores it in
-// to one that reads the same in any database of that server. CockroachDB
-// stores a routine body with each relation it names qualified by the
-// routine's database, and each relation a constant casts to REGCLASS as the
+// Package storedbody takes a routine or view body from the form a server
+// stores it in to one that reads the same in any database of that server.
+// CockroachDB stores a body with each relation it names qualified by the
+// body's database, and each relation a constant casts to REGCLASS as the
 // relation's OID. Measured on v26.4.1, `INSERT INTO p VALUES (1)` is stored as
 // `INSERT INTO db.public.p VALUES (1);` and `nextval('s')` as
-// `nextval(2675:::REGCLASS)`. Both differ between two databases that hold the
-// same routine, so a comparison of a database with a replay of its history
-// finds a change nobody made, and a body read from one database names that
-// database, or another relation, when it runs in a second one.
+// `nextval(2675:::REGCLASS)`, and a view's `SELECT id FROM p` reads back from
+// pg_get_viewdef as `SELECT id FROM db.public.p;`. Each differs between two
+// databases that hold the same object, so a comparison of a database with a
+// replay of its history finds a change nobody made, and a body read from one
+// database names that database, or another relation, when it runs in a
+// second one.
 //
-// The PostgreSQL-family reader and the routine probe of a comparison read a
-// stored body through the same [Localizer], so the two cannot disagree about
-// what a body says.
+// The PostgreSQL-family reader and the routine and view probes of a
+// comparison read a stored body through the same [Localizer], so the two
+// cannot disagree about what a body says.
 package storedbody
 
 import (
@@ -35,9 +37,9 @@ type RowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// Localizer rewrites the routine bodies one database stores. A nil Localizer
-// is one for a server that stores a body as written, and returns every body
-// unchanged.
+// Localizer rewrites the routine and view bodies one database stores. A nil
+// Localizer is one for a server that stores a body as written, and returns
+// every body unchanged.
 type Localizer struct {
 	q       RowQuerier
 	dialect string
@@ -51,12 +53,12 @@ type Localizer struct {
 }
 
 // For returns the Localizer of the database q is connected to, or nil where
-// dialect's server stores a routine body as written; see
-// [descriptor.Comparison.StoredRoutineBodyNamesDatabase]. It asks q nothing:
-// the first body [Localizer.Localize] reads asks for the database's name, so a
-// read that holds no routine costs no statement.
+// dialect's server stores a body as written; see
+// [descriptor.Comparison.StoredBodyNamesDatabase]. It asks q nothing: the
+// first body [Localizer.Localize] reads asks for the database's name, so a
+// read that holds no routine or view costs no statement.
 func For(q RowQuerier, dialect string) *Localizer {
-	if described, _ := platform.Lookup(dialect); !described.Comparison.StoredRoutineBodyNamesDatabase {
+	if described, _ := platform.Lookup(dialect); !described.Comparison.StoredBodyNamesDatabase {
 		return nil
 	}
 	return &Localizer{q: q, dialect: dialect, relations: make(map[string]string)}
@@ -72,7 +74,7 @@ func (l *Localizer) Localize(ctx context.Context, body string) (string, error) {
 	}
 	if !l.connected {
 		if err := l.q.QueryRowContext(ctx, "SELECT current_database()").Scan(&l.database); err != nil {
-			return "", fmt.Errorf("read the database a stored routine body names: %w", err)
+			return "", fmt.Errorf("read the database a stored body names: %w", err)
 		}
 		l.connected = true
 	}
@@ -109,7 +111,7 @@ func (l *Localizer) relation(ctx context.Context, oid string) (string, error) {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	default:
-		return "", fmt.Errorf("read the relation a stored routine body names by OID %s: %w", oid, err)
+		return "", fmt.Errorf("read the relation a stored body names by OID %s: %w", oid, err)
 	}
 }
 

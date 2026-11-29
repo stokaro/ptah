@@ -110,6 +110,12 @@ func TestRewrite_HappyPath(t *testing.T) {
 			database: "db",
 			want:     "INSERT INTO public.t VALUES (nextval('public.s'::REGCLASS));",
 		},
+		{
+			name:     "a view body loses the qualifier of its database",
+			body:     "SELECT id FROM db.public.p WHERE id > 0;",
+			database: "db",
+			want:     "SELECT id FROM public.p WHERE id > 0;",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -119,8 +125,8 @@ func TestRewrite_HappyPath(t *testing.T) {
 	}
 }
 
-// TestFor_HappyPath reads a dialect whose server stores a routine body as
-// written: the nil Localizer For returns leaves a body as it is, and asks the
+// TestFor_HappyPath reads a dialect whose server stores a routine or view body
+// as written: the nil Localizer For returns leaves a body as it is, and asks the
 // connection nothing, which is why a nil one serves.
 func TestFor_HappyPath(t *testing.T) {
 	for _, dialect := range []string{"postgres", "yugabytedb"} {

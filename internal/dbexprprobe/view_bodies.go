@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/probetext"
+	"ptah.run/internal/storedbody"
 )
 
 // ViewBodyProbe is one declared view or materialized view whose SELECT needs
@@ -124,10 +125,16 @@ func resolveOneViewBody(
 	view, create := place(name, body)
 	var answer config.ViewBody
 	read := func(ctx context.Context, tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, "SELECT pg_get_viewdef($1::regclass, true)", view.regclass).Scan(&answer.Body); err != nil {
+		var body string
+		if err := tx.QueryRowContext(ctx, "SELECT pg_get_viewdef($1::regclass, true)", view.regclass).Scan(&body); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "DROP VIEW "+view.regclass)
+		// Read as the catalog read reads the body it compares with.
+		var err error
+		if answer.Body, err = storedbody.For(tx, dialect).Localize(ctx, strings.TrimSpace(body)); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DROP VIEW "+view.regclass)
 		return err
 	}
 	answered, err := runProbe(ctx, tx, "resolve view bodies", name, "ptah_view_probe",
@@ -135,7 +142,6 @@ func resolveOneViewBody(
 	if err != nil || !answered {
 		return config.ViewBody{}, err
 	}
-	answer.Body = strings.TrimSpace(answer.Body)
 	answer.Resolved = true
 	return answer, nil
 }

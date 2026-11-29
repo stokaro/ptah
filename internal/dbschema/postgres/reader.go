@@ -3617,6 +3617,15 @@ func (r *Reader) readViewsForSchema(ctx context.Context, schemaName string) ([]c
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read views for schema %s: %w", schemaName, err)
 	}
+	// A body read as stored names this database and the OIDs of its
+	// relations where the server stores it that way; see [storedbody].
+	localizer := storedbody.For(r.db, r.dialect)
+	for i := range views {
+		var err error
+		if views[i].Body, err = localizer.Localize(ctx, views[i].Body); err != nil {
+			return nil, fmt.Errorf("view %s: %w", views[i].Name, err)
+		}
+	}
 	return views, nil
 }
 
@@ -3669,6 +3678,13 @@ func (r *Reader) readMaterializedViewsForSchema(ctx context.Context, schemaName 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read materialized views for schema %s: %w", schemaName, err)
+	}
+	localizer := storedbody.For(r.db, r.dialect)
+	for i := range views {
+		var err error
+		if views[i].Body, err = localizer.Localize(ctx, views[i].Body); err != nil {
+			return nil, fmt.Errorf("materialized view %s: %w", views[i].Name, err)
+		}
 	}
 	return views, nil
 }

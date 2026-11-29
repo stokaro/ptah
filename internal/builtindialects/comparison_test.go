@@ -77,7 +77,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			ProbeViewsInSchema:             true,
 			TemporaryTablesSetting:         "experimental_enable_temp_tables",
 			RewritesRoutineBodies:          true,
-			StoredRoutineBodyNamesDatabase: true,
+			StoredBodyNamesDatabase:        true,
 			RolePasswords:                  true,
 			RoutineTypeAliases:             "pg-aliases",
 			RoutineOverloads:               true,

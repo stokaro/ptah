@@ -180,11 +180,13 @@ func cockroachDB() descriptor.Dialect {
 			ExpressionProbes:               "pg-catalog",
 			ProbeViewsInSchema:             true,
 			RewritesRoutineBodies:          true,
-			// Measured on v26.4.1: `INSERT INTO p VALUES (1)` is stored as
-			// `INSERT INTO db.public.p VALUES (1);` and `nextval('s')` as
-			// `nextval(2675:::REGCLASS)`. Without it a drift check over a history
-			// that holds such a routine reports a change in every one.
-			StoredRoutineBodyNamesDatabase: true,
+			// Measured on v26.4.1 and v25.4.21: `INSERT INTO p VALUES (1)` is
+			// stored as `INSERT INTO db.public.p VALUES (1);`, `nextval('s')`
+			// as `nextval(2675:::REGCLASS)`, and a view's `SELECT id FROM p`
+			// as `SELECT id FROM db.public.p`. Without it a drift check over a
+			// history that holds such a routine or view reports a change in
+			// every one.
+			StoredBodyNamesDatabase: true,
 			// Without it CREATE TEMPORARY TABLE is refused with XCEXF, and a
 			// CHECK is compared as written: v26.4.1 stores `code <> 'C:x'` as
 			// `(code != 'C:x'::text)`, so every such CHECK is planned again.
