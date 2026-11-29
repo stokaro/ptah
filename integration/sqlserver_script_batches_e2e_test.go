@@ -111,6 +111,44 @@ func TestSQLServerDBReadEndsEveryBatchE2E(t *testing.T) {
 	c.Assert(plan.Stdout, qt.Contains, "Safety: no executable migration statements")
 }
 
+// TestSQLServerSchemaInspectSQLEndsEveryBatchE2E describes a database with
+// `ptah schema inspect --format sql`, replays the description on an empty
+// database with `ptah migrations up`, and plans it against the database it
+// came from. Each statement, the view's included, ends its batch with GO, so
+// the replay creates every object the source holds, and the SQL schema reader
+// keeps the statements after the view out of its body: the plan is empty.
+func TestSQLServerSchemaInspectSQLEndsEveryBatchE2E(t *testing.T) {
+	c := qt.New(t)
+	source := sqlServerBatchScratchDatabase(c)
+	target := sqlServerBatchScratchDatabase(c)
+	db, err := sql.Open("sqlserver", source)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(db.Close(), qt.IsNil) }()
+	for _, statement := range sqlServerStatementBodyFixture {
+		_, err := db.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	inspected := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", source, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, "SELECT id, a FROM dbo.t\n;\nGO\nCREATE TRIGGER")
+	migrations := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(migrations, "1_replay.up.sql"), []byte(inspected.Stdout), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "1_replay.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+	schema := filepath.Join(c.TempDir(), "inspected.sql")
+	c.Assert(os.WriteFile(schema, []byte(inspected.Stdout), 0o600), qt.IsNil)
+
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{},
+		"migrations", "up", "--db-url", target, "--migrations-dir", migrations)
+	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "plan", "--db-url", source, "--schema-file", schema)
+
+	c.Assert(applied.ExitCode, qt.Equals, 0,
+		qt.Commentf("description:\n%s\nstdout:\n%s\nstderr:\n%s", inspected.Stdout, applied.Stdout, applied.Stderr))
+	c.Assert(sqlServerUserObjects(c, target), qt.DeepEquals, sqlServerStatementBodyObjects)
+	c.Assert(plan.ExitCode, qt.Equals, 0,
+		qt.Commentf("description:\n%s\nstdout:\n%s\nstderr:\n%s", inspected.Stdout, plan.Stdout, plan.Stderr))
+	c.Assert(plan.Stdout, qt.Contains, "Safety: no executable migration statements")
+}
+
 // sqlServerStatementBodySchemaFile declares the fixture in a schema file, a
 // statement-bodied trigger and procedure first, so that more objects follow
 // each in the plan.
