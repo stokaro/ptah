@@ -40,7 +40,17 @@ const primaryKeyName = "PRIMARY"
 const mysqlProbeKeyLimit = 64
 
 // resolveIndexNames answers which of the given names the connected
-// MySQL-family server treats as one index name.
+// MySQL-family server treats as one index name, and so as one column name.
+//
+// The server compares a column name by the rule it compares an index name by,
+// so one answer serves both. Measured on MySQL 8.4.13, 9.7.4 and 26.10.0 and
+// MariaDB 10.11.19, 11.4.14, 11.8.9 and 12.3.3: over 13,896 pairs of names
+// that differ in one character related by a case mapping or a canonical
+// decomposition, a table with the two names as keys answers `ERROR 1061` for
+// exactly the pairs a table with them as columns answers `ERROR 1060` for --
+// 704 on MySQL and on MariaDB 10.11 and 11.4, and 1,219 on MariaDB 11.8 and
+// 12.3, which compares names by another case table. No line folds an accent:
+// `naive` and `naïve` are two names on every one.
 //
 // The two engines fold index names differently and neither fold is reachable
 // through SQL, so nothing offline can partition these names -- measured on
@@ -94,7 +104,7 @@ func resolveIndexNames(
 	if err := (indexNameProbe{executor: executor, table: table}).chunks(ctx, asked, beyondASCII, classes); err != nil {
 		return identifier.Semantics{}, err
 	}
-	return identifier.ForMySQLFamilyResolvedIndexNames(info.Dialect, classes.resolved()), nil
+	return identifier.ForMySQLFamilyResolvedNames(info.Dialect, classes.resolved()), nil
 }
 
 // probeTable is the probe's temporary table, as a statement names it.

@@ -5,8 +5,6 @@ package integration_test
 import (
 	"context"
 	"database/sql"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,23 +106,15 @@ func (r refoldedRun) args(c *qt.C, args []string) []string {
 	replacer := strings.NewReplacer(
 		"<server>", r.url,
 		"<tables>", asMySQLURL(replaceMySQLDatabaseName(c, r.url, refoldedTables)),
-		"<sql>", refoldedFile(c, "schema.sql", refoldedSchema),
-		"<tablesql>", refoldedFile(c, "tables.sql", "CREATE TABLE `t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"),
-		"<hcl>", refoldedFile(c, "schema.hcl", refoldedHCL),
+		"<sql>", writeSchema(c, "schema.sql", refoldedSchema),
+		"<tablesql>", writeSchema(c, "tables.sql", "CREATE TABLE `t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n"),
+		"<hcl>", writeSchema(c, "schema.hcl", refoldedHCL),
 	)
 	replaced := make([]string, len(args))
 	for i, arg := range args {
 		replaced[i] = replacer.Replace(arg)
 	}
 	return replaced
-}
-
-// file writes body to a new file and returns its path.
-func refoldedFile(c *qt.C, name, body string) string {
-	c.Helper()
-	path := filepath.Join(c.TempDir(), name)
-	c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)
-	return path
 }
 
 // Each run whose selection covers PTAH_REFOLD and ptah_refold, or T and t, is
@@ -207,7 +197,7 @@ func TestRefoldedNamesakesMariaDBE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	run := newRefoldedRun(c)
 	c.Cleanup(func() { dropMySQLDatabase(c, context.Background(), run.admin, "ptah_refold_other") })
-	document := refoldedFile(c, "other.sql", "CREATE DATABASE `ptah_refold_other`;\n"+
+	document := writeSchema(c, "other.sql", "CREATE DATABASE `ptah_refold_other`;\n"+
 		"CREATE TABLE `ptah_refold_other`.`t` (`id` int NOT NULL, PRIMARY KEY (`id`));\n")
 
 	ran := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},

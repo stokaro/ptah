@@ -580,18 +580,30 @@ SQL:
   the duplicate-name answer -- a lost connection, or an account without
   `CREATE TEMPORARY TABLES`, which answers `ERROR 1044` -- is reported rather
   than read as an equivalence.
-- Column names are compared ASCII-case-insensitively, and a non-ASCII one is
-  treated as a possible conflict with every column in its table. Both engines
-  fold ASCII case: a table declaring `A` and `a` answers `ERROR 1060`, and a
-  foreign key written `a` binds to a column declared `A` and reuses its key --
-  so modeling these names as exact reported drift on every run and missed a
-  duplicate the server refuses. Beyond ASCII the two disagree, and the same
-  fold decides both questions: MySQL calls `İ`/`i` and the Kelvin sign/`K` one
-  column and MariaDB calls `I`/`ı` and `σ`/`ς` one column, each engine
-  accepting a foreign key written with either spelling of a pair it folds and
-  reporting a missing key column for a pair it does not. The ASCII half of a
-  pair is why the conflict is table-wide rather than per name: `İ` collides
-  with plain `i` on MySQL.
+- Column names are compared ASCII-case-insensitively. Both engines fold ASCII
+  case: a table declaring `A` and `a` answers `ERROR 1060`, and a foreign key
+  written `a` binds to a column declared `A` and reuses its key -- so modeling
+  these names as exact reported drift on every run and missed a duplicate the
+  server refuses. Beyond ASCII the two disagree, and the same fold decides both
+  questions: MySQL calls `İ`/`i` and the Kelvin sign/`K` one column and MariaDB
+  calls `I`/`ı` and `σ`/`ς` one column, each engine accepting a foreign key
+  written with either spelling of a pair it folds and reporting a missing key
+  column for a pair it does not. Neither folds an accent: `naive` and `naïve`
+  are two columns on every line.
+- **A comparison that reaches the target asks it about column names too.** The
+  server compares a column name by the rule it compares an index name by, so
+  the probe above answers both: over 13,896 pairs of names that differ in one
+  character related by a case mapping or a canonical decomposition, the pairs
+  that answer `ERROR 1061` as keys are exactly the pairs that answer
+  `ERROR 1060` as columns, on MySQL 8.4, 9.7 and 26.10 and MariaDB 10.11, 11.4,
+  11.8 and 12.3. MySQL and MariaDB up to 11.4 read `İ` as `i`; MariaDB 11.8
+  and later compare by a newer case table and read `ı` as `I`. A pair the
+  server reads as one column is refused before anything is planned, and a
+  declared spelling the server reads as a held column, such as `NAÏVE` for
+  `naïve`, is that column rather than a new one. An offline run treats a
+  non-ASCII column name as a possible conflict with every column in its table:
+  the ASCII half of a pair is why the conflict is table-wide rather than per
+  name, since `İ` collides with plain `i` on MySQL.
 - A non-ASCII column named by a key, a constraint, or its own `UNIQUE` is
   refused for the same reason, and the disagreement runs deeper there. Asked
   whether two columns differing only by the pair are one name, MySQL folds

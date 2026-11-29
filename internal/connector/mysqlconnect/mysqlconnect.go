@@ -340,12 +340,14 @@ func refineMySQLForeignKeyCapabilities(
 		With(capability.ForeignKeysRequireIndexedReference, true), nil
 }
 
-// ResolveIdentifierSemantics asks the server which index names collide. The
-// MySQL family is the second dialect whose index-name equivalence the server is
-// the only authority on, and it is asked a different question: SQL Server can
-// partition a set under a collation, while neither MySQL nor MariaDB exposes
-// the fold its identifier comparison uses, so what is asked is the collision
-// itself (stokaro/ptah#2768).
+// ResolveIdentifierSemantics asks the server which index names collide, and
+// answers column names by the same classes, since the server compares both by
+// one rule. The MySQL family is the second dialect whose index-name
+// equivalence the server is the only authority on, and it is asked a
+// different question: SQL Server can partition a set under a collation, while
+// neither MySQL nor MariaDB exposes the fold its identifier comparison uses,
+// so what is asked is the collision itself (stokaro/ptah#2768,
+// stokaro/ptah#6856).
 func (Service) ResolveIdentifierSemantics(
 	ctx context.Context,
 	executor connector.Executor,
