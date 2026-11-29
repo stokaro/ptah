@@ -91,7 +91,7 @@ func TestPlanDynamicRollbackRevisionTableFormat_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	target, _ := migratedToVersionR(c)
 
-	statements, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 		Runtime:             builtintest.Runtime(),
 		TargetConnection:    target,
 		DevDatabaseURL:      atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
@@ -102,7 +102,7 @@ func TestPlanDynamicRollbackRevisionTableFormat_HappyPath(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.DeepEquals, []string{`DROP VIEW "v"`})
+	c.Assert(plan.Statements, qt.DeepEquals, []string{`DROP VIEW "v"`})
 }
 
 // The zero value refuses the version R on the dev database, as the
@@ -111,7 +111,7 @@ func TestPlanDynamicRollbackRevisionTableFormat_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	target, _ := migratedToVersionR(c)
 
-	statements, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 		Runtime:          builtintest.Runtime(),
 		TargetConnection: target,
 		DevDatabaseURL:   atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
@@ -122,7 +122,7 @@ func TestPlanDynamicRollbackRevisionTableFormat_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `dynamic rollback planning failed: replay migrations: .*`+
 		`Atlas migration R__view\.sql has version "R", which a revision table that records numbers cannot keep.*`)
-	c.Assert(statements, qt.IsNil)
+	c.Assert(plan.Statements, qt.IsNil)
 }
 
 // sqliteObjects lists the tables and views of a SQLite database by name.

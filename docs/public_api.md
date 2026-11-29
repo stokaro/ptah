@@ -4895,8 +4895,8 @@ Unless `DiffPolicy.AllowValueRounding` is set, `PlanMigration` reads the rows of
 column whose type change keeps fewer digits after the point and refuses while a row
 would change, with an error that names each column and `DiffPolicy.ValueRoundingRequest`; the up migration then carries a `-- +ptah check` of kind
 `migrator.CheckKindRoundedValues` for each such column. With the field set, it reads
-no rows and writes a comment in place of each check. The down migration carries no
-such check.
+no rows and writes a comment in place of each check. The down migration carries
+the same check for each column whose reverse conversion keeps fewer digits.
 
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed
@@ -4907,14 +4907,21 @@ the variable.
 `VerifyMigration` measures a candidate before its files are written,
 `VerifyBaseline` measures a replayed history against the target,
 `VerifyRollback` rehearses a rollback plan, and `PlanDynamicRollback` derives
-rollback statements from the schema a version defines rather than from a down
-body. Every entry point refuses a shadow database that holds anything the reset
+a `DynamicRollbackPlan` from the schema a version defines rather than from a
+down body. Every entry point refuses a shadow database that holds anything the reset
 would drop or resolves to the target's live realm, drops it clean before the replay, and
 empties it again before returning. With `RefuseUnmatchedExclude` set,
 `PlanDynamicRollback` refuses an exclude selector that names no object with an
 error matching `shadow.ErrUnmatchedExclude` and returns no statement; the
 `ptah schema apply` and `ptah migrations down --plan` refusals match the same
 sentinel.
+
+For each column the derived statements give fewer digits after the point or no
+time zone, `PlanDynamicRollback` reads the rows on the live database and
+refuses while one would change, with an error naming each column and
+`DynamicRollbackOptions.ValueRounding.Request`; `ValueRounding.Allowed` reads
+no row and warns instead. `DynamicRollbackPlan.RefuseRoundedValues` reads
+those rows again on the caller's connection, right before the statements run.
 
 Every replay into a `migration/shadow` shadow database, of the history and of a
 candidate, runs through the dev replay guard `ptah migrations validate` runs.

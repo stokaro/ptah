@@ -100,8 +100,10 @@ A generated widening can need a check only in its down file. For example,
 would round that value to `1.6`. The down check reads the rows at rollback time
 and refuses before changing the column. Shadow rollback verification uses the
 same rounding choice as the target, including on both compatibility output
-paths. A down file with no check gains none at execution, and a rollback
-derived with `--plan` does not execute the down file's checks.
+paths. A down file with no check gains none at execution. A rollback derived
+with `--plan` executes no down file; it reads the rows of each column it
+narrows before it shows the plan and again right before the statements, and
+refuses while a row would change, under the same rounding choice.
 
 A failed precondition writes **no revision row**. Checks run before the migration's
 bookkeeping row is created, so a blocked migration is recorded as never

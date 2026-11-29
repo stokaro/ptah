@@ -894,7 +894,9 @@ shows what the server said about a failed down statement, as on `migrate apply`.
 ordinary checks in force and warning for each skipped check. Generated down
 files carry these checks when the reverse type conversion keeps fewer digits
 after the point. The choice also reaches verification on `--dev-url`, with or
-without `--format`. The native `--allow-value-rounding` flag is refused here;
+without `--format`, and the rollback `--plan` derives, which reads the rows of
+each column it narrows and refuses while a row would change. The native
+`--allow-value-rounding` flag is refused here;
 see [the variable's contract](../extension-variables/#ptah_allow_value_rounding).
 
 A database whose record of repeatable migrations holds a row is refused, as

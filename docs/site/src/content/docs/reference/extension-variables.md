@@ -252,7 +252,11 @@ skips those checks alone, warns once for each, and evaluates every other check. 
 [A check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
 
 On `migrate down`, the choice also applies to verification on `--dev-url`, with
-or without `--format`. An empty or malformed boolean is refused before the
+or without `--format`. `migrate down --plan` runs no down file: it reads the
+rows of each column its derived rollback narrows, before the run shows the plan
+and again right before the statements, and refuses while a row would change.
+Set the variable to `1` and it reads no rows and warns once for each column.
+An empty or malformed boolean is refused before the
 command connects. Neither command accepts the native `--allow-value-rounding`
 flag.
 

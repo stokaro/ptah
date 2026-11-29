@@ -1050,6 +1050,11 @@ on the target.
 `PlanDynamicRollback` refuses an exclude selector that names no object, when
 `RefuseUnmatchedExclude` asks it to, with an error matching `ErrUnmatchedExclude`.
 
+`PlanDynamicRollback` reads the rows of each column the derived rollback gives fewer digits after
+the point and refuses while one would change, unless `ValueRounding` allows the
+change; the returned plan's `RefuseRoundedValues` reads them again right before
+the statements run.
+
 When candidate or baseline shadow verification fails,
 `generator.PlanMigration`, `generator.GenerateMigration`, and
 `shadow.VerifyBaseline` preserve a typed

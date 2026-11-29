@@ -204,7 +204,7 @@ func ExamplePlanDynamicRollback() {
 		"2_posts.sql": {Data: []byte("CREATE TABLE posts (id INTEGER PRIMARY KEY);")},
 	}
 
-	statements, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		TargetConnection: live,
 		// A separate file: a dev URL that resolves to the live database is
 		// refused, because the dev database is dropped clean.
@@ -219,7 +219,7 @@ func ExamplePlanDynamicRollback() {
 		fmt.Println("planning failed:", err)
 		return
 	}
-	for _, statement := range statements {
+	for _, statement := range plan.Statements {
 		fmt.Println(statement)
 	}
 
@@ -250,7 +250,7 @@ func ExamplePlanDynamicRollback_unmatchedExclude() {
 		"2_posts.sql": {Data: []byte("CREATE TABLE posts (id INTEGER PRIMARY KEY);")},
 	}
 
-	statements, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
+	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		TargetConnection: live,
 		DevDatabaseURL:   "sqlite://" + filepath.Join(dir, "dev.db"),
 		FS:               history,
@@ -264,14 +264,14 @@ func ExamplePlanDynamicRollback_unmatchedExclude() {
 		Runtime:                must.Must(builtin.New())})
 	if errors.Is(err, shadow.ErrUnmatchedExclude) {
 		fmt.Println(err)
-		fmt.Println("statements:", len(statements))
+		fmt.Println("statements:", len(plan.Statements))
 		return
 	}
 	if err != nil {
 		fmt.Println("planning failed:", err)
 		return
 	}
-	for _, statement := range statements {
+	for _, statement := range plan.Statements {
 		fmt.Println(statement)
 	}
 
