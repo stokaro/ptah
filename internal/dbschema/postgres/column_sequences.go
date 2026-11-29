@@ -157,10 +157,14 @@ func (r *Reader) queryColumnSequences(ctx context.Context, schemaName string) (c
 // names where the catalog links the default to sequences, and otherwise the
 // one pg_get_serial_sequence reported, a qualified name the server quoted as
 // quote_ident does. A default linked to two sequences draws from neither
-// alone, and answers false.
+// alone, and answers false with the zero value.
 func defaultSequence(linked []sequenceRef, reported string) (sequenceRef, bool) {
-	if len(linked) > 0 {
-		return linked[0], len(linked) == 1
+	switch len(linked) {
+	case 0:
+	case 1:
+		return linked[0], true
+	default:
+		return sequenceRef{}, false
 	}
 	ref, ok := tableref.Parse(reported)
 	if !ok || !ref.Qualified {

@@ -3273,7 +3273,10 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 			s.seqincrement AS increment_by,
 			s.seqmin AS min_value,
 			s.seqmax AS max_value,
-			s.seqcache AS cache_size,
+			-- pg_sequence.seqcache reads 1 for every sequence on CockroachDB
+			-- v26.4.1, whatever its cache; pg_sequences.cache_size reads the
+			-- cache, and is seqcache itself on PostgreSQL and YugabyteDB.
+			COALESCE(ps.cache_size, s.seqcache) AS cache_size,
 			s.seqcycle AS is_cycled,
 			owner_ns.nspname AS owned_schema,
 			owner_tbl.relname AS owned_table,
@@ -3308,6 +3311,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 		FROM pg_sequence s
 		JOIN pg_class c ON c.oid = s.seqrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
+		LEFT JOIN pg_sequences ps ON ps.schemaname = n.nspname AND ps.sequencename = c.relname
 		LEFT JOIN pg_depend dep ON dep.objid = c.oid
 			AND dep.classid = 'pg_class'::regclass
 			AND dep.refclassid = 'pg_class'::regclass

@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
@@ -449,7 +450,7 @@ func TableDropOrderWithObservedDependencies(
 // GeneratedTableDependencies returns table dependency edges derived from
 // finalized metadata plus inline field and table-level FK definitions, facet
 // parents, and the sequences column defaults draw from
-// ([schemamodel.SequenceDefaultDependencies]). A read state is never
+// ([sequenceorder.Dependencies]). A read state is never
 // finalized, so the derivation cannot rely on the metadata alone.
 func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]string {
 	dependencies := make(map[string][]string, len(schema.Tables))
@@ -498,7 +499,7 @@ func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]strin
 
 	// The edges name tables as tables spell them already, so they join the
 	// graph without the resolution a written reference needs.
-	for tableName, creators := range schemamodel.SequenceDefaultDependencies(schema) {
+	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(schema)) {
 		for _, creator := range creators {
 			if !slices.Contains(dependencies[tableName], creator) {
 				dependencies[tableName] = append(dependencies[tableName], creator)
@@ -1083,6 +1084,23 @@ func generatedTableByName(tables []schemamodel.Table, tableName string) *schemam
 		match = &tables[i]
 	}
 	return match
+}
+
+// sequenceOrderColumns describes the columns of schema whose table schema
+// declares, as [sequenceorder.Dependencies] reads them.
+func sequenceOrderColumns(schema *schemamodel.Database) []sequenceorder.Column {
+	columns := make([]sequenceorder.Column, 0, len(schema.Fields))
+	for _, field := range schema.Fields {
+		table := generatedTableByStructName(schema.Tables, field.StructName)
+		if table == nil {
+			continue
+		}
+		columns = append(columns, sequenceorder.Column{
+			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
+			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration, Default: field.DefaultExpr,
+		})
+	}
+	return columns
 }
 
 func generatedTableByStructName(tables []schemamodel.Table, structName string) *schemamodel.Table {

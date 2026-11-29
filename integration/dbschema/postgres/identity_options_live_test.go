@@ -44,10 +44,11 @@ type identityOptionsRead struct {
 // column type's own: a smallint identity whose sequence ends at 32767 reports
 // nothing. A sequence that counts down takes -1 as its largest value by
 // default, so t_down_default reports its increment alone and t_down its
-// MAXVALUE. The cache is read where the server keeps what was declared:
-// YugabyteDB 2026.1.2 caches at least 100 values and reports that for a
-// sequence declared with none, and CockroachDB v26.4.1 reports 1 for every
-// sequence, CACHE 200 included, so t_options carries no CACHE there.
+// MAXVALUE. A cache the server takes by default is left out too: YugabyteDB
+// 2026.1.2 caches at least 100 values and reports that for a sequence declared
+// with none. CockroachDB v26.4.1 reports CACHE 200 in pg_sequences.cache_size
+// only: pg_sequence.seqcache reads 1 for every sequence there, so read from it
+// t_options carries no CACHE.
 func TestPostgresFamilyReaderReportsIdentityOptionsLive(t *testing.T) {
 	common := []identityOptionsRead{
 		{Table: "t_down", Start: "1000", Increment: "-1", Options: "START WITH 1000 INCREMENT BY -1 MAXVALUE 1000"},
@@ -81,10 +82,7 @@ func TestPostgresFamilyReaderReportsIdentityOptionsLive(t *testing.T) {
 			name:   "CockroachDB",
 			engine: dbtarget.CockroachDB,
 			tables: identityOptionTables,
-			want: slices.Concat(common, []identityOptionsRead{{
-				Table: "t_options", Start: "10", Increment: "5",
-				Options: "START WITH 10 INCREMENT BY 5 MINVALUE 10 MAXVALUE 100000",
-			}}, rest),
+			want:   slices.Concat(common, []identityOptionsRead{options}, rest),
 		},
 	}
 	for _, engine := range engines {
