@@ -263,11 +263,13 @@ func (t *sqlTokens) bracketedIdentifier() (string, error) {
 // token stop accepts, or the end of the span, and the document position it
 // started at. Parenthesised sub-expressions are stepped over, because
 // `TYPE set(100)` carries the stop keywords' company inside brackets that are
-// part of the value.
+// part of the value. The text ends at the last token and holds no line
+// comment ([lexer.SourceText]): `INDEX i v -- note` written back would
+// comment out the TYPE after it.
 func (t *sqlTokens) expression(stop func() bool) (string, int) {
 	t.skipWhitespace()
-	first := t.current()
-	start, end := first.Start, first.Start
+	start := t.current().Start
+	from := t.pos
 	depth := 0
 	for t.pos < len(t.tokens) {
 		token := t.tokens[t.pos]
@@ -283,10 +285,9 @@ func (t *sqlTokens) expression(stop func() bool) (string, int) {
 		if depth == 0 && stop() {
 			break
 		}
-		end = token.End
 		t.pos++
 	}
-	return strings.TrimSpace(t.text[start:end]), t.offset + start
+	return lexer.SourceText(t.tokens[from:t.pos]), t.offset + start
 }
 
 // skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY

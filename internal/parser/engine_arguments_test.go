@@ -11,10 +11,7 @@ import (
 // engineOf returns the ENGINE option of the one CREATE TABLE of statements.
 func engineOf(c *qt.C, statements *ast.StatementList) string {
 	c.Helper()
-	c.Assert(statements.Statements, qt.HasLen, 1)
-	table, ok := statements.Statements[0].(*ast.CreateTableNode)
-	c.Assert(ok, qt.IsTrue, qt.Commentf("got %T", statements.Statements[0]))
-	return table.Options["ENGINE"]
+	return tableOf(c, statements).Options["ENGINE"]
 }
 
 // A ClickHouse engine is read with its arguments, as SHOW CREATE TABLE prints

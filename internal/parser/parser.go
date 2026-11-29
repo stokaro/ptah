@@ -5054,7 +5054,9 @@ func (p *Parser) parseCheckExpression() (string, error) {
 			}
 		}
 
-		if parenCount > 0 {
+		// A line comment would comment out the closing parenthesis the
+		// renderer writes after the expression.
+		if parenCount > 0 && !p.current.IsLineComment() {
 			expr.WriteString(p.current.Value)
 		}
 		p.advance()
@@ -5968,25 +5970,20 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 // parenthesis of the table body at its own depth. A condition that one pair
 // of parentheses encloses whole reads as parseCheckExpression reads it, so
 // `CHECK (v > 0)` and `CHECK v > 0` are one condition.
+//
+// The condition holds no line comment, as [Parser.captureExpression] reads
+// it: written back as `CHECK (v > 0 -- note)`, the comment would take the
+// closing parenthesis with it.
 func (p *Parser) parseBareCheckCondition() (string, error) {
-	p.skipWhitespace()
-	start := p.current.Start
-	enclosed := p.current.MatchOperatorValue("(")
-	if enclosed {
-		inner, err := p.parseCheckExpression()
-		if err != nil {
-			return "", err
-		}
-		p.skipWhitespace()
-		if p.endsBareCheck() || p.current.MatchOperatorValue(")") {
-			return inner, nil
-		}
+	tokens, start := p.captureTokens(p.endsBareCheck)
+	if inner, ok := enclosedWhole(tokens); ok {
+		tokens = inner
 	}
-	rest, restStart := p.captureExpression(p.endsBareCheck)
-	if rest == "" && !enclosed {
+	condition := lexer.SourceText(tokens)
+	if condition == "" {
 		return "", ptaherr.At(start, errors.New("expected a condition after CHECK"))
 	}
-	return strings.TrimSpace(p.input[start : restStart+len(rest)]), nil
+	return condition, nil
 }
 
 // endsBareCheck reports whether the current token ends a bare CHECK condition
@@ -6569,17 +6566,28 @@ func (p *Parser) captureTableClause(table *ast.CreateTableNode, option string) e
 }
 
 // captureExpression returns the source text of the expression starting at the
-// current token, byte for byte, together with the offset it started at.
+// current token, as written, together with the offset it started at.
 //
 // It stops at the first top-level token stop accepts, so a caller decides what
 // ends its expression: the next table clause, the TYPE keyword of a skipping
 // index, the end of the statement. Parenthesised sub-expressions are stepped
 // over, because `ORDER BY (a, b)` and `TYPE set(100)` both carry the stop
 // keywords' company inside brackets that are part of the value.
+//
+// The text ends at the expression's last token and holds no line comment; see
+// [lexer.SourceText]. Read with the comment, `ORDER BY id -- key` renders as a
+// sort key that comments out the rest of its statement.
 func (p *Parser) captureExpression(stop func() bool) (value string, start int) {
+	tokens, start := p.captureTokens(stop)
+	return lexer.SourceText(tokens), start
+}
+
+// captureTokens returns the tokens of the expression starting at the current
+// token, white space and comments included, and the offset it started at, as
+// [Parser.captureExpression] reads them.
+func (p *Parser) captureTokens(stop func() bool) (tokens []lexer.Token, start int) {
 	p.skipWhitespace()
 	start = p.current.Start
-	end := start
 	depth := 0
 	for p.current.Type != lexer.TokenEOF {
 		if p.current.MatchOperatorValue("(") {
@@ -6596,10 +6604,41 @@ func (p *Parser) captureExpression(stop func() bool) (value string, start int) {
 		if depth == 0 && stop() {
 			break
 		}
-		end = p.current.End
+		tokens = append(tokens, p.current)
 		p.advance()
 	}
-	return strings.TrimSpace(p.input[start:end]), start
+	return tokens, start
+}
+
+// enclosedWhole returns the tokens inside the one pair of parentheses that
+// encloses all of tokens, and false when no pair does: `(v > 0)` is enclosed
+// whole, and `(v + w) > 1` and `(v) > (w)` are not.
+func enclosedWhole(tokens []lexer.Token) ([]lexer.Token, bool) {
+	first, last := -1, -1
+	for i := range tokens {
+		if tokens[i].Type != lexer.TokenWhitespace && tokens[i].Type != lexer.TokenComment {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 0 || first == last || !tokens[first].MatchOperatorValue("(") || !tokens[last].MatchOperatorValue(")") {
+		return nil, false
+	}
+	depth := 0
+	for i := first; i < last; i++ {
+		if tokens[i].MatchOperatorValue("(") {
+			depth++
+		}
+		if tokens[i].MatchOperatorValue(")") {
+			depth--
+		}
+		if depth == 0 {
+			return nil, false
+		}
+	}
+	return tokens[first+1 : last], true
 }
 
 // endsTableClause reports whether the current token starts something other than
