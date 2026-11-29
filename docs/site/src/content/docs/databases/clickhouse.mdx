@@ -183,7 +183,9 @@ tag that holds a hyphen or a character outside ASCII with code 62.
 ## One database per run
 
 A run reads and writes the one database the URL names, or `default` when it names
-none. A document may leave a table unqualified, or name that database. A document
+none. A document may leave a table unqualified, or name that database. A YAML
+table names its database in its `schema` key; a bare table key such as `app.t` is
+refused rather than read as a table named `app.t`. A document
 that declares another database, with `schema "other" {}` or `CREATE DATABASE
 other;`, or puts an object in one, is refused before anything is planned:
 

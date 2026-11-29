@@ -176,8 +176,9 @@ func TestParse_KeepsTheSpaceAroundAnObjectName(t *testing.T) {
 // A table's name written as one quoted identifier in double quotes is the
 // name inside the quotes, bytes and all, as the Go tag reader reads
 // name="\" t\"". It is how a document names a live " t" beside a live t, and
-// the name in the key reads as the name in a name field. Brackets and
-// backticks are no quotes here: they are part of the name.
+// the name in the key reads as the name in a name field, and the quotes are
+// how a name keeps a dot. Brackets and backticks are no quotes here: they are
+// part of the name.
 func TestParse_ReadsAQuotedTableNameWithItsBytes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -188,7 +189,6 @@ func TestParse_ReadsAQuotedTableNameWithItsBytes(t *testing.T) {
 		{name: "quoted with space around the quotes", document: "tables:\n  spaced:\n    name: ' \"t \" '\n", want: "t "},
 		{name: "quoted in the key", document: "tables:\n  '\" t\"':\n    columns: {}\n", want: " t"},
 		{name: "quoted with a dot inside", document: "tables:\n  dotted:\n    name: '\"a.b\"'\n", want: "a.b"},
-		{name: "bare with a dot", document: "tables:\n  dotted:\n    name: metrics.hourly\n", want: "metrics.hourly"},
 		{name: "in brackets", document: "tables:\n  bracketed:\n    name: '[orders]'\n", want: "[orders]"},
 		{name: "in backticks", document: "tables:\n  ticked:\n    name: '`orders`'\n", want: "`orders`"},
 	}

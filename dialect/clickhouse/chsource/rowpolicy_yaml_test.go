@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/yamlschema"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/chsource"
+	"ptah.run/internal/schemaprep"
 )
 
 // yamlOwner selects this owner alone, so each test reads the row_policies key
@@ -67,6 +68,23 @@ func TestParse_RowPoliciesKey_HappyPath(t *testing.T) {
 			c.Assert(must.Must(db.FeatureObjects.All()), qt.DeepEquals, []schemaext.Object{test.want})
 		})
 	}
+}
+
+// A row policy that names its table as database.table binds to the table a
+// document declares with that database in its schema field: both name table v
+// in rv_q, so the policy has its declared parent.
+func TestParse_RowPolicyOnASchemaField_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	document := []byte("tables:\n  v:\n    schema: rv_q\n    columns:\n      id: { type: UInt64, primary: true }\n" +
+		"row_policies:\n  p:\n    table: rv_q.v\n")
+
+	db, err := yamlschema.Parse(t.Context(), yamlOwner, document)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schemaprep.ValidateFeatureParents(db, "clickhouse"), qt.IsNil)
+	c.Assert(must.Must(db.FeatureObjects.All()), qt.DeepEquals, []schemaext.Object{{
+		Ref: chschema.RowPolicyRef("rv_q", "v", "p"), Targets: []string{"clickhouse"}, Value: &chschema.DesiredRowPolicy{},
+	}})
 }
 
 // TestParse_RowPoliciesKey_FailurePath refuses what the directive refuses,
