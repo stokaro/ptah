@@ -17,6 +17,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"ptah.run/catalog"
 	"ptah.run/core/annotation"
 	"ptah.run/core/coverage"
 	"ptah.run/core/goschema"
@@ -81,6 +82,9 @@ type Options struct {
 	Commands []schemasource.Command
 	// Dialect is an optional dialect hint used when parsing SQL schema files.
 	Dialect string
+	// NameFolding is how the target compares database and table names, as a
+	// connection read it; see [schemafile.Options.NameFolding].
+	NameFolding catalog.NameFolding
 	// Vars supplies values for the `variable` blocks of an HCL schema file, in
 	// the `name=value` spelling `--var` takes. See [schemafile.Options.Vars].
 	//
@@ -631,6 +635,7 @@ func (o Options) schemaFileOptions() schemafile.Options {
 		Contexts:           o.Owners,
 		DatabaseURL:        o.DatabaseURL,
 		Dialect:            o.Dialect,
+		NameFolding:        o.NameFolding,
 		YAML:               o.yaml(),
 		SQL:                o.sql(),
 		HCL:                o.hcl(),

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -26,6 +27,7 @@ import (
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/nullsdistinct"
 	"ptah.run/internal/pgcollation"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
@@ -100,6 +102,9 @@ type Parser struct {
 	// target is what the dialect's descriptor says about its DDL grammar;
 	// see [grammarOf].
 	target targetGrammar
+	// nameFolding is how the target compares database and table names, as a
+	// connection read it; see [WithNameFolding].
+	nameFolding catalog.NameFolding
 
 	// identityColumn and nullColumn are the last column read with an IDENTITY
 	// property and the last read with an explicit NULL. SQL Server refuses the
@@ -1656,9 +1661,12 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 // rule for table names ([identifier.Semantics.TableIdentityKey]): SQLite
 // matches ASCII letters in either case, so `MAIN.t ON main.u` is one schema.
 // A MySQL or MariaDB server folds database names only when it was started
-// with lower_case_table_names 1 or 2, and a file is read before any server
-// says which, so the schemas compare as written there: `Q1.t ON q1.u` is
-// refused, as a server started with 0 refuses it with ERROR 1435. A schema
+// with lower_case_table_names 1 or 2. A connection that read the setting says
+// so ([WithNameFolding]), and on such a server the schemas also compare as the
+// server lowers them ([mysqlname.Lowered]): MySQL 26.10.0 and MariaDB 12.3.3
+// started with 1 create `Q1.t ON q1.u` as q1.t. A file read without that
+// answer compares the schemas as written, and so does one read for a server
+// started with 0, which refuses `Q1.t ON q1.u` with ERROR 1435. A schema
 // that is the dialect's default leaves an unqualified table as written, as it
 // reads everywhere else. Elsewhere a
 // trigger name takes no schema, and one is refused: kept, the name was the
@@ -1674,16 +1682,38 @@ func (p *Parser) triggerSchema(nameParts []string, table string) (name, onTable 
 			"write the trigger's name alone and qualify its table", written)
 	}
 	key := identifier.ForDialect(p.dialect).TableIdentityKey
+	folds := p.nameFolding == catalog.NameFoldingFolds
+	same := func(left, right string) bool {
+		return key(left) == key(right) || mysqlname.NamesOf(folds).Same(left, right)
+	}
 	schema := unquotedNamePart(nameParts[0])
 	ref, ok := tableref.Parse(table)
 	switch {
-	case ok && ref.Qualified && key(ref.Schema) != key(schema):
-		return "", "", fmt.Errorf("trigger %s is in schema %s and its table %s in schema %s; "+
-			"a trigger has to be in its table's schema", written, schema, table, ref.Schema)
-	case ok && !ref.Qualified && key(schema) != key(p.target.defaultSchema):
+	case ok && ref.Qualified && !same(ref.Schema, schema):
+		return "", "", p.triggerOutsideTableSchema(written, schema, table, ref.Schema)
+	case ok && !ref.Qualified && !same(schema, p.target.defaultSchema):
 		table = nameParts[0] + "." + table
 	}
 	return nameParts[1], table, nil
+}
+
+// triggerOutsideTableSchema refuses the trigger written as written, in
+// schema, on table, in tableSchema, and says how to write it. Where the two
+// schemas differ only as a server that folds names lowers them, it says why
+// they are two: the connection read a server that keeps names apart, or no
+// connection said.
+func (p *Parser) triggerOutsideTableSchema(written, schema, table, tableSchema string) error {
+	refusal := fmt.Sprintf("trigger %s is in schema %s and its table %s in schema %s; "+
+		"a trigger has to be in its table's schema, so write the trigger's name alone or qualify it with %s",
+		written, schema, table, tableSchema, tableSchema)
+	if mysqlname.Lowered(schema) != mysqlname.Lowered(tableSchema) {
+		return errors.New(refusal)
+	}
+	if p.nameFolding == catalog.NameFoldingExact {
+		return errors.New(refusal + "; the two differ only in letter case, and this server keeps such names apart")
+	}
+	return errors.New(refusal + "; the two differ only in letter case, which a server that folds names reads as one, " +
+		"and no connection said whether this one does")
 }
 
 // parseTriggerExecuteClause reads the PostgreSQL

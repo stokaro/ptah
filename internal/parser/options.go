@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 )
@@ -29,6 +30,16 @@ func WithDialect(dialect string) Option {
 func WithCapabilities(capabilities capability.Capabilities) Option {
 	return func(p *Parser) {
 		p.capabilities = capabilities
+	}
+}
+
+// WithNameFolding states how the target compares database and table names, as
+// a connection read it ([catalog.ServerInfo.NameFolding]). The zero value,
+// [catalog.NameFoldingUnknown], is a file read before any server answered, and
+// the parser then compares names as written where the answer would decide.
+func WithNameFolding(folding catalog.NameFolding) Option {
+	return func(p *Parser) {
+		p.nameFolding = folding
 	}
 }
 

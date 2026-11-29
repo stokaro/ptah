@@ -154,13 +154,20 @@ declares `audit_insert` on `app.orders`. A table in another schema is refused,
 as MySQL refuses it with `ERROR 1435` and SQLite with `trigger audit_insert
 cannot reference objects in database aux`. SQLite compares the two schemas in
 either ASCII letter case, so `MAIN.audit_insert ON orders` declares the
-trigger on `orders` in `main`. A MySQL or MariaDB server compares them without regard to
-case only when it was started with `lower_case_table_names` 1 or 2, and a file
-is read before any server says which, so `APP.audit_insert ON app.orders` is
-refused there: spell the two schemas the same. PostgreSQL and the other
-engines take no schema on a trigger's name, and a file that writes one is
-refused before anything is planned; write the name alone and qualify the
-table.
+trigger on `orders` in `main`.
+
+A MySQL or MariaDB server compares the two schemas without regard to case only
+when it was started with `lower_case_table_names` 1 or 2. `schema apply`,
+`schema plan`, `schema compare` and `migrations plan` read the setting before
+they read the file, so on such a server `APP.audit_insert ON app.orders`
+declares `audit_insert` on `app.orders`, as the server creates it. A server
+started with 0 refuses it with `ERROR 1435`, and so does Ptah, for that server
+and for a file read without a connection. The refusal says to write the
+trigger's name alone or to qualify it with the table's schema.
+
+PostgreSQL and the other engines take no schema on a trigger's name, and a file
+that writes one is refused before anything is planned; write the name alone and
+qualify the table.
 
 ## Add a column after the table
 

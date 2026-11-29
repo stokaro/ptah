@@ -922,6 +922,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			CoverageVocabulary:    opts.runtime.CoverageVocabulary(),
 			Relations:             featureselect.RelationsOf(opts.runtime),
 			Dialect:               conn.Info().Dialect,
+			NameFolding:           conn.Info().NameFolding,
 			IgnoreUnknownHCLNames: opts.policy.IgnoreUnknownHCLNames(),
 			SchemaScope:           schemaScope,
 			SchemaScopeFlag:       schemaScopeFlag,
