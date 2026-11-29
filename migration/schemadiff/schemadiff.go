@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/pgreservedrole"
 	"ptah.run/internal/pgsystemschema"
+	"ptah.run/internal/publicgrantee"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/internal/identifiervalidation"
 	"ptah.run/migration/schemadiff/internal/compare"
@@ -289,10 +290,13 @@ func compareReportingUndecidedAdditions(
 		// A revoke on a table the plan creates fails on a target where a
 		// REVOKE on a table takes only a grant on that table.
 		TableRevokesTakeOnlyTableGrants: platform.TableRevokeTakesOnlyTableGrants(opts.Dialect),
-		AllPrivileges:                   targetAllPrivileges(opts.Dialect),
-		Memberships:                     membershipplan.Read(desired, identifierSemantics, caps),
-		RoutineNamesFold:                routineNamesFold(opts.Dialect),
-		RoutineKindsApart:               routineKindsApart(opts.Dialect),
+		// So does one on a routine the plan creates, where a REVOKE on a
+		// routine takes only a grant on that routine.
+		RoutineRevokesTakeOnlyRoutineGrants: platform.RoutineRevokeTakesOnlyRoutineGrants(opts.Dialect),
+		AllPrivileges:                       targetAllPrivileges(opts.Dialect),
+		Memberships:                         membershipplan.Read(desired, identifierSemantics, caps),
+		RoutineNamesFold:                    routineNamesFold(opts.Dialect),
+		RoutineKindsApart:                   routineKindsApart(opts.Dialect),
 	})
 
 	// Compare common table constraints (CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY).
@@ -526,6 +530,12 @@ func validateDeclaredBeforeComparison(
 	// nothing to plan and report convergence. Refuse instead, here, where
 	// an error can still travel.
 	if err := clickhouserbac.ValidateLive(info.Dialect, desired, database); err != nil {
+		return err
+	}
+	// A grant to PUBLIC on a target where PUBLIC names only a role fails once
+	// the plan runs, unless such a role exists; refuse it before planning.
+	// It goes first: the revoke refusal below reads PUBLIC as every account.
+	if err := publicgrantee.Validate(info.Dialect, desired, database); err != nil {
 		return err
 	}
 	// So does a declared revoke on a table that a grant on the table's

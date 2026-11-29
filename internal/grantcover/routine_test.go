@@ -139,12 +139,57 @@ func TestValidate_FailurePathRoutine(t *testing.T) {
 }
 
 // TestValidate_HappyPathRoutine accepts a revoke on the procedure x where the
-// role holds EXECUTE on the function x alone, which is another routine.
+// role holds EXECUTE on the function x alone, which is another routine. On
+// Oracle it leaves a revoke on a routine alone even where a grant on every
+// routine would keep the privilege: Ptah renders no grant on a routine there,
+// and the renderer's refusal names that, where this one would name a cover.
 func TestValidate_HappyPathRoutine(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		desired *schemamodel.Database
+		current *catalog.Database
+	}{
+		{
+			name: "a grant on the function of the name", dialect: "mysql",
+			desired: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "PROCEDURE")}},
+			current: selecting(routineGrant("r2", "EXECUTE", "FUNCTION")),
+		},
+		{
+			name: "a grant on every routine on Oracle", dialect: "oracle",
+			desired: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "FUNCTION")}},
+			current: readHolding(nil, catalog.WideGrant{Role: "R2", Privilege: "EXECUTE", Grant: "EXECUTE ANY PROCEDURE"}),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := validate(test.dialect, test.desired, test.current)
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestFindOnRoutine_RoutineGrantsUnread reports the routine grants a read
+// established and says it does not know the rest, where the read saw the
+// grants on every table and not those on every routine. A revoke on a table
+// stays known on that read.
+func TestFindOnRoutine_RoutineGrantsUnread(t *testing.T) {
 	c := qt.New(t)
-	desired := &schemamodel.Database{RevokedGrants: []schemamodel.Grant{onX("r2", "EXECUTE", "PROCEDURE")}}
+	current := readHolding(nil,
+		catalog.WideGrant{Role: "r2", Privilege: "EXECUTE", Grant: "EXECUTE ON *.*"},
+		catalog.WideGrant{Role: "r2", Privilege: "SELECT", Grant: "SELECT ON *.*"},
+	)
+	current.RoutineWideGrantsUnread = true
+	target := grantcover.Target{AllPrivileges: listsOf("mysql")}
 
-	err := validate("mysql", desired, selecting(routineGrant("r2", "EXECUTE", "FUNCTION")))
+	covers, known := grantcover.FindOnRoutine(nil, current, "r2", []string{"EXECUTE"}, "FUNCTION", "x", target)
+	onTable, tableKnown := grantcover.Find(nil, current, "r2", []string{"SELECT"}, "t3", target)
 
-	c.Assert(err, qt.IsNil)
+	c.Assert(known, qt.IsFalse)
+	c.Assert(covers, qt.DeepEquals, []grantcover.Cover{{Grantee: "r2", Grant: "EXECUTE ON *.*"}})
+	c.Assert(tableKnown, qt.IsTrue)
+	c.Assert(onTable, qt.DeepEquals, []grantcover.Cover{{Grantee: "r2", Grant: "SELECT ON *.*"}})
 }

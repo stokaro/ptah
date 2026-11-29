@@ -226,3 +226,59 @@ func TestSchemaApplyMySQLFamilyRefusesARoutineRevokeADatabaseGrantKeepsE2E(t *te
 		})
 	}
 }
+
+// Nor can it take EXECUTE that a grant on every database or on a database
+// name pattern gives: MySQL and MariaDB answer the revoke with Error 1403, and
+// the role keeps executing the function. The apply refuses before it changes
+// anything, whether the plan creates the function or it exists, as it refuses
+// a revoke on a table under SELECT ON *.*. In held and want, %[1]s is the
+// database and %[2]s the role.
+func TestSchemaApplyMySQLFamilyRefusesARoutineRevokeAWideGrantKeepsE2E(t *testing.T) {
+	const (
+		everywhere = "EXECUTE ON *.*"
+		pattern    = "EXECUTE ON `%[1]s%%`.*"
+	)
+	tests := []struct {
+		name  string
+		built string
+		held  string
+		want  []string
+	}{
+		{
+			name: "a grant on every database and a function the plan creates", built: "DO 0", held: everywhere,
+			want: []string{"GRANT EXECUTE ON *.* TO `%[2]s`"},
+		},
+		{
+			name: "a grant on every database and a function that exists", built: routineKindRoutines, held: everywhere,
+			want: []string{"GRANT EXECUTE ON *.* TO `%[2]s`"},
+		},
+		{
+			name: "a grant on a database pattern and a function the plan creates", built: "DO 0", held: pattern,
+			want: []string{"GRANT EXECUTE ON `%[1]s%%`.* TO `%[2]s`", "GRANT USAGE ON *.* TO `%[2]s`"},
+		},
+		{
+			name: "a grant on a database pattern and a function that exists", built: routineKindRoutines, held: pattern,
+			want: []string{"GRANT EXECUTE ON `%[1]s%%`.* TO `%[2]s`", "GRANT USAGE ON *.* TO `%[2]s`"},
+		},
+	}
+	for _, engine := range mysqlServerEngines {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				run := newColumnGrantRunIn(c, engine.admin, "rk_wide", test.built, []string{"GRANT " + test.held + " TO %[2]s"})
+				want := make([]string, 0, len(test.want))
+				for _, line := range test.want {
+					want = append(want, fmt.Sprintf(line, run.database, run.role))
+				}
+				cover := fmt.Sprintf("role \"%[2]s\" holds "+test.held+", which covers function x, so a revoke on the function cannot take it",
+					run.database, run.role)
+
+				applied := run.apply(c, routineKindRoutines+"CREATE ROLE %[1]s;\nREVOKE EXECUTE ON FUNCTION x FROM %[1]s;\n", "--auto-approve")
+
+				c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+				c.Assert(applied.Stderr, qt.Contains, cover)
+				c.Assert(roleGrantLines(c, run.scratch.admin, run.role), qt.DeepEquals, want)
+			})
+		}
+	}
+}

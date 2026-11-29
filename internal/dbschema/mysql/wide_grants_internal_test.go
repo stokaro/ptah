@@ -42,6 +42,7 @@ func mysqlUserColumns(names ...string) dbtest.QueryResult {
 var mysqlBaseColumns = []string{
 	"Select_priv", "Insert_priv", "Update_priv", "Delete_priv", "Create_priv", "Drop_priv",
 	"References_priv", "Index_priv", "Alter_priv", "Create_view_priv", "Show_view_priv", "Trigger_priv",
+	"Execute_priv", "Alter_routine_priv",
 }
 
 // openWideGrantCatalog is a catalog answering readWideGrants with columns and
@@ -59,14 +60,14 @@ func openWideGrantCatalog(c *qt.C, columns, users dbtest.QueryResult) (*Reader, 
 }
 
 // TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase reads one row per
-// privilege a role or a login on host % holds in mysql.user, and an empty
-// list where none does. Delete_history_priv is not asked for on a server
-// without it.
+// table or routine privilege a role or a login on host % holds in mysql.user,
+// and an empty list where none does. Delete_history_priv is not asked for on
+// a server without it.
 func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
-	held := func(name string, selects, alters bool) []driver.Value {
+	held := func(name string, columns ...string) []driver.Value {
 		values := []driver.Value{name}
 		for _, column := range mysqlBaseColumns {
-			values = append(values, map[string]bool{"Select_priv": selects, "Alter_priv": alters}[column])
+			values = append(values, slices.Contains(columns, column))
 		}
 		return values
 	}
@@ -78,11 +79,19 @@ func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
 		{name: "none", want: make([]catalog.WideGrant, 0)},
 		{
 			name:  "two roles",
-			users: [][]driver.Value{held("r_all", true, true), held("r_read", true, false)},
+			users: [][]driver.Value{held("r_all", "Select_priv", "Alter_priv"), held("r_read", "Select_priv")},
 			want: []catalog.WideGrant{
 				{Role: "r_all", Privilege: "SELECT", Grant: "SELECT ON *.*"},
 				{Role: "r_all", Privilege: "ALTER", Grant: "ALTER ON *.*"},
 				{Role: "r_read", Privilege: "SELECT", Grant: "SELECT ON *.*"},
+			},
+		},
+		{
+			name:  "the routine privileges",
+			users: [][]driver.Value{held("r_run", "Execute_priv", "Alter_routine_priv")},
+			want: []catalog.WideGrant{
+				{Role: "r_run", Privilege: "EXECUTE", Grant: "EXECUTE ON *.*"},
+				{Role: "r_run", Privilege: "ALTER ROUTINE", Grant: "ALTER ROUTINE ON *.*"},
 			},
 		},
 	}
@@ -92,10 +101,11 @@ func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
 			reader, queries := openWideGrantCatalog(c, mysqlUserColumns(mysqlBaseColumns...),
 				dbtest.QueryResult{Columns: append([]string{"user"}, mysqlBaseColumns...), Rows: test.users})
 
-			got, err := reader.readWideGrants(t.Context(), grantSource{})
+			got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(routinesUnread, qt.IsFalse)
 			c.Assert(*queries, qt.HasLen, 2)
 			c.Assert((*queries)[1], qt.Not(qt.Contains), "Delete_history_priv")
 			c.Assert((*queries)[1], qt.Contains, "WHERE u.host = '%'")
@@ -104,17 +114,69 @@ func TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase(t *testing.T) {
 }
 
 // TestReadWideGrants_PartOfMySQLUserIsNotKnown returns nil, and does not read
-// mysql.user, when information_schema lists only some of its privilege
+// mysql.user, when information_schema lists only some of its table privilege
 // columns: the account may read those alone, and the rest could hold a grant.
+// The routine columns being there changes nothing.
 func TestReadWideGrants_PartOfMySQLUserIsNotKnown(t *testing.T) {
 	c := qt.New(t)
-	reader, queries := openWideGrantCatalog(c, mysqlUserColumns("Select_priv", "Insert_priv"), dbtest.QueryResult{})
+	reader, queries := openWideGrantCatalog(c, mysqlUserColumns("Select_priv", "Insert_priv", "Execute_priv", "Alter_routine_priv"), dbtest.QueryResult{})
 
-	got, err := reader.readWideGrants(t.Context(), grantSource{})
+	got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.IsNil)
+	c.Assert(routinesUnread, qt.IsFalse)
 	c.Assert(*queries, qt.HasLen, 1)
+}
+
+// TestReadWideGrants_HiddenRoutineColumnsKeepTheTableGrants reads the grants
+// on every table where information_schema lists every table privilege column
+// and not each routine column, and reports the routine grants unread: a read
+// of the rest establishes no role executes every routine. A routine column it
+// lists is read.
+func TestReadWideGrants_HiddenRoutineColumnsKeepTheTableGrants(t *testing.T) {
+	tableColumns := mysqlBaseColumns[:len(mysqlBaseColumns)-2]
+	row := func(name string, values ...bool) []driver.Value {
+		row := []driver.Value{name}
+		for _, value := range values {
+			row = append(row, value)
+		}
+		return row
+	}
+	tests := []struct {
+		name    string
+		columns []string
+		users   [][]driver.Value
+		want    []catalog.WideGrant
+	}{
+		{
+			name:    "no routine column",
+			columns: tableColumns,
+			users:   [][]driver.Value{row("r_read", true, false, false, false, false, false, false, false, false, false, false, false)},
+			want:    []catalog.WideGrant{{Role: "r_read", Privilege: "SELECT", Grant: "SELECT ON *.*"}},
+		},
+		{
+			name:    "EXECUTE alone",
+			columns: append(slices.Clone(tableColumns), "Execute_priv"),
+			users:   [][]driver.Value{row("r_run", false, false, false, false, false, false, false, false, false, false, false, false, true)},
+			want:    []catalog.WideGrant{{Role: "r_run", Privilege: "EXECUTE", Grant: "EXECUTE ON *.*"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			reader, queries := openWideGrantCatalog(c, mysqlUserColumns(test.columns...),
+				dbtest.QueryResult{Columns: append([]string{"user"}, test.columns...), Rows: test.users})
+
+			got, routinesUnread, err := reader.readWideGrants(t.Context(), grantSource{})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(routinesUnread, qt.IsTrue)
+			c.Assert(*queries, qt.HasLen, 2)
+			c.Assert((*queries)[1], qt.Not(qt.Contains), "Alter_routine_priv")
+		})
+	}
 }
 
 // openDatabaseRowCatalog is a catalog answering readDatabaseRows with

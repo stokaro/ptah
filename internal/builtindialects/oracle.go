@@ -56,6 +56,9 @@ func oracle() descriptor.Dialect {
 		// A REVOKE on a table takes only a grant on the table, and one of a
 		// privilege the role holds there through no grant fails with
 		// ORA-01927: measured on 23.26.3, also under SELECT ANY TABLE.
+		// RoutineRevokeTakesOnlyRoutineGrants stays false: the renderer
+		// refuses a grant or a revoke on a routine, and a declared revoke
+		// on one has to reach that refusal.
 		TableRevokeTakesOnlyTableGrants: true,
 		// Oracle has no statement that takes only the grant option: `REVOKE
 		// GRANT OPTION FOR SELECT ON t FROM u` answers ORA-00990, and `REVOKE

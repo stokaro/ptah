@@ -153,6 +153,11 @@ type GrantOptions struct {
 	// grant on that table and fails where the grantee holds none there; see
 	// [ptah.run/core/platform.TableRevokeTakesOnlyTableGrants].
 	TableRevokesTakeOnlyTableGrants bool
+	// RoutineRevokesTakeOnlyRoutineGrants says a REVOKE on a function or a
+	// procedure takes only a grant on that routine and fails where the
+	// grantee holds none there; see
+	// [ptah.run/core/platform.RoutineRevokeTakesOnlyRoutineGrants].
+	RoutineRevokesTakeOnlyRoutineGrants bool
 	// AllPrivileges is what the privilege keyword ALL grants on each object
 	// kind of the target; see [ptah.run/core/platform/descriptor.AllPrivileges].
 	// The zero value takes the PostgreSQL lists.
@@ -258,8 +263,13 @@ func GrantsWithOptions(
 	}
 	revokeUnmatchedDeclarations(desired, database, databaseGrantMapForRemovals, lists, sequences,
 		createdGrants{
-			tablesTakeOnlyTableGrants: options.TableRevokesTakeOnlyTableGrants, desired: desired, database: database, all: lists.target,
-			memberships: options.Memberships, semantics: target,
+			tablesTakeOnlyTableGrants:     options.TableRevokesTakeOnlyTableGrants,
+			routinesTakeOnlyRoutineGrants: options.RoutineRevokesTakeOnlyRoutineGrants,
+			desired:                       desired,
+			database:                      database,
+			all:                           lists.target,
+			memberships:                   options.Memberships,
+			semantics:                     target,
 		},
 		diff, semantics)
 	read.planDenies(desired, diff)
@@ -1074,9 +1084,10 @@ func revokeUnmatchedDeclarations(
 // createdGrants says which declared revokes on objects a plan creates have a
 // privilege to take.
 type createdGrants struct {
-	tablesTakeOnlyTableGrants bool
-	desired                   *schemamodel.Database
-	database                  *catalog.Database
+	tablesTakeOnlyTableGrants     bool
+	routinesTakeOnlyRoutineGrants bool
+	desired                       *schemamodel.Database
+	database                      *catalog.Database
 	// all is what ALL grants on each object kind of the target: a revoke of
 	// ALL on a table names what it grants on a table.
 	all descriptor.AllPrivileges
@@ -1099,23 +1110,22 @@ type createdGrants struct {
 // server then answers for the role, where a revoke left out would leave the
 // privilege in place with a plan that reads as synced.
 //
-// A function or a procedure the plan creates is the same on those targets: it
-// holds no grant before a GRANT in the plan gives it one, and MySQL and
-// MariaDB answer a REVOKE on it with Error 1403. A grant on a routine of the
-// other kind, which shares the name, is no grant on it. PostgreSQL gives
-// PUBLIC EXECUTE on a function it creates and takes a revoke of a privilege
-// nobody holds, so there every revoke is planned.
+// A function or a procedure the plan creates is the same where a REVOKE on a
+// routine takes only a grant on that routine: it holds no grant before a GRANT
+// in the plan gives it one, and MySQL and MariaDB answer a REVOKE on it with
+// Error 1403. A grant on a routine of the other kind, which shares the name,
+// is no grant on it. PostgreSQL gives PUBLIC EXECUTE on a function it creates
+// and takes a revoke of a privilege nobody holds, so there every revoke is
+// planned. So is one on Oracle, whose renderer refuses a revoke on a routine:
+// left out, the declaration would apply in silence.
 func (g createdGrants) needsRevoke(ref difftypes.GrantRef) bool {
-	if !g.tablesTakeOnlyTableGrants {
-		return true
-	}
 	target := grantcover.Target{AllPrivileges: g.all, Semantics: g.semantics, Memberships: g.memberships}
 	var covers []grantcover.Cover
 	var known bool
-	switch kind := strings.ToUpper(ref.ObjectType); kind {
-	case "TABLE":
+	switch kind := strings.ToUpper(ref.ObjectType); {
+	case kind == "TABLE" && g.tablesTakeOnlyTableGrants:
 		covers, known = grantcover.Find(g.desired, g.database, ref.Role, []string{ref.Privilege}, ref.ObjectName, target)
-	case "FUNCTION", "PROCEDURE":
+	case (kind == "FUNCTION" || kind == "PROCEDURE") && g.routinesTakeOnlyRoutineGrants:
 		covers, known = grantcover.FindOnRoutine(g.desired, g.database, ref.Role, []string{ref.Privilege}, kind, ref.ObjectName, target)
 	default:
 		return true

@@ -162,9 +162,10 @@ type Database struct {
 	// WideGrants are the table privileges a role holds on every table, or on
 	// every table of one schema, through a grant that names no table, such as
 	// MySQL's `GRANT SELECT ON *.*`, Oracle's SELECT ANY TABLE, or Oracle's
-	// SELECT ANY TABLE ON SCHEMA. On MySQL and MariaDB they include those of a
-	// login on host %, read as a role's. A REVOKE on one table takes none of
-	// them.
+	// SELECT ANY TABLE ON SCHEMA. On MySQL and MariaDB they hold the routine
+	// privileges too, EXECUTE and ALTER ROUTINE, which `GRANT EXECUTE ON *.*`
+	// gives on every routine, and those of a login on host %, read as a
+	// role's. A REVOKE on one table or one routine takes none of them.
 	// Nil means the reader does not establish them, and an empty non-nil slice
 	// means it read them and found none.
 	WideGrants []WideGrant `json:"-"`
@@ -175,6 +176,13 @@ type Database struct {
 	// one schema. Each grant WideGrants holds is held, and a grant missing
 	// from it may be held too.
 	WideGrantsPartial bool `json:"-"`
+
+	// RoutineWideGrantsUnread reports a read that established the grants on
+	// every table WideGrants describes and not the ones on every routine: a
+	// MySQL or MariaDB account that may read the table privilege columns of
+	// mysql.user and not EXECUTE or ALTER ROUTINE. The routine privileges
+	// WideGrants holds are held, and one missing from it may be held too.
+	RoutineWideGrantsUnread bool `json:"-"`
 
 	// RoutinePrivileges are the privileges granted on the routines of the
 	// databases the read describes, to every account, where a reader reads
@@ -1891,14 +1899,15 @@ type RoleMembership struct {
 	SetOption     *bool `json:"set_option,omitempty"`
 }
 
-// WideGrant is one table privilege a role holds on every table through one
-// grant wider than the database a read describes.
+// WideGrant is one table or routine privilege a role holds on every table or
+// routine through one grant wider than the database a read describes.
 type WideGrant struct {
 	// Role is the grantee, as the read reports it. PUBLIC gives the
 	// privilege to every role.
 	Role string `json:"role"`
-	// Privilege is the table privilege the grant gives, as a GRANT on a table
-	// names it: SELECT for both `GRANT SELECT ON *.*` and SELECT ANY TABLE.
+	// Privilege is the privilege the grant gives, as a GRANT on a table or a
+	// routine names it: SELECT for both `GRANT SELECT ON *.*` and SELECT ANY
+	// TABLE, and EXECUTE for `GRANT EXECUTE ON *.*`.
 	Privilege string `json:"privilege"`
 	// Grant is what the server grants, in the words a REVOKE of it uses:
 	// "SELECT ON *.*", "SELECT ANY TABLE" or "SELECT ANY TABLE ON SCHEMA APP".

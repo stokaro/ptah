@@ -19,10 +19,7 @@ import (
 // database with both revoked from qpr and UPDATE from qpo, and pvu holds
 // SELECT on every database. Every other question goes to next.
 func partiallyRevoked(next dbtest.QueryHandler) dbtest.QueryHandler {
-	columns := []string{
-		"Select_priv", "Insert_priv", "Update_priv", "Delete_priv", "Create_priv", "Drop_priv",
-		"References_priv", "Index_priv", "Alter_priv", "Create_view_priv", "Show_view_priv", "Trigger_priv",
-	}
+	columns := mysqlUserPrivilegeColumns
 	present := make([][]driver.Value, 0, len(columns))
 	for _, column := range columns {
 		present = append(present, []driver.Value{column})
@@ -158,6 +155,7 @@ func rowInAnotherCase(next dbtest.QueryHandler) dbtest.QueryHandler {
 		{marker: "SELECT column_name", result: dbtest.QueryResult{Columns: []string{"column_name"}, Rows: [][]driver.Value{
 			{"Select_priv"}, {"Insert_priv"}, {"Update_priv"}, {"Delete_priv"}, {"Create_priv"}, {"Drop_priv"},
 			{"References_priv"}, {"Index_priv"}, {"Alter_priv"}, {"Create_view_priv"}, {"Show_view_priv"}, {"Trigger_priv"},
+			{"Execute_priv"}, {"Alter_routine_priv"},
 		}}},
 		{marker: "information_schema.SCHEMA_PRIVILEGES", result: dbtest.QueryResult{
 			Columns: []string{"role_name", "object_schema", "object_name", "column_name", "privilege", "grantable", "object_type"},

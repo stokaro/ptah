@@ -5,7 +5,8 @@
 // that table ([platform.TableRevokeTakesOnlyTableGrants]): there such a
 // revoke cannot take the privilege, and the server refuses it when the role
 // holds nothing on the table itself. A REVOKE on a function or a procedure
-// takes only a grant on that routine on the same targets: measured on MySQL
+// takes only a grant on that routine where
+// [platform.RoutineRevokeTakesOnlyRoutineGrants] says so: measured on MySQL
 // 8.4.13 and MariaDB 11.8.9, with the role holding EXECUTE on the routine's
 // database and nothing on the routine, REVOKE EXECUTE ON FUNCTION fails with
 // Error 1403.
@@ -125,7 +126,9 @@ func Find(
 // than role holds, or desired declares for one. ALL in privileges names what
 // ALL grants on a routine of that kind. The routine's name compares without
 // regard to case, as the MySQL family compares a routine's name, and a grant
-// on ROUTINE names a routine of either kind.
+// on ROUTINE names a routine of either kind. known is also false where the
+// read established the grants on every table and not those on every routine
+// ([catalog.Database.RoutineWideGrantsUnread]).
 func FindOnRoutine(
 	desired *schemamodel.Database, current *catalog.Database, role string, privileges []string, kind, routine string, target Target,
 ) (covers []Cover, known bool) {
@@ -172,7 +175,8 @@ func find(
 	} else {
 		covers = append(covers, routineCovers(desired, current, privileges, object.kind, table, spelled, scope, others)...)
 	}
-	return covers, current.WideGrants != nil && !current.WideGrantsPartial
+	known = current.WideGrants != nil && !current.WideGrantsPartial
+	return covers, known && (object.kind == tableKind || !current.RoutineWideGrantsUnread)
 }
 
 // tableKind is the object kind of a revoke on a table or a view.
@@ -202,6 +206,16 @@ func revokedObjectOf(revoke schemamodel.Grant) (revokedObject, bool) {
 	default:
 		return revokedObject{}, false
 	}
+}
+
+// takesOnlyItsOwnGrants reports whether a REVOKE on the object takes only a
+// grant on it on dialect: [platform.TableRevokeTakesOnlyTableGrants] for a
+// table, [platform.RoutineRevokeTakesOnlyRoutineGrants] for a routine.
+func (o revokedObject) takesOnlyItsOwnGrants(dialect string) bool {
+	if o.kind == tableKind {
+		return platform.TableRevokeTakesOnlyTableGrants(dialect)
+	}
+	return platform.RoutineRevokeTakesOnlyRoutineGrants(dialect)
 }
 
 // noun is the word a refusal uses for the object's kind: "table",
@@ -652,15 +666,18 @@ func planned(declared schemamodel.Grant, current *catalog.Database, privileges [
 	return strings.Join(added, ", ")
 }
 
-// Validate refuses each declared revoke on a table or a routine that a grant
-// wider than it keeps, on a target where a REVOKE on a table takes only a
-// grant on that table, and returns nil on every other target. The revoke is
-// refused whether the plan creates the object or it exists: on an existing
-// one the plan finds nothing under its name to revoke and reads as synced,
-// and the role or a member of it keeps the privilege. Measured on MySQL
-// 8.4.13: with `GRANT EXECUTE ON * TO r` and `REVOKE EXECUTE ON FUNCTION f
-// FROM r` declared, a plan without the refusal grants EXECUTE on the
-// database, reads as synced after the apply, and r executes f.
+// Validate refuses each declared revoke on a table that a grant wider than it
+// keeps, on a target where a REVOKE on a table takes only a grant on that
+// table, and each declared revoke on a routine that a grant wider than it
+// keeps, on a target where a REVOKE on a routine takes only a grant on that
+// routine ([platform.RoutineRevokeTakesOnlyRoutineGrants]). It returns nil
+// for every other revoke. The revoke is refused whether the plan creates the
+// object or it exists: on an existing one the plan finds nothing under its
+// name to revoke and reads as synced, and the role or a member of it keeps
+// the privilege. Measured on MySQL 8.4.13: with `GRANT EXECUTE ON * TO r`
+// and `REVOKE EXECUTE ON FUNCTION f FROM r` declared, a plan without the
+// refusal grants EXECUTE on the database, reads as synced after the apply,
+// and r executes f.
 //
 // A revoke is refused too where the revoke's principal, or a holder of it
 // through the memberships the plan keeps, is a principal whose privileges the
@@ -678,13 +695,13 @@ func planned(declared schemamodel.Grant, current *catalog.Database, privileges [
 //
 // target is what [Find] reads, for dialect.
 func Validate(dialect string, desired *schemamodel.Database, current *catalog.Database, target Target) error {
-	if !platform.TableRevokeTakesOnlyTableGrants(dialect) || desired == nil || current == nil {
+	if desired == nil || current == nil {
 		return nil
 	}
 	var problems []error
 	for _, revoke := range desired.RevokedGrants {
 		object, named := revokedObjectOf(revoke)
-		if !named {
+		if !named || !object.takesOnlyItsOwnGrants(dialect) {
 			continue
 		}
 		role := target.Semantics.StoredName(revoke.Role)

@@ -15,14 +15,24 @@ import (
 	"ptah.run/internal/dbschema/mysql"
 )
 
+// mysqlUserPrivilegeColumns are the privilege columns of mysql.user a read of
+// the grants on every database asks for, on a server that has each of them.
+var mysqlUserPrivilegeColumns = []string{
+	"Select_priv", "Insert_priv", "Update_priv", "Delete_priv", "Create_priv", "Drop_priv",
+	"References_priv", "Index_priv", "Alter_priv", "Create_view_priv", "Show_view_priv", "Trigger_priv",
+	"Execute_priv", "Alter_routine_priv",
+}
+
 // wideGrantsOf answers the reads of wide grants: lc2_r holds SELECT on every
 // database, and the read of grants on a database pattern returns patterns, or
 // fails with patternErr where it is set. Every other question goes to next.
 func wideGrantsOf(patterns [][]driver.Value, patternErr error, next dbtest.QueryHandler) dbtest.QueryHandler {
-	columns := []string{
-		"Select_priv", "Insert_priv", "Update_priv", "Delete_priv", "Create_priv", "Drop_priv",
-		"References_priv", "Index_priv", "Alter_priv", "Create_view_priv", "Show_view_priv", "Trigger_priv",
-	}
+	return wideGrantsSeeing(mysqlUserPrivilegeColumns, patterns, patternErr, next)
+}
+
+// wideGrantsSeeing is [wideGrantsOf] for an account that sees columns of
+// mysql.user and no other privilege column.
+func wideGrantsSeeing(columns []string, patterns [][]driver.Value, patternErr error, next dbtest.QueryHandler) dbtest.QueryHandler {
 	present := make([][]driver.Value, 0, len(columns))
 	held := []driver.Value{"lc2_r"}
 	for _, column := range columns {
@@ -48,9 +58,11 @@ func wideGrantsOf(patterns [][]driver.Value, patternErr error, next dbtest.Query
 // pattern that reaches the database as a wide grant on it, beside the grants
 // on every database, even where a row the server applies before it shadows
 // it, since a revoke under it would come back once that row is gone. The
-// database's own row is a grant on the database, not a wide one. A row the
-// pattern does not reach, and a privilege no grant on a table names, are left
-// out. A read of the pattern grants that the
+// database's own row is a grant on the database, not a wide one. EXECUTE and
+// ALTER ROUTINE are reported as a table privilege is, since a revoke on one
+// routine takes neither. A row the pattern does not reach, and a privilege no
+// grant on a table or a routine names, such as CREATE ROUTINE, are left out. A
+// read of the pattern grants that the
 // server refuses leaves the grants on every database and marks the wide grants
 // partial: a revoke under a pattern grant the read could not see is then
 // planned, and the server answers for the role.
@@ -93,7 +105,18 @@ func TestReader_ReadsGrantsOnADatabasePattern(t *testing.T) {
 			},
 		},
 		{
-			name:     "a privilege no grant on a table names",
+			name: "the routine privileges, which a revoke on one routine cannot take",
+			patterns: [][]driver.Value{
+				{"lc2_r", "R%", "ALTER ROUTINE"}, {"lc2_r", "R%", "CREATE ROUTINE"}, {"lc2_r", "R%", "EXECUTE"},
+			},
+			want: []catalog.WideGrant{
+				everywhere,
+				{Role: "lc2_r", Privilege: "ALTER ROUTINE", Grant: "ALTER ROUTINE ON `R%`.*", Schema: "R_LC"},
+				{Role: "lc2_r", Privilege: "EXECUTE", Grant: "EXECUTE ON `R%`.*", Schema: "R_LC"},
+			},
+		},
+		{
+			name:     "a privilege no grant on a table or a routine names",
 			patterns: [][]driver.Value{{"lc2_r", "R%", "EVENT"}, {"lc2_r", "R%", "insert"}},
 			want: []catalog.WideGrant{
 				everywhere,
@@ -119,8 +142,33 @@ func TestReader_ReadsGrantsOnADatabasePattern(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.WideGrants, qt.DeepEquals, test.want)
 			c.Assert(got.WideGrantsPartial, qt.Equals, test.wantPartial)
+			c.Assert(got.RoutineWideGrantsUnread, qt.IsFalse)
 		})
 	}
+}
+
+// TestReader_ReadsTheTableGrantsOfAnAccountThatCannotSeeTheRoutineColumns
+// keeps the grants on every table, and the pattern grants, where the account
+// sees every table privilege column of mysql.user and not EXECUTE and ALTER
+// ROUTINE, and reports the routine grants unread: a revoke on a table keeps a
+// known cover, and one on a routine does not.
+func TestReader_ReadsTheTableGrantsOfAnAccountThatCannotSeeTheRoutineColumns(t *testing.T) {
+	c := qt.New(t)
+	columns := mysqlUserPrivilegeColumns[:len(mysqlUserPrivilegeColumns)-2]
+	session := dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants,
+		wideGrantsSeeing(columns, [][]driver.Value{{"lc2_r", "R%", "EXECUTE"}}, nil,
+			foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
+	db := dbtest.Open(t, session)
+
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.WideGrants, qt.DeepEquals, []catalog.WideGrant{
+		{Role: "lc2_r", Privilege: "SELECT", Grant: "SELECT ON *.*"},
+		{Role: "lc2_r", Privilege: "EXECUTE", Grant: "EXECUTE ON `R%`.*", Schema: "R_LC"},
+	})
+	c.Assert(got.WideGrantsPartial, qt.IsFalse)
+	c.Assert(got.RoutineWideGrantsUnread, qt.IsTrue)
 }
 
 // TestReader_ReadsGrantsOnADatabasePattern_FailurePath fails the read where

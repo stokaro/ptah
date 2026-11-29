@@ -100,6 +100,20 @@ type Dialect struct {
 	// a role either holds, keeps the privilege, and a REVOKE on the table
 	// cannot take it away.
 	TableRevokeTakesOnlyTableGrants bool `json:"table_revoke_takes_only_table_grants,omitempty"`
+	// RoutineRevokeTakesOnlyRoutineGrants reports that a REVOKE on a function
+	// or a procedure takes only a privilege granted on that routine, and that
+	// the engine refuses one of a privilege the grantee holds nowhere on the
+	// routine. A grant on the routine's database or on every routine keeps the
+	// privilege, as for a table. A target whose renderer spells no grant on a
+	// routine leaves it false, so a declared revoke on one reaches the
+	// renderer's refusal rather than being left out of the plan.
+	RoutineRevokeTakesOnlyRoutineGrants bool `json:"routine_revoke_takes_only_routine_grants,omitempty"`
+	// PublicNamesARole reports that the engine has no grantee every account
+	// holds: PUBLIC in a GRANT names a role of that name, and the statement
+	// fails where no such role exists. A declared grant to PUBLIC is refused
+	// before planning unless the schema declares a role named PUBLIC or the
+	// database holds one.
+	PublicNamesARole bool `json:"public_names_a_role,omitempty"`
 	// ColumnPrivilegeBySpelling reports that a privilege on a column, held
 	// through a role, serves only a statement that spells the column the way
 	// the GRANT did, although the engine compares column names without case
