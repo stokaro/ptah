@@ -1,11 +1,11 @@
 package revisiontable
 
 import (
-	"net/url"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/schemaselection"
 )
 
 // AtlasSchema is the schema the Atlas surface keeps its revision table
@@ -105,9 +105,5 @@ func urlNamesDatabase(databaseURL string) bool {
 // A URL that does keeps its bookkeeping there, which is the distinction the
 // rest of this surface calls schema scope as opposed to realm scope.
 func urlPinsSchema(databaseURL string) bool {
-	parsed, err := url.Parse(databaseURL)
-	if err != nil {
-		return false
-	}
-	return strings.TrimSpace(parsed.Query().Get("search_path")) != ""
+	return schemaselection.FromURL(databaseURL).Raw != ""
 }

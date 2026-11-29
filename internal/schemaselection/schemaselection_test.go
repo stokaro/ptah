@@ -3,6 +3,7 @@ package schemaselection_test
 import (
 	"database/sql/driver"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -110,6 +111,33 @@ func TestFromURLScope(t *testing.T) {
 			want:   "",
 		},
 		{
+			// pgx reads the query as libpq does and sends a plus sign as
+			// itself, so the session selects the schema a+b.
+			name:   "a plus sign is a plus sign, as the driver sends it",
+			rawURL: "postgres://localhost/dev?search_path=a+b",
+			want:   "a+b",
+		},
+		{
+			name:   "an escaped plus sign is a plus sign",
+			rawURL: "postgres://localhost/dev?search_path=a%2Bb",
+			want:   "a+b",
+		},
+		{
+			name:   "an escaped space is a space",
+			rawURL: "postgres://localhost/dev?search_path=a%20b",
+			want:   "a b",
+		},
+		{
+			name:   "of two search_path parameters the driver sends the last",
+			rawURL: "postgres://localhost/dev?search_path=a&search_path=b",
+			want:   "b",
+		},
+		{
+			name:   "an escaped parameter name is the same parameter",
+			rawURL: "postgres://localhost/dev?search%5Fpath=app",
+			want:   "app",
+		},
+		{
 			name:   "MySQL scopes nothing even with a search_path parameter",
 			rawURL: "mysql://root@localhost:3306/dev?search_path=public",
 			want:   "",
@@ -190,6 +218,21 @@ func TestFromURLRawSurvivesAValueThatScopesNothing(t *testing.T) {
 			c.Assert(selection.Scope, qt.Equals, test.wantScope)
 		})
 	}
+}
+
+// TestFromParsedURL_ReadsTheValueTheDriverSends reads a URL the connector has
+// already parsed. A plus sign stays a plus sign and the last search_path wins,
+// as pgx sends them, so the schema the connection resolves and the schema the
+// session selects are one schema.
+func TestFromParsedURL_ReadsTheValueTheDriverSends(t *testing.T) {
+	c := qt.New(t)
+	parsed, err := url.Parse("postgres://localhost/dev?search_path=a+b&sslmode=disable&search_path=c+d")
+	c.Assert(err, qt.IsNil)
+
+	selection := schemaselection.FromParsedURL(parsed)
+
+	c.Assert(selection.Raw, qt.Equals, "c+d")
+	c.Assert(selection.Scope, qt.Equals, "c+d")
 }
 
 // TestResolveAsksTheServer covers the other fact: what the session landed in,

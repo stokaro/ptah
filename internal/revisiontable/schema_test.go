@@ -90,6 +90,13 @@ func TestApplyAtlasRevisionsSchemaDefault(t *testing.T) {
 			want: "atlas_schema_revisions",
 		},
 		{
+			// The driver sends the plus sign as itself, so the session selects
+			// the schema "+"; read as a space, the value would be empty.
+			name: "a search_path of a plus sign counts as pinned",
+			url:  "postgres://localhost:5432/app?sslmode=disable&search_path=+",
+			want: "",
+		},
+		{
 			name:     "an explicit value is never overridden",
 			resolved: "custom_revisions",
 			url:      "postgres://localhost:5432/app?sslmode=disable",

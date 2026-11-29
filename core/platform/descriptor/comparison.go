@@ -2,9 +2,9 @@ package descriptor
 
 // Comparison states facts about an engine that comparing a declared schema
 // with the catalog it is applied to depends on. migration/schemadiff,
-// internal/indexbacking, internal/foreignkeyscope, internal/dbexprprobe and
-// internal/tableidentity read it and check the enumerated values
-// when they do. The zero value is an engine with none of these properties.
+// internal/indexbacking, internal/foreignkeyscope, internal/dbexprprobe,
+// internal/storedbody and internal/tableidentity read it and check the
+// enumerated values when they do. The zero value is an engine with none of these properties.
 type Comparison struct {
 	// ForeignKeysOutside reports that a foreign key may name a table outside
 	// the schemas a description holds, and the engine accepts it; an
@@ -71,6 +71,13 @@ type Comparison struct {
 	// RewritesRoutineBodies reports that the server stores a routine body in
 	// a form of its own, reflowed and qualified, rather than as written.
 	RewritesRoutineBodies bool `json:"rewrites_routine_bodies,omitempty"`
+	// StoredRoutineBodyNamesDatabase reports that the server stores a routine
+	// body with each relation it names qualified by the routine's database, and
+	// each relation a constant casts to REGCLASS as the relation's OID. A read
+	// takes that qualifier off and writes each such OID as the name of its
+	// relation, so two databases that hold one routine read the same body, and
+	// a plan written from a read runs on another database.
+	StoredRoutineBodyNamesDatabase bool `json:"stored_routine_body_names_database,omitempty"`
 	// ProbesSQLStandardBodies reports that a routine probe may carry a
 	// declared SQL-standard body, `BEGIN ATOMIC ... END` or `RETURN
 	// expression`. The server keeps such a body parsed and prints it with

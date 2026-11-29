@@ -21,8 +21,12 @@ import (
 // methods. The rows are keyed by the constants those switches compared with,
 // so a descriptor that drifts from the switch it replaced fails here by name.
 func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
+	// The PostgreSQL family and Oracle name a sequence in GRANT as they name
+	// a table, measured on PostgreSQL 19, CockroachDB v26.4.1, YugabyteDB
+	// 2026.1.2 and Oracle 23.26.3. No switch preceded it.
 	postgresFamily := descriptor.Conversion{
 		OwnedSequences:            true,
+		SequenceGrantsByName:      true,
 		ImplicitRoutineGrants:     true,
 		IndexTypeIsMethod:         true,
 		RowLevelSecurity:          true,
@@ -35,9 +39,6 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	postgres := postgresFamily
 	postgres.DefaultSchemaUsage = true
 	postgres.DefaultSchemaComment = "standard public schema"
-	// PostgreSQL and Oracle name a sequence in GRANT as they name a table,
-	// measured on PostgreSQL 19 and Oracle 23.26.3. No switch preceded it.
-	postgres.SequenceGrantsByName = true
 	mysqlFamily := descriptor.Conversion{
 		PropertyShortcuts:    true,
 		SerialForeignKeyType: "INT",

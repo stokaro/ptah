@@ -246,21 +246,10 @@ CREATE FUNCTION b() RETURNS int LANGUAGE sql AS $$ SELECT a() $$;
 }
 
 // TestReplayCleanupProcedureHistoryE2E_HappyPath replays the history
-// stokaro/ptah#6568 reports, a procedure that writes a table, and empties the
-// shadow database afterward on both engines. On CockroachDB the comparison
-// that follows reports drift, because the server qualifies the procedure body
-// with the database's name (stokaro/ptah#6581); the row pins that exit status
-// so the cleanup's success is not read from it.
+// stokaro/ptah#6568 reports, a procedure that writes a table, finds no drift
+// and empties the shadow database afterward on both engines.
 func TestReplayCleanupProcedureHistoryE2E_HappyPath(t *testing.T) {
-	tests := []struct {
-		name     string
-		engine   dbtarget.Engine
-		wantExit int
-	}{
-		{name: "CockroachDB", engine: dbtarget.CockroachDB, wantExit: 1},
-		{name: "PostgreSQL", engine: dbtarget.PostgreSQL, wantExit: 0},
-	}
-	for _, test := range tests {
+	for _, test := range replayCleanupEngines {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
@@ -273,7 +262,7 @@ CREATE PROCEDURE pc() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO p VALUES (1); END
 				"migrations", "drift", "--db-url", replay.targetURL,
 				"--migrations-dir", filepath.Join(replay.dir, "migrations"), "--shadow-db", replay.shadowURL, "--trust-replay-sql")
 
-			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stdout+got.Stderr, qt.Not(qt.Contains), "empty the database after the replay")
 			c.Assert(userObjects(c, ctx, replay.shadow), qt.Equals, 0)
 		})

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
-	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/schemaselection"
 )
 
@@ -104,14 +103,10 @@ func urlWithoutSearchPath(dbURL, dialect string, err error) (string, bool) {
 	if strings.TrimSpace(schemaselection.FromURL(dbURL).Raw) == "" {
 		return "", false
 	}
-	parsed, parseErr := atlasurl.Parse(dbURL)
-	if parseErr != nil {
-		return "", false
-	}
-	query := parsed.Query()
-	query.Del(searchPathParameter)
-	parsed.RawQuery = query.Encode()
-	return parsed.String(), true
+	// The rest of the query is kept as written: re-encoded through
+	// url.Values, a space escaped as %20 comes back as a plus sign, which the
+	// driver sends as a plus sign.
+	return removeQueryParameters(dbURL, schemaselection.IsSearchPathKey), true
 }
 
 // searchPathParameter is the startup parameter a schema selection travels in.
