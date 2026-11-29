@@ -131,7 +131,8 @@ func TestCompare_GeneratedNameCheck_NotPaired(t *testing.T) {
 // enabled without validating the rows the table held. The two are one CHECK
 // in another state, so the plan enables it and adds and drops nothing. Left
 // unpaired, the declared CHECK is added again, which the rows the disabled
-// CHECK let in refuse with ORA-02293.
+// CHECK let in refuse with ORA-02293. The validation carries the condition, so the
+// statement finds the CHECK in an account where the server named it otherwise.
 func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 	tests := []struct {
 		name string
@@ -152,7 +153,9 @@ func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
-			c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{TableName: "APP.THINGS", Name: "SYS_C008933"}})
+			c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
+				TableName: "APP.THINGS", Name: "SYS_C008933", Type: "CHECK", GeneratedName: true, CheckExpression: "id > 0",
+			}})
 		})
 	}
 }

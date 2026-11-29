@@ -1061,3 +1061,14 @@ v0.37.1 ptah.run/core/platform/identifier
 # no longer comparable with ==; nothing in Ptah compares operations by value.
 # Pre-v1, so no compatibility is owed.
 v0.37.1 ptah.run/core/ast
+
+# ConstraintValidation carries what finds a constraint whose name the server
+# chose, as a removal does: GeneratedName, its Type, the key's Columns, and a
+# CHECK's condition and deferral. A migration generated from one Oracle
+# account enables such a constraint by its definition, because another account
+# holds it under another SYS_C name and ENABLE VALIDATE CONSTRAINT SYS_C...
+# answers ORA-02430 there (stokaro/ptah#6914). The slice field makes the type
+# no longer comparable with ==; nothing in Ptah compares validations by value.
+# core/ast.ValidateConstraintOperation carries the same change and core/ast is
+# already approved at this baseline above. Pre-v1, so no compatibility is owed.
+v0.37.1 ptah.run/core/difftypes

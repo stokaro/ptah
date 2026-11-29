@@ -8,6 +8,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/schemadiff"
@@ -155,6 +156,27 @@ func TestCompare_GeneratedNameForeignKey_HappyPath(t *testing.T) {
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestCompare_GeneratedNameForeignKey_Disabled compares an unnamed declared
+// foreign key with the key Oracle named SYS_C009299 for it and keeps
+// disabled. The plan enables it, and the validation carries the key's
+// columns, so the statement finds the key in an account where the server
+// named it otherwise.
+func TestCompare_GeneratedNameForeignKey_Disabled(t *testing.T) {
+	c := qt.New(t)
+	held := serverNamed()
+	held.Disabled, held.NotValid = true, true
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), kidsDeclaring("", ""), kidsHolding(held),
+		oracleRead(), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
+		TableName: "APP.KIDS", Name: "SYS_C009299", Type: "FOREIGN KEY", GeneratedName: true, Columns: []string{"X", "Y"},
+	}})
 }
 
 // TestCompare_GeneratedNameForeignKey_Replaced holds the controls where the

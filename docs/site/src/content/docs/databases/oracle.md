@@ -993,9 +993,10 @@ because the plan would drop the table the key reads, unless `--exclude` leaves
 that table out of the run.
 
 A constraint that its author left unnamed has a name Oracle made, such as
-`SYS_C008719`, and that name differs in every account. A file that drops one
-by that name answers `ORA-02443` in another account, after the statements
-before it have committed, so a plan never writes such a name:
+`SYS_C008719`, and that name differs in every account. A file that drops or
+enables one by that name answers `ORA-02443` or `ORA-02430` in another
+account, after the statements before it have committed, so a plan never writes
+such a name:
 
 - a primary key is dropped with `DROP PRIMARY KEY`, a unique key with
   `DROP UNIQUE` over its columns, and a `NOT NULL` with `MODIFY (column NULL)`;
@@ -1005,15 +1006,20 @@ before it have committed, so a plan never writes such a name:
   drops it by the name it finds. The condition is compared without the spaces
   around it. A plan that changes only a `CHECK`'s deferral adds the new
   `CHECK` first, and the deferral tells the two apart;
+- a disabled or unvalidated `CHECK` or foreign key is enabled by the same
+  block, which runs `ENABLE VALIDATE CONSTRAINT` on the name it finds;
 - a rollback adds such a constraint back without a name, so Oracle makes one
   again.
 
 When no constraint matches, or more than one does, the block raises
-`ORA-20001` naming the table and the condition or the columns, and drops
-nothing. Measured on 21.3 and 23.26.3: a migration generated from one account
-applies up and down in another. In the JSON form of a diff, such a removal
-carries `"generated_name": true`, and a `CHECK` also its `check_expression`
-and, when it is deferrable, `deferrable` and `initially`.
+`ORA-20001` naming the table and the condition or the columns, and changes
+nothing. Measured on 21.3 and 23.26.3, a migration that drops such
+constraints, generated from one account, applies up and down in another;
+measured on 23.26.3, one that enables them does too. In the JSON form of a
+diff, such a removal or
+validation carries `"generated_name": true`, and a `CHECK` also its
+`check_expression` and, when it is deferrable, `deferrable` and `initially`. A
+validation of such a foreign key carries its `columns`.
 
 ### The migration lock
 

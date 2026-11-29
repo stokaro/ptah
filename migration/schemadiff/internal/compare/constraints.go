@@ -138,10 +138,7 @@ func ConstraintsWithSemantics(
 			}
 			diff.Matched.Constraints++
 			if needsValidation(genConstraint, dbConstraint) {
-				diff.ConstraintsValidated = append(diff.ConstraintsValidated, difftypes.ConstraintValidation{
-					TableName: dbConstraint.QualifiedTableName(),
-					Name:      dbConstraint.Name,
-				})
+				diff.ConstraintsValidated = append(diff.ConstraintsValidated, constraintValidation(dbConstraint))
 			}
 		}
 	}
@@ -390,6 +387,25 @@ func needsValidation(genConstraint schemamodel.Constraint, dbConstraint catalog.
 		return true
 	}
 	return dbConstraint.NotValid
+}
+
+// constraintValidation is the validation of dbConstraint. A constraint whose
+// name the server chose carries its definition too, so the statement finds it
+// in a database where the server chose another name.
+func constraintValidation(dbConstraint catalog.Constraint) difftypes.ConstraintValidation {
+	validation := difftypes.ConstraintValidation{TableName: dbConstraint.QualifiedTableName(), Name: dbConstraint.Name}
+	if !dbConstraint.GeneratedName {
+		return validation
+	}
+	validation.Type, validation.GeneratedName = dbConstraint.Type, true
+	switch {
+	case strings.EqualFold(dbConstraint.Type, "CHECK") && dbConstraint.CheckClause != nil:
+		validation.CheckExpression = *dbConstraint.CheckClause
+		validation.Deferrable, validation.Initially = dbConstraint.Deferrable, dbConstraint.Initially
+	case strings.EqualFold(dbConstraint.Type, "FOREIGN KEY"):
+		validation.Columns = slices.Clone(dbConstraint.ColumnNamesOrDefault())
+	}
+	return validation
 }
 
 // constraintDefinitionsChanged compares constraint definitions between generated and database schemas

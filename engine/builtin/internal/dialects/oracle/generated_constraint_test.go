@@ -1,6 +1,7 @@
 package oracle_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -167,6 +168,85 @@ func TestDropConstraint_NamesAConstraintItCannotFind(t *testing.T) {
 			name:      "a CHECK a declaration named",
 			operation: &ast.DropConstraintOperation{ConstraintName: "ck_t", CheckExpression: "v > 0"},
 			want:      "ALTER TABLE t DROP CONSTRAINT ck_t;\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{test.operation}}
+
+			rendered := render(c, capability.Oracle23(), node)
+
+			c.Assert(rendered, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestValidateConstraint_FindsAGeneratedNameByDefinition renders the
+// validation of a disabled or unvalidated constraint whose name the server
+// chose. Named by that name, the statement fails with ORA-02443 in any other
+// account; found by its condition and deferral, or by its columns, it
+// validates the constraint the account holds.
+func TestValidateConstraint_FindsAGeneratedNameByDefinition(t *testing.T) {
+	tests := []struct {
+		name      string
+		table     string
+		operation *ast.ValidateConstraintOperation
+		want      string
+	}{
+		{
+			name:  "a CHECK",
+			table: "T1",
+			operation: &ast.ValidateConstraintOperation{
+				ConstraintName: "SYS_C008933", GeneratedName: true, CheckExpression: "z IN ('a', 'b')",
+			},
+			want: strings.NewReplacer(
+				"DROP CONSTRAINT", "ENABLE VALIDATE CONSTRAINT",
+				"drop the one to remove by its name", "validate the one to enable by its name",
+			).Replace(checkLookup),
+		},
+		{
+			name:  "a foreign key of a table in another schema",
+			table: `app."T3"`,
+			operation: &ast.ValidateConstraintOperation{
+				ConstraintName: "SYS_C008934", ForeignKey: true, GeneratedName: true, Columns: []string{"A", `"b"`},
+			},
+			want: strings.NewReplacer(
+				"DROP CONSTRAINT", "ENABLE VALIDATE CONSTRAINT",
+				"drop the one to remove by its name", "validate the one to enable by its name",
+			).Replace(foreignKeyLookup),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := &ast.AlterTableNode{Name: test.table, Operations: []ast.AlterOperation{test.operation}}
+
+			rendered := render(c, capability.Oracle23(), node)
+
+			c.Assert(rendered, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestValidateConstraint_NamesAConstraintItCannotFind validates by its name a
+// constraint a declaration named, and a generated one whose definition is
+// unknown.
+func TestValidateConstraint_NamesAConstraintItCannotFind(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation *ast.ValidateConstraintOperation
+		want      string
+	}{
+		{
+			name:      "a generated CHECK whose condition is unknown",
+			operation: &ast.ValidateConstraintOperation{ConstraintName: "SYS_C2", GeneratedName: true},
+			want:      "ALTER TABLE t ENABLE VALIDATE CONSTRAINT SYS_C2;\n",
+		},
+		{
+			name:      "a CHECK a declaration named",
+			operation: &ast.ValidateConstraintOperation{ConstraintName: "ck_t", CheckExpression: "v > 0"},
+			want:      "ALTER TABLE t ENABLE VALIDATE CONSTRAINT ck_t;\n",
 		},
 	}
 	for _, test := range tests {

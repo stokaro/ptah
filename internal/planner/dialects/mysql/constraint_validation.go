@@ -3,6 +3,7 @@ package mysql
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -18,12 +19,22 @@ import (
 // statement on its table, which Oracle writes ENABLE VALIDATE CONSTRAINT. The
 // comparison reports one only on a target that takes the statement and only
 // for a constraint it neither adds nor recreates, so nothing else in the plan
-// touches it.
+// touches it. A name the server chose is not the name another database gives
+// the same constraint, so the renderer is handed what finds it there, as a
+// drop is.
 func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	for _, validation := range diff.ConstraintsValidated {
 		result = append(result, &ast.AlterTableNode{
-			Name:       validation.TableName,
-			Operations: []ast.AlterOperation{&ast.ValidateConstraintOperation{ConstraintName: validation.Name}},
+			Name: validation.TableName,
+			Operations: []ast.AlterOperation{&ast.ValidateConstraintOperation{
+				ConstraintName:  validation.Name,
+				GeneratedName:   validation.GeneratedName,
+				ForeignKey:      strings.EqualFold(validation.Type, "FOREIGN KEY"),
+				Columns:         slices.Clone(validation.Columns),
+				CheckExpression: validation.CheckExpression,
+				Deferrable:      validation.Deferrable,
+				Initially:       validation.Initially,
+			}},
 		})
 	}
 	return result

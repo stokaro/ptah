@@ -1578,6 +1578,25 @@ type ConstraintValidation struct {
 	TableName string `json:"table_name"`
 	// Name is the constraint's name as the database holds it.
 	Name string `json:"name"`
+	// Type is the constraint type, CHECK or FOREIGN KEY. It is set only with
+	// GeneratedName.
+	Type string `json:"type,omitempty"`
+	// GeneratedName reports that the server chose Name because the
+	// constraint's declaration gave none; see
+	// [ptah.run/catalog.Constraint.GeneratedName]. Another database holding
+	// the same constraint has another name for it, so a planner hands the
+	// renderer the definition below to find it by, as it does for
+	// [ConstraintRemovalInfo].
+	GeneratedName bool `json:"generated_name,omitempty"`
+	// Columns are a foreign key's columns in constraint order. They are set
+	// only with GeneratedName.
+	Columns []string `json:"columns,omitempty"`
+	// CheckExpression, Deferrable and Initially are a CHECK's condition and
+	// deferral as the database holds them, with Initially "deferred" or
+	// "immediate". They are set only with GeneratedName.
+	CheckExpression string `json:"check_expression,omitempty"`
+	Deferrable      bool   `json:"deferrable,omitempty"`
+	Initially       string `json:"initially,omitempty"`
 }
 
 // ConstraintCommentChange is the comment transition of one table constraint.
