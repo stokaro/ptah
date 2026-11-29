@@ -61,7 +61,7 @@ func (r *Reader) sequenceNames(ctx context.Context, dbName string) ([]string, er
 		SELECT TABLE_NAME
 		FROM information_schema.TABLES
 		WHERE `+mysqlname.SameDatabase("TABLE_SCHEMA", "?")+` AND TABLE_TYPE = 'SEQUENCE'
-		ORDER BY TABLE_NAME`, nameBinds(dbName, 1)...)
+		ORDER BY TABLE_NAME`, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query sequences: %w", err)
 	}

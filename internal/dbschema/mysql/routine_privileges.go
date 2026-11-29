@@ -91,7 +91,7 @@ func (r *Reader) readRoutinePrivileges(ctx context.Context, account sessionAccou
 // 8.4.13 records a user created with an empty host under it, and a role
 // there is an account with a host.
 func (r *Reader) readRoutinePrivilegesIn(ctx context.Context, account sessionAccount, database string) ([]catalog.RoutineGrant, error) {
-	rows, err := r.db.QueryContext(ctx, routinePrivilegeQuery(), nameBinds(database, 1)...)
+	rows, err := r.db.QueryContext(ctx, routinePrivilegeQuery(), mysqlname.BindList(database, 1)...)
 	if err != nil {
 		return nil, err
 	}

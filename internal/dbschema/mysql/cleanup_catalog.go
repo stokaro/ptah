@@ -227,7 +227,7 @@ func disabledMariaDBStoredObjectsQuery() string {
 }
 
 func readStoredObjects(ctx context.Context, q dbreset.Querier, schema, query string) ([]dbreset.CleanupObject, error) {
-	rows, err := q.QueryContext(ctx, query, nameBinds(schema, 3)...)
+	rows, err := q.QueryContext(ctx, query, mysqlname.BindList(schema, 3)...)
 	if err != nil {
 		return nil, fmt.Errorf("inspect stored objects: %w", err)
 	}

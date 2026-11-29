@@ -383,11 +383,11 @@ func listedQuery(kind, dbName, name string) (string, []any) {
 	if kind == "TRIGGER" {
 		return "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE " + mysqlname.SameDatabase("TRIGGER_SCHEMA", "?") +
 				" AND CAST(TRIGGER_NAME AS BINARY) = CAST(CONVERT(? USING utf8mb4) AS BINARY)",
-			append(nameBinds(dbName, 1), name)
+			append(mysqlname.BindList(dbName, 1), name)
 	}
 	return "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE " + mysqlname.SameDatabase("ROUTINE_SCHEMA", "?") +
 			" AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?",
-		append(nameBinds(dbName, 1), name, kind)
+		append(mysqlname.BindList(dbName, 1), name, kind)
 }
 
 // ascii reports whether text holds no byte above 0x7F.

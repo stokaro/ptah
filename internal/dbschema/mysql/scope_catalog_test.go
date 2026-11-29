@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mysql"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/mysqlsystemdb"
 )
 
@@ -70,7 +71,7 @@ func TestScopeCatalog_Tables_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tables, qt.DeepEquals, []dbreset.ScopeTable{{Schema: "app", Name: "orders"}, {Schema: "app", Name: "customers"}})
-			c.Assert(reads.args, qt.DeepEquals, [][]any{{schema, schema, schema}})
+			c.Assert(reads.args, qt.DeepEquals, [][]any{mysqlname.BindList(schema, 1)})
 			c.Assert(reads.queries, qt.HasLen, 1)
 			c.Assert(reads.queries[0], qt.Contains, "WHERE (table_schema = COALESCE(NULLIF(?, ''), DATABASE())")
 			c.Assert(reads.queries[0], qt.Contains,

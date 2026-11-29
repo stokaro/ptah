@@ -31,7 +31,7 @@ func (mysqlScopeCatalog) Tables(
 			WHERE ` + mysqlname.SameDatabase("table_schema", scopedDatabase) + `
 			  AND table_type = 'BASE TABLE'
 			ORDER BY table_name`
-	return dbreset.QueryScopeTables(ctx, q, query, nameBinds(schema, 1)...)
+	return dbreset.QueryScopeTables(ctx, q, query, mysqlname.BindList(schema, 1)...)
 }
 
 // Realm lists every user database of the server with the base tables it
