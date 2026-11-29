@@ -71,3 +71,43 @@ func TestCreationDependenciesIn_QuotedRelationKeepsItsPrefix(t *testing.T) {
 
 	c.Assert(dependencies[1], qt.DeepEquals, []int{0})
 }
+
+// TestCreationDependenciesIn_ReadsADollarSignAsANameCharacter reads the
+// relations a body names after a dollar sign, in dialects whose descriptor
+// states DollarNames: Oracle's inquiry directive $$PLSQL_UNIT and a MySQL
+// name such as $x$ are words there, and open no dollar-quoted string. Read as
+// one, the relation after it is hidden and the routine is created before its
+// table.
+func TestCreationDependenciesIn_ReadsADollarSignAsANameCharacter(t *testing.T) {
+	for _, row := range []struct {
+		name, dialect, body string
+	}{
+		{name: "an Oracle inquiry directive", dialect: "oracle",
+			body: "BEGIN DBMS_OUTPUT.PUT_LINE($$PLSQL_UNIT); INSERT INTO target_rows VALUES (1); END;"},
+		{name: "two Oracle inquiry directives around a relation", dialect: "oracle",
+			body: "BEGIN DBMS_OUTPUT.PUT_LINE($$PLSQL_UNIT); DELETE FROM target_rows; DBMS_OUTPUT.PUT_LINE($$PLSQL_LINE); END;"},
+		{name: "a MySQL name written with dollar signs", dialect: "mysql",
+			body: "SELECT $x$ FROM target_rows WHERE $x$ = 1"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			objects := []deporder.ViewLike{{Name: "target_rows"}, {Name: "f", Routine: true, Body: row.body}}
+
+			dependencies := deporder.CreationDependenciesIn(objects, row.dialect, identifier.Semantics{})
+
+			c.Assert(dependencies[1], qt.DeepEquals, []int{0})
+		})
+	}
+}
+
+// TestCreationDependenciesIn_HidesADollarQuotedBodyOnPostgreSQL keeps the
+// PostgreSQL reading: a relation named inside a $$ string is text, not a
+// dependency.
+func TestCreationDependenciesIn_HidesADollarQuotedBodyOnPostgreSQL(t *testing.T) {
+	c := qt.New(t)
+	objects := []deporder.ViewLike{{Name: "target_rows"}, {Name: "f", Routine: true, Body: "SELECT $$ FROM target_rows $$"}}
+
+	dependencies := deporder.CreationDependenciesIn(objects, "postgres", identifier.Semantics{})
+
+	c.Assert(dependencies[1], qt.IsNil)
+}
