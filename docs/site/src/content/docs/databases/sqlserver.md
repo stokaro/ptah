@@ -195,6 +195,11 @@ target leaves it out. Two declarations of one synonym are refused.
 Go export preserves the alias, schema, target spelling, and comment, including
 schemas that declare only synonyms. An explicit scope that names a different set is refused.
 
+A SQL schema file declares a synonym with `CREATE SYNONYM`, the statement
+`ptah schema inspect --format sql` writes, so the file it writes reads back.
+SQL Server has no `CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so
+the reader refuses it too.
+
 ## Extended properties
 
 Go export preserves database, schema, table, and column properties, including
@@ -296,19 +301,25 @@ once `--include` left the table out. A block with no `schema` is a
 database-scoped property, the address that passes no level at all.
 
 **What a document cannot name it does not drop.** YAML has no key for either
-object, and a `.sql` document is written back with `CREATE SYNONYM` and
-`sp_addextendedproperty` but read as a schema holding neither, so a file in
-those formats could not have declared one — and reading its silence as intent
-would make this loop destructive:
-
-```bash
-ptah schema inspect --db-url "$SQLSERVER_URL" --format sql > out.sql
-ptah schema apply --db-url "$SQLSERVER_URL" --to file://out.sql
-```
+object, so a YAML file could not have declared one, and a plan from it leaves
+the synonyms and the extended properties of the database alone.
 
 HCL and a Go schema — `//ptah:schema:synonym` and
 `//ptah:schema:extendedproperty` — can both declare the two objects and claim
-them, so silence in either is a request to remove.
+them, so silence in either is a request to remove. A `.sql` document claims
+synonyms the same way: one it leaves out is dropped.
+
+A `.sql` document cannot declare an extended property other than a comment.
+The reader takes `sp_addextendedproperty` with `@name = N'MS_Description'` on
+a schema, a table or a column as that object's comment, and refuses any other
+call, so the file `schema inspect --format sql` writes for a database with such
+a property does not read back:
+
+```text
+line 3, column 1: unsupported SQL statement: EXEC
+```
+
+Use `--format hcl` for that database; the HCL document carries both objects.
 
 ## Schemas
 
