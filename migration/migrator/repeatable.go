@@ -452,8 +452,8 @@ type RepeatableRollbackError struct {
 func (e *RepeatableRollbackError) Error() string {
 	return fmt.Sprintf(
 		"cannot roll back: this database records repeatable migrations %s, which have no rollback and were written "+
-			"against the latest schema; drop what they created and remove their rows from %s with "+
-			"%s first, or roll forward with a new migration instead%s",
+			"against the latest schema; after you drop what they created, remove their rows from %s with "+
+			"%s and roll back again, or roll forward with a new migration instead%s",
 		strings.Join(e.Identities, ", "), e.Table, repaircommand.RepeatableRollbackRepair(e.selection),
 		e.surface.RepairNote())
 }
