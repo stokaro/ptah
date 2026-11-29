@@ -8,7 +8,11 @@
 # the rows a rounding change touches and refuses on its own, and it has to stay
 # away from `migrations lint`, which takes no such flag. The flag reads no
 # environment variable, so an input the script forgets to pass is a run that
-# fails for a reason the workflow cannot fix.
+# fails for a reason the workflow cannot fix. `schemas` reaches the same three
+# commands, so the files generate writes cover the schemas the plan covered.
+# Left out, it passes nothing; set to an empty value, such as an unset
+# repository variable, it is refused before any command runs, rather than read
+# as left out.
 #
 # PTAH_ACTION_RUN_SCRIPT aims the check at another copy of the script, which is
 # how check-action-run-selftest.sh proves this check can fail.
@@ -85,12 +89,29 @@ expect() {
 	fi
 }
 
+# run_refused runs the script with the inputs given, and requires it to exit 2
+# before it runs any command.
+run_refused() {
+	local name="$1"
+	shift
+	local log="$work/$name.log" status=0
+	: >"$log"
+	env PTAH_BIN="$fake" PTAH_ACTION_RUN_LOG="$log" GITHUB_OUTPUT="$work/$name.output" GITHUB_STEP_SUMMARY= \
+		INPUT_DB_URL="postgres://check@127.0.0.1/check" INPUT_DIR="." INPUT_MIGRATION_DIR="$work/$name-migrations" \
+		INPUT_OUTPUT_DIR="$work/$name-reports" INPUT_GENERATE=true INPUT_LINT=true "$@" \
+		bash "$script" >"$work/$name.stdout" 2>&1 || status=$?
+	expect "$name: the script exits 2" 2 "$status"
+	expect "$name: no command runs" 0 "$(wc -l <"$log" | tr -d ' ')"
+}
+
 run_case allowed INPUT_ALLOW_VALUE_ROUNDING=true
 run_case default
+run_case schemas INPUT_SCHEMAS=app,audit
+run_case unset-schemas "INPUT_SCHEMAS=<from-url>"
 
 # The floor: each case ran every command once, and a stand-in that stopped
 # recording reads as zero invocations rather than as a pass.
-for name in allowed default; do
+for name in allowed default schemas unset-schemas; do
 	expect "$name: migrations plan runs" 2 "$(count_runs "$work/$name.log" "migrations plan")"
 	expect "$name: migrations generate runs" 1 "$(count_runs "$work/$name.log" "migrations generate")"
 	expect "$name: migrations lint runs" 1 "$(count_runs "$work/$name.log" "migrations lint")"
@@ -106,6 +127,16 @@ expect "no input passes no --allow-value-rounding to plan" 0 \
 	"$(count_with "$work/default.log" "migrations plan" --allow-value-rounding)"
 expect "no input passes no --allow-value-rounding to generate" 0 \
 	"$(count_with "$work/default.log" "migrations generate" --allow-value-rounding)"
+
+expect "schemas reaches both plans" 2 "$(count_with "$work/schemas.log" "migrations plan" app,audit)"
+expect "schemas reaches generate" 1 "$(count_with "$work/schemas.log" "migrations generate" app,audit)"
+expect "schemas stays away from lint" 0 "$(count_with "$work/schemas.log" "migrations lint" --schemas)"
+for name in default unset-schemas; do
+	expect "$name: no --schemas reaches the plans" 0 "$(count_with "$work/$name.log" "migrations plan" --schemas)"
+	expect "$name: no --schemas reaches generate" 0 "$(count_with "$work/$name.log" "migrations generate" --schemas)"
+done
+run_refused empty-schemas INPUT_SCHEMAS=
+run_refused blank-schemas "INPUT_SCHEMAS=  "
 
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run: $failures of $checks checks failed" >&2

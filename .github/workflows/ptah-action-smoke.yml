@@ -133,6 +133,35 @@ jobs:
           console.log(`lint report: failed, ${report.findings.length} finding(s)`);
           NODE
 
+      # A workflow that sets schemas from a repository variable nobody defined
+      # passes an empty string. The action refuses it before it plans anything,
+      # rather than reading it as left out and planning every schema the URL
+      # reaches (stokaro/ptah#6535). The variable named here is never defined,
+      # so the expression is empty, as it is in such a workflow; the runner
+      # applies the input's default only to an input the workflow leaves out.
+      - name: Run local Ptah action with an empty schemas input
+        id: empty-schemas
+        continue-on-error: true
+        uses: ./.github/actions/ptah
+        with:
+          binary-path: ${{ runner.temp }}/ptah
+          setup-go: "false"
+          dir: ${{ runner.temp }}/ptah-action-models
+          db-url: sqlite:///${{ runner.temp }}/ptah-action-empty-schemas.db
+          migration-dir: internal/cli/lint/testdata/clean
+          schemas: ${{ vars.PTAH_ACTION_SMOKE_NEVER_DEFINED }}
+          output-dir: ${{ runner.temp }}/ptah-action-empty-schemas
+          comment: "false"
+          lint: "false"
+
+      - name: Require the empty schemas input to be refused before planning
+        env:
+          OUTCOME: ${{ steps.empty-schemas.outcome }}
+          PLAN_PATH: ${{ runner.temp }}/ptah-action-empty-schemas/ptah-plan.txt
+        run: |
+          test "$OUTCOME" = failure
+          test ! -e "$PLAN_PATH"
+
       # The action's own setup-go step was unreachable from CI while every smoke
       # invocation passed setup-go: "false", so its Go version default rotted
       # with a green board. This second invocation leaves setup-go at its default

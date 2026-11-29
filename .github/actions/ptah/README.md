@@ -51,7 +51,7 @@ jobs:
 | `db-url` | required | Target database URL used to read the current schema. |
 | `dialect` | empty | Dialect passed to `ptah migrations lint`. |
 | `migration-dir` | `migrations` | Migration directory passed to lint. |
-| `schemas` | empty | Comma-separated database schemas to inspect. |
+| `schemas` | unset | Comma-separated database schemas to inspect. Left out, `db-url` decides which schemas are read. An empty value, such as an unset repository variable, is refused. |
 | `comment` | `true` | Whether to write a sticky PR comment. |
 | `lint` | `true` | Whether to run `ptah migrations lint`. |
 | `lint-fail-on` | `error` | Lint failure threshold: `error`, `any`, or `none`. |

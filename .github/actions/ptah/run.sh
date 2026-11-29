@@ -18,10 +18,10 @@ lint_error_path="$output_dir/ptah-lint.stderr.txt"
 # The desired schema is forwarded, never reinterpreted: each selector maps to
 # the flag Ptah already has, and Ptah decides what a source means.
 #
-# `dir` used to default to `.`, so a run selecting a SQL file still scanned the
-# working directory for Go entities and silently composed a schema nobody asked
-# for. It defaults to empty now, and the fallback below keeps the old behaviour
-# for a run that selects nothing at all.
+# `dir` defaults to empty, so a run selecting a SQL file does not scan the
+# working directory for Go entities and compose a schema nobody asked for. The
+# fallback below scans the current directory only for a run that selects
+# nothing at all.
 read_lines() {
 	printf '%s\n' "$1" | while IFS= read -r line; do
 		line="${line#"${line%%[![:space:]]*}"}"
@@ -52,9 +52,22 @@ if [[ "${#source_args[@]}" -eq 0 ]]; then
 	source_args=(--root-dir .)
 fi
 
+# The schemas input defaults to a marker no workflow writes, so a run that
+# leaves the input out is told apart from one that sets it to an empty string,
+# such as an unset repository variable. The first lets db-url decide which
+# schemas are read. The second is refused before anything runs, as Ptah refuses
+# an empty PTAH_SCHEMAS: read as absent, it would plan, and comment on, every
+# schema the URL reaches rather than the ones the workflow meant.
+schemas_unset='<from-url>'
+schemas="${INPUT_SCHEMAS-$schemas_unset}"
+if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:]]/}" ]]; then
+	echo "schemas is set but empty: give it a value, or leave the input out to let db-url decide which schemas are read" >&2
+	exit 2
+fi
+
 common_args=(migrations plan "${source_args[@]}" --db-url "${INPUT_DB_URL:?db-url input is required}")
-if [[ -n "${INPUT_SCHEMAS:-}" ]]; then
-	common_args+=(--schemas "$INPUT_SCHEMAS")
+if [[ "$schemas" != "$schemas_unset" ]]; then
+	common_args+=(--schemas "$schemas")
 fi
 # The plan and the generation read the rows of a column whose type change keeps
 # fewer digits after the point, and refuse while a row would round. The flag
@@ -93,6 +106,11 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 		--db-url "$INPUT_DB_URL" --migrations-dir "$migration_dir")
 	if [[ -n "${INPUT_GENERATE_NAME:-}" ]]; then
 		generate_args+=(--name "$INPUT_GENERATE_NAME")
+	fi
+	# The files cover the schemas the plan covered, not every schema the URL
+	# reaches.
+	if [[ "$schemas" != "$schemas_unset" ]]; then
+		generate_args+=(--schemas "$schemas")
 	fi
 	if [[ "$allow_value_rounding" == "true" ]]; then
 		generate_args+=(--allow-value-rounding)
