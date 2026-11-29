@@ -457,7 +457,10 @@ The revision table records the versioned files only. The record is
 `atlas_schema_revisions_repeatable`, beside `atlas_schema_revisions` and in the
 same schema (`atlas_schema_revisions` on PostgreSQL unless `--revisions-schema`
 moves it). Native `ptah migrations up --revision-format atlas` keeps its record
-in the same place, `<revision table>_repeatable`.
+in the same place, `<revision table>_repeatable`. A refusal over this record
+names `ptah migrations repair --repeatable` with `--revision-format atlas`,
+because without it the repair reads `schema_migrations_repeatable` and finds no
+row; `ptah-compat` has no repair verb, so the `ptah` binary runs it.
 
 Both reports keep the Atlas-shaped part as the community binary prints it, and
 add the repeatable work after it, only when there is some:

@@ -121,3 +121,48 @@ func TestMigrateStatusRepeatables_FailurePath(t *testing.T) {
 		c.Assert(out, qt.Not(qt.Contains), "Fix the cause")
 	})
 }
+
+// TestMigrateStatusRepeatables_AtlasRevisionTable reports a failed repeatable
+// migration whose record sits beside the Atlas revision table. Each command
+// the hint names carries --revision-format atlas: without it, the retry and
+// the repair read the Ptah record, which holds no row for the identity.
+func TestMigrateStatusRepeatables_AtlasRevisionTable(t *testing.T) {
+	t.Run("the file is still there", func(t *testing.T) {
+		c := qt.New(t)
+		dir, dbPath := failRepeatableUnderTheAtlasTable(c)
+
+		out, err := runStatus(c, "--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--revision-format", "atlas")
+
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		c.Assert(out, qt.Contains, "Fix the cause, then run 'ptah migrations up --allow-dirty --revision-format atlas', "+
+			"which runs it again from its first statement.")
+	})
+
+	t.Run("the file is gone", func(t *testing.T) {
+		c := qt.New(t)
+		dir, dbPath := failRepeatableUnderTheAtlasTable(c)
+		c.Assert(os.Remove(filepath.Join(dir, "R__widget_ids.sql")), qt.IsNil)
+
+		out, err := runStatus(c, "--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--revision-format", "atlas")
+
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		c.Assert(out, qt.Contains, "check what it left behind, then remove its row with "+
+			"'ptah migrations repair --repeatable <identity> --revision-format atlas'.")
+	})
+}
+
+// failRepeatableUnderTheAtlasTable runs a directory whose repeatable migration
+// fails, keeping the Atlas revision table. It returns the directory and the
+// database.
+func failRepeatableUnderTheAtlasTable(c *qt.C) (dir, dbPath string) {
+	c.Helper()
+	dir = writeRepeatableStatusDirectory(c, "THIS IS NOT SQL;\n")
+	dbPath = filepath.Join(c.TempDir(), "app.db")
+	cmd := migrateup.NewMigrateUpCommand()
+	var applyOut bytes.Buffer
+	cmd.SetOut(&applyOut)
+	cmd.SetErr(&applyOut)
+	cmd.SetArgs([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", dir, "--revision-format", "atlas"})
+	c.Assert(cmd.Execute(), qt.ErrorMatches, `(?s)error running migrations: repeatable migration widget_ids failed .*`)
+	return dir, dbPath
+}

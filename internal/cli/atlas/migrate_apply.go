@@ -31,7 +31,6 @@ import (
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/envbool"
-	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
 )
 
@@ -418,6 +417,9 @@ func runAtlasMigrateApplyTarget(
 		return formatOutput, fmt.Errorf("atlas migrate apply --dir: %w", err)
 	}
 
+	// The revisions schema goes as given: the migrator places Atlas's table
+	// where Atlas keeps it and refuses a history it would read past, as the
+	// rollback and the status do.
 	cleanScope, plan, err := inspectThenPrepareApply(cmd.Context(), conn, atlasmigrate.ApplyOptions{
 		MigrationsEngine:         opts.migrationsEngine,
 		Dir:                      dir,
@@ -431,7 +433,7 @@ func runAtlasMigrateApplyTarget(
 		RevisionTypes:            linearity.revisionTypes,
 		RepeatableVersions:       linearity.repeatableVersions,
 		TxMode:                   txMode,
-		RevisionsSchema:          revisiontable.Schema(opts.revisionsSchema, opts.url),
+		RevisionsSchema:          opts.revisionsSchema,
 		MigrationLockTimeout:     migrationLockTimeout,
 		MigrationLockName:        runOpts.lockRequest.Name,
 		SkipMigrationLock:        runOpts.lockRequest.Skip,

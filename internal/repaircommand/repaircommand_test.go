@@ -77,3 +77,43 @@ func TestSetPrevious_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestRepeatableRepair_HappyPath writes the identity as one shell word and
+// carries the selection last.
+func TestRepeatableRepair_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		identity  string
+		selection repaircommand.Selection
+		want      string
+	}{
+		{name: "plain", identity: "user_names", want: "'ptah migrations repair --repeatable user_names'"},
+		{
+			name: "atlas table", identity: "v1", selection: repaircommand.AtlasTable,
+			want: "'ptah migrations repair --repeatable v1 --revision-format atlas'",
+		},
+		{
+			name: "atlas directory and table", identity: "v1",
+			selection: repaircommand.AtlasDirectory + repaircommand.AtlasTable,
+			want:      "'ptah migrations repair --repeatable v1 --dir-format atlas --revision-format atlas'",
+		},
+		{name: "space", identity: "user names", want: "'ptah migrations repair --repeatable 'user names''"},
+		{name: "single quote", identity: "it's", want: `'ptah migrations repair --repeatable 'it'\''s''`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(repaircommand.RepeatableRepair(tt.identity, tt.selection), qt.Equals, tt.want)
+		})
+	}
+}
+
+// TestRepeatableRepairTemplate_HappyPath names the placeholder where the
+// identity goes and carries the selection last.
+func TestRepeatableRepairTemplate_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(repaircommand.RepeatableRepairTemplate(""), qt.Equals,
+		"'ptah migrations repair --repeatable <identity>'")
+	c.Assert(repaircommand.RepeatableRepairTemplate(repaircommand.AtlasTable), qt.Equals,
+		"'ptah migrations repair --repeatable <identity> --revision-format atlas'")
+}

@@ -6,6 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/cli/internal/dirtyhint"
+	"ptah.run/internal/clisurface"
+	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrator"
 )
 
@@ -453,6 +455,84 @@ func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
 				Dialect:                    "sqlserver",
 				OwnTransactions:            test.ownTransactions,
 				FailedStatementRunsSeveral: true,
+			})
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestRecoveryUnderTheCompatibilitySurface words each hint for ptah-compat,
+// which has no repair verb and whose migrate set refuses version 0. The ptah
+// commands keep their Atlas revision table selection and the hint ends with
+// who runs them; the retry is the ptah-compat apply, and a hint that names
+// nothing else carries no note.
+func TestRecoveryUnderTheCompatibilitySurface(t *testing.T) {
+	const note = "; ptah-compat has no repair verb, so run the ptah migrations commands with the ptah binary."
+	tests := []struct {
+		name            string
+		dialect         string
+		ownTransactions bool
+		revision        migrator.MigrationRevision
+		want            string
+	}{
+		{
+			name:     "a rollback that stopped partway",
+			dialect:  "sqlite",
+			revision: migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3, Direction: migrator.MigrationDirectionDown},
+			want: "This rollback stopped after 1 of 3 down statements. Run 'ptah migrations repair --version 2 " +
+				"--resume-from 2 --revision-format atlas' to run the remaining down statements and remove the " +
+				"revision" + note,
+		},
+		{
+			name:     "a run that applied nothing",
+			dialect:  "sqlite",
+			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
+			want: "No statement of this migration reached the database. Run 'ptah-compat migrate apply " +
+				"--allow-dirty' to apply it.",
+		},
+		{
+			name:     "a run without checkpoints",
+			dialect:  "clickhouse",
+			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
+			want: "On clickhouse a statement commits on its own, so nothing records how far this run got: it may " +
+				"have run in full, in part, or not at all. Inspect the database and apply whatever is missing, " +
+				"then run 'ptah migrations repair --version 2 --force --revision-format atlas' to record it " +
+				"applied. 'ptah-compat migrate apply --allow-dirty' is safe only once you have confirmed no " +
+				"statement of it ran" + note,
+		},
+		{
+			name:     "a rollback without checkpoints",
+			dialect:  "clickhouse",
+			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3, Direction: migrator.MigrationDirectionDown},
+			want: "On clickhouse a statement commits on its own, so nothing records how far this rollback got: it " +
+				"may have run in full, in part, or not at all. Inspect the database and finish the rollback by " +
+				"hand, then run 'ptah migrations set --version <previous> --revision-format atlas' (version 0 " +
+				"where this is the oldest migration in the directory) to move the boundary back -- or, if you " +
+				"restore what it reverted instead, 'ptah migrations repair --version 2 --force --revision-format " +
+				"atlas' to record the migration applied" + note,
+		},
+		{
+			name:            "a body that opens its own transactions",
+			dialect:         "sqlite",
+			ownTransactions: true,
+			revision:        migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3},
+			want: "This migration stopped after 1 of 3 statements, in transactions its file opens itself. Run " +
+				"'ptah-compat migrate apply --allow-dirty' to resume after the transactions that committed, or " +
+				"run 'ptah migrations repair --version 2 --force --runner golang-migrate --revision-format atlas' " +
+				"once you have run the rest yourself" + note,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := dirtyhint.Recovery(dirtyhint.Revision{
+				Revision:        &test.revision,
+				Dialect:         test.dialect,
+				OwnTransactions: test.ownTransactions,
+				Selection:       repaircommand.AtlasTable,
+				Surface:         clisurface.Compat,
 			})
 
 			c.Assert(got, qt.Equals, test.want)

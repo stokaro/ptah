@@ -68,3 +68,14 @@ func (s Surface) RepairNote() string {
 	}
 	return ""
 }
+
+// CommandsNote is what a hint adds after it names `ptah migrations` commands,
+// a repair among them or a `ptah migrations set` that moves the revision
+// boundary below the oldest migration, which ptah-compat's `migrate set`
+// refuses: nothing on ptah, and on ptah-compat that the ptah binary runs them.
+func (s Surface) CommandsNote() string {
+	if s == Compat {
+		return "; ptah-compat has no repair verb, so run the ptah migrations commands with the ptah binary"
+	}
+	return ""
+}

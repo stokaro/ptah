@@ -123,16 +123,31 @@ func PrepareDown(ctx context.Context, conn *dbschema.DatabaseConnection, opts Do
 		WithLogger(compatMigratorLogger())
 
 	conn.SchemaWriter().SetDryRun(opts.DryRun)
+	// A run that counts back reads the applied migrations first, as the
+	// forwarded rollback does to find its target, so a refusal to read the
+	// history is worded the same on both paths.
+	readApplied := func() ([]int64, error) {
+		applied, err := mig.GetAppliedMigrations(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("error getting applied migrations: %w", err)
+		}
+		return applied, nil
+	}
+	var applied []int64
+	if opts.Limit > 0 {
+		if applied, err = readApplied(); err != nil {
+			return DownPlan{}, err
+		}
+		opts.TargetVersion = rollbacklimit.Target(applied, opts.Limit)
+	}
 	status, err := mig.GetMigrationStatus(ctx)
 	if err != nil {
 		return DownPlan{}, fmt.Errorf("error getting migration status: %w", err)
 	}
-	applied, err := mig.GetAppliedMigrations(ctx)
-	if err != nil {
-		return DownPlan{}, fmt.Errorf("error getting applied migrations: %w", err)
-	}
-	if opts.Limit > 0 {
-		opts.TargetVersion = rollbacklimit.Target(applied, opts.Limit)
+	if opts.Limit == 0 {
+		if applied, err = readApplied(); err != nil {
+			return DownPlan{}, err
+		}
 	}
 	return DownPlan{
 		Status:          status,
@@ -151,6 +166,27 @@ func PrepareDown(ctx context.Context, conn *dbschema.DatabaseConnection, opts Do
 // version.
 func (p DownPlan) Noop() bool {
 	return len(p.PlannedVersions) == 0
+}
+
+// RevisionBodyOpensOwnTransactions is
+// [migrator.Migrator.RevisionBodyOpensOwnTransactions] for the migrator the
+// plan reverts with, so a refusal to roll back past a dirty revision names
+// the runner the body needs.
+func (p DownPlan) RevisionBodyOpensOwnTransactions(revision migrator.MigrationRevision) bool {
+	return p.mig.RevisionBodyOpensOwnTransactions(revision)
+}
+
+// RevisionBodyStatements is [migrator.Migrator.RevisionBodyStatements] for the
+// migrator the plan reverts with.
+func (p DownPlan) RevisionBodyStatements(revision migrator.MigrationRevision) (count int, ok bool) {
+	return p.mig.RevisionBodyStatements(revision)
+}
+
+// RevisionFailedStatementRunsSeveral is
+// [migrator.Migrator.RevisionFailedStatementRunsSeveral] for the migrator the
+// plan reverts with.
+func (p DownPlan) RevisionFailedStatementRunsSeveral(revision migrator.MigrationRevision) bool {
+	return p.mig.RevisionFailedStatementRunsSeveral(revision)
 }
 
 // ErrDownHistoryChanged reports a rollback whose applied history changed

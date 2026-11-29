@@ -54,7 +54,11 @@ type ApplyOptions struct {
 	// repeatables even though their converted Atlas filenames are numeric.
 	RepeatableVersions []int64
 	TxMode             migrator.MigrationTxMode
-	RevisionsSchema    string
+	// RevisionsSchema is the schema of the revision table as the caller gave
+	// it. Empty places Atlas's table where Atlas keeps it, and the migrator
+	// refuses a history in another schema that it would read past; see
+	// [migrator.Migrator.WithMigrationsTable].
+	RevisionsSchema string
 	// MigrationsEngine names the storage engine the revision table is created
 	// with. It is threaded through this package for the same reason SkipChecks
 	// is: the compatibility path builds its own migrator, so an option the
@@ -127,8 +131,10 @@ type ApplyPlan struct {
 	DryRun                   bool
 	StartedAt                time.Time
 
-	mig                    *migrator.Migrator
-	dialect                string
+	mig     *migrator.Migrator
+	dialect string
+	// revisionsSchema is the schema [ApplyPlan.RevisionTable] reports.
+	revisionsSchema        string
 	opts                   ApplyOptions
 	assumedAppliedVersions []int64
 	assumedAppliedKeys     []string
@@ -263,6 +269,7 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 		StartedAt:                startedAt,
 		mig:                      mig,
 		dialect:                  conn.Info().Dialect,
+		revisionsSchema:          revisiontable.Schema(opts.RevisionsSchema, conn.Info().URL),
 		opts:                     opts,
 		assumedAppliedVersions:   assumedAppliedVersions,
 		assumedAppliedKeys:       assumedAppliedKeys,
@@ -319,9 +326,10 @@ func (p ApplyPlan) RevisionCount(ctx context.Context) (int, error) {
 // The table name is the Atlas default rather than a value read back from the
 // migrator because newApplyMigrator pins RevisionTableFormatAtlas and passes no
 // table-name override, so this path has exactly one answer. The schema is the
-// caller's --revisions-schema, which is the only part a run can move.
+// caller's --revisions-schema, or else where Atlas keeps the table for the
+// connection's URL ([revisiontable.Schema]), the one the migrator places it in.
 func (p ApplyPlan) RevisionTable() (schema, table string) {
-	return p.opts.RevisionsSchema, revisiontable.Atlas
+	return p.revisionsSchema, revisiontable.Atlas
 }
 
 // WithPlanGuard returns the plan with guard set to decide, under the migration

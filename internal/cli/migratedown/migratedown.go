@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/cli/internal/migratetimeout"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/valuerounding"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/migrationintegrity"
@@ -1309,6 +1310,7 @@ func rollbackStatus(
 		FileStatements:             dirtyhint.FileStatements(mig, dirty.Revision),
 		FailedStatementRunsSeveral: mig.RevisionFailedStatementRunsSeveral(dirty.Revision),
 		Selection:                  hint.selection,
+		Surface:                    clisurface.From(ctx),
 	}))
 }
 

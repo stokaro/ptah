@@ -1,9 +1,10 @@
 // Package repaircommand spells the `ptah migrations repair` command that ends a
-// dirty migration revision. The migrator names it in the refusals of `ptah
-// migrations up --allow-dirty`, and internal/cli/internal/dirtyhint names it in
-// the hint `ptah migrations status` prints under the revision. Both read it
-// here, so a refusal names the command the hint names for the same row, and
-// never one the repair refuses.
+// dirty migration revision or removes the record of a repeatable migration.
+// The migrator names it in the refusals of `ptah migrations up --allow-dirty`
+// and of a rollback over repeatable migrations, and
+// internal/cli/internal/dirtyhint names it in the hint `ptah migrations status`
+// prints under the revision. Both read it here, so a refusal names the command
+// the hint names for the same row, and never one the repair refuses.
 package repaircommand
 
 import (
@@ -25,6 +26,11 @@ const (
 	// reads such a body with its transactions.
 	GolangMigrate Runner = " --runner golang-migrate"
 )
+
+// CommandPrefix is how every command this package spells begins: the quote
+// that opens it, the ptah binary and the migrations namespace. A text that
+// holds it names a command only the ptah binary runs.
+const CommandPrefix = "'ptah migrations "
 
 // Selection is the flags that make a command read the migration directory and
 // the revision table the command that names it reads, each with its leading
@@ -100,7 +106,7 @@ func needsAtlasDirectory(reading Reading) bool {
 // migration. The operator names the version before it, or 0 where it is the
 // oldest migration in the directory.
 func SetPrevious(selection Selection) string {
-	return "'ptah migrations set --version <previous>" + string(selection) + "'"
+	return CommandPrefix + "set --version <previous>" + string(selection) + "'"
 }
 
 // Repair returns the repair command for version, quoted, with flags after the
@@ -109,7 +115,7 @@ func SetPrevious(selection Selection) string {
 // shell word in single quotes, so the command between the outer quotes runs
 // as printed.
 func Repair(version, flags string, runner Runner, selection Selection) string {
-	return "'ptah migrations repair --version " + shellWord(version) + flags + string(runner) + string(selection) + "'"
+	return CommandPrefix + "repair --version " + shellWord(version) + flags + string(runner) + string(selection) + "'"
 }
 
 // shellWord returns value as one POSIX shell word: as it is when every byte is
@@ -125,6 +131,27 @@ func shellWord(value string) string {
 // shellSafe holds the bytes a POSIX shell reads as themselves anywhere in a
 // word.
 const shellSafe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+,/:@%"
+
+// RepeatableRepair returns the repair command that removes the record of the
+// repeatable migration identity, quoted, with selection last. The identity is
+// written as one shell word, as [Repair] writes a version. Without
+// [AtlasTable] the repair reads the Ptah record, which holds no row an Atlas
+// revision table's record holds.
+func RepeatableRepair(identity string, selection Selection) string {
+	return repeatableRepair(shellWord(identity), selection)
+}
+
+// RepeatableRepairTemplate is [RepeatableRepair] with the placeholder
+// <identity> where the identity goes, for a refusal that names several.
+func RepeatableRepairTemplate(selection Selection) string {
+	return repeatableRepair("<identity>", selection)
+}
+
+// repeatableRepair is the quoted repair of the record of identity, written as
+// the shell reads it.
+func repeatableRepair(identity string, selection Selection) string {
+	return CommandPrefix + "repair --repeatable " + identity + string(selection) + "'"
+}
 
 // Reconciled returns the repair command that records the migration applied
 // once the operator has reconciled the database by hand. It ends every row

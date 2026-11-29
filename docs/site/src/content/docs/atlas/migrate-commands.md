@@ -382,7 +382,17 @@ Use the failed version and next down-statement number reported by status. If
 the compat command used `--revisions-schema`, pass that value as
 `--migrations-schema` here. A refusal on this surface that names a
 `ptah migrations repair` command also says that this surface has no repair
-verb and that the `ptah` binary runs the repair.
+verb and that the `ptah` binary runs the repair. The command it names carries
+`--revision-format atlas`, and `--dir-format atlas` where the directory needs
+it, so it runs as printed with `PTAH_DB_URL` and `PTAH_MIGRATIONS_DIR` set.
+
+`migrate down` refuses to roll back over a revision a failed run or rollback
+left dirty, with or without `--format`, and prints the command that ends it
+under the refusal. Where that is a retry, it names
+`ptah-compat migrate apply --allow-dirty`. A repair, and a
+`ptah migrations set --version <previous>` that moves the boundary back, run
+with the `ptah` binary, as the hint says: this surface has no repair verb, and
+its `migrate set` refuses version 0.
 
 Add `--dev-url` to reset a disposable dev database, replay the migration
 directory to the target's current version, and verify the rollback there before
@@ -577,11 +587,13 @@ same database be handed between the two binaries: each reads the history the
 other wrote, and reports `No migration files to execute` rather than treating
 the database as never migrated.
 
-`migrate down` reads the history there too, with or without `--format`. When
-that schema holds no revision table and the connection's schema holds one, it
-refuses before it changes anything rather than read an empty history: the
-message names `--revisions-schema <schema>` to keep using the table where it
-is.
+`migrate apply`, `migrate status`, `migrate set` and `migrate down`, with or
+without `--format`, read the history there. When that schema holds no revision
+table and the connection's schema holds one, each refuses before it changes
+anything, and creates no schema or table, rather than read an empty history:
+the message names `--revisions-schema <schema>` to keep using the table where
+it is. `migrate status` refuses too, rather than report no migration applied
+over a migrated database.
 
 The default is scoped to that family because the location is a per-dialect
 fact. On MySQL a schema is a database, so the table stays in the one the

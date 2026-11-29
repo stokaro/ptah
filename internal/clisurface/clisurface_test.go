@@ -18,6 +18,7 @@ func TestFrom(t *testing.T) {
 		schemaFlag    string
 		engineSetting string
 		repairNote    string
+		commandsNote  string
 	}{
 		{
 			name:          "no surface",
@@ -37,6 +38,7 @@ func TestFrom(t *testing.T) {
 			schemaFlag:    "--revisions-schema",
 			engineSetting: "PTAH_MIGRATIONS_ENGINE",
 			repairNote:    "; ptah-compat has no repair verb, so run the repair with the ptah binary",
+			commandsNote:  "; ptah-compat has no repair verb, so run the ptah migrations commands with the ptah binary",
 		},
 	}
 	for _, test := range tests {
@@ -46,6 +48,7 @@ func TestFrom(t *testing.T) {
 			c.Assert(surface.SchemaFlag(), qt.Equals, test.schemaFlag)
 			c.Assert(surface.EngineSetting(), qt.Equals, test.engineSetting)
 			c.Assert(surface.RepairNote(), qt.Equals, test.repairNote)
+			c.Assert(surface.CommandsNote(), qt.Equals, test.commandsNote)
 		})
 	}
 }

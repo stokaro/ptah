@@ -2,6 +2,7 @@ package atlas
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,11 +25,13 @@ import (
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/dirtyhint"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/cli/migratedown"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/migrationintegrity"
@@ -361,6 +364,7 @@ func runAtlasMigrateDownFormat(
 		DownError:        result.DownError,
 	})
 	if execErr != nil {
+		execErr = withDirtyRevisionHint(cmd.Context(), execErr, plan, conn.Info().Dialect, source.FileSystem)
 		// The template has no field for the server details, so they go to
 		// stderr beside it, as on `migrate apply --format`.
 		serverDetails.Options.Source = source.FileSystem
@@ -373,6 +377,34 @@ func runAtlasMigrateDownFormat(
 		return execErr
 	}
 	return writeErr
+}
+
+// withDirtyRevisionHint adds to err, when it is the refusal to roll back past
+// a dirty revision, the command that ends the revision: the hint the forwarded
+// rollback prints for the same row. The template has no field for it, so it
+// goes to stderr with the refusal. Any other error is returned as it is.
+func withDirtyRevisionHint(
+	ctx context.Context,
+	err error,
+	plan atlasmigrate.DownPlan,
+	dialect string,
+	dir fs.FS,
+) error {
+	dirty, ok := errors.AsType[*migrator.DirtyMigrationError](err)
+	if !ok {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, dirtyhint.Recovery(dirtyhint.Revision{
+		Revision:                   &dirty.Revision,
+		Dialect:                    dialect,
+		OwnTransactions:            plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
+		FileStatements:             dirtyhint.FileStatements(plan, dirty.Revision),
+		FailedStatementRunsSeveral: plan.RevisionFailedStatementRunsSeveral(dirty.Revision),
+		// PrepareDown reads the directory in the Atlas format and keeps the
+		// Atlas revision table, as the forwarded rollback is told to.
+		Selection: dirtyhint.Selection(dir, migrationfile.DirFormatAtlas, migrator.RevisionTableFormatAtlas),
+		Surface:   clisurface.From(ctx),
+	}))
 }
 
 // atlasDownRunnerFromEnv is the runner the formatted rollback reads from
