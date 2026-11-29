@@ -162,7 +162,19 @@ func reverseConstraintAdditions(
 // of a constraint whose name the server chose where add writes none: the
 // server names the constraint add creates, so the removal finds it by its
 // definition rather than by the name add carries.
-func generatedNameRemoval(add difftypes.ConstraintAdditionInfo, removal difftypes.ConstraintRemovalInfo) difftypes.ConstraintRemovalInfo {
+//
+// restored is what the forward direction removes, which the rollback adds
+// back. Where it holds another server-named constraint of the same definition
+// on the table, the rollback holds two such twins, and the definition alone
+// finds both. The removal then finds its constraint by the state add leaves it
+// in as well: enabled, since no declaration states a disabled constraint, and
+// validated unless add asked for NotValid. Without a twin the three stay
+// unset, so the removal finds its constraint whatever state it is in.
+func generatedNameRemoval(
+	add difftypes.ConstraintAdditionInfo,
+	restored difftypes.ConstraintRemovals,
+	removal difftypes.ConstraintRemovalInfo,
+) difftypes.ConstraintRemovalInfo {
 	if !add.GeneratedName {
 		return removal
 	}
@@ -171,7 +183,29 @@ func generatedNameRemoval(add difftypes.ConstraintAdditionInfo, removal difftype
 		removal.CheckExpression = add.CheckExpression
 		removal.Deferrable, removal.Initially = add.Deferrable, add.Initially
 	}
+	if slices.ContainsFunc(restored, func(other difftypes.ConstraintRemovalInfo) bool {
+		return sameGeneratedDefinition(removal, other)
+	}) {
+		removal.TwinState, removal.Disabled, removal.NotValid = true, false, add.NotValid
+	}
 	return removal
+}
+
+// sameGeneratedDefinition reports whether other is a server-named constraint
+// of removal's table and kind that removal's definition also finds: the
+// CHECK's condition and deferral, or the key's columns, which are what a
+// removal of a server-named constraint finds it by.
+func sameGeneratedDefinition(removal, other difftypes.ConstraintRemovalInfo) bool {
+	switch {
+	case !other.GeneratedName || !strings.EqualFold(other.TableName, removal.TableName) ||
+		!strings.EqualFold(other.Type, removal.Type):
+		return false
+	case strings.EqualFold(removal.Type, "CHECK"):
+		return strings.TrimSpace(other.CheckExpression) == strings.TrimSpace(removal.CheckExpression) &&
+			other.Deferrable == removal.Deferrable && strings.EqualFold(other.Initially, removal.Initially)
+	default:
+		return len(removal.Columns) > 0 && slices.EqualFunc(other.Columns, removal.Columns, strings.EqualFold)
+	}
 }
 
 // priorConstraintAddition restores the full definition read before removal.
@@ -299,7 +333,7 @@ func reverseConstraintRemovals(
 		if add.TableName == "" {
 			continue
 		}
-		infos = appendConstraintRemovalInfo(infos, seen, generatedNameRemoval(add, difftypes.ConstraintRemovalInfo{
+		infos = appendConstraintRemovalInfo(infos, seen, generatedNameRemoval(add, diff.ConstraintsRemoved, difftypes.ConstraintRemovalInfo{
 			Name: add.Name, TableName: add.TableName, Type: add.Type, Columns: slices.Clone(add.Columns),
 			// Carried, not re-derived: this record IS the forward addition,
 			// turned around. Deriving it again would be a second answer to a

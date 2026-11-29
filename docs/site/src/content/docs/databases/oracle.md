@@ -768,23 +768,27 @@ with their mates, and any other delimiter closes with itself.
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
 its outermost `END`. It is sent whole, so a migration may hold one. A block
-that commits, rolls back or sets a savepoint where one of its statements
-starts is refused, as a `COMMIT` statement is, because it would end the
-transaction the migrator holds. So is a block that calls a procedure of
-`DBMS_TRANSACTION`, and a `CALL` of one. A literal that `EXECUTE IMMEDIATE`
-runs is read as the statement it holds, a `q'[...]'` literal included: a
-literal that holds an anonymous block is refused only when a statement in that
-block would be. Literals joined with `||` are read as the statement they
-spell, so `'COM' || 'MIT'` is a `COMMIT`. A concatenation with a variable or a
-call in it is read by its first word, where its first literal holds that word
-whole and the word cannot start transaction control, a block, a `CALL` or a
-`SET`: `'ALTER TABLE t DROP CONSTRAINT "' || name || '"'` is an `ALTER TABLE`.
-Any other computed text, and any member of `DBMS_SQL`, is refused in a file
-that runs in a transaction, and the error names the construct: the text is
-computed when the block runs, so Ptah cannot read whether it commits. A file
-that needs one runs without a transaction, with `-- atlas:txmode none`. A
-procedure that commits, or a synonym of `DBMS_TRANSACTION`, is called by name
-and is not read.
+that would end the transaction the migrator holds is refused, as a `COMMIT`
+statement is. Ptah reads a block in a transactional file this way:
+
+- A block that commits, rolls back or sets a savepoint where one of its
+  statements starts is refused. So is a block that calls a procedure of
+  `DBMS_TRANSACTION`, and a `CALL` of one.
+- A literal that `EXECUTE IMMEDIATE` runs is read as the statement it holds, a
+  `q'[...]'` literal included: a literal that holds an anonymous block is
+  refused only when a statement in that block would be.
+- Literals joined with `||` are read as the statement they spell, so
+  `'COM' || 'MIT'` is a `COMMIT`.
+- A concatenation with a variable or a call in it is read by its first word,
+  where its first literal holds that word whole and the word cannot start
+  transaction control, a block, a `CALL` or a `SET`:
+  `'ALTER TABLE t DROP CONSTRAINT "' || name || '"'` is an `ALTER TABLE`.
+- Any other computed text, and any member of `DBMS_SQL`, is refused, and the
+  error names the construct: the text is computed when the block runs, so Ptah
+  cannot read whether it commits. A file that needs one runs without a
+  transaction, with `-- atlas:txmode none`.
+- A procedure that commits, or a synonym of `DBMS_TRANSACTION`, is called by
+  name and is not read.
 
 The JavaScript code of an inline MLE call spec, `AS MLE LANGUAGE JAVASCRIPT {{
 ... }}`, is sent as written, with the semicolons and quotes it holds. Measured
