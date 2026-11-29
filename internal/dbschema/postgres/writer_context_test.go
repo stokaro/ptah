@@ -765,7 +765,7 @@ func TestWriterDropDatabaseRealmKeeping_DropsThePublicationsTheRunCreated(t *tes
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(execQueries[0], qt.Equals, `DROP PUBLICATION "Events Feed"`)
+	c.Assert(execQueries[0], qt.Equals, `DROP PUBLICATION IF EXISTS "Events Feed"`)
 	c.Assert(strings.Join(execQueries, "\n"), qt.Not(qt.Contains), "supabase_realtime")
 	c.Assert(db.CommitCount(), qt.Equals, 1)
 }

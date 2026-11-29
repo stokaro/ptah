@@ -112,7 +112,7 @@ func TestWriterDropDatabaseRealm_RetriesASerializationFailureOnYugabyteDBFailure
 			err := writer.DropDatabaseRealmKeeping(t.Context(), dbreset.Kept{Server: dbreset.OwnedServer})
 
 			c.Assert(err, qt.ErrorAs, new(*pgconn.PgError))
-			c.Assert(err, qt.ErrorMatches, `(?s).*MISMATCHED_SCHEMA.*; another session changed the catalog under each of 5 attempts`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*MISMATCHED_SCHEMA.*; the cleanup gave up after 5 attempts`)
 			c.Assert(fake.attempts, qt.Equals, 5)
 			c.Assert(time.Since(start), qt.Equals, 1500*time.Millisecond)
 		})
