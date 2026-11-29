@@ -502,6 +502,11 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
+	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
+	// does. The engine is then read with its arguments, and an empty list as
+	// the name alone. Without it the engine is one name.
+	EngineArguments bool `json:"engine_arguments,omitempty"`
 	// DatabaseWildcards reports that GRANT and REVOKE name every table of a
 	// database as `db.*`, as MySQL does, which grants on the database: the
 	// target is read as the object kind SCHEMA named db.

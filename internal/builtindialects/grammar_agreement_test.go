@@ -79,6 +79,7 @@ import (
 // statements on every engine, or, for the operator default fields, read them on
 // every engine. internal/parser/default_operator_test.go pins what each engine
 // states for those, internal/parser/bare_check_test.go what BareCheck reads,
+// internal/parser/engine_arguments_test.go what EngineArguments reads,
 // and internal/sqlschema/sequence_nocache_test.go what SequenceNoCache
 // selects.
 var noOldSwitch = cmp.Options{
@@ -88,7 +89,7 @@ var noOldSwitch = cmp.Options{
 		"RelativeTimeLiterals"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
-	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache"),
+	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments"),
 }
 
 var oldParserSwitches = map[string]descriptor.Grammar{

@@ -212,7 +212,8 @@ func clickHouse() descriptor.Dialect {
 		// DISTINCT FROM and refuses IS NOT DISTINCT FROM outside JOIN ON when
 		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
 		// condition without parentheses on 24.10 and 26.11, so the condition
-		// is read to the end of its element.
+		// is read to the end of its element. An engine such as
+		// ReplacingMergeTree(ver) takes its arguments in the ENGINE clause.
 		Grammar: descriptor.Grammar{
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
@@ -226,6 +227,7 @@ func clickHouse() descriptor.Dialect {
 				ComputedKinds: clickHouseComputedKinds(),
 			},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
+			Statements: descriptor.StatementGrammar{EngineArguments: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

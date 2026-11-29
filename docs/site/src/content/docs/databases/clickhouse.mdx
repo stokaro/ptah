@@ -315,6 +315,13 @@ the same columns. The engine is taken with its parameters — a
 is the one that changes what the data does rather than how fast it is read: a
 table replayed without it keeps rows it was configured to delete.
 
+A SQL schema file states the engine's parameters in its `ENGINE` clause, as
+`SHOW CREATE TABLE` prints them: `ENGINE = ReplacingMergeTree(ver)`. An empty
+list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
+prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
+refused by name: Ptah models no declared projection, so leave it out of the file.
+A plan leaves the projections a table holds as they are.
+
 A MySQL-family storage engine is refused rather than rendered. A table's engine
 reaches the renderer through the same key both families fill, so `engine =
 "InnoDB"` on a struct, and `ENGINE=InnoDB` in a SQL source, arrive

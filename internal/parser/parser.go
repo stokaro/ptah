@@ -6234,8 +6234,13 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 	return constraint, nil, nil
 }
 
+// handleTableEngine reads `ENGINE = name`. On an engine whose grammar takes
+// engine arguments, and in a document of no dialect, an argument list after
+// the name is read with it, the arguments as written between the
+// parentheses, as ClickHouse prints `ENGINE = ReplacingMergeTree(ver)`; an
+// empty list is the name alone, which is how the server prints
+// `ENGINE = MergeTree()` back.
 func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
-	// Handle MySQL/MariaDB ENGINE
 	p.advance()
 	p.skipWhitespace()
 	if err := p.expect(lexer.TokenOperator, "="); err != nil {
@@ -6245,6 +6250,17 @@ func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	value, err := p.expectIdentifier()
 	if err != nil {
 		return fmt.Errorf("expected engine value: %w", err)
+	}
+	p.skipWhitespace()
+	if p.current.MatchOperatorValue("(") && (!p.target.known || p.target.grammar.Statements.EngineArguments) {
+		p.advance()
+		arguments, _ := p.captureExpression(func() bool { return false })
+		if err := p.expect(lexer.TokenOperator, ")"); err != nil {
+			return fmt.Errorf("expected ')' after the arguments of ENGINE %s: %w", value, err)
+		}
+		if arguments != "" {
+			value += "(" + arguments + ")"
+		}
 	}
 	table.SetOption("ENGINE", value)
 	return nil
