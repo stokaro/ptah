@@ -147,6 +147,11 @@ type AtlasVocabulary struct {
 	// sets it to the rules the Atlas table maps, so a run reports only what
 	// the community binary has a check for.
 	Only func(ruleName string) bool
+	// Findings, when set, decides each finding of the run; see
+	// [lint.Options.FindingPolicy]. The strict compatibility policy sets it,
+	// because Only selects whole rules and the community binary decides some
+	// checks per statement.
+	Findings func(finding lint.Finding, dialect string) (lint.Finding, bool)
 }
 
 // translate returns the rule policy the lint core reads: the selectors and
@@ -377,8 +382,12 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 	}
 	disabled = append(disabled, unmapped...)
 	var atlasNoLint lint.AtlasSelectors
+	var findingPolicy func(lint.Finding, string) (lint.Finding, bool)
 	if opts.Atlas != nil {
 		atlasNoLint = opts.Atlas.NoLint
+		if opts.Compatibility == lint.CompatibilityProfileAtlas {
+			findingPolicy = opts.Atlas.Findings
+		}
 	}
 	outcome, err := lintDirectory(ctx, opts, snapshot, prepared.dirFormat, declared.deferred, lint.Options{
 		Compatibility: opts.Compatibility,
@@ -410,6 +419,7 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 		AtlasTemplateData: migrationfile.AtlasTemplateData{Env: opts.AtlasEnv},
 		RuleConfigs:       ruleConfigs,
 		AtlasSelectors:    atlasNoLint,
+		FindingPolicy:     findingPolicy,
 		Naming:            cfg.Naming,
 		// The same policy decides the standalone lint and the apply gate, or
 		// the two disagree about the same directory: a `migrations lint` that
@@ -728,6 +738,7 @@ func lintDirectory(
 	lintOptions.BaselineDependents = baseline.dependents
 	lintOptions.BaselineHypertables = baseline.hypertables
 	lintOptions.BaselineObjects = baseline.objects
+	lintOptions.BaselineConstraints = baseline.constraints
 	lintOptions.BaselineRead = baseline.read
 	// The second pass re-reads the same files with the baseline facts in hand;
 	// it does not replay, so the schema pair the replay captured is still the
@@ -984,6 +995,8 @@ type baselineCollector struct {
 	// objects are the types, views, triggers and sequences of the same read,
 	// of the kinds each read lists in full.
 	objects []lintext.BaselineObject
+	// constraints are the named table constraints of the same read.
+	constraints []lintext.BaselineConstraint
 	// read lists every version whose state was read, a version whose state
 	// held nothing among them, with the kinds of object each read lists in
 	// full: the first version of a directory starts from the empty dev
@@ -1028,6 +1041,7 @@ func (c *baselineCollector) observe(
 	c.dependents = append(c.dependents, state.dependents...)
 	c.hypertables = append(c.hypertables, state.hypertables...)
 	c.objects = append(c.objects, state.objects...)
+	c.constraints = append(c.constraints, state.constraints...)
 	c.read = append(c.read, state.read)
 	return nil
 }

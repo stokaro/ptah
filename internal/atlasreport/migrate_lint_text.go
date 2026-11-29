@@ -341,7 +341,7 @@ func diagnosticsByFile(findings []migrationlint.Finding, dialect string) map[str
 // for by its Ptah name. The policies differ in which rules run, not in how a
 // finding is printed.
 func compatibilityDiagnostic(finding migrationlint.Finding, dialect string) migrateLintTextDiag {
-	rule := atlascodes.RuleFor(finding.Rule, dialect)
+	rule := atlascodes.FindingRule(finding, dialect)
 	diagnostic, mapped := atlasDiagnosticText(rule.Code, finding)
 	if !mapped {
 		return migrateLintTextDiag{

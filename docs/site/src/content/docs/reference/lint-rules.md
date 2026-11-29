@@ -411,7 +411,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
 | `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a view dropped or rebuilt with a plain projection before the column drop is left out | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
-| `destructive/drop-object` | dropping a schema, type, extension, function, procedure, trigger, role or policy, or a YDB object the YDB table below names, removes behavior or data; an IF EXISTS drop of a type or a trigger the dev database shows absent is not reported | both | — |
+| `destructive/drop-object` | dropping a schema, type, extension, function, procedure, trigger, role or policy, or a YDB object the YDB table below names, removes behavior or data; an IF EXISTS drop of a type or a trigger the dev database shows absent is not reported | both | `DS101` |
 | `destructive/drop-table` | DROP TABLE, and on MariaDB CREATE OR REPLACE TABLE, destroys the table and its rows. On the compatibility surface a rename reports here, retiring the old name without moving the rows. The native surface skips the drop that ends a table rebuild, whose copy keeps every row | both | `DS102` |
 | `destructive/remove-enum-value` | removing an enum value can invalidate rows that still hold it | both | — |
 | `destructive/truncate-table` | TRUNCATE deletes every row in the table | both | — |
@@ -423,7 +423,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `integrity/drop-foreign-key` | dropping a foreign key removes referential-integrity enforcement | both | `CD101` |
 | `integrity/drop-not-null` | DROP NOT NULL removes a column-level data protection | both | — |
 | `integrity/drop-primary-key` | dropping a primary key removes row identity and can break replication | both | `CD103` |
-| `integrity/drop-untyped-constraint` | an untyped DROP CONSTRAINT removes a data protection the SQL does not name | both | — |
+| `integrity/drop-untyped-constraint` | an untyped DROP CONSTRAINT removes a data protection the SQL does not name | both | `CD101` |
 | `naming/check-name` | a check constraint this migration names violates the configured naming convention | both | `NM106` |
 | `naming/column-name` | a column this migration declares, adds, or renames to violates the configured naming convention | both | `NM103` |
 | `naming/foreign-key-name` | a foreign key this migration names violates the configured naming convention | both | `NM105` |
@@ -739,7 +739,9 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | --- | --- | --- |
 | `destructive/drop-table` | `DS102` | all |
 | `destructive/drop-column` | `DS103` | all |
+| `destructive/drop-object`, on a schema | `DS101` | all |
 | `integrity/drop-foreign-key` | `CD101` | all |
+| `integrity/drop-untyped-constraint`, on a foreign key constraint the dev database records | `CD101` | all |
 | `integrity/drop-check` | `CD102` | all |
 | `integrity/drop-primary-key` | `CD103` | all |
 | `data-dependent/add-not-null-column` | `MF103` | all |
@@ -817,7 +819,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 
 | Atlas check | Meaning | Ptah rule and status |
 | --- | --- | --- |
-| `DS101` | schema was dropped | `destructive/drop-object` (under its own name)<br>covered — reported under the Ptah rule's own name, which also covers roles and other stateful objects |
+| `DS101` | schema was dropped | `destructive/drop-object`<br>covered — a dropped schema prints DS101; the rule's other drops, such as roles and functions, print under its own name |
 | `DS102` | table was dropped | `destructive/drop-table`<br>covered |
 | `DS103` | non-virtual column was dropped | `destructive/drop-column`<br>covered |
 | `MF101` | adding a unique index to an existing column | `data-dependent/add-unique-index`<br>covered — structural: the message names the query that settles the duplicates; a unique index the dev database already holds over the columns silences it |
@@ -880,7 +882,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `PG312` (Pro) | redefining a primary key builds its unique index under an ACCESS EXCLUSIVE lock | `locking/replace-primary-key`<br>covered — distinct from security/definer-without-search-path, which is about a SECURITY DEFINER routine; the USING INDEX form builds nothing under the lock and is not reported |
 | `PG314` (Pro) | changing REPLICA IDENTITY to FULL or NOTHING risks the logical replication setup | `rollout/weaken-replica-identity`<br>covered — FULL and NOTHING carry different consequences and are reported with different messages; DEFAULT and USING INDEX keep a usable row identity and are not reported |
 | `PG320` (Pro) | disabling autovacuum lets dead rows accumulate | `design/disable-autovacuum`<br>covered — the one rule here whose hazard is not a lock or a rewrite: the statement takes only a SHARE UPDATE EXCLUSIVE lock and the cost is paid later |
-| `CD101` (Pro) | a foreign-key constraint was dropped | `integrity/drop-foreign-key`<br>covered |
+| `CD101` (Pro) | a foreign-key constraint was dropped | `integrity/drop-foreign-key`, `integrity/drop-untyped-constraint`<br>covered — a DROP CONSTRAINT is typed from the dev database; one it cannot type keeps the untyped rule's name |
 | `CD102` (Pro) | a check constraint was dropped | `integrity/drop-check`<br>covered |
 | `CD103` (Pro) | a primary-key constraint was dropped | `integrity/drop-primary-key`<br>covered |
 | `TX101` (Pro) | statements cannot run in a single transaction | `transaction/mixed-statements`<br>covered |

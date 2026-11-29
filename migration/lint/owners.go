@@ -149,7 +149,8 @@ func checkFiles(files []File) []lintext.File {
 // handed none: the first of the two calls a baseline rule is served in.
 func requestBaseline(opts Options) *lintext.Baseline {
 	if len(opts.Baseline) == 0 && len(opts.BaselineIndexes) == 0 && len(opts.BaselineHypertables) == 0 &&
-		len(opts.BaselineDependents) == 0 && len(opts.BaselineObjects) == 0 && len(opts.BaselineRead) == 0 {
+		len(opts.BaselineDependents) == 0 && len(opts.BaselineObjects) == 0 && len(opts.BaselineConstraints) == 0 &&
+		len(opts.BaselineRead) == 0 {
 		return nil
 	}
 	var reads []lintext.BaselineRead
@@ -167,6 +168,7 @@ func requestBaseline(opts Options) *lintext.Baseline {
 		Hypertables: slices.Clone(opts.BaselineHypertables),
 		Dependents:  slices.Clone(opts.BaselineDependents),
 		Objects:     objects,
+		Constraints: slices.Clone(opts.BaselineConstraints),
 		Reads:       reads,
 	}
 }

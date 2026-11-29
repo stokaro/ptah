@@ -36,6 +36,7 @@ type baselineState struct {
 	dependents  []lintext.BaselineDependent
 	hypertables []lintext.BaselineHypertable
 	objects     []lintext.BaselineObject
+	constraints []lintext.BaselineConstraint
 	// read names the version and the kinds of object the read lists in full.
 	read lintext.BaselineRead
 }
@@ -72,6 +73,7 @@ func readBaselineState(ctx context.Context,
 		dependents:  dependents,
 		hypertables: baselineHypertablesOf(schema, version),
 		objects:     baselineObjectsOf(schema, version, info.Schema, listed),
+		constraints: baselineConstraintsOf(schema, version),
 		read:        lintext.BaselineRead{Version: version, Listed: listed},
 	}, nil
 }
@@ -275,6 +277,42 @@ func baselineColumnsOf(schema *catalog.Database, version int64) []lintext.Baseli
 		}
 	}
 	return columns
+}
+
+// baselineConstraintsOf lists every named constraint of the read schema as the
+// state version starts from. A constraint without a name cannot be the subject
+// of a DROP CONSTRAINT and is left out.
+func baselineConstraintsOf(schema *catalog.Database, version int64) []lintext.BaselineConstraint {
+	var constraints []lintext.BaselineConstraint
+	for _, constraint := range schema.Constraints {
+		if strings.TrimSpace(constraint.Name) == "" {
+			continue
+		}
+		constraints = append(constraints, lintext.BaselineConstraint{
+			Version: version,
+			Schema:  constraint.Schema,
+			Table:   constraint.TableName,
+			Name:    constraint.Name,
+			Kind:    baselineConstraintKind(constraint.Type),
+		})
+	}
+	return constraints
+}
+
+// baselineConstraintKind is the kind the reader's constraint type names.
+func baselineConstraintKind(readType string) lintext.BaselineConstraintKind {
+	switch strings.ToUpper(strings.TrimSpace(readType)) {
+	case "PRIMARY KEY":
+		return lintext.BaselinePrimaryKey
+	case "FOREIGN KEY":
+		return lintext.BaselineForeignKey
+	case "UNIQUE":
+		return lintext.BaselineUnique
+	case "CHECK":
+		return lintext.BaselineCheck
+	default:
+		return lintext.BaselineOtherConstraint
+	}
 }
 
 // columnDefault is the column's DEFAULT expression as the reader read it,

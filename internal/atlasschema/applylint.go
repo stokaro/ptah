@@ -117,7 +117,7 @@ func FormatPlanLintFindings(findings []lint.Finding, dialect string) string {
 	var out strings.Builder
 	for _, finding := range findings {
 		out.WriteString("\n  - ")
-		out.WriteString(atlascodes.RuleFor(finding.Rule, dialect).Code)
+		out.WriteString(atlascodes.FindingRule(finding, dialect).Code)
 		out.WriteString(" ")
 		out.WriteString(string(finding.Severity))
 		out.WriteString(": ")

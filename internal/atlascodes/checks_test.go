@@ -346,8 +346,8 @@ func TestValidate_FailurePath(t *testing.T) {
 		},
 		{
 			name:       "a check row names a related rule no linter registers",
-			registered: slices.DeleteFunc(slices.Clone(registered), func(name string) bool { return name == "destructive/drop-object" }),
-			want:       "Atlas check DS101 names related Ptah rule destructive/drop-object, which no linter registers",
+			registered: slices.DeleteFunc(slices.Clone(registered), func(name string) bool { return name == "rollout/rename" }),
+			want:       "Atlas check BC102 names related Ptah rule rollout/rename, which no linter registers",
 		},
 	}
 	for _, row := range rows {
@@ -370,7 +370,13 @@ func TestIdentities_EveryRuleOfEveryDialectIsFoundByItsCode(t *testing.T) {
 		for _, dialect := range probes {
 			t.Run(identity.Name+" on "+dialect, func(t *testing.T) {
 				c := qt.New(t)
-				c.Assert(atlascodes.RuleFor(identity.Name, dialect).Code, qt.Equals, identity.Code)
+				// A finding carrying the identity's subject: none for an
+				// identity of the whole rule, which FindingRule then reads by
+				// name as RuleFor does.
+				finding := lint.Finding{Rule: identity.Name, Context: &lint.FindingContext{Subjects: []lint.Subject{
+					{Kind: identity.Subject, Name: "x", ConstraintType: identity.ConstraintType},
+				}}}
+				c.Assert(atlascodes.FindingRule(finding, dialect).Code, qt.Equals, identity.Code)
 				c.Assert(atlascodes.NamesFor(identity.Code), qt.Contains, identity.Name)
 			})
 		}

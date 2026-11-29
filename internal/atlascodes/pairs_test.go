@@ -7,7 +7,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/lintext"
 	"ptah.run/internal/atlascodes"
+	"ptah.run/migration/lint"
 )
 
 // pinnedPair is one rule name, the dialects master reported it on (nil means
@@ -107,6 +109,50 @@ var pinnedPairs = []pinnedPair{
 	{rule: "transaction/mixed-statements", dialects: []string{"postgres"}, analyzer: atlascodes.AnalyzerPtah, code: "TX101", engine: "PG"},
 }
 
+// subjectPair is one identity narrowed to a subject: the rule, the subject
+// kind and constraint kind a finding of it carries, and the code it prints
+// for that finding on every dialect.
+type subjectPair struct {
+	rule       string
+	subject    lint.SubjectKind
+	constraint lintext.BaselineConstraintKind
+	analyzer   string
+	code       string
+}
+
+// pinnedSubjectPairs are the identities that answer for some findings of a
+// rule rather than for the rule name: a dropped schema of
+// destructive/drop-object, and a dropped constraint the dev database types as
+// a foreign key.
+var pinnedSubjectPairs = []subjectPair{
+	{rule: "destructive/drop-object", subject: lint.SubjectSchema, analyzer: atlascodes.AnalyzerDestructive, code: "DS101"},
+	{
+		rule: "integrity/drop-untyped-constraint", subject: lint.SubjectConstraint, constraint: lintext.BaselineForeignKey,
+		analyzer: atlascodes.AnalyzerPtah, code: "CD101",
+	},
+}
+
+// TestFindingRule_PinnedSubjectPairs resolves a finding carrying each pinned
+// subject on every dialect, and the same rule's finding without it, which
+// keeps the rule's own name.
+func TestFindingRule_PinnedSubjectPairs(t *testing.T) {
+	for _, pair := range pinnedSubjectPairs {
+		for _, dialect := range everyDialect {
+			t.Run(fmt.Sprintf("%s on %q", pair.rule, dialect), func(t *testing.T) {
+				c := qt.New(t)
+				narrowed := lint.Finding{Rule: pair.rule, Context: &lint.FindingContext{Subjects: []lint.Subject{
+					{Kind: pair.subject, Name: "x", ConstraintType: pair.constraint},
+				}}}
+				bare := lint.Finding{Rule: pair.rule, Context: &lint.FindingContext{}}
+
+				c.Assert(atlascodes.FindingRule(narrowed, dialect), qt.DeepEquals, atlascodes.Rule{Analyzer: pair.analyzer, Code: pair.code, Check: true})
+				c.Assert(atlascodes.FindingRule(bare, dialect), qt.DeepEquals, atlascodes.Rule{Analyzer: atlascodes.AnalyzerPtah, Code: pair.rule})
+				c.Assert(atlascodes.RuleFor(pair.rule, dialect), qt.DeepEquals, atlascodes.Rule{Analyzer: atlascodes.AnalyzerPtah, Code: pair.rule})
+			})
+		}
+	}
+}
+
 // everyDialect is what a rule with no dialect restriction is resolved on: the
 // empty dialect of a run that names none, and each dialect Ptah accepts.
 var everyDialect = []string{
@@ -137,10 +183,14 @@ func TestIdentities_EqualPinnedPairs(t *testing.T) {
 
 	var got, want []string
 	for _, identity := range atlascodes.Identities() {
-		got = append(got, renderPair(identity.Name, identity.Engine, identity.Analyzer, identity.Code))
+		got = append(got, renderPair(identity.Name, identity.Engine, identity.Analyzer, identity.Code)+
+			fmt.Sprintf("|%s|%s", identity.Subject, identity.ConstraintType))
 	}
 	for _, pair := range pinnedPairs {
-		want = append(want, renderPair(pair.rule, pair.engine, pair.analyzer, pair.code))
+		want = append(want, renderPair(pair.rule, pair.engine, pair.analyzer, pair.code)+"||")
+	}
+	for _, pair := range pinnedSubjectPairs {
+		want = append(want, renderPair(pair.rule, "", pair.analyzer, pair.code)+fmt.Sprintf("|%s|%s", pair.subject, pair.constraint))
 	}
 
 	c.Assert(slices.Sorted(slices.Values(got)), qt.DeepEquals, slices.Sorted(slices.Values(want)))

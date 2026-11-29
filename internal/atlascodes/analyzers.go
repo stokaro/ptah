@@ -19,8 +19,10 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/lintnames"
+	"ptah.run/migration/lint"
 )
 
 // The Atlas analyzers whose names the compatibility surface prints and reads
@@ -66,6 +68,15 @@ type Identity struct {
 	Analyzer string
 	// Code is the Atlas check code.
 	Code string
+	// Subject, when set, narrows the identity to a finding of the rule that
+	// carries a subject of this kind, and ConstraintType narrows a
+	// constraint subject further to one of that kind. They exist for a rule
+	// that reports one statement kind where Atlas gives each object its own
+	// check: destructive/drop-object reports every DROP of a stateful object,
+	// and only a dropped schema is Atlas DS101. [RuleFor], which reads a rule
+	// name alone, skips such an identity; [FindingRule] reads it.
+	Subject        lint.SubjectKind
+	ConstraintType lintext.BaselineConstraintKind
 }
 
 // identities lists every Ptah rule that reports an Atlas check, in the order
@@ -77,7 +88,12 @@ type Identity struct {
 var identities = []Identity{
 	{Name: "destructive/drop-table", Engine: "", Analyzer: AnalyzerDestructive, Code: "DS102"},
 	{Name: "destructive/drop-column", Engine: "", Analyzer: AnalyzerDestructive, Code: "DS103"},
+	{Name: "destructive/drop-object", Engine: "", Analyzer: AnalyzerDestructive, Code: "DS101", Subject: lint.SubjectSchema},
 	{Name: "integrity/drop-foreign-key", Engine: "", Analyzer: AnalyzerPtah, Code: "CD101"},
+	{
+		Name: "integrity/drop-untyped-constraint", Engine: "", Analyzer: AnalyzerPtah, Code: "CD101",
+		Subject: lint.SubjectConstraint, ConstraintType: lintext.BaselineForeignKey,
+	},
 	{Name: "integrity/drop-check", Engine: "", Analyzer: AnalyzerPtah, Code: "CD102"},
 	{Name: "integrity/drop-primary-key", Engine: "", Analyzer: AnalyzerPtah, Code: "CD103"},
 	{Name: "data-dependent/add-not-null-column", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF103"},
@@ -174,11 +190,35 @@ func (i Identity) appliesTo(dialect string) bool {
 // `atlas migrate lint` always has a dev database that names one.
 func RuleFor(name, dialect string) Rule {
 	for _, identity := range identities {
-		if identity.Name == name && identity.appliesTo(dialect) {
+		if identity.Name == name && identity.Subject == "" && identity.appliesTo(dialect) {
 			return Rule{Analyzer: identity.Analyzer, Code: identity.Code, Check: true}
 		}
 	}
 	return Rule{Analyzer: AnalyzerPtah, Code: name}
+}
+
+// FindingRule is [RuleFor] for one finding: an identity narrowed to a subject
+// answers when the finding carries that subject, before the identities of the
+// rule name alone. A DROP SCHEMA finding of destructive/drop-object is Atlas
+// DS101, and a DROP FUNCTION finding of the same rule keeps the rule's name.
+func FindingRule(finding lint.Finding, dialect string) Rule {
+	for _, identity := range identities {
+		if identity.Name == finding.Rule && identity.Subject != "" && identity.appliesTo(dialect) && identity.matches(finding) {
+			return Rule{Analyzer: identity.Analyzer, Code: identity.Code, Check: true}
+		}
+	}
+	return RuleFor(finding.Rule, dialect)
+}
+
+// matches reports whether finding carries the subject the identity narrows
+// to: one subject of its kind, of its constraint kind where it names one.
+func (i Identity) matches(finding lint.Finding) bool {
+	if finding.Context == nil {
+		return false
+	}
+	return slices.ContainsFunc(finding.Context.Subjects, func(subject lint.Subject) bool {
+		return subject.Kind == i.Subject && (i.ConstraintType == "" || subject.ConstraintType == i.ConstraintType)
+	})
 }
 
 // Mapped reports whether the table maps the rule to an Atlas check on at least

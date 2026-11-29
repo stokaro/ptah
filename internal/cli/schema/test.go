@@ -156,7 +156,9 @@ default directory for the run.
 so the cases run against that subset only. Repeated and comma-separated values
 union. A selection that keeps nothing is refused rather than run, because an
 empty desired schema makes every case fail on a missing object instead of
-reporting the selection as the cause.
+reporting the selection as the cause. A MySQL or MariaDB --source-db-url that
+names a database accepts only that database, in the URL's exact spelling, and
+a selection naming another is refused before connecting.
 
 A migrate_to step is not valid in a schema test (use "ptah migrations test").
 
@@ -540,7 +542,8 @@ func scopeTestDesiredSchema(
 // fails on the mismatch rather than on whatever the connection would have done.
 //
 // The schema selection is applied here rather than by the caller because only
-// this branch holds the introspection. sourceURL is the source as typed: the
+// this branch holds the introspection, and it is checked against a MySQL-family
+// source's database before the dialect gate. sourceURL is the source as typed: the
 // introspection leaves the objects of the schema it names unqualified, so that
 // schema owns them for the selection, as [unqualifiedSchemas] reads it.
 func resolveTestDesiredDatabase(
@@ -551,6 +554,12 @@ func resolveTestDesiredDatabase(
 	sourceURL string,
 	selection []string,
 ) (*schemamodel.Database, error) {
+	// A MySQL-family source naming one database reads that database alone, so a
+	// selection naming another would keep the source's tables and run the cases
+	// without ever reading the database it also named.
+	if err := schemascope.RefuseOutsideURLDatabase(sourceURL, selection); err != nil {
+		return nil, err
+	}
 	devDialect, err := ensureTestDevDialect(ctx, set, opts.dbURL, opts.sourceFlag())
 	if err != nil {
 		return nil, err
