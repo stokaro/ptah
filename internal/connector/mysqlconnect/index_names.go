@@ -104,7 +104,15 @@ func resolveIndexNames(
 	if err := (indexNameProbe{executor: executor, table: table}).chunks(ctx, asked, beyondASCII, classes); err != nil {
 		return identifier.Semantics{}, err
 	}
-	return identifier.ForMySQLFamilyResolvedNames(info.Dialect, classes.resolved()), nil
+	resolved := identifier.ForMySQLFamilyResolvedNames(info.Dialect, classes.resolved())
+	// The classes answer how names compare; the database an unqualified name
+	// is in is still the connection's. Without it, a grant read on
+	// mn_é.a keys its table under mn_é while a revoke written on a keys it under
+	// no database, and measured on MySQL 8.4.13 a comparison of a database
+	// with a non-ASCII name reported a declared REVOKE as synced and planned a
+	// declared GRANT again on every run (stokaro/ptah#6876).
+	resolved.DefaultSchema = offline.DefaultSchema
+	return resolved, nil
 }
 
 // probeTable is the probe's temporary table, as a statement names it.
