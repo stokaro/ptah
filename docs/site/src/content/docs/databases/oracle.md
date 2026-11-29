@@ -683,7 +683,10 @@ A SQL schema file reads the routines `schema inspect --format sql` writes:
 `DETERMINISTIC`, and the body after `IS` or `AS` through the semicolon after
 its `END`. The body is kept as written. Any other header clause, such as
 `PARALLEL_ENABLE`, `RESULT_CACHE` or `ACCESSIBLE BY`, is refused by name, since
-Ptah could neither write it nor compare it back.
+Ptah could neither write it nor compare it back. A conditional compilation
+directive in the header, before `IS` or `AS`, is refused and the error names
+it: the compilation flags choose which header the server creates, so the file
+cannot state one. A directive inside the body is kept as body text.
 
 A parameter or a result may be a user-defined type, such as a nested table, a
 varray or an object type. The read names it as a declaration writes it:
@@ -749,8 +752,11 @@ A conditional compilation directive opens and closes no block. The server
 compiles one branch of a `$IF ... $THEN ... $ELSIF ... $ELSE ... $END`, so
 each branch is read from the point where the `$IF` stands. A subprogram after
 `$END` is a declaration, as it would be with no directive before it. Each
-branch may also hold its own header for one body. A condition, and the message
-of `$ERROR ... $END`, are not read as code. An inquiry directive, such as
+branch may also hold its own header for one body. A semicolon inside an open
+branch ends no unit, so a unit whose branches each end its outermost block,
+as in `$IF $$a $THEN RETURN 1; END; $ELSE RETURN 2; END; $END`, runs to the
+`/` line after `$END`. A condition, and the message of `$ERROR ... $END`, are
+not read as code. An inquiry directive, such as
 `$$PLSQL_UNIT`, is a word: Oracle has no dollar quotes, so `$$` opens no
 string.
 
