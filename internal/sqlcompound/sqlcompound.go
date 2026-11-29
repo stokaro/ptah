@@ -621,8 +621,12 @@ func (b *plsqlBlocks) header(value, previous string, leading bool) {
 	}
 }
 
-// symbol reads a punctuation token.
+// symbol reads a punctuation token. Punctuation after a CASE's END ends the
+// CASE, so the word after it is not the CASE of END CASE: in
+// CASE ... END || CASE ... END, the second CASE opens an expression of its
+// own (stokaro/ptah#6902).
 func (b *plsqlBlocks) symbol(value string) {
+	b.pendingCaseEnd = false
 	switch value {
 	case "(":
 		b.parens++

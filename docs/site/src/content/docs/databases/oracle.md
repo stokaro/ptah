@@ -708,7 +708,8 @@ are read past, so the text it returns for one unit applies as it comes.
 declaration in a declaration section, after modifiers such as `MEMBER` or
 `CONSTRUCTOR`. SQL reserves neither word, so a statement in a body may select a
 column named `FUNCTION` with an `IS NULL` condition, and the unit still ends at
-its last `END`.
+its last `END`. A `CASE` expression followed by an operator, as in `CASE ... END
+|| CASE ... END`, ends at its own `END`, and the next `CASE` opens another.
 
 A migration that ends inside such a unit, such as a package body that lost
 its last `END`, is refused before its first statement runs, and the error
