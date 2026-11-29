@@ -201,7 +201,9 @@ The statement ends at a semicolon or at a `GO` line, so a script that ends
 each statement with `GO` and no semicolon, as SQL Server Management Studio
 writes one, reads every statement after the synonym too. SQL Server has no
 `CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so the reader refuses
-it too.
+it too. Write `CREATE SYNONYM` instead, and no `DROP SYNONYM` before it: the
+file declares the synonym, and a plan drops and creates it where the database
+holds it with another target.
 
 ## Extended properties
 

@@ -88,7 +88,8 @@ func createSynonym(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	}
 	if t.keyword("OR") && target == platform.SQLServer {
 		return sqlext.Value{}, ptaherr.At(t.position(), fmt.Errorf(
-			"sqlserver has no CREATE OR REPLACE SYNONYM (Msg 102); write CREATE SYNONYM, after DROP SYNONYM IF EXISTS where the synonym may exist"))
+			"sqlserver has no CREATE OR REPLACE SYNONYM (Msg 102); write CREATE SYNONYM: the document declares the synonym, "+
+				"and a plan drops and creates it where the database holds it with another target"))
 	}
 	if t.keyword("OR") {
 		if err := t.words("OR", "REPLACE"); err != nil {

@@ -117,7 +117,8 @@ func TestSQL_FailurePath(t *testing.T) {
 		{name: "no target", dialect: "oracle", statements: "CREATE SYNONYM s FOR;", want: `(?s).*expected the synonym's target.*`},
 		{name: "a public synonym", dialect: "oracle", statements: "CREATE PUBLIC SYNONYM s FOR crm.accounts;", want: `(?s).*PUBLIC.*`},
 		{name: "OR REPLACE on SQL Server", dialect: "sqlserver", statements: "CREATE OR REPLACE SYNONYM dbo.s FOR sales.orders;",
-			want: `(?s).*sqlserver has no CREATE OR REPLACE SYNONYM \(Msg 102\).*`},
+			want: `(?s).*sqlserver has no CREATE OR REPLACE SYNONYM \(Msg 102\); write CREATE SYNONYM: the document declares the synonym, ` +
+				`and a plan drops and creates it where the database holds it with another target`},
 		{name: "a statement after the target with no end", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR dbo.t\nCREATE TABLE dbo.t2 (id INT)\n",
 			want: `(?s).*unexpected CREATE after the synonym's target; end the statement with a semicolon or a GO line`},
 		{name: "a word after an Oracle target", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.accounts extra;",
