@@ -101,9 +101,9 @@ const (
 // sequence that counts up and min for one that counts down, and
 // SeedComparison is >= and <= the same way, so the statement reads the value
 // furthest along and compares it with the first. SeedSequenceText is the
-// sequence's name as the catalog spells it in a column's default, as the
-// body of a string literal, and SeedValues is a query whose one column holds
-// the values of every column that draws from the sequence.
+// sequence's name as an identifier, qualified where the read names its
+// schema, as the body of a string literal, and SeedValues is a query whose
+// one column holds the values of every column that draws from the sequence.
 const (
 	SeedTable        = "{{table}}"
 	SeedTableText    = "{{table_text}}"

@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 )
 
 // keyNamings holds what each descriptor states about naming a column's own
@@ -74,7 +75,7 @@ func Named(dialect string) bool {
 // PostgreSQL names it `<table>_<column>_key`, with `1` and on where a relation
 // or a constraint of the schema holds that name; see [pgname.Constraint].
 // taken answers for both namespaces of the table's schema there; see
-// [pgname.ConstraintNames] and [pgname.RelationNames]. Measured on PostgreSQL
+// [pgnamespace.ConstraintNames] and [pgnamespace.RelationNames]. Measured on PostgreSQL
 // 18.6, `ALTER TABLE c ADD COLUMN x int UNIQUE` beside an index c_x_key over y
 // names the key c_x_key1.
 func Name(dialect, table, column string, taken func(string) bool) (string, bool) {
@@ -101,14 +102,14 @@ func Name(dialect, table, column string, taken func(string) bool) (string, bool)
 // On MySQL and MariaDB that is an index name of the table: an index, a UNIQUE
 // constraint, or the primary key's reserved PRIMARY. On PostgreSQL it is a
 // relation or a constraint anywhere in the table's schema; see
-// [pgname.ConstraintNames] and [pgname.RelationNames]. A column's own UNIQUE
+// [pgnamespace.ConstraintNames] and [pgnamespace.RelationNames]. A column's own UNIQUE
 // holds a name in both, and none is counted here: the column whose name is
 // asked for would count its own, and another column's is `<column>` or
 // `<table>_<column>_key` of a different column.
 func Taken(dialect string, databases []*schemamodel.Database, table schemamodel.Table) func(string) bool {
 	if naming(dialect) == descriptor.ColumnKeyTableColumnKey {
-		constraints := pgname.ConstraintNames(databases, table.Schema)
-		relations := pgname.RelationNames(databases, table.Schema)
+		constraints := pgnamespace.ConstraintNames(databases, table.Schema)
+		relations := pgnamespace.RelationNames(databases, table.Schema)
 		return func(name string) bool { return constraints.Taken(name) || relations.Taken(name) }
 	}
 	var tables []schemamodel.Table

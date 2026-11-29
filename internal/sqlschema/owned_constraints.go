@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 )
 
 type placedOwnedConstraint struct {
@@ -101,7 +102,7 @@ func appendOwnedConstraints(database *schemamodel.Database, document *Document, 
 func appendAddedOwnedConstraint(database *schemamodel.Database, target alterTarget, declaration *ast.OwnedIndexConstraint) error {
 	if declaration.Name == "" && namesConstraintsLikePostgres(target.sourcePlatform) {
 		constraints := constraintNamesInSchema(target.databases, target.table.Schema)
-		relations := pgname.RelationNames(target.databases, target.table.Schema)
+		relations := pgnamespace.RelationNames(target.databases, target.table.Schema)
 		declaration.Name = pgname.Constraint(target.table.Name, declaration.NameParts, declaration.NameSuffix, func(name string) bool {
 			return constraints.Taken(name) || relations.Taken(name)
 		})

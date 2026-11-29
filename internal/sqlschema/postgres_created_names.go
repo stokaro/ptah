@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgnamespace"
 )
 
 // ErrDuplicateConstraintName is the class of a PostgreSQL CREATE TABLE that
@@ -98,8 +99,8 @@ type createdConstraint struct {
 // names the schema held before the statement, and the ones its own
 // constraints took so far.
 type createdNames struct {
-	constraints pgname.Names
-	relations   pgname.Names
+	constraints pgnamespace.Names
+	relations   pgnamespace.Names
 	// held maps a name one of the statement's constraints took to that
 	// constraint, for an error to name.
 	held map[string]string
@@ -251,7 +252,7 @@ func numberedAddedColumnKey(field schemamodel.Field, target alterTarget) (schema
 	}
 	schema, table := splitQualifiedTable(target.qualified)
 	constraints := constraintNamesInSchema(target.databases, schema)
-	relations := pgname.RelationNames(target.databases, schema)
+	relations := pgnamespace.RelationNames(target.databases, schema)
 	name := pgname.Constraint(table, []string{field.Name}, "key", func(candidate string) bool {
 		return constraints.Taken(candidate) || relations.Taken(candidate)
 	})
@@ -272,7 +273,7 @@ func statementNames(
 	earlier.Fields = database.Fields[:created.fields]
 	earlier.Constraints = database.Constraints[:created.constraints]
 	databases := []*schemamodel.Database{&earlier, base}
-	relations := pgname.RelationNames(databases, table.Schema)
+	relations := pgnamespace.RelationNames(databases, table.Schema)
 	relations.Claim(table.Name)
 	return &createdNames{
 		constraints:   constraintNamesInSchema(databases, table.Schema),

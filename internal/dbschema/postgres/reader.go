@@ -1054,6 +1054,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 	defer rows.Close()
 
 	columnsByTable := make(map[string][]catalog.Column)
+	reported := make(map[columnKey]string)
 	for rows.Next() {
 		var col catalog.Column
 		var generatedKind string
@@ -1098,6 +1099,9 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		col.ColumnDefault = r.cockroachSequenceDefault(col.ColumnDefault)
 
 		col.OwnedSequence = sequenceInSchema(ownedSequenceName, schemaName)
+		if ownedSequenceName != "" {
+			reported[columnKey{table: tableName, column: col.Name}] = ownedSequenceName
+		}
 		if col.ColumnDefault != nil {
 			defaultVal := *col.ColumnDefault
 			col.IsAutoIncrement = col.OwnedSequence != "" &&
@@ -1111,6 +1115,9 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		return nil, err
 	}
 	if err := r.readIdentityOptions(ctx, schemaName, columnsByTable); err != nil {
+		return nil, err
+	}
+	if err := r.readColumnSequences(ctx, schemaName, columnsByTable, reported); err != nil {
 		return nil, err
 	}
 	return columnsByTable, nil
@@ -1168,6 +1175,9 @@ func sequenceInSchema(reported, schema string) string {
 // to a column. A default on such a sequence is an ordinary default. Read as the
 // column's own, the comparison leaves it alone, and the plan drops the sequence
 // under it, which the server refuses.
+//
+// A column left owning its sequence names it there alone, so its
+// DefaultSequence is cleared; see [catalog.Column.DefaultSequence].
 func keepColumnSequencesOnly(tables []catalog.Table, sequences []catalog.Sequence) {
 	described := make(map[string]bool, len(sequences))
 	for _, sequence := range sequences {
@@ -1181,6 +1191,9 @@ func keepColumnSequencesOnly(tables []catalog.Table, sequences []catalog.Sequenc
 				described[catalog.QualifyTableName(table.Schema, column.OwnedSequence)] {
 				column.OwnedSequence = ""
 				column.IsAutoIncrement = false
+			}
+			if column.OwnedSequence != "" {
+				column.DefaultSequenceSchema, column.DefaultSequence = "", ""
 			}
 		}
 	}

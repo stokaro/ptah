@@ -2,7 +2,6 @@ package generator
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,14 +9,9 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/sqlident"
-	"ptah.run/internal/tableref"
 )
-
-// nextvalDefault is a column default that is nothing but a call of nextval on
-// a sequence named in a string literal, as a PostgreSQL-family catalog
-// prints it: nextval('shared_seq'::regclass).
-var nextvalDefault = regexp.MustCompile(`(?i)^\s*nextval\(\s*'((?:[^']|'')+)'(?:::regclass)?\s*\)\s*$`)
 
 // sequenceDraw is a column of a carried table that takes its values from a
 // sequence: one it owns, as a serial or identity column does, or one its
@@ -26,9 +20,9 @@ type sequenceDraw struct {
 	tableSchema, table, column string
 	// owned is the column's counter where the column owns the sequence.
 	owned *sequenceCounter
-	// spelled is the sequence's name as the column's default writes it, and
-	// empty for a column that owns the sequence.
-	spelled string
+	// sequenceSchema and sequence name the sequence as the shadow read does:
+	// the schema is empty for one in the schema the read leaves unnamed.
+	sequenceSchema, sequence string
 }
 
 // sharedSequenceSeeds plans the statements that move the sequences that more
@@ -57,7 +51,12 @@ func sharedSequenceSeeds(
 	}
 	groups := make(map[string][]sequenceDraw)
 	for _, carried := range tables {
-		for key, draw := range sequenceDraws(shadow, carried) {
+		draws, err := sequenceDraws(shadow, carried)
+		if err != nil {
+			return "", err
+		}
+		for _, draw := range draws {
+			key := sequenceKey(draw.sequenceSchema, draw.sequence)
 			groups[key] = append(groups[key], draw)
 		}
 	}
@@ -82,36 +81,54 @@ func sharedSequenceSeeds(
 }
 
 // sequenceDraws returns the columns of carried that draw from a sequence,
-// keyed by the sequence's identity ([sequenceKey]).
-func sequenceDraws(shadow *catalog.Database, carried bootstrapTable) map[string]sequenceDraw {
+// two columns of one table drawing from the same sequence included.
+//
+// The sequence a default draws from is the one the shadow read resolved
+// ([catalog.Column.DefaultSequence]), never the name the default's text
+// spells: that text is written for the reading session's search_path, so a
+// table in schema app whose default draws from public.pub_seq reads
+// nextval('pub_seq'::regclass). A default the read did not resolve is
+// refused, since the checkpoint cannot tell which sequence to move.
+func sequenceDraws(shadow *catalog.Database, carried bootstrapTable) ([]sequenceDraw, error) {
 	table := shadowTable(shadow, carried.schema, carried.table)
 	if table == nil {
-		return nil
+		return nil, nil
 	}
 	counters := make(map[string]*sequenceCounter, len(carried.shape.counters))
 	for i := range carried.shape.counters {
 		counters[carried.shape.counters[i].column] = &carried.shape.counters[i]
 	}
-	draws := make(map[string]sequenceDraw)
+	var draws []sequenceDraw
 	for _, column := range table.Columns {
 		if !slices.Contains(carried.shape.columns, column.Name) {
 			continue
 		}
 		draw := sequenceDraw{tableSchema: carried.schema, table: carried.table, column: column.Name}
-		var key string
 		switch {
 		case column.OwnedSequence != "" && counters[column.Name] != nil:
 			draw.owned = counters[column.Name]
-			key = sequenceKey(table.Schema, column.OwnedSequence)
-		case column.ColumnDefault != nil && nextvalDefault.MatchString(*column.ColumnDefault):
-			draw.spelled = strings.ReplaceAll(nextvalDefault.FindStringSubmatch(*column.ColumnDefault)[1], "''", "'")
-			key = sequenceKey(table.Schema, draw.spelled)
+			draw.sequenceSchema, draw.sequence = table.Schema, column.OwnedSequence
+		case column.ColumnDefault != nil && drawsFromNextval(*column.ColumnDefault):
+			if column.DefaultSequence == "" {
+				return nil, fmt.Errorf("checkpoint generation failed: the default of column %s.%s, %s, draws from a "+
+					"sequence the shadow database's catalog does not name, so the checkpoint cannot tell which "+
+					"sequence to move past its values", carried.table, column.Name, *column.ColumnDefault)
+			}
+			draw.sequenceSchema, draw.sequence = column.DefaultSequenceSchema, column.DefaultSequence
 		default:
 			continue
 		}
-		draws[key] = draw
+		draws = append(draws, draw)
 	}
-	return draws
+	return draws, nil
+}
+
+// drawsFromNextval reports whether columnDefault is nothing but a nextval
+// call ([pgname.NextvalSequence]). Which sequence the call reaches, the read
+// says; see [sequenceDraws].
+func drawsFromNextval(columnDefault string) bool {
+	_, ok := pgname.NextvalSequence(columnDefault)
+	return ok
 }
 
 // shadowTable is the table of shadow that the checkpoint names as schema and
@@ -126,18 +143,10 @@ func shadowTable(shadow *catalog.Database, schema, table string) *catalog.Table 
 	return nil
 }
 
-// sequenceKey is the identity of the sequence spelled names, as a column's
-// default or its owned sequence writes it, for a column of a table in
-// schema: the schema a name leaves out is the table's.
-func sequenceKey(schema, spelled string) string {
-	ref, ok := tableref.Parse(spelled)
-	if !ok {
-		return schema + "." + spelled
-	}
-	if ref.Qualified {
-		return ref.Schema + "." + ref.Name
-	}
-	return schema + "." + ref.Name
+// sequenceKey is the identity of the sequence named name in schema, as the
+// shadow read names both.
+func sequenceKey(schema, name string) string {
+	return catalog.QualifyTableName(schema, name)
 }
 
 // sharedCounter is where the sequence key names starts and the direction it
@@ -179,8 +188,9 @@ func sharedCounter(shadow *catalog.Database, key string, draws []sequenceDraw) (
 		}
 	}
 	return sequenceCounter{}, fmt.Errorf("checkpoint generation failed: column %s.%s draws from sequence %s, which "+
-		"the shadow database does not describe, so the checkpoint cannot tell where the sequence starts",
-		draws[0].table, draws[0].column, draws[0].spelled)
+		"the shadow database does not describe, so the checkpoint cannot tell where the sequence starts; "+
+		"name the sequence's schema in the schemas the checkpoint reads",
+		draws[0].table, draws[0].column, key)
 }
 
 // renderSharedSeed writes template for the sequence draws take values from,
@@ -189,18 +199,15 @@ func renderSharedSeed(dialect, template string, draws []sequenceDraw, counter se
 	slices.SortFunc(draws, func(a, b sequenceDraw) int {
 		return strings.Compare(a.tableSchema+"."+a.table+"."+a.column, b.tableSchema+"."+b.table+"."+b.column)
 	})
-	spelled := ""
 	values := make([]string, 0, len(draws))
 	for _, draw := range draws {
-		if spelled == "" {
-			spelled = draw.spelled
-		}
 		values = append(values, "SELECT "+sqlident.Ident(dialect, draw.column)+" FROM "+
 			sqlident.QualifiedIdent(dialect, draw.tableSchema, draw.table))
 	}
+	sequence := sqlident.QualifiedIdent(dialect, draws[0].sequenceSchema, draws[0].sequence)
 	aggregate, comparison := counter.direction()
 	return strings.NewReplacer(
-		descriptor.SeedSequenceText, strings.ReplaceAll(spelled, "'", "''"),
+		descriptor.SeedSequenceText, strings.ReplaceAll(sequence, "'", "''"),
 		descriptor.SeedValues, strings.Join(values, " UNION ALL "),
 		descriptor.SeedAggregate, aggregate,
 		descriptor.SeedComparison, comparison,

@@ -930,6 +930,21 @@ type Column struct {
 	// description carries on its own. The PostgreSQL-family readers fill it;
 	// other readers leave it empty.
 	OwnedSequence string `json:"owned_sequence,omitempty"`
+
+	// DefaultSequenceSchema and DefaultSequence name the sequence the
+	// column's default draws from, as the catalog links the two rather than
+	// as the default's text spells the name. The text is written for the
+	// reading session's search_path: a sequence in a schema on that path
+	// prints unqualified, whichever schema the table is in. The schema is
+	// empty for a sequence in the schema the read describes without a name,
+	// as a table's is.
+	//
+	// Both are empty for a column that owns the sequence it draws from, which
+	// [Column.OwnedSequence] names, for a default that draws from no sequence
+	// or from more than one, and for a column of a reader other than the
+	// PostgreSQL family's.
+	DefaultSequenceSchema string `json:"default_sequence_schema,omitempty"`
+	DefaultSequence       string `json:"default_sequence,omitempty"`
 }
 
 // Enum represents a database enum type (PostgreSQL)

@@ -220,10 +220,17 @@ func historyDirectory(c *qt.C, history string) string {
 // checkpointWithRows replays history on the shadow database shadowURL names
 // and returns the up half of a checkpoint carrying the rows of tables.
 func checkpointWithRows(c *qt.C, shadowURL, history string, tables []string) string {
+	return checkpointOfSchemas(c, shadowURL, history, nil, tables)
+}
+
+// checkpointOfSchemas is [checkpointWithRows] for a checkpoint that reads the
+// schemas named, or the connection's own where schemas is nil.
+func checkpointOfSchemas(c *qt.C, shadowURL, history string, schemas, tables []string) string {
 	upSQL, _, err := generator.GenerateCheckpointFromShadow(c.Context(), generator.CheckpointFromShadowOptions{
 		Runtime:           must.Must(builtin.New()),
 		ShadowDatabaseURL: shadowURL,
 		MigrationsDir:     historyDirectory(c, history),
+		Schemas:           schemas,
 		DataTables:        tables,
 	})
 	c.Assert(err, qt.IsNil)
@@ -281,4 +288,152 @@ func TestCheckpointRefusesAnIdentityGeneratedAlwaysLive(t *testing.T) {
 		`which refuse the explicit value each row carries on postgres, so a database the checkpoint creates could not take its rows`)
 	c.Assert(upSQL, qt.Equals, "")
 	c.Assert(downSQL, qt.Equals, "")
+}
+
+// checkpointNextPair is the pair of ids the server gives the next row of a
+// table whose two columns draw from one sequence.
+type checkpointNextPair struct {
+	A, B int64
+}
+
+// The sequence a column's default draws from is the one the catalog links the
+// default to, not the name the default's text spells. app.t_x and app.t_y
+// draw from public.pub_seq, and public is on the reading session's
+// search_path, so PostgreSQL prints each default as nextval('pub_seq'::regclass);
+// read as a name in the table's schema, it names app.pub_seq, which does not
+// exist, and the checkpoint refused the history with `draws from sequence
+// pub_seq, which the shadow database does not describe`. The rows leave
+// pub_seq at 5, so the next row takes 6.
+//
+// t_two draws twice from one sequence per row. Its rows hold a 1 and 4 and b
+// 2 and 3, so the seed has to read both columns: one that read b alone left
+// the sequence at 3, and the next row took 4 for a, which the first row's
+// key already holds.
+func TestCheckpointSeedsTheSequenceItsCatalogNamesLive(t *testing.T) {
+	const history = "CREATE SCHEMA app;\n" +
+		"CREATE SEQUENCE public.pub_seq;\n" +
+		"CREATE TABLE app.t_x (id bigint DEFAULT nextval('public.pub_seq') PRIMARY KEY, v text);\n" +
+		"CREATE TABLE app.t_y (id bigint DEFAULT nextval('public.pub_seq') PRIMARY KEY, v text);\n" +
+		"CREATE SEQUENCE app.s_two;\n" +
+		"CREATE TABLE app.t_two (a bigint DEFAULT nextval('app.s_two') PRIMARY KEY, " +
+		"b bigint DEFAULT nextval('app.s_two'), v text);\n" +
+		"INSERT INTO app.t_y (v) VALUES ('a'), ('b');\n" +
+		"INSERT INTO app.t_x (v) VALUES ('a'), ('b'), ('c');\n" +
+		"INSERT INTO app.t_two (v) VALUES ('a');\n" +
+		"INSERT INTO app.t_two (a, b, v) VALUES (4, 3, 'b');\n"
+	type nextRows struct {
+		X   int64
+		Two checkpointNextPair
+	}
+	engines := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "PostgreSQL", engine: dbtarget.PostgreSQL},
+		{name: "YugabyteDB", engine: dbtarget.YugabyteDB},
+		{name: "CockroachDB", engine: dbtarget.CockroachDB},
+	}
+	for _, engine := range engines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := c.Context()
+			adminURL := dbtarget.URL(c, engine.engine)
+			admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(admin)
+			shadowURL, shadowDatabase := createGeneratorTestPostgres(c, admin, adminURL, "ptah_seqref_shadow")
+			defer dropGeneratorTestPostgres(c, admin, shadowDatabase)
+			freshURL, freshDatabase := createGeneratorTestPostgres(c, admin, adminURL, "ptah_seqref_fresh")
+			defer dropGeneratorTestPostgres(c, admin, freshDatabase)
+			upSQL := checkpointOfSchemas(c, shadowURL, history, []string{"app", "public"},
+				[]string{"app.t_x", "app.t_y", "app.t_two"})
+			fresh := applyCheckpoint(c, freshURL, upSQL)
+
+			var got nextRows
+			c.Assert(fresh.QueryRowContext(ctx, "INSERT INTO app.t_x (v) VALUES ('next') RETURNING id").Scan(&got.X),
+				qt.IsNil, qt.Commentf("checkpoint:\n%s", upSQL))
+			c.Assert(fresh.QueryRowContext(ctx, "INSERT INTO app.t_two (v) VALUES ('next') RETURNING a, b").
+				Scan(&got.Two.A, &got.Two.B), qt.IsNil, qt.Commentf("checkpoint:\n%s", upSQL))
+
+			c.Assert(got, qt.DeepEquals, nextRows{X: 6, Two: checkpointNextPair{A: 5, B: 6}},
+				qt.Commentf("checkpoint:\n%s", upSQL))
+		})
+	}
+}
+
+// A sequence in a schema the checkpoint does not read is not described, so
+// the checkpoint cannot tell where it starts, and refuses rather than leave
+// it where a fresh database creates it, below the rows it carries. The
+// refusal names the schema to add.
+func TestCheckpointRefusesASequenceOutsideItsSchemasLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
+	admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(admin)
+	shadowURL, shadowDatabase := createGeneratorTestPostgres(c, admin, adminURL, "ptah_seqout_shadow")
+	defer dropGeneratorTestPostgres(c, admin, shadowDatabase)
+	const history = "CREATE SCHEMA other;\n" +
+		"CREATE SEQUENCE other.oseq;\n" +
+		"CREATE TABLE t_o (id bigint DEFAULT nextval('other.oseq') PRIMARY KEY, v text);\n" +
+		"INSERT INTO t_o (v) VALUES ('a'), ('b');\n"
+
+	upSQL, downSQL, err := generator.GenerateCheckpointFromShadow(ctx, generator.CheckpointFromShadowOptions{
+		Runtime:           must.Must(builtin.New()),
+		ShadowDatabaseURL: shadowURL,
+		MigrationsDir:     historyDirectory(c, history),
+		DataTables:        []string{"t_o"},
+	})
+
+	c.Assert(err, qt.ErrorMatches, `checkpoint generation failed: column t_o.id draws from sequence other.oseq, `+
+		`which the shadow database does not describe, so the checkpoint cannot tell where the sequence starts; `+
+		`name the sequence's schema in the schemas the checkpoint reads`)
+	c.Assert(upSQL, qt.Equals, "")
+	c.Assert(downSQL, qt.Equals, "")
+}
+
+// A table whose default draws from the sequence another table's column
+// creates is created after that table, and the seed moves the sequence past
+// the values of both. t_borrow sorts first by name, and created first it
+// fails on a fresh database with `relation "t_owner_id_seq" does not exist`.
+// The rows hold 1 and 2 in t_owner and 3 in t_borrow, so the next row of
+// t_borrow takes 4. CockroachDB gives a serial column unique_rowid() by
+// default, which creates no sequence, so its owner is an identity column.
+func TestCheckpointCreatesTheSequenceCreatorFirstLive(t *testing.T) {
+	const rows = "CREATE TABLE t_borrow (id bigint DEFAULT nextval('t_owner_id_seq') PRIMARY KEY, v text);\n" +
+		"INSERT INTO t_owner (v) VALUES ('a'), ('b');\n" +
+		"INSERT INTO t_borrow (v) VALUES ('c');\n"
+	engines := []struct {
+		name   string
+		engine dbtarget.Engine
+		owner  string
+	}{
+		{name: "PostgreSQL", engine: dbtarget.PostgreSQL, owner: "id serial PRIMARY KEY"},
+		{name: "YugabyteDB", engine: dbtarget.YugabyteDB, owner: "id serial PRIMARY KEY"},
+		{name: "CockroachDB", engine: dbtarget.CockroachDB, owner: "id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"},
+	}
+	for _, engine := range engines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := c.Context()
+			adminURL := dbtarget.URL(c, engine.engine)
+			admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(admin)
+			shadowURL, shadowDatabase := createGeneratorTestPostgres(c, admin, adminURL, "ptah_seqowner_shadow")
+			defer dropGeneratorTestPostgres(c, admin, shadowDatabase)
+			freshURL, freshDatabase := createGeneratorTestPostgres(c, admin, adminURL, "ptah_seqowner_fresh")
+			defer dropGeneratorTestPostgres(c, admin, freshDatabase)
+			history := "CREATE TABLE t_owner (" + engine.owner + ", v text);\n" + rows
+			upSQL := checkpointWithRows(c, shadowURL, history, []string{"t_owner", "t_borrow"})
+			fresh := applyCheckpoint(c, freshURL, upSQL)
+
+			var next int64
+			c.Assert(fresh.QueryRowContext(ctx, "INSERT INTO t_borrow (v) VALUES ('next') RETURNING id").Scan(&next),
+				qt.IsNil, qt.Commentf("checkpoint:\n%s", upSQL))
+
+			c.Assert(next, qt.Equals, int64(4), qt.Commentf("checkpoint:\n%s", upSQL))
+		})
+	}
 }

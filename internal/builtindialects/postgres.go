@@ -411,9 +411,9 @@ const postgresFamilySequenceSeed = "SELECT setval(pg_get_serial_sequence('" + de
 	descriptor.SeedComparison + " " + descriptor.SeedStart
 
 // postgresFamilySharedSequenceSeed moves a sequence that several columns draw
-// from past the values of all of them. setval reads the name the way a
-// column's nextval default spells it, so a name the catalog had to quote or
-// qualify there resolves to the same sequence.
+// from past the values of all of them. setval reads its first argument as a
+// regclass literal, which takes the sequence's name as an identifier, quoted
+// and qualified where it needs to be.
 const postgresFamilySharedSequenceSeed = "SELECT setval('" + descriptor.SeedSequenceText + "', " +
 	descriptor.SeedAggregate + "(seed.value)) FROM (" + descriptor.SeedValues + ") AS seed (value) HAVING " +
 	descriptor.SeedAggregate + "(seed.value) " + descriptor.SeedComparison + " " + descriptor.SeedStart

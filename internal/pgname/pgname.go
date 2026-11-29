@@ -12,6 +12,7 @@ package pgname
 import (
 	"fmt"
 	"hash/crc32"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -174,6 +175,46 @@ func NotNull(table, column string) string {
 //	"tä", a 59-byte column of ß×29 then a      tä_ß×27_seq, 62 bytes: the cut falls inside a ß
 func Sequence(table, column string) string {
 	return Object(table, column, "seq")
+}
+
+// nextvalCall is a default that is nothing but a call of nextval on a sequence
+// named in a string literal: nextval('shared_seq'), or as a PostgreSQL-family
+// catalog prints it, nextval('shared_seq'::regclass).
+var nextvalCall = regexp.MustCompile(`(?i)^\s*nextval\(\s*'((?:[^']|'')+)'(?:::regclass)?\s*\)\s*$`)
+
+// NextvalSequence answers the sequence name a default that is nothing but a
+// nextval call spells in its string literal, the literal's doubled quotes
+// undoubled, and whether expression is such a default. The name is spelled
+// as the default's author or the catalog wrote it: qualified or not, quoted
+// where a part needs it. Which sequence it reaches depends on the search_path
+// of the session that evaluates it.
+func NextvalSequence(expression string) (string, bool) {
+	match := nextvalCall.FindStringSubmatch(expression)
+	if match == nil {
+		return "", false
+	}
+	return strings.ReplaceAll(match[1], "''", "'"), true
+}
+
+// ColumnSequence answers the name of the sequence PostgreSQL creates for
+// column of table, declared with columnType and identityGeneration, and
+// whether it creates one: [Sequence] of the two names, for a serial type and
+// for an identity column. A column drawing from a sequence through an
+// ordinary nextval default creates none.
+//
+// The type spellings are the ones the PostgreSQL renderer writes as a serial
+// type: the three serial names, their numbered aliases, and the AUTO_INCREMENT
+// spellings it maps to SERIAL and BIGSERIAL.
+func ColumnSequence(table, column, columnType, identityGeneration string) (string, bool) {
+	if strings.TrimSpace(identityGeneration) == "" {
+		switch strings.ToUpper(strings.TrimSpace(columnType)) {
+		case "SMALLSERIAL", "SERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8",
+			"AUTO_INCREMENT", "BIGINT AUTO_INCREMENT":
+		default:
+			return "", false
+		}
+	}
+	return Sequence(table, column), true
 }
 
 // clip returns the longest prefix of value that is at most maxBytes long and
