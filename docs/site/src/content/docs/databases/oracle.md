@@ -760,7 +760,11 @@ and a declaration section, is one statement that ends at the semicolon after
 its outermost `END`. It is sent whole, so a migration may hold one. A block
 that commits, rolls back or sets a savepoint where one of its statements
 starts is refused, as a `COMMIT` statement is, because it would end the
-transaction the migrator holds.
+transaction the migrator holds. So is a block that calls a procedure of
+`DBMS_TRANSACTION`, and a `CALL` of one. A literal that `EXECUTE IMMEDIATE`
+runs is read as the statement it holds, a `q'[...]'` literal included: a
+literal that holds an anonymous block is refused only when a statement in that
+block would be.
 
 The JavaScript code of an inline MLE call spec, `AS MLE LANGUAGE JAVASCRIPT {{
 ... }}`, is sent as written, with the semicolons and quotes it holds. Measured

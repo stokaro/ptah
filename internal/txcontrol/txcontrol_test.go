@@ -67,6 +67,14 @@ func TestControls_HappyPath(t *testing.T) {
 		{name: "Oracle savepoint after a label", statement: "BEGIN <<l>> SAVEPOINT s; END;", dialect: "oracle"},
 		{name: "Oracle set transaction in a block", statement: "BEGIN SET TRANSACTION READ ONLY; END;", dialect: "oracle"},
 		{name: "Oracle commit an EXECUTE IMMEDIATE runs", statement: "BEGIN EXECUTE IMMEDIATE 'COMMIT'; END;", dialect: "oracle"},
+		{name: "Oracle commit a q-quoted literal holds", statement: "BEGIN EXECUTE IMMEDIATE q'[COMMIT]'; END;", dialect: "oracle"},
+		{name: "Oracle commit in a block a literal holds", statement: "BEGIN EXECUTE IMMEDIATE 'BEGIN COMMIT; END;'; END;", dialect: "oracle"},
+		{name: "Oracle commit through DBMS_TRANSACTION", statement: "BEGIN\n  INSERT INTO t VALUES (1);\n  DBMS_TRANSACTION.COMMIT;\nEND;", dialect: "oracle"},
+		{name: "Oracle savepoint rollback through SYS.DBMS_TRANSACTION", statement: "BEGIN sys.dbms_transaction.rollback_savepoint('s'); END;", dialect: "oracle"},
+		{name: "Oracle quoted DBMS_TRANSACTION in an exception handler", statement: "DECLARE n NUMBER; BEGIN n := 1; EXCEPTION WHEN OTHERS THEN \"DBMS_TRANSACTION\".\"ROLLBACK\"; END;", dialect: "oracle"},
+		{name: "Oracle read only through DBMS_TRANSACTION after IF", statement: "BEGIN IF 1 = 1 THEN DBMS_TRANSACTION.READ_ONLY; END IF; END;", dialect: "oracle"},
+		{name: "Oracle DBMS_TRANSACTION in a block a literal holds", statement: "BEGIN EXECUTE IMMEDIATE 'BEGIN DBMS_TRANSACTION.ROLLBACK; END;'; END;", dialect: "oracle"},
+		{name: "Oracle CALL of DBMS_TRANSACTION", statement: "CALL DBMS_TRANSACTION.COMMIT()", dialect: "oracle"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -107,6 +115,13 @@ func TestControls_FailurePath(t *testing.T) {
 		{name: "Oracle column named commit in a block", statement: "BEGIN UPDATE t SET commit = 1; END;", dialect: "oracle"},
 		{name: "Oracle commit in a string a block inserts", statement: "BEGIN INSERT INTO t VALUES ('COMMIT'); END;", dialect: "oracle"},
 		{name: "Oracle procedure body that commits", statement: "CREATE PROCEDURE p AS BEGIN COMMIT; END;", dialect: "oracle"},
+		{name: "Oracle block a literal holds that controls nothing", statement: "BEGIN EXECUTE IMMEDIATE 'BEGIN NULL; END;'; END;", dialect: "oracle"},
+		{name: "Oracle statistics gathered in a block a literal holds", statement: "BEGIN\n  EXECUTE IMMEDIATE 'BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, ''T''); END;';\nEND;", dialect: "oracle"},
+		{name: "Oracle commit in a q-quoted literal a block inserts", statement: "BEGIN INSERT INTO t VALUES (q'[it's; COMMIT]'); END;", dialect: "oracle"},
+		{name: "Oracle CALL of another package", statement: "CALL DBMS_STATS.GATHER_TABLE_STATS(USER, 'T')", dialect: "oracle"},
+		{name: "Oracle procedure body that calls DBMS_TRANSACTION", statement: "CREATE PROCEDURE p AS BEGIN DBMS_TRANSACTION.COMMIT; END;", dialect: "oracle"},
+		{name: "Oracle table named after the package", statement: "BEGIN INSERT INTO app.dbms_transaction VALUES (1); END;", dialect: "oracle"},
+		{name: "Oracle DBMS_TRANSACTION in a string a block inserts", statement: "BEGIN INSERT INTO t VALUES ('DBMS_TRANSACTION.COMMIT'); END;", dialect: "oracle"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -82,6 +82,63 @@ END;
 	c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.IsNil)
 }
 
+// TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E
+// applies blocks that end the transaction without a COMMIT statement of their
+// own: through DBMS_TRANSACTION, and through a q-quoted literal EXECUTE
+// IMMEDIATE runs. Each run is refused before its first statement, and the
+// table before the block does not exist.
+func TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E(t *testing.T) {
+	tests := []struct {
+		name  string
+		block string
+	}{
+		{name: "DBMS_TRANSACTION.COMMIT", block: "BEGIN\n  INSERT INTO before_commit VALUES (1);\n  DBMS_TRANSACTION.COMMIT;\nEND;\n"},
+		{name: "a q-quoted COMMIT", block: "BEGIN\n  INSERT INTO before_commit VALUES (1);\n  EXECUTE IMMEDIATE q'[COMMIT]';\nEND;\n"},
+		{name: "a block a literal holds", block: "BEGIN\n  EXECUTE IMMEDIATE 'BEGIN DBMS_TRANSACTION.ROLLBACK; END;';\nEND;\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+			dir := c.TempDir()
+			writeRoutineMigration(c, dir, "1700000000_commit.up.sql", "CREATE TABLE before_commit (id NUMBER);\n"+test.block)
+			writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			c.Assert(up.Stderr, qt.Contains, "controls transaction state")
+			c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.IsNil)
+		})
+	}
+}
+
+// TestMigrationsOracleRunsABlockALiteralHoldsE2E applies a block whose
+// EXECUTE IMMEDIATE runs an anonymous block that controls nothing. Read with
+// the predicate for a plain statement, the literal's BEGIN counted as
+// transaction control and the run was refused; read as a block, it runs and
+// its row exists.
+func TestMigrationsOracleRunsABlockALiteralHoldsE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_literal.up.sql", `CREATE TABLE plu_literal (id NUMBER);
+BEGIN
+  EXECUTE IMMEDIATE 'BEGIN INSERT INTO plu_literal VALUES (7); END;';
+END;
+CREATE TABLE after_literal (id NUMBER);
+`)
+	writeRoutineMigration(c, dir, "1700000000_literal.down.sql", "DROP TABLE plu_literal;\nDROP TABLE after_literal;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(id) FROM plu_literal"), qt.DeepEquals, []string{"7"})
+	c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.DeepEquals, []string{"AFTER_LITERAL TABLE VALID", "PLU_LITERAL TABLE VALID"})
+}
+
 // grantOracleJavaScript lets account create inline MLE code, which needs the
 // EXECUTE privilege on the JAVASCRIPT language beside CREATE MLE: without it
 // CREATE FUNCTION fails with ORA-01031.

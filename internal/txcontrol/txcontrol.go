@@ -12,6 +12,7 @@ package txcontrol
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
@@ -51,8 +52,12 @@ import (
 // whole. The block controls transaction state when a statement in it does: a
 // COMMIT, a ROLLBACK, a SAVEPOINT or a SET TRANSACTION where a statement
 // starts, after a semicolon, a BEGIN, a THEN, an ELSE, a LOOP or a label, or
-// an EXECUTE IMMEDIATE of a literal that controls it. The block itself does
-// not: Oracle opens no transaction with BEGIN.
+// an EXECUTE IMMEDIATE of a literal that controls it, read as the server
+// reads it: a literal that holds an anonymous block is read as a block, and
+// a q'[...]' literal is read like any other. A block controls it as well when
+// it names a member of DBMS_TRANSACTION, the package whose procedures commit,
+// roll back, set savepoints and set the transaction's mode, as does a CALL of
+// one. The block itself does not: Oracle opens no transaction with BEGIN.
 func Controls(statement, dialect string) bool {
 	options := dialectlexer.Options(dialect)
 	services := builtin.Lookup(dialect)
@@ -64,11 +69,23 @@ func Controls(statement, dialect string) bool {
 		}
 	}
 	if described, ok := platform.Lookup(dialect); ok && described.Scripts.Bodies == descriptor.BodiesPLSQL {
-		if tokens := significantTokens(statement, options); anonymousBlock(tokens) {
-			return blockControls(tokens, options, services)
-		}
+		return plsqlControls(statement, options, services)
 	}
 	return controls(statement, options, services)
+}
+
+// plsqlControls is [Controls] for a statement of a dialect whose bodies are
+// PL/SQL.
+func plsqlControls(statement string, options lexer.Options, services migratorext.Services) bool {
+	tokens := significantTokens(statement, options)
+	switch {
+	case anonymousBlock(tokens):
+		return blockControls(tokens, options, services)
+	case len(tokens) > 0 && tokens[0].MatchIdentifierValue("CALL"):
+		return namesTransactionPackage(tokens)
+	default:
+		return controls(statement, options, services)
+	}
 }
 
 // anonymousBlock reports whether tokens, a PL/SQL statement's significant
@@ -80,6 +97,9 @@ func anonymousBlock(tokens []lexer.Token) bool {
 // blockControls reports whether an anonymous PL/SQL block holds a statement
 // that controls transaction state; see [Controls].
 func blockControls(tokens []lexer.Token, options lexer.Options, services migratorext.Services) bool {
+	if namesTransactionPackage(tokens) {
+		return true
+	}
 	for i := 1; i < len(tokens); i++ {
 		if !startsBlockStatement(tokens[i-1]) {
 			continue
@@ -98,14 +118,50 @@ func blockControls(tokens []lexer.Token, options lexer.Options, services migrato
 }
 
 // executesControl reports whether tokens start an EXECUTE IMMEDIATE of a
-// string literal that controls transaction state.
+// string literal that controls transaction state. The literal is a statement
+// of the same dialect, so it is read as [Controls] reads one: one that holds
+// an anonymous block controls it when a statement in the block does, not
+// because it starts with BEGIN.
 func executesControl(tokens []lexer.Token, options lexer.Options, services migratorext.Services) bool {
 	if len(tokens) < 3 || !tokens[0].MatchIdentifierValue("EXECUTE") || !tokens[1].MatchIdentifierValue("IMMEDIATE") ||
 		tokens[2].Type != lexer.TokenString {
 		return false
 	}
 	text, ok := lexer.StringValue(tokens[2].Value, options)
-	return ok && controls(text, options, services)
+	return ok && plsqlControls(text, options, services)
+}
+
+// transactionPackage is the PL/SQL package whose procedures end, mark or set
+// up a transaction: DBMS_TRANSACTION.COMMIT, ROLLBACK, ROLLBACK_SAVEPOINT,
+// SAVEPOINT, READ_ONLY, USE_ROLLBACK_SEGMENT and the rest. Every member
+// counts, the functions that read the transaction's identity among them,
+// since LOCAL_TRANSACTION_ID(TRUE) opens one.
+const transactionPackage = "DBMS_TRANSACTION"
+
+// namesTransactionPackage reports whether tokens name a member of
+// [transactionPackage], written as DBMS_TRANSACTION.member, with or without
+// the SYS schema before it and in either quoting.
+func namesTransactionPackage(tokens []lexer.Token) bool {
+	for i := 0; i+1 < len(tokens); i++ {
+		if plsqlName(tokens[i]) == transactionPackage && tokens[i+1].MatchOperatorValue(".") {
+			return true
+		}
+	}
+	return false
+}
+
+// plsqlName is the name a PL/SQL identifier token stands for: an unquoted one
+// folded to upper case, a double-quoted one as written between its quotes,
+// and "" for any other token.
+func plsqlName(token lexer.Token) string {
+	switch {
+	case token.Type == lexer.TokenIdentifier:
+		return strings.ToUpper(token.Value)
+	case token.Type == lexer.TokenString && len(token.Value) >= 2 && strings.HasPrefix(token.Value, `"`) && strings.HasSuffix(token.Value, `"`):
+		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`)
+	default:
+		return ""
+	}
 }
 
 // startsBlockStatement reports whether a PL/SQL statement may start after
