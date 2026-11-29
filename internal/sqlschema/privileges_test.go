@@ -384,6 +384,28 @@ func TestRead_GrantOptionRevokeForOracle_FailurePath(t *testing.T) {
 	}
 }
 
+// TestRead_GrantOptionRevokeOutsideOracle_HappyPath reads a REVOKE GRANT
+// OPTION FOR as the GRANT it follows, held without the option, on each server
+// that has a statement taking the option alone. Oracle has none and refuses
+// it (TestRead_GrantOptionRevokeForOracle_FailurePath); a descriptor that
+// claimed the same of one of these would turn the read into that refusal.
+func TestRead_GrantOptionRevokeOutsideOracle_HappyPath(t *testing.T) {
+	for _, source := range []string{platform.MySQL, platform.MariaDB, platform.SQLServer} {
+		t.Run(source, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte("GRANT SELECT ON t TO r WITH GRANT OPTION;\n"+
+				"REVOKE GRANT OPTION FOR SELECT ON t FROM r;"), source)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(privileges(database.Grants), qt.DeepEquals, []privilege{
+				{Role: "r", Target: "TABLE t", Privileges: []string{"SELECT"}, OptionRevoked: true},
+			})
+			c.Assert(database.RevokedGrants, qt.HasLen, 0)
+		})
+	}
+}
+
 // TestRead_RevokeAll_HappyPath pins that REVOKE ALL reads as ALL from every
 // source platform. What ALL names differs from one server to the next -- on
 // MySQL 8.4.13 it covers ALTER, DROP and INDEX, which no PostgreSQL table

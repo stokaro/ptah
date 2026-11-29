@@ -92,6 +92,10 @@ type Dialect struct {
 	// privilege held. A REVOKE takes the privilege and its option together,
 	// and with them the privilege from everyone the grantee granted it to. A
 	// declared REVOKE GRANT OPTION FOR has nothing to plan, so it is refused.
+	// Only the SQL schema reader reads this field. The renderer of an engine
+	// that sets it refuses a revoke node with GrantOptionFor set as well,
+	// since a comparison of two databases plans one without a declaration;
+	// written as a plain REVOKE, it takes the privilege the plan keeps.
 	GrantOptionRevokedWithPrivilege bool `json:"grant_option_revoked_with_privilege,omitempty"`
 	// TableRevokeTakesOnlyTableGrants reports that a REVOKE on a table takes
 	// only a privilege granted on that table, and that the engine refuses one

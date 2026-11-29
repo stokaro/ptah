@@ -867,7 +867,9 @@ func (r *Renderer) renderAlterRole(node *ast.AlterRoleNode) error {
 // `GRANT SELECT, INSERT ON t TO r WITH GRANT OPTION` answers
 // `ORA-01926: A role cannot be granted a privilege with the WITH GRANT OPTION`.
 // Emitting it would render a statement the server refuses, which is worse than
-// refusing it here -- the plan would fail halfway through.
+// refusing it here -- the plan would fail halfway through. A user may hold the
+// option, but the node does not say whether its grantee is a role or a user,
+// so the refusal names neither.
 func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := grantrefusal.Path("oracle", "GRANT", node.ObjectType, node.ObjectName); err != nil {
 		return err
@@ -880,8 +882,9 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	}
 	if node.WithOption {
 		return unsupportedFeaturef(
-			"grant to role %q carries WITH GRANT OPTION, which Oracle refuses for a role "+
-				"(ORA-01926); grant it to a user instead", node.Role)
+			"grant to %q carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: the server "+
+				"refuses the option for a role (ORA-01926), and the grant does not say whether %q is a role or "+
+				"a user; declare the grant without WITH GRANT OPTION", node.Role, node.Role)
 	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)

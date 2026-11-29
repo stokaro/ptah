@@ -794,6 +794,14 @@ So Ptah refuses both ways of asking for it, before any statement runs:
 In both cases, to take an option a grantee holds, revoke the privilege and
 grant it again by hand, after checking who the grantee granted it to.
 
+A declared `GRANT ... WITH GRANT OPTION` is refused too. Oracle answers
+`ORA-01926` for a role, and a grant does not say whether its grantee is a role
+or a user, so the refusal names neither:
+
+```text
+oracle: grant to "u48" carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: the server refuses the option for a role (ORA-01926), and the grant does not say whether "u48" is a role or a user; declare the grant without WITH GRANT OPTION
+```
+
 ## Grants of ALL
 
 A declared `GRANT ALL ON t1 TO READER` is held once the role holds what
