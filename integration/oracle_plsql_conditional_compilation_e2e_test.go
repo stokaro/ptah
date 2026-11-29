@@ -63,3 +63,33 @@ CREATE TABLE after_ccdef (id NUMBER);
 	})
 	c.Assert(oracleTexts(c, account.owner, "SELECT plu_ccpk.f || ',' || plu_ccdef FROM dual"), qt.DeepEquals, []string{"7,3"})
 }
+
+// TestMigrationsOracleUnitWhoseBranchesEachEndItE2E applies a function whose
+// conditional compilation branches each end its outermost block, followed by
+// a `/` line and a table. Cut at the first END;, the rest of the function
+// reached the server as statements of its own, one of them an END read as
+// transaction control. Sent whole, the function is VALID, returns what its
+// selected branch computes, and the table after it exists.
+func TestMigrationsOracleUnitWhoseBranchesEachEndItE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_branches.up.sql", `CREATE OR REPLACE FUNCTION plu_ccend RETURN NUMBER IS
+BEGIN
+  $IF DBMS_DB_VERSION.VER_LE_11 $THEN RETURN 1; END;
+  $ELSE RETURN 2; END;
+  $END
+/
+CREATE TABLE after_ccend (id NUMBER);
+`)
+	writeRoutineMigration(c, dir, "1700000000_branches.down.sql", "DROP FUNCTION plu_ccend;\nDROP TABLE after_ccend;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(oraclePLSQLShapeObjects(c, account.owner), qt.DeepEquals, []string{
+		"AFTER_CCEND TABLE VALID", "PLU_CCEND FUNCTION VALID",
+	})
+	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(plu_ccend) FROM dual"), qt.DeepEquals, []string{"2"})
+}
