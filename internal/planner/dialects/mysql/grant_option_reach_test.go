@@ -13,11 +13,19 @@ import (
 	"ptah.run/migration/planner"
 )
 
-// q2Select is SELECT on dbo.t48 held by grantee from grantor.
+// q2Select is SELECT on dbo.t48, which dbo owns, held by grantee from grantor.
 func q2Select(grantee, grantor string, withOption bool) difftypes.GrantRef {
 	return difftypes.GrantRef{
 		Role: grantee, Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "dbo.t48", WithOption: withOption, GrantedBy: grantor,
+		ObjectOwner: "dbo",
 	}
+}
+
+// q2SelectColumn is [q2Select] on one column of dbo.t48.
+func q2SelectColumn(grantee, grantor, column string) difftypes.GrantRef {
+	grant := q2Select(grantee, grantor, false)
+	grant.Column = column
+	return grant
 }
 
 // A revoke of the grant option on SQL Server carries CASCADE, which takes the
@@ -26,7 +34,7 @@ func q2Select(grantee, grantor string, withOption bool) difftypes.GrantRef {
 // q2v: for the option the diff revokes, and for the option a removal takes
 // first.
 func TestPlan_SQLServerRefusesAGrantOptionRevokeThatCascades(t *testing.T) {
-	held := []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q2v", "dbo", false), q2Select("q2v", "q2", false)}
+	held := []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q2v", "q2", false)}
 	for _, test := range []struct {
 		name string
 		diff *difftypes.SchemaDiff
@@ -54,9 +62,58 @@ func TestPlan_SQLServerRefusesAGrantOptionRevokeThatCascades(t *testing.T) {
 	}
 }
 
-// The controls: a grantee that granted nothing onward, a grant of the
-// privilege from another grantor, and an onward grant the diff revokes itself
-// are no reason to refuse, and the plan revokes the option with CASCADE.
+// A grant q2v keeps after the CASCADE has to come from the owner of dbo.t48,
+// cover what q2 granted, and stay in the plan. Each of these leaves q2v
+// without SELECT, or without what it granted with it, so the plan is refused:
+// a second grant from a grantor that is not the owner, an owner's grant on
+// another column, an owner's grant the diff removes, and a grant from q2 that
+// carries the option.
+func TestPlan_SQLServerRefusesACascadeNoOwnersGrantCovers(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		removed []difftypes.GrantRef
+		held    []difftypes.GrantRef
+	}{
+		{
+			name: "a second grant from a grantor that is not the owner",
+			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q3", "dbo", true), q2Select("q2v", "q2", false), q2Select("q2v", "q3", false)},
+		},
+		{
+			name: "the owner's grant on another column",
+			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2SelectColumn("q2v", "q2", "a"), q2SelectColumn("q2v", "dbo", "b")},
+		},
+		{
+			name:    "the owner's grant removed by the diff",
+			removed: []difftypes.GrantRef{q2SelectColumn("q2v", "dbo", "")},
+			held:    []difftypes.GrantRef{q2Select("q2", "dbo", true), q2SelectColumn("q2v", "q2", "a"), q2Select("q2v", "dbo", false)},
+		},
+		{
+			name: "a grant from q2 with the option",
+			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q2v", "q2", true), q2Select("q2v", "dbo", false)},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{
+				GrantOptionsRevoked: []difftypes.GrantRef{q2Select("q2", "dbo", true)},
+				GrantsRemoved:       test.removed,
+				CurrentGrants:       test.held,
+			}
+
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*sqlserver: cannot revoke the grant option for SELECT on dbo\.t48 from "q2": .*"q2v".*`)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
+// The controls: a grantee that granted nothing onward, an onward grant the
+// diff revokes itself, and an onward grant its grantee also holds from the
+// owner of the object, on the whole object or on the column, are no reason to
+// refuse, and the plan revokes the option with CASCADE. The CASCADE takes the
+// row q2 granted and leaves the owner's.
 func TestPlan_SQLServerRevokesAGrantOptionThatCascadesToNothingKept(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -67,6 +124,16 @@ func TestPlan_SQLServerRevokesAGrantOptionThatCascadesToNothingKept(t *testing.T
 		{
 			name: "no onward grant",
 			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q2v", "dbo", false)},
+			want: []string{"REVOKE GRANT OPTION FOR SELECT ON [dbo].[t48] FROM [q2] CASCADE AS [dbo]"},
+		},
+		{
+			name: "an onward grant also held from the owner",
+			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2Select("q2v", "dbo", false), q2Select("q2v", "q2", false)},
+			want: []string{"REVOKE GRANT OPTION FOR SELECT ON [dbo].[t48] FROM [q2] CASCADE AS [dbo]"},
+		},
+		{
+			name: "an onward grant on a column also held from the owner on the table",
+			held: []difftypes.GrantRef{q2Select("q2", "dbo", true), q2SelectColumn("q2v", "q2", "a"), q2Select("q2v", "dbo", false)},
 			want: []string{"REVOKE GRANT OPTION FOR SELECT ON [dbo].[t48] FROM [q2] CASCADE AS [dbo]"},
 		},
 		{

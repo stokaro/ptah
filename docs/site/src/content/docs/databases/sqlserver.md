@@ -1289,6 +1289,13 @@ the schema creates that it declares without the option. A grant `r_v` holds
 from another grantor stays, and with no onward grant `CASCADE` takes nothing
 more. Measured on SQL Server 2025.
 
+The plan revokes the option where `r_v` also holds the permission from the
+owner of the object, on the whole object or on the column `r` granted, and
+the schema keeps that grant: `CASCADE` takes the row `r` granted, and `r_v`
+keeps the owner's. A grant from another grantor is not enough, since that
+grantor may hold its own option from `r`, and neither is a row `r` granted
+with the option, since `CASCADE` takes what `r_v` granted with it.
+
 `ptah schema render` preserves an explicit option revoke and writes it before
 the corresponding grant. SQL Server can remove the base permission when the
 option revoke runs on an ordinary grant, so this order restores the declared

@@ -57,12 +57,14 @@ func (p *Planner) grantOptionRevokes(diff *difftypes.SchemaDiff, dropped dropped
 // grant q2v holds from another grantor stays. A plan that runs the revoke takes
 // a privilege from a principal the schema never names, and the next plan reads
 // as synced. Without onward grants CASCADE takes nothing more, and the plan
-// stands.
+// stands, and so it does where each onward grant is one its grantee keeps from
+// the object's owner ([keptFromTheOwner]).
 func refuseCascadedGrants(revokes []difftypes.GrantRef, diff *difftypes.SchemaDiff, dropped droppedObjects) error {
 	for _, revoke := range revokes {
 		var dependents []string
 		for _, held := range diff.CurrentGrants {
-			if !grantedOnwardFrom(held, revoke) || dropped.holds(held) || removes(diff.GrantsRemoved, held) {
+			if !grantedOnwardFrom(held, revoke) || dropped.holds(held) || removes(diff.GrantsRemoved, held) ||
+				keptFromTheOwner(held, diff) {
 				continue
 			}
 			dependents = append(dependents, grantee(held))
@@ -90,6 +92,28 @@ func grantedOnwardFrom(held, revoke difftypes.GrantRef) bool {
 		held.Privilege == revoke.Privilege && held.ObjectType == revoke.ObjectType &&
 		held.ObjectName == revoke.ObjectName && held.Arguments == revoke.Arguments &&
 		(revoke.Column == "" || held.Column == revoke.Column)
+}
+
+// keptFromTheOwner reports whether the principal of held, a grant without the
+// option, also holds the privilege from the object's owner, on the whole
+// object or on held's column, and the plan keeps that grant. The CASCADE takes
+// the rows its grantee granted, and SQL Server keeps a row for each grantor, so
+// the owner's row stays and the principal keeps the privilege.
+//
+// A grant from another grantor is not enough: that grantor may hold its own
+// option from the revoke's grantee, and the CASCADE takes it too. Nor is a held
+// grant with the option: the CASCADE takes the option, and the grants its
+// principal made with it.
+func keptFromTheOwner(held difftypes.GrantRef, diff *difftypes.SchemaDiff) bool {
+	if held.WithOption {
+		return false
+	}
+	return slices.ContainsFunc(diff.CurrentGrants, func(keeper difftypes.GrantRef) bool {
+		return keeper.Role == held.Role && keeper.GrantedBy != "" && keeper.GrantedBy == keeper.ObjectOwner &&
+			keeper.Privilege == held.Privilege && keeper.ObjectType == held.ObjectType &&
+			keeper.ObjectName == held.ObjectName && keeper.Arguments == held.Arguments &&
+			(keeper.Column == "" || keeper.Column == held.Column) && !removes(diff.GrantsRemoved, keeper)
+	})
 }
 
 // removes reports whether the plan revokes held itself.
