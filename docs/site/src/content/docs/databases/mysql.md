@@ -2375,6 +2375,16 @@ is applied, because no order creates them:
 error: generate schema apply operations: the views a_v, b_v read one another in a cycle, so none of them can be created first: a_v reads b_v reads a_v
 ```
 
+## A view that becomes a table
+
+A table and a view share one namespace on both servers, so `CREATE TABLE v`
+fails with Error 1050 while a view `v` exists, and `CREATE VIEW v` fails the
+same way while a table `v` exists. When a schema turns a view into a table of
+the same name, the plan drops the view before it creates the table. When it
+turns a table into a view, the plan drops the table before it creates the
+view. The foreign keys the plan removes go first, since neither server drops a
+table a key still names, and the table's triggers go with the table.
+
 ## Dropping a table read by a view
 
 MySQL accepts `DROP TABLE` when a view still reads the table. The view stays in

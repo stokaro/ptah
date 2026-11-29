@@ -98,7 +98,7 @@ func TestMaterializedViewPlanning_EmitsTheThreeStatementsAChangeNeeds(t *testing
 
 	removed := planner.removeMaterializedViews(nil, &difftypes.SchemaDiff{
 		MaterializedViewsRemoved: difftypes.MaterializedViewChanges{{Name: "order_totals"}},
-	})
+	}, viewHandovers{})
 	c.Assert(removed, qt.HasLen, 1)
 
 	// An addition does not depend on the desired schema at all: the view travels
