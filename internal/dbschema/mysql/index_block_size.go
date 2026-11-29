@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/readscope"
 )
 
 // readIndexBlockSizes supplements STATISTICS with the hint only SHOW CREATE
@@ -20,7 +22,14 @@ import (
 // observation is returned by table name for the key's constraint, where one is
 // needed. QueryRow completes before the next query, so a reader using one
 // transaction does not hold an open result while asking for another.
-func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName string, schema *catalog.Database) (map[string]schemaext.Facets, error) {
+//
+// SHOW CREATE TABLE names one table, so it is sent only for a table the run
+// keeps ([readscope.Keeps]); current is the database the selectors read an
+// unqualified name in, as in [Reader.storedBodyRead]. A table an --include or
+// --exclude selector leaves out is seen only through the catalog queries that
+// list the whole database, and a failure to read its definition cannot fail
+// the run.
+func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string, schema *catalog.Database) (map[string]schemaext.Facets, error) {
 	claim, err := mysqlschema.IndexBlockSizeCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	if err != nil {
 		return nil, err
@@ -39,10 +48,19 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName string, schema 
 	if strings.Contains(strings.ToLower(version), "mariadb") {
 		dialect = platform.MariaDB
 	}
-	retained := make(map[string]bool, len(schema.Tables))
-	sizes := make(map[indexKey]uint64)
+	scope := readscope.Read{Dialect: dialect, Current: current}
+	var keeping []catalog.Table
 	for _, table := range schema.Tables {
-		if !mysqlindex.KeepsBlockSize(dialect, table.RowFormat) {
+		if mysqlindex.KeepsBlockSize(dialect, table.RowFormat) {
+			keeping = append(keeping, table)
+			scope.Objects = append(scope.Objects, readscope.Object{Kind: readscope.Tables, Schema: cmp.Or(table.Schema, dbName), Name: table.Name})
+		}
+	}
+	kept := readscope.Keeps(ctx, scope)
+	retained := make(map[string]bool, len(keeping))
+	sizes := make(map[indexKey]uint64)
+	for position, table := range keeping {
+		if !kept[position] {
 			continue
 		}
 		retained[table.Name] = true

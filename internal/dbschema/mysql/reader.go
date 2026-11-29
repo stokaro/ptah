@@ -486,7 +486,7 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read indexes: %w", err)
 	}
 	schema.Indexes = indexes
-	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, dbName, schema)
+	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, dbName, current, schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read index block sizes: %w", err)
 	}
