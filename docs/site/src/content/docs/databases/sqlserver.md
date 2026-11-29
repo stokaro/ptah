@@ -195,6 +195,11 @@ target leaves it out. Two declarations of one synonym are refused.
 Go export preserves the alias, schema, target spelling, and comment, including
 schemas that declare only synonyms. An explicit scope that names a different set is refused.
 
+A SQL schema file declares a synonym with `CREATE SYNONYM`, the statement
+`ptah schema inspect --format sql` writes, so the file it writes reads back.
+SQL Server has no `CREATE OR REPLACE SYNONYM` and refuses it with Msg 102, so
+the reader refuses it too.
+
 ## Extended properties
 
 Go export preserves database, schema, table, and column properties, including
@@ -296,19 +301,25 @@ once `--include` left the table out. A block with no `schema` is a
 database-scoped property, the address that passes no level at all.
 
 **What a document cannot name it does not drop.** YAML has no key for either
-object, and a `.sql` document is written back with `CREATE SYNONYM` and
-`sp_addextendedproperty` but read as a schema holding neither, so a file in
-those formats could not have declared one — and reading its silence as intent
-would make this loop destructive:
-
-```bash
-ptah schema inspect --db-url "$SQLSERVER_URL" --format sql > out.sql
-ptah schema apply --db-url "$SQLSERVER_URL" --to file://out.sql
-```
+object, so a YAML file could not have declared one, and a plan from it leaves
+the synonyms and the extended properties of the database alone.
 
 HCL and a Go schema — `//ptah:schema:synonym` and
 `//ptah:schema:extendedproperty` — can both declare the two objects and claim
-them, so silence in either is a request to remove.
+them, so silence in either is a request to remove. A `.sql` document claims
+synonyms the same way: one it leaves out is dropped.
+
+A `.sql` document cannot declare an extended property other than a comment.
+The reader takes `sp_addextendedproperty` with `@name = N'MS_Description'` on
+a schema, a table or a column as that object's comment, and refuses any other
+call, so the file `schema inspect --format sql` writes for a database with such
+a property does not read back:
+
+```text
+line 3, column 1: unsupported SQL statement: EXEC
+```
+
+Use `--format hcl` for that database; the HCL document carries both objects.
 
 ## Schemas
 
@@ -548,10 +559,14 @@ database from a `docker://` URL, so you create it.
 
 A database role belongs to the database that holds it, so `schema apply
 --dev-url` runs the `CREATE ROLE` of a role the plan adds on the dev database,
-and creates there the roles the target holds. The cleanup after the rehearsal
-drops each role the dev database did not hold when the run began, with its
-memberships, so no role outlives the run. A dev database that holds a role of
-its own is refused, because the cleanup cannot tell whose the role is.
+and creates there the roles the target holds. A verification on a shadow
+database, such as `ptah migrations down --shadow-db`, runs the `CREATE ROLE`
+and `DROP ROLE` a migration history writes the same way. The cleanup after the
+rehearsal or the replay drops each role the database did not hold when the run
+began, with its memberships, so no role outlives the run. A dev or shadow
+database that holds a role of its own is refused, because the cleanup cannot
+tell whose the role is. A shadow database is refused after the replay, so it
+keeps what the replay created (stokaro/ptah#6924).
 
 A `GRANT`, `DENY` or `REVOKE` runs on the dev database when every principal it
 names after `TO` or `FROM` is a role the run created. Dropping a role removes
@@ -855,9 +870,10 @@ The body of a trigger, a procedure or a function runs to the end of its batch,
 and `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` and `VIEW` must each open a
 batch. Ptah runs every statement as a batch of its own, and every SQL Server
 script it writes says so with a `GO` after each statement: `ptah db read`,
-`ptah schema render`, `ptah migrations generate`, and the `sql` helper of
-`ptah-compat migrate diff`. Such a script runs the same way in `sqlcmd` and in
-`ptah migrations up`.
+`ptah schema inspect --format sql`, `ptah schema render`, `ptah migrations
+generate`, and the `sql` helper of `ptah-compat migrate diff` and
+`ptah-compat schema inspect`. Such a script runs the same way in `sqlcmd` and
+in `ptah migrations up`, and reads back as a schema file.
 
 ```sql
 CREATE TABLE [t] (
@@ -1044,8 +1060,9 @@ are read, as a role's are. Measured on SQL Server 2025:
   their `DENY`s, but do not create the user or the application role. See
   [Denying a permission](#denying-a-permission).
 - `ptah schema security` reports them: a grant to `public` raises the warning
-  `PRV03`, and a grant on a routine raises `PRV01`, so `--fail-on any` can
-  fail on a database it passed.
+  `PRV03`, so `--fail-on any` can fail on a database it passed. A grant on a
+  procedure or a function raises no `PRV01`, since row-level security is a
+  property of a table.
 - `ptah schema diff` between two databases reads `--to` as complete, so it
   revokes a grant of a user or of `public` that `--to` lacks, and takes away a
   `DENY` that `--to` lacks.
@@ -1059,6 +1076,13 @@ permission named in more than one word, such as `VIEW DEFINITION`,
 schema and on an object alike. So what `ptah db read` writes for them reads
 back, and a plan against the database it came from is empty. Measured on SQL
 Server 2025.
+
+SQL Server has no `ALL` permission on a schema: a `GRANT`, a `REVOKE` or a
+`DENY` of `ALL` on `SCHEMA::` fails with Msg 4623. Ptah refuses such a
+declaration before anything runs, so an apply stops with no statement sent,
+and the schema lists the permissions it means, such as `SELECT`, `INSERT`,
+`UPDATE`, `DELETE`, `EXECUTE` or `VIEW DEFINITION`. `ALL` on a table, a view
+or a routine stays as written.
 
 ## Denying a permission
 
@@ -1121,20 +1145,32 @@ that name exists, and it accepts a role named `[Public]` beside `public`, which
 stays a role of its own. On a case-insensitive database `[Public]`, and every
 bracketed spelling but `[public]` and `[PUBLIC]`, reaches `public` as well, but
 a schema file records it as a role named `Public`, so a plan never settles
-there; write `PUBLIC` or `[public]`. A database that holds a role or a user named `PUBLIC`,
-spaces aside, is refused before anything runs, because its grants could not be
-told from those of `public`:
+there; write `PUBLIC` or `[public]`.
+
+A role named `PUBLIC`, spaces aside, cannot be told from `public` in a
+comparison, and a principal whose name starts with a space, such as `[ x]`,
+cannot be told from `x`. The SQL Server restriction also covers leading or
+trailing tabs; other engines keep the complete principal name. Where nothing in
+the database uses such a role, the read leaves it out and names it on standard
+error, so a plan neither drops it nor pairs a declared role `x` with it, and a
+declared `x` is created beside it:
 
 ```text
-sqlserver: read roles: unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public, so a grant to one cannot be told from a grant to the other; rename the principal
+warning: role " x" in the database is left out: a comparison cannot tell its name from another principal's, and nothing in the database uses it, so no plan reads, pairs or drops it
 ```
 
-A principal whose name starts with a space, such as `[ public]`, is refused
-the same way, in the database and as a grantee in a schema file. This SQL
-Server restriction also covers leading or trailing tabs. Other engines keep
-the complete principal name. SQL Server ignores trailing spaces when it
-compares names, so `[r ]` names `r` in the database and in a schema file, and
-is read as `r`.
+Where a grant on a schema, an object or a column, a role membership, the
+ownership of a schema or an object, or a permission it granted names the
+principal, the database is refused before anything runs, because a plan would
+read those for another principal's:
+
+```text
+sqlserver: read roles: a role in use as a member, a role with members, an owner or a grantor: unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public, so a grant to one cannot be told from a grant to the other; rename the principal
+```
+
+A schema file refuses such a grantee too. SQL Server ignores trailing spaces
+when it compares names, so `[r ]` names `r` in the database and in a schema
+file, and is read as `r`.
 
 A `DENY` the database holds and the schema leaves out stays, and the run names
 it on standard error:
@@ -1192,15 +1228,17 @@ not run such a `DENY` without the role, so the plan cannot tell which `DENY`
 they added. The lines name every `DENY` of the database that the target
 version does not declare, whoever added it. The run exits 0.
 
-A permission on another securable class, such as a role, a user, a type or a
-certificate, is outside the schema. The read keeps it out of the grants it
-compares, so no plan grants, denies or revokes it, and names it the way the
-statement that gives it does: `schema compare` lists it under the report, and
-`db read`, `schema apply`, `schema diff` and `migrations plan` warn on
-standard error:
+A permission on the database itself, such as `GRANT CREATE TABLE TO app` or
+`GRANT EXECUTE TO app`, and a permission on another securable class, such as
+a role, a user, a type or a certificate, are outside the schema. The read keeps
+each out of the grants it compares, so no plan grants, denies or revokes it,
+and names it the way the statement that gives it does: `schema compare` lists
+it under the report, and `db read`, `schema apply`, `schema diff`,
+`migrations plan` and `migrations generate` warn on standard error and compare
+the rest:
 
 ```text
-warning: permission "GRANT ALTER ON ROLE::auditor TO app" in the database is left out: Ptah compares permissions on the database, a schema, an object or a column, and no permission on another securable class, so no plan grants, denies or revokes it
+warning: permission "GRANT ALTER ON ROLE::auditor TO app" in the database is left out: Ptah compares permissions on a schema, an object or a column, and no permission on the database or on another securable class, so no plan grants, denies or revokes it
 ```
 
 A class the read cannot name, such as an external language, is named by its
@@ -1254,6 +1292,13 @@ This holds for a `REVOKE GRANT OPTION FOR` in a SQL schema file and for a role
 the schema creates that it declares without the option. A grant `r_v` holds
 from another grantor stays, and with no onward grant `CASCADE` takes nothing
 more. Measured on SQL Server 2025.
+
+The plan revokes the option where `r_v` also holds the permission from the
+owner of the object, on the whole object or on the column `r` granted, and
+the schema keeps that grant: `CASCADE` takes the row `r` granted, and `r_v`
+keeps the owner's. A grant from another grantor is not enough, since that
+grantor may hold its own option from `r`, and neither is a row `r` granted
+with the option, since `CASCADE` takes what `r_v` granted with it.
 
 `ptah schema render` preserves an explicit option revoke and writes it before
 the corresponding grant. SQL Server can remove the base permission when the

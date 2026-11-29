@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -215,6 +216,7 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 			Reach:           schemasecurity.ReachFromCatalog(live, conn.Info().Schema, opts.reachWarn, opts.reachErr),
 			DatabasePath:    live.DatabasePath,
 			PublicIsRole:    live.PublicIsRole,
+			DefaultSchema:   defaultSchema(conn.Info().Dialect),
 		},
 	)
 
@@ -226,6 +228,13 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 			securityFailOnFlag, opts.failOn))
 	}
 	return nil
+}
+
+// defaultSchema is the schema an unqualified name resolves to on dialect,
+// as its descriptor states it, or empty for a dialect with none.
+func defaultSchema(dialect string) string {
+	described, _ := platform.Lookup(dialect)
+	return described.DefaultSchema
 }
 
 // refuseUnreadPrincipals refuses an analysis of a database whose roles the

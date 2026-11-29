@@ -12,8 +12,8 @@ import (
 )
 
 // synonymProvider assembles the synonym owner on the targets that have
-// synonyms, SQL Server and Oracle. An Oracle SQL document declares synonyms
-// too; a SQL Server one does not. Its rendering joins the targets'
+// synonyms, SQL Server and Oracle. A SQL document for either declares
+// synonyms too. Its rendering joins the targets'
 // compositions in [ownersFor] through [mssqlRegistry] and [oracleRegistry].
 func synonymProvider() engine.Provider {
 	models := []schemaext.Kind{synonym.Kind}

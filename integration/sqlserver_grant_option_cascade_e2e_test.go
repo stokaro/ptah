@@ -85,6 +85,44 @@ func TestSchemaApplySQLServerTakesAGrantOptionNobodyGrantedOnwardE2E(t *testing.
 	c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
 }
 
+// Where the user the role granted SELECT onward to also holds SELECT from dbo,
+// which owns t1, the CASCADE takes the row the role granted and leaves dbo's,
+// so the user keeps SELECT and the plan revokes the option: whether the schema
+// takes it with REVOKE GRANT OPTION FOR or declares a role it creates without
+// it. The next plan is empty.
+func TestSchemaApplySQLServerTakesAGrantOptionWhoseOnwardGrantTheOwnerKeepsE2E(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		declared string
+	}{
+		{
+			name: "the option revoked from a role the schema does not create",
+			declared: sqlServerGrantOptionTable + "GRANT SELECT ON t1 TO [{role}] WITH GRANT OPTION;\n" +
+				"REVOKE GRANT OPTION FOR SELECT ON t1 FROM [{role}];\n",
+		},
+		{
+			name:     "a role the schema creates, declared without the option",
+			declared: sqlServerGrantOptionTable + "CREATE ROLE [{role}];\nGRANT SELECT ON t1 TO [{role}];\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			server := newSQLServerRevokeAllServer(c, sqlServerOnwardGrant+"; GRANT SELECT ON dbo.t1 TO [{role}_v]")
+			c.Assert(onwardGrants(c, server), qt.DeepEquals, []string{"SELECT G from dbo", "SELECT G from " + server.role})
+
+			applied := server.apply(c, test.declared, "--auto-approve")
+			again := server.apply(c, test.declared, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stdout, qt.Contains, "REVOKE GRANT OPTION FOR SELECT ON [dbo].[t1] FROM ["+server.role+"] CASCADE AS [dbo];")
+			c.Assert(server.privileges(c), qt.DeepEquals, []string{"SELECT G"})
+			c.Assert(onwardGrants(c, server), qt.DeepEquals, []string{"SELECT G from dbo"})
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+		})
+	}
+}
+
 // grantRows runs query on db and returns its one column, row by row.
 func grantRows(c *qt.C, db *sql.DB, query string, args ...any) []string {
 	c.Helper()

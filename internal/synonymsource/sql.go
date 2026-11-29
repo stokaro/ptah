@@ -1,8 +1,8 @@
 // Package synonymsource reads the synonyms of package synonym from an Oracle
-// SQL document, so the CREATE SYNONYM statements `ptah schema inspect --format
-// sql` writes read back as a desired schema. The Go and HCL sources live with
-// the owner; this one needs the shared lexer, which the owner's public package
-// does not import.
+// or SQL Server SQL document, so the CREATE SYNONYM statements `ptah schema
+// inspect --format sql` writes read back as a desired schema. The Go and HCL
+// sources live with the owner; this one needs the shared lexer, which the
+// owner's public package does not import.
 package synonymsource
 
 import (
@@ -19,23 +19,27 @@ import (
 	"ptah.run/internal/lexer"
 )
 
-// The SQL patterns, each consulted on an Oracle document alone.
+// The SQL patterns, each consulted on an Oracle or a SQL Server document
+// alone.
 const (
 	createPattern  = "create-synonym"
 	replacePattern = "replace-synonym"
 )
 
 // SQL reads CREATE [OR REPLACE] SYNONYM [schema.]name FOR target in an Oracle
-// document. A document claims to describe every synonym of the schema, as an
-// HCL document and a Go declaration do, so a synonym the database holds and
-// the document leaves out is one the plan drops.
+// document, and CREATE SYNONYM [schema.]name FOR target in a SQL Server one. A
+// document claims to describe every synonym of the schema, as an HCL document
+// and a Go declaration do, so a synonym the database holds and the document
+// leaves out is one the plan drops.
 //
 // A public synonym, an editionable one and one through a database link are not
 // read: the first two open with words no pattern matches, and the shared
 // grammar refuses them, and the third is refused here, since a declaration has
-// no place for the link.
+// no place for the link. SQL Server has no OR REPLACE and no OR ALTER for a
+// synonym and answers either with Msg 102, so a SQL Server document that
+// writes OR REPLACE is refused rather than read.
 func SQL() sqlext.Extension {
-	return sqlext.Extension{Owner: synonym.Owner, Targets: []string{platform.Oracle}, Kinds: []schemaext.Kind{synonym.Kind},
+	return sqlext.Extension{Owner: synonym.Owner, Targets: []string{platform.Oracle, platform.SQLServer}, Kinds: []schemaext.Kind{synonym.Kind},
 		Patterns: []sqlext.Pattern{
 			{Name: createPattern, Site: sqlext.Statement, Words: []string{"CREATE", "SYNONYM"}, Targeted: true},
 			{Name: replacePattern, Site: sqlext.Statement, Words: []string{"CREATE", "OR", "REPLACE", "SYNONYM"}, Targeted: true},
@@ -54,12 +58,13 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 	if ctx == nil {
 		return sqlext.Result{}, fmt.Errorf("%w: synonym SQL requires a context", schemaext.ErrInvalidValue)
 	}
+	target := platform.NormalizeDialect(request.Target)
 	result := sqlext.Result{Values: make([]sqlext.Value, 0, len(request.Claims))}
 	for _, claim := range request.Claims {
 		if err := ctx.Err(); err != nil {
 			return sqlext.Result{}, err
 		}
-		value, err := createSynonym(claim)
+		value, err := createSynonym(target, claim)
 		if err != nil {
 			return sqlext.Result{}, err
 		}
@@ -68,14 +73,18 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 	return result, ctx.Err()
 }
 
-// createSynonym reads one CREATE [OR REPLACE] SYNONYM statement. The name keeps
-// its spelling, a quoted part without its quotes, as an HCL label does; the
-// target keeps its source text, since the owner compares targets without
-// their quoting and case.
-func createSynonym(claim sqlext.Claim) (sqlext.Value, error) {
-	t := newTokens(claim)
+// createSynonym reads one CREATE [OR REPLACE] SYNONYM statement of a document
+// for target. The name keeps its spelling, a quoted part without its quotes,
+// as an HCL label does; the target keeps its source text, since the owner
+// compares targets without their quoting and case.
+func createSynonym(target string, claim sqlext.Claim) (sqlext.Value, error) {
+	t := newTokens(target, claim)
 	if err := t.words("CREATE"); err != nil {
 		return sqlext.Value{}, err
+	}
+	if t.keyword("OR") && target == platform.SQLServer {
+		return sqlext.Value{}, ptaherr.At(t.position(), fmt.Errorf(
+			"sqlserver has no CREATE OR REPLACE SYNONYM (Msg 102); write CREATE SYNONYM, after DROP SYNONYM IF EXISTS where the synonym may exist"))
 	}
 	if t.keyword("OR") {
 		if err := t.words("OR", "REPLACE"); err != nil {
@@ -92,11 +101,11 @@ func createSynonym(claim sqlext.Claim) (sqlext.Value, error) {
 	if err := t.words("FOR"); err != nil {
 		return sqlext.Value{}, err
 	}
-	target, err := t.target()
+	stands, err := t.target(target)
 	if err != nil {
 		return sqlext.Value{}, err
 	}
-	declared := synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: schema, Name: name, Target: target}}
+	declared := synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: schema, Name: name, Target: stands}}
 	if err := synonym.ValidateDesired(&declared); err != nil {
 		return sqlext.Value{}, ptaherr.At(claim.Offset, err)
 	}
@@ -106,7 +115,7 @@ func createSynonym(claim sqlext.Claim) (sqlext.Value, error) {
 	}, nil
 }
 
-// tokens reads one claimed statement with Oracle's lexical rules.
+// tokens reads one claimed statement with its target's lexical rules.
 type tokens struct {
 	text   string
 	offset int
@@ -114,9 +123,9 @@ type tokens struct {
 	pos    int
 }
 
-func newTokens(claim sqlext.Claim) *tokens {
+func newTokens(target string, claim sqlext.Claim) *tokens {
 	t := &tokens{text: claim.Text, offset: claim.Offset}
-	scan := lexer.NewLexerWithOptions(t.text, dialectlexer.Options(platform.Oracle))
+	scan := lexer.NewLexerWithOptions(t.text, dialectlexer.Options(target))
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
 		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
 			t.tokens = append(t.tokens, token)
@@ -152,11 +161,14 @@ func (t *tokens) words(words ...string) error {
 	return nil
 }
 
-// part reads one name part: an identifier as written, or a double-quoted one
-// without its quotes.
+// part reads one name part: an identifier as written, or a bracket-quoted or
+// double-quoted one without its quotes.
 func (t *tokens) part(label string) (string, error) {
 	token := t.current()
 	switch {
+	case token.Type == lexer.TokenIdentifier && len(token.Value) >= 2 && strings.HasPrefix(token.Value, "[") && strings.HasSuffix(token.Value, "]"):
+		t.pos++
+		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], "]]", "]"), nil
 	case token.Type == lexer.TokenIdentifier:
 		t.pos++
 		return token.Value, nil
@@ -183,9 +195,11 @@ func (t *tokens) qualifiedName() (schema, name string, err error) {
 	return first, name, err
 }
 
-// target reads the rest of the statement as the synonym's target, refusing one
-// through a database link.
-func (t *tokens) target() (string, error) {
+// target reads the rest of the statement as the synonym's target. An `@` is
+// refused on both targets: on Oracle it names a database link, which a
+// declaration has no place for, and a SQL Server target is a name of up to
+// four parts with no place for it.
+func (t *tokens) target(dialect string) (string, error) {
 	start := t.current()
 	if start.Type == lexer.TokenEOF {
 		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target"))
@@ -193,6 +207,9 @@ func (t *tokens) target() (string, error) {
 	end := start
 	for ; t.current().Type != lexer.TokenEOF; t.pos++ {
 		token := t.current()
+		if token.MatchOperatorValue("@") && dialect == platform.SQLServer {
+			return "", ptaherr.At(t.position(), fmt.Errorf("a synonym's target is a name of up to four parts, and @ is not part of one"))
+		}
 		if token.MatchOperatorValue("@") {
 			return "", ptaherr.At(t.position(), fmt.Errorf("a synonym through a database link is not read: a declaration has no place for the link"))
 		}

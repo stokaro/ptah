@@ -20,29 +20,39 @@ func readSQL(c *qt.C, dialect, statements string) (schemamodel.Database, error) 
 }
 
 // TestSQL_ReadsEachDeclaration reads what `schema inspect --format sql` writes
-// for an Oracle synonym and the spellings a hand-written file uses: a schema,
-// quoted parts, OR REPLACE, and a target of several parts. The target keeps
-// its source text; the owner compares targets without quoting and case.
+// for an Oracle and a SQL Server synonym and the spellings a hand-written file
+// uses: a schema, quoted parts, OR REPLACE on Oracle, and a target of several
+// parts, a linked server's among them. The target keeps its source text; the
+// owner compares targets without quoting and case.
 func TestSQL_ReadsEachDeclaration(t *testing.T) {
 	tests := []struct {
 		name       string
+		dialect    string
 		statements string
 		want       synonym.Synonym
 	}{
-		{name: "what schema inspect writes", statements: "CREATE SYNONYM SYN_T1 FOR T1;",
+		{name: "what schema inspect writes", dialect: "oracle", statements: "CREATE SYNONYM SYN_T1 FOR T1;",
 			want: synonym.Synonym{Name: "SYN_T1", Target: "T1"}},
-		{name: "a schema and a target in another schema", statements: "CREATE SYNONYM app.accounts FOR crm.accounts;",
+		{name: "a schema and a target in another schema", dialect: "oracle", statements: "CREATE SYNONYM app.accounts FOR crm.accounts;",
 			want: synonym.Synonym{Schema: "app", Name: "accounts", Target: "crm.accounts"}},
-		{name: "quoted parts", statements: `CREATE OR REPLACE SYNONYM "Mixed" FOR "Crm"."Accounts";`,
+		{name: "quoted parts", dialect: "oracle", statements: `CREATE OR REPLACE SYNONYM "Mixed" FOR "Crm"."Accounts";`,
 			want: synonym.Synonym{Name: "Mixed", Target: `"Crm"."Accounts"`}},
-		{name: "a target of one part with no semicolon", statements: "CREATE SYNONYM nums FOR sys.odcinumberlist",
+		{name: "a target of one part with no semicolon", dialect: "oracle", statements: "CREATE SYNONYM nums FOR sys.odcinumberlist",
 			want: synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}},
+		{name: "what schema inspect writes on SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM [dbo].[s] FOR [sales].[orders];\nGO\n",
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "[sales].[orders]"}},
+		{name: "SQL Server names without brackets", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders;",
+			want: synonym.Synonym{Schema: "dbo", Name: "s", Target: "sales.orders"}},
+		{name: "a SQL Server name holding a space and a bracket", dialect: "sqlserver", statements: "CREATE SYNONYM [my s]]] FOR dbo.t",
+			want: synonym.Synonym{Name: "my s]", Target: "dbo.t"}},
+		{name: "a SQL Server linked server with no database", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.remote_t FOR [srv]..[dbo].[t];",
+			want: synonym.Synonym{Schema: "dbo", Name: "remote_t", Target: "[srv]..[dbo].[t]"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			db, err := readSQL(c, "oracle", test.statements)
+			db, err := readSQL(c, test.dialect, test.statements)
 
 			c.Assert(err, qt.IsNil)
 			objects := must.Must(db.FeatureObjects.All())
@@ -57,19 +67,28 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 // synonym the database holds and the document leaves out, as it does for an
 // HCL document.
 func TestSQL_ClaimsTheSynonymsOfTheSchema(t *testing.T) {
-	c := qt.New(t)
+	tests := []struct {
+		dialect, statements string
+	}{
+		{dialect: "oracle", statements: "CREATE TABLE t1 (id NUMBER);"},
+		{dialect: "sqlserver", statements: "CREATE TABLE t1 (id INT);"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
 
-	db, err := readSQL(c, "oracle", "CREATE TABLE t1 (id NUMBER);")
+			db, err := readSQL(c, test.dialect, test.statements)
 
-	c.Assert(err, qt.IsNil)
-	absent := synonym.Synonym{Name: "absent"}.Ref()
-	c.Assert(db.FeatureCoverage.Lookup(synonym.Kind, absent).State, qt.Equals, schemaext.Complete)
+			c.Assert(err, qt.IsNil)
+			absent := synonym.Synonym{Name: "absent"}.Ref()
+			c.Assert(db.FeatureCoverage.Lookup(synonym.Kind, absent).State, qt.Equals, schemaext.Complete)
+		})
+	}
 }
 
 // TestSQL_FailurePath refuses what a declaration has no place for, a synonym
-// through a database link, and a statement Oracle refuses. A SQL Server
-// document is not read by this source: Ptah does not read its synonyms from
-// SQL, and the shared grammar refuses the statement.
+// through a database link, and a statement the target refuses: SQL Server
+// answers CREATE OR REPLACE SYNONYM with Msg 102.
 func TestSQL_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, dialect, statements, want string
@@ -79,7 +98,11 @@ func TestSQL_FailurePath(t *testing.T) {
 		{name: "no FOR", dialect: "oracle", statements: "CREATE SYNONYM s crm.accounts;", want: `(?s).*expected FOR, got crm.*`},
 		{name: "no target", dialect: "oracle", statements: "CREATE SYNONYM s FOR;", want: `(?s).*expected the synonym's target.*`},
 		{name: "a public synonym", dialect: "oracle", statements: "CREATE PUBLIC SYNONYM s FOR crm.accounts;", want: `(?s).*PUBLIC.*`},
-		{name: "SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders;", want: `(?s).*SYNONYM.*`},
+		{name: "OR REPLACE on SQL Server", dialect: "sqlserver", statements: "CREATE OR REPLACE SYNONYM dbo.s FOR sales.orders;",
+			want: `(?s).*sqlserver has no CREATE OR REPLACE SYNONYM \(Msg 102\).*`},
+		{name: "an @ in a SQL Server target", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders@remote;",
+			want: `(?s).*a synonym's target is a name of up to four parts, and @ is not part of one.*`},
+		{name: "no target on SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR;", want: `(?s).*expected the synonym's target.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

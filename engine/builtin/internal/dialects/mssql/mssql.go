@@ -916,6 +916,9 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := refuseColumnPermissions("GRANT", node.ObjectType, node.ObjectName, node.Privileges, node.Columns); err != nil {
 		return err
 	}
+	if err := refuseSchemaAll("GRANT", node.ObjectType, node.ObjectName, node.Privileges); err != nil {
+		return err
+	}
 	if r.refuses(capability.RoleManagement, "GRANT", node.Role) {
 		return nil
 	}
@@ -955,6 +958,9 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 		return err
 	}
 	if err := refuseColumnPermissions("REVOKE", node.ObjectType, node.ObjectName, node.Privileges, node.Columns); err != nil {
+		return err
+	}
+	if err := refuseSchemaAll("REVOKE", node.ObjectType, node.ObjectName, node.Privileges); err != nil {
 		return err
 	}
 	if r.refuses(capability.RoleManagement, "REVOKE", node.Role) {
@@ -1022,6 +1028,9 @@ func (r *Renderer) renderDenyPrivilege(node *ast.DenyPrivilegeNode) error {
 	if err := refuseColumnPermissions("DENY", node.ObjectType, node.ObjectName, node.Privileges, node.Columns); err != nil {
 		return err
 	}
+	if err := refuseSchemaAll("DENY", node.ObjectType, node.ObjectName, node.Privileges); err != nil {
+		return err
+	}
 	if r.refuses(capability.RoleManagement, "DENY", node.Role) {
 		return nil
 	}
@@ -1067,6 +1076,26 @@ func refuseColumnPermissions(statement, objectType, objectName string, privilege
 		if !columnPermissions[normalized] {
 			return fmt.Errorf("%w: %s %s (%s) ON %s: sqlserver grants only SELECT, UPDATE, REFERENCES and UNMASK on columns",
 				ptaherr.ErrUnsupportedFeature, statement, normalized, strings.Join(columns, ", "), objectName)
+		}
+	}
+	return nil
+}
+
+// refuseSchemaAll refuses ALL on a schema. SQL Server answers a GRANT, a
+// REVOKE or a DENY of ALL, or of ALL PRIVILEGES, on SCHEMA:: with Msg 4623,
+// measured on SQL Server 2025, so the statement would stop an apply where it
+// runs. A schema's permissions are listed one by one instead.
+func refuseSchemaAll(statement, objectType, objectName string, privileges []string) error {
+	if !strings.EqualFold(strings.TrimSpace(objectType), grantObjectTypeSchema) {
+		return nil
+	}
+	for _, privilege := range privileges {
+		normalized := strings.Join(strings.Fields(strings.ToUpper(privilege)), " ")
+		if normalized == "ALL" || normalized == "ALL PRIVILEGES" {
+			return fmt.Errorf("%w: %s %s ON SCHEMA %s: sqlserver has no ALL permission on a schema (Msg 4623); "+
+				"list the permissions instead, such as SELECT, INSERT, UPDATE, DELETE, EXECUTE, REFERENCES, "+
+				"ALTER or VIEW DEFINITION",
+				ptaherr.ErrUnsupportedFeature, statement, normalized, objectName)
 		}
 	}
 	return nil

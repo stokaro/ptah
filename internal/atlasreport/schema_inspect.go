@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/facetsplit"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemaviz"
+	"ptah.run/internal/sqlscript"
 )
 
 // InspectRuntime provides feature reporting, source-property export,
@@ -579,20 +580,25 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render SQL: %w", err)
 	}
-	sql := statementLines(rendered.Statements)
+	sql := statementLines(r.info.Dialect, rendered.Statements)
 	if sql == "" || len(indent) == 0 || indent[0] == "" {
 		return sql, nil
 	}
 	return indentSQL(r.info.Dialect, sql, indent[0]), nil
 }
 
-// statementLines writes each statement on lines of its own. A built-in
-// renderer ends a statement with a newline and a provider's statement ends at
-// its semicolon, so joining them as written would run one provider statement
-// into the next.
-func statementLines(statements []string) string {
+// statementLines writes each statement on lines of its own, each ending the
+// batch of dialect ([sqlscript.WithBatchEnd]). A built-in renderer ends a
+// statement with a newline and a provider's statement ends at its semicolon,
+// so joining them as written would run one provider statement into the next.
+//
+// SQL Server is the dialect with batches: a CREATE VIEW, TRIGGER, PROCEDURE
+// or FUNCTION must open its batch, so without GO the document fails where it
+// runs, and the SQL schema reader takes the statements after a view into it.
+func statementLines(dialect string, statements []string) string {
 	var out strings.Builder
 	for _, statement := range statements {
+		statement = sqlscript.WithBatchEnd(dialect, statement)
 		out.WriteString(statement)
 		if !strings.HasSuffix(statement, "\n") {
 			out.WriteString("\n")

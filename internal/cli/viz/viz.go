@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -202,7 +203,10 @@ func securityAnnotations(
 	// for, whatever source the schema came from. The rules that need one report
 	// themselves skipped, and those lines are drawn as comments like every
 	// other rule that could not run.
-	report := schemasecurity.Analyze(db, schemasecurity.Options{Capabilities: target.Capabilities})
+	described, _ := platform.Lookup(opts.dialect)
+	report := schemasecurity.Analyze(db, schemasecurity.Options{
+		Capabilities: target.Capabilities, DefaultSchema: described.DefaultSchema,
+	})
 	annotations := make(map[string]schemaviz.Annotation, len(report.Findings))
 	unattached := make([]string, 0, len(report.SkippedRules))
 	for _, finding := range report.Findings {

@@ -128,11 +128,12 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Sequences = sequences
 
-	roles, err := r.readRoles(ctx)
+	roles, unused, err := r.readRoles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read roles: %w", err)
 	}
 	schema.Roles = roles
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unused...)
 
 	if err := r.readPermissions(ctx, schema); err != nil {
 		return nil, err
@@ -904,32 +905,51 @@ func (f sequenceCacheFacts) managedOption() *int64 {
 // any database a name with a space before it.
 //
 // A role named PUBLIC, and one with white space around its name that the
-// server keeps, is refused ([refuseAmbiguousPrincipal]).
+// server keeps, would key as another principal in a comparison
+// ([refuseAmbiguousPrincipal]). Such a role is refused where the ambiguity can
+// reach a plan: when it is a member of a role or has members, owns a schema or
+// an object, or granted a permission. A grant it holds on a schema, an object
+// or a column is refused by [Reader.readGrants]. Any other such role is left
+// out of the roles a comparison reads and reported as an object Ptah does not
+// model, so a declared role of the trimmed name is created beside it rather
+// than paired with it, and no plan drops it.
 //
 // Attributes are deliberately absent. A database role has none of PostgreSQL's
 // -- no login, no password, no superuser -- so reporting false for each is not
 // a loss of information; it is the only truth available, and the renderer says
 // so when a declaration asks for one.
-func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
+func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, []catalog.UnmodeledObject, error) {
 	query := `
-		SELECT p.name
+		SELECT p.name,
+		       CASE WHEN EXISTS (SELECT 1 FROM sys.database_role_members AS rm
+		                         WHERE rm.role_principal_id = p.principal_id OR rm.member_principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.schemas AS s WHERE s.principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.objects AS o WHERE o.principal_id = p.principal_id)
+		              OR EXISTS (SELECT 1 FROM sys.database_permissions AS pe WHERE pe.grantor_principal_id = p.principal_id)
+		            THEN 1 ELSE 0 END AS in_use
 		FROM sys.database_principals AS p
 		WHERE p.type = 'R' AND p.is_fixed_role = 0 AND p.principal_id <> 0
 		ORDER BY p.name`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var roles []catalog.Role
+	var unused []catalog.UnmodeledObject
 	for rows.Next() {
 		var role catalog.Role
-		if err := rows.Scan(&role.Name); err != nil {
-			return nil, err
+		var inUse bool
+		if err := rows.Scan(&role.Name, &inUse); err != nil {
+			return nil, nil, err
 		}
 		if err := refuseAmbiguousPrincipal(role.Name); err != nil {
-			return nil, err
+			if inUse {
+				return nil, nil, fmt.Errorf("a role in use as a member, a role with members, an owner or a grantor: %w", err)
+			}
+			unused = append(unused, catalog.UnmodeledObject{Kind: "role", Name: role.Name, Reason: ambiguousRoleReason})
+			continue
 		}
 		role.Name = strings.TrimRight(role.Name, " ")
 		// Inherit is the one attribute whose T-SQL answer is not false: a
@@ -939,10 +959,15 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 		roles = append(roles, role)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return roles, nil
+	return roles, unused, nil
 }
+
+// ambiguousRoleReason says why [Reader.readRoles] leaves out a role whose name
+// a comparison cannot tell from another principal's.
+const ambiguousRoleReason = "a comparison cannot tell its name from another principal's, " +
+	"and nothing in the database uses it, so no plan reads, pairs or drops it"
 
 // readRoleGraph reads who holds which database role, and which database user
 // this connection runs as.
@@ -1077,8 +1102,8 @@ func (r *Reader) readObjectOwners(ctx context.Context) ([]catalog.ObjectOwner, e
 
 // readPermissions reads the permissions of the database into schema: the
 // ones on a securable the schema models as its grants ([Reader.readGrants]),
-// and the ones on any other securable as objects Ptah does not model
-// ([Reader.readUnmodeledPermissions]).
+// and the ones on the database itself or on any other securable as objects
+// Ptah does not model ([Reader.readUnmodeledPermissions]).
 func (r *Reader) readPermissions(ctx context.Context, schema *catalog.Database) error {
 	grants, err := r.readGrants(ctx)
 	if err != nil {
@@ -1158,8 +1183,8 @@ func (r *Reader) readPermissions(ctx context.Context, schema *catalog.Database) 
 //
 // Each row also names the owner of its securable ([catalog.Grant.ObjectOwner]),
 // resolved on the server for that row: the principal an object was given to,
-// or else the owner of its schema, for an object or a column; the owner of
-// the schema for a schema; and dbo for the database. A GRANT or a DENY run by
+// or else the owner of its schema, for an object or a column; and the owner of
+// the schema for a schema. A GRANT or a DENY run by
 // sysadmin, by a member of db_owner or by a principal holding CONTROL names
 // that owner as its grantor, so the owner is what tells the row such a
 // statement takes the place of from one another principal gave. An inventory
@@ -1172,10 +1197,12 @@ func (r *Reader) readPermissions(ctx context.Context, schema *catalog.Database) 
 // overlap. Measured on SQL Server 2025, the first schema a new database
 // creates has schema_id 5, OBJECT_NAME(5) is sysrowsets, and OBJECT_NAME of a
 // role's principal_id reads sysclones. So the read names a securable by its
-// class, and reads only the classes the schema models: the database, a
-// schema, and an object or a column. A permission of another class, such as
-// one on a role, a user or a type, is reported apart
-// ([Reader.readUnmodeledPermissions]).
+// class, and reads only the classes the schema models: a schema, and an
+// object or a column. A permission on the database itself, such as `GRANT
+// CREATE TABLE TO app`, or on another class, such as a role, a user or a
+// type, is reported apart ([Reader.readUnmodeledPermissions]): SQL Server
+// declares no database_grants capability, so no plan could grant, deny or
+// revoke one.
 func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 	query := `
 		WITH permission AS (
@@ -1217,10 +1244,9 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 		LEFT JOIN sys.schemas AS s ON s.schema_id = o.schema_id
 		LEFT JOIN sys.schemas AS target_schema ON target_schema.schema_id = pe.major_id AND pe.class = 3
 		LEFT JOIN sys.database_principals AS owner ON owner.principal_id = CASE pe.class
-			WHEN 0 THEN ` + dboPrincipalID + `
 			WHEN 1 THEN COALESCE(o.principal_id, s.principal_id)
 			WHEN 3 THEN target_schema.principal_id END
-		WHERE grantee.is_fixed_role = 0 AND pe.class IN (0, 1, 3) AND (
+		WHERE grantee.is_fixed_role = 0 AND pe.class IN (1, 3) AND (
 			(grantee.type = 'R' AND grantee.principal_id <> 0)
 			OR (pe.class = 1 AND o.is_ms_shipped = 0)
 			OR pe.class = 3
@@ -1266,10 +1292,6 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 // database.
 const publicPrincipalID = 0
 
-// dboPrincipalID is the principal_id of dbo, the user the owner of the
-// database maps to, in every database, as a query spells it.
-const dboPrincipalID = "1"
-
 // publicGrantee is how a read names the fixed role public: as every reader
 // names the keyword PUBLIC, and as a schema file records it.
 const publicGrantee = "PUBLIC"
@@ -1300,7 +1322,7 @@ func refuseAmbiguousPrincipal(name string) error {
 // as a table and a view, and it becomes TABLE: `GRANT EXECUTE ON dbo.p` names
 // the object with no kind, so the declaration carries it OnTable. The
 // comparison takes what ALL grants on it from the routine the catalog reads.
-// DATABASE keeps its name. [Reader.readGrants] reads no other class.
+// [Reader.readGrants] reads no other class.
 func grantObjectTypeFor(class string) string {
 	switch class {
 	case "OBJECT_OR_COLUMN":
@@ -1314,18 +1336,20 @@ func grantObjectTypeFor(class string) string {
 
 // unmodeledPermissionReason is why a read leaves a permission of a class the
 // schema does not model out of the grants it compares.
-const unmodeledPermissionReason = "Ptah compares permissions on the database, a schema, an object or a column, " +
-	"and no permission on another securable class, so no plan grants, denies or revokes it"
+const unmodeledPermissionReason = "Ptah compares permissions on a schema, an object or a column, " +
+	"and no permission on the database or on another securable class, so no plan grants, denies or revokes it"
 
 // readUnmodeledPermissions reports the permissions this database's roles hold
-// on a securable of a class [Reader.readGrants] does not read, such as a
-// role, a user, a type or a certificate. The schema cannot declare one, so
-// the read keeps it out of the grants a comparison reads, where its major_id
-// would name a securable of another class, and records it as an object
-// Ptah does not model, named the way a statement names it: `GRANT ALTER ON
-// ROLE::auditor TO app`. A class this reader cannot name is named by its
-// class and the major_id the catalog holds, rather than by a name the
-// catalog does not give it.
+// on the database itself or on a securable of a class [Reader.readGrants]
+// does not read, such as a role, a user, a type or a certificate. The schema
+// cannot declare one, so the read keeps it out of the grants a comparison
+// reads, where a permission on the database would refuse the read and the
+// major_id of another class would name a securable of the wrong kind, and
+// records it as an object Ptah does not model, named the way a statement
+// names it: `GRANT CREATE TABLE TO app`, `GRANT ALTER ON ROLE::auditor TO
+// app`. A class this reader cannot name is named by its class and the
+// major_id the catalog holds, rather than by a name the catalog does not give
+// it.
 //
 // The grantees are the ones readGrants reads on every class: the database's
 // own roles, and not a user, public or a fixed role.
@@ -1360,7 +1384,7 @@ func (r *Reader) readUnmodeledPermissions(ctx context.Context) ([]catalog.Unmode
 		LEFT JOIN sys.types AS t ON t.user_type_id = pe.major_id AND pe.class = 6
 		LEFT JOIN sys.xml_schema_collections AS x ON x.xml_collection_id = pe.major_id AND pe.class = 10
 		WHERE grantee.is_fixed_role = 0 AND grantee.type = 'R' AND grantee.principal_id <> 0
-			AND pe.class NOT IN (0, 1, 3)
+			AND pe.class NOT IN (1, 3)
 		ORDER BY grantee.name, pe.permission_name, pe.class, pe.major_id`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
@@ -1410,14 +1434,22 @@ var securableClasses = map[int]string{
 }
 
 // statement names the permission as the statement that gives it does, such
-// as `DENY VIEW DEFINITION ON ROLE::auditor TO app`.
+// as `DENY VIEW DEFINITION ON ROLE::auditor TO app`, or `GRANT CREATE TABLE
+// TO app` for one on the database, which a statement names with no ON.
 func (p unmodeledPermission) statement() string {
 	verb, option := strings.TrimSpace(p.state), ""
 	if verb == "GRANT_WITH_GRANT_OPTION" {
 		verb, option = "GRANT", " WITH GRANT OPTION"
 	}
-	return fmt.Sprintf("%s %s ON %s TO %s%s", verb, strings.TrimSpace(p.privilege), p.securable(), p.grantee, option)
+	target := ""
+	if p.class != databaseClass {
+		target = " ON " + p.securable()
+	}
+	return fmt.Sprintf("%s %s%s TO %s%s", verb, strings.TrimSpace(p.privilege), target, p.grantee, option)
 }
+
+// databaseClass is the class of a permission on the database itself.
+const databaseClass = 0
 
 // securable names the securable as a GRANT does, or by its class and
 // major_id where the read has no name for it.

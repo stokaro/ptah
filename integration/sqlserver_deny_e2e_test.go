@@ -484,11 +484,79 @@ func TestSchemaApplySQLServerTrailingSpaceGranteeE2E(t *testing.T) {
 	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 }
 
-// A database holding a role the read cannot keep apart from another principal
-// is refused before anything runs, and public holds nothing new. A schema
-// names the fixed role PUBLIC, and a case-sensitive database accepts CREATE
-// ROLE [PUBLIC] beside it. The SQL Server reader also refuses a leading
-// space in a principal name, such as the role [ public].
+// A database role a comparison cannot tell from another principal, and that
+// nothing uses, is left out of the read and reported: a role named PUBLIC,
+// which a case-sensitive database accepts beside the fixed role public, and a
+// role named with a space before its name. The schema's PUBLIC is the fixed
+// role, a declared role of the trimmed name is created beside the one the
+// database holds, and the next plan is empty, so neither role is dropped.
+func TestSchemaApplySQLServerLeavesAnUnusedAmbiguousRoleE2E(t *testing.T) {
+	tests := []struct {
+		name      string
+		collation string
+		held      string
+		declared  string
+		wantRoles []string
+		wantWarn  string
+	}{
+		{
+			name:      "a case-sensitive database with a role named PUBLIC",
+			collation: "Latin1_General_CS_AS",
+			held:      "CREATE ROLE [PUBLIC]",
+			wantRoles: []string{"PUBLIC", "cp_reader"},
+			wantWarn:  `role "PUBLIC" in the database`,
+		},
+		{
+			name:      "a role named with a space before x beside a declared role x",
+			collation: "SQL_Latin1_General_CP1_CI_AS",
+			held:      "CREATE ROLE [ x]",
+			declared:  "CREATE ROLE x;\n",
+			wantRoles: []string{" x", "cp_reader", "x"},
+			wantWarn:  `role " x" in the database`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, db := sqlServerCollatedColumnDatabase(c, test.collation, test.held)
+			file := writeDeclaredSchemaFile(c, "schema.sql", sqlServerColumnBase+test.declared+"DENY DELETE ON dbo.t TO PUBLIC;\n")
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+			settled := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Contains, test.wantWarn)
+			c.Assert(sqlServerPublicPermissions(c, db), qt.DeepEquals, []string{"DELETE DENY"})
+			c.Assert(sqlServerRoleNames(c, db), qt.DeepEquals, test.wantRoles)
+			c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", settled.Stdout, settled.Stderr))
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
+
+// sqlServerRoleNames is the names of the database's own roles, in byte order.
+func sqlServerRoleNames(c *qt.C, db *sql.DB) []string {
+	c.Helper()
+	rows, err := db.QueryContext(c.Context(),
+		"SELECT name FROM sys.database_principals WHERE type = 'R' AND is_fixed_role = 0 AND principal_id <> 0")
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
+	names := make([]string, 0)
+	for rows.Next() {
+		var name string
+		c.Assert(rows.Scan(&name), qt.IsNil)
+		names = append(names, name)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	slices.Sort(names)
+	return names
+}
+
+// A database role a comparison cannot tell from another principal is refused
+// before anything runs where something uses it, and public holds nothing new:
+// a role named PUBLIC with a member on a case-sensitive database, a role named
+// with a space before its name that owns a schema, and one that holds a
+// permission on a table, which the grant read refuses.
 func TestSchemaApplySQLServerPublicIsTheFixedRoleE2E_FailurePath(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -497,16 +565,24 @@ func TestSchemaApplySQLServerPublicIsTheFixedRoleE2E_FailurePath(t *testing.T) {
 		wantErr   string
 	}{
 		{
-			name:      "a case-sensitive database with a role named PUBLIC",
+			name:      "a case-sensitive database with a role named PUBLIC that has a member",
 			collation: "Latin1_General_CS_AS",
-			held:      []string{"CREATE ROLE [PUBLIC]"},
-			wantErr:   `sqlserver: read roles: unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public`,
+			held:      []string{"CREATE ROLE [PUBLIC]", "ALTER ROLE [PUBLIC] ADD MEMBER cp_member"},
+			wantErr: `sqlserver: read roles: a role in use as a member, a role with members, an owner or a grantor: ` +
+				`unsupported feature: the database principal "PUBLIC" has the name a schema gives the fixed role public`,
 		},
 		{
-			name:      "a case-insensitive database with a role named with a space before public",
+			name:      "a role named with a space before its name that owns a schema",
+			collation: "SQL_Latin1_General_CP1_CI_AS",
+			held:      []string{"CREATE ROLE [ x]", "CREATE SCHEMA s AUTHORIZATION [ x]"},
+			wantErr: `sqlserver: read roles: a role in use as a member, a role with members, an owner or a grantor: ` +
+				`unsupported feature: the database principal " x" uses surrounding white space that Ptah does not support on SQL Server`,
+		},
+		{
+			name:      "a role named with a space before public that is denied a permission",
 			collation: "SQL_Latin1_General_CP1_CI_AS",
 			held:      []string{"CREATE ROLE [ public]", "DENY DELETE ON dbo.t TO [ public]"},
-			wantErr:   `sqlserver: read roles: unsupported feature: the database principal " public" uses surrounding white space that Ptah does not support on SQL Server`,
+			wantErr:   `sqlserver: read grants: unsupported feature: the database principal " public" uses surrounding white space that Ptah does not support on SQL Server`,
 		},
 	}
 	for _, test := range tests {
