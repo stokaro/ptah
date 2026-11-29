@@ -85,7 +85,8 @@ type Lexical struct {
 	LineCommentsEndAtLineFeed bool `json:"line_comments_end_at_line_feed,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
-	// and the host in root@$ are names. The shared lexer and the client
+	// and the host in root@$ are names, and on Oracle, where PL/SQL's
+	// $IF and $$PLSQL_UNIT are words. The shared lexer and the client
 	// delimiter rewrite read it; HeredocDollarTags has no effect beside it.
 	DollarNames bool `json:"dollar_names,omitempty"`
 	// DigitLeadingNames reports that a run of digits followed by a name

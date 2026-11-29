@@ -37,7 +37,8 @@ import (
 // name is a character, a dollar sign, a leading digit and every character
 // outside ASCII are name characters, and no dollar sign opens a quote. And
 // Oracle differs: its descriptor states alternative quoting, so q'[it's]' is
-// one string, as Oracle Free 23.26 reads it.
+// one string, as Oracle Free 23.26 reads it, and a dollar sign as a name
+// character, so the inquiry directive $$PLSQL_UNIT is a word.
 var switchAnswers = map[string]lexer.Options{
 	platform.Postgres: {
 		StandardStrings: true, PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true, NestedBlockComments: true,
@@ -68,7 +69,7 @@ var switchAnswers = map[string]lexer.Options{
 	platform.SQLServer: {
 		StandardStrings: true, BracketIdentifiers: true, DisableHashComments: true, NestedBlockComments: true, LineCommentsDeclared: true,
 	},
-	platform.Oracle: {StandardStrings: true, LineCommentsDeclared: true, AlternativeQuoting: true},
+	platform.Oracle: {StandardStrings: true, LineCommentsDeclared: true, AlternativeQuoting: true, DollarNames: true},
 }
 
 // TestOptions_AgreesWithTheSwitchItReplaces pins Options for every spelling

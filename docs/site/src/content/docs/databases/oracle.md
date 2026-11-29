@@ -746,7 +746,9 @@ compiles one branch of a `$IF ... $THEN ... $ELSIF ... $ELSE ... $END`, so
 each branch is read from the point where the `$IF` stands. A subprogram after
 `$END` is a declaration, as it would be with no directive before it. Each
 branch may also hold its own header for one body. A condition, and the message
-of `$ERROR ... $END`, are not read as code.
+of `$ERROR ... $END`, are not read as code. An inquiry directive, such as
+`$$PLSQL_UNIT`, is a word: Oracle has no dollar quotes, so `$$` opens no
+string.
 
 A `q'[...]'` or `nq'[...]'` literal is one string, as Oracle reads it. It ends
 at the closing form of its delimiter followed by a quote, so a semicolon or an

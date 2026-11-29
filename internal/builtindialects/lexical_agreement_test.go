@@ -41,7 +41,9 @@ import (
 // and `SELECT 1 AS $ab$` as a column alias. MySQL and MariaDB state that a
 // line comment ends at a line feed alone and that a dollar sign, a leading
 // digit and every character outside ASCII are name characters, which MySQL
-// 8.4.13 and MariaDB 11.8.9 read and no switch read.
+// 8.4.13 and MariaDB 11.8.9 read and no switch read. Oracle states that a
+// dollar sign is a name character, since PL/SQL's inquiry directives, such as
+// $$PLSQL_UNIT, are words and Oracle has no dollar quotes.
 func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 	postgresFamily := descriptor.Lexical{EscapeStrings: true, NestedComments: true}
 	want := map[string]descriptor.Lexical{
@@ -64,7 +66,7 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 		},
 		platform.SQLite:    {BracketIdentifiers: true},
 		platform.SQLServer: {BracketIdentifiers: true, HashNames: true, NestedComments: true},
-		platform.Oracle:    {AlternativeQuoting: true},
+		platform.Oracle:    {AlternativeQuoting: true, DollarNames: true},
 	}
 	described := builtindialects.Descriptors()
 	c := qt.New(t)

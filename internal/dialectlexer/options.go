@@ -140,8 +140,8 @@ func executableComments(style descriptor.ExecutableComments) lexer.ExecutableCom
 // decides whether a line that reads like a directive stands inside one. The
 // backslash rule is the session's ([ForSession]) and the line comment markers
 // are the descriptor's. A `$tag$` body quotes in every dialect whose
-// descriptor does not state DollarNames, as MySQL's and MariaDB's do: the
-// shared lexer reads one for the rest, PostgreSQL's dollar quotes and
+// descriptor does not state DollarNames, as MySQL's, MariaDB's and Oracle's
+// do: the shared lexer reads one for the rest, PostgreSQL's dollar quotes and
 // ClickHouse's heredocs among them, and the rewrite reads its tag by the
 // lexer's rule. A blank dialect has no rules to read; ok is false and the
 // caller uses the permissive set [clientdelimiter.Normalize] reads with.
