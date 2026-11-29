@@ -1,6 +1,7 @@
 package schema_test
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -166,4 +167,50 @@ func TestSchemaTestCommand_RootDirNamingAFileReportsTheExactSelector(t *testing.
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "--schema-file selects it exactly")
 	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")
+}
+
+// closedMySQLURL returns a MySQL URL for database on a port nothing listens on,
+// so a run that gets as far as connecting fails with a dial error.
+func closedMySQLURL(c *qt.C, database string) string {
+	c.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	c.Assert(err, qt.IsNil)
+	address := listener.Addr().String()
+	c.Assert(listener.Close(), qt.IsNil)
+	return "mysql://root:secret@" + address + "/" + database
+}
+
+// TestSchemaTestCommand_MySQLSourceOutsideURL_FailurePath refuses a --schema
+// selection naming a database the MySQL source URL does not, before
+// connecting. The source reads its own database alone, so the cases would run
+// against that database and never read the other one the selection named.
+func TestSchemaTestCommand_MySQLSourceOutsideURL_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	testsDir := writeItemsCases(c, c.TempDir())
+
+	_, err := runSchemaTestCommand(
+		"--dir", testsDir,
+		"--source-db-url", closedMySQLURL(c, "m1"),
+		"--db-url", closedMySQLURL(c, "dev"),
+		"--schema", "m1", "--schema", "m2",
+	)
+
+	c.Assert(err, qt.ErrorMatches, `(?s)schema selection names database "m2", but the URL is limited to database "m1"; remove the database from the URL.*`)
+}
+
+// TestSchemaTestCommand_MySQLSourceMatchingURLReachesTheDatabase is the
+// control: a selection naming only the source's own database passes the check
+// and reaches the closed port.
+func TestSchemaTestCommand_MySQLSourceMatchingURLReachesTheDatabase(t *testing.T) {
+	c := qt.New(t)
+	testsDir := writeItemsCases(c, c.TempDir())
+
+	_, err := runSchemaTestCommand(
+		"--dir", testsDir,
+		"--source-db-url", closedMySQLURL(c, "m1"),
+		"--db-url", closedMySQLURL(c, "dev"),
+		"--schema", "m1",
+	)
+
+	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 }

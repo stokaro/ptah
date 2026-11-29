@@ -132,7 +132,10 @@ One selector names the desired schema, and each says what it takes:
 Naming two of them is refused before the throwaway database is provisioned.
 `--source-db-url` is separate from `--db-url` because that one names the
 throwaway database the cases run against; a database source must share its
-dialect.
+dialect. `--schema` narrows the desired schema to the named schemas. A MySQL
+or MariaDB `--source-db-url` that names a database accepts only that database,
+in the URL's exact spelling; a selection naming another is refused before
+connecting, because the source never reads it.
 
 Both commands load every `*.yaml`/`*.yml` file under `--dir`, run the cases, print
 a report, and exit non-zero if any case fails — so they slot straight into a CI
