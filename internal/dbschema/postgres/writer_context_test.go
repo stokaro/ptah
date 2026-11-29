@@ -569,10 +569,13 @@ var postgresFamilySystemDatabases = []struct {
 	version  string
 	database string
 	queries  int
+	// transactions counts the transactions the cleanup opens: one, and none
+	// on YugabyteDB, whose cleanup runs outside a transaction.
+	transactions int
 }{
-	{name: "postgres template0", version: "PostgreSQL 18.0", database: "template0", queries: 2},
-	{name: "postgres template1", version: "PostgreSQL 18.0", database: "TEMPLATE1", queries: 2},
-	{name: "cockroach system", version: "CockroachDB CCL v26.2.4", database: "system", queries: 3},
+	{name: "postgres template0", version: "PostgreSQL 18.0", database: "template0", queries: 2, transactions: 1},
+	{name: "postgres template1", version: "PostgreSQL 18.0", database: "TEMPLATE1", queries: 2, transactions: 1},
+	{name: "cockroach system", version: "CockroachDB CCL v26.2.4", database: "system", queries: 3, transactions: 1},
 	{name: "yugabyte template0", version: "YugabyteDB 2026.1", database: "template0", queries: 2},
 	{name: "yugabyte template1", version: "YugabyteDB 2026.1", database: "template1", queries: 2},
 	{name: "yugabyte system platform", version: "YugabyteDB 2026.1", database: "system_platform", queries: 2},
@@ -585,13 +588,14 @@ var postgresFamilyDefaultDatabases = []struct {
 	name     string
 	version  string
 	database string
-	// queries counts what a refusing cleanup reads, as for
-	// postgresFamilySystemDatabases.
-	queries int
+	// queries counts what a refusing cleanup reads, and transactions the
+	// transactions it opens, as for postgresFamilySystemDatabases.
+	queries      int
+	transactions int
 }{
-	{name: "postgres database", version: "PostgreSQL 18.0", database: "POSTGRES", queries: 2},
-	{name: "cockroach defaultdb", version: "CockroachDB CCL v26.2.4", database: "defaultdb", queries: 3},
-	{name: "cockroach postgres", version: "CockroachDB CCL v26.2.4", database: "postgres", queries: 3},
+	{name: "postgres database", version: "PostgreSQL 18.0", database: "POSTGRES", queries: 2, transactions: 1},
+	{name: "cockroach defaultdb", version: "CockroachDB CCL v26.2.4", database: "defaultdb", queries: 3, transactions: 1},
+	{name: "cockroach postgres", version: "CockroachDB CCL v26.2.4", database: "postgres", queries: 3, transactions: 1},
 	{name: "yugabyte database", version: "YugabyteDB 2026.1", database: "yugabyte", queries: 2},
 	{name: "yugabyte postgres", version: "YugabyteDB 2026.1", database: "postgres", queries: 2},
 }
@@ -621,10 +625,10 @@ func TestWriterDropDatabaseRealm_RejectsSystemDatabasesBeforeMutation(t *testing
 
 				c.Assert(err, qt.ErrorMatches, `refusing to clean protected PostgreSQL-family database "`+test.database+`"`)
 				c.Assert(db.QueryCount(), qt.Equals, test.queries)
-				c.Assert(db.BeginCount(), qt.Equals, 1)
+				c.Assert(db.BeginCount(), qt.Equals, test.transactions)
 				c.Assert(db.ExecCount(), qt.Equals, 0)
 				c.Assert(db.CommitCount(), qt.Equals, 0)
-				c.Assert(db.RollbackCount(), qt.Equals, 1)
+				c.Assert(db.RollbackCount(), qt.Equals, test.transactions)
 			})
 		}
 	}
@@ -652,7 +656,7 @@ func TestWriterDropDatabaseRealm_RejectsDefaultDatabasesOnANamedServer(t *testin
 			c.Assert(db.QueryCount(), qt.Equals, test.queries)
 			c.Assert(db.ExecCount(), qt.Equals, 0)
 			c.Assert(db.CommitCount(), qt.Equals, 0)
-			c.Assert(db.RollbackCount(), qt.Equals, 1)
+			c.Assert(db.RollbackCount(), qt.Equals, test.transactions)
 		})
 	}
 }
@@ -674,7 +678,7 @@ func TestWriterDropDatabaseRealm_CleansTheDefaultDatabaseOfAnOwnedServer(t *test
 			err := writer.DropDatabaseRealmKeeping(t.Context(), dbreset.Kept{Server: dbreset.OwnedServer})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(db.CommitCount(), qt.Equals, 1)
+			c.Assert(db.CommitCount(), qt.Equals, test.transactions)
 			c.Assert(db.RollbackCount(), qt.Equals, 0)
 		})
 	}
@@ -902,11 +906,12 @@ func TestWriterDropDatabaseRealm_RejectsUnsupportedPrivilegeBeforeMutation(t *te
 
 	c.Assert(err, qt.ErrorMatches,
 		`refusing to restore unsupported PostgreSQL schema privilege "TEMPORARY"`)
-	c.Assert(db.BeginCount(), qt.Equals, 1)
 	c.Assert(db.QueryCount(), qt.Equals, 5)
 	c.Assert(db.ExecCount(), qt.Equals, 0)
-	c.Assert(db.CommitCount(), qt.Equals, 0)
-	c.Assert(db.RollbackCount(), qt.Equals, 1)
+	// The fake reports YugabyteDB, whose cleanup runs outside a transaction,
+	// so it opens none and the refusal rolls none back.
+	c.Assert(db.BeginCount(), qt.Equals, 0)
+	c.Assert(db.RollbackCount(), qt.Equals, 0)
 }
 
 func TestWriterDropAllTables_RejectsCrossSchemaPartitionEdges(t *testing.T) {

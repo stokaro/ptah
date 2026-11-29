@@ -121,6 +121,14 @@ not on YugabyteDB. PostgreSQL additionally
 removes database large objects inside the cleanup transaction; YugabyteDB does
 not support that catalog write path.
 
+On YugabyteDB the dev-database cleanup runs on one session with no transaction
+around it. The server commits each schema statement on its own, so a
+transaction would roll none of the drops back. It would still hold a catalog
+snapshot, and the next catalog read after another session changes the catalog,
+such as a role created anywhere on the server, fails with SQLSTATE 40001
+(`MISMATCHED_SCHEMA`). A cleanup that fails with 40001 starts again from its
+first catalog read, up to five attempts, and plans only what is left.
+
 ## What a failed migration leaves
 
 CockroachDB and YugabyteDB open the transaction PostgreSQL does around a migration
