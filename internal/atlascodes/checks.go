@@ -35,10 +35,17 @@ type Check struct {
 	// feature. Ptah reports what it implements through both surfaces
 	// regardless, which is the point of listing them.
 	Pro bool
-	// PtahRules names the Ptah rule identifiers that report the hazard. Every
-	// code here must be registered by a linter or [Validate] fails, so a rule
-	// rename cannot leave a dangling claim.
+	// PtahRules names the Ptah rule identifiers that report the hazard under
+	// this code: an identity maps each of them to Code, on at least one
+	// engine. Every name here must be registered by a linter or [Validate]
+	// fails, so a rule rename cannot leave a dangling claim.
 	PtahRules []string
+	// RelatedRules names Ptah rules that report the same hazard under another
+	// identifier: the Atlas code their identity maps them to, or their own
+	// name where none does. A code selector reaches them too, so an
+	// `atlas:nolint` written for the code silences the hazard whatever Ptah
+	// prints it as.
+	RelatedRules []string
 	// Status is what Ptah does about it.
 	Status Status
 	// Note qualifies a partial or waived status.
@@ -52,7 +59,10 @@ type Check struct {
 // July 28, 2026 and are carried here unchanged; the non-Pro rows were mapped
 // afterwards against the same registries this package reads.
 var checks = []Check{
-	{Code: "DS101", Meaning: "schema was dropped", PtahRules: []string{"destructive/drop-object"}, Status: StatusCovered},
+	{
+		Code: "DS101", Meaning: "schema was dropped", RelatedRules: []string{"destructive/drop-object"}, Status: StatusCovered,
+		Note: "reported under the Ptah rule's own name, which also covers roles and other stateful objects",
+	},
 	{Code: "DS102", Meaning: "table was dropped", PtahRules: []string{"destructive/drop-table"}, Status: StatusCovered},
 	{Code: "DS103", Meaning: "non-virtual column was dropped", PtahRules: []string{"destructive/drop-column"}, Status: StatusCovered},
 
@@ -90,12 +100,13 @@ var checks = []Check{
 	// internal/providerpublished.
 	{
 		Code: "MF104", Meaning: "modifying a nullable column to non-nullable might fail",
-		PtahRules: []string{"locking/set-not-null", "rewrite/set-not-null", "data-dependent/set-not-null"}, Status: StatusCovered,
-		Note: "the first on PostgreSQL, CockroachDB and YugabyteDB, the second on SQLite, MySQL and MariaDB, the third on MySQL, MariaDB, SQL Server, ClickHouse and Spanner; every engine measured, each with its own failure named",
+		PtahRules: []string{"data-dependent/set-not-null"}, RelatedRules: []string{"locking/set-not-null", "rewrite/set-not-null"}, Status: StatusCovered,
+		Note: "the first on MySQL, MariaDB, SQL Server, ClickHouse and Spanner, the second on PostgreSQL, CockroachDB and YugabyteDB, " +
+			"the third on SQLite, MySQL and MariaDB; every engine measured",
 	},
 
 	{Code: "BC101", Meaning: "renaming a table", PtahRules: []string{"rollout/rename"}, Status: StatusCovered},
-	{Code: "BC102", Meaning: "renaming a column", PtahRules: []string{"rollout/rename"}, Status: StatusCovered, Note: "one rule reports both object kinds"},
+	{Code: "BC102", Meaning: "renaming a column", RelatedRules: []string{"rollout/rename"}, Status: StatusCovered, Note: "one rule reports both object kinds, under BC101"},
 	{
 		Code: "BC103", Meaning: "dropping a table", PtahRules: []string{"rollout/drop-table"}, Status: StatusCovered,
 		Note: "the rollout break, not the row loss destructive/drop-table reports on the same statement, and separately " +
@@ -107,7 +118,11 @@ var checks = []Check{
 		Note: "as BC103, beside destructive/drop-column, and reported on the same surface; a column the migration created or added earlier is exempt from both, since no deployed client read it",
 	},
 
-	{Code: "MY101", Meaning: "adding a non-nullable column without a DEFAULT to an existing table", PtahRules: []string{"data-dependent/add-not-null-column"}, Status: StatusCovered, Note: "the Ptah rule applies to every dialect"},
+	{
+		Code: "MY101", Meaning: "adding a non-nullable column without a DEFAULT to an existing table",
+		RelatedRules: []string{"data-dependent/add-not-null-column"}, Status: StatusCovered,
+		Note: "the Ptah rule applies to every dialect, under MF103",
+	},
 	{Code: "MY102", Meaning: "an inline REFERENCES clause in ADD COLUMN has no effect", PtahRules: []string{"side-effect/inline-reference"}, Status: StatusCovered},
 
 	// MySQL removes an enum value by restating the whole member list in a
@@ -156,7 +171,7 @@ var checks = []Check{
 	{Code: "MY132", Meaning: "adding a primary key requires a table rebuild", Pro: true, PtahRules: []string{"rewrite/add-primary-key"}, Status: StatusCovered},
 	{
 		Code: "MY133", Meaning: "dropping a primary key without adding one requires a table copy", Pro: true,
-		PtahRules: []string{"rewrite/drop-primary-key", "integrity/drop-primary-key"}, Status: StatusCovered,
+		PtahRules: []string{"rewrite/drop-primary-key"}, RelatedRules: []string{"integrity/drop-primary-key"}, Status: StatusCovered,
 		Note: "MY133 names the copy and CD103 the lost uniqueness guarantee; the message names the MariaDB case where another NOT NULL UNIQUE key keeps the change in place",
 	},
 	{Code: "MY134", Meaning: "adding a FULLTEXT index blocks DML", Pro: true, PtahRules: []string{"locking/add-fulltext-index"}, Status: StatusCovered},
@@ -221,7 +236,7 @@ var checks = []Check{
 	},
 	{
 		Code: "MY148", Meaning: "changing a column character set or collation requires a table copy and blocks DML", Pro: true,
-		PtahRules: []string{"rewrite/alter-column-type"}, Status: StatusPartial,
+		RelatedRules: []string{"rewrite/alter-column-type"}, Status: StatusPartial,
 		Note: "MY130 names this consequence where it can prove the copy from the dev database; without that baseline, or on a spelling it cannot resolve to a before-and-after, the statement is not reported",
 	},
 
@@ -262,7 +277,7 @@ var checks = []Check{
 	{Code: "PG303", Meaning: "SET NOT NULL scans existing rows", Pro: true, PtahRules: []string{"locking/set-not-null"}, Status: StatusCovered},
 	{
 		Code: "PG304", Meaning: "PRIMARY KEY on nullable columns requires a full scan", Pro: true,
-		PtahRules: []string{"locking/add-primary-key-on-nullable", "locking/add-primary-key"}, Status: StatusCovered,
+		PtahRules: []string{"locking/add-primary-key-on-nullable"}, RelatedRules: []string{"locking/add-primary-key"}, Status: StatusCovered,
 		Note: "PG304 names the columns the key sets NOT NULL and the extra scan that costs, for a column list and for USING INDEX alike; PG104 names the lock every ADD PRIMARY KEY takes",
 	},
 	{Code: "PG305", Meaning: "a CHECK constraint requires a full table scan", Pro: true, PtahRules: []string{"locking/add-check"}, Status: StatusCovered},
@@ -351,7 +366,12 @@ func Checks() []Check {
 
 // checkFor finds one Atlas check by code.
 func checkFor(code string) (Check, bool) {
-	for _, check := range checks {
+	return checkIn(checks, code)
+}
+
+// checkIn returns the row of code in rows.
+func checkIn(rows []Check, code string) (Check, bool) {
+	for _, check := range rows {
 		if check.Code == code {
 			return check, true
 		}

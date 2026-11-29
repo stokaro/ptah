@@ -349,7 +349,7 @@ func writeAtlasChecks(w io.Writer, entries []Entry) error {
 			status += " — " + check.Note
 		}
 		fmt.Fprintf(&out, "| %s | %s | %s<br>%s |\n",
-			checkLabel(check), check.Meaning, ruleList(check.PtahRules), status)
+			checkLabel(check), check.Meaning, checkRuleList(check), status)
 	}
 	out.WriteString(wideTableClose)
 	_, err := io.WriteString(w, out.String())
@@ -371,7 +371,8 @@ func atlasSurfaceNote(entries []Entry, checks []atlascodes.Check) string {
 
 	var nativeOnly []string
 	for _, check := range checks {
-		if len(check.PtahRules) > 0 && !everyRuleReachesCompat(check.PtahRules, compat) {
+		rules := slices.Concat(check.PtahRules, check.RelatedRules)
+		if len(rules) > 0 && !everyRuleReachesCompat(rules, compat) {
 			nativeOnly = append(nativeOnly, check.Code)
 		}
 	}
@@ -454,6 +455,34 @@ func checkLabel(check atlascodes.Check) string {
 		return "`" + check.Code + "` (Pro)"
 	}
 	return "`" + check.Code + "`"
+}
+
+// checkRuleList is the rules a check row names: those that report it under its
+// code, then those that report the hazard under another identifier, each
+// followed by the codes it is printed as, or by the note that it keeps its own
+// name.
+func checkRuleList(check atlascodes.Check) string {
+	if len(check.RelatedRules) == 0 {
+		return ruleList(check.PtahRules)
+	}
+	related := make([]string, 0, len(check.RelatedRules))
+	for _, name := range check.RelatedRules {
+		var printed []string
+		for _, identity := range atlascodes.Identities() {
+			if identity.Name == name && !slices.Contains(printed, identity.Code) {
+				printed = append(printed, identity.Code)
+			}
+		}
+		suffix := " (under its own name)"
+		if len(printed) > 0 {
+			suffix = " (as " + ruleList(printed) + ")"
+		}
+		related = append(related, "`"+name+"`"+suffix)
+	}
+	if len(check.PtahRules) == 0 {
+		return strings.Join(related, ", ")
+	}
+	return ruleList(check.PtahRules) + ", " + strings.Join(related, ", ")
 }
 
 func ruleList(codes []string) string {

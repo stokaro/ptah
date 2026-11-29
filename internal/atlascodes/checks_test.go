@@ -38,13 +38,14 @@ func dialectFindingCodes(tb testing.TB, dialect, up, down string, baseline ...li
 	return slices.Compact(codes)
 }
 
-// atlasRuleList returns the Ptah rules one Atlas check's row names, sorted.
+// atlasRuleList returns the Ptah rules one Atlas check's row names, the
+// related ones included, sorted.
 func atlasRuleList(tb testing.TB, code string) []string {
 	c := qt.New(tb)
 
 	for _, check := range atlascodes.Checks() {
 		if check.Code == code {
-			rules := slices.Clone(check.PtahRules)
+			rules := slices.Concat(check.PtahRules, check.RelatedRules)
 			slices.Sort(rules)
 			return rules
 		}
@@ -340,8 +341,13 @@ func TestValidate_FailurePath(t *testing.T) {
 		},
 		{
 			name:       "a check row claims a rule no linter registers",
+			registered: slices.DeleteFunc(slices.Clone(registered), func(name string) bool { return name == "data-dependent/set-not-null" }),
+			want:       "Atlas check MF104 claims coverage by Ptah rule data-dependent/set-not-null, which no linter registers",
+		},
+		{
+			name:       "a check row names a related rule no linter registers",
 			registered: slices.DeleteFunc(slices.Clone(registered), func(name string) bool { return name == "destructive/drop-object" }),
-			want:       "Atlas check DS101 claims coverage by Ptah rule destructive/drop-object, which no linter registers",
+			want:       "Atlas check DS101 names related Ptah rule destructive/drop-object, which no linter registers",
 		},
 	}
 	for _, row := range rows {
