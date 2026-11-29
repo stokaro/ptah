@@ -154,9 +154,10 @@ func (t *tokens) keyword(word string) bool {
 	return token.MatchIdentifierValue(word)
 }
 
-func (t *tokens) operator(value string) bool {
+// dot reports whether the current token is the dot between name parts.
+func (t *tokens) dot() bool {
 	token := t.current()
-	return token.MatchOperatorValue(value)
+	return token.MatchOperatorValue(".")
 }
 
 func (t *tokens) position() int { return t.offset + t.current().Start }
@@ -234,50 +235,56 @@ func (t *tokens) qualifiedName(dialect string) (schema, name string, err error) 
 	return first, name, err
 }
 
-// target reads the synonym's target: a name of up to four parts, server,
-// database and schema before the object, where an empty middle part is two
-// dots, as srv..dbo.orders names no database. Each part is read as a token,
-// so a comment between two parts is no part of the name, and the target is
-// written as [synonym.DeclaredTarget] writes the parts.
+// target reads the synonym's target, a dotted name of plain, bracket-quoted
+// or double-quoted parts, and refuses any text after it. An Oracle target is
+// [schema.]object, and an @ after it names a database link, which a
+// declaration has no place for. A SQL Server target is a name of up to four
+// parts, where a middle part may be empty, as srv..dbo.t names no database.
 //
-// Nothing may follow the name. On Oracle an @ there names a database link,
-// which a declaration has no place for. Anything else is a statement that did
-// not end: a SQL Server statement ends at a semicolon or at a GO line.
+// Each part is read as a token, so a comment between two parts is no part of
+// the name, and the target is written as [synonym.DeclaredTarget] writes the
+// parts. A word after the target is a statement that did not end: a SQL
+// Server statement ends at a semicolon or at a GO line.
 func (t *tokens) target(dialect string) (string, error) {
 	if t.current().Type == lexer.TokenEOF {
 		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target"))
+	}
+	limit := 2
+	if dialect == platform.SQLServer {
+		limit = 4
 	}
 	first, err := t.part(dialect, "the synonym's target")
 	if err != nil {
 		return "", err
 	}
 	parts := []string{first}
-	for t.operator(".") {
+	for len(parts) < limit && t.dot() {
 		t.pos++
-		if t.operator(".") {
+		if dialect == platform.SQLServer && t.dot() {
 			parts = append(parts, "")
 			continue
 		}
-		next, err := t.part(dialect, "a part of the synonym's target after a dot")
+		next, err := t.part(dialect, "the synonym's target after its schema")
 		if err != nil {
 			return "", err
 		}
 		parts = append(parts, next)
 	}
-	if len(parts) > 4 {
-		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym's target is a name of up to four parts, and this one has %d", len(parts)))
-	}
-	if t.operator("@") && dialect == platform.Oracle {
+	token := t.current()
+	switch {
+	case parts[len(parts)-1] == "":
+		return "", ptaherr.At(t.position(), fmt.Errorf("expected the synonym's target after its schema, got %s", token.Value))
+	case token.Type == lexer.TokenEOF:
+		var placed [4]string
+		copy(placed[4-len(parts):], parts)
+		return synonym.DeclaredTarget(placed), nil
+	case token.MatchOperatorValue("@") && dialect != platform.SQLServer:
 		return "", ptaherr.At(t.position(), fmt.Errorf("a synonym through a database link is not read: a declaration has no place for the link"))
 	}
-	if t.current().Type != lexer.TokenEOF {
-		ending := "a semicolon"
-		if dialect == platform.SQLServer {
-			ending = "a semicolon or a GO line"
-		}
-		return "", ptaherr.At(t.position(), fmt.Errorf("unexpected %s after the synonym's target; end the statement with %s", t.current().Value, ending))
+	ending := "a semicolon"
+	if dialect == platform.SQLServer {
+		ending = "a semicolon or a GO line"
 	}
-	var placed [4]string
-	copy(placed[4-len(parts):], parts)
-	return synonym.DeclaredTarget(placed), nil
+	return "", ptaherr.At(t.position(), fmt.Errorf(
+		"expected the end of the statement after the synonym's target, got %s; end the statement with %s", token.Value, ending))
 }
