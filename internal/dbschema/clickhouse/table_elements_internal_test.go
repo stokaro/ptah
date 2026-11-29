@@ -59,6 +59,12 @@ func TestParseTableElements_HappyPath(t *testing.T) {
 			wantClauses:     map[string][]string{`sl\x`: {"CODEC(ZSTD(1))"}},
 		},
 		{
+			name: "an array default before a codec",
+			createQuery: "CREATE TABLE rv5.arr (`id` UInt64, `a` Array(Int32) DEFAULT [1, 2] CODEC(ZSTD(1)), `b` UInt8 CODEC(LZ4)) " +
+				"ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			wantClauses: map[string][]string{"a": {"CODEC(ZSTD(1))"}, "b": {"CODEC(LZ4)"}},
+		},
+		{
 			name:        "a Log table",
 			createQuery: "CREATE TABLE rv2.t_Log (`id` UInt64) ENGINE = Log",
 			wantClauses: make(map[string][]string),
@@ -99,6 +105,15 @@ func TestParseTableElements_ReadsConstraints(t *testing.T) {
 			wantChecks: []catalog.Constraint{
 				{Name: "c1", Type: "CHECK", CheckClause: new("v > 0")},
 				{Name: "we'ird", Type: "CHECK", CheckClause: new("id >= 0")},
+			},
+		},
+		{
+			name: "an array literal",
+			createQuery: "CREATE TABLE a6336c.arr (`id` UInt64, `arr` Array(Int32), CONSTRAINT f CHECK arr != [1, 2], CONSTRAINT g CHECK id > 0) " +
+				"ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			wantChecks: []catalog.Constraint{
+				{Name: "f", Type: "CHECK", CheckClause: new("arr != [1, 2]")},
+				{Name: "g", Type: "CHECK", CheckClause: new("id > 0")},
 			},
 		},
 		{

@@ -6570,9 +6570,9 @@ func (p *Parser) captureTableClause(table *ast.CreateTableNode, option string) e
 //
 // It stops at the first top-level token stop accepts, so a caller decides what
 // ends its expression: the next table clause, the TYPE keyword of a skipping
-// index, the end of the statement. Parenthesised sub-expressions are stepped
-// over, because `ORDER BY (a, b)` and `TYPE set(100)` both carry the stop
-// keywords' company inside brackets that are part of the value.
+// index, the end of the statement. Bracketed sub-expressions are stepped over,
+// because `ORDER BY (a, b)`, `TYPE set(100)` and `CHECK arr != [1, 2]` all
+// carry the stop tokens' company inside brackets that are part of the value.
 //
 // The text ends at the expression's last token and holds no line comment; see
 // [lexer.SourceText]. Read with the comment, `ORDER BY id -- key` renders as a
@@ -6590,13 +6590,13 @@ func (p *Parser) captureTokens(stop func() bool) (tokens []lexer.Token, start in
 	start = p.current.Start
 	depth := 0
 	for p.current.Type != lexer.TokenEOF {
-		if p.current.MatchOperatorValue("(") {
+		if opensGroup(p.current) {
 			depth++
 		}
-		if p.current.MatchOperatorValue(")") {
+		if closesGroup(p.current) {
 			depth--
-			// A closing paren below the level this expression opened belongs
-			// to whatever contains it, not to the value.
+			// A closing bracket below the level this expression opened
+			// belongs to whatever contains it, not to the value.
 			if depth < 0 {
 				break
 			}
@@ -6608,6 +6608,21 @@ func (p *Parser) captureTokens(stop func() bool) (tokens []lexer.Token, start in
 		p.advance()
 	}
 	return tokens, start
+}
+
+// opensGroup reports a bracket that opens a group a captured expression steps
+// over: a parenthesis, or the `[` of an array literal or an element access.
+// SHOW CREATE TABLE prints `CHECK arr != [1, 2]` on ClickHouse, and counted
+// by parentheses alone, the comma inside the array ends the condition. A
+// brace is not one: ClickHouse reads `{...}` in DDL as a query parameter and
+// prints a map as `map('a', 1)`.
+func opensGroup(token lexer.Token) bool {
+	return token.MatchOperatorValue("(") || token.MatchOperatorValue("[")
+}
+
+// closesGroup reports a bracket that closes a group [opensGroup] opened.
+func closesGroup(token lexer.Token) bool {
+	return token.MatchOperatorValue(")") || token.MatchOperatorValue("]")
 }
 
 // enclosedWhole returns the tokens inside the one pair of parentheses that

@@ -25,7 +25,8 @@ func checkConditions(c *qt.C, statements *ast.StatementList) []string {
 // A ClickHouse table CHECK whose condition has no parentheses is read to the
 // end of its element, as SHOW CREATE TABLE prints it on 24.10 and 26.11. A
 // condition that one pair of parentheses encloses whole is the same condition
-// without them, and one that opens with a parenthesis and goes on keeps it.
+// without them, and one that opens with a parenthesis and goes on keeps it. A
+// comma inside an array literal belongs to the condition.
 func TestParse_ClickHouseBareCheck_HappyPath(t *testing.T) {
 	rows := []struct {
 		name, element string
@@ -41,11 +42,22 @@ func TestParse_ClickHouseBareCheck_HappyPath(t *testing.T) {
 			want: []string{"c: v > 0", "e: w < 100"},
 		},
 		{name: "a logical condition", element: "CONSTRAINT c CHECK v > 0 AND w < 100", want: []string{"c: v > 0 AND w < 100"}},
+		{
+			name: "an array literal", element: "CONSTRAINT c CHECK arr != [1, 2], CONSTRAINT e CHECK w < 100",
+			want: []string{"c: arr != [1, 2]", "e: w < 100"},
+		},
+		{name: "an array literal in parentheses", element: "CONSTRAINT c CHECK (arr != [1, 2])", want: []string{"c: arr != [1, 2]"}},
+		{name: "an array element", element: "CONSTRAINT c CHECK arr[1] > 0", want: []string{"c: arr[1] > 0"}},
+		{
+			name: "a map", element: "CONSTRAINT c CHECK m != map('a', 1, 'b', 2), CONSTRAINT e CHECK w < 100",
+			want: []string{"c: m != map('a', 1, 'b', 2)", "e: w < 100"},
+		},
+		{name: "a string holding a comma", element: "CONSTRAINT c CHECK s != 'a,b'", want: []string{"c: s != 'a,b'"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			sql := "CREATE TABLE t (id Int32, v Int32, w Int32, s String, " + row.element + ") ENGINE = MergeTree ORDER BY id;"
+			sql := "CREATE TABLE t (id Int32, v Int32, w Int32, s String, arr Array(Int32), m Map(String, Int32), " + row.element + ") ENGINE = MergeTree ORDER BY id;"
 
 			statements, err := parseAs("clickhouse", sql)
 

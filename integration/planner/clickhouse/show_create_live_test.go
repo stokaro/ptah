@@ -37,7 +37,9 @@ func loadSQLFile(c *qt.C, ctx context.Context, body string) error {
 // on each release line CI starts. Both print a table CHECK's condition without
 // parentheses, `CONSTRAINT c CHECK v > 0`, and 24.10 prints `CHECK (v + w) > 1`
 // for a condition that opens with a parenthesis, so a parser that takes a
-// CHECK condition only inside parentheses refuses the file.
+// CHECK condition only inside parentheses refuses the file. Both print
+// `CHECK arr != [1, 2]`, where the comma inside the array is the condition's,
+// in the file and in the table the server reports.
 func TestShowCreateTableWithChecksPlansNothing_HappyPath(t *testing.T) {
 	for _, server := range []dbtarget.Engine{dbtarget.ClickHouse, dbtarget.ClickHouse2410} {
 		t.Run(server.String(), func(t *testing.T) {
@@ -45,8 +47,9 @@ func TestShowCreateTableWithChecksPlansNothing_HappyPath(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
 			conn := scratchDatabaseOn(c, ctx, server)
-			createTable(c, ctx, conn, "CREATE TABLE chk (id Int32, v Int32, w Int32, "+
-				"CONSTRAINT c CHECK v > 0, CONSTRAINT d CHECK (v + w) > 1, CONSTRAINT e CHECK (w < 100)) "+
+			createTable(c, ctx, conn, "CREATE TABLE chk (id Int32, v Int32, w Int32, arr Array(Int32), m Map(String, Int32), "+
+				"CONSTRAINT c CHECK v > 0, CONSTRAINT d CHECK (v + w) > 1, CONSTRAINT e CHECK (w < 100), "+
+				"CONSTRAINT f CHECK arr != [1, 2], CONSTRAINT g CHECK m != map('a', 1, 'b', 2)) "+
 				"ENGINE = MergeTree ORDER BY id")
 			var shown string
 			c.Assert(conn.QueryRowContext(ctx, "SHOW CREATE TABLE chk").Scan(&shown), qt.IsNil)
