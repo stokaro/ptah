@@ -655,6 +655,11 @@ CREATE TABLE `t` (
 ) ENGINE = MergeTree ORDER BY (`id`);
 ```
 
+A SQL schema file may write a table `CHECK` condition with or without parentheses
+around it, as `SHOW CREATE TABLE` prints it on 24.10 and 26.11:
+`CONSTRAINT c CHECK v > 0` is the condition of `CONSTRAINT c CHECK (v > 0)`, and a
+condition written without them runs to the end of its table element.
+
 The server keeps the constraints of a table only in its `CREATE TABLE` statement, so
 Ptah reads them from `system.tables.create_table_query`. The server writes the
 condition its own way, and each release line in its own. Measured on 24.10 and

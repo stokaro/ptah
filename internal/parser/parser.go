@@ -5945,12 +5945,58 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 	if constraint.Type != ast.CheckConstraint {
 		return nil
 	}
+	if p.target.grammar.Constraints.BareCheck {
+		expr, err := p.parseBareCheckCondition()
+		if err != nil {
+			return err
+		}
+		constraint.Expression = expr
+		return nil
+	}
 	expr, err := p.parseCheckExpression()
 	if err != nil {
 		return err
 	}
 	constraint.Expression = expr
 	return nil
+}
+
+// parseBareCheckCondition reads a table CHECK's condition on an engine whose
+// grammar takes one without parentheses: ClickHouse prints
+// `CONSTRAINT c CHECK v > 0` and, on 24.10, `CHECK (v + w) > 1`. The
+// condition runs to the end of the table element, a comma or the closing
+// parenthesis of the table body at its own depth. A condition that one pair
+// of parentheses encloses whole reads as parseCheckExpression reads it, so
+// `CHECK (v > 0)` and `CHECK v > 0` are one condition.
+func (p *Parser) parseBareCheckCondition() (string, error) {
+	p.skipWhitespace()
+	start := p.current.Start
+	enclosed := p.current.MatchOperatorValue("(")
+	if enclosed {
+		inner, err := p.parseCheckExpression()
+		if err != nil {
+			return "", err
+		}
+		p.skipWhitespace()
+		if p.endsBareCheck() || p.current.MatchOperatorValue(")") {
+			return inner, nil
+		}
+	}
+	rest, restStart := p.captureExpression(p.endsBareCheck)
+	if rest == "" && !enclosed {
+		return "", ptaherr.At(start, errors.New("expected a condition after CHECK"))
+	}
+	return strings.TrimSpace(p.input[start : restStart+len(rest)]), nil
+}
+
+// endsBareCheck reports whether the current token ends a bare CHECK condition
+// at the condition's depth: a comma before the next table element, a
+// semicolon, or the end of the input. The closing parenthesis of the table
+// body ends it too, which captureExpression sees as a parenthesis it did not
+// open.
+func (p *Parser) endsBareCheck() bool {
+	return p.current.Type == lexer.TokenEOF || p.current.Type == lexer.TokenSemicolon ||
+		p.current.MatchOperatorValue(",")
 }
 
 // alterIndexKind names an index in the ALTER refusal. A plain index has no

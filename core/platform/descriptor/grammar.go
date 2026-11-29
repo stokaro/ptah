@@ -266,6 +266,13 @@ type ConstraintGrammar struct {
 	// a table's PRIMARY KEY, UNIQUE, FOREIGN KEY or CHECK, which the
 	// constraint then reads as unnamed, as the MySQL family takes it.
 	SymbolOptional bool `json:"symbol_optional,omitempty"`
+	// BareCheck reports that the condition of a table's CHECK may stand
+	// without parentheses around it, as ClickHouse prints
+	// `CONSTRAINT c CHECK v > 0`. The condition then runs to the end of the
+	// table element. A condition written in one pair of parentheses reads as
+	// the same condition without them. Without it the condition is read
+	// inside parentheses and anything else is refused.
+	BareCheck bool `json:"bare_check,omitempty"`
 	// EnableValidate reports that ALTER TABLE ... ENABLE [VALIDATE]
 	// CONSTRAINT name checks every row against a CHECK or foreign key the
 	// server holds disabled, or enabled without validating its rows, and

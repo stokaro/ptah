@@ -210,8 +210,11 @@ func clickHouse() descriptor.Dialect {
 		// parentheses, and == as =, on 24.10 and 26.10. IS [NOT] DISTINCT
 		// FROM is read as 26.10 reads it: 24.10 answers a syntax error to IS
 		// DISTINCT FROM and refuses IS NOT DISTINCT FROM outside JOIN ON when
-		// the plan applies.
+		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
+		// condition without parentheses on 24.10 and 26.11, so the condition
+		// is read to the end of its element.
 		Grammar: descriptor.Grammar{
+			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
 				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true,
 				DefaultPredicates: descriptor.DefaultPredicates{
