@@ -68,6 +68,11 @@ anything is read, and is never inspected or planned as PostgreSQL.
   stored qualified by the function's schema, so `DEFAULT g()` reads
   `public.g()`, and the comparison reads a call qualified by the table's own
   schema as the call without it.
+  An identity column reports no default: v25.4 reports its identity sequence's
+  `nextval` as the column default, where v26.4 and PostgreSQL report none. A
+  sequence `OWNED BY` an identity column is read as the sequence the file
+  declares, although CockroachDB records it with the dependency it gives the
+  identity sequence.
   A CHECK is spelled by the server: its probe turns on
   `experimental_enable_temp_tables` for its own transaction, and the rollback
   that ends the probe turns it off again. So a CHECK that CockroachDB stores
