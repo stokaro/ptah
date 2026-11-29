@@ -116,3 +116,35 @@ func unverifiedWarning(prefix string) string {
 		prefix + "migration directory does not match ptah.sum:\n" +
 		prefix + "  changed: 0000000002_users_email.up.sql\n"
 }
+
+// A selector that matched on one target took effect there, so the run does
+// not warn about it, though another target holds nothing it names.
+func TestMigrationsDrift_HappyPathKeepsQuietOfASelectorOneTargetMatched(t *testing.T) {
+	c := qt.New(t)
+	first := newTarget(c, "1", "CREATE TABLE scratch (id INTEGER PRIMARY KEY)")
+	second := newTarget(c, "1")
+	path := forEachProject(c, first.shadowURL, first.url, second.url)
+
+	_, summaries, code := targetsReport(c, path, "--migrations-dir", first.dir, "--exclude", "scratch")
+
+	c.Assert(code, qt.Equals, 0)
+	c.Assert(summaries, qt.DeepEquals, []targetSummary{
+		{Instance: 1, URL: first.url, Outcome: migrator.DriftClean, Pending: []string{"2"}},
+		{Instance: 2, URL: second.url, Outcome: migrator.DriftClean, Pending: []string{"2"}},
+	})
+}
+
+// A selector no target matched took effect nowhere: the run warns about it
+// once, after the last target, rather than once for each target.
+func TestMigrationsDrift_HappyPathWarnsOnceOfASelectorNoTargetMatched(t *testing.T) {
+	c := qt.New(t)
+	first, second := newTarget(c, "1"), newTarget(c, "1")
+	path := forEachProject(c, first.shadowURL, first.url, second.url)
+
+	stdout, stderr, code := run(c, "migrations", "drift", "--config", path, "--env", "tenants",
+		"--migrations-dir", first.dir, "--exclude", "nothing_here")
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
+	c.Assert(stderr, qt.Equals, `Warning: the --exclude selection matched no objects on any target: "nothing_here".`+"\n")
+	c.Assert(stdout, qt.Matches, `(?s).*\nSummary: 2 targets: 2 without drift, 0 with drift, 0 not compared\.\n`)
+}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"sync"
+
+	"ptah.run/internal/atlasfilter"
 )
 
 // targetHeading names a target of a run over an env's targets: its instance
@@ -77,4 +79,46 @@ func (d *targetDiagnostics) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// unmatchedExcludes collects, over the targets of an env, the Exclude
+// selectors each target's comparison matched nothing of, so the run warns once
+// for the selectors no target matched. A selector that matched on one target
+// took effect there, and a warning from each target where it matched nothing
+// says it took effect nowhere.
+type unmatchedExcludes struct {
+	reports []atlasfilter.ExcludeReport
+	sources atlasfilter.ExcludeSources
+}
+
+// record returns what one target's selection reports to, with sources naming
+// where that target read each selector. A target whose comparison never
+// applied its selectors records nothing and decides nothing.
+func (u *unmatchedExcludes) record(sources atlasfilter.ExcludeSources) func(atlasfilter.ExcludeReport) {
+	return func(report atlasfilter.ExcludeReport) {
+		u.reports = append(u.reports, report)
+		for selector, source := range sources {
+			if _, seen := u.sources[selector]; !seen {
+				if u.sources == nil {
+					u.sources = make(atlasfilter.ExcludeSources)
+				}
+				u.sources[selector] = source
+			}
+		}
+	}
+}
+
+// warn writes the warning for the selectors every recorded target matched
+// nothing of, and nothing when there is none.
+func (u *unmatchedExcludes) warn(w io.Writer) {
+	selectors := atlasfilter.UnmatchedAcrossStates(u.reports...)
+	if len(selectors) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "Warning: %s.\n", (&atlasfilter.UnmatchedExcludeError{
+		Selectors: selectors,
+		Sources:   u.sources,
+		Stored:    atlasfilter.StoredSpellings(u.reports...),
+		Among:     "objects on any target",
+	}).Error())
 }

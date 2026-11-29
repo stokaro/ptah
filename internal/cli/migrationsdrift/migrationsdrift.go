@@ -328,6 +328,7 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 
 	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability}
 	if diagnostics != nil {
+		run.unmatched = &unmatchedExcludes{}
 		return run.targets(configs, out, diagnostics)
 	}
 	// The project binds a migration directory it rendered, such as a
@@ -391,6 +392,10 @@ type driftRun struct {
 	raw             options
 	integrityPolicy migrationintegrity.Policy
 	observability   *cliobs.Runtime
+	// unmatched collects the Exclude selectors each target matched nothing
+	// of, over an env's targets. Nil in a run over one target, which warns
+	// for them as soon as its comparison applies them.
+	unmatched *unmatchedExcludes
 }
 
 // targetResult is the report a run over one target made.
@@ -479,11 +484,13 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		WithObserver(r.observability.Observer())
 
 	metadataTables := revisiontable.Configured(string(set.revisionFormat), opts.migrationsTable)
+	selection := atlasschema.LiveSelection{Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr()}
+	if r.unmatched != nil {
+		selection.Unmatched = r.unmatched.record(excludeSources)
+	}
 	check := driftgate.New(driftgate.Options{
-		ShadowURL: shadowURL,
-		Selection: atlasschema.LiveSelection{
-			Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr(),
-		},
+		ShadowURL:      shadowURL,
+		Selection:      selection,
 		ConnectTimeout: set.connectTimeout,
 		Runtime:        runtime,
 		Conn:           conn,
@@ -628,6 +635,7 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnosti
 			return writeErr
 		}
 	}
+	r.unmatched.warn(diagnostics)
 	if err := out.writeTargets(document); err != nil {
 		return err
 	}

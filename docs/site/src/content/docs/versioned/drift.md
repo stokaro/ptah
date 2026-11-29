@@ -92,7 +92,9 @@ list of `ptah.yaml`, or of the `atlas.hcl` env. An `atlas.hcl`
 replaces the env's list, for this report as for `ptah migrations up`, so the
 report and the check before an apply leave out the same objects. A selector
 that matches nothing in the database or in the replayed history is a warning
-on standard error, and the report goes on.
+on standard error, and the report goes on. Over the targets of an env the
+warning comes once, after the last target, for a selector that matched nothing
+on any target, since one that matched on a target took effect there.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL" --exclude audit_log
