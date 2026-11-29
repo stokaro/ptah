@@ -78,16 +78,18 @@ import (
 // noOldSwitch leaves out the fields no switch answered: the parser refused those
 // statements on every engine, or, for the operator default fields, read them on
 // every engine. internal/parser/default_operator_test.go pins what each engine
-// states for those, and internal/sqlschema/sequence_nocache_test.go what
-// SequenceNoCache selects.
+// states for those, internal/parser/bare_check_test.go what BareCheck reads,
+// internal/parser/engine_arguments_test.go what EngineArguments reads,
+// and internal/sqlschema/sequence_nocache_test.go what SequenceNoCache
+// selects.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
-	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull"),
-	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache"),
+	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
+	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments"),
 }
 
 var oldParserSwitches = map[string]descriptor.Grammar{

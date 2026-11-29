@@ -266,6 +266,13 @@ type ConstraintGrammar struct {
 	// a table's PRIMARY KEY, UNIQUE, FOREIGN KEY or CHECK, which the
 	// constraint then reads as unnamed, as the MySQL family takes it.
 	SymbolOptional bool `json:"symbol_optional,omitempty"`
+	// BareCheck reports that the condition of a table's CHECK may stand
+	// without parentheses around it, as ClickHouse prints
+	// `CONSTRAINT c CHECK v > 0`. The condition then runs to the end of the
+	// table element. A condition written in one pair of parentheses reads as
+	// the same condition without them. Without it the condition is read
+	// inside parentheses and anything else is refused.
+	BareCheck bool `json:"bare_check,omitempty"`
 	// EnableValidate reports that ALTER TABLE ... ENABLE [VALIDATE]
 	// CONSTRAINT name checks every row against a CHECK or foreign key the
 	// server holds disabled, or enabled without validating its rows, and
@@ -495,6 +502,11 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
+	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
+	// does. The engine is then read with its arguments, and an empty list as
+	// the name alone. Without it the engine is one name.
+	EngineArguments bool `json:"engine_arguments,omitempty"`
 	// DatabaseWildcards reports that GRANT and REVOKE name every table of a
 	// database as `db.*`, as MySQL does, which grants on the database: the
 	// target is read as the object kind SCHEMA named db.

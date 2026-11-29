@@ -1435,6 +1435,15 @@ func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
 // ORDER BY tuple() rather than a sorting key over the projection: the shared
 // CreateMaterializedViewNode carries no column list, so there is no declared
 // column the renderer could name without parsing the body.
+//
+// The clause is the only storage a view is created with, so nothing may create
+// again a view stored any other way. Each path that would is refused before
+// this renderer runs: the read records such storage as a setting it could not
+// describe (internal/dbschema/clickhouse viewStorageLimits), a replacement of
+// the view is refused while that record stands (migration/schemadiff
+// refuseLossyViewReplacements), and so is a rollback that restores a dropped
+// one (migration/generator materialized_view_rollback.go). A schema file may state no other storage, and a table rebuild swaps the
+// table under the view rather than creating the view again.
 const materializedViewEngineClause = "ENGINE = MergeTree ORDER BY tuple()"
 
 // renderCreateMaterializedView renders ClickHouse's materialized view, which

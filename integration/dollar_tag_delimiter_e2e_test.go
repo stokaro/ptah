@@ -144,7 +144,7 @@ func TestMigrationsUpSendsAHeredocWithATagOutsideASCIIAsOneStatementE2E(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := applyHeredocMigration(c, legacyClickHouseURL(c), test.script)
+			got := applyHeredocMigration(c, dbtarget.URL(c, dbtarget.ClickHouse2410), test.script)
 
 			c.Assert(got, qt.Equals, test.want)
 		})

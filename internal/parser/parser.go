@@ -5945,12 +5945,58 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 	if constraint.Type != ast.CheckConstraint {
 		return nil
 	}
+	if p.target.grammar.Constraints.BareCheck {
+		expr, err := p.parseBareCheckCondition()
+		if err != nil {
+			return err
+		}
+		constraint.Expression = expr
+		return nil
+	}
 	expr, err := p.parseCheckExpression()
 	if err != nil {
 		return err
 	}
 	constraint.Expression = expr
 	return nil
+}
+
+// parseBareCheckCondition reads a table CHECK's condition on an engine whose
+// grammar takes one without parentheses: ClickHouse prints
+// `CONSTRAINT c CHECK v > 0` and, on 24.10, `CHECK (v + w) > 1`. The
+// condition runs to the end of the table element, a comma or the closing
+// parenthesis of the table body at its own depth. A condition that one pair
+// of parentheses encloses whole reads as parseCheckExpression reads it, so
+// `CHECK (v > 0)` and `CHECK v > 0` are one condition.
+func (p *Parser) parseBareCheckCondition() (string, error) {
+	p.skipWhitespace()
+	start := p.current.Start
+	enclosed := p.current.MatchOperatorValue("(")
+	if enclosed {
+		inner, err := p.parseCheckExpression()
+		if err != nil {
+			return "", err
+		}
+		p.skipWhitespace()
+		if p.endsBareCheck() || p.current.MatchOperatorValue(")") {
+			return inner, nil
+		}
+	}
+	rest, restStart := p.captureExpression(p.endsBareCheck)
+	if rest == "" && !enclosed {
+		return "", ptaherr.At(start, errors.New("expected a condition after CHECK"))
+	}
+	return strings.TrimSpace(p.input[start : restStart+len(rest)]), nil
+}
+
+// endsBareCheck reports whether the current token ends a bare CHECK condition
+// at the condition's depth: a comma before the next table element, a
+// semicolon, or the end of the input. The closing parenthesis of the table
+// body ends it too, which captureExpression sees as a parenthesis it did not
+// open.
+func (p *Parser) endsBareCheck() bool {
+	return p.current.Type == lexer.TokenEOF || p.current.Type == lexer.TokenSemicolon ||
+		p.current.MatchOperatorValue(",")
 }
 
 // alterIndexKind names an index in the ALTER refusal. A plain index has no
@@ -6188,8 +6234,13 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 	return constraint, nil, nil
 }
 
+// handleTableEngine reads `ENGINE = name`. On an engine whose grammar takes
+// engine arguments, and in a document of no dialect, an argument list after
+// the name is read with it, the arguments as written between the
+// parentheses, as ClickHouse prints `ENGINE = ReplacingMergeTree(ver)`; an
+// empty list is the name alone, which is how the server prints
+// `ENGINE = MergeTree()` back.
 func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
-	// Handle MySQL/MariaDB ENGINE
 	p.advance()
 	p.skipWhitespace()
 	if err := p.expect(lexer.TokenOperator, "="); err != nil {
@@ -6199,6 +6250,17 @@ func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	value, err := p.expectIdentifier()
 	if err != nil {
 		return fmt.Errorf("expected engine value: %w", err)
+	}
+	p.skipWhitespace()
+	if p.current.MatchOperatorValue("(") && (!p.target.known || p.target.grammar.Statements.EngineArguments) {
+		p.advance()
+		arguments, _ := p.captureExpression(func() bool { return false })
+		if err := p.expect(lexer.TokenOperator, ")"); err != nil {
+			return fmt.Errorf("expected ')' after the arguments of ENGINE %s: %w", value, err)
+		}
+		if arguments != "" {
+			value += "(" + arguments + ")"
+		}
 	}
 	table.SetOption("ENGINE", value)
 	return nil

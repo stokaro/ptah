@@ -183,7 +183,9 @@ tag that holds a hyphen or a character outside ASCII with code 62.
 ## One database per run
 
 A run reads and writes the one database the URL names, or `default` when it names
-none. A document may leave a table unqualified, or name that database. A document
+none. A document may leave a table unqualified, or name that database. A YAML
+table names its database in its `schema` key; a bare table key such as `app.t` is
+refused rather than read as a table named `app.t`. A document
 that declares another database, with `schema "other" {}` or `CREATE DATABASE
 other;`, or puts an object in one, is refused before anything is planned:
 
@@ -314,6 +316,13 @@ the same columns. The engine is taken with its parameters — a
 `PRIMARY KEY`, `ORDER BY`, `SAMPLE BY`, `TTL` and `SETTINGS` clauses. The `TTL`
 is the one that changes what the data does rather than how fast it is read: a
 table replayed without it keeps rows it was configured to delete.
+
+A SQL schema file states the engine's parameters in its `ENGINE` clause, as
+`SHOW CREATE TABLE` prints them: `ENGINE = ReplacingMergeTree(ver)`. An empty
+list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
+prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
+refused by name: Ptah models no declared projection, so leave it out of the file.
+A plan leaves the projections a table holds as they are.
 
 A MySQL-family storage engine is refused rather than rendered. A table's engine
 reaches the renderer through the same key both families fill, so `engine =
@@ -654,6 +663,11 @@ CREATE TABLE `t` (
   CONSTRAINT `t_check` CHECK (v > 0)
 ) ENGINE = MergeTree ORDER BY (`id`);
 ```
+
+A SQL schema file may write a table `CHECK` condition with or without parentheses
+around it, as `SHOW CREATE TABLE` prints it on 24.10 and 26.11:
+`CONSTRAINT c CHECK v > 0` is the condition of `CONSTRAINT c CHECK (v > 0)`, and a
+condition written without them runs to the end of its table element.
 
 The server keeps the constraints of a table only in its `CREATE TABLE` statement, so
 Ptah reads them from `system.tables.create_table_query`. The server writes the

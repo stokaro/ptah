@@ -114,9 +114,11 @@ checked against the whole listing. An integration test is never white-box:
 integration tests use `package *_test`; tests that need package-private access
 are unit tests, not integration tests.
 
-Each URL must identify an administrative connection intended for tests. The
-success-path tests create a separate temporary database and drop it during
-cleanup. Protected-name tests connect to the named administrative database
+The realm tests reach their servers through the variables every other live
+test reads, `CLICKHOUSE_URL`, `CLICKHOUSE_24_10_TEST_URL` and
+`PTAH_SQLSERVER_TEST_URL`, so each of those URLs must identify an
+administrative connection intended for tests. The success-path tests create a
+separate temporary database and drop it during cleanup. Protected-name tests connect to the named administrative database
 only to prove cleanup fails before mutation.
 
 ClickHouse cleanup requires global `SHOW DATABASES` and `SHOW TABLES`

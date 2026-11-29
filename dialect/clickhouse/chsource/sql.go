@@ -23,6 +23,7 @@ const (
 	sqlAddSkippingIndex = "add-skipping-index"
 	sqlRefresh          = "refresh"
 	sqlStorage          = "storage"
+	sqlProjection       = "projection"
 )
 
 // SQL is the owner's contribution to the SQL frontend.
@@ -34,6 +35,10 @@ const (
 // is read only from a document that names ClickHouse. The ALTER form is read
 // from a document that names no target too, as the frontend always read it;
 // a document that names the MySQL family reads its own ADD INDEX there.
+//
+// A projection in the column list, `PROJECTION <name> (SELECT ...)`, is
+// claimed so that it is refused by name: Ptah models no declared projection,
+// and an unclaimed element there would be read as a column named PROJECTION.
 //
 // It reads what a materialized view states between its name and AS: the
 // refresh schedule, through the grammar the Go source uses, so a SQL file and
@@ -59,6 +64,7 @@ func SQL() sqlext.Extension {
 			{Name: sqlAlterRowPolicy, Site: sqlext.Statement, Words: []string{"ALTER", "ROW", "POLICY"}, Targeted: true},
 			{Name: sqlDropRowPolicy, Site: sqlext.Statement, Words: []string{"DROP", "ROW", "POLICY"}, Targeted: true},
 			{Name: sqlSkippingIndex, Site: sqlext.TableElement, Words: []string{"INDEX"}, Targeted: true},
+			{Name: sqlProjection, Site: sqlext.TableElement, Words: []string{"PROJECTION"}, Targeted: true},
 			{Name: sqlAddSkippingIndex, Site: sqlext.AlterOperation, Words: []string{"ADD", "INDEX"}},
 			{Name: sqlRefresh, Site: sqlext.ViewClause, Words: []string{"REFRESH"},
 				Stops: []string{"ENGINE", "EMPTY", "DEFINER", "SQL", "("}, Targeted: true},
@@ -149,6 +155,8 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 			return sqlext.Value{}, err
 		}
 		return sqlext.Value{}, nil
+	case sqlProjection:
+		return sqlext.Value{}, tokens.projection(claim.Subject)
 	default:
 		return sqlext.Value{}, fmt.Errorf("%w: ClickHouse SQL pattern %q", schemaext.ErrInvalidValue, claim.Pattern)
 	}
@@ -290,6 +298,23 @@ func (t *sqlTokens) expression(stop func() bool) (string, int) {
 // rebuilt from tokens. GRANULARITY is optional and, when present, a positive
 // unsigned 64-bit number; a missing one is zero here, which the operation
 // reads as ClickHouse defines it: one granule.
+// projection refuses the projection a table's column list declares. Ptah
+// models no declared projection: a plan leaves the projections a table holds
+// as they are, and a rebuild copies them, so the schema file leaves the
+// projection out rather than declaring one Ptah would not create.
+func (t *sqlTokens) projection(table string) error {
+	t.skipWhitespace()
+	at := t.position(t.current())
+	t.next() // PROJECTION
+	name, err := t.identifier()
+	if err != nil {
+		return fmt.Errorf("expected a projection name after PROJECTION: %w", err)
+	}
+	return ptaherr.At(at, fmt.Errorf("%w: table %s declares PROJECTION %s; Ptah models no declared ClickHouse projection, "+
+		"so a schema file cannot state one: leave it out of the file, and a plan keeps the projections the table holds",
+		ptaherr.ErrUnsupportedFeature, table, name))
+}
+
 func (t *sqlTokens) skippingIndex() (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
 	name, err := t.identifier()

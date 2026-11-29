@@ -20,6 +20,23 @@ var (
 		engine: dbtarget.SQLServer, read: "SELECT CONVERT(varchar(50), CAST(c AS decimal(30,10))) FROM t", table: temporalTable,
 	}
 	sqlServerBytes = temporalEngine{engine: dbtarget.SQLServer, read: "SELECT CONVERT(varchar(50), c, 1) FROM t", table: temporalTable}
+	// clickHouseFloat reads a float rounded to the eleven digits a row writes.
+	// ClickHouse 24.10 parses 1.23456789012 in an INSERT one unit in the last
+	// place away from the double the literal names, and prints that value as
+	// 1.2345678901200001, where 26.11 stores and prints the literal's double.
+	// Rounded, both lines print the value the row wrote, and a Float32 still
+	// prints its own seven digits.
+	clickHouseFloat = temporalEngine{
+		engine: dbtarget.ClickHouse, read: "SELECT toString(round(c, 11)) FROM t", table: clickHouseTemporal.table,
+	}
+	// clickHouse2410Temporal and clickHouse2410Float are the same reads on the
+	// ClickHouse 24.10 server, the oldest line Ptah certifies.
+	clickHouse2410Temporal = temporalEngine{
+		engine: dbtarget.ClickHouse2410, read: clickHouseTemporal.read, table: clickHouseTemporal.table,
+	}
+	clickHouse2410Float = temporalEngine{
+		engine: dbtarget.ClickHouse2410, read: clickHouseFloat.read, table: clickHouseTemporal.table,
+	}
 )
 
 // TestSchemaPlanE2E_ALowerCapacityIsRated runs each row through `schema plan` and `schema
@@ -31,6 +48,20 @@ func TestSchemaPlanE2E_ALowerCapacityIsRated(t *testing.T) {
 		double   = "1.23456789012"
 		pastBits = "9007199254740993"
 	)
+	clickHouseFloats := []sizeRow{
+		{"Float64", "Float32", double, double, "1.2345679", true},
+		{"Float32", "Float64", "1.5", "1.5", "1.5", false},
+		{"Nullable(Float64)", "Nullable(Float32)", double, double, "1.2345679", true},
+	}
+	clickHouseRows := []sizeRow{
+		{"String", "FixedString(2)", "'ab'", "ab", "ab", true},
+		{"FixedString(2)", "String", "'ab'", "ab", "ab", false},
+		{"Decimal64(2)", "Decimal32(2)", "1.5", "1.5", "1.5", true},
+		{"Decimal32(2)", "Decimal64(2)", "1.5", "1.5", "1.5", false},
+		{"Int64", "Float64", pastBits, pastBits, "9007199254740992", true},
+		{"Int32", "Float64", "1", "1", "1", false},
+		{"Float64", "Int64", "1.5", "1.5", "1", true},
+	}
 	engines := []struct {
 		name   string
 		engine temporalEngine
@@ -140,21 +171,10 @@ func TestSchemaPlanE2E_ALowerCapacityIsRated(t *testing.T) {
 				{"varbinary(5)", "varbinary(50)", "0x0102", "0x0102", "0x0102", false},
 			},
 		},
-		{
-			name: "clickhouse", engine: clickHouseTemporal,
-			rows: []sizeRow{
-				{"Float64", "Float32", double, double, "1.2345679", true},
-				{"Float32", "Float64", "1.5", "1.5", "1.5", false},
-				{"Nullable(Float64)", "Nullable(Float32)", double, double, "1.2345679", true},
-				{"String", "FixedString(2)", "'ab'", "ab", "ab", true},
-				{"FixedString(2)", "String", "'ab'", "ab", "ab", false},
-				{"Decimal64(2)", "Decimal32(2)", "1.5", "1.5", "1.5", true},
-				{"Decimal32(2)", "Decimal64(2)", "1.5", "1.5", "1.5", false},
-				{"Int64", "Float64", pastBits, pastBits, "9007199254740992", true},
-				{"Int32", "Float64", "1", "1", "1", false},
-				{"Float64", "Int64", "1.5", "1.5", "1", true},
-			},
-		},
+		{name: "clickhouse floats", engine: clickHouseFloat, rows: clickHouseFloats},
+		{name: "clickhouse", engine: clickHouseTemporal, rows: clickHouseRows},
+		{name: "clickhouse 24.10 floats", engine: clickHouse2410Float, rows: clickHouseFloats},
+		{name: "clickhouse 24.10", engine: clickHouse2410Temporal, rows: clickHouseRows},
 	}
 	for _, engine := range engines {
 		t.Run(engine.name, func(t *testing.T) {

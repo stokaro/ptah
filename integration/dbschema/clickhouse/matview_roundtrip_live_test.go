@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	clickhousedb "ptah.run/internal/dbschema/clickhouse"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -58,7 +59,7 @@ func readClickHouseViewLikes(
 // executed and every claim about the server is read back from system.tables.
 func TestMaterializedViewLifecycleRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	viewName := database + ".user_counts"
 	// A plain view stands beside the materialized one for the whole test. The
@@ -197,7 +198,7 @@ func TestMaterializedViewLifecycleRoundTripsLive(t *testing.T) {
 // already, so a run where only the materialized half moves is the whole finding.
 func TestMaterializedViewUnqualifiedBodyRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	executeClickHouseViewPlan(t, db, []string{
 		"CREATE TABLE " + sourceTable + " (id UInt64, active Bool) ENGINE = MergeTree ORDER BY id",
@@ -280,7 +281,7 @@ func TestMaterializedViewUnqualifiedBodyRoundTripsLive(t *testing.T) {
 // the two kinds, so both had the defect and both have to answer alike now.
 func TestMaterializedViewAliasedBodyRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	executeClickHouseViewPlan(t, db, []string{
 		"CREATE TABLE " + sourceTable + " (id UInt64, active Bool) ENGINE = MergeTree ORDER BY id",
@@ -355,7 +356,7 @@ func TestMaterializedViewAliasedBodyRoundTripsLive(t *testing.T) {
 // same word on a live server rather than in a fixture.
 func TestMaterializedViewAliasNamedLikeTheDatabaseRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	executeClickHouseViewPlan(t, db, []string{
 		"CREATE TABLE " + sourceTable + " (id UInt64) ENGINE = MergeTree ORDER BY id",
@@ -408,7 +409,7 @@ func TestMaterializedViewAliasNamedLikeTheDatabaseRoundTripsLive(t *testing.T) {
 // control that both identities follow the same database scope.
 func TestMaterializedViewUnqualifiedNameRoundTripsLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	executeClickHouseViewPlan(t, db, []string{
 		"CREATE TABLE " + sourceTable + " (id UInt64) ENGINE = MergeTree ORDER BY id",
@@ -489,7 +490,7 @@ func TestMaterializedViewUnqualifiedNameRoundTripsLive(t *testing.T) {
 // also the check that the storage left with its owner rather than separately.
 func TestDropAllTablesResetIsReplayableLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	plainView := sqlident.Qualified(platform.ClickHouse, database, "active_users")
 	storedView := sqlident.Qualified(platform.ClickHouse, database, "user_counts")
@@ -537,7 +538,7 @@ func TestDropAllTablesResetIsReplayableLive(t *testing.T) {
 // keeps 1 because its result is stored, which is what the key claims.
 func TestMaterializedViewStoresRatherThanRecomputesLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	plainView := sqlident.Qualified(platform.ClickHouse, database, "plain_counts")
 	storedView := sqlident.Qualified(platform.ClickHouse, database, "stored_counts")
@@ -581,7 +582,7 @@ func TestMaterializedViewStoresRatherThanRecomputesLive(t *testing.T) {
 // a fix that reordered only one of them would leave the other unapplyable.
 func TestViewKindChangeAppliesLive(t *testing.T) {
 	c := qt.New(t)
-	db, database := openLiveClickHouseRealmDatabase(t, "PTAH_CLICKHOUSE_REALM_TEST_URL")
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
 	sourceTable := sqlident.Qualified(platform.ClickHouse, database, "users")
 	viewName := database + ".user_counts"
 	body := "SELECT count() AS c FROM " + sourceTable

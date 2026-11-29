@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -15,6 +14,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/sqlident"
@@ -201,10 +201,7 @@ func openClickHouseReplayRealm(
 ) (adminConnection, realmConnection *dbschema.DatabaseConnection, databaseName string) {
 	c := qt.New(t)
 	t.Helper()
-	adminURL, configured := os.LookupEnv("PTAH_CLICKHOUSE_REALM_TEST_URL")
-	if !configured {
-		t.Skip("PTAH_CLICKHOUSE_REALM_TEST_URL is not configured")
-	}
+	adminURL := dbtarget.URL(t, dbtarget.ClickHouse)
 	admin, err := dbschema.ConnectToDatabase(t.Context(), adminURL)
 	c.Assert(err, qt.IsNil)
 	database := fmt.Sprintf("ptah_replay_%d", time.Now().UnixNano())
@@ -238,10 +235,7 @@ func openSQLServerReplayRealm(
 ) (adminConnection, realmConnection *dbschema.DatabaseConnection) {
 	c := qt.New(t)
 	t.Helper()
-	adminURL, configured := os.LookupEnv("PTAH_SQLSERVER_REALM_TEST_URL")
-	if !configured {
-		t.Skip("PTAH_SQLSERVER_REALM_TEST_URL is not configured")
-	}
+	adminURL := dbtarget.URL(t, dbtarget.SQLServer)
 	admin, err := dbschema.ConnectToDatabase(t.Context(), adminURL)
 	c.Assert(err, qt.IsNil)
 	database := fmt.Sprintf("ptah_replay_%d", time.Now().UnixNano())

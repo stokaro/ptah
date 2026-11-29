@@ -38,7 +38,13 @@ import (
 // would be planned for removal.
 func setNotNullDatabase(c *qt.C, ctx context.Context) *dbschema.DatabaseConnection {
 	c.Helper()
-	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	return scratchDatabaseOn(c, ctx, dbtarget.ClickHouse)
+}
+
+// scratchDatabaseOn is setNotNullDatabase on the server engine names.
+func scratchDatabaseOn(c *qt.C, ctx context.Context, engine dbtarget.Engine) *dbschema.DatabaseConnection {
+	c.Helper()
+	adminURL := dbtarget.URL(c, engine)
 	admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(admin) })
