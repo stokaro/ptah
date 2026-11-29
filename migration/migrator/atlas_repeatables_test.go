@@ -117,6 +117,19 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names", "user_names"})
 	})
 
+	t.Run("a table named like the record without its key column is not read as one", func(t *testing.T) {
+		c := qt.New(t)
+		dbPath := filepath.Join(c.TempDir(), "app.db")
+		execOn(c, dbPath, "CREATE TABLE atlas_schema_revisions_repeatable (id INTEGER)")
+		fsys := atlasRepeatableFiles(map[string]string{"R__user_names.sql": repeatableViewUp})
+
+		err := runAtlasUp(c, dbPath, fsys)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "R"})
+		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 1)
+	})
+
 	t.Run("without the option R__ stays the one-time version R", func(t *testing.T) {
 		c := qt.New(t)
 		dbPath := filepath.Join(c.TempDir(), "app.db")

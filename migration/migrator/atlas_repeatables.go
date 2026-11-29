@@ -138,6 +138,9 @@ func (m *Migrator) refuseUnreadAtlasRepeatableRecord(ctx context.Context) error 
 	if !ok || !reader.ignoresRepeatableRecord() || m.refuseRepeatablesHere() != nil {
 		return nil
 	}
+	if foreign, err := m.repeatableRecordIsForeign(ctx); err != nil || foreign {
+		return err
+	}
 	rows, err := m.readRepeatableRows(ctx)
 	if err != nil {
 		return err
@@ -149,6 +152,32 @@ func (m *Migrator) refuseUnreadAtlasRepeatableRecord(ctx context.Context) error 
 		Table:      m.repeatableTable(),
 		Identities: slices.Sorted(maps.Keys(rows)),
 	}
+}
+
+// repeatableRecordIsForeign reports whether a table of the record's name exists
+// without the record's key column. Such a table is not a record any run wrote:
+// the Atlas reading, which writes none, treats it as any other table, as the
+// community binary does, so it is not read as one. Without this check a run
+// over a database holding such a table fails reading a column it does not
+// have, where the community binary applies, or refuses an unadopted database
+// as not clean.
+func (m *Migrator) repeatableRecordIsForeign(ctx context.Context) (bool, error) {
+	if store, err := m.conn.RepeatableStore(); err != nil || store != nil {
+		return false, err
+	}
+	name := m.repeatableTableName()
+	exists, err := m.metadataTableExists(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to read the repeatable migration record: %w", err)
+	}
+	if !exists {
+		return false, nil
+	}
+	keyed, err := m.metadataColumnExists(ctx, name, "identity")
+	if err != nil {
+		return false, fmt.Errorf("failed to read the columns of %s: %w", m.repeatableTable(), err)
+	}
+	return !keyed, nil
 }
 
 // refuseAtlasRepeatableReading refuses a revision table and a record that the
