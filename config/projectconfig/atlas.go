@@ -1203,6 +1203,12 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 	case "check":
 		return p.parseCheck(block, cfg)
 	case "diff":
+		// What the env writes, rather than what it sets: an empty skip block
+		// replaces the top-level one too ([DiffConfig.replacedBy]).
+		cfg.presence.mark(fieldDiffBlock)
+		if slices.ContainsFunc(block.Body.Blocks, func(child *hclsyntax.Block) bool { return child.Type == "skip" }) {
+			cfg.presence.mark(fieldDiffSkip)
+		}
 		if len(block.Labels) > 0 {
 			return p.parseDialectDiff(block, cfg, envDiffBlock)
 		}

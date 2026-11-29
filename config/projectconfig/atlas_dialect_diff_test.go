@@ -326,8 +326,9 @@ func TestParseAtlas_DialectDiffPolicyPrecedence(t *testing.T) {
 }
 
 // A labeled block's values are kept by where the project file writes them, and
-// a top-level value the env's unlabeled block sets too is left out, since the
-// env is nearer the run. A plan for another dialect reads the two levels apart.
+// a top-level skip block is left out under an env that writes a skip block,
+// labeled or not, since the env's block replaces it. A plan for another dialect
+// reads the two levels apart.
 func TestParseAtlas_DialectDiffPolicyLevels(t *testing.T) {
 	set := func(value bool) projectconfig.ConfigBool { return projectconfig.ConfigBool{Value: value, Set: true} }
 	labeled := func(indent, value string) string {
@@ -358,9 +359,16 @@ func TestParseAtlas_DialectDiffPolicyLevels(t *testing.T) {
 			blocks: labeled("", "true"),
 			env:    labeled("  ", "false"),
 			want: projectconfig.DialectDiffConfig{
-				TopLevel: projectconfig.DialectDiffValues{Skip: projectconfig.DiffSkipConfig{DropTable: set(true)}},
-				Env:      projectconfig.DialectDiffValues{Skip: projectconfig.DiffSkipConfig{DropTable: set(false)}},
-				Blocks:   []string{"skip"},
+				Env:    projectconfig.DialectDiffValues{Skip: projectconfig.DiffSkipConfig{DropTable: set(false)}},
+				Blocks: []string{"skip"},
+			},
+		},
+		{
+			name:   "a top-level block under the env's diff block that writes no skip block",
+			blocks: labeled("", "true"),
+			env:    "  diff {\n    concurrent_index {\n      create = true\n    }\n  }\n",
+			want: projectconfig.DialectDiffConfig{
+				TopLevel: projectconfig.DialectDiffValues{Skip: projectconfig.DiffSkipConfig{DropTable: set(true)}}, Blocks: []string{"skip"},
 			},
 		},
 		{

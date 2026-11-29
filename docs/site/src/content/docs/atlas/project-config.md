@@ -184,10 +184,10 @@ attribute, and any nested block but `skip` and `concurrent_index`, is reported
 as having no effect.
 
 A `skip` or `concurrent_index` block in a labeled `diff` block applies to a
-plan for the dialect the label names, whatever the dialect. For each value, the
-nearest block that sets it wins: the env's labeled block, then the env's
-unlabeled block, then the top-level labeled block, then the top-level unlabeled
-block. Here a SQLite plan leaves out both the column drops and the index drops:
+plan for the dialect the label names, whatever the dialect. Within one level,
+for each value, the labeled block wins over the unlabeled one. Between the
+levels, an env block replaces the top-level one as the next section says. Here
+a SQLite plan leaves out both the column drops and the index drops:
 
 ```hcl
 env "local" {
@@ -218,9 +218,8 @@ drop_table of "old"`. Move the value into an unlabeled `diff` block to apply it
 to every dialect.
 
 Any other plan goes ahead, and the error stream says that the block is not
-applied to it. The env is nearer the run than the top level, so an env's
-unlabeled block, and its block for the plan's own dialect, decide a value a
-top-level labeled block also sets.
+applied to it. A top-level labeled `skip` block under an env that writes a
+`skip` block is replaced, so it changes no plan and refuses none.
 
 The community binary reads a labeled `diff` block as an unlabeled one, its
 label ignored, and of two `diff` blocks in one env applies only the first one
@@ -240,6 +239,23 @@ and applies no `allow_recreate`, and an env that references the block with
 `diff = diff.clickhouse` fails with `incorrect type ref`. The strict policy,
 `PTAH_ATLAS_STRICT_COMPAT=1`, reads the block as ignored, at the top level and
 in an env, and therefore refuses it, as it refuses every ignored construct.
+
+### An env `diff` block over the top-level one
+
+An env that writes a `diff` block replaces the top-level diff policy block by
+block, labels ignored on both sides, as the community binary v1.4.0 does:
+
+- An env `skip` block replaces every top-level `skip` block, even when it is
+  empty.
+- An env `diff` block that writes no `skip` block keeps the top-level `skip`
+  blocks.
+- Any env `diff` block replaces every top-level `concurrent_index` block.
+
+With a top-level `diff { skip { drop_table = true } }` and an env
+`diff { skip { drop_column = true } }`, a plan drops tables and keeps columns.
+Measured with `schema apply --dry-run` on SQLite and PostgreSQL, both binaries
+plan the same statements for each shape above. `allow_recreate` is merged value
+by value, the env's over the top level's.
 
 ### `diff.skip`
 

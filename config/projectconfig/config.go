@@ -341,7 +341,13 @@ const (
 	fieldExternalSchemaWorkingDir  configField = "external_schema.working_dir"
 	fieldExternalSchemaEnv         configField = "external_schema.env"
 	fieldSchemaRepoName            configField = "schema.repo.name"
-	lintRuleConfigFieldPrefix                  = "lint.rules."
+	// fieldDiffBlock and fieldDiffSkip record that an env of a project file
+	// writes a diff block, and a skip block inside one, labeled or not. Only
+	// the env parser marks them, and only [Merge] reads them, from the
+	// override; see [DiffConfig.replacedBy].
+	fieldDiffBlock            configField = "diff"
+	fieldDiffSkip             configField = "diff.skip"
+	lintRuleConfigFieldPrefix             = "lint.rules."
 )
 
 type configPresence map[configField]struct{}
@@ -891,8 +897,10 @@ type DiffConfig struct {
 // dialect reads them apart: a value the top level sets is decided by a nearer
 // block when the env's labeled block for the plan's own dialect sets it too.
 type DialectDiffConfig struct {
-	// TopLevel holds the values the top-level labeled block sets, less those
-	// the env's unlabeled diff block sets, which is nearer the run.
+	// TopLevel holds the values the top-level labeled block sets, less the
+	// blocks the env's diff blocks replace: an env skip block replaces the
+	// top-level skip blocks, and any env diff block the top-level
+	// concurrent_index blocks.
 	TopLevel DialectDiffValues
 	// Env holds the values the env's labeled block sets.
 	Env DialectDiffValues
@@ -1195,7 +1203,7 @@ func Merge(base, override Config) Config {
 		override.presence,
 		&result.presence,
 	)
-	result.Diff = mergeDiff(result.Diff, override.Diff)
+	result.Diff = mergeDiff(result.Diff, override.Diff, override.presence)
 	result.ExternalSchema = mergeExternalSchema(
 		result.ExternalSchema,
 		override.ExternalSchema,
@@ -1716,7 +1724,10 @@ func clonePointer[T any](value *T) *T {
 	return new(*value)
 }
 
-func mergeDiff(base, override DiffConfig) DiffConfig {
+// mergeDiff merges override over base, after removing from base the blocks
+// override writes in place of base's, as written records them.
+func mergeDiff(base, override DiffConfig, written configPresence) DiffConfig {
+	base = base.replacedBy(written)
 	result := base
 	result.Skip = mergeSkip(base.Skip, override.Skip)
 	result.ConcurrentIndex = mergeConcurrentIndex(base.ConcurrentIndex, override.ConcurrentIndex)
@@ -1762,12 +1773,11 @@ func mergeDialectDiffs(base map[string]DialectDiffConfig, override DiffConfig) m
 	if len(base) == 0 && len(override.Dialects) == 0 {
 		return nil
 	}
-	nearer := DialectDiffValues{Skip: override.Skip, ConcurrentIndex: override.ConcurrentIndex}
 	result := make(map[string]DialectDiffConfig, len(base)+len(override.Dialects))
 	for dialect, labeled := range base {
 		result[dialect] = DialectDiffConfig{
-			TopLevel: labeled.TopLevel.shadowedBy(nearer),
-			Env:      labeled.Env.shadowedBy(nearer),
+			TopLevel: labeled.TopLevel,
+			Env:      labeled.Env,
 			Blocks:   slices.Clone(labeled.Blocks),
 		}
 	}
@@ -1789,31 +1799,44 @@ func (v DialectDiffValues) mergedWith(override DialectDiffValues) DialectDiffVal
 	}
 }
 
-// shadowedBy returns v without the values nearer sets: a value a nearer block
-// sets hides the farther block's.
-func (v DialectDiffValues) shadowedBy(nearer DialectDiffValues) DialectDiffValues {
-	return DialectDiffValues{
-		Skip: DiffSkipConfig{
-			DropTable:  shadowedBool(v.Skip.DropTable, nearer.Skip.DropTable),
-			DropColumn: shadowedBool(v.Skip.DropColumn, nearer.Skip.DropColumn),
-			DropIndex:  shadowedBool(v.Skip.DropIndex, nearer.Skip.DropIndex),
-			DropEnum:   shadowedBool(v.Skip.DropEnum, nearer.Skip.DropEnum),
-			DropSchema: shadowedBool(v.Skip.DropSchema, nearer.Skip.DropSchema),
-		},
-		ConcurrentIndex: DiffConcurrentIndexConfig{
-			Create: shadowedBool(v.ConcurrentIndex.Create, nearer.ConcurrentIndex.Create),
-			Drop:   shadowedBool(v.ConcurrentIndex.Drop, nearer.ConcurrentIndex.Drop),
-		},
+// replacedBy returns the policy c, the top level's, keeps under an env that
+// writes the blocks written records, labels ignored on both sides. The
+// community binary v1.4.0 reads an env's diff block in place of the top-level
+// one: an env skip block, empty or not, replaces every top-level skip block,
+// and any env diff block replaces every top-level concurrent_index block. A
+// top-level skip block stays in force under an env diff block that writes no
+// skip block. Measured with `schema apply --dry-run` on SQLite and
+// PostgreSQL; a per-key merge keeps a top-level drop_table = true under an env
+// that writes `skip { drop_column = true }`, and leaves out a DROP TABLE the
+// community binary plans.
+func (c DiffConfig) replacedBy(written configPresence) DiffConfig {
+	if !written.has(fieldDiffBlock) {
+		return c
 	}
+	result := c
+	unlabeled := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex}.replacedBy(written)
+	result.Skip, result.ConcurrentIndex = unlabeled.Skip, unlabeled.ConcurrentIndex
+	if len(c.Dialects) > 0 {
+		result.Dialects = make(map[string]DialectDiffConfig, len(c.Dialects))
+		for dialect, labeled := range c.Dialects {
+			labeled.TopLevel = labeled.TopLevel.replacedBy(written)
+			labeled.Env = labeled.Env.replacedBy(written)
+			result.Dialects[dialect] = labeled
+		}
+	}
+	return result
 }
 
-// shadowedBool is value, unset where nearer is set: a value a nearer block
-// sets hides the farther block's.
-func shadowedBool(value, nearer ConfigBool) ConfigBool {
-	if nearer.Set {
-		return ConfigBool{}
+// replacedBy returns v without the blocks an env replaces; see
+// [DiffConfig.replacedBy].
+func (v DialectDiffValues) replacedBy(written configPresence) DialectDiffValues {
+	if written.has(fieldDiffSkip) {
+		v.Skip = DiffSkipConfig{}
 	}
-	return value
+	if written.has(fieldDiffBlock) {
+		v.ConcurrentIndex = DiffConcurrentIndexConfig{}
+	}
+	return v
 }
 
 func mergeBool(base, override ConfigBool) ConfigBool {

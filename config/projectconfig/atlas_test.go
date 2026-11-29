@@ -549,6 +549,9 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 	c.Assert(cfg.Diff.ConcurrentIndex.Drop, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
 }
 
+// An env's skip block replaces the top-level one, and its diff block replaces
+// the top-level concurrent_index block, as the community binary v1.4.0 reads
+// them; atlas_env_diff_test.go holds the other measured shapes.
 func TestParseAtlasProjectConfigEnvDiffOverridesGlobalDiff(t *testing.T) {
 	c := qt.New(t)
 	raw := []byte(`diff {
@@ -572,7 +575,7 @@ env "local" {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.Diff.Skip.DropTable, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
-	c.Assert(cfg.Diff.ConcurrentIndex.Create, qt.DeepEquals, projectconfig.ConfigBool{Value: true, Set: true})
+	c.Assert(cfg.Diff.ConcurrentIndex.Create, qt.DeepEquals, projectconfig.ConfigBool{})
 }
 
 func TestParseAtlasProjectConfigEnvInheritsGlobalLint(t *testing.T) {
