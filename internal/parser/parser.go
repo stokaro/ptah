@@ -2759,6 +2759,9 @@ func (p *Parser) handleColumnCheck(table *ast.CreateTableNode, column *ast.Colum
 			column.Name))
 	}
 	table.AddConstraint(&ast.ConstraintNode{Type: ast.CheckConstraint, Name: name, Expression: checkExpr})
+	// CockroachDB names a column's CHECKs after the table's, so the element
+	// keeps the column that wrote it.
+	table.Elements[len(table.Elements)-1].OfColumn = column
 	return nil
 }
 

@@ -1,5 +1,10 @@
 package pgname
 
+import (
+	"strconv"
+	"strings"
+)
+
 // checkLabel is the label PostgreSQL ends the name of an unnamed CHECK with.
 const checkLabel = "check"
 
@@ -34,19 +39,37 @@ func Check(table, expression string, columns []string, taken func(string) bool) 
 	return Constraint(table, addition, checkLabel, taken)
 }
 
+// CockroachCheck answers the name CockroachDB gives an unnamed CHECK
+// constraint: `check`, then `_<column>` for each reference expression makes to
+// a column of the table, in the order they appear and once per reference, and
+// a number from 1 on appended while taken answers true for the name. The name
+// is not cut to any length, and whether the CHECK was written on a column or
+// on the table makes no difference.
+//
+// Measured on v26.4.1 and v25.4.21 on a table `t2`: `CHECK (b > 0)` is
+// `check_b`, the next three on b are `check_b1` to `check_b3`, `CHECK (t2.b >
+// 5)` counts b too, `CHECK (d > b)` is `check_d_b`, `CHECK (a > 1 AND a > 2)`
+// is `check_a_a`, `CHECK ("E" IS NULL OR e > 0)` is `check_E_e`, `CHECK (1 =
+// 1)` is `check`, and a 62-character column gives a 68-character name.
+//
+// columns are the table's column names as the server stores them, and
+// expression is the condition as written; a reference is read as [Check]
+// reads one, with an unquoted name folded to lower case.
+func CockroachCheck(table, expression string, columns []string, taken func(string) bool) string {
+	reader := newCheckReader(table, expression, columns)
+	reader.read()
+	base := strings.Join(append([]string{checkLabel}, reader.order...), "_")
+	name := base
+	for pass := 1; taken != nil && taken(name); pass++ {
+		name = base + strconv.Itoa(pass)
+	}
+	return name
+}
+
 // checkColumn answers the one column of table that expression references,
 // and false when it references none, more than one, or the whole row.
 func checkColumn(table, expression string, columns []string) (string, bool) {
-	declared := make(map[string]bool, len(columns))
-	for _, column := range columns {
-		declared[column] = true
-	}
-	reader := checkReader{
-		tokens:   significantTokens(expression),
-		table:    table,
-		declared: declared,
-		found:    make(map[string]bool),
-	}
+	reader := newCheckReader(table, expression, columns)
 	reader.read()
 	if reader.wholeRow || len(reader.found) != 1 {
 		return "", false
@@ -57,13 +80,29 @@ func checkColumn(table, expression string, columns []string) (string, bool) {
 	return "", false
 }
 
+// newCheckReader is the reader of expression, a CHECK on table whose column
+// names are columns.
+func newCheckReader(table, expression string, columns []string) *checkReader {
+	declared := make(map[string]bool, len(columns))
+	for _, column := range columns {
+		declared[column] = true
+	}
+	return &checkReader{
+		tokens:   significantTokens(expression),
+		table:    table,
+		declared: declared,
+		found:    make(map[string]bool),
+	}
+}
+
 // checkReader walks the tokens of one CHECK expression and records the
-// columns it references.
+// columns it references: once each in found, and every reference in order.
 type checkReader struct {
 	tokens   tokenList
 	table    string
 	declared map[string]bool
 	found    map[string]bool
+	order    []string
 	wholeRow bool
 }
 
@@ -100,6 +139,7 @@ func (r *checkReader) readAt(position int) int {
 		return r.skipWords(position+2, intervalFields)
 	case r.declared[name]:
 		r.found[name] = true
+		r.order = append(r.order, name)
 	case name == r.table && !r.tokens.operatorAt(position-1, "."):
 		r.wholeRow = true
 	}

@@ -254,6 +254,12 @@ type TableElement struct {
 	Objects []objectidentity.ID
 	// OwnedConstraint is an owner-defined index constraint awaiting naming.
 	OwnedConstraint *OwnedIndexConstraint
+	// OfColumn is the column whose definition wrote Constraint, when the
+	// column carries more than one CHECK and the later ones stand on the
+	// table: `a int CHECK (a > 0) CHECK (a < 10)` records `a < 10` as a
+	// table-level CHECK whose OfColumn is a. It is nil for a constraint the
+	// table body wrote itself.
+	OfColumn *ColumnNode
 }
 
 // AddConstraint adds a table-level constraint and returns the table node for chaining.

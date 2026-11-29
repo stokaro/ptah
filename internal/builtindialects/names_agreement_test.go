@@ -112,6 +112,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 				Unquoted: "unicode_case_insensitive", Roles: "unicode_case_insensitive", PublicKeyword: true, RegclassConstants: true,
 			},
 			indexNaming: pgFamily,
+			checkNaming: descriptor.CheckNamingReferencedColumns,
 			statements:  descriptor.Statements{ViewsBlockDropTable: true, RelationsShareNames: true},
 		},
 		{

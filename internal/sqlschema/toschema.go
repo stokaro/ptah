@@ -978,6 +978,7 @@ func appendCreateTable(
 	if err := nameCreatedMySQLFamilyChecks(database, base, tableSchema, checks, sourcePlatform); err != nil {
 		return err
 	}
+	nameCreatedReferencedColumnChecks(database, tableSchema, checks, sourcePlatform)
 	keys := declaredSites(database, node, fieldsStart, constraintsStart, foreignKeySites())
 	if err := nameCreatedMySQLForeignKeys(database, base, tableSchema, keys, sourcePlatform); err != nil {
 		return err
@@ -1380,6 +1381,7 @@ func applyAlterTableAddColumn(
 		if err := nameAddedMySQLFamilyCheck(&field.CheckName, &field, target); err != nil {
 			return err
 		}
+		nameAddedReferencedColumnCheck(&field.CheckName, field.Check, target, append(names, field.Name))
 	}
 	foldAddedColumnKey(&field, structName, sourcePlatform)
 	if key, numbered := numberedAddedColumnKey(field, target); numbered {

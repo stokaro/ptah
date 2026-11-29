@@ -13,6 +13,9 @@ import (
 type elementSite struct {
 	field      int
 	constraint int
+	// ofColumn reports that a column wrote the table-level element at
+	// constraint; see [ast.TableElement.OfColumn].
+	ofColumn bool
 }
 
 // siteKind is one kind of element a CREATE TABLE body declares on a column or
@@ -101,7 +104,7 @@ func declaredSites(
 			sites = append(sites, elementSite{
 				field: fieldsStart + slices.Index(node.Columns, element.Column), constraint: noPosition})
 		case element.Constraint != nil && element.Constraint.Type == kind.onTable:
-			sites = append(sites, elementSite{field: noPosition, constraint: onTable[next]})
+			sites = append(sites, elementSite{field: noPosition, constraint: onTable[next], ofColumn: element.OfColumn != nil})
 			next++
 		}
 	}

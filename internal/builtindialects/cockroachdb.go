@@ -122,6 +122,11 @@ func cockroachDB() descriptor.Dialect {
 			Unquoted: "unicode_case_insensitive", Roles: "unicode_case_insensitive", PublicKeyword: true, RegclassConstants: true,
 		},
 		IndexNaming: descriptor.IndexNaming{PrimaryKeySuffix: "pkey"},
+		// Measured on v26.4.1 and v25.4.21: `qty int8 CHECK (is_pos(qty))`
+		// on `orders` is named `check_qty`, where PostgreSQL names it
+		// `orders_qty_check`. Without it the next plan drops the CHECK the
+		// server named and adds it back under the PostgreSQL name.
+		CheckNaming: descriptor.CheckNamingReferencedColumns,
 		// OwnerCreateOnce stays off: a second CREATE EXTENSION of one
 		// extension succeeds, measured on 26.3.2.
 		//

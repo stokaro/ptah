@@ -97,6 +97,11 @@ const (
 	// `<table>_check1` and on, past the names the table holds. ClickHouse
 	// answers `Code: 62 ... SYNTAX_ERROR` to an unnamed one.
 	CheckNamingRequired CheckNaming = "required"
+	// CheckNamingReferencedColumns names an unnamed CHECK `check`, then
+	// `_<column>` for each reference its condition makes to a column, in the
+	// order they appear, numbered from 1 past a name the table holds:
+	// CockroachDB's naming.
+	CheckNamingReferencedColumns CheckNaming = "referenced-columns"
 )
 
 // CodePointRange is the code points from First to Last, both included.
@@ -366,7 +371,7 @@ type TableOption struct {
 
 // CheckNamings returns every declared value of [CheckNaming].
 func CheckNamings() []CheckNaming {
-	return []CheckNaming{CheckNamingTableNumbered, CheckNamingColumnOrConstraint, CheckNamingRequired}
+	return []CheckNaming{CheckNamingTableNumbered, CheckNamingColumnOrConstraint, CheckNamingRequired, CheckNamingReferencedColumns}
 }
 
 // validateFunctionAliases refuses a function alias that is not two different

@@ -73,6 +73,12 @@ anything is read, and is never inspected or planned as PostgreSQL.
   sequence `OWNED BY` an identity column is read as the sequence the file
   declares, although CockroachDB records it with the dependency it gives the
   identity sequence.
+  An unnamed CHECK takes the name CockroachDB gives it: `check`, then `_` and
+  each column its condition references, in the order they appear, numbered from
+  1 past a name the table already holds. The table's own CHECKs are named before
+  the CHECKs written on a column, so `a int8 CHECK (a > 0), CHECK (a > 1)`
+  builds `check_a` for `a > 1` and `check_a1` for `a > 0`. Measured on v25.4.21
+  and v26.4.1.
   A CHECK is spelled by the server: its probe turns on
   `experimental_enable_temp_tables` for its own transaction, and the rollback
   that ends the probe turns it off again. So a CHECK that CockroachDB stores

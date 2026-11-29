@@ -42,6 +42,20 @@ FROM pg_depend d JOIN pg_class c ON c.oid = d.objid
 WHERE c.relkind = 'S' AND d.refobjsubid > 0`,
 		want: map[string]string{"CockroachDB": "items_extra:i,items_id_seq:i", "PostgreSQL": "items_extra:a,items_id_seq:i"},
 	},
+	{
+		// stokaro/ptah#6897: CockroachDB names an unnamed CHECK after the
+		// columns it references, the table's CHECKs first.
+		name: "unnamed CHECKs on the table and on a column",
+		schema: `CREATE FUNCTION is_pos(v int8) RETURNS bool LANGUAGE sql AS $$ SELECT v > 0 $$;
+CREATE TABLE orders (id int8 PRIMARY KEY, lo int8, qty int8 CHECK (is_pos(qty)) CHECK (qty < 1000), CHECK (lo < qty));
+`,
+		stored: `SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), ', ' ORDER BY conname) FROM pg_constraint
+WHERE contype = 'c' AND conrelid = 'orders'::regclass`,
+		want: map[string]string{
+			"CockroachDB": "check_lo_qty CHECK ((lo < qty)), check_qty CHECK ((public.is_pos(qty))), check_qty1 CHECK ((qty < 1000))",
+			"PostgreSQL":  "orders_check CHECK ((lo < qty)), orders_qty_check CHECK (is_pos(qty)), orders_qty_check1 CHECK ((qty < 1000))",
+		},
+	},
 }
 
 // TestSchemaApplySettlesWhatTheServerRespellsE2E applies each schema file and
