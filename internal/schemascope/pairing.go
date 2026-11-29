@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
@@ -210,7 +211,7 @@ func PairingNames(requested []string, desired *schemamodel.Database, current *ca
 // would be respelled where no connection said how the target compares names.
 // On a server a connection said folds names, a name that meets two of held is
 // refused even where it spells one of them exactly, with a
-// [*schemaprep.FoldedNamesakeError]: the server reaches one of the two by
+// [*mysqlname.FoldedNamesakeError]: the server reaches one of the two by
 // either spelling, so a selection of one can drop the other.
 func (p Pairing) ScopeNames(requested, held, declared []string) ([]string, error) {
 	if len(requested) == 0 {
@@ -234,7 +235,7 @@ func (p Pairing) ScopeNames(requested, held, declared []string) ([]string, error
 // document is respelled.
 func (p Pairing) scopeName(name string, held, declared []string) (string, error) {
 	if namesakes := p.rule.Namesakes(name, held); namesakes != nil {
-		return "", &schemaprep.FoldedNamesakeError{Selector: name, Names: namesakes}
+		return "", &mysqlname.FoldedNamesakeError{Selector: name, Names: namesakes}
 	}
 	for _, spellings := range [][]string{held, declared} {
 		if slices.Contains(spellings, name) {

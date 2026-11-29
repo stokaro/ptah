@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/internal/mysqlname"
-	"ptah.run/internal/schemaprep"
 )
 
 // foldPatterns makes each pattern meet a name the way a target that folds
@@ -108,7 +107,7 @@ func heldRelation(kind, schema, name string) heldName {
 
 // refuseFoldedNamesakes refuses a folded pattern that meets two names held
 // holds apart and the fold reads as one; see
-// [schemaprep.FoldedNamesakeError]. A pattern
+// [mysqlname.FoldedNamesakeError]. A pattern
 // that is not folded meets each name as written and is not asked.
 func refuseFoldedNamesakes(patterns []resourcePattern, held []heldName) error {
 	byFolded := make(map[string][]heldName)
@@ -128,7 +127,7 @@ func refuseFoldedNamesakes(patterns []resourcePattern, held []heldName) error {
 				}
 			}
 			if len(met) > 1 {
-				return &schemaprep.FoldedNamesakeError{Selector: pattern.raw, Names: slices.Sorted(maps.Keys(met))}
+				return &mysqlname.FoldedNamesakeError{Selector: pattern.raw, Names: slices.Sorted(maps.Keys(met))}
 			}
 		}
 	}

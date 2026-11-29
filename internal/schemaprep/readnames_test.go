@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/schemaprep"
 )
 
@@ -478,27 +479,12 @@ func TestRespellReadNames_HeldNamesakes_FailurePath(t *testing.T) {
 
 			got, err := schemaprep.RespellReadNames(test.database, test.read, catalog.NameFoldingFolds)
 
-			var namesakes *schemaprep.FoldedNamesakeError
+			var namesakes *mysqlname.FoldedNamesakeError
 			c.Assert(err, qt.ErrorAs, &namesakes)
-			c.Assert(namesakes, qt.DeepEquals, &schemaprep.FoldedNamesakeError{Names: test.want})
+			c.Assert(namesakes, qt.DeepEquals, &mysqlname.FoldedNamesakeError{Names: test.want})
 			c.Assert(got, qt.IsNil)
 		})
 	}
-}
-
-// The message of a refusal of held namesakes names the names, the one the
-// server reaches by either spelling, and the way out.
-func TestRespellReadNames_HeldNamesakes_Message(t *testing.T) {
-	c := qt.New(t)
-	read := schemaprep.ReadNames{Databases: []string{"nm2", "NM2"}}
-
-	_, err := schemaprep.RespellReadNames(&schemamodel.Database{}, read, catalog.NameFoldingFolds)
-
-	c.Assert(err, qt.ErrorMatches, `the comparison holds "NM2" and "nm2", which the server holds as separate names `+
-		`although it folds names and reads them all as "nm2": a server started with lower_case_table_names 1 or 2 `+
-		`holds such names only when the setting was raised after they were created, and a statement that names any `+
-		`of them reaches "nm2", so the run is refused; drop or rename all but one of them under the setting `+
-		`they were created with, or select neither with --schemas or --include`)
 }
 
 // A read is refused for namesakes only on a server a connection said folds
