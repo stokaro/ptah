@@ -549,8 +549,10 @@ A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
 target`, the statement `schema inspect --format sql` writes, so an inspected
 file applies to another account and plans nothing on the one it came from. Like
 an HCL document, a SQL file describes every synonym of the schema: a synonym
-the database holds and the file leaves out is dropped. `CREATE PUBLIC SYNONYM`
-and a target through a database link are refused.
+the database holds and the file leaves out is dropped. The target is
+`[schema.]object`, each part a plain or a double-quoted name, and text after it
+is refused with its line and column, as Oracle refuses it. `CREATE PUBLIC
+SYNONYM` and a target through a database link are refused.
 
 A migration plan creates and retargets synonyms before the routines and tables,
 and drops them after; `schema render` writes them before the routines too.
