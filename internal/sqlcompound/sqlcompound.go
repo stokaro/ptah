@@ -59,6 +59,8 @@ type State struct {
 	// pendingBody holds the IS or AS of a PL/SQL function or procedure until
 	// the word after it says whether it opens a body or a call spec.
 	pendingBody bool
+	// pendingCompound holds a trigger's COMPOUND until the TRIGGER after it.
+	pendingCompound bool
 	// terminatorBelongsToStatement is set for the one semicolon that closed a
 	// PL/SQL routine, so a flush can write it back before the reset.
 	terminatorBelongsToStatement bool
@@ -383,6 +385,16 @@ func (s *State) observePLSQLBeforeBody(value string) {
 		s.openPLSQL(true)
 		return
 	}
+	// A compound trigger's body follows COMPOUND TRIGGER: a declaration
+	// section and timing points such as BEFORE STATEMENT IS ... END BEFORE
+	// STATEMENT, closed by the END of the trigger.
+	if s.createObject == "TRIGGER" && s.pendingCompound && value == "TRIGGER" {
+		s.pendingCompound = false
+		s.openPLSQL(true)
+		s.blocks.compound = true
+		return
+	}
+	s.pendingCompound = s.createObject == "TRIGGER" && value == "COMPOUND"
 	// A trigger reaches its body through BEGIN, or through DECLARE when
 	// it has a declaration section. Its block ends with the semicolon
 	// that belongs to it, and a trigger handed over without one is
@@ -479,6 +491,10 @@ func (s State) plsqlRoutineObject() bool {
 // body, as a package specification or a forward declaration declares one,
 // ends at its semicolon and opens nothing.
 //
+// In a compound trigger, a timing point such as BEFORE STATEMENT or AFTER
+// EACH ROW, written as the first word of a declaration in the trigger's own
+// section, opens a block with its IS, closed by END BEFORE STATEMENT.
+//
 // A conditional compilation directive's $IF, $THEN, $ELSE and $END are words
 // of their own to every scanner that feeds this state, never IF or END, so
 // they open and close nothing.
@@ -501,34 +517,22 @@ type plsqlBlocks struct {
 	parens int
 	// previous is the word read last, so the AS after SELF opens nothing.
 	previous string
+	// words counts the words read since the outermost block opened or since
+	// the last semicolon, so a timing point is known by being the first.
+	words int
 	// pendingOpen holds a subprogram's IS or AS until the word after it says
 	// whether it opens a block or starts a call spec.
 	pendingOpen bool
+	// compound reports a compound trigger, whose timing points open blocks.
+	compound bool
 }
 
 func (b *plsqlBlocks) word(value string) {
 	previous := b.previous
 	b.previous = value
-	if b.pendingOpen {
-		b.pendingOpen = false
-		if plsqlCallSpec(value) {
-			return
-		}
-		b.open = append(b.open, true)
-	}
-	if b.pendingEnd {
-		b.pendingEnd = false
-		if !isEndContinuationKeyword(value) {
-			// The word is the closed block's label.
-			b.close()
-		}
+	b.words++
+	if b.resolvePending(value) {
 		return
-	}
-	if b.pendingCaseEnd {
-		b.pendingCaseEnd = false
-		if value == "CASE" {
-			return
-		}
 	}
 	switch value {
 	case "CASE":
@@ -549,8 +553,48 @@ func (b *plsqlBlocks) word(value string) {
 		b.subprogram = false
 	case "DECLARE":
 		b.open = append(b.open, true)
+	default:
+		b.header(value, previous)
+	}
+}
+
+// resolvePending settles what the word before value left waiting: a
+// subprogram's IS or AS, which opens a block unless value starts a call spec;
+// an END, whose label value may be; and a CASE's END, which value may finish
+// as END CASE. It reports whether value is used up.
+func (b *plsqlBlocks) resolvePending(value string) bool {
+	if b.pendingOpen {
+		b.pendingOpen = false
+		if plsqlCallSpec(value) {
+			return true
+		}
+		b.open = append(b.open, true)
+	}
+	if b.pendingEnd {
+		b.pendingEnd = false
+		if !isEndContinuationKeyword(value) {
+			// The word is the closed block's label.
+			b.close()
+		}
+		return true
+	}
+	if b.pendingCaseEnd {
+		b.pendingCaseEnd = false
+		return value == "CASE"
+	}
+	return false
+}
+
+// header reads the words of a subprogram's or a timing point's header, up to
+// the IS or AS that opens its block. previous is the word before value.
+func (b *plsqlBlocks) header(value, previous string) {
+	switch value {
 	case "FUNCTION", "PROCEDURE":
 		b.subprogram = true
+	case "BEFORE", "AFTER", "INSTEAD":
+		if b.compound && b.words == 1 && len(b.open) == 1 && b.open[0] {
+			b.subprogram = true
+		}
 	case "IS", "AS":
 		if b.subprogram && b.parens == 0 && (value == "IS" || previous != "SELF") {
 			b.pendingOpen = true
@@ -580,6 +624,7 @@ func (b *plsqlBlocks) semicolon() bool {
 	b.subprogram = false
 	b.pendingOpen = false
 	b.parens = 0
+	b.words = 0
 	return len(b.open) > 0
 }
 

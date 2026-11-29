@@ -250,7 +250,9 @@ func TestSplitSourceStatements_OracleTerminatorLine(t *testing.T) {
 // which Oracle creates it INVALID. The AS of CAST and the IS of IS NULL in a
 // parameter's default open nothing, nor does the AS of RETURN SELF AS RESULT.
 // A forward declaration, a RESULT_CACHE or PIPELINED function, a PRAGMA and a
-// conditional compilation directive leave the blocks as they were.
+// conditional compilation directive leave the blocks as they were. A compound
+// trigger's timing points open blocks of their own, closed by END and the
+// timing point.
 func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
 	const callSpecBody = "CREATE OR REPLACE PACKAGE BODY pj AS FUNCTION jf RETURN NUMBER AS LANGUAGE JAVA NAME 'X.f() return int'; " +
 		"PROCEDURE b IS BEGIN NULL; END; END pj;"
@@ -271,6 +273,9 @@ func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
 		"END pd;"
 	const constructorBody = "CREATE TYPE BODY pt AS\n  CONSTRUCTOR FUNCTION pt(n NUMBER) RETURN SELF AS RESULT AS LANGUAGE JAVA NAME 'X.pt(int)';\n" +
 		"  MEMBER FUNCTION twice RETURN NUMBER IS\n  BEGIN\n    RETURN n * 2;\n  END;\nEND;"
+	const compound = "CREATE OR REPLACE TRIGGER trg FOR INSERT ON t COMPOUND TRIGGER\n  n NUMBER := 0;\n" +
+		"  BEFORE STATEMENT IS\n  BEGIN\n    n := 0;\n  END BEFORE STATEMENT;\n" +
+		"  AFTER EACH ROW IS\n  BEGIN\n    n := n + 1;\n  END AFTER EACH ROW;\nEND trg;"
 	const nonEditionable = "CREATE OR REPLACE NONEDITIONABLE PROCEDURE np AS\nBEGIN\n  NULL;\nEND;"
 	tests := []struct {
 		name string
@@ -293,6 +298,7 @@ func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
 			sql: declarations + "\nCREATE TABLE t (id NUMBER);", want: []string{declarations, "CREATE TABLE t (id NUMBER)"}},
 		{name: "a constructor call spec in a type body", sql: constructorBody + "\nCREATE TABLE t (id NUMBER);",
 			want: []string{constructorBody, "CREATE TABLE t (id NUMBER)"}},
+		{name: "a compound trigger", sql: compound + "\nCREATE TABLE t (id NUMBER);", want: []string{compound, "CREATE TABLE t (id NUMBER)"}},
 		{name: "a NONEDITIONABLE procedure", sql: nonEditionable + "\nCREATE TABLE t (id NUMBER);",
 			want: []string{nonEditionable, "CREATE TABLE t (id NUMBER)"}},
 	}
@@ -305,10 +311,11 @@ func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
 }
 
 // TestSplitSQLStatements_ReadsOracleGetDDLOutput cuts what
-// DBMS_METADATA.GET_DDL returned on 23.26.3 for a package, an object type and
-// a procedure, with its default transform: each unit is written CREATE OR
-// REPLACE EDITIONABLE and qualified, with no `/` line. Read past EDITIONABLE,
-// each unit ends at the END of its outermost block.
+// DBMS_METADATA.GET_DDL returned on 23.26.3 for a package, an object type, a
+// compound trigger and a procedure, with its default transform: each unit is
+// written CREATE OR REPLACE EDITIONABLE and qualified, with no `/` line, and
+// the trigger is followed by the ALTER TRIGGER that enables it. Read past
+// EDITIONABLE, each unit ends at the END of its outermost block.
 func TestSplitSQLStatements_ReadsOracleGetDDLOutput(t *testing.T) {
 	const spec = "CREATE OR REPLACE EDITIONABLE PACKAGE \"PTAH\".\"PK3\" AS\n  FUNCTION f(p NUMBER) RETURN NUMBER;\n" +
 		"  PROCEDURE q;\nEND pk3;"
@@ -318,6 +325,9 @@ func TestSplitSQLStatements_ReadsOracleGetDDLOutput(t *testing.T) {
 	const objectType = "CREATE OR REPLACE EDITIONABLE TYPE \"PTAH\".\"GD_OBJ\" AS OBJECT (a NUMBER, MEMBER FUNCTION twice RETURN NUMBER)"
 	const typeBody = "CREATE OR REPLACE EDITIONABLE TYPE BODY \"PTAH\".\"GD_OBJ\" AS\n  MEMBER FUNCTION twice RETURN NUMBER IS\n" +
 		"  BEGIN\n    RETURN a * 2;\n  END;\nEND;"
+	const trigger = "CREATE OR REPLACE EDITIONABLE TRIGGER \"PTAH\".\"GD_TRG\" FOR INSERT ON gd_t COMPOUND TRIGGER\n" +
+		"  n NUMBER := 0;\n  BEFORE STATEMENT IS\n  BEGIN\n    n := 0;\n  END BEFORE STATEMENT;\n" +
+		"  AFTER EACH ROW IS\n  BEGIN\n    n := n + 1;\n  END AFTER EACH ROW;\nEND gd_trg;"
 	const procedure = "CREATE OR REPLACE EDITIONABLE PROCEDURE \"PTAH\".\"GD_P\" AS BEGIN NULL; END;"
 	tests := []struct {
 		name string
@@ -326,6 +336,8 @@ func TestSplitSQLStatements_ReadsOracleGetDDLOutput(t *testing.T) {
 	}{
 		{name: "a package", sql: "\n  " + spec + "\n" + body + "\n", want: []string{spec, body}},
 		{name: "an object type", sql: "\n  " + objectType + ";\n" + typeBody + "\n", want: []string{objectType, typeBody}},
+		{name: "a compound trigger", sql: "\n  " + trigger + "\nALTER TRIGGER \"PTAH\".\"GD_TRG\" ENABLE\n",
+			want: []string{trigger, "ALTER TRIGGER \"PTAH\".\"GD_TRG\" ENABLE"}},
 		{name: "a procedure", sql: "\n  " + procedure + "\nDROP TABLE t;", want: []string{procedure, "DROP TABLE t"}},
 	}
 	for _, test := range tests {

@@ -697,11 +697,12 @@ nothing more.
 Without the line, a function, a procedure, a trigger, a package, a package body
 and a type body each end at the semicolon after the `END` of their outermost
 block. A package body runs past the `END` of each of its subprograms to the
-`END` of the package. A call spec, such as `FUNCTION f RETURN NUMBER AS
-LANGUAGE JAVA NAME '...'`, holds no block and ends at its own semicolon,
-standalone or inside a package body. The `EDITIONABLE` and `NONEDITIONABLE`
-that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE` are read past,
-so the text it returns for one unit applies as it comes.
+`END` of the package, and a compound trigger past the `END` of each timing
+point, such as `END BEFORE STATEMENT`. A call spec, such as `FUNCTION f RETURN
+NUMBER AS LANGUAGE JAVA NAME '...'`, holds no block and ends at its own
+semicolon, standalone or inside a package body. The `EDITIONABLE` and
+`NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
+are read past, so the text it returns for one unit applies as it comes.
 
 A migration that ends inside such a unit, such as a package body that lost
 its last `END`, is refused before its first statement runs, and the error

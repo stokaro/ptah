@@ -147,10 +147,11 @@ func SplitSQLStatements(sql string) []string {
 // stays part of the returned statement instead of being dropped like an
 // ordinary terminator. On Oracle that holds for a function, a procedure, a
 // trigger, a package, a package body and a type body, each of which ends at
-// the END of its outermost block, past the END of every subprogram it holds.
-// A call spec, such as a function written AS LANGUAGE JAVA, holds no block
-// and ends at its own semicolon, which it keeps. A line holding only `/` ends
-// the statement before it, as SQL*Plus and SQLcl read it, and is not returned.
+// the END of its outermost block, past the END of every subprogram it holds;
+// a compound trigger ends past the END of each of its timing points. A call
+// spec, such as a function written AS LANGUAGE JAVA, holds no block and ends
+// at its own semicolon, which it keeps. A line holding only `/` ends the
+// statement before it, as SQL*Plus and SQLcl read it, and is not returned.
 // [VerifyUnitsTerminated] reports a script that ends inside such a unit.
 //
 // A provider's scanner decides where the engine's strings end and which
