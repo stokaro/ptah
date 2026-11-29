@@ -3618,7 +3618,8 @@ func (r *Reader) readViewsForSchema(ctx context.Context, schemaName string) ([]c
 		return nil, fmt.Errorf("failed to read views for schema %s: %w", schemaName, err)
 	}
 	// A body read as stored names this database and the OIDs of its
-	// relations where the server stores it that way; see [storedbody].
+	// relations and types where the server stores it that way; see
+	// [storedbody].
 	localizer := storedbody.For(r.db, r.dialect)
 	for i := range views {
 		var err error
@@ -3957,7 +3958,8 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		return nil, err
 	}
 	// A body read as stored names this database and the OIDs of its
-	// relations where the server stores it that way; see [storedbody].
+	// relations and types where the server stores it that way; see
+	// [storedbody].
 	localizer := storedbody.For(r.db, r.dialect)
 	for i := range functions {
 		var err error

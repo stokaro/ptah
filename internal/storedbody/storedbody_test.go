@@ -9,10 +9,18 @@ import (
 )
 
 func TestRewrite_HappyPath(t *testing.T) {
-	relations := map[string]string{
-		"2675": "public.s",
-		"2680": `public."it's"`,
-		"2690": "",
+	names := storedbody.Names{
+		Relations: map[string]string{
+			"2675": "public.s",
+			"2680": `public."it's"`,
+			"2690": "",
+		},
+		Constants: map[string]string{
+			`b'@':::@100212`:    "'a'::public.mood",
+			`b'\x80':::@100212`: `'it''s'::public."Odd mood"`,
+			`b'\'':::@100212`:   "'q'::public.mood",
+			`b'@':::@100300`:    "",
+		},
 	}
 	tests := []struct {
 		name     string
@@ -116,11 +124,47 @@ func TestRewrite_HappyPath(t *testing.T) {
 			database: "db",
 			want:     "SELECT id FROM public.p WHERE id > 0;",
 		},
+		{
+			name:     "an enum constant becomes its label cast to its type",
+			body:     "SELECT b'@':::@100212;",
+			database: "db",
+			want:     "SELECT 'a'::public.mood;",
+		},
+		{
+			name:     "a constant's label and type keep their quotes",
+			body:     `SELECT b'\x80':::@100212 AS m;`,
+			database: "db",
+			want:     `SELECT 'it''s'::public."Odd mood" AS m;`,
+		},
+		{
+			name:     "a stored constant holding a quote is read through its escape",
+			body:     `SELECT b'\'':::@100212 FROM db.public.p;`,
+			database: "db",
+			want:     "SELECT 'q'::public.mood FROM public.p;",
+		},
+		{
+			name:     "a constant of a type that is no enum stays",
+			body:     "SELECT b'@':::@100300, b'@':::@100400;",
+			database: "db",
+			want:     "SELECT b'@':::@100300, b'@':::@100400;",
+		},
+		{
+			name:     "a byte string without a type annotation stays",
+			body:     "SELECT b'@', b'@':::BYTES;",
+			database: "db",
+			want:     "SELECT b'@', b'@':::BYTES;",
+		},
+		{
+			name:     "a byte string holding a quote ends where the server ends it",
+			body:     `SELECT b'it\'s db.public.p' FROM db.public.p;`,
+			database: "db",
+			want:     `SELECT b'it\'s db.public.p' FROM public.p;`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(storedbody.Rewrite(test.body, "cockroachdb", test.database, relations), qt.Equals, test.want)
+			c.Assert(storedbody.Rewrite(test.body, "cockroachdb", test.database, names), qt.Equals, test.want)
 		})
 	}
 }
