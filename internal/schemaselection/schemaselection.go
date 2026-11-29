@@ -96,7 +96,7 @@ func FromURL(rawURL string) Selection {
 	if err != nil {
 		return Selection{}
 	}
-	return fromQuery(parsed.Query())
+	return fromQuery(parsed.RawQuery)
 }
 
 // SelectsThroughSearchPath reports whether a URL of dialect selects its schema
@@ -112,11 +112,11 @@ func FromParsedURL(parsed *url.URL) Selection {
 	if parsed == nil {
 		return Selection{}
 	}
-	return fromQuery(parsed.Query())
+	return fromQuery(parsed.RawQuery)
 }
 
-func fromQuery(query url.Values) Selection {
-	raw := strings.TrimSpace(query.Get(searchPathParam))
+func fromQuery(rawQuery string) Selection {
+	raw := strings.TrimSpace(searchPathValue(rawQuery))
 	selection := Selection{Raw: raw}
 	// One quoted identifier is one schema name, whatever it holds: the server
 	// reads `"a,b"` as the schema a,b and `" a"` as " a".
@@ -129,6 +129,36 @@ func fromQuery(query url.Values) Selection {
 	}
 	selection.Scope = raw
 	return selection
+}
+
+// searchPathValue is the search_path parameter of rawQuery as the driver reads
+// it. pgx reads a URL's query as libpq does: a percent escape is decoded, a
+// plus sign stands for itself, and of two search_path parameters the last is
+// sent. Read through url.Values, which decodes a plus sign as a space and
+// keeps the first, `search_path=a+b` scopes the run to the schema "a b" while
+// the session selects the schema "a+b". A value that does not decode is
+// skipped, since the driver refuses the URL.
+func searchPathValue(rawQuery string) string {
+	value := ""
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		key, raw, _ := strings.Cut(part, "=")
+		if !IsSearchPathKey(key) {
+			continue
+		}
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			value = decoded
+		}
+	}
+	return value
+}
+
+// IsSearchPathKey reports whether key, a query parameter name as a URL writes
+// it, names the search_path parameter once the driver decodes it. A caller that
+// removes the parameter asks this, so it removes the parameter [FromURL] reads
+// and no other.
+func IsSearchPathKey(key string) bool {
+	name, err := url.PathUnescape(key)
+	return err == nil && name == searchPathParam
 }
 
 // LiteralReadingDiffers reports the first search_path value of rawURL, as the
@@ -166,7 +196,7 @@ func LiteralReadingDiffers(rawURL string) (string, bool) {
 	}
 	for part := range strings.SplitSeq(parsed.RawQuery, "&") {
 		key, value, _ := strings.Cut(part, "=")
-		if name, err := url.QueryUnescape(key); err != nil || name != searchPathParam {
+		if !IsSearchPathKey(key) {
 			continue
 		}
 		if literalReadingDiffers(value) {

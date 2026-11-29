@@ -69,6 +69,12 @@ quoted identifier: `search_path=%22%20a%22` selects ` a`. `ptah schema inspect`
 then describes the tables of ` a` in that schema, and `ptah schema apply` pairs
 them with the declared ones.
 
+Ptah decodes the value the way the driver does before it sends it to the
+server. A percent escape is decoded and a plus sign stays a plus sign, so
+`search_path=a+b` selects the schema `a+b` and `search_path=a%2Bb` selects the
+same schema. A URL that carries `search_path` twice selects the schema of the
+last one, which is the one the driver sends.
+
 A table name may begin or end with a space too, so ` t` and `t` are two tables.
 Write such a name as one quoted identifier to keep its bytes: `name="\" t\""`
 in a Go tag and `name: '" t"'` in YAML name ` t`. A bare name that begins or

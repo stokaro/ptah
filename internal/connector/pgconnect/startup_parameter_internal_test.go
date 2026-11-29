@@ -296,3 +296,20 @@ func TestURLWithoutSearchPath_KeepsEverythingElse(t *testing.T) {
 	c.Assert(retryURL, qt.Contains, "//proxy:6432/app")
 	c.Assert(retryURL, qt.Not(qt.Contains), "search_path")
 }
+
+// TestURLWithoutSearchPath_KeepsEveryOtherParameterByte drops a search_path
+// that carries a plus sign, and keeps every other parameter as written. Encoded
+// again through url.Values, `application_name=my%20app` comes back as
+// `application_name=my+app`, which the driver sends with a plus sign.
+func TestURLWithoutSearchPath_KeepsEveryOtherParameterByte(t *testing.T) {
+	c := qt.New(t)
+
+	retryURL, retryable := urlWithoutSearchPath(
+		"postgres://proxy:6432/app?application_name=my%20app&search_path=a+b&sslmode=disable&search%5Fpath=c",
+		platform.Postgres,
+		startupError{state: "08P01", message: refusedSearchPath},
+	)
+
+	c.Assert(retryable, qt.IsTrue)
+	c.Assert(retryURL, qt.Equals, "postgres://proxy:6432/app?application_name=my%20app&sslmode=disable")
+}

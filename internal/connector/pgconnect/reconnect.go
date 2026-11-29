@@ -86,22 +86,32 @@ func reconnectCarryingSearchPath(
 // A URL carrying neither parameter is returned unchanged, so the common path
 // does not re-serialize at all.
 func removePostgresPoolParams(dbURL string) string {
+	return removeQueryParameters(dbURL, func(rawKey string) bool {
+		key, err := url.QueryUnescape(rawKey)
+		return err == nil && (key == "pool_max_conns" || key == "pool_min_conns")
+	})
+}
+
+// removeQueryParameters removes from dbURL each query parameter whose name, as
+// the URL writes it, removed reports, and keeps every other parameter byte for
+// byte, for the reason [removePostgresPoolParams] gives. A URL that carries no
+// such parameter, or does not parse, is returned unchanged.
+func removeQueryParameters(dbURL string, removed func(rawKey string) bool) string {
 	parsedURL, err := url.Parse(dbURL)
 	if err != nil || parsedURL.RawQuery == "" {
 		return dbURL
 	}
 	kept := make([]string, 0, strings.Count(parsedURL.RawQuery, "&")+1)
-	removed := false
+	dropped := false
 	for pair := range strings.SplitSeq(parsedURL.RawQuery, "&") {
 		rawKey, _, _ := strings.Cut(pair, "=")
-		key, decodeErr := url.QueryUnescape(rawKey)
-		if decodeErr == nil && (key == "pool_max_conns" || key == "pool_min_conns") {
-			removed = true
+		if removed(rawKey) {
+			dropped = true
 			continue
 		}
 		kept = append(kept, pair)
 	}
-	if !removed {
+	if !dropped {
 		return dbURL
 	}
 	parsedURL.RawQuery = strings.Join(kept, "&")
