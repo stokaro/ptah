@@ -1430,7 +1430,7 @@ func newAtlasAdapterCommand(group string, verb atlasVerb) *cobra.Command {
 			atlasAdapterUse(verb),
 			verb.short,
 			verb.native,
-			atlasNativeHistoryOffTarget(atlasNativeEnvTarget(verb.factory, verb.flags)),
+			atlasPrefixOffTarget(atlasNativeHistoryOffTarget(atlasNativeEnvTarget(verb.factory, verb.flags)), verb.prefixArgs),
 			mapper,
 			verb.prefixArgs...,
 		)
@@ -1519,6 +1519,33 @@ func atlasNativeHistoryOffTarget(factory func() *cobra.Command) func() *cobra.Co
 			if target.Flags().Lookup(name) == nil {
 				continue
 			}
+			if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
+				panic(err)
+			}
+		}
+		return target
+	}
+}
+
+// atlasPrefixOffTarget returns factory with the environment binding disabled on
+// every flag prefixArgs names. The adapter types those flags on every forwarded
+// run, `--confirm` on `migrate down` and `--verify-sum` on `migrate ls`, so
+// their native variables decide nothing here; left bound, the target would
+// still check a present value and refuse a malformed PTAH_CONFIRM on a verb
+// that takes no such variable.
+func atlasPrefixOffTarget(factory func() *cobra.Command, prefixArgs []string) func() *cobra.Command {
+	var names []string
+	for _, arg := range prefixArgs {
+		name, isFlag := strings.CutPrefix(arg, "--")
+		if !isFlag {
+			continue
+		}
+		name, _, _ = strings.Cut(name, "=")
+		names = append(names, name)
+	}
+	return func() *cobra.Command {
+		target := factory()
+		for _, name := range names {
 			if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
 				panic(err)
 			}

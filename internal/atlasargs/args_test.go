@@ -333,14 +333,24 @@ func TestMap_HappyPathCLIFlagWinsOverEnvFlag(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []string{"--db-url", "postgres://cli/db"})
 }
 
-func TestMap_HappyPathExplicitBoolFlagWinsOverMalformedEnvFlag(t *testing.T) {
+func TestMap_HappyPathExplicitBoolFlagWinsOverEnvFlag(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("PTAH_DRY_RUN", "notabool")
+	t.Setenv("PTAH_DRY_RUN", "false")
 
 	got, err := atlasargs.Map("migrate", "down", migrateDownFlags(), []string{"--dry-run"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, []string{"--dry-run"})
+}
+
+func TestMap_HappyPathExplicitUintFlagWinsOverEnvFlag(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("PTAH_LATEST", "3")
+
+	got, err := atlasargs.Map("migrate", "lint", migrateLintFlags(), []string{"--latest", "1"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{"--latest", "1"})
 }
 
 func TestMap_HappyPathFalseBoolEnvDoesNotEnableFlag(t *testing.T) {
@@ -371,6 +381,73 @@ func TestMap_FailurePathRejectsMalformedBoolEnvironment(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `invalid boolean value "notabool" for PTAH_DRY_RUN`)
 	c.Assert(got, qt.IsNil)
+}
+
+// A given flag wins over its variable, but the variable is still read: a value
+// that does not parse is refused on every invocation, not only on one that
+// leaves the flag out (stokaro/ptah#6664).
+func TestMap_FailurePathRejectsMalformedEnvironmentBesideAGivenFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		value   string
+		verb    string
+		flags   []atlasargs.Flag
+		args    []string
+		wantErr string
+	}{
+		{
+			name:    "boolean",
+			env:     "PTAH_DRY_RUN",
+			value:   "notabool",
+			verb:    "down",
+			flags:   migrateDownFlags(),
+			args:    []string{"--dry-run=false"},
+			wantErr: `invalid boolean value "notabool" for PTAH_DRY_RUN`,
+		},
+		{
+			name:    "empty boolean",
+			env:     "PTAH_DRY_RUN",
+			verb:    "down",
+			flags:   migrateDownFlags(),
+			args:    []string{"--dry-run"},
+			wantErr: `invalid boolean value "" for PTAH_DRY_RUN`,
+		},
+		{
+			name:    "unsigned integer",
+			env:     "PTAH_LATEST",
+			value:   "many",
+			verb:    "lint",
+			flags:   migrateLintFlags(),
+			args:    []string{"--latest", "1"},
+			wantErr: `invalid unsigned integer value "many" for PTAH_LATEST`,
+		},
+		{
+			// A flag marked NativeEnv reads its native flag's variable when its
+			// own is absent, so that is the variable a given flag checks.
+			name:  "the native variable of a flag that reads it",
+			env:   "PTAH_NO_LOCK",
+			value: "maybe",
+			verb:  "apply",
+			flags: []atlasargs.Flag{{
+				Name: "skip-lock", Kind: atlasargs.BoolFlag, NativeName: "no-lock", NativeEnv: true,
+			}},
+			args:    []string{"--skip-lock"},
+			wantErr: `invalid boolean value "maybe" for PTAH_NO_LOCK`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(test.env, test.value)
+
+			got, err := atlasargs.Map("migrate", test.verb, test.flags, test.args)
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(got, qt.IsNil)
+		})
+	}
 }
 
 func TestMap_FailurePathRejectsMalformedUintEnvironment(t *testing.T) {

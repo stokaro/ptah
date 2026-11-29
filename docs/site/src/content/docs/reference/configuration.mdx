@@ -27,12 +27,12 @@ Configuration precedence is:
 | 4 | `ptah.yaml` selected environment |
 | 5 | Built-in defaults |
 
-A `PTAH_<FLAG>` value must parse as the corresponding flag type. Ptah rejects a
-malformed value before argument validation, command hooks, or database work
-begins. For example, `PTAH_DRY_RUN=notabool` fails with
+A `PTAH_<FLAG>` value must parse as the corresponding flag type, even beside a
+flag that wins over it. Ptah rejects a malformed value before argument
+validation, command hooks, or database work begins. For example,
+`PTAH_DRY_RUN=notabool` fails with
 `invalid boolean value "notabool" for PTAH_DRY_RUN` instead of running with
-the default `false`. An explicit CLI flag wins without reading its environment
-twin, even a malformed one. An empty value remains unset, except for a
+the default `false`. An empty value remains unset, except for a
 [boolean](#boolean-environment-variables), the
 [schema-selecting variables](#schema-selecting-variables), the
 [variables that narrow a write](#variables-that-narrow-a-write), the

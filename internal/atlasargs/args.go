@@ -582,6 +582,9 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 			continue
 		}
 		if FlagPresent(flags, args, flag.Name) {
+			if err := checkGivenFlagEnv(flag); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		value, ok, err := lookupFlagEnv(flag)
@@ -591,29 +594,62 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 		if !ok {
 			continue
 		}
+		if err := checkFlagEnvValue(flag, envName("PTAH", flag.Name), value); err != nil {
+			return nil, err
+		}
 		if flag.Kind == BoolFlag {
-			// One grammar and one error for every boolean PTAH_* variable, and an
-			// explicitly empty one is a configuration error rather than a silent
-			// "unset". See [ptah.run/internal/envbool] and
-			// stokaro/ptah#1334.
-			parsed, err := envbool.Parse(envName("PTAH", flag.Name), value)
-			if err != nil {
-				return nil, err
-			}
-			if !parsed {
+			if parsed, _ := envbool.Parse(envName("PTAH", flag.Name), value); !parsed {
 				continue
 			}
 		} else if value == "" {
 			continue
 		}
-		if flag.Kind == UintFlag {
-			if _, err := strconv.ParseUint(value, 0, 64); err != nil {
-				return nil, fmt.Errorf("invalid unsigned integer value %q for %s", value, envName("PTAH", flag.Name))
-			}
-		}
 		added = append(added, "--"+flag.Name+"="+value)
 	}
 	return append(added, args...), nil
+}
+
+// checkGivenFlagEnv refuses a value that the variable of a flag given on the
+// command line cannot hold. The flag wins and the value is never used, but a
+// present boolean or unsigned value must parse on every invocation of the verb
+// that recognizes it, or a typo stays dormant until a run leaves the flag out.
+// It reads the variable [lookupFlagEnv] would read without the flag. An empty
+// value of another kind is not refused here: it selects nothing the given flag
+// does not already decide.
+func checkGivenFlagEnv(flag Flag) error {
+	name := envName("PTAH", flag.Name)
+	value, ok := os.LookupEnv(name)
+	if (!ok || value == "") && flag.NativeEnv && flag.NativeName != "" {
+		nativeName := envName("PTAH", flag.NativeName)
+		if native, present := os.LookupEnv(nativeName); present {
+			name, value, ok = nativeName, native, true
+		}
+	}
+	if !ok {
+		return nil
+	}
+	return checkFlagEnvValue(flag, name, value)
+}
+
+// checkFlagEnvValue refuses a value of the variable name that flag cannot
+// hold: a boolean that does not parse, an explicitly empty boolean among them,
+// and an unsigned integer that does not parse. One grammar and one error serve
+// every boolean PTAH_* variable; see [ptah.run/internal/envbool] and
+// stokaro/ptah#1334.
+func checkFlagEnvValue(flag Flag, name, value string) error {
+	switch flag.Kind {
+	case BoolFlag:
+		_, err := envbool.Parse(name, value)
+		return err
+	case UintFlag:
+		if value == "" {
+			return nil
+		}
+		if _, err := strconv.ParseUint(value, 0, 64); err != nil {
+			return fmt.Errorf("invalid unsigned integer value %q for %s", value, name)
+		}
+	}
+	return nil
 }
 
 // CheckEmptyEnv returns the refusal [Map] gives the variable flag reads when it

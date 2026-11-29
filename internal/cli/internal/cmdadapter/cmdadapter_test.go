@@ -577,9 +577,9 @@ func TestForwardCommandMalformedEnvironmentFailsBeforeTargetRun(t *testing.T) {
 	c.Assert(runs, qt.Equals, 0)
 }
 
-func TestForwardCommandExplicitCLIWinsOverMalformedEnvironment(t *testing.T) {
+func TestForwardCommandExplicitCLIWinsOverEnvironment(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("PTAH_DRY_RUN", "notabool")
+	t.Setenv("PTAH_DRY_RUN", "false")
 
 	var dryRun bool
 	var seenDryRun bool
@@ -602,6 +602,31 @@ func TestForwardCommandExplicitCLIWinsOverMalformedEnvironment(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(seenDryRun, qt.IsTrue)
 	c.Assert(runs, qt.Equals, 1)
+}
+
+// The adapter installs the target's bindings, so a value the variable of a
+// typed flag cannot hold is refused before the target runs (stokaro/ptah#6664).
+func TestForwardCommandRefusesMalformedEnvironmentBesideATypedFlag(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("PTAH_DRY_RUN", "notabool")
+
+	var runs int
+	target := &cobra.Command{
+		Use: "target",
+		Run: func(_ *cobra.Command, _ []string) {
+			runs++
+		},
+	}
+	target.Flags().Bool("dry-run", false, "Preview changes")
+	cmd := cmdadapter.NewForwardCommandWithTargetHelp("atlas", "Atlas adapter command", "target", func() *cobra.Command {
+		return target
+	})
+	cmd.SetArgs([]string{"--dry-run"})
+
+	err := cmd.Execute()
+
+	c.Assert(err, qt.ErrorMatches, `invalid boolean value "notabool" for PTAH_DRY_RUN`)
+	c.Assert(runs, qt.Equals, 0)
 }
 
 func newTestTargetCommand(onRun func(string)) *cobra.Command {

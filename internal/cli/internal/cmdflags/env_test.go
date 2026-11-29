@@ -255,9 +255,9 @@ func TestInstallEnvBindingRejectsMalformedValueBeforeCommandHooks(t *testing.T) 
 	c.Assert(calls, qt.HasLen, 0)
 }
 
-func TestInstallEnvBindingExplicitCLIWinsOverMalformedEnvironment(t *testing.T) {
+func TestInstallEnvBindingExplicitCLIWinsOverEnvironment(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("PTAH_DRY_RUN", "notabool")
+	t.Setenv("PTAH_DRY_RUN", "false")
 
 	var dryRun bool
 	var ran bool
@@ -276,6 +276,63 @@ func TestInstallEnvBindingExplicitCLIWinsOverMalformedEnvironment(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	c.Assert(dryRun, qt.IsTrue)
 	c.Assert(ran, qt.IsTrue)
+}
+
+// A typed flag wins over its variable, but the variable is still read: a value
+// that does not parse is refused before the command runs, as it is on a run
+// that leaves the flag out (stokaro/ptah#6664).
+func TestInstallEnvBindingRefusesMalformedEnvironmentBesideATypedFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		value   string
+		args    []string
+		wantErr string
+	}{
+		{
+			name:    "boolean",
+			env:     "PTAH_DRY_RUN",
+			value:   "notabool",
+			args:    []string{"--dry-run=false"},
+			wantErr: `invalid boolean value "notabool" for PTAH_DRY_RUN`,
+		},
+		{
+			name:    "empty boolean",
+			env:     "PTAH_DRY_RUN",
+			args:    []string{"--dry-run"},
+			wantErr: `invalid boolean value "" for PTAH_DRY_RUN`,
+		},
+		{
+			name:    "unsigned integer",
+			env:     "PTAH_LIMIT",
+			value:   "many",
+			args:    []string{"--limit", "2"},
+			wantErr: `invalid unsigned integer value "many" for PTAH_LIMIT`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(test.env, test.value)
+			var ran bool
+			cmd := &cobra.Command{
+				Use: "run",
+				Run: func(_ *cobra.Command, _ []string) {
+					ran = true
+				},
+			}
+			cmd.Flags().Bool("dry-run", false, "Preview changes")
+			cmd.Flags().Uint("limit", 0, "Apply at most this many")
+			cmdflags.InstallEnvBinding("PTAH", cmd)
+			cmd.SetArgs(test.args)
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(ran, qt.IsFalse)
+		})
+	}
 }
 
 func TestInstallEnvBindingAppliesInheritedPersistentFlag(t *testing.T) {
