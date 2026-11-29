@@ -17,7 +17,12 @@ An internal panic recovered by Ptah's process boundary still exits `2`. An
 interrupt is a runtime failure there as well, so a canceled `ptah-compat`
 command exits `1` rather than reporting a signal status: a surface that
 promises two codes does not grow a third one because the operator pressed
-Ctrl-C.
+Ctrl-C. The exception is `ptah-compat migrate drift` under
+`PTAH_ATLAS_MIGRATE_DRIFT=1`, a verb the community binary does not have. It
+exits with the statuses of `ptah migrations drift`, an interrupt included:
+`1` for drift, `2` for a run that could not decide, and `130` or `143` when a
+signal stopped it, so a pipeline that reads `1` as drift does not read a check
+that never ran as drift.
 
 ## Why a Command Failed
 

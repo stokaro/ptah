@@ -302,6 +302,16 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	if err := refuseOneDatabaseForEveryTarget(cmd, configs); err != nil {
 		return err
 	}
+	// Over an env's targets, standard error names the target each line is
+	// about, the migrator's log records included, so it is in place before
+	// the log starts.
+	var diagnostics *targetDiagnostics
+	if collection(configs) {
+		stderr := cmd.ErrOrStderr()
+		diagnostics = newTargetDiagnostics(stderr)
+		cmd.SetErr(diagnostics)
+		defer cmd.SetErr(stderr)
+	}
 
 	// Warnings and errors only: every Info record the migrator writes narrates
 	// an apply, and with writes suppressed an empty database reads as "[DRY
@@ -317,8 +327,9 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	observability.ShareWithRun(cmd.Context())
 
 	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability}
-	if collection(configs) {
-		return run.targets(configs, out)
+	if diagnostics != nil {
+		run.unmatched = &unmatchedExcludes{}
+		return run.targets(configs, out, diagnostics)
 	}
 	// The project binds a migration directory it rendered, such as a
 	// data.template_dir, to the context the target runs under, so the context
@@ -381,13 +392,14 @@ type driftRun struct {
 	raw             options
 	integrityPolicy migrationintegrity.Policy
 	observability   *cliobs.Runtime
+	// unmatched collects the Exclude selectors each target matched nothing
+	// of, over an env's targets. Nil in a run over one target, which warns
+	// for them as soon as its comparison applies them.
+	unmatched *unmatchedExcludes
 }
 
 // targetResult is the report a run over one target made.
 type targetResult struct {
-	// dbURL is the database the target names once the flags and the project
-	// resolve it. It is set when the run failed after resolving it, too.
-	dbURL    string
 	document Document
 	codecs   schemaext.Registry
 	// status is what the comparison found, as [exitStatus] gives it.
@@ -396,11 +408,11 @@ type targetResult struct {
 
 // target runs the report over one project config, under ctx, the context
 // that config's migration directory is bound to. It returns an error when it
-// made no comparison, and the result names the target's database either way.
+// made no comparison.
 func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (targetResult, error) {
 	cmd := r.cmd
 	opts := resolveProjectOptions(cmd, r.raw, projectCfg)
-	result := targetResult{dbURL: opts.dbURL}
+	var result targetResult
 	set, err := parseSettings(cmd, opts, projectCfg)
 	if err != nil {
 		return result, err
@@ -472,11 +484,13 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		WithObserver(r.observability.Observer())
 
 	metadataTables := revisiontable.Configured(string(set.revisionFormat), opts.migrationsTable)
+	selection := atlasschema.LiveSelection{Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr()}
+	if r.unmatched != nil {
+		selection.Unmatched = r.unmatched.record(excludeSources)
+	}
 	check := driftgate.New(driftgate.Options{
-		ShadowURL: shadowURL,
-		Selection: atlasschema.LiveSelection{
-			Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr(),
-		},
+		ShadowURL:      shadowURL,
+		Selection:      selection,
 		ConnectTimeout: set.connectTimeout,
 		Runtime:        runtime,
 		Conn:           conn,
@@ -550,6 +564,10 @@ type TargetsDocument struct {
 	// Env is the env the run selected.
 	Env     string   `json:"env"`
 	Targets []Target `json:"targets"`
+	// Error is why the run stopped before it reported every target, such as
+	// the operator canceling it. Targets then lists the targets it finished.
+	// It is absent from a run that reported every target.
+	Error *errorkind.Report `json:"error,omitempty"`
 }
 
 // Target is the report over one target of a [TargetsDocument].
@@ -575,16 +593,31 @@ type Target struct {
 // targets runs the report over every target the env expands to, in order. A
 // target that drifted, could not be compared, or failed does not stop the
 // run: each is reported, and the run exits with the most serious status any
-// target had. Only the operator stopping the run stops it early.
-func (r driftRun) targets(configs []projectconfig.Config, out *report) error {
-	document := TargetsDocument{ContractVersion: ContractVersion, Command: Command, Env: configs[0].EnvName}
+// target had. Only the operator stopping the run stops it early, and a JSON
+// run stopped that way still prints the targets it finished, with the reason
+// it stopped as the document's error. Each line a target writes to
+// diagnostics begins with the target's heading.
+func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnostics *targetDiagnostics) error {
+	document := TargetsDocument{
+		ContractVersion: ContractVersion, Command: Command, Env: configs[0].EnvName,
+		Targets: make([]Target, 0, len(configs)),
+	}
 	for _, projectCfg := range configs {
 		ctx := dbcli.WithProjectMigrationDirectory(r.cmd.Context(), projectCfg)
+		entry := Target{
+			Instance: projectCfg.EnvInstance,
+			URL:      dburldisplay.Format(resolveProjectOptions(r.cmd, r.raw, projectCfg).dbURL),
+		}
+		diagnostics.begin(targetHeading(document.Env, entry.Instance, entry.URL))
 		result, err := r.target(ctx, projectCfg)
+		diagnostics.end()
 		if err != nil && r.cmd.Context().Err() != nil {
+			document.Error = errorkind.NewReport(dburldisplay.RedactRecordedError(ctx, err))
+			if writeErr := out.writeStopped(document); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
 			return err
 		}
-		entry := Target{Instance: projectCfg.EnvInstance, URL: dburldisplay.Format(result.dbURL)}
 		if err == nil {
 			entry.Report, err = out.encode(ctx, result.document, result.codecs)
 		}
@@ -602,6 +635,7 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report) error {
 			return writeErr
 		}
 	}
+	r.unmatched.warn(diagnostics)
 	if err := out.writeTargets(document); err != nil {
 		return err
 	}
@@ -857,14 +891,7 @@ func (r *report) writeTarget(env string, target Target, document Document) error
 		return nil
 	}
 	r.written = true
-	heading := fmt.Sprintf("Env %q", env)
-	if target.Instance > 0 {
-		heading = fmt.Sprintf("Instance %d of env %q", target.Instance, env)
-	}
-	if target.URL != "" {
-		heading += ": " + target.URL
-	}
-	if _, err := fmt.Fprintf(r.out, "%s\n", heading); err != nil {
+	if _, err := fmt.Fprintf(r.out, "%s\n", targetHeading(env, target.Instance, target.URL)); err != nil {
 		return err
 	}
 	if target.Error != nil {
@@ -898,6 +925,17 @@ func (r *report) writeTargets(document TargetsDocument) error {
 	_, err := fmt.Fprintf(r.out, "Summary: %d %s: %d without drift, %d with drift, %d not compared.\n",
 		len(document.Targets), noun, count.clean, count.drifted, count.failed)
 	return err
+}
+
+// writeStopped closes a run over an env's targets that stopped before it
+// reported every target: the JSON document of the targets it finished, which
+// names why it stopped. A text run has reported each finished target already,
+// and the root reports why it stopped.
+func (r *report) writeStopped(document TargetsDocument) error {
+	if !r.json {
+		return nil
+	}
+	return r.writeTargets(document)
 }
 
 func (r *report) writeFailure(err error) error {

@@ -92,7 +92,9 @@ list of `ptah.yaml`, or of the `atlas.hcl` env. An `atlas.hcl`
 replaces the env's list, for this report as for `ptah migrations up`, so the
 report and the check before an apply leave out the same objects. A selector
 that matches nothing in the database or in the replayed history is a warning
-on standard error, and the report goes on.
+on standard error, and the report goes on. Over the targets of an env the
+warning comes once, after the last target, for a selector that matched nothing
+on any target, since one that matched on a target took effect there.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL" --exclude audit_log
@@ -256,6 +258,11 @@ Summary: 2 targets: 1 without drift, 0 with drift, 1 not compared.
 The run exits with the most serious status of any target: 2 when a target
 could not be compared, otherwise 1 when a target drifted, otherwise 0.
 
+Each line a target writes to standard error, a warning or a note, begins with
+the target's heading, as in
+`Instance 2 of env "tenants": postgres://db2.example/app: Warning: ...`, so it
+names the database it is about.
+
 With `--json` the run prints one document with the `env` it selected and a
 `targets` list. Each entry holds:
 
@@ -263,6 +270,11 @@ With `--json` the run prints one document with the `env` it selected and a
 - `url`: the target database, with its password and secret parameters hidden;
 - `exit_code`: the status a run over that target alone exits with;
 - `report`: the document that run prints, or `error`, the reason it made none.
+
+A run stopped before it reported every target, such as one canceled with
+SIGINT or SIGTERM, still prints the document: `targets` lists the targets it
+finished, and an `error` beside `targets` says why it stopped. It exits with
+the interrupt's status.
 
 The run of the text example above prints:
 
@@ -300,7 +312,8 @@ The run of the text example above prints:
 
 `contract_version` 1 covers the report over one database, which carries
 `check`; the report over the targets of an env, which carries `targets` and no
-`check`; and the failure document, which carries `error` and no `check`.
+`check`, and `error` too when the run stopped early; and the failure document,
+which carries `error` and no `check` or `targets`.
 
 A `for_each` env whose `name` selects one instance prints this shape too, so a
 script reads the same document however many targets the env holds.
@@ -426,8 +439,9 @@ The run exits with the statuses `ptah migrations drift` gives: 0 when every
 database matches its history, 1 when one differs and every one could be
 compared, and 2 for a run that could not decide. A lock the report could not
 take, a target it could not compare, and a refused flag or setting all exit 2.
-Every other `ptah-compat` command gives every failure status 1, as the
-community CLI does. The community CLI has no `migrate drift`, so this status
+An interrupted run exits 130 for SIGINT and 143 for SIGTERM, as the native
+report does. Every other `ptah-compat` command gives every failure status 1,
+an interrupt included, as the community CLI does. The community CLI has no `migrate drift`, so this status
 costs it nothing, and it keeps a pipeline that reads 1 as drift from reading a
 check that never ran as drift.
 

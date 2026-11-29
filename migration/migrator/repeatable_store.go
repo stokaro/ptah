@@ -70,9 +70,12 @@ func (m *Migrator) repeatableIdentity() string {
 
 // readRepeatableRows reads the record, keyed by identity. A database that has
 // no record yet has no rows: the table is created by the first run that has
-// repeatable work, so a status or a dry run never creates it. A record table
+// repeatable work, so a status or a dry run never creates it. A table of the
+// record's name that lacks a column of the record answers a
+// [notRepeatableRecordError], which each caller decides about. A record table
 // another role owns is refused before it is read, as the revision table is,
-// because a SELECT on it can run what its owner attached to it.
+// because a SELECT on it can run what its owner attached to it; when it also
+// lacks a column, the [notRepeatableRecordError] carries that refusal.
 func (m *Migrator) readRepeatableRows(ctx context.Context) (map[string]repeatableRow, error) {
 	if store, err := m.conn.RepeatableStore(); err != nil || store != nil {
 		if err != nil {
@@ -89,8 +92,20 @@ func (m *Migrator) readRepeatableRows(ctx context.Context) (map[string]repeatabl
 	if !exists {
 		return rows, nil
 	}
+	shape := m.refuseIncompleteRepeatableRecord(ctx, name)
+	notRecord, incomplete := errors.AsType[*notRepeatableRecordError](shape)
+	if shape != nil && !incomplete {
+		return nil, shape
+	}
 	if err := m.refuseForeignMetadataTable(ctx, name); err != nil {
+		if incomplete {
+			notRecord.foreign = err
+			return nil, notRecord
+		}
 		return nil, err
+	}
+	if shape != nil {
+		return nil, shape
 	}
 	// A status reads every row and needs no body, so the query asks only
 	// whether one is kept. An empty body is kept too: it is not NULL.
@@ -107,6 +122,96 @@ func (m *Migrator) readRepeatableRows(ctx context.Context) (map[string]repeatabl
 		rows[row.identity] = row
 	}
 	return rows, nil
+}
+
+// repeatableRecordColumns are the columns of the record of repeatable
+// migrations: the ones [Migrator.readRepeatableRows] selects, which every
+// engine's DDL for the record creates.
+var repeatableRecordColumns = []string{
+	"identity", "checksum", "state", "attempt_checksum", "attempt_order", "transactional",
+	"run_id", "attempted_at", "applied_at", "error", "body",
+}
+
+// notRepeatableRecordError reports a table of the record's name that lacks a
+// column of the record. No run wrote it, so it is somebody else's table.
+type notRepeatableRecordError struct {
+	table  string
+	column string
+	// foreign is the refusal of a table another role owns. A run that keeps
+	// the record reports it in place of the missing column, since adding the
+	// column would not make the table one the run may use.
+	foreign error
+}
+
+// Unwrap returns the refusal of the table's owner, nil when the run's role
+// owns the table.
+func (e *notRepeatableRecordError) Unwrap() error {
+	return e.foreign
+}
+
+func (e *notRepeatableRecordError) Error() string {
+	if e.foreign != nil {
+		return e.foreign.Error()
+	}
+	return fmt.Sprintf("%s is not a record of repeatable migrations: it has no column %s. Repeatable migrations "+
+		"keep their record in a table of that name, so rename the table or move it to another schema", e.table, e.column)
+}
+
+// isNotRepeatableRecord reports whether err is a [notRepeatableRecordError].
+// A reader that only asks what the record holds reads such a table as no
+// record; a run that keeps the record refuses it.
+func isNotRepeatableRecord(err error) bool {
+	_, ok := errors.AsType[*notRepeatableRecordError](err)
+	return ok
+}
+
+// refuseIncompleteRepeatableRecord refuses the table name, which exists, when
+// it lacks a column of [repeatableRecordColumns]. A table is the record only
+// with all of them: one column alone, the key among them, is a shape a user
+// table can have, and reading it as the record fails on the first column it
+// lacks, where the table is any other table to a run that keeps no record.
+func (m *Migrator) refuseIncompleteRepeatableRecord(ctx context.Context, name string) error {
+	for _, column := range repeatableRecordColumns {
+		has, err := m.metadataColumnExists(ctx, name, column)
+		if err != nil {
+			return fmt.Errorf("failed to read the columns of %s: %w", m.repeatableTable(), err)
+		}
+		if !has {
+			return &notRepeatableRecordError{table: m.repeatableTable(), column: column}
+		}
+	}
+	return nil
+}
+
+// HoldsRepeatableRecord reports whether the database holds the record of
+// repeatable migrations this migrator keeps: a table of the record's name with
+// every column of the record. A table of that name that lacks one of them is
+// somebody else's and reads false, as an absent table does.
+//
+// It reads false without asking the database where the migrator keeps no
+// record in a table of its connection: under
+// [Migrator.WithoutRepeatableRecord], on an engine Ptah keeps no record on,
+// and on a connection that keeps it in a provider's store.
+func (m *Migrator) HoldsRepeatableRecord(ctx context.Context) (bool, error) {
+	if m.refuseRepeatablesHere() != nil {
+		return false, nil
+	}
+	if store, err := m.conn.RepeatableStore(); err != nil || store != nil {
+		return false, err
+	}
+	name := m.repeatableTableName()
+	exists, err := m.metadataTableExists(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to read the repeatable migration record: %w", err)
+	}
+	if !exists {
+		return false, nil
+	}
+	err = m.refuseIncompleteRepeatableRecord(ctx, name)
+	if isNotRepeatableRecord(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // scanRepeatableRow reads one row of the record.

@@ -33,6 +33,12 @@ import (
 // dir, and returns the document and the run.
 func targetsRun(c *qt.C, dir, shadow string, urls ...string) (migrationsdrift.TargetsDocument, clirun.Result) {
 	c.Helper()
+	return targetsRunWith(c, dir, shadow, urls)
+}
+
+// targetsRunWith is targetsRun with extra flags for the report.
+func targetsRunWith(c *qt.C, dir, shadow string, urls []string, extra ...string) (migrationsdrift.TargetsDocument, clirun.Result) {
+	c.Helper()
 	quoted := make([]string, len(urls))
 	for i, url := range urls {
 		quoted[i] = strconv.Quote(url)
@@ -44,8 +50,9 @@ func targetsRun(c *qt.C, dir, shadow string, urls ...string) (migrationsdrift.Ta
 		"  url      = each.value\n"+
 		"  dev      = "+strconv.Quote(shadow)+"\n"+
 		"}\n"), 0o600), qt.IsNil)
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute},
-		"migrations", "drift", "--json", "--config", project, "--env", "tenants", "--migrations-dir", dir)
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}, append([]string{
+		"migrations", "drift", "--json", "--config", project, "--env", "tenants", "--migrations-dir", dir,
+	}, extra...)...)
 	var got migrationsdrift.TargetsDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &got), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -159,6 +166,51 @@ func TestMigrationsDriftE2E_FailurePathReportsATargetItCannotOpenAndGoesOn(t *te
 			c.Assert(again.Targets[0].ExitCode, qt.Equals, 0)
 			c.Assert(targetReport(c, again.Targets[0]).Check.Outcome, qt.Equals, migrator.DriftClean)
 			c.Assert(drifted.nicknameColumns(c), qt.Equals, 0)
+		})
+	}
+}
+
+// A selector that matched on one target took effect there, so the run over
+// the env does not warn about it, though the other database holds nothing it
+// names. Each database's catalog decides whether the selector matched.
+func TestMigrationsDriftE2E_HappyPathKeepsQuietOfASelectorOneTargetMatched(t *testing.T) {
+	for _, engine := range driftEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newDriftRun(c, engine, "1", "CREATE TABLE drift_scratch (id INT)")
+			plain := newDriftRun(c, engine, "1")
+
+			got, result := targetsRunWith(c, plain.dir, plain.shadow, []string{scratch.target, plain.target},
+				"--exclude", "drift_scratch")
+
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
+			c.Assert(result.Stderr, qt.Equals, "")
+			c.Assert(got.Targets, qt.HasLen, 2)
+			c.Assert(targetReport(c, got.Targets[0]).Check.Outcome, qt.Equals, migrator.DriftClean)
+			c.Assert(targetReport(c, got.Targets[1]).Check.Outcome, qt.Equals, migrator.DriftClean)
+			c.Assert(scratch.scalar(c, scratch.target, engine.tables), qt.Equals,
+				plain.scalar(c, plain.target, engine.tables)+1)
+		})
+	}
+}
+
+// A selector no target matched took effect nowhere: the run warns about it
+// once, after the last target, rather than once for each target.
+func TestMigrationsDriftE2E_HappyPathWarnsOnceOfASelectorNoTargetMatched(t *testing.T) {
+	for _, engine := range driftEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			first, second := newDriftRun(c, engine, "1"), newDriftRun(c, engine, "1")
+
+			got, result := targetsRunWith(c, first.dir, first.shadow, []string{first.target, second.target},
+				"--exclude", "drift_scratch")
+
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
+			c.Assert(result.Stderr, qt.Equals,
+				`Warning: the --exclude selection matched no objects on any target: "drift_scratch".`+"\n")
+			c.Assert(got.Targets, qt.HasLen, 2)
+			c.Assert(first.scalar(c, first.target, engine.tables), qt.Equals,
+				second.scalar(c, second.target, engine.tables))
 		})
 	}
 }

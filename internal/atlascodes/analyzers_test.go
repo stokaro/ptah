@@ -53,7 +53,8 @@ func TestSuppressedBy(t *testing.T) {
 			"security/disable-row-level-security", "security/no-force-row-level-security",
 		}},
 		{name: "data dependent analyzer", selector: "data_depend", want: []string{
-			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/set-not-null",
+			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/add-unique-index",
+			"data-dependent/set-not-null",
 		}},
 		{name: "concurrent index analyzer", selector: "concurrent_index", want: []string{"locking/create-index", "transaction/concurrent-index"}},
 		{name: "incompatible analyzer", selector: "incompatible", want: []string{"rollout/drop-column", "rollout/drop-table", "rollout/rename"}},
@@ -71,6 +72,27 @@ func TestSuppressedBy(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(atlascodes.SuppressedBy(row.selector), qt.DeepEquals, row.want)
+		})
+	}
+}
+
+// TestMapped pins the rules the strict profile runs, which are the rules an
+// identity maps. data-dependent/set-not-null is the rule the MF104 row claims:
+// without its identity the strict profile skips it.
+func TestMapped(t *testing.T) {
+	rows := []struct {
+		name string
+		want bool
+	}{
+		{name: "data-dependent/set-not-null", want: true},
+		{name: "data-dependent/add-unique-index", want: true},
+		{name: "destructive/drop-object", want: false},
+		{name: "file-form/empty-migration", want: false},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(atlascodes.Mapped(row.name), qt.Equals, row.want)
 		})
 	}
 }

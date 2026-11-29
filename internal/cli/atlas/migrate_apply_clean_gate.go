@@ -36,10 +36,12 @@ type atlasMigrateApplyRefusalOperands struct {
 	keepsRepeatables bool
 }
 
-// atlasCleanGateKeepsRepeatables reports whether the not-clean gate leaves out
-// the record of repeatable migrations beside the revision table. It does on a
-// run that reads R__ files as repeatable migrations, which writes that record,
-// and nowhere else.
+// atlasCleanGateKeepsRepeatables reports whether the not-clean gate may leave
+// out the record of repeatable migrations beside the revision table. It may on
+// a run that reads R__ files as repeatable migrations, which writes that
+// record, and nowhere else. The gate then leaves the table out only when it is
+// the record, with every column of it; a table of that name without them is
+// somebody else's.
 //
 // Every other run counts a table of that name as the pinned binary does, which
 // never creates one; leaving it out there would judge clean a database the
@@ -153,6 +155,14 @@ func checkConnectedDatabaseClean(ctx context.Context, operands atlasMigrateApply
 		return operands.cleanScope.err
 	}
 	scope := operands.cleanScope.scope.ForRevisions(operands.plan.RevisionTable())
-	scope.KeepsRepeatables = operands.keepsRepeatables
+	if operands.keepsRepeatables {
+		// Only the record is this run's. A table of its name without the
+		// record's columns is somebody else's, and counts.
+		holds, err := operands.plan.HoldsRepeatableRecord(ctx)
+		if err != nil {
+			return err
+		}
+		scope.KeepsRepeatables = holds
+	}
 	return scope.Refusal()
 }

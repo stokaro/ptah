@@ -36,6 +36,11 @@ type StatusOptions struct {
 	// [migrator.WithAtlasRepeatableMigrations]. The caller sets it only for a
 	// directory it reads in that layout.
 	Repeatables bool
+	// NoRepeatableRecord makes the run keep no record of repeatable
+	// migrations and never read one, as the community binary, which has none:
+	// a table of the record's name is any other table. The strict policy sets
+	// it; see [migrator.Migrator.WithoutRepeatableRecord].
+	NoRepeatableRecord bool
 	// StringLinearity reports a pending file as out of order by its name and
 	// version string, as the community binary does; see
 	// [migrator.Migrator.WithAtlasStringLinearity].
@@ -88,6 +93,9 @@ func Status(ctx context.Context, conn *dbschema.DatabaseConnection, opts StatusO
 		WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 	if opts.StringLinearity {
 		mig = mig.WithAtlasStringLinearity()
+	}
+	if opts.NoRepeatableRecord {
+		mig = mig.WithoutRepeatableRecord()
 	}
 	snapshot, err := mig.GetMigrationStatusSnapshot(ctx)
 	if err != nil {

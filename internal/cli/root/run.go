@@ -34,6 +34,19 @@ import (
 // logger; see [rundiag], [rundiag.UseLogger], [cmdutil.SetDiagnosticsListing]
 // and [cliobs.JSONLog].
 func RunContext(ctx context.Context, cmd *cobra.Command, args ...string) int {
+	return runContext(ctx, cmd, args...).code
+}
+
+// runStatus is how a run ended: the status a process would exit with, and
+// whether the command declared that status as a contract of its own; see
+// [exitcode.Owned].
+type runStatus struct {
+	code  int
+	owned bool
+}
+
+// runContext is [RunContext] reporting whether the command owns the status.
+func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStatus {
 	ctx = dburldisplay.WithErrorRedaction(ctx)
 	report := rundiag.New(rundiag.Options{
 		Stream: cmd.ErrOrStderr(), Listing: cmdutil.DiagnosticsListing(cmd), Records: cliobs.JSONLog(),
@@ -43,7 +56,7 @@ func RunContext(ctx context.Context, cmd *cobra.Command, args ...string) int {
 	cmd.SetContext(rundiag.With(ctx, report))
 
 	if err := executeWithRecovery(cmd); err != nil {
-		return exitcode.Code(err, 2)
+		return runStatus{code: exitcode.Code(err, 2), owned: exitcode.IsOwned(err)}
 	}
-	return 0
+	return runStatus{}
 }

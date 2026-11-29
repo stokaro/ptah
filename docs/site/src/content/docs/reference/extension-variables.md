@@ -421,7 +421,7 @@ and `migrate status` read the file as a
 which runs after the versioned files and again whenever its content changes.
 `atlas.sum` is the same either way. Unset over a database whose record of
 repeatable migrations holds a row, `migrate apply` and `migrate status` refuse
-and say to set it. While it is set, `migrate down` refuses a directory that
+and say to set it, except in strict mode, which reads no record. While it is set, `migrate down` refuses a directory that
 holds an `R__` file, and `migrate diff` and `migrate lint` say on stderr that
 they read such a file as the version `R`. The community CLI has no
 re-run-on-change semantics, so strict mode refuses the enabled value.

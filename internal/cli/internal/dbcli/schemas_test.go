@@ -20,7 +20,6 @@ func TestParseSchemas_HappyPath(t *testing.T) {
 		{name: "nothing", raw: "", want: nil},
 		{name: "bare fields are trimmed", raw: " a , b ", want: []string{"a", "b"}},
 		{name: "a blank bare field is left out", raw: "a,,b, ,", want: []string{"a", "b"}},
-		{name: "a field of only commas names nothing", raw: ",", want: make([]string, 0)},
 		{name: "a quoted leading space", raw: `" a"`, want: []string{" a"}},
 		{name: "a quoted trailing space", raw: `"a "`, want: []string{"a "}},
 		{name: "a quoted name beside its bare spelling", raw: `" a",a," a"`, want: []string{" a", "a"}},
@@ -44,7 +43,8 @@ func TestParseSchemas_HappyPath(t *testing.T) {
 
 // A malformed value is refused rather than read as some other list, and a
 // quoted field that names no schema is refused rather than left out, since an
-// empty selection widens the read.
+// empty selection widens the read. A value whose fields are all blank names no
+// schema either, and is refused rather than read as no selection.
 func TestParseSchemas_FailurePath(t *testing.T) {
 	for _, test := range []struct {
 		name, raw, wantErr string
@@ -55,6 +55,10 @@ func TestParseSchemas_FailurePath(t *testing.T) {
 		{name: "a line break", raw: "a\nb", wantErr: `invalid schema list "a\\nb": a schema list is one line`},
 		{name: "a quoted empty field", raw: `a,""`, wantErr: `invalid schema list "a,\\"\\"": the quoted field "" names no schema`},
 		{name: "a quoted blank field", raw: `" "`, wantErr: `invalid schema list "\\" \\"": the quoted field " " names no schema`},
+		{name: "a comma", raw: ",", wantErr: `invalid schema list ",": every field is blank, so the list names no schema`},
+		{name: "blank fields around a comma", raw: " , ", wantErr: `invalid schema list " , ": every field is blank, so the list names no schema`},
+		{name: "a tab and a comma", raw: "\t,\t", wantErr: `invalid schema list "\\t,\\t": every field is blank, so the list names no schema`},
+		{name: "only white space", raw: " ", wantErr: `invalid schema list " ": every field is blank, so the list names no schema`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

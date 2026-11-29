@@ -81,8 +81,9 @@ var identities = []Identity{
 	{Name: "integrity/drop-check", Engine: "", Analyzer: AnalyzerPtah, Code: "CD102"},
 	{Name: "integrity/drop-primary-key", Engine: "", Analyzer: AnalyzerPtah, Code: "CD103"},
 	{Name: "data-dependent/add-not-null-column", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF103"},
+	{Name: "data-dependent/set-not-null", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF104"},
 	{Name: "rollout/rename", Engine: "", Analyzer: AnalyzerPtah, Code: "BC101"},
-	{Name: "data-dependent/add-unique-index", Engine: "", Analyzer: AnalyzerPtah, Code: "MF101"},
+	{Name: "data-dependent/add-unique-index", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF101"},
 	{Name: "data-dependent/rebuild-index-as-unique", Engine: "", Analyzer: AnalyzerPtah, Code: "MF102"},
 	{Name: "naming/schema-name", Engine: "", Analyzer: AnalyzerPtah, Code: "NM101"},
 	{Name: "naming/table-name", Engine: "", Analyzer: AnalyzerPtah, Code: "NM102"},
@@ -186,15 +187,16 @@ func Mapped(name string) bool {
 	return slices.ContainsFunc(identities, func(identity Identity) bool { return identity.Name == name })
 }
 
-// NamesFor returns the Ptah rules that report the Atlas check code, as the
-// check's row names them, and nothing for a code no Ptah rule reports. A
-// code selector matches the code exactly: `DS` and `D` are not families.
+// NamesFor returns the Ptah rules that report the Atlas check code's hazard,
+// as the check's row names them, the related ones that print it under another
+// identifier included, and nothing for a code no Ptah rule reports. A code
+// selector matches the code exactly: `DS` and `D` are not families.
 func NamesFor(code string) []string {
 	check, ok := checkFor(code)
 	if !ok {
 		return nil
 	}
-	return slices.Clone(check.PtahRules)
+	return slices.Concat(check.PtahRules, check.RelatedRules)
 }
 
 // analyzerRules are the Ptah rules each Atlas analyzer covers.
@@ -215,6 +217,7 @@ var analyzerRules = map[string][]string{
 		"security/no-force-row-level-security"},
 	AnalyzerDataDependent: {"correctness/immutable-calls-volatile",
 		"data-dependent/add-not-null-column",
+		"data-dependent/add-unique-index",
 		"data-dependent/set-not-null"},
 	AnalyzerConcurrentIndex: {"locking/create-index",
 		"transaction/concurrent-index"},

@@ -281,7 +281,9 @@ type Migrator struct {
 	migrationLockName       string
 	migrationLockTimeout    time.Duration
 	migrationLockSkipped    bool
-	initialized             bool
+	// repeatableRecordDisowned is set by [Migrator.WithoutRepeatableRecord].
+	repeatableRecordDisowned bool
+	initialized              bool
 	// initializedDryRun records the writer's dry-run mode at the time
 	// initialized was set, so the memoized state is never reused across a
 	// mode change.

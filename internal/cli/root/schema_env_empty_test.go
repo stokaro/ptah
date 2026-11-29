@@ -126,3 +126,72 @@ func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// namelessSchemaFlagValues are the values of --schemas that name no schema
+// once split on commas and trimmed. The empty value is not among them: typed,
+// it selects what leaving the flag out does, as the help says.
+var namelessSchemaFlagValues = []string{",", " , ", " ", "\t,\t"}
+
+// TestNativeSchemasFlagNamingNoSchema_FailurePath pins that a --schemas value
+// naming no schema is refused before the verb opens the database, as its
+// variable is. Read as no selection, `migrations plan --schemas ,` planned a
+// DROP TABLE for every table of every schema the URL reaches. The database
+// file a SQLite connection would create is not there afterwards.
+func TestNativeSchemasFlagNamingNoSchema_FailurePath(t *testing.T) {
+	verbs := []struct {
+		name string
+		args func(dir, url string) []string
+	}{
+		{name: "schema apply", args: func(dir, url string) []string {
+			return []string{"schema", "apply", "--db-url", url, "--schema-file", filepath.Join(dir, "schema.sql"), "--auto-approve"}
+		}},
+		{name: "migrations plan", args: func(dir, url string) []string {
+			return []string{"migrations", "plan", "--db-url", url, "--schema-file", filepath.Join(dir, "schema.sql")}
+		}},
+		{name: "schema inspect", args: func(_, url string) []string {
+			return []string{"schema", "inspect", "--db-url", url}
+		}},
+		{name: "db read", args: func(_, url string) []string {
+			return []string{"db", "read", "--db-url", url}
+		}},
+	}
+	for _, verb := range verbs {
+		for _, value := range namelessSchemaFlagValues {
+			t.Run(verb.name+" "+strconv.Quote(value), func(t *testing.T) {
+				c := qt.New(t)
+				unsetSchemaVariables(c)
+				dir := c.TempDir()
+				c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte("CREATE TABLE t (id INTEGER);\n"), 0o600), qt.IsNil)
+				target := filepath.Join(dir, "target.db")
+
+				stdout, _, err := executeRootCommand(append(verb.args(dir, "sqlite://"+filepath.ToSlash(target)), "--schemas", value)...)
+
+				c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta("invalid schema list "+strconv.Quote(value)+
+					": every field is blank, so the list names no schema"))
+				c.Assert(stdout, qt.Equals, "")
+				c.Assert(target, qt.Not(qt.Satisfies), fileExists)
+			})
+		}
+	}
+}
+
+// TestNativeSchemasFlag_HappyPath is the control: a --schemas value naming a
+// schema, and an empty one, let `schema apply` run.
+func TestNativeSchemasFlag_HappyPath(t *testing.T) {
+	for _, value := range []string{"main", ""} {
+		t.Run(strconv.Quote(value), func(t *testing.T) {
+			c := qt.New(t)
+			unsetSchemaVariables(c)
+			dir := c.TempDir()
+			schemaFile := filepath.Join(dir, "schema.sql")
+			c.Assert(os.WriteFile(schemaFile, []byte("CREATE TABLE t (id INTEGER);\n"), 0o600), qt.IsNil)
+
+			stdout, stderr, err := executeRootCommand("schema", "apply",
+				"--db-url", "sqlite://"+filepath.ToSlash(filepath.Join(dir, "target.db")),
+				"--schema-file", schemaFile, "--auto-approve", "--schemas", value)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s%s", stdout, stderr))
+			c.Assert(filepath.Join(dir, "target.db"), qt.Satisfies, fileExists)
+		})
+	}
+}

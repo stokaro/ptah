@@ -41,6 +41,12 @@ type LiveSelection struct {
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing on either side. Nil writes no warning.
 	Diagnostics io.Writer
+	// Unmatched, when set, receives the Exclude selectors that matched nothing
+	// on either side, in place of the warning on Diagnostics. A run over
+	// several targets collects one report per target and warns once, for the
+	// selectors no target matched, since a selector that matched on one
+	// target took effect ([atlasfilter.UnmatchedAcrossStates]).
+	Unmatched func(atlasfilter.ExcludeReport)
 	// Names is the connection to the target, which answers how its catalog
 	// compares the names the selectors meet, on a target whose catalog
 	// compares them: SQL Server. Nil answers nothing, and a selection there
@@ -142,12 +148,15 @@ func (s LiveSelection) applyCounted(
 	if err != nil {
 		return nil, nil, err
 	}
-	reportUnmatchedExclude(
-		s.Diagnostics,
-		atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
-		s.ExcludeSources,
-		atlasfilter.StoredSpellings(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
-	)
+	unmatched := atlasfilter.ExcludeReport{
+		Unmatched: atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
+		Stored:    atlasfilter.StoredSpellings(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
+	}
+	if s.Unmatched != nil {
+		s.Unmatched(unmatched)
+	} else {
+		reportUnmatchedExclude(s.Diagnostics, unmatched.Unmatched, s.ExcludeSources, unmatched.Stored)
+	}
 	if emptySelection(scoped.currentErr) && emptySelection(scoped.desiredErr) && on.empty == refuseEmpty {
 		return nil, nil, scoped.currentErr
 	}

@@ -495,7 +495,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `data-dependent/set-not-null` | a nullable column made NOT NULL meets the rows the table already holds: MySQL, MariaDB, SQL Server and ClickHouse fail on a row holding NULL or rewrite it to the type's default, and Spanner validates every existing row in a schema change, which a NULL fails and leaves the column nullable | both | — |
+| `data-dependent/set-not-null` | a nullable column made NOT NULL meets the rows the table already holds: MySQL, MariaDB, SQL Server and ClickHouse fail on a row holding NULL or rewrite it to the type's default, and Spanner validates every existing row in a schema change, which a NULL fails and leaves the column nullable | both | `MF104` |
 
 </div>
 
@@ -743,6 +743,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | `integrity/drop-check` | `CD102` | all |
 | `integrity/drop-primary-key` | `CD103` | all |
 | `data-dependent/add-not-null-column` | `MF103` | all |
+| `data-dependent/set-not-null` | `MF104` | mysql, mariadb, clickhouse, sqlserver, spanner |
 | `rollout/rename` | `BC101` | all |
 | `data-dependent/add-unique-index` | `MF101` | all |
 | `data-dependent/rebuild-index-as-unique` | `MF102` | all |
@@ -816,18 +817,18 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 
 | Atlas check | Meaning | Ptah rule and status |
 | --- | --- | --- |
-| `DS101` | schema was dropped | `destructive/drop-object`<br>covered |
+| `DS101` | schema was dropped | `destructive/drop-object` (under its own name)<br>covered — reported under the Ptah rule's own name, which also covers roles and other stateful objects |
 | `DS102` | table was dropped | `destructive/drop-table`<br>covered |
 | `DS103` | non-virtual column was dropped | `destructive/drop-column`<br>covered |
 | `MF101` | adding a unique index to an existing column | `data-dependent/add-unique-index`<br>covered — structural: the message names the query that settles the duplicates; a unique index the dev database already holds over the columns silences it |
 | `MF102` | modifying a non-unique index to unique | `data-dependent/rebuild-index-as-unique`<br>covered — an index dropped earlier in the file and rebuilt as unique under the same name, or under a new name over the columns the dev database records for it; the message adds that the failure leaves the table without the index it had |
 | `MF103` | adding a non-nullable column to an existing table | `data-dependent/add-not-null-column`<br>covered |
-| `MF104` | modifying a nullable column to non-nullable might fail | `locking/set-not-null`, `rewrite/set-not-null`, `data-dependent/set-not-null`<br>covered — the first on PostgreSQL, CockroachDB and YugabyteDB, the second on SQLite, MySQL and MariaDB, the third on MySQL, MariaDB, SQL Server, ClickHouse and Spanner; every engine measured, each with its own failure named |
+| `MF104` | modifying a nullable column to non-nullable might fail | `data-dependent/set-not-null`, `locking/set-not-null` (as `PG303`), `rewrite/set-not-null` (as `MY147`, `LT101`)<br>covered — the first on MySQL, MariaDB, SQL Server, ClickHouse and Spanner, the second on PostgreSQL, CockroachDB and YugabyteDB, the third on SQLite, MySQL and MariaDB; every engine measured |
 | `BC101` | renaming a table | `rollout/rename`<br>covered |
-| `BC102` | renaming a column | `rollout/rename`<br>covered — one rule reports both object kinds |
+| `BC102` | renaming a column | `rollout/rename` (as `BC101`)<br>covered — one rule reports both object kinds, under BC101 |
 | `BC103` | dropping a table | `rollout/drop-table`<br>covered — the rollout break, not the row loss destructive/drop-table reports on the same statement, and separately suppressible: accepting the data loss is not accepting deployed clients failing. Native `ptah migrations lint` only; no apply gate |
 | `BC104` | dropping a column | `rollout/drop-column`<br>covered — as BC103, beside destructive/drop-column, and reported on the same surface; a column the migration created or added earlier is exempt from both, since no deployed client read it |
-| `MY101` | adding a non-nullable column without a DEFAULT to an existing table | `data-dependent/add-not-null-column`<br>covered — the Ptah rule applies to every dialect |
+| `MY101` | adding a non-nullable column without a DEFAULT to an existing table | `data-dependent/add-not-null-column` (as `MF103`)<br>covered — the Ptah rule applies to every dialect, under MF103 |
 | `MY102` | an inline REFERENCES clause in ADD COLUMN has no effect | `side-effect/inline-reference`<br>covered |
 | `MY110` | removing enum values from a column requires a table copy | `rewrite/remove-enum-value`<br>covered |
 | `MY111` | reordering enum values requires a table copy | `rewrite/reorder-enum-values`<br>covered |
@@ -840,7 +841,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `MY130` (Pro) | changing a column type requires a table copy | `rewrite/alter-column-type`<br>covered — fires only for a change InnoDB refuses to apply in place, with the old and new type and the boundary, character set, collation or key that decides it; rewrite/in-place-column-change is the info finding for the change applied in place |
 | `MY131` (Pro) | adding a foreign key blocks DML | `locking/add-foreign-key`<br>covered |
 | `MY132` (Pro) | adding a primary key requires a table rebuild | `rewrite/add-primary-key`<br>covered |
-| `MY133` (Pro) | dropping a primary key without adding one requires a table copy | `rewrite/drop-primary-key`, `integrity/drop-primary-key`<br>covered — MY133 names the copy and CD103 the lost uniqueness guarantee; the message names the MariaDB case where another NOT NULL UNIQUE key keeps the change in place |
+| `MY133` (Pro) | dropping a primary key without adding one requires a table copy | `rewrite/drop-primary-key`, `integrity/drop-primary-key` (as `CD103`)<br>covered — MY133 names the copy and CD103 the lost uniqueness guarantee; the message names the MariaDB case where another NOT NULL UNIQUE key keeps the change in place |
 | `MY134` (Pro) | adding a FULLTEXT index blocks DML | `locking/add-fulltext-index`<br>covered |
 | `MY135` (Pro) | adding a SPATIAL index blocks DML | `locking/add-spatial-index`<br>covered |
 | `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose re-encoding forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
@@ -855,7 +856,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `MY145` (Pro) | modifying or enforcing a CHECK constraint re-validates all existing rows | `locking/enforce-check`<br>covered — MySQL only: MariaDB has no ENFORCED or NOT ENFORCED syntax, so a mariadb finding would describe a statement that server refuses to parse |
 | `MY146` (Pro) | dropping system versioning permanently deletes all history rows | `destructive/drop-system-versioning`<br>covered — MariaDB only: MySQL 8.4 has no system versioning at all; reported as an error because the history is deleted rather than made expensive |
 | `MY147` (Pro) | changing column nullability requires a table rebuild | `rewrite/set-not-null`<br>covered — the cost; measured in place with writes allowed. Whether an existing NULL fails the statement is the separate question data-dependent/set-not-null answers from the baseline |
-| `MY148` (Pro) | changing a column character set or collation requires a table copy and blocks DML | `rewrite/alter-column-type`<br>partial — MY130 names this consequence where it can prove the copy from the dev database; without that baseline, or on a spelling it cannot resolve to a before-and-after, the statement is not reported |
+| `MY148` (Pro) | changing a column character set or collation requires a table copy and blocks DML | `rewrite/alter-column-type` (as `MY130`, `PG301`)<br>partial — MY130 names this consequence where it can prove the copy from the dev database; without that baseline, or on a spelling it cannot resolve to a before-and-after, the statement is not reported |
 | `LT101` | modifying a nullable column to non-nullable without a DEFAULT | `rewrite/set-not-null`<br>covered |
 | `PG101` (Pro) | index created without CONCURRENTLY | `locking/create-index`<br>covered — on a TimescaleDB hypertable, which refuses CONCURRENTLY, the message names the per-chunk build instead when the dev database shows the table is one; that build is not reported |
 | `PG102` (Pro) | index dropped without CONCURRENTLY | `locking/drop-index`<br>covered |
@@ -866,7 +867,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `PG301` (Pro) | a column type change requires a table and index rewrite | `rewrite/alter-column-type`<br>covered — fires for a change PostgreSQL rewrites for, naming the abort a value can cause, and for a collation change on an indexed column, naming the indexes it rebuilds; rewrite/in-place-column-change is the info finding for a catalog edit |
 | `PG302` (Pro) | a volatile DEFAULT on an added column rewrites the table | `rewrite/volatile-default`<br>covered |
 | `PG303` (Pro) | SET NOT NULL scans existing rows | `locking/set-not-null`<br>covered |
-| `PG304` (Pro) | PRIMARY KEY on nullable columns requires a full scan | `locking/add-primary-key-on-nullable`, `locking/add-primary-key`<br>covered — PG304 names the columns the key sets NOT NULL and the extra scan that costs, for a column list and for USING INDEX alike; PG104 names the lock every ADD PRIMARY KEY takes |
+| `PG304` (Pro) | PRIMARY KEY on nullable columns requires a full scan | `locking/add-primary-key-on-nullable`, `locking/add-primary-key` (as `PG104`)<br>covered — PG304 names the columns the key sets NOT NULL and the extra scan that costs, for a column list and for USING INDEX alike; PG104 names the lock every ADD PRIMARY KEY takes |
 | `PG305` (Pro) | a CHECK constraint requires a full table scan | `locking/add-check`<br>covered |
 | `PG306` (Pro) | a FOREIGN KEY requires a full scan and blocks writes | `locking/add-foreign-key`<br>covered |
 | `PG307` (Pro) | a logging-mode change rewrites the table | `rewrite/set-persistence`<br>covered |

@@ -107,6 +107,11 @@ type ApplyOptions struct {
 	// [migrator.WithAtlasRepeatableMigrations]. The caller sets it only for a
 	// directory it reads in that layout.
 	Repeatables bool
+	// NoRepeatableRecord makes the run keep no record of repeatable
+	// migrations and never read one, as the community binary, which has none:
+	// a table of the record's name is any other table. The strict policy sets
+	// it; see [migrator.Migrator.WithoutRepeatableRecord].
+	NoRepeatableRecord bool
 	// StringLinearity decides whether a pending file was added out of order
 	// by its name and version string, as the community binary does; see
 	// [migrator.Migrator.WithAtlasStringLinearity].
@@ -210,6 +215,7 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 		valueRounding:        opts.ValueRounding,
 		ownTransactions:      opts.OwnTransactions,
 		repeatables:          opts.Repeatables,
+		noRepeatableRecord:   opts.NoRepeatableRecord,
 		stringLinearity:      opts.StringLinearity,
 	})
 	if err != nil {
@@ -315,6 +321,17 @@ func (p ApplyPlan) RevisionCount(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("error reading migration revisions: %w", err)
 	}
 	return len(revisions), nil
+}
+
+// HoldsRepeatableRecord reports whether the database holds the record of
+// repeatable migrations, as [migrator.Migrator.HoldsRepeatableRecord] answers
+// for this run's migrator. A table of the record's name that is not the record
+// reads false.
+func (p ApplyPlan) HoldsRepeatableRecord(ctx context.Context) (bool, error) {
+	if p.mig == nil {
+		return false, errors.New("migrate apply repeatable record requires a prepared plan")
+	}
+	return p.mig.HoldsRepeatableRecord(ctx)
 }
 
 // RevisionTable reports where this run records revisions: the schema, empty
@@ -650,6 +667,7 @@ type applyMigratorOptions struct {
 	valueRounding        migrator.ValueRounding
 	ownTransactions      bool
 	repeatables          bool
+	noRepeatableRecord   bool
 	stringLinearity      bool
 }
 
@@ -694,6 +712,9 @@ func newApplyMigrator(
 	}
 	if opts.skipMigrationLock {
 		mig = mig.WithoutMigrationLock()
+	}
+	if opts.noRepeatableRecord {
+		mig = mig.WithoutRepeatableRecord()
 	}
 	return mig, nil
 }
