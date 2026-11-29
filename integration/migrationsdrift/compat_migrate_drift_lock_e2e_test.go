@@ -46,6 +46,9 @@ func (p compatDriftProject) compatDriftLockRun(c *qt.C, url string, env []string
 		"--lock-timeout", "1s"}, args...)...)
 }
 
+// A lock the report could not take is a run that could not decide, so it
+// exits 2, as the native report does, and a pipeline that reads 1 as drift
+// does not read it as drift.
 func TestCompatMigrateDriftE2E_FailurePathWaitsOnTheLockItNames(t *testing.T) {
 	tests := []struct {
 		name string
@@ -88,7 +91,7 @@ func TestCompatMigrateDriftE2E_FailurePathWaitsOnTheLockItNames(t *testing.T) {
 
 			got := project.compatDriftLockRun(c, url, test.env, test.args...)
 
-			c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stderr, qt.Contains, test.want)
 		})
 	}

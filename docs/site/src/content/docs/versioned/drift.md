@@ -420,9 +420,16 @@ every target. This surface forwards the `migration` block's `format`,
 same on every target or be given as a flag. `--url` or `PTAH_URL` over such an
 env is refused, because it would point every target at one database; leave both
 unset to report each target. The variables of the native flags, such as
-`PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here. The run
-exits 1 when any target drifted or could not be compared, the status the
-community CLI gives every failure, and 0 otherwise.
+`PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here.
+
+The run exits with the statuses `ptah migrations drift` gives: 0 when every
+database matches its history, 1 when one differs and every one could be
+compared, and 2 for a run that could not decide. A lock the report could not
+take, a target it could not compare, and a refused flag or setting all exit 2.
+Every other `ptah-compat` command gives every failure status 1, as the
+community CLI does. The community CLI has no `migrate drift`, so this status
+costs it nothing, and it keeps a pipeline that reads 1 as drift from reading a
+check that never ran as drift.
 
 ## What it does not cover
 

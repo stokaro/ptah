@@ -55,7 +55,8 @@ func ConfigureCommandArgs(cmd *cobra.Command, args cobra.PositionalArgs) {
 
 // SetErrorCodePolicy marks cmd and its future descendants with an inherited
 // process exit code. [NormalizeCommandError] applies the policy after Cobra
-// finishes command execution and validation.
+// finishes command execution and validation. It narrows every failure to that
+// code, except a code a command owns ([exitcode.Owned]).
 func SetErrorCodePolicy(cmd *cobra.Command, code int) {
 	if cmd.Annotations == nil {
 		cmd.Annotations = make(map[string]string)
@@ -78,6 +79,9 @@ func NormalizeCommandError(cmd *cobra.Command, err error, fallback int) error {
 	// root's RunE alone, so a subcommand's failure never passes through
 	// WrapRunE. See [ErrCanceled].
 	err = asCancellation(cmd.Context(), err)
+	if exitcode.IsOwned(err) {
+		return err
+	}
 	if code, ok := commandErrorCode(cmd); ok {
 		currentCode := exitcode.Code(err, unconfiguredErrorCode)
 		switch currentCode {

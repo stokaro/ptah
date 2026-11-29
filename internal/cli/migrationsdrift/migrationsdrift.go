@@ -70,9 +70,23 @@ const (
 	envPrefix = "PTAH"
 )
 
-// errDrifted is the exit status of a database that differs from its history.
-// The report has said what differs, so the root prints nothing more.
-var errDrifted = errors.New("the database differs from the schema its applied migrations produce")
+// ErrDrifted is what a run returns, with exit status 1, when a database it
+// reports differs from its applied history and every database could be
+// compared. It is the only status 1 the command gives, so an adapter that
+// narrows its other failures can tell drift from them with [errors.Is]. The
+// report has said what differs, so the root prints nothing more.
+var ErrDrifted = errors.New("the database differs from the schema its applied migrations produce")
+
+// driftedTargetsError is [ErrDrifted] for a run over the targets of an env.
+type driftedTargetsError struct {
+	drifted, total int
+}
+
+func (e driftedTargetsError) Error() string {
+	return fmt.Sprintf("%d of %d targets differ from the schema their applied migrations produce", e.drifted, e.total)
+}
+
+func (e driftedTargetsError) Is(target error) bool { return target == ErrDrifted }
 
 type options struct {
 	dbURL                string
@@ -521,7 +535,7 @@ func exitStatus(check migrator.DriftCheck, checkErr error) error {
 		return nil
 	}
 	if _, drifted := errors.AsType[*driftgate.DriftError](checkErr); drifted {
-		return exitcode.New(1, errDrifted)
+		return exitcode.New(1, ErrDrifted)
 	}
 	return exitcode.New(2, &UndecidedError{Check: check, Err: checkErr})
 }
@@ -605,8 +619,7 @@ func targetsStatus(targets []Target) error {
 		return exitcode.New(2, fmt.Errorf("%d of %d targets could not be compared with their applied history",
 			failed, len(targets)))
 	case drifted > 0:
-		return exitcode.New(1, fmt.Errorf("%d of %d targets differ from the schema their applied migrations produce",
-			drifted, len(targets)))
+		return exitcode.New(1, driftedTargetsError{drifted: drifted, total: len(targets)})
 	default:
 		return nil
 	}
