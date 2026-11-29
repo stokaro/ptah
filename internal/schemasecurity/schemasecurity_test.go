@@ -630,3 +630,101 @@ func TestAnalyze_ARoleNamedPUBLICHoldsItsOwnGrants(t *testing.T) {
 		})
 	}
 }
+
+// Row-level security is a property of a table, so PRV01 leaves out a grant
+// on a routine. SQL Server names a routine in a grant with no kind, `GRANT
+// EXECUTE ON dbo.p`, and its grants carry the routine in OnTable. A routine
+// keeps its schema in its name, and a read of SQL Server names one of dbo, the
+// default schema, without it while the grant names dbo. A name a table or a
+// view holds as well as a routine, as PostgreSQL allows, is the relation, and
+// a grant on a name no routine holds is reported.
+func TestAnalyze_GrantedTablesLeaveRoutinesOut_HappyPath(t *testing.T) {
+	rows := []struct {
+		name, dialect, defaultSchema string
+		database                     *schemamodel.Database
+		wantSubjects                 []string
+	}{
+		{
+			name: "a procedure a read converts", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				Tables:    []schemamodel.Table{{Name: "t"}},
+				Functions: []schemamodel.Function{{Name: "p", Kind: schemamodel.FunctionKindProcedure}},
+				Grants: []schemamodel.Grant{
+					{Role: "app", Privileges: []string{"EXECUTE"}, OnTable: "dbo.p"},
+					{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.t"},
+				},
+			},
+			wantSubjects: []string{"dbo.t"},
+		},
+		{
+			name: "a procedure of another schema", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				Functions: []schemamodel.Function{{Name: "app.p", Kind: schemamodel.FunctionKindProcedure}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnTable: "app.p"}},
+			},
+			wantSubjects: make([]string, 0),
+		},
+		{
+			name: "a table of another schema beside a routine of dbo", dialect: "sqlserver", defaultSchema: "dbo",
+			database: &schemamodel.Database{
+				Tables:    []schemamodel.Table{{Schema: "app", Name: "p"}},
+				Functions: []schemamodel.Function{{Name: "p", Kind: schemamodel.FunctionKindProcedure}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "app.p"}},
+			},
+			wantSubjects: []string{"app.p"},
+		},
+		{
+			name: "a function a schema file declares", dialect: "sqlserver",
+			database: &schemamodel.Database{
+				Functions: []schemamodel.Function{{Name: "dbo.f"}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"EXECUTE"}, OnTable: "dbo.f"}},
+			},
+			wantSubjects: make([]string, 0),
+		},
+		{
+			name: "a name no routine holds", dialect: "sqlserver",
+			database: &schemamodel.Database{
+				Functions: []schemamodel.Function{{Name: "dbo.p", Kind: schemamodel.FunctionKindProcedure}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.q"}},
+			},
+			wantSubjects: []string{"dbo.q"},
+		},
+		{
+			name: "a table and a routine of one name", dialect: "postgres",
+			database: &schemamodel.Database{
+				Tables:    []schemamodel.Table{{Name: "users"}},
+				Functions: []schemamodel.Function{{Name: "users"}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "users"}},
+			},
+			wantSubjects: []string{"users"},
+		},
+		{
+			name: "a view and a routine of one name", dialect: "postgres",
+			database: &schemamodel.Database{
+				Views:     []schemamodel.View{{Name: "report"}},
+				Functions: []schemamodel.Function{{Name: "report"}},
+				Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "report"}},
+			},
+			wantSubjects: []string{"report"},
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report := schemasecurity.Analyze(row.database, schemasecurity.Options{
+				Capabilities: capability.ForDialect(row.dialect), DefaultSchema: row.defaultSchema,
+			})
+
+			subjects := make([]string, 0, len(report.Findings))
+			for _, finding := range report.Findings {
+				subjects = append(subjects, finding.Code+" "+finding.Subject.Name)
+			}
+			want := make([]string, 0, len(row.wantSubjects))
+			for _, subject := range row.wantSubjects {
+				want = append(want, "PRV01 "+subject)
+			}
+			c.Assert(subjects, qt.DeepEquals, want)
+		})
+	}
+}

@@ -263,6 +263,12 @@ type Options struct {
 	// lets CREATE ROLE PUBLIC create one. PRV03 then reports no grant to it,
 	// and ROL01 reads its grants as any other role's.
 	PublicIsRole bool
+	// DefaultSchema is the schema an unqualified name in db resolves to, such
+	// as SQL Server's dbo, or empty where the caller does not know one. A read
+	// of a SQL Server database names a routine of dbo without its schema and a
+	// grant on it with the schema, so PRV01 compares the names with this
+	// schema's qualifier dropped.
+	DefaultSchema string
 }
 
 // Analyze runs every rule over db and returns their findings.
@@ -282,7 +288,7 @@ func Analyze(db *schemamodel.Database, opts Options) Report {
 	report.Findings = append(report.Findings, findDefinerRoutines(db)...)
 
 	if opts.Capabilities.Has(capability.RowLevelSecurity) {
-		report.Findings = append(report.Findings, findGrantedTablesWithoutRLS(db)...)
+		report.Findings = append(report.Findings, findGrantedTablesWithoutRLS(db, opts.DefaultSchema)...)
 	} else {
 		report.SkippedRules = append(report.SkippedRules, SkippedRule{
 			Code:   "PRV01",
@@ -415,7 +421,14 @@ func findDefinerRoutines(db *schemamodel.Database) []Finding {
 // policy narrows it. On a target that models row-level security, that is a
 // decision worth making explicitly rather than by omission -- so the finding is
 // info: plenty of tables are meant to be read whole.
-func findGrantedTablesWithoutRLS(db *schemamodel.Database) []Finding {
+//
+// Row-level security is a property of a table, so a grant on a routine is not
+// one. SQL Server and Oracle name a routine in a grant with no kind, as
+// `GRANT EXECUTE ON dbo.p` does, and their grants carry it in OnTable; a grant
+// whose target names a routine the schema holds, and no table or view, is left
+// out ([routineOnlyTargets]).
+func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string) []Finding {
+	routines := routineOnlyTargets(db, defaultSchema)
 	protected := make(map[string]bool, len(db.RLSEnabledTables))
 	for _, enabled := range db.RLSEnabledTables {
 		protected[enabled.Table] = true
@@ -432,7 +445,7 @@ func findGrantedTablesWithoutRLS(db *schemamodel.Database) []Finding {
 	privileges := make(map[string]map[string]bool, len(db.Grants))
 	for _, grant := range db.Grants {
 		table := strings.TrimSpace(grant.OnTable)
-		if table == "" || protected[table] {
+		if table == "" || protected[table] || routines[relationKey(table, defaultSchema)] {
 			continue
 		}
 		if roles[table] == nil {
@@ -462,6 +475,37 @@ func findGrantedTablesWithoutRLS(db *schemamodel.Database) []Finding {
 		})
 	}
 	return findings
+}
+
+// routineOnlyTargets is the names of the routines db holds, less the names a
+// table or a view of db holds as well, each as [relationKey] spells it. A
+// routine, like a view, keeps its schema in its name.
+func routineOnlyTargets(db *schemamodel.Database, defaultSchema string) map[string]bool {
+	routines := make(map[string]bool, len(db.Functions))
+	for _, function := range db.Functions {
+		routines[relationKey(function.Name, defaultSchema)] = true
+	}
+	for _, table := range db.Tables {
+		delete(routines, relationKey(table.QualifiedName(), defaultSchema))
+	}
+	for _, view := range db.Views {
+		delete(routines, relationKey(view.Name, defaultSchema))
+	}
+	return routines
+}
+
+// relationKey is a qualified name without the qualifier of the default
+// schema, so an object named with that schema and one named without it read
+// as one object.
+func relationKey(name, defaultSchema string) string {
+	name = strings.TrimSpace(name)
+	if defaultSchema == "" {
+		return name
+	}
+	if unqualified, found := strings.CutPrefix(name, defaultSchema+"."); found {
+		return unqualified
+	}
+	return name
 }
 
 // isShippedDefaultPublicGrant reports whether a grant is one the engine itself
