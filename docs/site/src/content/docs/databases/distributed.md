@@ -64,7 +64,10 @@ anything is read, and is never inspected or planned as PostgreSQL.
   `current_date()`, and an array literal such as `'{a,b}'` stored as
   `ARRAY['a', 'b']`. An array default whose elements are numbers, strings or
   `NULL` is compared as the text PostgreSQL prints for it, `{a,b}`; any other
-  array default is compared as written.
+  array default is compared as written. A call to a function in a default is
+  stored qualified by the function's schema, so `DEFAULT g()` reads
+  `public.g()`, and the comparison reads a call qualified by the table's own
+  schema as the call without it.
   A CHECK is spelled by the server: its probe turns on
   `experimental_enable_temp_tables` for its own transaction, and the rollback
   that ends the probe turns it off again. So a CHECK that CockroachDB stores

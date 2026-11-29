@@ -204,6 +204,12 @@ type Comparison struct {
 	// QualifiedTypeNames reports that the catalog names a column of a
 	// schema-qualified user type by its type schema and name.
 	QualifiedTypeNames bool `json:"qualified_type_names,omitempty"`
+	// QualifiedRoutineCalls reports that the catalog stores a call to a
+	// user-defined routine in a column default qualified by the routine's
+	// schema, `public.g()`, whichever way the declaration spelled it. A call
+	// qualified by the schema that holds the column's table compares equal to
+	// the same call unqualified.
+	QualifiedRoutineCalls bool `json:"qualified_routine_calls,omitempty"`
 	// AutoIncrementFlag reports that the catalog reports whether a column
 	// auto-increments, so a declared auto-increment is compared with it.
 	AutoIncrementFlag bool `json:"auto_increment_flag,omitempty"`

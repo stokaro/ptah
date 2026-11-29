@@ -194,11 +194,15 @@ func cockroachDB() descriptor.Dialect {
 			// The kind GeneratedColumnDefault creates a column declared with
 			// none, so such a declaration compares equal to the column Ptah
 			// built. CockroachDB itself builds `AS (expr)` VIRTUAL.
-			DefaultGeneratedKind:    "STORED",
-			RolePasswords:           true,
-			RoutineTypeAliases:      "pg-aliases",
-			RoutineOverloads:        true,
-			QualifiedTypeNames:      true,
+			DefaultGeneratedKind: "STORED",
+			RolePasswords:        true,
+			RoutineTypeAliases:   "pg-aliases",
+			RoutineOverloads:     true,
+			QualifiedTypeNames:   true,
+			// Measured on v26.4.1 and v25.4.21: `DEFAULT g()` is stored as
+			// `public.g()`. Without it the plan sets every such default again
+			// on each run.
+			QualifiedRoutineCalls:   true,
 			CatalogTypeNames:        true,
 			PrimaryKeyStoresColumns: true,
 		},

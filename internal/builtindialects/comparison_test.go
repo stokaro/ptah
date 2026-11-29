@@ -82,6 +82,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			RoutineTypeAliases:             "pg-aliases",
 			RoutineOverloads:               true,
 			QualifiedTypeNames:             true,
+			QualifiedRoutineCalls:          true,
 			CatalogTypeNames:               true,
 			PrimaryKeyStoresColumns:        true,
 			DefaultGeneratedKind:           "STORED",
