@@ -142,9 +142,9 @@ type DiffOptions struct {
 	// IgnoreUnknownHCLNames selects the desired-state HCL unknown-name policy;
 	// see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
-	// RefuseUnrequestedSchemas holds an HCL desired state to Schemas; see
-	// [ptah.run/internal/schemafile.Options.RequestedSchemas].
-	RefuseUnrequestedSchemas bool
+	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
+	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
+	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
 	// OmitNullBackfill plans SET NOT NULL without filling the column's NULL
 	// rows from its declared default first; see
 	// [ptah.run/core/planext.Options]. The caller selects it from its
@@ -624,7 +624,7 @@ func resolveDesiredState(
 		SchemaScope:               schemaScope,
 		SchemaScopeFlag:           schemaScopeFlag,
 		RequestedSchemas:          opts.Schemas,
-		RefuseUnrequestedSchemas:  opts.RefuseUnrequestedSchemas,
+		UnrequestedSchemas:        opts.UnrequestedSchemas,
 		ConnectTimeout:            opts.SourceConnectTimeout,
 		DevLockHeld:               true,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,

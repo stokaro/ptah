@@ -91,9 +91,9 @@ type InspectSourceOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
-	// RefuseUnrequestedSchemas holds an HCL desired state to Schemas; see
-	// [ptah.run/internal/schemafile.Options.RequestedSchemas].
-	RefuseUnrequestedSchemas bool
+	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
+	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
+	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
 	// ValidateDesiredSchema applies a caller-selected policy to authored local
 	// schema sources before the dev database is reset. Live database and
 	// migration-directory inspection are descriptions, not authored desired
@@ -521,21 +521,21 @@ func loadInspectDeclaration(
 		// supplies is exit 0 there and was exit 1 here, `missing value for
 		// required variable "tenant"`.
 		return schemafile.LoadSources(ctx, set.SchemaFileSources(), schemafile.Options{
-			Contexts:                 opts.Runtime,
-			YAML:                     opts.Runtime.YAML(),
-			SQL:                      opts.Runtime.SQL(),
-			HCL:                      opts.Runtime.HCL(),
-			CoverageVocabulary:       opts.Runtime.CoverageVocabulary(),
-			Relations:                featureselect.RelationsOf(opts.Runtime),
-			DatabaseURL:              devURL,
-			Dialect:                  dialect,
-			IgnoreUnknownHCLNames:    opts.IgnoreUnknownHCLNames,
-			ReportIgnored:            opts.Diagnostics,
-			SchemaScope:              schemaScope,
-			SchemaScopeFlag:          schemaScopeFlag,
-			RequestedSchemas:         opts.Schemas,
-			RefuseUnrequestedSchemas: opts.RefuseUnrequestedSchemas,
-			Vars:                     opts.Vars,
+			Contexts:              opts.Runtime,
+			YAML:                  opts.Runtime.YAML(),
+			SQL:                   opts.Runtime.SQL(),
+			HCL:                   opts.Runtime.HCL(),
+			CoverageVocabulary:    opts.Runtime.CoverageVocabulary(),
+			Relations:             featureselect.RelationsOf(opts.Runtime),
+			DatabaseURL:           devURL,
+			Dialect:               dialect,
+			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			ReportIgnored:         opts.Diagnostics,
+			SchemaScope:           schemaScope,
+			SchemaScopeFlag:       schemaScopeFlag,
+			RequestedSchemas:      opts.Schemas,
+			UnrequestedSchemas:    opts.UnrequestedSchemas,
+			Vars:                  opts.Vars,
 		})
 	}
 	// Each resolves to a schema IR rather than to files: an external program
@@ -556,7 +556,7 @@ func loadInspectDeclaration(
 		SchemaScope:               schemaScope,
 		SchemaScopeFlag:           schemaScopeFlag,
 		RequestedSchemas:          opts.Schemas,
-		RefuseUnrequestedSchemas:  opts.RefuseUnrequestedSchemas,
+		UnrequestedSchemas:        opts.UnrequestedSchemas,
 		Vars:                      opts.Vars,
 	})
 	if err != nil {

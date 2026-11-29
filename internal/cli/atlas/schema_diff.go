@@ -261,7 +261,7 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 
 		DevServerDisposable:       devServerDisposable,
 		IgnoreUnknownHCLNames:     opts.policy.IgnoreUnknownHCLNames(),
-		RefuseUnrequestedSchemas:  opts.policy.IsStrictCE(),
+		UnrequestedSchemas:        atlasUnrequestedSchemas(opts.policy),
 		OmitNullBackfill:          !opts.policy.FillsNullRowsWithDefault(),
 		ValidateSchema:            opts.policy.ValidateDesiredSchema,
 		ValidateInspectedSchema:   opts.policy.ValidateInspectedSchema,
