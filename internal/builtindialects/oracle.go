@@ -100,7 +100,9 @@ func oracle() descriptor.Dialect {
 		Query: descriptor.Query{
 			OffsetFetch: true,
 		},
-		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesPLSQL},
+		// SQL*Plus and SQLcl run the statement before a line holding only /,
+		// which ends a PL/SQL block there and is sent to no server.
+		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesPLSQL, TerminatorLine: "/"},
 
 		// Migrations: what the migrator reads.
 		DDLTransactions: "no_transaction",

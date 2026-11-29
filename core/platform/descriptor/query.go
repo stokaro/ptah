@@ -3,6 +3,8 @@ package descriptor
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 )
 
 // Query states how an engine spells the parts of a statement the query
@@ -86,6 +88,13 @@ type Scripts struct {
 	// Server's client tools. It is matched without regard to letter case.
 	// Empty means the engine's clients have none.
 	BatchSeparator string `json:"batch_separator,omitempty"`
+	// TerminatorLine is the text that, alone on its line, ends the statement
+	// before it and is sent nowhere itself, as `/` does in SQL*Plus and
+	// SQLcl. A statement still open when the line is read ends there, a
+	// PL/SQL block included. After a statement its semicolon already ended,
+	// the line ends nothing more. Only spaces and tabs may stand beside it
+	// on the line. Empty means the engine's clients have none.
+	TerminatorLine string `json:"terminator_line,omitempty"`
 	// ClientDelimiters reports whether a script may change its statement
 	// terminator with a MySQL DELIMITER line or an `-- atlas:delimiter`
 	// directive. An engine whose text the shared rewriter cannot read leaves
@@ -114,9 +123,11 @@ const (
 	// block, and BEGIN TRANSACTION, BEGIN DIALOG and their kind open no
 	// block.
 	BodiesTransactSQL Bodies = "transact-sql"
-	// BodiesPLSQL is PL/SQL: IS or AS opens the body of a FUNCTION or
-	// PROCEDURE, and the semicolon after the END that closes a routine or a
-	// trigger belongs to the block rather than to the client.
+	// BodiesPLSQL is PL/SQL: IS or AS opens the body of a FUNCTION, a
+	// PROCEDURE, a PACKAGE, a PACKAGE BODY or a TYPE BODY, BEGIN or DECLARE
+	// opens a trigger's, and the body runs to the END of its outermost block.
+	// The semicolon after that END belongs to the block rather than to the
+	// client.
 	BodiesPLSQL Bodies = "plsql"
 	// BodiesYQL is YQL: DEFINE ACTION and DEFINE SUBQUERY run to END DEFINE,
 	// DO BEGIN to END DO, and a lambda's body is written between braces.
@@ -132,6 +143,10 @@ func BodyGrammars() []Bodies {
 func (d Dialect) validateScripts() error {
 	if bodies := d.Scripts.Bodies; bodies != "" && !slices.Contains(BodyGrammars(), bodies) {
 		return fmt.Errorf("%w: dialect %q: bodies %q is not one of %q", ErrInvalidDescriptor, d.Name, bodies, BodyGrammars())
+	}
+	if line := d.Scripts.TerminatorLine; strings.ContainsFunc(line, unicode.IsSpace) {
+		return fmt.Errorf("%w: dialect %q: terminator line %q holds white space, which a line standing alone cannot",
+			ErrInvalidDescriptor, d.Name, line)
 	}
 	return nil
 }

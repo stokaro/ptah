@@ -16,6 +16,8 @@ import (
 // limit, the bare-OFFSET literal, the joins refused, the upsert spelling and
 // its refusal, the UPDATE refusal, the capability-decided constructs, the GO
 // batch separator and the engines whose scripts carry no delimiter directive.
+// Oracle's SQL*Plus terminator line, which no switch read, is pinned beside
+// them, and core/sqlutil's tests pin what it ends.
 // The rows are keyed by the constants those switches compared with, so a
 // descriptor that drifts from the switch it replaced fails here by name.
 func TestDescriptors_QueryAgreesWithTheRetiredSwitches(t *testing.T) {
@@ -57,7 +59,7 @@ func TestDescriptors_QueryAgreesWithTheRetiredSwitches(t *testing.T) {
 			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
 				"a different statement with its own source, join condition and match clauses",
 		}, descriptor.Scripts{BatchSeparator: "GO", ClientDelimiters: true}},
-		platform.Oracle: {descriptor.Query{OffsetFetch: true}, delimiters},
+		platform.Oracle: {descriptor.Query{OffsetFetch: true}, descriptor.Scripts{ClientDelimiters: true, TerminatorLine: "/"}},
 	}
 
 	described := builtindialects.Descriptors()

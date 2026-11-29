@@ -5529,7 +5529,8 @@ in place of a dialect's name:
   columns, rewritten types, and the names of unnamed constraints.
 - `Query`: how `core/query` spells what engines spell differently.
 - `Scripts`: how a script is cut into statements, including the grammar of
-  the bodies that hold statements of their own (`Bodies`).
+  the bodies that hold statements of their own (`Bodies`) and a line that
+  ends a statement and reaches no server (`TerminatorLine`).
 - `Literals`: how `migration/datadiff` writes a value as a literal.
 - `ManagedData`: how managed rows are compared and changed.
 - `Seeds`: how `migration/seeder` runs seed files and records them. Its

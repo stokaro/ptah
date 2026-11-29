@@ -130,16 +130,16 @@ func statement(text string, start, end, line int, comments []string, mode Mode) 
 
 // observeCompoundToken feeds one token to the compound-body tracker the way
 // core/sqlutil feeds it the same text, so the linter and the migrator cut a
-// statement at the same semicolon. Words are fed on every dialect. YQL also
-// needs its punctuation, for the braces around a lambda's body, and its
-// backticked names, which core/sqlutil feeds as words because the YQL lexer
-// reads them as identifiers; neither changes the answer for another dialect,
-// whose quoted names were never fed.
+// statement at the same semicolon. Words and punctuation are fed on every
+// dialect: YQL reads the braces around a lambda's body, PL/SQL reads the
+// parentheses inside a unit, and every other grammar ignores punctuation. YQL also needs its backticked names, which core/sqlutil
+// feeds as words because the YQL lexer reads them as identifiers; that changes
+// no answer for another dialect, whose quoted names were never fed.
 func observeCompoundToken(compound *sqlcompound.State, tok lintToken, mode Mode) {
 	switch {
 	case tok.kind == tokWord, mode.yql && tok.kind == tokQuotedIdent:
 		compound.Word(tok.text)
-	case mode.yql && tok.kind == tokOp:
+	case tok.kind == tokOp:
 		compound.Symbol(tok.text)
 	}
 }

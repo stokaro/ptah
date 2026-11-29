@@ -103,6 +103,9 @@ func TestSplit_FollowsTheDialect(t *testing.T) {
 // open a string: PostgreSQL 19 and CockroachDB v26.4.1 read 1$a$ as the number
 // 1 and a string, ClickHouse 26.10 and 24.10 read a heredoc there, and
 // ClickHouse 26.10 reads $a$p$a$$b$q$b$ as two heredocs.
+// On Oracle a conditional compilation directive's $END is a word of its own
+// to both scanners and closes no block, a parenthesis holds a parameter, whose
+// CAST's AS opens no block, and a call spec keeps its semicolon.
 func TestSplit_ReadsADollarSignAsTheMigratorDoes(t *testing.T) {
 	for _, test := range []struct {
 		name, dialect, sql string
@@ -126,6 +129,15 @@ func TestSplit_ReadsADollarSignAsTheMigratorDoes(t *testing.T) {
 			[]string{"SELECT 1 AS _1$b$", "DROP TABLE t", "SELECT '$b$'"}},
 		{"a ClickHouse digit inside a name", "clickhouse", "SELECT 1 AS a1$b$; DROP TABLE t; SELECT '$b$';",
 			[]string{"SELECT 1 AS a1$b$", "DROP TABLE t", "SELECT '$b$'"}},
+		{"a PL/SQL conditional compilation directive", "oracle",
+			"CREATE PROCEDURE p IS\nBEGIN\n  $IF TRUE $THEN NULL; $END\n  NULL;\nEND;\nDROP TABLE t;",
+			[]string{"CREATE PROCEDURE p IS\nBEGIN\n  $IF TRUE $THEN NULL; $END\n  NULL;\nEND;", "DROP TABLE t"}},
+		{"a PL/SQL call spec, which keeps its semicolon", "oracle",
+			"CREATE FUNCTION jf RETURN NUMBER AS LANGUAGE JAVA NAME 'X.f() return int';\nDROP TABLE t;",
+			[]string{"CREATE FUNCTION jf RETURN NUMBER AS LANGUAGE JAVA NAME 'X.f() return int';", "DROP TABLE t"}},
+		{"a CAST in a PL/SQL parameter's default", "oracle",
+			"CREATE PACKAGE ps AS\n  FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER;\nEND ps;\nDROP TABLE t;",
+			[]string{"CREATE PACKAGE ps AS\n  FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER;\nEND ps;", "DROP TABLE t"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

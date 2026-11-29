@@ -679,6 +679,28 @@ leaves the object `INVALID`: `USER_TRIGGERS` still reports such a trigger
 `ENABLED`, and `USER_PROCEDURES` omits the routine. Ptah keeps that
 semicolon on every statement it sends.
 
+A migration file may keep the `/` lines of a script written for SQL*Plus or
+SQLcl; a desired-schema file may not, and `schema render` refuses one. A line
+holding only `/`, with nothing but spaces beside it, ends the statement before
+it and is sent nowhere, as those clients read it. A statement still open there
+ends there, and after a block whose semicolon already ended it the line ends
+nothing more.
+
+Without the line, a function, a procedure, a trigger, a package, a package body
+and a type body each end at the semicolon after the `END` of their outermost
+block. A package body runs past the `END` of each of its subprograms to the
+`END` of the package. A call spec, such as `FUNCTION f RETURN NUMBER AS
+LANGUAGE JAVA NAME '...'`, holds no block and ends at its own semicolon,
+standalone or inside a package body. The `EDITIONABLE` and `NONEDITIONABLE`
+that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE` are read past,
+so the text it returns for one unit applies as it comes.
+
+A migration that ends inside such a unit, such as a package body that lost
+its last `END`, is refused before its first statement runs, and the error
+names the unit's first line. Sent as written, the unit and every statement
+after it would be one statement, which Oracle creates `INVALID` without an
+error. Measured on 21.3 and 23.26.3.
+
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up
 migration also drops a table the old body reads, the down file creates the

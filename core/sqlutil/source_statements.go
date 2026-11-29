@@ -63,6 +63,7 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 	options := dialectlexer.Options(dialect)
 	lexr := lexer.NewLexerWithOptions(normalized, options)
 	state := sqlcompound.New(dialect)
+	terminatorLine := scriptFacts.Get(lexicalDialect(dialect)).scripts.TerminatorLine
 
 	var statements []SourceStatement
 	var current strings.Builder
@@ -80,6 +81,15 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 		}
 		if !started && dumprestriction.Opens(token, *lexr) {
 			skippingLine = true
+			continue
+		}
+		// A terminator line ends the statement before it, which no semicolon
+		// closed when it is still open, and belongs to no statement.
+		if endsAtTerminatorLine(normalized, token, terminatorLine) {
+			statements = appendSourceStatement(statements, SourceStatement{Text: current.String()}, options)
+			current.Reset()
+			state.Reset()
+			skippingLine, started = true, false
 			continue
 		}
 		started = started || !isTrivia(token)

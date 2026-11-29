@@ -15,7 +15,8 @@ import (
 // and for a dialect nobody described, the semicolon ends the statement.
 func TestNew_ReadsTheGrammarTheDescriptorNames(t *testing.T) {
 	transactSQL := []string{"CREATE", "PROCEDURE", "p", "AS"}
-	plsql := []string{"CREATE", "FUNCTION", "f", "RETURN", "NUMBER", "IS"}
+	// The word after IS says it opens a body rather than a call spec.
+	plsql := []string{"CREATE", "FUNCTION", "f", "RETURN", "NUMBER", "IS", "x", "NUMBER"}
 	yql := []string{"DEFINE", "ACTION"}
 	tests := []struct {
 		name    string
