@@ -524,7 +524,8 @@ Error: sql/migrate: connected database is not clean: found table "legacy_stuff" 
 On SQLite the same refusal reports a count instead of a name:
 `found multiple tables: 2`. Views, sequences, and tables in other schemas are
 not tables in the connected schema and do not trigger it, and neither does the
-revision table itself.
+revision table itself or the record of repeatable migrations beside it,
+`<revision table>_repeatable`.
 
 **A plain PostgreSQL URL that pins no `search_path`** puts the run in realm
 scope, where the whole database is under review and the operand is schemas
@@ -538,8 +539,8 @@ At that scope only two schemas are tolerated: an empty `public`, and the one
 holding this run's revision table. Anything else — another schema, empty or
 not, or a table in `public` — refuses, and the refusal names the first offender
 by name. A `public` holding a table is reported as `found schema "public"`, not
-as a table. A revisions schema holding more than the revision table reports a
-count: `found 2 tables in schema "atlas_schema_revisions"`.
+as a table. A revisions schema holding more than the revision table and that
+record reports a count: `found 2 tables in schema "atlas_schema_revisions"`.
 
 Only the `search_path` query parameter selects schema scope. A search path set
 through libpq's `options=-c search_path=…` moves the session but leaves the run

@@ -28,12 +28,14 @@ import (
 // table goes: files are written into the project directory, and args select
 // the database, the directory and the schema. In both, {url} is the database,
 // {quotedURL} the database as an HCL string and {dir} the directory's URL.
-// schema is where the table goes.
+// schema is where the table goes, and selection what a printed ptah command
+// adds to read it there.
 type compatSchemaPlacement struct {
-	name   string
-	files  map[string]string
-	args   []string
-	schema string
+	name      string
+	files     map[string]string
+	args      []string
+	schema    string
+	selection string
 }
 
 // compatNamedSchemaProject keeps the revision table in schema custom.
@@ -50,15 +52,17 @@ const compatNamedSchemaProject = `env "local" {
 // project file.
 var compatNamedSchemaPlacements = []compatSchemaPlacement{
 	{
-		name:   "--revisions-schema",
-		args:   []string{"--url", "{url}", "--dir", "{dir}", "--revisions-schema", "custom"},
-		schema: "custom",
+		name:      "--revisions-schema",
+		args:      []string{"--url", "{url}", "--dir", "{dir}", "--revisions-schema", "custom"},
+		schema:    "custom",
+		selection: " --migrations-schema custom",
 	},
 	{
-		name:   "revisions_schema in atlas.hcl",
-		files:  map[string]string{"atlas.hcl": compatNamedSchemaProject},
-		args:   []string{"--env", "local"},
-		schema: "custom",
+		name:      "revisions_schema in atlas.hcl",
+		files:     map[string]string{"atlas.hcl": compatNamedSchemaProject},
+		args:      []string{"--env", "local"},
+		schema:    "custom",
+		selection: " --migrations-schema custom",
 	},
 }
 
@@ -123,9 +127,10 @@ const compatRevisionTableIn = `SELECT COALESCE(string_agg(table_schema, ',' ORDE
 // of a history stranded in public recommends.
 func TestCompatOrphanedRepeatableRepairInANamedSchemaE2E(t *testing.T) {
 	placements := append(slices.Clone(compatNamedSchemaPlacements), compatSchemaPlacement{
-		name:   "--revisions-schema public",
-		args:   []string{"--url", "{url}", "--dir", "{dir}", "--revisions-schema", "public"},
-		schema: "public",
+		name:      "--revisions-schema public",
+		args:      []string{"--url", "{url}", "--dir", "{dir}", "--revisions-schema", "public"},
+		schema:    "public",
+		selection: " --migrations-schema public",
 	})
 	for _, placement := range placements {
 		t.Run(placement.name, func(t *testing.T) {
@@ -141,7 +146,7 @@ func TestCompatOrphanedRepeatableRepairInANamedSchemaE2E(t *testing.T) {
 			refused := run.compat(c, compatRepeatableEnv, compatApply)
 			c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", refused.Stdout, refused.Stderr))
 			c.Assert(refused.Stderr, qt.Contains, "'ptah migrations repair --repeatable v1 --dir-format atlas "+
-				"--revision-format atlas --migrations-schema "+placement.schema+"'")
+				"--revision-format atlas"+placement.selection+"'")
 
 			repaired := runNamedPtah(c, run.target, run.dir, namedPtahArgs(c, refused.Stderr, ""))
 
@@ -241,11 +246,20 @@ func TestCompatRollbackHintInANamedSchemaE2E(t *testing.T) {
 
 // TestCompatRepeatableRollbackRepairInANamedSchemaE2E rolls back a database
 // whose record of repeatable migrations ptah-compat wrote in the schema it was
-// given. The repair the refusal names, for the identity it names, removes the
-// row although R__v1.sql is still in the directory, and once the view the
-// repeatable migration created is dropped, the rollback runs.
+// given. Once the view the repeatable migration created is dropped, the
+// repair the refusal names, for the identity it names, removes the row
+// although R__v1.sql is still in the directory, and the rollback runs. The
+// next apply, over a schema holding nothing but the two empty bookkeeping
+// tables, applies version 1 and runs R__v1.sql again. The default placement
+// is the control: the record sits in schema atlas_schema_revisions there, and
+// the commands name no schema.
 func TestCompatRepeatableRollbackRepairInANamedSchemaE2E(t *testing.T) {
-	for _, placement := range compatNamedSchemaPlacements {
+	placements := append(slices.Clone(compatNamedSchemaPlacements), compatSchemaPlacement{
+		name:   "the default placement",
+		args:   []string{"--url", "{url}", "--dir", "{dir}"},
+		schema: "atlas_schema_revisions",
+	})
+	for _, placement := range placements {
 		t.Run(placement.name, func(t *testing.T) {
 			c := qt.New(t)
 			run := newCompatNamedSchemaRun(c, placement, map[string]string{
@@ -258,19 +272,31 @@ func TestCompatRepeatableRollbackRepairInANamedSchemaE2E(t *testing.T) {
 			refused := run.compat(c, nil, compatDown)
 			c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", refused.Stdout, refused.Stderr))
 			c.Assert(refused.Stderr, qt.Contains, "'ptah migrations repair --repeatable <identity> --force "+
-				"--dir-format atlas --revision-format atlas --migrations-schema custom' first")
+				"--dir-format atlas --revision-format atlas"+placement.selection+"' and roll back again")
+			_, err := connectDevDialect(c, run.target).ExecContext(c.Context(), "DROP VIEW v_notes")
+			c.Assert(err, qt.IsNil)
 
 			repaired := runNamedPtah(c, run.target, run.dir, namedPtahArgs(c, refused.Stderr, "v1"))
 
 			c.Assert(repaired, qt.Contains, "Removed the record of repeatable migration v1, state applied; "+
 				"its file is still in the directory, ")
-			c.Assert(heldColumns(c, run.target, "SELECT count(*) FROM custom.atlas_schema_revisions_repeatable"),
-				qt.Equals, "0")
-			_, err := connectDevDialect(c, run.target).ExecContext(c.Context(), "DROP VIEW v_notes")
-			c.Assert(err, qt.IsNil)
+			c.Assert(heldColumns(c, run.target, "SELECT count(*) FROM "+placement.schema+
+				".atlas_schema_revisions_repeatable"), qt.Equals, "0")
 			rolledBack := run.compat(c, nil, compatDown)
 			c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", rolledBack.Stdout, rolledBack.Stderr))
-			c.Assert(heldColumns(c, run.target, "SELECT count(*) FROM custom.atlas_schema_revisions"), qt.Equals, "0")
+			c.Assert(heldColumns(c, run.target, "SELECT count(*) FROM "+placement.schema+".atlas_schema_revisions"),
+				qt.Equals, "0")
+			c.Assert(heldColumns(c, run.target, "SELECT string_agg(table_name, ',' ORDER BY table_name) "+
+				"FROM information_schema.tables WHERE table_schema = '"+placement.schema+"'"), qt.Equals,
+				"atlas_schema_revisions,atlas_schema_revisions_repeatable")
+			reapplied := run.compat(c, compatRepeatableEnv, compatApply)
+			c.Assert(reapplied.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", reapplied.Stdout, reapplied.Stderr))
+			c.Assert(heldColumns(c, run.target, "SELECT string_agg(version, ',') FROM "+placement.schema+
+				".atlas_schema_revisions"), qt.Equals, "1")
+			c.Assert(heldColumns(c, run.target, "SELECT string_agg(identity || ':' || state, ',') "+
+				"FROM "+placement.schema+".atlas_schema_revisions_repeatable"), qt.Equals, "v1:applied")
+			c.Assert(heldColumns(c, run.target, "SELECT count(*) FROM information_schema.views "+
+				"WHERE table_name = 'v_notes'"), qt.Equals, "1")
 		})
 	}
 }

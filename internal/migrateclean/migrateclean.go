@@ -42,6 +42,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaselection"
 )
 
@@ -482,7 +483,7 @@ func (s Scope) realmRefusal() error {
 	}
 	for _, schema := range s.Schemas {
 		if schema.Name == s.RevisionsSchema {
-			held := tablesWithRevisionTable(schema.Tables, s.RevisionTable)
+			held := judgedTables(schema.Tables, s.RevisionTable)
 			if len(held) > 1 {
 				return notClean("found %d tables in schema %q", len(held), schema.Name)
 			}
@@ -524,7 +525,7 @@ func (s Scope) serverRefusal() error {
 	if len(databases) > 1 {
 		return notClean("found multiple schemas: %d", len(databases))
 	}
-	if held := tablesWithRevisionTable(bookkeeping, s.RevisionTable); len(held) > 1 {
+	if held := judgedTables(bookkeeping, s.RevisionTable); len(held) > 1 {
 		return notClean("found multiple tables: %d", len(held))
 	}
 	return nil
@@ -548,18 +549,28 @@ func notClean(format string, args ...any) error {
 
 // candidates returns the sorted table names the refusal reasons about: every
 // table the probe saw, plus this run's revisions table when the probe did not
-// already see it.
+// already see it, less the record of repeatable migrations beside it.
 func (s Scope) candidates() []string {
-	return tablesWithRevisionTable(s.Tables, s.RevisionTable)
+	return judgedTables(s.Tables, s.RevisionTable)
 }
 
-// tablesWithRevisionTable returns tables sorted by name with revisionTable
-// added when it is not already there, which is how both scopes account for the
-// table the pinned binary creates before it checks.
-func tablesWithRevisionTable(tables []string, revisionTable string) []string {
+// judgedTables returns tables sorted by name with revisionTable added when it
+// is not already there, which is how every scope accounts for the table the
+// pinned binary creates before it checks. It leaves out the record of
+// repeatable migrations Ptah keeps beside the revision table,
+// <revisionTable>_repeatable: it is this run's bookkeeping, as the revision
+// table is, and the pinned binary never creates it, so no measurement counts
+// it. Counted, it refuses the database a rollback to version 0 leaves, holding
+// nothing but the two empty bookkeeping tables.
+func judgedTables(tables []string, revisionTable string) []string {
 	candidates := slices.Clone(tables)
-	if revisionTable != "" && !slices.Contains(candidates, revisionTable) {
-		candidates = append(candidates, revisionTable)
+	if revisionTable != "" {
+		candidates = slices.DeleteFunc(candidates, func(table string) bool {
+			return table == revisionTable+revisiontable.RepeatableSuffix
+		})
+		if !slices.Contains(candidates, revisionTable) {
+			candidates = append(candidates, revisionTable)
+		}
 	}
 	slices.Sort(candidates)
 	return slices.Compact(candidates)

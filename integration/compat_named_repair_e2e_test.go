@@ -101,9 +101,12 @@ func TestCompatResumeRefusalNamesARepairThatRunsAsPrintedE2E(t *testing.T) {
 
 // TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E rolls
 // back a database whose record of repeatable migrations ptah-compat wrote. The
-// repair the refusal names, for the identity it names, reads R__v1.sql as the
-// repeatable migration it is, removes the row although the file is still in
-// the directory, and the rollback then runs.
+// operator drops the view the repeatable migration created, as the refusal
+// says. The repair it names, for the identity it names, reads R__v1.sql as the
+// repeatable migration it is and removes the row although the file is still in
+// the directory. The rollback then runs, and the next apply, over a database
+// holding nothing but the two empty bookkeeping tables, applies version 1 and
+// runs R__v1.sql again.
 func TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E(t *testing.T) {
 	c := qt.New(t)
 	target := sqliteScratchURL(c)
@@ -118,9 +121,12 @@ func TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E(t *test
 	refused := clirun.Run(c, clirun.Compat, compatNamedRepairOptions(),
 		"migrate", "down", "--url", target, "--dir", dirURL)
 	c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", refused.Stdout, refused.Stderr))
-	c.Assert(refused.Stderr, qt.Contains, "with 'ptah migrations repair --repeatable <identity> --force "+
-		"--dir-format atlas --revision-format atlas' first, or roll forward with a new migration instead; ptah-compat "+
-		"has no repair verb, so run the repair with the ptah binary\n")
+	c.Assert(refused.Stderr, qt.Contains, "after you drop what they created, remove their rows from "+
+		"\"atlas_schema_revisions_repeatable\" with 'ptah migrations repair --repeatable <identity> --force "+
+		"--dir-format atlas --revision-format atlas' and roll back again, or roll forward with a new migration "+
+		"instead; ptah-compat has no repair verb, so run the repair with the ptah binary\n")
+	_, err := connectDevDialect(c, target).ExecContext(c.Context(), "DROP VIEW v_notes")
+	c.Assert(err, qt.IsNil)
 
 	repaired := runNamedPtah(c, target, dir, namedPtahArgs(c, refused.Stderr, "v1"))
 
@@ -131,6 +137,16 @@ func TestCompatRepeatableRollbackRefusalNamesARepairThatRunsAsPrintedE2E(t *test
 		"migrate", "down", "--url", target, "--dir", dirURL)
 	c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", rolledBack.Stdout, rolledBack.Stderr))
 	c.Assert(heldColumns(c, target, "SELECT count(*) FROM atlas_schema_revisions"), qt.Equals, "0")
+	c.Assert(heldColumns(c, target, compatHeldTables), qt.Equals,
+		"atlas_schema_revisions,atlas_schema_revisions_repeatable")
+	reapplied := clirun.Run(c, clirun.Compat, compatNamedRepairOptions("PTAH_ATLAS_REPEATABLE_MIGRATIONS=1"),
+		"migrate", "apply", "--url", target, "--dir", dirURL)
+	c.Assert(reapplied.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", reapplied.Stdout, reapplied.Stderr))
+	c.Assert(heldColumns(c, target, "SELECT group_concat(version, ',') FROM atlas_schema_revisions"), qt.Equals, "1")
+	c.Assert(heldColumns(c, target, "SELECT group_concat(identity || ':' || state, ',') "+
+		"FROM atlas_schema_revisions_repeatable"), qt.Equals, "v1:applied")
+	c.Assert(heldColumns(c, target, "SELECT count(*) FROM sqlite_master WHERE type = 'view' AND name = 'v_notes'"),
+		qt.Equals, "1")
 }
 
 // TestCompatOrphanedRepeatableRefusalNamesARepairThatRunsAsPrintedE2E applies

@@ -69,7 +69,7 @@ func TestRecoveryRefusals_NameTheSchemaAndTableTheMigratorWasGiven(t *testing.T)
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
 			`'ptah migrations repair --repeatable <identity> --force --dir-format atlas --revision-format atlas `+
-			`--migrations-schema main' first, or roll forward with a new migration instead$`)
+			`--migrations-schema main' and roll back again, or roll forward with a new migration instead$`)
 		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
 	})
 

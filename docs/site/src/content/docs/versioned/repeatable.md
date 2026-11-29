@@ -381,9 +381,8 @@ DELETE FROM schema_migrations_repeatable WHERE identity = 'account_names';
 ```
 
 A rename is a removal and an addition. The next up run executes the file under
-its new identity, so its body must run against a database where the old one
-already did, and the row of the old identity stays orphaned until it is
-removed.
+its new identity, so its body must run over a database where the old one already
+ran, and the row of the old identity stays orphaned until it is removed.
 
 ## What a repeatable migration refuses
 
@@ -393,12 +392,11 @@ script. Each refusal below comes before anything changes:
 
 - **A bounded run that stops below the latest version.** `--to-version` or
   `--limit` that would leave a versioned migration unapplied is refused while
-  repeatable work is pending, with the work named. Without pending repeatable
-  work, a bounded run behaves as before.
+  repeatable work is pending, with the work named.
 - **A rollback.** `ptah migrations down` refuses a database whose record holds
   any row, including the row of a file that was deleted or renamed. Drop what
-  the repeatable migrations created, delete their rows from the record table,
-  and then roll back, or roll forward with a new migration instead.
+  the repeatable migrations created first, then delete their rows and roll
+  back, or roll forward with a new migration instead.
 - **A drift check that cannot know what a repeatable migration left.**
   `--check-drift` replays the applied versioned history on the shadow
   database, and then each repeatable migration with the content in effect:
@@ -459,6 +457,7 @@ same schema (`atlas_schema_revisions` on PostgreSQL unless `--revisions-schema`
 moves it). Native `ptah migrations up --revision-format atlas` keeps its record
 in the same place, `<revision table>_repeatable`. Its repair runs with the
 `ptah` binary and needs `--dir-format atlas --revision-format atlas`.
+Neither table makes `migrate apply` refuse a database as not clean.
 
 Both reports keep the Atlas-shaped part as the community binary prints it, and
 add the repeatable work after it, only when there is some:
