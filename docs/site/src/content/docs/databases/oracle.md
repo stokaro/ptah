@@ -98,10 +98,13 @@ A name read from the catalog is the stored spelling, and two spellings that
 differ only in case are two objects. A table created as `"orders"` is stored
 as `orders`, which is not what any bare name folds to, so Ptah keeps it apart
 from `ORDERS` and writes it quoted wherever a statement names it. The rule
-covers tables, columns, indexes, constraints, views, materialized views and
-sequences. Triggers follow it too, but the Oracle read does not report them,
-so a plan never names one. A catalog name that equals its upper-case fold is
-written bare:
+covers tables, columns, indexes, constraints, views, materialized views,
+sequences, functions and procedures. A procedure created as `"MixedCase"` is
+inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
+OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
+"MixedCase"`. Triggers follow the rule too, but the Oracle read does not report
+them, so a plan never names one. A catalog name that equals its upper-case fold
+is written bare:
 
 ```sql
 DROP TABLE "orders" PURGE;
