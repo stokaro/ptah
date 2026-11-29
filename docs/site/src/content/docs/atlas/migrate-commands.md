@@ -381,8 +381,8 @@ ptah migrations repair \
 Use the failed version and next down-statement number reported by status. If
 the compat command used `--revisions-schema`, pass that value as
 `--migrations-schema` here. A refusal on this surface that names a
-`ptah migrations repair` command ends with
-`ptah-compat has no repair verb, so run the repair with the ptah binary`.
+`ptah migrations repair` command also says that this surface has no repair
+verb and that the `ptah` binary runs the repair.
 
 Add `--dev-url` to reset a disposable dev database, replay the migration
 directory to the target's current version, and verify the rollback there before
