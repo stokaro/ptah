@@ -155,12 +155,7 @@ func TestMySQLWriter_Integration(t *testing.T) {
 
 	t.Run("DropAllTables", func(t *testing.T) {
 		c := qt.New(t)
-		cleanupDSN := requireReachableTestDSN(
-			t,
-			"MYSQL_CLEANUP_TEST_DSN",
-			"mysql",
-			"MySQL cleanup",
-		)
+		cleanupDSN := requireReachableEngine(t, dbtarget.MySQLCleanup, "mysql", "MySQL cleanup")
 		cleanupDB, err := sql.Open("mysql", cleanupDSN)
 		c.Assert(err, qt.IsNil)
 		defer cleanupDB.Close()

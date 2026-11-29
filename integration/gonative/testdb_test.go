@@ -4,7 +4,6 @@ package gonative_test
 
 import (
 	"database/sql"
-	"os"
 	"testing"
 
 	"ptah.run/internal/dbtarget"
@@ -22,23 +21,6 @@ import (
 func requireReachableEngine(t *testing.T, engine dbtarget.Engine, driverName, databaseName string) string {
 	t.Helper()
 	return probeReachable(t, dbtarget.DriverDSN(t, engine), driverName, databaseName, engine.String())
-}
-
-// requireReachableTestDSN resolves a *driver* DSN named by one variable, for
-// the one target dbtarget declares no engine for.
-//
-// MYSQL_CLEANUP_TEST_DSN is a second MySQL database whose tables a test drops
-// wholesale. It is not MySQLAdmin: that is an account, this is a separate
-// database, and giving it an engine would put a destructive target in the same
-// list every ordinary test picks from.
-func requireReachableTestDSN(t *testing.T, envName, driverName, databaseName string) string {
-	t.Helper()
-
-	dsn := os.Getenv(envName)
-	if dsn == "" {
-		t.Skipf("Skipping %s tests: %s environment variable not set", databaseName, envName)
-	}
-	return probeReachable(t, dsn, driverName, databaseName, envName)
 }
 
 // probeReachable opens dsn and pings it, so a configured but unreachable

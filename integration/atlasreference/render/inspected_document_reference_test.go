@@ -5,7 +5,6 @@ package render_test
 import (
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/dbtarget"
 )
 
 // TestReferenceReadsTheInspectedDocumentPtahRenders puts a WHOLE inspected
@@ -106,20 +106,6 @@ func TestReferenceReadsTheInspectedDocumentPtahRenders(t *testing.T) {
 	}
 }
 
-// realmDevURLEnv names the environment variable carrying a REALM-scoped
-// PostgreSQL dev database URL -- one with no `search_path`, so the binary is
-// willing to materialize a document declaring more than one schema.
-//
-// It is separate from PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL because that one is
-// scoped to a single schema on purpose, and a two-schema document put to it is
-// refused with `cannot use HCL with more than 1 schema when dev-url is limited
-// to schema "public"` -- a verdict about the dev URL rather than about the
-// document, which would make the run below pass or fail for the wrong reason.
-// Measured: the binary cleans the realm dev database after each read, so the
-// same URL answers three two-schema reads and a one-schema read in a row, each
-// at exit 0, and leaves only `public` behind.
-const realmDevURLEnv = "PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL"
-
 // TestReferenceReadsTheTwoSchemaRelationDocumentPtahRenders is the same
 // whole-document measurement for the shape a relation LABEL is not unique in.
 //
@@ -145,7 +131,7 @@ const realmDevURLEnv = "PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL"
 // shape to measure.
 func TestReferenceReadsTheTwoSchemaRelationDocumentPtahRenders(t *testing.T) {
 	reference := requireTypeReference(t)
-	devURL := requireRealmDevURL(t)
+	devURL := dbtarget.URL(t, dbtarget.PostgreSQLRealmDev)
 	schema := schemaNameByDialect[platform.Postgres]
 
 	result, err := atlashclrender.RenderInspectedForAtlasCLI(inspectedReferenceTwoSchemaDocument(schema), schema, atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres})
@@ -191,20 +177,6 @@ func TestReferenceReadsTheTwoSchemaRelationDocumentPtahRenders(t *testing.T) {
 					mutation.name, out))
 		})
 	}
-}
-
-// requireRealmDevURL returns the realm-scoped dev URL, skipping loudly without
-// one. The Atlas CE Reference job fails on any SKIPPED line, so an unset variable
-// there is a red job rather than a silently unmeasured shape.
-func requireRealmDevURL(t *testing.T) string {
-	t.Helper()
-
-	url := os.Getenv(realmDevURLEnv)
-	if url == "" {
-		t.Skipf("SKIPPED: set %s to a realm-scoped PostgreSQL dev database (no search_path) to measure the two-schema document",
-			realmDevURLEnv)
-	}
-	return url
 }
 
 // twoSchemaReferenceOther is the second schema of the two-schema document. It is
