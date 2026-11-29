@@ -545,12 +545,21 @@ is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link, so it is neither dropped nor declared again. Public
 synonyms belong to `PUBLIC` and are not read.
 
+A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
+target`, the statement `schema inspect --format sql` writes, so an inspected
+file applies to another account and plans nothing on the one it came from. Like
+an HCL document, a SQL file describes every synonym of the schema: a synonym
+the database holds and the file leaves out is dropped. `CREATE PUBLIC SYNONYM`
+and a target through a database link are refused.
+
 A migration plan creates and retargets synonyms before the routines and tables,
 and drops them after; `schema render` writes them before the routines too.
 Oracle does not need the target to exist, while a routine whose signature names
 a synonym does. Created without it, the routine is
 `INVALID`, the server reports no error, and `ALL_ARGUMENTS` lists none of its
-arguments, so every later plan would replace it.
+arguments, so every later plan would replace it. A synonym created before the
+table it names reads `INVALID` in `USER_OBJECTS` once the table exists, and
+Oracle validates it again on its first use.
 
 Go export preserves synonym names, schemas, targets, and declaration comments,
 binds the alias to Oracle and SQL Server, and refuses incomplete coverage and a
@@ -663,6 +672,14 @@ created with one would be replanned on every run. And `volatility="STABLE"` is
 refused, because Oracle reports determinism as `YES` or `NO` only — `IMMUTABLE`
 is the `DETERMINISTIC` clause and `VOLATILE` is its absence, and there is no
 third cell that does not either lie to a function-based index or diff forever.
+
+A SQL schema file reads the routines `schema inspect --format sql` writes:
+`CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`, parameters with their modes,
+`RETURN` and its type, `AUTHID DEFINER` or `AUTHID CURRENT_USER`,
+`DETERMINISTIC`, and the body after `IS` or `AS` through the semicolon after
+its `END`. The body is kept as written. Any other header clause, such as
+`PARALLEL_ENABLE`, `RESULT_CACHE` or `ACCESSIBLE BY`, is refused by name, since
+Ptah could neither write it nor compare it back.
 
 A parameter or a result may be a user-defined type, such as a nested table, a
 varray or an object type. The read names it as a declaration writes it:

@@ -97,19 +97,19 @@ func TestLintSource_RoutinesWithoutAReader_FailurePath(t *testing.T) {
 	c.Assert(findings, qt.IsNil)
 }
 
-// Only a body the parser attached as a PostgreSQL routine body is read. On
-// another target a CREATE FUNCTION carries its text and no routine body, and
-// a reader that target registers is not handed it, since nothing says the
-// text is in its language.
+// Only a body a routine grammar attached is read. On a target whose
+// descriptor names no routine grammar, such as ClickHouse, a CREATE FUNCTION
+// carries its text and no routine body, and a reader that target registers is
+// not handed it, since nothing says the text is in its language.
 func TestLintSource_AFunctionWithNoRoutineBodyIsNotRead(t *testing.T) {
 	c := qt.New(t)
 	var asked []routineext.ReadRequest
-	runtime := must.Must(engine.New(engine.Provider{ID: "example.org/oracle", Targets: []engine.Target{
-		{Name: "oracle", RoutineBodies: recordingReader{asked: &asked}}}}))
+	runtime := must.Must(engine.New(engine.Provider{ID: "example.org/clickhouse", Targets: []engine.Target{
+		{Name: "clickhouse", RoutineBodies: recordingReader{asked: &asked}}}}))
 
 	findings, err := sqllint.LintSource(c.Context(), sqllint.Source{Name: "m.sql",
 		SQL: "CREATE FUNCTION f() RETURNS integer AS $$ EXECUTE 'x' $$ LANGUAGE sql;"},
-		sqllint.Options{SQL: builtintest.Runtime().SQL(), Dialect: platform.Oracle, Bodies: runtime})
+		sqllint.Options{SQL: builtintest.Runtime().SQL(), Dialect: platform.ClickHouse, Bodies: runtime})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(asked, qt.HasLen, 0)

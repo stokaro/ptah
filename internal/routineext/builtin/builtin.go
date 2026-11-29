@@ -7,11 +7,12 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/internal/routineext"
 	"ptah.run/internal/routineext/mysql"
+	"ptah.run/internal/routineext/plsql"
 	"ptah.run/internal/routineext/postgres"
 	"ptah.run/internal/routineext/sqlserver"
 )
 
-var services = index(mysql.Services(), postgres.Services(), sqlserver.Services())
+var services = index(mysql.Services(), postgres.Services(), sqlserver.Services(), plsql.Services())
 
 func index(all ...routineext.Services) map[string]routineext.Services {
 	result := make(map[string]routineext.Services)

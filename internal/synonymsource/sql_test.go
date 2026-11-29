@@ -1,0 +1,94 @@
+package synonymsource_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/sqlschema"
+)
+
+func readSQL(c *qt.C, dialect, statements string) (schemamodel.Database, error) {
+	c.Helper()
+	db, _, err := sqlschema.ReadWith(c.Context(), []byte(statements), dialect, nil, sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+	return db, err
+}
+
+// TestSQL_ReadsEachDeclaration reads what `schema inspect --format sql` writes
+// for an Oracle synonym and the spellings a hand-written file uses: a schema,
+// quoted parts, OR REPLACE, and a target of several parts. The target keeps
+// its source text; the owner compares targets without quoting and case.
+func TestSQL_ReadsEachDeclaration(t *testing.T) {
+	tests := []struct {
+		name       string
+		statements string
+		want       synonym.Synonym
+	}{
+		{name: "what schema inspect writes", statements: "CREATE SYNONYM SYN_T1 FOR T1;",
+			want: synonym.Synonym{Name: "SYN_T1", Target: "T1"}},
+		{name: "a schema and a target in another schema", statements: "CREATE SYNONYM app.accounts FOR crm.accounts;",
+			want: synonym.Synonym{Schema: "app", Name: "accounts", Target: "crm.accounts"}},
+		{name: "quoted parts", statements: `CREATE OR REPLACE SYNONYM "Mixed" FOR "Crm"."Accounts";`,
+			want: synonym.Synonym{Name: "Mixed", Target: `"Crm"."Accounts"`}},
+		{name: "a target of one part with no semicolon", statements: "CREATE SYNONYM nums FOR sys.odcinumberlist",
+			want: synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := readSQL(c, "oracle", test.statements)
+
+			c.Assert(err, qt.IsNil)
+			objects := must.Must(db.FeatureObjects.All())
+			c.Assert(objects, qt.HasLen, 1)
+			c.Assert(objects[0].Value, qt.DeepEquals, &synonym.DesiredSynonym{Synonym: test.want})
+		})
+	}
+}
+
+// TestSQL_ClaimsTheSynonymsOfTheSchema pins that a document declaring one
+// synonym claims to describe every synonym of the schema, so the plan drops a
+// synonym the database holds and the document leaves out, as it does for an
+// HCL document.
+func TestSQL_ClaimsTheSynonymsOfTheSchema(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := readSQL(c, "oracle", "CREATE TABLE t1 (id NUMBER);")
+
+	c.Assert(err, qt.IsNil)
+	absent := synonym.Synonym{Name: "absent"}.Ref()
+	c.Assert(db.FeatureCoverage.Lookup(synonym.Kind, absent).State, qt.Equals, schemaext.Complete)
+}
+
+// TestSQL_FailurePath refuses what a declaration has no place for, a synonym
+// through a database link, and a statement Oracle refuses. A SQL Server
+// document is not read by this source: Ptah does not read its synonyms from
+// SQL, and the shared grammar refuses the statement.
+func TestSQL_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, dialect, statements, want string
+	}{
+		{name: "a database link", dialect: "oracle", statements: "CREATE SYNONYM s FOR crm.accounts@remote;",
+			want: `(?s).*a synonym through a database link is not read: a declaration has no place for the link.*`},
+		{name: "no FOR", dialect: "oracle", statements: "CREATE SYNONYM s crm.accounts;", want: `(?s).*expected FOR, got crm.*`},
+		{name: "no target", dialect: "oracle", statements: "CREATE SYNONYM s FOR;", want: `(?s).*expected the synonym's target.*`},
+		{name: "a public synonym", dialect: "oracle", statements: "CREATE PUBLIC SYNONYM s FOR crm.accounts;", want: `(?s).*PUBLIC.*`},
+		{name: "SQL Server", dialect: "sqlserver", statements: "CREATE SYNONYM dbo.s FOR sales.orders;", want: `(?s).*SYNONYM.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := readSQL(c, test.dialect, test.statements)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(db.FeatureObjects.Refs(), qt.HasLen, 0)
+		})
+	}
+}
