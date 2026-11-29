@@ -91,15 +91,17 @@ func parseTableElements(createQuery string) (tableElements, error) {
 
 // splitElements splits the tokens after the opening parenthesis of the element
 // list at the commas that separate elements, up to the parenthesis that closes
-// the list.
+// the list. A comma inside an array is the element's: the server prints
+// `CONSTRAINT c CHECK arr != [1, 2]` and `DEFAULT [1, 2]`, and split there, the
+// check reads as `arr != [1` and the clauses after the default are lost.
 func splitElements(tokens []lexer.Token) ([][]lexer.Token, error) {
 	var elements [][]lexer.Token
 	depth, from := 0, 0
 	for i, token := range tokens {
 		switch {
-		case token.MatchOperatorValue("("):
+		case token.MatchOperatorValue("("), token.MatchOperatorValue("["):
 			depth++
-		case token.MatchOperatorValue(")") && depth > 0:
+		case (token.MatchOperatorValue(")") || token.MatchOperatorValue("]")) && depth > 0:
 			depth--
 		case token.MatchOperatorValue(")"), token.MatchOperatorValue(",") && depth == 0:
 			if i == from {

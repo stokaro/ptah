@@ -187,6 +187,14 @@ func TestLookupDriverDSN_HappyPath(t *testing.T) {
 			want: "root:pass@tcp(127.0.0.1:3318)/mysql",
 		},
 		{
+			// The gonative cleanup test opens this database with the raw
+			// driver, and CI sets the variable in driver form.
+			name:   "the cleanup database keeps its driver form",
+			engine: dbtarget.MySQLCleanup,
+			set:    func(t *testing.T) { t.Setenv("MYSQL_CLEANUP_TEST_DSN", "root:pass@tcp(127.0.0.1:3306)/ptah_test") },
+			want:   "root:pass@tcp(127.0.0.1:3306)/ptah_test",
+		},
+		{
 			// Rewritten, not removed. pgx accepts a PostgreSQL URL or a
 			// keyword/value DSN, and a bare root@host:26257/db is neither.
 			name:   "a distributed SQL scheme is rewritten for pgx",

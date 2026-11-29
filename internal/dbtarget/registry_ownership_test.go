@@ -1,10 +1,15 @@
 package dbtarget_test
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,7 +25,7 @@ import (
 // (stokaro/ptah#1541). A skip reads as a pass, so nothing was red.
 //
 // The names come from the registry rather than from a list here, so a synonym
-// added there is covered without anyone remembering to add it twice. A read of
+// added there is covered without anyone remembering to add it twice. A name of
 // an address variable the registry does not declare is reported too: a server
 // a test needs is an engine there, or the test reads an address no other test
 // and no gate over the workflow knows.
@@ -31,34 +36,52 @@ func TestNoIntegrationTestReadsARegistryVariableDirectly(t *testing.T) {
 	// this gate is most likely to develop.
 	c.Assert(len(files) > 100, qt.IsTrue, qt.Commentf("scanned %d files", len(files)))
 
-	offenders := readsAddressVariable(c, files, registryVariables())
+	offenders := namesAddressVariable(c, files, registryVariables(), separateAddresses)
 
 	c.Assert(offenders, qt.HasLen, 0)
 }
 
 // The gate has to see a violation to be worth anything, so the same scan is
-// pointed at files that commit one, and at the read it deliberately allows.
+// pointed at files that commit one in each shape a read takes, and at the
+// names it deliberately leaves alone. The last two rows are one source read
+// both ways: a URL variable that names no database is reported until the list
+// of allowed names carries it.
 func TestNoIntegrationTestReadsARegistryVariableDirectlySelfTest(t *testing.T) {
 	for _, test := range []struct {
 		name, source  string
+		alsoAllowed   []string
 		wantOffenders int
 	}{
-		{name: "a registry variable through Getenv", source: `os.Getenv("POSTGRES_TEST_DSN")`, wantOffenders: 1},
-		{name: "a registry variable through LookupEnv", source: `os.LookupEnv("CLICKHOUSE_24_10_TEST_URL")`, wantOffenders: 1},
-		{name: "an address outside the registry", source: `os.LookupEnv("PTAH_CLICKHOUSE_REALM_TEST_URL")`, wantOffenders: 1},
-		{name: "a driver address outside the registry", source: `os.Getenv("ANOTHER_TEST_DSN")`, wantOffenders: 1},
-		{name: "the reference dev database", source: `os.Getenv("PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL")`, wantOffenders: 0},
-		{name: "a variable that names no address", source: `os.Getenv("PTAH_OCI_TEST_REGISTRY")`, wantOffenders: 0},
+		{name: "a registry variable through Getenv", source: `func f() { _ = os.Getenv("POSTGRES_TEST_DSN") }`, wantOffenders: 1},
+		{name: "a registry variable through LookupEnv", source: `func f() { _, _ = os.LookupEnv("CLICKHOUSE_24_10_TEST_URL") }`, wantOffenders: 1},
+		{name: "an address outside the registry", source: `func f() { _, _ = os.LookupEnv("PTAH_CLICKHOUSE_REALM_TEST_URL") }`, wantOffenders: 1},
+		{name: "a driver address outside the registry", source: `func f() { _ = os.Getenv("ANOTHER_TEST_DSN") }`, wantOffenders: 1},
+		{
+			name:          "a helper that takes the name",
+			source:        "func h(name string) string { v, _ := os.LookupEnv(name); return v }\nfunc f() { _ = h(\"MYSQL_CLEANUP_TEST_DSN\") }",
+			wantOffenders: 1,
+		},
+		{name: "a registry variable through a constant", source: "const legacy = \"CLICKHOUSE_24_10_TEST_URL\"\nfunc f() { _, _ = os.LookupEnv(legacy) }", wantOffenders: 1},
+		{name: "an address through a constant", source: "const realm = \"PTAH_REALM_DEV_URL\"\nfunc f() { _ = os.Getenv(realm) }", wantOffenders: 1},
+		{name: "a call split over lines", source: "func f() { _ = os.Getenv(\n\t\"POSTGRES_TEST_DSN\",\n) }", wantOffenders: 1},
+		{name: "the reference dev database", source: `func f() { _ = os.Getenv("PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL") }`, wantOffenders: 0},
+		{name: "a variable that names no address", source: `func f() { _ = os.Getenv("PTAH_OCI_TEST_REGISTRY") }`, wantOffenders: 0},
+		{name: "a variable set for the code under test", source: `func f(t *testing.T) { t.Setenv("PTAH_DB_URL", "sqlite://x") }`, wantOffenders: 0},
+		{name: "a variable set for a program", source: `func f(url string) []string { return []string{"POSTGRES_TEST_DSN=" + url} }`, wantOffenders: 0},
+		{name: "an unlisted URL that names no database", source: `func f() { _ = os.Getenv("PTAH_TEST_HTTP_PROVIDER_URL") }`, wantOffenders: 1},
+		{
+			name: "a listed URL that names no database", source: `func f() { _ = os.Getenv("PTAH_TEST_HTTP_PROVIDER_URL") }`,
+			alsoAllowed: []string{"PTAH_TEST_HTTP_PROVIDER_URL"}, wantOffenders: 0,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			planted := filepath.Join(c.TempDir(), "planted_live_test.go")
-			source := "package x\n\nfunc f() { _ = " + test.source + " }\n"
-			c.Assert(os.WriteFile(planted, []byte(source), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(planted, []byte("package x\n\n"+test.source+"\n"), 0o600), qt.IsNil)
 
-			offenders := readsAddressVariable(c, []string{planted}, registryVariables())
+			offenders := namesAddressVariable(c, []string{planted}, registryVariables(), slices.Concat(separateAddresses, test.alsoAllowed))
 
-			c.Assert(offenders, qt.HasLen, test.wantOffenders)
+			c.Assert(offenders, qt.HasLen, test.wantOffenders, qt.Commentf("offenders: %v", offenders))
 		})
 	}
 }
@@ -84,8 +107,10 @@ func registryVariables() []string {
 	return names
 }
 
-// separateAddresses are the address variables an integration test may read
-// although the registry does not declare them, each with the reason.
+// separateAddresses are the variables whose names end in _URL or _DSN that an
+// integration test may name although the registry does not declare them, each
+// with the reason: a database address the registry leaves out on purpose, or
+// a URL that names no database.
 var separateAddresses = []string{
 	// The dev database the pinned Atlas binary runs against in the reference
 	// conformance tests. It is the reference's, not a server a Ptah test
@@ -93,46 +118,65 @@ var separateAddresses = []string{
 	"PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL",
 }
 
-// environmentRead matches a read of an environment variable named by a
-// literal, capturing the name.
-var environmentRead = regexp.MustCompile(`os\.(?:Getenv|LookupEnv)\("([A-Za-z0-9_]+)"\)`)
+// addressName matches the name of a variable that holds an address: upper
+// case, ending in _URL or _DSN.
+var addressName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_(?:URL|DSN)$`)
 
-// readsAddressVariable reports the files that read a database address from
-// the environment themselves. A line is reported when it names a registry
-// variable beside an environment read, or when it reads, by a literal name, a
-// variable whose name ends in _URL or _DSN that the registry does not declare
-// and [separateAddresses] does not list. It looks for the read rather than for
-// the name alone, because a test may mention a variable in a comment or set
-// one for a subprocess it launches.
-func readsAddressVariable(c *qt.C, files, names []string) []string {
+// namesAddressVariable reports every string literal in files that names an
+// address variable a test is not to read itself: one the registry declares, or
+// one whose name ends in _URL or _DSN that allowed does not list.
+//
+// It reads literals rather than calls, because a read takes several shapes --
+// os.Getenv("X"), a constant handed to os.LookupEnv, a helper that takes the
+// name and reads it, a call split over lines -- and in each the name is a
+// literal somewhere in the file. Matching the call on one line saw only the
+// first. A literal that is the first argument of a Setenv or Unsetenv call is
+// left alone: it sets the variable for the code under test or for a program
+// the test starts, and reads nothing. A name in a comment, or inside a longer
+// literal such as "X="+value, is not a literal of its own.
+func namesAddressVariable(c *qt.C, files, registry, allowed []string) []string {
 	c.Helper()
 	var offenders []string
+	positions := token.NewFileSet()
 	for _, path := range files {
-		contents, err := os.ReadFile(path)
+		file, err := parser.ParseFile(positions, path, nil, parser.SkipObjectResolution)
 		c.Assert(err, qt.IsNil)
-		for line := range strings.SplitSeq(string(contents), "\n") {
-			offenders = appendIfDirectRead(offenders, path, line, names)
-		}
+		setting := settingArguments(file)
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING || setting[literal] {
+				return true
+			}
+			name, err := strconv.Unquote(literal.Value)
+			if err == nil && (slices.Contains(registry, name) || addressName.MatchString(name) && !slices.Contains(allowed, name)) {
+				offenders = append(offenders, fmt.Sprintf("%s: %s", positions.Position(literal.Pos()), name))
+			}
+			return true
+		})
 	}
 	return offenders
 }
 
-func appendIfDirectRead(offenders []string, path, line string, names []string) []string {
-	if !strings.Contains(line, "os.Getenv(") && !strings.Contains(line, "os.LookupEnv(") {
-		return offenders
-	}
-	for _, name := range names {
-		if strings.Contains(line, `"`+name+`"`) {
-			return append(offenders, path+": "+strings.TrimSpace(line))
+// settingArguments returns the literal each Setenv or Unsetenv call in file
+// names its variable with, whichever value the call is made on: os, a
+// *testing.T, or a quicktest checker.
+func settingArguments(file *ast.File) map[*ast.BasicLit]bool {
+	setting := make(map[*ast.BasicLit]bool)
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
 		}
-	}
-	for _, match := range environmentRead.FindAllStringSubmatch(line, -1) {
-		name := match[1]
-		if (strings.HasSuffix(name, "_URL") || strings.HasSuffix(name, "_DSN")) && !slices.Contains(separateAddresses, name) {
-			return append(offenders, path+": "+strings.TrimSpace(line))
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "Setenv" && selector.Sel.Name != "Unsetenv" {
+			return true
 		}
-	}
-	return offenders
+		if literal, ok := call.Args[0].(*ast.BasicLit); ok {
+			setting[literal] = true
+		}
+		return true
+	})
+	return setting
 }
 
 // integrationTestFiles lists the test sources under integration/.

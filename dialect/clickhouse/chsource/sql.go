@@ -263,11 +263,13 @@ func (t *sqlTokens) bracketedIdentifier() (string, error) {
 // token stop accepts, or the end of the span, and the document position it
 // started at. Parenthesised sub-expressions are stepped over, because
 // `TYPE set(100)` carries the stop keywords' company inside brackets that are
-// part of the value.
+// part of the value. The text ends at the last token and holds no line
+// comment ([lexer.SourceText]): `INDEX i v -- note` written back would
+// comment out the TYPE after it.
 func (t *sqlTokens) expression(stop func() bool) (string, int) {
 	t.skipWhitespace()
-	first := t.current()
-	start, end := first.Start, first.Start
+	start := t.current().Start
+	from := t.pos
 	depth := 0
 	for t.pos < len(t.tokens) {
 		token := t.tokens[t.pos]
@@ -283,21 +285,11 @@ func (t *sqlTokens) expression(stop func() bool) (string, int) {
 		if depth == 0 && stop() {
 			break
 		}
-		end = token.End
 		t.pos++
 	}
-	return strings.TrimSpace(t.text[start:end]), t.offset + start
+	return lexer.SourceText(t.tokens[from:t.pos]), t.offset + start
 }
 
-// skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
-// <n>]`.
-//
-// The expression and the type are both kept as source text: an expression is
-// arbitrary, and a type carries its own parameters -- `set(100)`,
-// `bloom_filter(0.01)`, `tokenbf_v1(256, 2, 0)` -- so neither survives being
-// rebuilt from tokens. GRANULARITY is optional and, when present, a positive
-// unsigned 64-bit number; a missing one is zero here, which the operation
-// reads as ClickHouse defines it: one granule.
 // projection refuses the projection a table's column list declares. Ptah
 // models no declared projection: a plan leaves the projections a table holds
 // as they are, and a rebuild copies them, so the schema file leaves the
@@ -315,6 +307,15 @@ func (t *sqlTokens) projection(table string) error {
 		ptaherr.ErrUnsupportedFeature, table, name))
 }
 
+// skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
+// <n>]`.
+//
+// The expression and the type are both kept as source text: an expression is
+// arbitrary, and a type carries its own parameters -- `set(100)`,
+// `bloom_filter(0.01)`, `tokenbf_v1(256, 2, 0)` -- so neither survives being
+// rebuilt from tokens. GRANULARITY is optional and, when present, a positive
+// unsigned 64-bit number; a missing one is zero here, which the operation
+// reads as ClickHouse defines it: one granule.
 func (t *sqlTokens) skippingIndex() (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
 	name, err := t.identifier()

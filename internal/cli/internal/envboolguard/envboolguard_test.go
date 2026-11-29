@@ -106,6 +106,10 @@ var nonBooleanPtahVars = []string{
 	"PTAH_URL",                  // database URL, the twin of the compatibility surface's --url
 	"PTAH_VAR",                  // repeatable name=value assignment
 
+	// The reference tests' realm-scoped PostgreSQL dev database, an engine
+	// internal/dbtarget declares, so its name is in a file the scan reads.
+	"PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL", // dev database address with no search_path
+
 	// The provider SDK's conformance command reads its live addresses from
 	// the environment, so that a credential in one never reaches a process
 	// list.

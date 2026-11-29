@@ -209,6 +209,25 @@ const (
 	// never refuses it, and a test of the reconnect Ptah makes without the
 	// parameter passes there without reaching it (stokaro/ptah#6893).
 	PostgreSQLRefusingPool
+	// MySQLCleanup is a MySQL database whose tables a test drops wholesale,
+	// reached with an account allowed to drop them.
+	//
+	// It is not MySQLAdmin: that is an account for provisioning, and this is a
+	// database a test empties. A test asks for it by name, so no test that
+	// asks for MySQL reaches it.
+	MySQLCleanup
+	// PostgreSQLRealmDev is a PostgreSQL dev database with no search_path,
+	// which the pinned Atlas binary in the reference tests materializes a
+	// document declaring more than one schema in.
+	//
+	// It is not the reference's other dev database: that one is scoped to
+	// public on purpose, and the binary refuses a two-schema document put to it
+	// with `cannot use HCL with more than 1 schema when dev-url is limited to
+	// schema "public"`, a verdict about the dev URL rather than the document.
+	// Measured: the binary cleans the realm dev database after each read, so
+	// one address answers three two-schema reads and a one-schema read in a
+	// row, each at exit 0, and leaves only public behind.
+	PostgreSQLRealmDev
 )
 
 // source is where one engine's address comes from.
@@ -370,6 +389,14 @@ var sources = map[Engine]source{
 		canonical: "POSTGRES_13_TEST_URL",
 		scheme:    []string{"postgres", "postgresql"},
 	},
+	MySQLCleanup: {
+		canonical: "MYSQL_CLEANUP_TEST_DSN",
+		scheme:    []string{"mysql"},
+	},
+	PostgreSQLRealmDev: {
+		canonical: "PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL",
+		scheme:    []string{"postgres", "postgresql"},
+	},
 }
 
 // String names the engine as its canonical variable does.
@@ -499,6 +526,8 @@ var engineNames = map[Engine]string{
 	MySQL84FoldedServer:    "MySQL 8.4 server that folds names to lower case",
 	MariaDB118FoldedServer: "MariaDB 11.8 server that folds names to lower case",
 	MariaDBRefoldedServer:  "MariaDB server whose lower_case_table_names was raised after its names were created",
+	MySQLCleanup:           "MySQL database a test drops every table of",
+	PostgreSQLRealmDev:     "PostgreSQL dev database with no search_path for the reference tests",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -574,7 +603,8 @@ func LookupDriverDSN(engine Engine) (string, error) {
 func driverForm(engine Engine, address string) string {
 	switch engine {
 	case MySQL, MySQLAdmin, MariaDB, MariaDBAdmin, MySQLDevServer, MariaDBDevServer, MariaDB118,
-		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer, MariaDBRefoldedServer:
+		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer, MariaDBRefoldedServer,
+		MySQLCleanup:
 		return mysqlNetworkDSN(address)
 	case MySQLSocket, MariaDBSocket:
 		// The socket form is Ptah's to read, so it is read by the parser Ptah
@@ -649,7 +679,7 @@ func Engines() []Engine {
 		MySQLSocket, MariaDBSocket, PostgreSQLAliased, PostgreSQLAlias,
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
-		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool,
+		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
 	}
 }
 

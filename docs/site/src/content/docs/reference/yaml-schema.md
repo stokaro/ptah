@@ -302,12 +302,13 @@ schema ` a`, and a bare `" a"` is refused with
 
 ### Names with dots
 
-A table's schema, or its database on ClickHouse, goes in its `schema` key. A bare
-table name that holds a dot, in the map key or in `name`, is refused: a reference to
+A table's schema, or its database on ClickHouse, goes in its `schema` key. A table
+name in the map key or in `name` is refused when it holds a dot outside one quoted
+identifier: `app.orders`, `'"app".orders'`, `app.` and `a.b.c` alike. A reference to
 the table, such as a row policy's `table: app.orders`, reads `app.orders` as the
 table `orders` in `app`, while the entry would create one table named `app.orders`.
-Write `orders` as the key with `schema: app`, or keep the dot by writing the name as
-one quoted identifier, `'"app.orders"'`.
+Write `orders` as the key with `schema: app`, or keep the dot by writing the whole
+name as one quoted identifier, `'"app.orders"'`.
 
 ## Columns
 
