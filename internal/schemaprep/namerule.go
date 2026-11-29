@@ -38,6 +38,10 @@ type NameRule struct {
 	// reading is how the server compares names, as an [AmbiguousNameError]
 	// says it; empty is without regard to case.
 	reading string
+	// namesakes reports that two names the server holds apart and the rule
+	// reads as one are refused, as a [FoldedNamesakeError]: a server that a
+	// connection said folds names reaches only one of them.
+	namesakes bool
 }
 
 // FoldingRule is the rule of a MySQL or MariaDB server whose folding is
@@ -50,11 +54,12 @@ func FoldingRule(folding catalog.NameFolding) NameRule {
 		return NameRule{}
 	}
 	return NameRule{
-		same:   mysqlname.NamesOf(true).Same,
-		key:    mysqlname.Lowered,
-		known:  folding == catalog.NameFoldingFolds,
-		bodies: true,
-		schema: "database",
+		same:      mysqlname.NamesOf(true).Same,
+		key:       mysqlname.Lowered,
+		known:     folding == catalog.NameFoldingFolds,
+		bodies:    true,
+		schema:    "database",
+		namesakes: folding == catalog.NameFoldingFolds,
 	}
 }
 

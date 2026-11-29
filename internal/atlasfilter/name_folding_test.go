@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/schemaprep"
 )
 
 // A MySQL or MariaDB server started with lower_case_table_names 1 or 2 reads
@@ -253,17 +254,19 @@ func namesakeResources() []atlasfilter.Resource {
 // read them as one, and matched to both, a selection keeps or leaves out a
 // table the selector does not name.
 func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
-	want := &atlasfilter.FoldedNamesakeError{Selector: "t", Names: []string{"m_sales.T", "m_sales.t"}}
+	want := &schemaprep.FoldedNamesakeError{Selector: "t", Names: []string{"m_sales.T", "m_sales.t"}}
 	message := `selector "t" meets "m_sales.T" and "m_sales.t", which the server holds as separate names although ` +
-		`Ptah lowers them to one; the server lowers names by another case table than Ptah models, so the selection ` +
-		`is refused rather than applied to each`
+		`it folds names and reads them all as "m_sales.t": a server started with lower_case_table_names 1 or 2 holds ` +
+		`such names only when the setting was raised after they were created, and a statement that names any of them ` +
+		`reaches "m_sales.t", so the run is refused; drop or rename all but one of them under the setting they ` +
+		`were created with, or select neither with --schemas or --include`
 
 	t.Run("exclude", func(t *testing.T) {
 		c := qt.New(t)
 
 		scoped, _, err := atlasfilter.ScopeDatabaseReport(namesakeServer(), sharpSScope(nil, []string{"t"}))
 
-		var refused *atlasfilter.FoldedNamesakeError
+		var refused *schemaprep.FoldedNamesakeError
 		c.Assert(err, qt.ErrorAs, &refused)
 		c.Assert(refused, qt.DeepEquals, want)
 		c.Assert(err, qt.ErrorMatches, message)
@@ -274,7 +277,7 @@ func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
 
 		scoped, err := atlasfilter.ScopeDatabase(namesakeServer(), sharpSScope([]string{"t"}, nil))
 
-		var refused *atlasfilter.FoldedNamesakeError
+		var refused *schemaprep.FoldedNamesakeError
 		c.Assert(err, qt.ErrorAs, &refused)
 		c.Assert(refused, qt.DeepEquals, want)
 		c.Assert(scoped, qt.IsNil)
@@ -284,7 +287,7 @@ func TestScope_FoldedNamesakes_FailurePath(t *testing.T) {
 
 		selected, err := atlasfilter.ScopeResources(namesakeResources(), sharpSScope([]string{"t"}, nil))
 
-		var refused *atlasfilter.FoldedNamesakeError
+		var refused *schemaprep.FoldedNamesakeError
 		c.Assert(err, qt.ErrorAs, &refused)
 		c.Assert(refused, qt.DeepEquals, want)
 		c.Assert(selected, qt.IsNil)
