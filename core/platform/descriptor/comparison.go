@@ -71,13 +71,15 @@ type Comparison struct {
 	// RewritesRoutineBodies reports that the server stores a routine body in
 	// a form of its own, reflowed and qualified, rather than as written.
 	RewritesRoutineBodies bool `json:"rewrites_routine_bodies,omitempty"`
-	// StoredRoutineBodyNamesDatabase reports that the server stores a routine
-	// body with each relation it names qualified by the routine's database, and
-	// each relation a constant casts to REGCLASS as the relation's OID. A read
-	// takes that qualifier off and writes each such OID as the name of its
-	// relation, so two databases that hold one routine read the same body, and
-	// a plan written from a read runs on another database.
-	StoredRoutineBodyNamesDatabase bool `json:"stored_routine_body_names_database,omitempty"`
+	// StoredBodyNamesDatabase reports that the server stores a routine or
+	// view body with each relation it names qualified by the body's database,
+	// each relation a constant casts to REGCLASS as the relation's OID, and
+	// each enum constant as the label's bytes annotated with the type's OID. A
+	// read takes that qualifier off, writes each such relation OID as the name
+	// of its relation and each such constant as its label cast to the type's
+	// name, so two databases that hold one routine or view read the same
+	// body, and a plan written from a read runs on another database.
+	StoredBodyNamesDatabase bool `json:"stored_body_names_database,omitempty"`
 	// ProbesSQLStandardBodies reports that a routine probe may carry a
 	// declared SQL-standard body, `BEGIN ATOMIC ... END` or `RETURN
 	// expression`. The server keeps such a body parsed and prints it with
@@ -202,6 +204,12 @@ type Comparison struct {
 	// QualifiedTypeNames reports that the catalog names a column of a
 	// schema-qualified user type by its type schema and name.
 	QualifiedTypeNames bool `json:"qualified_type_names,omitempty"`
+	// QualifiedRoutineCalls reports that the catalog stores a call to a
+	// user-defined routine in a column default qualified by the routine's
+	// schema, `public.g()`, whichever way the declaration spelled it. A call
+	// qualified by the schema that holds the column's table compares equal to
+	// the same call unqualified.
+	QualifiedRoutineCalls bool `json:"qualified_routine_calls,omitempty"`
 	// AutoIncrementFlag reports that the catalog reports whether a column
 	// auto-increments, so a declared auto-increment is compared with it.
 	AutoIncrementFlag bool `json:"auto_increment_flag,omitempty"`

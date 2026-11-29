@@ -122,6 +122,11 @@ func cockroachDB() descriptor.Dialect {
 			Unquoted: "unicode_case_insensitive", Roles: "unicode_case_insensitive", PublicKeyword: true, RegclassConstants: true,
 		},
 		IndexNaming: descriptor.IndexNaming{PrimaryKeySuffix: "pkey"},
+		// Measured on v26.4.1 and v25.4.21: `qty int8 CHECK (is_pos(qty))`
+		// on `orders` is named `check_qty`, where PostgreSQL names it
+		// `orders_qty_check`. Without it the next plan drops the CHECK the
+		// server named and adds it back under the PostgreSQL name.
+		CheckNaming: descriptor.CheckNamingReferencedColumns,
 		// OwnerCreateOnce stays off: a second CREATE EXTENSION of one
 		// extension succeeds, measured on 26.3.2.
 		//
@@ -180,11 +185,13 @@ func cockroachDB() descriptor.Dialect {
 			ExpressionProbes:               "pg-catalog",
 			ProbeViewsInSchema:             true,
 			RewritesRoutineBodies:          true,
-			// Measured on v26.4.1: `INSERT INTO p VALUES (1)` is stored as
-			// `INSERT INTO db.public.p VALUES (1);` and `nextval('s')` as
-			// `nextval(2675:::REGCLASS)`. Without it a drift check over a history
-			// that holds such a routine reports a change in every one.
-			StoredRoutineBodyNamesDatabase: true,
+			// Measured on v26.4.1 and v25.4.21: `INSERT INTO p VALUES (1)` is
+			// stored as `INSERT INTO db.public.p VALUES (1);`, `nextval('s')`
+			// as `nextval(2675:::REGCLASS)`, `'a'::mood` as `b'@':::@100212`,
+			// and a view's `SELECT id FROM p` as `SELECT id FROM db.public.p`.
+			// Without it a drift check over a history that holds such a
+			// routine or view reports a change in every one.
+			StoredBodyNamesDatabase: true,
 			// Without it CREATE TEMPORARY TABLE is refused with XCEXF, and a
 			// CHECK is compared as written: v26.4.1 stores `code <> 'C:x'` as
 			// `(code != 'C:x'::text)`, so every such CHECK is planned again.
@@ -192,11 +199,15 @@ func cockroachDB() descriptor.Dialect {
 			// The kind GeneratedColumnDefault creates a column declared with
 			// none, so such a declaration compares equal to the column Ptah
 			// built. CockroachDB itself builds `AS (expr)` VIRTUAL.
-			DefaultGeneratedKind:    "STORED",
-			RolePasswords:           true,
-			RoutineTypeAliases:      "pg-aliases",
-			RoutineOverloads:        true,
-			QualifiedTypeNames:      true,
+			DefaultGeneratedKind: "STORED",
+			RolePasswords:        true,
+			RoutineTypeAliases:   "pg-aliases",
+			RoutineOverloads:     true,
+			QualifiedTypeNames:   true,
+			// Measured on v26.4.1 and v25.4.21: `DEFAULT g()` is stored as
+			// `public.g()`. Without it the plan sets every such default again
+			// on each run.
+			QualifiedRoutineCalls:   true,
 			CatalogTypeNames:        true,
 			PrimaryKeyStoresColumns: true,
 		},

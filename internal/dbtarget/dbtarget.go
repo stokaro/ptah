@@ -194,6 +194,15 @@ const (
 	// TABLE accepts it. Running its metadata-upgrade tests against the current
 	// ClickHouse server would leave that released-server failure untested.
 	ClickHouse2410
+	// PostgreSQLRefusingPool is the PostgreSQL server reached through a
+	// transaction-pooling proxy that refuses the search_path startup
+	// parameter, which PgBouncer 1.25 does.
+	//
+	// It is an engine of its own because the refusal is what it is for.
+	// PgBouncer 1.26 tracks search_path and applies it, so PostgreSQLPooled
+	// never refuses it, and a test of the reconnect Ptah makes without the
+	// parameter passes there without reaching it (stokaro/ptah#6893).
+	PostgreSQLRefusingPool
 )
 
 // source is where one engine's address comes from.
@@ -264,6 +273,10 @@ var sources = map[Engine]source{
 	ClickHouse2410: {
 		canonical: "CLICKHOUSE_24_10_TEST_URL",
 		scheme:    []string{"clickhouse"},
+	},
+	PostgreSQLRefusingPool: {
+		canonical: "POSTGRES_REFUSING_POOL_TEST_URL",
+		scheme:    []string{"postgres", "postgresql"},
 	},
 	SQLServer: {
 		canonical: "PTAH_SQLSERVER_TEST_URL",
@@ -454,6 +467,7 @@ var engineNames = map[Engine]string{
 	MySQL:                  "MySQL",
 	MySQLAdmin:             "MySQL with an administrative account",
 	PostgreSQLPooled:       "PostgreSQL behind a transaction-pooling proxy",
+	PostgreSQLRefusingPool: "PostgreSQL behind a transaction-pooling proxy that refuses search_path at startup",
 	TimescaleDB:            "PostgreSQL with the TimescaleDB extension",
 	MariaDB:                "MariaDB",
 	MariaDBAdmin:           "MariaDB with an administrative account",

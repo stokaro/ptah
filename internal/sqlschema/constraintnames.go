@@ -305,6 +305,8 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 		if err := nameAddedMySQLFamilyCheck(&constraint.Name, nil, target); err != nil {
 			return err
 		}
+		_, columns := tableColumns(target.databases, target.structName)
+		nameAddedReferencedColumnCheck(&constraint.Name, constraint.CheckExpression, target, columns)
 	}
 	if namesConstraintsForTheServer(target.sourcePlatform) {
 		schema, table := splitQualifiedTable(target.qualified)

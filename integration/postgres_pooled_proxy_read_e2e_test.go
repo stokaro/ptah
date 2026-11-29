@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"testing"
@@ -80,7 +81,7 @@ func pooledTableNames(schema *catalog.Database) []string {
 // session.
 //
 // A `?search_path=` on a PostgreSQL URL is a STARTUP parameter, and PgBouncer
-// refuses the connection outright rather than ignoring it:
+// 1.25 refuses the connection outright rather than ignoring it:
 //
 //	FATAL: unsupported startup parameter: search_path (SQLSTATE 08P01)
 //
@@ -90,12 +91,16 @@ func pooledTableNames(schema *catalog.Database) []string {
 // selection the URL named -- not the connection default the session would
 // report for a URL it never received.
 //
-// The direct connection with the identical URL is the control, and the
-// assertion is that the two agree. A carry that resolved to `public` would
-// pass a test that only checked the connection succeeded.
+// The pooler is the one that refuses the parameter, and the driver alone is
+// refused first: PgBouncer 1.26 applies search_path itself, and a test pointed
+// at it passes without reaching the reconnect (stokaro/ptah#6893). The direct
+// connection with the identical URL is the control, and the assertion is that
+// the two agree. A carry that resolved to `public` would pass a test that only
+// checked the connection succeeded.
 func TestPostgresPooledProxyCarriesTheRefusedSearchPathE2E(t *testing.T) {
 	directURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	pooledURL := dbtarget.URL(t, dbtarget.PostgreSQLPooled)
+	pooledURL := dbtarget.URL(t, dbtarget.PostgreSQLRefusingPool)
+	pooledDSN := dbtarget.DriverDSN(t, dbtarget.PostgreSQLRefusingPool)
 	c := qt.New(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -113,6 +118,11 @@ func TestPostgresPooledProxyCarriesTheRefusedSearchPathE2E(t *testing.T) {
 			fmt.Sprintf("DROP SCHEMA IF EXISTS %s CASCADE", schema)), qt.IsNil)
 	}()
 
+	// pgx joins one failure per address a host name resolves to, one per
+	// line, so the pattern spans lines.
+	c.Assert(driverPing(c, withSearchPath(c, pooledDSN, schema)), qt.ErrorMatches,
+		`(?s).*unsupported startup parameter: search_path.*`)
+
 	pooled, err := dbschema.ConnectToDatabase(ctx, withSearchPath(c, pooledURL, schema))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(pooled)
@@ -125,6 +135,73 @@ func TestPostgresPooledProxyCarriesTheRefusedSearchPathE2E(t *testing.T) {
 	c.Assert(pooled.Info().Schema, qt.Equals, selected.Info().Schema)
 }
 
+// unsettableSearchPaths are search_path values a pooler cannot apply with an
+// unquoted SET, each beside the schema the server folds it to.
+var unsettableSearchPaths = []struct {
+	name   string
+	value  string
+	schema string
+}{
+	{name: "a plus sign", value: "ptah_pooled+sp", schema: "ptah_pooled+sp"},
+	{name: "upper case and a hyphen", value: "Ptah_Pooled-SP", schema: "ptah_pooled-sp"},
+	{name: "a reserved word", value: "user", schema: "user"},
+}
+
+// TestPostgresPooledProxySelectsASchemaItCannotSetAsWrittenE2E selects, through
+// a pooler that applies search_path itself, a schema whose name an unquoted SET
+// does not read.
+//
+// PgBouncer 1.26 tracks search_path and applies a client's value as `SET
+// search_path=<value>` on the backend it lends. `ptah_pooled+sp` is a syntax
+// error there, so the pooler closes the client, which the driver alone shows.
+// Ptah sends such an entry as the quoted identifier the server folds it to,
+// and the selection is the schema the direct connection with the identical URL
+// selects (stokaro/ptah#6893).
+func TestPostgresPooledProxySelectsASchemaItCannotSetAsWrittenE2E(t *testing.T) {
+	directURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	pooledURL := dbtarget.URL(t, dbtarget.PostgreSQLPooled)
+	pooledDSN := dbtarget.DriverDSN(t, dbtarget.PostgreSQLPooled)
+	for _, path := range unsettableSearchPaths {
+		t.Run(path.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			direct, err := dbschema.ConnectToDatabase(ctx, directURL)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(direct)
+			writer := direct.SchemaWriter()
+			quoted := `"` + path.schema + `"`
+			c.Assert(writer.ExecuteSQL(ctx, "DROP SCHEMA IF EXISTS "+quoted+" CASCADE"), qt.IsNil)
+			c.Assert(writer.ExecuteSQL(ctx, "CREATE SCHEMA "+quoted), qt.IsNil)
+			defer func() {
+				c.Check(writer.ExecuteSQL(context.WithoutCancel(ctx), "DROP SCHEMA IF EXISTS "+quoted+" CASCADE"), qt.IsNil)
+			}()
+
+			c.Assert(driverPing(c, withSearchPath(c, pooledDSN, path.value)), qt.IsNotNil)
+
+			pooled, err := dbschema.ConnectToDatabase(ctx, withSearchPath(c, pooledURL, path.value))
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(pooled)
+			selected, err := dbschema.ConnectToDatabase(ctx, withSearchPath(c, directURL, path.value))
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(selected)
+
+			c.Assert(pooled.Info().Schema, qt.Equals, path.schema)
+			c.Assert(selected.Info().Schema, qt.Equals, path.schema)
+		})
+	}
+}
+
+// driverPing connects to address with the driver alone and pings it, so the
+// answer is the pooler's, before anything Ptah does about it.
+func driverPing(c *qt.C, address string) error {
+	c.Helper()
+	db, err := sql.Open("pgx", address)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(db.Close(), qt.IsNil) }()
+	return db.PingContext(c.Context())
+}
+
 // TestPostgresPooledProxyRefusesASchemaThatDoesNotExistE2E is the other half of
 // the carry, and the one that would otherwise pass silently.
 //
@@ -133,7 +210,7 @@ func TestPostgresPooledProxyCarriesTheRefusedSearchPathE2E(t *testing.T) {
 // which is stokaro/ptah#1198's failure. A carry that skipped the resolution
 // would connect happily and leave the writer owning the wrong schema.
 func TestPostgresPooledProxyRefusesASchemaThatDoesNotExistE2E(t *testing.T) {
-	pooledURL := dbtarget.URL(t, dbtarget.PostgreSQLPooled)
+	pooledURL := dbtarget.URL(t, dbtarget.PostgreSQLRefusingPool)
 	c := qt.New(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

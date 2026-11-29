@@ -64,7 +64,21 @@ anything is read, and is never inspected or planned as PostgreSQL.
   `current_date()`, and an array literal such as `'{a,b}'` stored as
   `ARRAY['a', 'b']`. An array default whose elements are numbers, strings or
   `NULL` is compared as the text PostgreSQL prints for it, `{a,b}`; any other
-  array default is compared as written.
+  array default is compared as written. A call to a function in a default is
+  stored qualified by the function's schema, so `DEFAULT g()` reads
+  `public.g()`, and the comparison reads a call qualified by the table's own
+  schema as the call without it.
+  An identity column reports no default: v25.4 reports its identity sequence's
+  `nextval` as the column default, where v26.4 and PostgreSQL report none. A
+  sequence `OWNED BY` an identity column is read as the sequence the file
+  declares, although CockroachDB records it with the dependency it gives the
+  identity sequence.
+  An unnamed CHECK takes the name CockroachDB gives it: `check`, then `_` and
+  each column its condition references, in the order they appear, numbered from
+  1 past a name the table already holds. The table's own CHECKs are named before
+  the CHECKs written on a column, so `a int8 CHECK (a > 0), CHECK (a > 1)`
+  builds `check_a` for `a > 1` and `check_a1` for `a > 0`. Measured on v25.4.21
+  and v26.4.1.
   A CHECK is spelled by the server: its probe turns on
   `experimental_enable_temp_tables` for its own transaction, and the rollback
   that ends the probe turns it off again. So a CHECK that CockroachDB stores
@@ -451,15 +465,19 @@ refuses `REFERENCING` transition tables. Measured on CockroachDB 25.4.16,
 
 ## Routine bodies
 
-CockroachDB rewrites a routine body when it stores it. Each relation the body
-names is qualified with the database, so `INSERT INTO p VALUES (1)` is stored
-as `INSERT INTO db.public.p VALUES (1);`. A relation cast to `REGCLASS` is
-stored as its OID, so `nextval('s')` becomes `nextval(2675:::REGCLASS)`.
-Measured on v26.4.1.
+CockroachDB rewrites a routine body, and the query of a view, when it stores
+it. Each relation the body names is qualified with the database, so `INSERT
+INTO p VALUES (1)` is stored as `INSERT INTO db.public.p VALUES (1);`. A
+relation cast to `REGCLASS` is stored as its OID, so `nextval('s')` becomes
+`nextval(2675:::REGCLASS)`. An enum constant is stored as its bytes annotated
+with the type's OID, so `'sad'::mood` becomes `b'@':::@100212`. Measured on
+v26.4.1.
 
-Ptah reads a body without the qualifier of the database it reads, and writes
-each such OID as a cast of the relation's name, `nextval('public.s'::REGCLASS)`.
-A routine then reads the same in every database that holds it. The drift check
+Ptah reads a body without the qualifier of the database it reads, writes each
+such relation OID as a cast of the relation's name,
+`nextval('public.s'::REGCLASS)`, and each enum constant as its label cast to
+the type, `'sad'::public.mood`. A routine or a view then reads the same in
+every database that holds it. The drift check
 finds no change between the target and the replay of its history, and a
 statement written from a read names the relations of the database it runs on.
 A qualifier that names another database stays. PostgreSQL and YugabyteDB store

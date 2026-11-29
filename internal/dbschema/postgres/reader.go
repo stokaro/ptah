@@ -1098,6 +1098,14 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		col.IdentityGeneration = postgresIdentityGeneration(identityKind)
 		col.FormattedType = cockroachSizedString(r.dialect, col)
 		col.ColumnDefault = r.cockroachSequenceDefault(col.ColumnDefault)
+		if col.IdentityGeneration != "" {
+			// An identity column takes no default of its own. CockroachDB
+			// v25.4.21 reports its identity sequence's nextval in
+			// column_default, where v26.4.1 and PostgreSQL report NULL. Read
+			// as a default, it makes the plan drop the default and the
+			// identity sequence on every run.
+			col.ColumnDefault = nil
+		}
 
 		col.OwnedSequence = sequenceInSchema(ownedSequenceName, schemaName)
 		if ownedSequenceName != "" {
@@ -3264,8 +3272,25 @@ func firstReportedInt64(values ...sql.NullString) *int64 {
 	return nil
 }
 
+// cockroachIdentitySequence decides whether a sequence that pg_depend ties to
+// a column with deptype 'i' is the column's identity sequence. PostgreSQL
+// gives 'i' to the identity sequence alone. CockroachDB gives it to every
+// sequence OWNED BY an identity column: measured on v26.4.1 and v25.4.21,
+// `CREATE SEQUENCE items_extra OWNED BY items.id` on an identity column reads
+// 'i' beside items_id_seq, and read as implicit the sequence is left out of
+// the schema, so every plan creates it again. pg_get_serial_sequence names the
+// sequence the column draws from, items_id_seq, on both versions.
+const cockroachIdentitySequence = `COALESCE(
+					pg_get_serial_sequence(quote_ident(owner_ns.nspname) || '.' || quote_ident(owner_tbl.relname), owner_col.attname)::REGCLASS::OID = c.oid,
+					false
+				)`
+
 func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
-	const query = `
+	identitySequence := "true"
+	if r.dialect == platform.CockroachDB {
+		identitySequence = cockroachIdentitySequence
+	}
+	query := `
 		SELECT
 			n.nspname AS schema_name,
 			c.relname AS sequence_name,
@@ -3285,7 +3310,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 			obj_description(c.oid, 'pg_class') AS comment,
 			CASE
 				WHEN dep.refobjid IS NULL THEN false
-				WHEN dep.deptype = 'i' THEN true
+				WHEN dep.deptype = 'i' THEN ` + identitySequence + `
 				-- A sequence a DOMAIN column draws from is not implicit, however
 				-- the currentCatalog edges look. "Implicit" here means "writing the
 				-- owning column back recreates this sequence on its own", and
@@ -3617,6 +3642,16 @@ func (r *Reader) readViewsForSchema(ctx context.Context, schemaName string) ([]c
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read views for schema %s: %w", schemaName, err)
 	}
+	// A body read as stored names this database and the OIDs of its
+	// relations and types where the server stores it that way; see
+	// [storedbody].
+	localizer := storedbody.For(r.db, r.dialect)
+	for i := range views {
+		var err error
+		if views[i].Body, err = localizer.Localize(ctx, views[i].Body); err != nil {
+			return nil, fmt.Errorf("view %s: %w", views[i].Name, err)
+		}
+	}
 	return views, nil
 }
 
@@ -3669,6 +3704,13 @@ func (r *Reader) readMaterializedViewsForSchema(ctx context.Context, schemaName 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read materialized views for schema %s: %w", schemaName, err)
+	}
+	localizer := storedbody.For(r.db, r.dialect)
+	for i := range views {
+		var err error
+		if views[i].Body, err = localizer.Localize(ctx, views[i].Body); err != nil {
+			return nil, fmt.Errorf("materialized view %s: %w", views[i].Name, err)
+		}
 	}
 	return views, nil
 }
@@ -3941,7 +3983,8 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		return nil, err
 	}
 	// A body read as stored names this database and the OIDs of its
-	// relations where the server stores it that way; see [storedbody].
+	// relations and types where the server stores it that way; see
+	// [storedbody].
 	localizer := storedbody.For(r.db, r.dialect)
 	for i := range functions {
 		var err error

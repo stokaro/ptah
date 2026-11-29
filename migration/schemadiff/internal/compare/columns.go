@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/exprkey"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/pgcollation"
@@ -1123,6 +1124,10 @@ func columnDefaultChange(
 // renderer writes it, and the reported default dbDefault are one default on a
 // column of type genType.
 func sameColumnDefault(genCol schemamodel.Field, genDefault, dbDefault, genType, dialect string, ctx columnContext) bool {
+	if comparisonOf(dialect).QualifiedRoutineCalls && !declaresLiteral(genCol) {
+		genDefault = withoutSchemaOnCalls(genDefault, ctx.heldSchema, dialect)
+		dbDefault = withoutSchemaOnCalls(dbDefault, ctx.heldSchema, dialect)
+	}
 	declared, reported := comparableExpressionDefaults(genCol, genDefault, dbDefault, genType, dialect)
 	declaredIsExpression := genCol.Default == "" && genCol.DefaultExpr != ""
 	if same, recognized := compareSequenceReferences(declared, reported, dialect, ctx.heldSchema, ctx.semantics, declaredIsExpression); recognized {
@@ -1133,6 +1138,67 @@ func sameColumnDefault(genCol schemamodel.Field, genDefault, dbDefault, genType,
 	// recognize.
 	return !noDefaultMeetsEmptyString(genCol, genType, dbDefault) &&
 		columnDefaultsEqual(declared, reported, genType, dialect, declaredIsExpression)
+}
+
+// withoutSchemaOnCalls is expression with the qualifier schema taken off each
+// call it qualifies, `public.g()` read as `g()`, on a dialect whose catalog
+// stores a call to a user-defined routine qualified
+// ([descriptor.Comparison.QualifiedRoutineCalls]). Measured on CockroachDB
+// v26.4.1, `DEFAULT g()` is stored as `public.g()`, and compared as stored,
+// the default is set again on every run. A name in a string, a qualifier that
+// names another schema and a qualified name that is not called stay.
+func withoutSchemaOnCalls(expression, schema, dialect string) string {
+	if schema == "" {
+		return expression
+	}
+	var tokens []lexer.Token
+	scan := lexer.NewLexerWithOptions(expression, dialectlexer.Options(dialect))
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
+			tokens = append(tokens, token)
+		}
+	}
+	for i := range slices.Backward(tokens) {
+		if !qualifiesCall(tokens, i, schema) {
+			continue
+		}
+		expression = expression[:tokens[i].Start] + expression[tokens[i+2].Start:]
+	}
+	return expression
+}
+
+// qualifiesCall reports whether tokens[i] is schema at the head of a call of a
+// two-part name, `schema.routine(`.
+func qualifiesCall(tokens []lexer.Token, i int, schema string) bool {
+	if i+3 >= len(tokens) || (i > 0 && tokens[i-1].MatchOperatorValue(".")) {
+		return false
+	}
+	if !isCalledName(tokens[i]) || calledName(tokens[i]) != schema {
+		return false
+	}
+	return tokens[i+1].MatchOperatorValue(".") && isCalledName(tokens[i+2]) && tokens[i+3].MatchOperatorValue("(")
+}
+
+// calledName is the name token spells, an unquoted one folded to lower case
+// as the PostgreSQL family folds it.
+func calledName(token lexer.Token) string {
+	if token.Type == lexer.TokenIdentifier {
+		return strings.ToLower(token.Value)
+	}
+	return sqlident.UnquoteDoubleQuoted(token.Value)
+}
+
+// isCalledName reports whether token spells a name: a bare identifier, or a
+// double-quoted one, which the lexer reads as a string.
+func isCalledName(token lexer.Token) bool {
+	switch token.Type {
+	case lexer.TokenIdentifier:
+		return token.Value != "" && strings.Trim(token.Value, "0123456789.") != ""
+	case lexer.TokenString:
+		return strings.HasPrefix(token.Value, `"`)
+	default:
+		return false
+	}
 }
 
 // comparableExpressionDefaults answers the declared and the reported default

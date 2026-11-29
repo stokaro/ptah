@@ -154,6 +154,17 @@
       "enabled": false
     },
     {
+      "description": "The pgbouncer-refusing integration service is pinned to PgBouncer 1.25 deliberately: 1.25 refuses the search_path startup parameter, and TestPostgresPooledProxyCarriesTheRefusedSearchPathE2E proves Ptah reconnects without it and still selects the schema. 1.26 tracks search_path and applies it, so a 1.26 tag stops the test reaching the reconnect; the test asserts the refusal first and fails rather than passing without it. Matching on the current value freezes only that pin and leaves the pgbouncer service free to update.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "edoburu/pgbouncer"
+      ],
+      "matchCurrentValue": "v1.25.2-p0",
+      "enabled": false
+    },
+    {
       "description": "Update indirect Go dependencies",
       "matchManagers": [
         "gomod"

@@ -72,11 +72,12 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 }
 
 // convertPostgresWireURL turns a PostgreSQL-wire URL into the one pgx reads: the pool
-// parameters pgx's own pool takes are removed, and a scheme pgx does not know,
-// such as cockroachdb://, is spelled as the scheme the dialect's descriptor
-// names for the wire.
+// parameters pgx's own pool takes are removed, a search_path a pooling proxy
+// cannot apply as written is quoted (see [poolerSearchPath]), and a scheme pgx
+// does not know, such as cockroachdb://, is spelled as the scheme the
+// dialect's descriptor names for the wire.
 func convertPostgresWireURL(dbURL string) string {
-	cleaned := removePostgresPoolParams(dbURL)
+	cleaned := withPoolerSearchPath(removePostgresPoolParams(dbURL))
 	parsedURL, err := url.Parse(cleaned)
 	if err != nil {
 		return cleaned

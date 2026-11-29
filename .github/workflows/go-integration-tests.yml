@@ -267,6 +267,27 @@ jobs:
         ports:
           - 6432:6432
 
+      # PgBouncer 1.25 in TRANSACTION mode, in front of the same PostgreSQL
+      # service. It refuses the search_path startup parameter, which 1.26
+      # tracks and applies, so it is the one pooler here that makes Ptah
+      # reconnect without the parameter (stokaro/ptah#6893). renovate.json
+      # keeps this tag on 1.25.
+      pgbouncer-refusing:
+        image: edoburu/pgbouncer:v1.25.2-p0
+        env:
+          DB_HOST: postgres
+          DB_PORT: 5432
+          DB_USER: ptah_user
+          DB_PASSWORD: ptah_password
+          DB_NAME: ptah_test
+          POOL_MODE: transaction
+          AUTH_TYPE: scram-sha-256
+          LISTEN_PORT: 6432
+          MAX_CLIENT_CONN: '100'
+          DEFAULT_POOL_SIZE: '5'
+        ports:
+          - 6433:6432
+
       mysql:
         image: mysql:26.10
         env:
@@ -859,6 +880,9 @@ jobs:
           # The same database through the pooler, which is the only difference
           # the tests using it are about.
           POSTGRES_POOLED_TEST_URL: "postgres://ptah_user:ptah_password@localhost:6432/ptah_test?sslmode=disable"
+          # The same database through a pooler that refuses search_path at
+          # startup.
+          POSTGRES_REFUSING_POOL_TEST_URL: "postgres://ptah_user:ptah_password@localhost:6433/ptah_test?sslmode=disable"
           TIMESCALE_TEST_URL: "postgres://ptah_user:ptah_password@localhost:5435/ptah_test?sslmode=disable"
           # PostgreSQL 16, with an account that creates the test's databases.
           POSTGRES_16_TEST_URL: "postgres://ptah_user:ptah_password@localhost:5436/ptah_test?sslmode=disable"

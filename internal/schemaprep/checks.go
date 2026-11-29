@@ -30,6 +30,10 @@ import (
 //     first and each column's CHECK on it, so the server numbers them before
 //     any CHECK on the table, and a named one does not move the count.
 //   - MariaDB: the column's own name.
+//   - CockroachDB: [pgname.CockroachCheck], `check_<column>` for each column
+//     the condition references, numbered past the names taken so far.
+//     Measured on v26.4.1, `qty int8 CHECK (is_pos(qty))` on `orders` is
+//     `check_qty` (stokaro/ptah#6897).
 //
 // Measured on MySQL 8.4.11 and MariaDB 11.8.9, a table whose columns `a` and
 // `b` each carry an unnamed CHECK holds `e_chk_1` and `e_chk_2` on MySQL and
@@ -76,6 +80,13 @@ func ColumnCheckNames(
 			number++
 		case target.checkNaming == descriptor.CheckNamingColumnOrConstraint:
 			names[field.Name] = field.Name
+		case target.checkNaming == descriptor.CheckNamingReferencedColumns:
+			name := pgname.CockroachCheck(leaf, field.Check, columns, func(candidate string) bool {
+				_, used := taken[candidate]
+				return used
+			})
+			taken[name] = struct{}{}
+			names[field.Name] = name
 		case target.constraintNaming == descriptor.ConstraintNamingTableColumnsSuffix:
 			name := pgname.Check(leaf, field.Check, columns, func(candidate string) bool {
 				_, used := taken[candidate]

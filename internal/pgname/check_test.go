@@ -233,3 +233,43 @@ func TestCheck(t *testing.T) {
 		})
 	}
 }
+
+// TestCockroachCheck names an unnamed CHECK as CockroachDB does. Every row is
+// a name v26.4.1 and v25.4.21 gave a CHECK of `CREATE TABLE t2 (...)`, read
+// back from pg_constraint; taken holds the names the same statement had
+// already used when the row's CHECK was created.
+func TestCockroachCheck(t *testing.T) {
+	long := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	columns := []string{"a", "b", "c", "d", "e", "E", "qty", "Mixed Col", long}
+	tests := []struct {
+		name       string
+		expression string
+		taken      []string
+		want       string
+	}{
+		{name: "one column", expression: "b > 0", want: "check_b"},
+		{name: "a call over a column", expression: "is_pos(qty)", want: "check_qty"},
+		{name: "a taken name is numbered", expression: "b > 1", taken: []string{"check_b"}, want: "check_b1"},
+		{name: "numbered past every taken name", expression: "b > 2", taken: []string{"check_b", "check_b1", "check_b2"}, want: "check_b3"},
+		{name: "a qualified reference", expression: "t2.b > 5", want: "check_b"},
+		{name: "two columns in the order they appear", expression: "d > b", want: "check_d_b"},
+		{name: "a column referenced twice", expression: "a > 1 AND a > 2", want: "check_a_a"},
+		{name: "a quoted name keeps its case", expression: `"E" IS NULL OR e > 0`, want: "check_E_e"},
+		{name: "a name holding a space", expression: `"Mixed Col" > 0`, want: "check_Mixed Col"},
+		{name: "an unquoted name is folded", expression: "QTY > 0", want: "check_qty"},
+		{name: "no column", expression: "1 = 1", want: "check"},
+		{name: "a long name is not cut", expression: long + " > 0", want: "check_" + long},
+		{name: "a string spelling a column", expression: "c <> 'b'", want: "check_c"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := pgname.CockroachCheck("t2", test.expression, columns, func(name string) bool {
+				return slices.Contains(test.taken, name)
+			})
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}

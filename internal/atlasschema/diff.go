@@ -696,6 +696,7 @@ func scopedDiffSides(
 	if err := validateResolvedDiffScope(fromState, toState, dialect); err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
+	toState = withoutTheToScope(fromState, toState)
 	fromState, toState, err = placeDiffDocuments(ctx, conn, fromState, toState, dialect, devSource, devURL)
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
