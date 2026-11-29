@@ -9,6 +9,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/routineargs"
+	"ptah.run/internal/storedbody"
 )
 
 // RoutineArgumentsProbe is one declared routine whose argument list and result
@@ -94,9 +95,11 @@ type RoutineArgumentsProbe struct {
 // named and the star expanded. Only the server can produce that from the
 // declaration, so the body it stores for the probe is the declaration's form,
 // and a body naming something the server does not hold refuses the probe, which
-// then compares as text (stokaro/ptah#4058). PostgreSQL 14 and later do the
-// same with a SQL-standard body, which they keep parsed and print back in their
-// own spelling (stokaro/ptah#5021).
+// then compares as text (stokaro/ptah#4058). The stored body is read through
+// [storedbody], as the catalog read reads the body it is compared with, so the
+// database's name and the OIDs of its relations come off both sides alike. A
+// SQL-standard body is probed the same way on PostgreSQL 14 and later, which
+// keep it parsed and print it back in their own spelling (stokaro/ptah#5021).
 func ResolveRoutineArguments(
 	ctx context.Context,
 	conn Session,
@@ -158,7 +161,11 @@ func resolveOneRoutineArguments(
 			answer.Result = routineargs.AsSet(result)
 		}
 		if probe.ReadsBody {
-			answer.Body = body
+			// Read as the catalog read reads the body it compares with.
+			var err error
+			if answer.Body, err = storedbody.For(tx, dialect).Localize(ctx, body); err != nil {
+				return err
+			}
 			answer.BodyResolved = true
 		}
 		return probetext.Exec(ctx, tx, probe.Drop)

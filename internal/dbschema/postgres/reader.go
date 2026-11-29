@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinesetting"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/storedbody"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 )
@@ -3938,6 +3939,15 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 	}
 	if err := r.readSQLStandardBodies(ctx, schemaName, functions); err != nil {
 		return nil, err
+	}
+	// A body read as stored names this database and the OIDs of its
+	// relations where the server stores it that way; see [storedbody].
+	localizer := storedbody.For(r.db, r.dialect)
+	for i := range functions {
+		var err error
+		if functions[i].Body, err = localizer.Localize(ctx, functions[i].Body); err != nil {
+			return nil, fmt.Errorf("function %s: %w", functions[i].Name, err)
+		}
 	}
 
 	return functions, nil

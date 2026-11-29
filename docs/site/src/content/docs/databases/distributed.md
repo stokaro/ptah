@@ -441,6 +441,22 @@ column lists, statement-level triggers and so `TRUNCATE` triggers. YugabyteDB
 refuses `REFERENCING` transition tables. Measured on CockroachDB 25.4.16,
 26.2.7 and 26.3.1 and on YugabyteDB 2024.2, 2025.2 and 2026.1.
 
+## Routine bodies
+
+CockroachDB rewrites a routine body when it stores it. Each relation the body
+names is qualified with the database, so `INSERT INTO p VALUES (1)` is stored
+as `INSERT INTO db.public.p VALUES (1);`. A relation cast to `REGCLASS` is
+stored as its OID, so `nextval('s')` becomes `nextval(2675:::REGCLASS)`.
+Measured on v26.4.1.
+
+Ptah reads a body without the qualifier of the database it reads, and writes
+each such OID as a cast of the relation's name, `nextval('public.s'::REGCLASS)`.
+A routine then reads the same in every database that holds it. The drift check
+finds no change between the target and the replay of its history, and a
+statement written from a read names the relations of the database it runs on.
+A qualifier that names another database stays. PostgreSQL and YugabyteDB store
+a body as it is written.
+
 ## YugabyteDB's own extensions
 
 Every YugabyteDB database starts with extensions the server installs into
