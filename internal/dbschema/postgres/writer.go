@@ -2717,12 +2717,19 @@ func (w *PostgreSQLWriter) DropPublicationsAddedSince(ctx context.Context, kept 
 // CREATE PUBLICATION with `publication "p" already exists`. No object depends
 // on a publication, so the drop takes nothing else with it, and a table the
 // publication names stays.
+//
+// The drop says IF EXISTS, as every other drop of a cleanup does. On a server
+// whose cleanup runs outside a transaction, an attempt can follow one whose
+// DROP PUBLICATION committed though its client saw SQLSTATE 40001, and a read
+// that lists the publication before that commit lands would otherwise fail
+// the attempt on a publication that is gone. [restorePostgresSchema] meets
+// the same shape on CREATE SCHEMA.
 func dropPublicationsOutside(ctx context.Context, q cleanupConn, artifacts, kept []dbreset.Object) error {
 	for _, artifact := range artifacts {
 		if artifact.Kind != "publication" || slices.Contains(kept, artifact) {
 			continue
 		}
-		if _, err := q.ExecContext(ctx, "DROP PUBLICATION "+quoteIdent(artifact.Name)); err != nil {
+		if _, err := q.ExecContext(ctx, "DROP PUBLICATION IF EXISTS "+quoteIdent(artifact.Name)); err != nil {
 			return fmt.Errorf("drop publication %q, which the run created: %w", artifact.Name, err)
 		}
 	}
@@ -2884,9 +2891,27 @@ func (w *PostgreSQLWriter) schemaCleanupScope(kept dbreset.Kept) postgresCleanup
 }
 
 func (w *PostgreSQLWriter) dropDatabaseRealm(ctx context.Context, kept dbreset.Kept) error {
+	var progress realmCleanupProgress
 	return w.inCleanupSession(ctx, func(conn cleanupConn, capabilities postgresCleanupCapabilities) error {
-		return w.cleanDatabaseRealm(ctx, conn, kept, capabilities)
+		return w.cleanDatabaseRealm(ctx, conn, kept, &progress, capabilities)
 	})
+}
+
+// realmCleanupProgress is what the attempts of one realm cleanup carry from
+// one to the next. Each attempt reads the catalog afresh, but the catalog a
+// later attempt reads is the one an earlier attempt left: a schema it dropped
+// and did not bring back is absent, and one it created in part reads as the
+// part it got to. So what a schema held when the cleanup began, and whether
+// the cleanup dropped "public", come from the attempt that saw them.
+type realmCleanupProgress struct {
+	// read holds the state of each kept schema the claim recorded nothing for,
+	// as the first attempt that found the schema read it.
+	read []dbreset.SchemaState
+	// publicDropped reports that an attempt set out to drop "public", which is
+	// not the root schema. Whether or not its drop ran, the cleanup brings
+	// "public" back: a later attempt finds it absent, or finds it and drops it
+	// again.
+	publicDropped bool
 }
 
 // cleanupAttempts bounds the attempts [PostgreSQLWriter.inCleanupSession]
@@ -2907,8 +2932,9 @@ const (
 // cleanup lands on another, and the writer's own runner otherwise.
 //
 // On a server whose cleanup runs outside a transaction, an attempt that fails
-// with SQLSTATE 40001 is made again, up to [cleanupAttempts] in all, after a
-// wait that doubles from [cleanupRetryDelay]. Outside a transaction block
+// with SQLSTATE 40001, or whose restore finds a schema absent
+// ([errRestoredSchemaAbsent]), is made again, up to [cleanupAttempts] in all,
+// after a wait that doubles from [cleanupRetryDelay]. Outside a transaction block
 // YugabyteDB 2026.1.2 still fails a statement with 40001 (MISMATCHED_SCHEMA)
 // when another session changes the catalog under it, a drop as well as a
 // catalog read, and its YSQL transaction retries page says the correct way to
@@ -2925,11 +2951,11 @@ func (w *PostgreSQLWriter) inCleanupSession(
 	delay := cleanupRetryDelay
 	for attempt := 1; ; attempt++ {
 		retries, err := w.cleanupAttempt(ctx, clean)
-		if err == nil || !retries || !isSerializationFailure(err) {
+		if err == nil || !retries || !retriesCleanupAttempt(err) {
 			return err
 		}
 		if attempt == cleanupAttempts {
-			return fmt.Errorf("%w; another session changed the catalog under each of %d attempts", err, cleanupAttempts)
+			return fmt.Errorf("%w; the cleanup gave up after %d attempts", err, cleanupAttempts)
 		}
 		select {
 		case <-ctx.Done():
@@ -2940,10 +2966,11 @@ func (w *PostgreSQLWriter) inCleanupSession(
 	}
 }
 
-// isSerializationFailure reports whether err carries SQLSTATE 40001.
-func isSerializationFailure(err error) bool {
+// retriesCleanupAttempt reports whether a cleanup attempt that failed with err
+// is made again: err carries SQLSTATE 40001, or [errRestoredSchemaAbsent].
+func retriesCleanupAttempt(err error) bool {
 	serverErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && serverErr.Code == "40001"
+	return ok && serverErr.Code == "40001" || errors.Is(err, errRestoredSchemaAbsent)
 }
 
 // cleanupAttempt is one attempt of [PostgreSQLWriter.inCleanupSession]. It
@@ -2995,13 +3022,14 @@ func (w *PostgreSQLWriter) cleanDatabaseRealm(
 	ctx context.Context,
 	conn cleanupConn,
 	kept dbreset.Kept,
+	progress *realmCleanupProgress,
 	capabilities postgresCleanupCapabilities,
 ) error {
-	plan, err := w.planDatabaseRealmCleanup(ctx, conn, kept, capabilities)
+	plan, err := w.planDatabaseRealmCleanup(ctx, conn, kept, progress, capabilities)
 	if err != nil {
 		return err
 	}
-	preservedSchemas, err := w.executeDatabaseRealmCleanup(ctx, conn, plan)
+	preservedSchemas, err := w.executeDatabaseRealmCleanup(ctx, conn, plan, progress)
 	if err != nil {
 		return err
 	}
@@ -3032,6 +3060,7 @@ func (w *PostgreSQLWriter) planDatabaseRealmCleanup(
 	ctx context.Context,
 	tx cleanupConn,
 	kept dbreset.Kept,
+	progress *realmCleanupProgress,
 	capabilities postgresCleanupCapabilities,
 ) (postgresDatabaseCleanupPlan, error) {
 	keep, untouched := kept.Extensions, kept.Schemas
@@ -3043,13 +3072,13 @@ func (w *PostgreSQLWriter) planDatabaseRealmCleanup(
 			return postgresDatabaseCleanupPlan{}, err
 		}
 	}
-	rootMetadata, err := claimedPostgresSchemaMetadata(ctx, tx, kept.SchemaStates, w.schema)
+	rootMetadata, err := recordedPostgresSchemaMetadata(ctx, tx, kept.SchemaStates, progress, w.schema)
 	if err != nil {
 		return postgresDatabaseCleanupPlan{}, err
 	}
 	var publicMetadata postgresSchemaMetadata
 	if w.schema != "public" {
-		publicMetadata, err = claimedPostgresSchemaMetadata(ctx, tx, kept.SchemaStates, "public")
+		publicMetadata, err = recordedPostgresSchemaMetadata(ctx, tx, kept.SchemaStates, progress, "public")
 		if err != nil {
 			return postgresDatabaseCleanupPlan{}, err
 		}
@@ -3133,6 +3162,7 @@ func (w *PostgreSQLWriter) executeDatabaseRealmCleanup(
 	ctx context.Context,
 	tx cleanupConn,
 	plan postgresDatabaseCleanupPlan,
+	progress *realmCleanupProgress,
 ) ([]string, error) {
 	dropErr := plan.capabilities.dropObjects(ctx, tx, plan.objects)
 	if dropErr != nil {
@@ -3154,11 +3184,14 @@ func (w *PostgreSQLWriter) executeDatabaseRealmCleanup(
 		preservedSchemas = appendUniqueString(preservedSchemas, schema)
 		droppableSchemas = excludeString(droppableSchemas, schema)
 	}
+	if w.schema != "public" && slices.Contains(droppableSchemas, "public") {
+		progress.publicDropped = true
+	}
 	if err := dropPostgresUserSchemas(ctx, tx, droppableSchemas); err != nil {
 		return nil, err
 	}
 	if !slices.Contains(inPlace, w.schema) {
-		if err := restorePostgresSchema(ctx, tx, w.schema, plan.rootMetadata); err != nil {
+		if err := restorePostgresSchema(ctx, tx, plan.capabilities, w.schema, plan.rootMetadata); err != nil {
 			return nil, err
 		}
 	}
@@ -3196,15 +3229,17 @@ func (w *PostgreSQLWriter) executeDatabaseRealmCleanup(
 	//
 	// Only a "public" this cleanup dropped comes back: one that did not exist
 	// was never the caller's, the root is restored above with its owner and
-	// grants, and one emptied in place was never dropped.
+	// grants, and one emptied in place was never dropped. An earlier attempt
+	// counts: one that dropped "public" and failed before it came back leaves
+	// it absent, so this attempt finds nothing of it to drop.
 	//
 	// It comes back with the owner, grants and comment the plan recorded, as the
 	// root does. Recreated bare, it was owned by the connecting role and held no
 	// grant, so PUBLIC lost USAGE on it: every role created afterwards found no
 	// usable schema in its default search path, and a connection as that role
 	// failed with `database URL selects schema ""` (stokaro/ptah#3657).
-	if w.schema != "public" && slices.Contains(droppableSchemas, "public") {
-		if err := restorePostgresSchema(ctx, tx, "public", plan.publicMetadata); err != nil {
+	if progress.publicDropped {
+		if err := restorePostgresSchema(ctx, tx, plan.capabilities, "public", plan.publicMetadata); err != nil {
 			return nil, err
 		}
 		preservedSchemas = appendUniqueString(preservedSchemas, "public")
@@ -3385,6 +3420,36 @@ func queryUserSchemas(ctx context.Context, tx cleanupConn, query string) ([]stri
 	return schemas, nil
 }
 
+// recordedPostgresSchemaMetadata is [claimedPostgresSchemaMetadata] over the
+// claim and the states an earlier attempt of the same cleanup read, and keeps
+// in progress a state it reads, so every later attempt restores the schema as
+// the first one found it. An attempt after one that dropped the schema and
+// failed before it came back finds no schema, and one after an attempt that
+// created it and failed before its grants finds the schema without them.
+// Read from the catalog, either state would come back in place of the one the
+// cleanup began with: owned by the connecting role and holding no grant, so
+// PUBLIC loses USAGE on "public" (stokaro/ptah#3657).
+func recordedPostgresSchemaMetadata(
+	ctx context.Context,
+	q cleanupConn,
+	claimed []dbreset.SchemaState,
+	progress *realmCleanupProgress,
+	schema string,
+) (postgresSchemaMetadata, error) {
+	known := slices.Concat(claimed, progress.read)
+	if slices.ContainsFunc(known, func(state dbreset.SchemaState) bool { return state.Name == schema }) {
+		return claimedPostgresSchemaMetadata(ctx, q, known, schema)
+	}
+	metadata, err := capturePostgresSchemaMetadata(ctx, q, schema)
+	if err != nil {
+		return postgresSchemaMetadata{}, err
+	}
+	if metadata.exists {
+		progress.read = append(progress.read, metadata.state)
+	}
+	return metadata, nil
+}
+
 // claimedPostgresSchemaMetadata is schema as the dev database's claim recorded
 // it in claimed, and as it is now when the claim recorded nothing for it: a
 // cleanup with no claim behind it, or a schema the claim did not find.
@@ -3512,25 +3577,107 @@ func schemaDependents(err error) string {
 	return " (" + strings.ReplaceAll(serverErr.Detail, "\n", "; ") + ")"
 }
 
+// errRestoredSchemaAbsent is wrapped by a restore that finds no schema in the
+// catalog once its statements ran; see [restorePostgresSchema].
+var errRestoredSchemaAbsent = errors.New("the catalog lists no such schema after the restore")
+
+// restorePostgresSchema gives schema, which the cleanup dropped or did not
+// find, the owner, access list and comment metadata records. metadata that
+// records no schema asks for a bare one.
+//
+// Inside a transaction the cleanup makes one attempt, and the schema is
+// created as its plan says. On a server whose cleanup runs outside one
+// ([postgresCleanupCapabilities.cleansOutsideTransaction]), the session's
+// statements and the catalog can disagree about the schema. Measured on
+// YugabyteDB 2026.1.2, each with another session changing the catalog:
+//
+//   - DROP SCHEMA "public" succeeded and the catalog still listed it, and the
+//     next run used it, so the schema had stayed;
+//   - CREATE SCHEMA "public" failed with 42P06 (`schema "public" already
+//     exists`) right after the session dropped it, while the catalog listed no
+//     such schema, and the next run found it absent;
+//   - CREATE SCHEMA committed though its client saw SQLSTATE 40001.
+//
+// So the restore decides from the catalog. A schema the catalog lists is
+// returned to metadata, a bare one being left as it is. An absent one is
+// created, and the catalog is read again after the CREATE SCHEMA, whether it
+// succeeded or failed with 42P06. A schema the catalog lists after a 42P06 is
+// returned to metadata. A schema it still does not list fails the attempt
+// with [errRestoredSchemaAbsent], which [PostgreSQLWriter.inCleanupSession]
+// makes again as it does one that failed with 40001, and the cleanup fails
+// when no attempt brings the schema back. Inside a transaction no read could
+// follow 42P06, since the failed statement aborts the transaction.
+//
+// Whichever path the restore takes, the attempt ends in
+// [verifyPostgresDatabaseRealm], which fails the cleanup when the catalog does
+// not list a schema the cleanup kept or restored. So the cleanup does not
+// succeed without one, whatever the restore's statements reported.
 func restorePostgresSchema(
+	ctx context.Context,
+	tx cleanupConn,
+	capabilities postgresCleanupCapabilities,
+	schema string,
+	metadata postgresSchemaMetadata,
+) error {
+	if !capabilities.cleansOutsideTransaction {
+		return createPostgresSchema(ctx, tx, schema, metadata)
+	}
+	current, err := capturePostgresSchemaMetadata(ctx, tx, schema)
+	if err != nil {
+		return err
+	}
+	if !current.exists {
+		createErr := createPostgresSchema(ctx, tx, schema, metadata)
+		if createErr != nil && !isDuplicateSchema(createErr) {
+			return createErr
+		}
+		if current, err = capturePostgresSchemaMetadata(ctx, tx, schema); err != nil {
+			return err
+		}
+		if !current.exists {
+			return fmt.Errorf("restore schema %q: %w", schema, errors.Join(errRestoredSchemaAbsent, createErr))
+		}
+		if createErr == nil {
+			return nil
+		}
+	}
+	if !metadata.exists {
+		return nil
+	}
+	for _, statement := range pgschemastate.Return(metadata.state, current.state) {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("failed to return schema %q to its recorded state: %w", schema, err)
+		}
+	}
+	return nil
+}
+
+// createPostgresSchema creates schema with the owner, access list and comment
+// metadata records, or bare where it records no schema.
+func createPostgresSchema(
 	ctx context.Context,
 	tx cleanupConn,
 	schema string,
 	metadata postgresSchemaMetadata,
 ) error {
-	if !metadata.exists {
-		// #nosec G202 -- The schema identifier is quoted through sqlident.
-		if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+quoteIdent(schema)); err != nil {
-			return fmt.Errorf("failed to recreate schema %q: %w", schema, err)
-		}
-		return nil
+	// #nosec G202 -- The schema identifier is quoted through sqlident.
+	statements := []string{"CREATE SCHEMA " + quoteIdent(schema)}
+	if metadata.exists {
+		statements = pgschemastate.Create(metadata.state)
 	}
-	for _, statement := range pgschemastate.Create(metadata.state) {
+	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("failed to recreate schema %q: %w", schema, err)
 		}
 	}
 	return nil
+}
+
+// isDuplicateSchema reports whether err carries SQLSTATE 42P06
+// (duplicate_schema).
+func isDuplicateSchema(err error) bool {
+	serverErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && serverErr.Code == "42P06"
 }
 
 // returnPostgresSchema gives schema, which a cleanup emptied in place, the

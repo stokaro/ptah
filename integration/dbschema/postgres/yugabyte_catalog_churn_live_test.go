@@ -5,8 +5,6 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,7 +26,7 @@ const (
 
 // yugabyteChurnRunObjects are what each run creates for the cleanup to drop,
 // one statement each, so that none shares a transaction with another. The
-// drops first remove what a failed cleanup left, so every run is measured.
+// drops first remove what an earlier test on the same database left.
 var yugabyteChurnRunObjects = []string{
 	`DROP SCHEMA IF EXISTS app CASCADE`,
 	`DROP TABLE IF EXISTS public.items`,
@@ -88,6 +86,10 @@ func countSucceeded(err error) int64 {
 // shadow replay in CI met it through a role another test created on the same
 // server. Each run cleans what it created, and the schema the cleanup keeps,
 // where the change is made, stays.
+//
+// Each run's result and the schemas it left are asserted as soon as it ends.
+// Collected for the end of the test, a cleanup that left "public" absent was
+// hidden behind the next run's `schema "public" does not exist`.
 func TestWriterDropDatabaseRealmKeeping_LiveFinishesUnderYugabyteCatalogChurn(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
@@ -99,7 +101,6 @@ func TestWriterDropDatabaseRealmKeeping_LiveFinishesUnderYugabyteCatalogChurn(t 
 		c.Assert(err, qt.IsNil)
 	}
 	writer := postgres.NewPostgreSQLWriter(live.db, "public")
-	var failures []error
 	var changes int64
 	for run := range yugabyteChurnRuns {
 		for _, statement := range yugabyteChurnRunObjects {
@@ -109,28 +110,25 @@ func TestWriterDropDatabaseRealmKeeping_LiveFinishesUnderYugabyteCatalogChurn(t 
 		wait := yugabyteCatalogChange(c, ctx, live.db, time.Duration(run)*yugabyteChurnStep)
 		err := writer.DropDatabaseRealmKeeping(ctx, dbreset.Kept{Schemas: []string{"churn"}})
 		changes += wait()
-		failures = append(failures, wrapRun(run, err))
+		c.Assert(err, qt.IsNil, qt.Commentf("run %d", run))
+		c.Assert(churnSchemas(c, ctx, live.db), qt.DeepEquals, []string{"churn", "public"}, qt.Commentf("run %d", run))
 	}
 
 	c.Assert(changes > yugabyteChurnRuns, qt.IsTrue, qt.Commentf("catalog changes: %d", changes))
-	c.Assert(errors.Join(failures...), qt.IsNil)
-	var schemas []string
-	rows, err := live.db.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname IN ('app', 'churn', 'public') ORDER BY 1`)
+}
+
+// churnSchemas reads which of the schemas a churn run creates or keeps exist.
+func churnSchemas(c *qt.C, ctx context.Context, db *sql.DB) []string {
+	c.Helper()
+	rows, err := db.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname IN ('app', 'churn', 'public') ORDER BY 1`)
 	c.Assert(err, qt.IsNil)
 	defer rows.Close()
+	var schemas []string
 	for rows.Next() {
 		var schema string
 		c.Assert(rows.Scan(&schema), qt.IsNil)
 		schemas = append(schemas, schema)
 	}
 	c.Assert(rows.Err(), qt.IsNil)
-	c.Assert(schemas, qt.DeepEquals, []string{"churn", "public"})
-}
-
-// wrapRun names the run an error came from, and is nil for nil.
-func wrapRun(run int, err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("run %d: %w", run, err)
+	return schemas
 }

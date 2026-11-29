@@ -129,6 +129,14 @@ such as a role created anywhere on the server, fails with SQLSTATE 40001
 (`MISMATCHED_SCHEMA`). A cleanup that fails with 40001 starts again from its
 first catalog read, up to five attempts, and plans only what is left.
 
+A statement can commit although its client sees 40001, so a later attempt can
+find a kept schema dropped, created without its grants, or already created
+again. Either way the schema comes back with the owner, grants and comment it
+had when the cleanup began. After it creates a kept schema, the cleanup reads
+the catalog, and an attempt that does not find the schema there is made again.
+When no attempt brings the schema back, the cleanup fails rather than
+finishing without it.
+
 ## What a failed migration leaves
 
 CockroachDB and YugabyteDB open the transaction PostgreSQL does around a migration
