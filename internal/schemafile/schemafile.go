@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -48,6 +49,11 @@ type Options struct {
 	DatabaseURL string
 
 	Dialect string
+	// NameFolding is how the target compares database and table names, as a
+	// connection read it ([catalog.ServerInfo.NameFolding]). The zero value
+	// is a load no connection answered, and a SQL schema file is then read
+	// without it; see [parser.WithNameFolding].
+	NameFolding catalog.NameFolding
 	// YAML selects the feature owners whose models a YAML schema file may
 	// declare, usually the YAML set of the runtime the caller renders and
 	// compares with. Loading a YAML file refuses the zero value; pass
@@ -972,6 +978,7 @@ func readSQLFile(
 		StoredNames: storedNameReporter(ctx, opts.Notices, "schema file "+path),
 		Redeclared:  redeclarationReporter(ctx, opts.Notices, "schema file "+path),
 		Source:      "schema file " + path,
+		NameFolding: opts.NameFolding,
 	})
 	if err != nil {
 		return nil, nil, sqlFileRefusal(path, err)

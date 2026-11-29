@@ -55,7 +55,7 @@ func TestFixtureRunesAreTheCodePointsTheyName(t *testing.T) {
 	}
 }
 
-// TestForMySQLFamilyResolvedIndexNames_CollisionsTheServerReported is
+// TestForMySQLFamilyResolvedNames_CollisionsTheServerReported is
 // stokaro/ptah#2768: the equivalence the two engines disagree about, taken from
 // the server instead of guessed.
 //
@@ -67,8 +67,11 @@ func TestFixtureRunesAreTheCodePointsTheyName(t *testing.T) {
 //
 // The rows are the resolution a probe of that shape produces, and what the
 // model must do with it: a name in another name's class carries that name's
-// key, so the two share a conflict key and collide.
-func TestForMySQLFamilyResolvedIndexNames_CollisionsTheServerReported(t *testing.T) {
+// key, so the two share a conflict key and collide. The server compares a
+// column name by the rule it compares an index name by, so the column keys
+// agree, and two names the server reads as one are one column: a declared
+// spelling pairs with the held one rather than replacing it.
+func TestForMySQLFamilyResolvedNames_CollisionsTheServerReported(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -122,25 +125,31 @@ func TestForMySQLFamilyResolvedIndexNames_CollisionsTheServerReported(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			semantics := identifier.ForMySQLFamilyResolvedIndexNames(test.dialect, test.resolved)
+			semantics := identifier.ForMySQLFamilyResolvedNames(test.dialect, test.resolved)
 
 			c.Assert(semantics.IndexConflictKey(test.left), qt.Equals,
 				semantics.IndexConflictKey(test.right))
 			c.Assert(semantics.IndexConflictUnresolved(test.left), qt.IsFalse,
 				qt.Commentf("the server answered for this name, so nothing is unresolved"))
+			c.Assert(semantics.ColumnConflictKey(test.left), qt.Equals,
+				semantics.ColumnConflictKey(test.right))
+			c.Assert(semantics.ColumnIdentityKey(test.left), qt.Equals,
+				semantics.ColumnIdentityKey(test.right))
+			c.Assert(semantics.ColumnConflictUnresolved(test.left), qt.IsFalse)
 		})
 	}
 }
 
-// TestForMySQLFamilyResolvedIndexNames_NamesTheServerKeptApart is the other
+// TestForMySQLFamilyResolvedNames_NamesTheServerKeptApart is the other
 // half, and without it the mode could be satisfied by folding everything
 // together.
 //
-// Each row is a pair the engine under test ACCEPTS as two index names on one
-// table. The `a`/`ä` row is the one that motivates the whole change: both
-// engines accept it, and the unresolved answer had to report it as a possible
-// conflict because nothing offline can tell it from `İ`/`i`.
-func TestForMySQLFamilyResolvedIndexNames_NamesTheServerKeptApart(t *testing.T) {
+// Each row is a pair the engine under test ACCEPTS as two index names, and as
+// two column names, on one table. The `a`/`ä` row is the one that motivates
+// the whole change: both engines accept it, and the unresolved answer had to
+// report it as a possible conflict because nothing offline can tell it from
+// `İ`/`i` (stokaro/ptah#6856).
+func TestForMySQLFamilyResolvedNames_NamesTheServerKeptApart(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -201,16 +210,19 @@ func TestForMySQLFamilyResolvedIndexNames_NamesTheServerKeptApart(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			semantics := identifier.ForMySQLFamilyResolvedIndexNames(test.dialect, test.resolved)
+			semantics := identifier.ForMySQLFamilyResolvedNames(test.dialect, test.resolved)
 
 			c.Assert(semantics.IndexConflictKey(test.left), qt.Not(qt.Equals),
 				semantics.IndexConflictKey(test.right))
 			c.Assert(semantics.IndexConflictUnresolved(test.left), qt.IsFalse)
+			c.Assert(semantics.ColumnConflictKey(test.left), qt.Not(qt.Equals),
+				semantics.ColumnConflictKey(test.right))
+			c.Assert(semantics.ColumnConflictUnresolved(test.left), qt.IsFalse)
 		})
 	}
 }
 
-// TestForMySQLFamilyResolvedIndexNames_AnUnaskedNameStaysUnresolved keeps the
+// TestForMySQLFamilyResolvedNames_AnUnaskedNameStaysUnresolved keeps the
 // upgrade honest about its own coverage.
 //
 // The mode answers for the names a server was asked about. A name outside that
@@ -218,10 +230,10 @@ func TestForMySQLFamilyResolvedIndexNames_NamesTheServerKeptApart(t *testing.T) 
 // must fall back to -- reporting it as resolved would be the guess this issue
 // exists to stop, and reporting it as its own class would be the same guess
 // wearing a different key.
-func TestForMySQLFamilyResolvedIndexNames_AnUnaskedNameStaysUnresolved(t *testing.T) {
+func TestForMySQLFamilyResolvedNames_AnUnaskedNameStaysUnresolved(t *testing.T) {
 	c := qt.New(t)
 
-	semantics := identifier.ForMySQLFamilyResolvedIndexNames(platform.MySQL,
+	semantics := identifier.ForMySQLFamilyResolvedNames(platform.MySQL,
 		[]identifier.ResolvedName{
 			{Name: "i", Key: "i"},
 			{Name: dottedCapitalI, Key: "i"},
@@ -231,7 +243,7 @@ func TestForMySQLFamilyResolvedIndexNames_AnUnaskedNameStaysUnresolved(t *testin
 	c.Assert(semantics.IndexConflictUnresolved(dottedCapitalI), qt.IsFalse)
 }
 
-// TestForMySQLFamilyResolvedIndexNames_ASCIINamesAreNeverAsked pins the reason
+// TestForMySQLFamilyResolvedNames_ASCIINamesAreNeverAsked pins the reason
 // a schema carrying no non-ASCII index name reaches no server.
 //
 // ASCII folding is shared by both engines and exact, so those names carry the
@@ -239,25 +251,26 @@ func TestForMySQLFamilyResolvedIndexNames_AnUnaskedNameStaysUnresolved(t *testin
 // ordinary schema, and it is why the resolved keys have to live in the same
 // space as the ASCII folds -- a non-ASCII name in `i`'s class carries the key
 // `i`, which is what the first test above asserts.
-func TestForMySQLFamilyResolvedIndexNames_ASCIINamesAreNeverAsked(t *testing.T) {
+func TestForMySQLFamilyResolvedNames_ASCIINamesAreNeverAsked(t *testing.T) {
 	c := qt.New(t)
 
 	offline := identifier.ForDialect(platform.MySQL)
-	resolved := identifier.ForMySQLFamilyResolvedIndexNames(platform.MySQL,
+	resolved := identifier.ForMySQLFamilyResolvedNames(platform.MySQL,
 		[]identifier.ResolvedName{{Name: aWithDiaeresis, Key: aWithDiaeresis}})
 
 	c.Assert(resolved.IndexConflictKey("Users_IDX"), qt.Equals, offline.IndexConflictKey("Users_IDX"))
 	c.Assert(resolved.IndexIdentityKey("Users_IDX"), qt.Equals, offline.IndexIdentityKey("Users_IDX"))
 }
 
-// TestForMySQLFamilyResolvedIndexNames_SurvivesNormalize is the control on the
-// validity rules, and it is not ceremony.
+// TestForMySQLFamilyResolvedNames_ASCIICaseIsOneName keeps the resolved keys
+// in the space of the ASCII folds.
 //
-// Normalize discards a semantics it considers invalid and silently returns the
-// offline default, so a mode that fails `valid` would be dropped on the way to
-// the comparison and every assertion above would still pass while the product
-// behaved as though nothing had been resolved.
-func TestForMySQLFamilyResolvedIndexNames_SurvivesNormalize(t *testing.T) {
+// A probe asks about two ASCII names only when they share a statement, and a
+// large comparison is asked in several, so ID and id can come back as two
+// classes. Both engines read them as one name. Keyed by its class alone, a
+// declared ID would not pair with a held id, and the plan would drop the column
+// id and add a column ID in its place. An unasked spelling folds the same way.
+func TestForMySQLFamilyResolvedNames_ASCIICaseIsOneName(t *testing.T) {
 	tests := []struct {
 		name    string
 		dialect string
@@ -270,7 +283,43 @@ func TestForMySQLFamilyResolvedIndexNames_SurvivesNormalize(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			resolved := identifier.ForMySQLFamilyResolvedIndexNames(test.dialect,
+			semantics := identifier.ForMySQLFamilyResolvedNames(test.dialect,
+				[]identifier.ResolvedName{
+					{Name: "ID", Key: "ID"},
+					{Name: "id", Key: "id"},
+					{Name: aWithDiaeresis, Key: aWithDiaeresis},
+				})
+
+			c.Assert(semantics.ColumnIdentityKey("ID"), qt.Equals, semantics.ColumnIdentityKey("id"))
+			c.Assert(semantics.ColumnIdentityKey("Id"), qt.Equals, semantics.ColumnIdentityKey("id"))
+			c.Assert(semantics.ColumnConflictKey("ID"), qt.Equals, semantics.ColumnConflictKey("id"))
+			c.Assert(semantics.IndexIdentityKey("ID"), qt.Equals, semantics.IndexIdentityKey("id"))
+			c.Assert(semantics.IndexConflictKey("ID"), qt.Equals, semantics.IndexConflictKey("id"))
+		})
+	}
+}
+
+// TestForMySQLFamilyResolvedNames_SurvivesNormalize is the control on the
+// validity rules, and it is not ceremony.
+//
+// Normalize discards a semantics it considers invalid and silently returns the
+// offline default, so a mode that fails `valid` would be dropped on the way to
+// the comparison and every assertion above would still pass while the product
+// behaved as though nothing had been resolved.
+func TestForMySQLFamilyResolvedNames_SurvivesNormalize(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+	}{
+		{name: "mysql", dialect: platform.MySQL},
+		{name: "mariadb", dialect: platform.MariaDB},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			resolved := identifier.ForMySQLFamilyResolvedNames(test.dialect,
 				[]identifier.ResolvedName{
 					{Name: "i", Key: "i"},
 					{Name: dottedCapitalI, Key: "i"},
@@ -284,9 +333,9 @@ func TestForMySQLFamilyResolvedIndexNames_SurvivesNormalize(t *testing.T) {
 	}
 }
 
-// TestForMySQLFamilyResolvedIndexNames_LeavesOtherDialectsAlone keeps the
+// TestForMySQLFamilyResolvedNames_LeavesOtherDialectsAlone keeps the
 // upgrade inside the family whose disagreement it is about.
-func TestForMySQLFamilyResolvedIndexNames_LeavesOtherDialectsAlone(t *testing.T) {
+func TestForMySQLFamilyResolvedNames_LeavesOtherDialectsAlone(t *testing.T) {
 	tests := []struct {
 		name    string
 		dialect string
@@ -300,7 +349,7 @@ func TestForMySQLFamilyResolvedIndexNames_LeavesOtherDialectsAlone(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			resolved := identifier.ForMySQLFamilyResolvedIndexNames(test.dialect,
+			resolved := identifier.ForMySQLFamilyResolvedNames(test.dialect,
 				[]identifier.ResolvedName{
 					{Name: "i", Key: "i"},
 					{Name: dottedCapitalI, Key: "i"},

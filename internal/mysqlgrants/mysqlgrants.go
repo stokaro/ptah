@@ -337,16 +337,20 @@ func namesAnAccount(grantee string) bool {
 // there, `a\bc` reaches no database `abc` while this reports a match, so the
 // read refuses a revoke the server would carry out, which fails closed.
 //
-// The fold has a unit test and no engine test. No engine test applies a
-// pattern on the servers CI starts with lower_case_table_names=1, and a server
-// with 2 needs a file system that compares names without case, which no CI
-// runner has.
+// Where the server folds names, both sides are lowered as the server lowers
+// them ([mysqlname.Lowered]), which Go's case mapping is not: measured on MySQL
+// 8.4.13 and 26.10.0 with lower_case_table_names=1, a role holding SELECT ON
+// `MN_Y_İ%`.* reads mn_y_i1 and one holding SELECT ON `MN_Y_ẞ%`.* does not
+// read mn_y_ß1. The fold has a unit test, and the measurement was made by
+// hand: the names it changes are past ASCII on both sides. A server with 2
+// needs a file system that compares names without case, which no CI runner
+// has.
 func (o Options) MatchesDatabase(pattern, name string) bool {
 	if o.LiteralDatabaseNames {
 		return mysqlname.NamesOf(o.FoldCase).Same(pattern, name)
 	}
 	if o.FoldCase {
-		pattern, name = strings.ToLower(pattern), strings.ToLower(name)
+		pattern, name = mysqlname.Lowered(pattern), mysqlname.Lowered(name)
 	}
 	return likeMatch(pattern, name)
 }
@@ -361,9 +365,15 @@ func (o Options) MatchesDatabase(pattern, name string) bool {
 // not xzzy, one holding SELECT ON `XY`.* does not read xy, and an account
 // holding SELECT ON `X_Y`.* itself does not read x_y. MariaDB has no
 // partial_revokes.
+//
+// "Without case" is the server's lowering ([mysqlname.Lowered]), not Go's case
+// folding, on every lower_case_table_names: measured on the same servers with
+// 0, a role holding SELECT ON `MN_X_İ`.* reads mn_x_i, and one holding SELECT
+// ON `MN_X_ẞ`.* does not read mn_x_ß, nor one holding `MN_X_ſ` read mn_x_s.
+// Accents count: one holding `MN_X_É` reads mn_x_é and not mn_x_e.
 func (o Options) RoleRowReaches(name, database string) bool {
 	if o.LiteralDatabaseNames && !o.MariaDB && strings.ContainsAny(name, "%_") {
-		return strings.EqualFold(name, database)
+		return mysqlname.Lowered(name) == mysqlname.Lowered(database)
 	}
 	return o.MatchesDatabase(name, database)
 }

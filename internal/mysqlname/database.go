@@ -48,9 +48,13 @@ func (n Names) Same(left, right string) bool {
 	return left == right || n.folds && Lowered(left) == Lowered(right)
 }
 
+// Binds is how many times [SameDatabase] and [ContainsName] repeat each
+// operand, and so how many times a bind in either is bound.
+const Binds = 3
+
 // SameDatabase is a SQL predicate that left and right name the same database,
-// where each is a column or a SQL expression; a bind in either is bound twice,
-// as the predicate repeats both.
+// where each is a column or a SQL expression; a bind in either is bound
+// [Binds] times, as the predicate repeats both.
 //
 // A server started with lower_case_table_names=0 keeps r_t and R_T apart, and
 // some information_schema views compare a database name without case. Measured
@@ -65,22 +69,37 @@ func (n Names) Same(left, right string) bool {
 //
 // The plain equality stays first, so a server can still look the database up
 // by it; the byte comparison after it keeps the rows of that one database. A
-// server that folds names compares as it would without this predicate, and
-// must: measured on MariaDB 11.8.9 and 12.3.3 with lower_case_table_names=2,
-// DATABASE() answers R_LC for a session that selected R_LC while the privilege
-// views spell it r_lc, so a byte comparison there would find no grant at all.
+// server that folds names compares the names it lowers ([Lowered]) as bytes,
+// and must lower them: measured on MariaDB 11.8.9 and 12.3.3 with
+// lower_case_table_names=2, DATABASE() answers R_LC for a session that
+// selected R_LC while the privilege views spell it r_lc, so a byte comparison
+// of the names as written would find no grant at all. It must compare the
+// lowered names as bytes too: those views compare under utf8mb3_general_ci,
+// which ignores accents, and the server holds áb_c apart from ab_c and
+// reaches neither through the other. Measured on MySQL 8.4.13 and MariaDB
+// 12.3.3 with lower_case_table_names=1, `= 'ab_c'` in SCHEMA_PRIVILEGES
+// matches a grant on áb_c, and a member of the role holding it is refused on
+// ab_c. A server lowers a name it stores as LOWER under utf8mb3_general_ci
+// lowers it ([Lowered] says where that was measured).
 //
 // [Names] is the same rule in Go, for a name a schema file wrote.
 func SameDatabase(left, right string) string {
 	return "(" + left + " = " + right +
-		" AND (" + foldsNames + " OR CONVERT(" + left + " USING utf8mb4) COLLATE utf8mb4_bin = CONVERT(" +
-		right + " USING utf8mb4)))"
+		" AND IF(" + foldsNames + ", " + loweredBytes(left) + " = " + loweredBytes(right) +
+		", CONVERT(" + left + " USING utf8mb4) COLLATE utf8mb4_bin = CONVERT(" + right + " USING utf8mb4)))"
+}
+
+// loweredBytes is the SQL expression of a name as a server that folds names
+// stores it, compared as bytes.
+func loweredBytes(name string) string {
+	return "CAST(LOWER(CONVERT(" + name + " USING utf8mb3) COLLATE utf8mb3_general_ci) AS BINARY)"
 }
 
 // ContainsName is a SQL predicate that the text holds name, where each is a
-// column or a SQL expression; a bind in either is bound twice, as the predicate
-// repeats both. It compares the way [SameDatabase] does: as the text's
-// collation does, and as bytes on a server that keeps names apart by case.
+// column or a SQL expression; a bind in either is bound [Binds] times, as the
+// predicate repeats both. It compares the way [SameDatabase] does: as the
+// text's collation does, and then as bytes, lowered on a server that folds
+// names.
 //
 // MariaDB writes every table reference in VIEWS.VIEW_DEFINITION qualified and
 // quoted, as `R_T`.`items`, and the column compares without case. Measured on
@@ -89,6 +108,7 @@ func SameDatabase(left, right string) string {
 // views of other databases that read r_t counts it.
 func ContainsName(text, name string) string {
 	return "(INSTR(" + text + ", " + name + ") > 0" +
-		" AND (" + foldsNames + " OR INSTR(CONVERT(" + text + " USING utf8mb4) COLLATE utf8mb4_bin, CONVERT(" +
+		" AND IF(" + foldsNames + ", INSTR(" + loweredBytes(text) + ", " + loweredBytes(name) + ") > 0" +
+		", INSTR(CONVERT(" + text + " USING utf8mb4) COLLATE utf8mb4_bin, CONVERT(" +
 		name + " USING utf8mb4) COLLATE utf8mb4_bin) > 0))"
 }

@@ -181,6 +181,63 @@ func TestTarget_SpellAsHeld_FailurePath(t *testing.T) {
 	}
 }
 
+// A --schemas name that meets two databases a server folding names holds
+// apart is refused, also where it spells one of them exactly: the server
+// reaches the lowered one by either spelling, so a selection of the other
+// drops it. Measured on MariaDB 12.3.3 restarted from
+// lower_case_table_names=0 to 1 over NM2 and nm2: `schema apply --schemas
+// NM2` planned DROP DATABASE `NM2`, which drops nm2.
+func TestTarget_SpellAsHeld_FoldedNamesakes_FailurePath(t *testing.T) {
+	for _, requested := range []string{"NM2", "nm2", "Nm2"} {
+		t.Run(requested, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := schemascope.Target{Info: mysqlFolds}.SpellAsHeld(t.Context(), []string{"other", requested}, []string{"nm2", "other", "NM2"})
+
+			var namesakes *schemaprep.FoldedNamesakeError
+			c.Assert(err, qt.ErrorAs, &namesakes)
+			c.Assert(namesakes, qt.DeepEquals, &schemaprep.FoldedNamesakeError{Selector: requested, Names: []string{"NM2", "nm2"}})
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// A --schemas name that meets one of two held names a server folding names
+// reads as one each, or that is requested where the server keeps names
+// apart, is selected as usual.
+func TestTarget_SpellAsHeld_FoldedNamesakes_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		target    schemascope.Target
+		requested []string
+		held      []string
+		want      []string
+	}{
+		{
+			name: "a name beside the pair", target: schemascope.Target{Info: mysqlFolds},
+			requested: []string{"Other"}, held: []string{"nm2", "other", "NM2"}, want: []string{"other"},
+		},
+		{
+			name: "letters the server's case table keeps apart", target: schemascope.Target{Info: mysqlFolds},
+			requested: []string{"ß", "s"}, held: []string{"ẞ", "ß", "s", "ſ"}, want: []string{"ß", "s"},
+		},
+		{
+			name: "a server that keeps names apart", target: schemascope.Target{Info: mysqlExact},
+			requested: []string{"NM2"}, held: []string{"nm2", "NM2"}, want: []string{"NM2"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := test.target.SpellAsHeld(t.Context(), test.requested, test.held)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // salesDocument declares the table t in the schema schema, and salesRead holds
 // the tables t and u in the schema schema.
 func salesDocument(schema string) *schemamodel.Database {

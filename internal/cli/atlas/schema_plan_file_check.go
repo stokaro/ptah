@@ -104,6 +104,7 @@ func verifyAtlasSchemaPlanFile(
 		CoverageVocabulary:    runtime.CoverageVocabulary(),
 		Relations:             featureselect.RelationsOf(runtime),
 		Dialect:               conn.Info().Dialect,
+		NameFolding:           conn.Info().NameFolding,
 		IgnoreUnknownHCLNames: true,
 		SchemaScope:           schemaScope,
 		SchemaScopeFlag:       schemaScopeFlag,

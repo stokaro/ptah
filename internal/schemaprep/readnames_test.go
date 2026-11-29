@@ -239,24 +239,10 @@ func TestRespellReadNames_KeepsWhatItCannotRespell(t *testing.T) {
 	}
 }
 
-// A name that matches two spellings is refused, naming both, rather than
-// respelled to either: a server that folds names cannot hold them. So is a
-// document that declares two databases, or two relations of one database, that
-// such a server reads as one, whether the read found the name or not.
+// A document that declares two databases, or two relations of one database,
+// that a server folding names reads as one is refused, naming both, whether
+// the read found the name or not.
 func TestRespellReadNames_FailurePath(t *testing.T) {
-	t.Run("two databases the read found", func(t *testing.T) {
-		c := qt.New(t)
-		read := schemaprep.ReadNames{Databases: []string{"fa", "fb", "Fa"}}
-
-		got, err := schemaprep.RespellReadNames(spelledDatabase("FA", "FB"), read, catalog.NameFoldingFolds)
-
-		c.Assert(err, qt.ErrorMatches, `database "FA" matches "fa" and "Fa", names that differ only in case, `+
-			`on a server that compares database and table names without regard to case; no spelling is chosen`)
-		var ambiguous *schemaprep.AmbiguousNameError
-		c.Assert(err, qt.ErrorAs, &ambiguous)
-		c.Assert(ambiguous.Matches, qt.DeepEquals, []string{"fa", "Fa"})
-		c.Assert(got, qt.IsNil)
-	})
 	t.Run("two tables the document declares", func(t *testing.T) {
 		c := qt.New(t)
 		database := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "Items"}, {Name: "items"}}}
@@ -439,4 +425,121 @@ func TestRespellReadNames_Nil(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.IsNil)
+}
+
+// A read that holds two databases, or two relations of one database, that a
+// server folding names reads as one is refused before anything is respelled,
+// whatever the document declares: the server reaches one of them by either
+// spelling, so a plan that drops the other drops it. A MariaDB server holds
+// such names after its lower_case_table_names was raised from 0 to 1.
+func TestRespellReadNames_HeldNamesakes_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		database *schemamodel.Database
+		read     schemaprep.ReadNames
+		want     []string
+	}{
+		{
+			name:     "two databases, the document declaring one of them",
+			database: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "nm2"}}},
+			read:     schemaprep.ReadNames{Databases: []string{"nm2", "fb", "NM2"}},
+			want:     []string{"NM2", "nm2"},
+		},
+		{
+			name:     "two databases the document does not declare",
+			database: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "fb"}}},
+			read:     schemaprep.ReadNames{Databases: []string{"Nm2", "fb", "NM2"}},
+			want:     []string{"NM2", "Nm2"},
+		},
+		{
+			name:     "the session's database and another",
+			database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "t"}}},
+			read:     schemaprep.ReadNames{Session: "nm2", Databases: []string{"NM2"}},
+			want:     []string{"NM2", "nm2"},
+		},
+		{
+			name:     "two tables of the session's database",
+			database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "t"}}},
+			read:     schemaprep.ReadNames{Session: "fa", Relations: []schemaprep.ReadRelation{{Name: "T"}, {Name: "t"}}},
+			want:     []string{"fa.T", "fa.t"},
+		},
+		{
+			name:     "a table and a view of one database on a whole server",
+			database: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "fa"}}},
+			read: schemaprep.ReadNames{Databases: []string{"fa"}, Relations: []schemaprep.ReadRelation{
+				{Database: "fa", Name: "Items"}, {Database: "fa", Name: "w"}, {Database: "fa", Name: "items"},
+			}},
+			want: []string{"fa.Items", "fa.items"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := schemaprep.RespellReadNames(test.database, test.read, catalog.NameFoldingFolds)
+
+			var namesakes *schemaprep.FoldedNamesakeError
+			c.Assert(err, qt.ErrorAs, &namesakes)
+			c.Assert(namesakes, qt.DeepEquals, &schemaprep.FoldedNamesakeError{Names: test.want})
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// The message of a refusal of held namesakes names the names, the one the
+// server reaches by either spelling, and the way out.
+func TestRespellReadNames_HeldNamesakes_Message(t *testing.T) {
+	c := qt.New(t)
+	read := schemaprep.ReadNames{Databases: []string{"nm2", "NM2"}}
+
+	_, err := schemaprep.RespellReadNames(&schemamodel.Database{}, read, catalog.NameFoldingFolds)
+
+	c.Assert(err, qt.ErrorMatches, `the comparison holds "NM2" and "nm2", which the server holds as separate names `+
+		`although it folds names and reads them all as "nm2": a server started with lower_case_table_names 1 or 2 `+
+		`holds such names only when the setting was raised after they were created, and a statement that names any `+
+		`of them reaches "nm2", so the run is refused; drop or rename all but one of them under the setting `+
+		`they were created with, or select neither with --schemas or --include`)
+}
+
+// A read is refused for namesakes only on a server a connection said folds
+// names, and only for names its case table lowers to one: ẞ and ß, and s and
+// ſ, are two names there, a database and a table of the same name are no
+// pair, and two tables of one name in two databases are none either.
+func TestRespellReadNames_HeldNamesakes_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		read    schemaprep.ReadNames
+		folding catalog.NameFolding
+	}{
+		{
+			name:    "a server that keeps names apart",
+			read:    schemaprep.ReadNames{Databases: []string{"nm2", "NM2"}},
+			folding: catalog.NameFoldingExact,
+		},
+		{
+			name: "letters the server's case table keeps apart",
+			read: schemaprep.ReadNames{Databases: []string{"ẞ", "ß", "s", "ſ"}, Relations: []schemaprep.ReadRelation{
+				{Database: "s", Name: "ẞ"}, {Database: "s", Name: "ß"},
+			}},
+			folding: catalog.NameFoldingFolds,
+		},
+		{
+			name: "a name in two databases, and a database named as a table",
+			read: schemaprep.ReadNames{Databases: []string{"fa", "fb"}, Relations: []schemaprep.ReadRelation{
+				{Database: "fa", Name: "T"}, {Database: "fb", Name: "t"}, {Database: "fa", Name: "fb"},
+			}},
+			folding: catalog.NameFoldingFolds,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "fb"}}}
+
+			got, err := schemaprep.RespellReadNames(database, test.read, test.folding)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, database)
+		})
+	}
 }

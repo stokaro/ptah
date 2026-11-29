@@ -62,6 +62,10 @@ type readingFacts struct {
 	// a grant on a table name may name a sequence; see
 	// [resolveSequenceGrants].
 	sequenceGrantsByName bool
+	// publicNamesARole is the descriptor's PublicNamesARole: PUBLIC in a
+	// GRANT names a role of that name, so a grantee keeps the case it was
+	// written in; see [normalizeGrantee].
+	publicNamesARole bool
 }
 
 // readingFactsCache keeps each dialect name's facts once read. A read asks
@@ -110,6 +114,7 @@ func factsOf(sourcePlatform string) readingFacts {
 
 		grantOptionRevokedWithPrivilege: described.GrantOptionRevokedWithPrivilege,
 		sequenceGrantsByName:            described.Conversion.SequenceGrantsByName,
+		publicNamesARole:                described.PublicNamesARole,
 		backslashNames:                  described.Lexical.IdentifierBackslashEscapes,
 	}
 	readingFactsCache.Store(sourcePlatform, facts)

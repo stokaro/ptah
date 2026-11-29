@@ -178,6 +178,17 @@ const (
 	// on each line a cell certifies (stokaro/ptah#6785).
 	MySQL84FoldedServer
 	MariaDB118FoldedServer
+	// MariaDBRefoldedServer is a MariaDB server whose lower_case_table_names
+	// was raised from 0 to 1 after the database PTAH_REFOLD and the table T
+	// of ptah_refold_t were created, reached as MySQLFoldedServer is.
+	//
+	// It is an engine of its own because the names it holds are what it is
+	// for. A server that folds names creates no second name its fold reads
+	// as the first, so only a data directory written under another setting
+	// holds PTAH_REFOLD beside a ptah_refold, and the server then reaches
+	// ptah_refold by either spelling. MySQL refuses to start on such a data
+	// directory, and MariaDB starts.
+	MariaDBRefoldedServer
 	// ClickHouse2410 is the ClickHouse 24.10 server. Its ALTER TABLE parser
 	// rejects a trailing NULL in an added column's type even though CREATE
 	// TABLE accepts it. Running its metadata-upgrade tests against the current
@@ -332,6 +343,10 @@ var sources = map[Engine]source{
 		canonical: "MARIADB_11_8_FOLDED_SERVER_URL",
 		scheme:    []string{"mariadb", "mysql"},
 	},
+	MariaDBRefoldedServer: {
+		canonical: "MARIADB_REFOLDED_SERVER_URL",
+		scheme:    []string{"mariadb", "mysql"},
+	},
 	PostgreSQL13: {
 		canonical: "POSTGRES_13_TEST_URL",
 		scheme:    []string{"postgres", "postgresql"},
@@ -461,6 +476,7 @@ var engineNames = map[Engine]string{
 	MariaDBFoldedServer:    "MariaDB server that folds names to lower case",
 	MySQL84FoldedServer:    "MySQL 8.4 server that folds names to lower case",
 	MariaDB118FoldedServer: "MariaDB 11.8 server that folds names to lower case",
+	MariaDBRefoldedServer:  "MariaDB server whose lower_case_table_names was raised after its names were created",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -536,7 +552,7 @@ func LookupDriverDSN(engine Engine) (string, error) {
 func driverForm(engine Engine, address string) string {
 	switch engine {
 	case MySQL, MySQLAdmin, MariaDB, MariaDBAdmin, MySQLDevServer, MariaDBDevServer, MariaDB118,
-		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer:
+		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer, MariaDBRefoldedServer:
 		return mysqlNetworkDSN(address)
 	case MySQLSocket, MariaDBSocket:
 		// The socket form is Ptah's to read, so it is read by the parser Ptah
@@ -610,6 +626,7 @@ func Engines() []Engine {
 		MySQLSocket, MariaDBSocket, PostgreSQLAliased, PostgreSQLAlias,
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
+		MariaDBRefoldedServer,
 	}
 }
 

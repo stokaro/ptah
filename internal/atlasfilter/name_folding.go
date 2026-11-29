@@ -2,14 +2,12 @@ package atlasfilter
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/schemaprep"
 )
 
 // foldPatterns makes each pattern meet a name the way a target that folds
@@ -39,33 +37,6 @@ func foldPatterns(patterns []resourcePattern, folding catalog.NameFolding) {
 		patterns[i].glob = mysqlname.Lowered(patterns[i].glob)
 		patterns[i].folded = true
 	}
-}
-
-// FoldedNamesakeError reports a selector that meets two names a state holds
-// apart while the fold reads them as one name ([foldPatterns]).
-//
-// A server that folds names holds no two names that its fold reads as one:
-// it creates a second only as the first. Two such names held at once prove
-// the server lowers names by another table than the one Ptah models, so the
-// selector may meet a name the server does not read as its own. Matched to
-// both, an --include keeps a table the file does not declare in scope, and the
-// plan drops it.
-type FoldedNamesakeError struct {
-	// Selector is the selector as written.
-	Selector string
-	// Names are the names it meets, as the state holds them, in order.
-	Names []string
-}
-
-// Error names the selector and the names it meets.
-func (e *FoldedNamesakeError) Error() string {
-	quoted := make([]string, 0, len(e.Names))
-	for _, name := range e.Names {
-		quoted = append(quoted, strconv.Quote(name))
-	}
-	return fmt.Sprintf("selector %q meets %s, which the server holds as separate names although Ptah lowers them "+
-		"to one; the server lowers names by another case table than Ptah models, so the selection is refused "+
-		"rather than applied to each", e.Selector, strings.Join(quoted, " and "))
 }
 
 // heldName is a database or relation name a state holds: the kind a pattern
@@ -136,7 +107,8 @@ func heldRelation(kind, schema, name string) heldName {
 }
 
 // refuseFoldedNamesakes refuses a folded pattern that meets two names held
-// holds apart and the fold reads as one; see [FoldedNamesakeError]. A pattern
+// holds apart and the fold reads as one; see
+// [schemaprep.FoldedNamesakeError]. A pattern
 // that is not folded meets each name as written and is not asked.
 func refuseFoldedNamesakes(patterns []resourcePattern, held []heldName) error {
 	byFolded := make(map[string][]heldName)
@@ -156,7 +128,7 @@ func refuseFoldedNamesakes(patterns []resourcePattern, held []heldName) error {
 				}
 			}
 			if len(met) > 1 {
-				return &FoldedNamesakeError{Selector: pattern.raw, Names: slices.Sorted(maps.Keys(met))}
+				return &schemaprep.FoldedNamesakeError{Selector: pattern.raw, Names: slices.Sorted(maps.Keys(met))}
 			}
 		}
 	}

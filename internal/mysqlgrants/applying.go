@@ -132,7 +132,9 @@ func (o Options) roleLookup(database string, names []string) []string {
 	if !o.FoldCase {
 		return []string{first}
 	}
-	folded := slices.MinFunc(patterns, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	folded := slices.MinFunc(patterns, func(a, b string) int {
+		return strings.Compare(mysqlname.Lowered(a), mysqlname.Lowered(b))
+	})
 	if folded == first {
 		return []string{first}
 	}

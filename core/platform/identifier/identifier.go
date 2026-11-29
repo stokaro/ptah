@@ -75,6 +75,10 @@ const (
 	// Keys share one space with the ASCII folds, so a non-ASCII name the server
 	// puts in an ASCII name's class carries that name's folded key. That is what
 	// makes `İ` collide with `i` on MySQL rather than merely being unresolved.
+	// A class's key is folded the same way, so two classes whose keys differ
+	// only in ASCII case are one name, as they are on the server: a probe that
+	// asks about names in several statements does not pair two ASCII names it
+	// asked in different ones.
 	ComparisonASCIIFoldedNonASCIIResolved Comparison = "ascii_folded_non_ascii_resolved"
 	// ComparisonCatalogUnknown preserves spelling for identity while treating
 	// every distinct unresolved name as a potential catalog conflict.
@@ -262,23 +266,29 @@ func ForSQLServerCatalog(catalogCollation string) Semantics {
 	}
 }
 
-// ForMySQLFamilyResolvedIndexNames returns MySQL-family semantics whose index
-// names carry equivalence classes a live server answered for.
+// ForMySQLFamilyResolvedNames returns MySQL-family semantics whose index and
+// column names carry equivalence classes a live server answered for.
 //
-// It is [ForDialect] with the index-name comparison upgraded, so table and
-// column names keep the exact comparison measured for them and only the
-// question the engines disagree about is asked of the server. The names must
-// cover every non-ASCII index name the comparison will see; an uncovered one
+// It is [ForDialect] with the index-name and column-name comparisons upgraded
+// from [ComparisonASCIIFoldedNonASCIIUnknown] to
+// [ComparisonASCIIFoldedNonASCIIResolved], so table names keep the comparison
+// stated for them and only the question the engines disagree about is asked of
+// the server. One set of classes serves both: a MySQL-family server compares
+// an index name and a column name by one rule. The names must cover every
+// non-ASCII index and column name the comparison will see; an uncovered one
 // falls back to the conservative unknown answer rather than to a guess.
 //
 // A dialect outside the MySQL family is returned unchanged, because the
 // question this answers is that family's.
-func ForMySQLFamilyResolvedIndexNames(dialect string, names []ResolvedName) Semantics {
+func ForMySQLFamilyResolvedNames(dialect string, names []ResolvedName) Semantics {
 	semantics := ForDialect(dialect)
 	if semantics.IndexNames != ComparisonASCIIFoldedNonASCIIUnknown {
 		return semantics
 	}
 	semantics.IndexNames = ComparisonASCIIFoldedNonASCIIResolved
+	if semantics.ColumnNames == ComparisonASCIIFoldedNonASCIIUnknown {
+		semantics.ColumnNames = ComparisonASCIIFoldedNonASCIIResolved
+	}
 	return semantics.WithResolvedNames(names)
 }
 
@@ -427,7 +437,9 @@ func (s Semantics) ColumnIdentityKey(value string) string {
 // shape and the same measurement. MySQL treats `İ` and ASCII `i` as one column
 // and MariaDB does not, so a name carrying a non-ASCII rune has to be compared
 // against every column in its table rather than against the bucket it hashes
-// into -- one side of that pair is ASCII (stokaro/ptah#2771).
+// into -- one side of that pair is ASCII (stokaro/ptah#2771). Semantics a
+// server answered for ([ForMySQLFamilyResolvedNames]) resolve every name they
+// cover, so this reports false for each of them.
 func (s Semantics) ColumnConflictUnresolved(value string) bool {
 	return s.ColumnConflictKey(value) == unresolvedCatalogKey
 }
@@ -564,7 +576,7 @@ func (s Semantics) identityKey(comparison Comparison, value string) string {
 	}
 	if comparison == ComparisonASCIIFoldedNonASCIIResolved {
 		if key, ok := s.resolvedKey(value); ok {
-			return key
+			return foldASCII(key)
 		}
 		return comparison.IdentityKey(value)
 	}
@@ -596,7 +608,7 @@ func (s Semantics) conflictKey(comparison Comparison, value string) string {
 	}
 	if comparison == ComparisonASCIIFoldedNonASCIIResolved {
 		if key, ok := s.resolvedKey(value); ok {
-			return key
+			return foldASCII(key)
 		}
 		return comparison.ConflictKey(value)
 	}

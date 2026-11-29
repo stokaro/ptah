@@ -580,18 +580,30 @@ SQL:
   the duplicate-name answer -- a lost connection, or an account without
   `CREATE TEMPORARY TABLES`, which answers `ERROR 1044` -- is reported rather
   than read as an equivalence.
-- Column names are compared ASCII-case-insensitively, and a non-ASCII one is
-  treated as a possible conflict with every column in its table. Both engines
-  fold ASCII case: a table declaring `A` and `a` answers `ERROR 1060`, and a
-  foreign key written `a` binds to a column declared `A` and reuses its key --
-  so modeling these names as exact reported drift on every run and missed a
-  duplicate the server refuses. Beyond ASCII the two disagree, and the same
-  fold decides both questions: MySQL calls `İ`/`i` and the Kelvin sign/`K` one
-  column and MariaDB calls `I`/`ı` and `σ`/`ς` one column, each engine
-  accepting a foreign key written with either spelling of a pair it folds and
-  reporting a missing key column for a pair it does not. The ASCII half of a
-  pair is why the conflict is table-wide rather than per name: `İ` collides
-  with plain `i` on MySQL.
+- Column names are compared ASCII-case-insensitively. Both engines fold ASCII
+  case: a table declaring `A` and `a` answers `ERROR 1060`, and a foreign key
+  written `a` binds to a column declared `A` and reuses its key -- so modeling
+  these names as exact reported drift on every run and missed a duplicate the
+  server refuses. Beyond ASCII the two disagree, and the same fold decides both
+  questions: MySQL calls `İ`/`i` and the Kelvin sign/`K` one column and MariaDB
+  calls `I`/`ı` and `σ`/`ς` one column, each engine accepting a foreign key
+  written with either spelling of a pair it folds and reporting a missing key
+  column for a pair it does not. Neither folds an accent: `naive` and `naïve`
+  are two columns on every line.
+- **A comparison that reaches the target asks it about column names too.** The
+  server compares a column name by the rule it compares an index name by, so
+  the probe above answers both: over 13,896 pairs of names that differ in one
+  character related by a case mapping or a canonical decomposition, the pairs
+  that answer `ERROR 1061` as keys are exactly the pairs that answer
+  `ERROR 1060` as columns, on MySQL 8.4, 9.7 and 26.10 and MariaDB 10.11, 11.4,
+  11.8 and 12.3. MySQL and MariaDB up to 11.4 read `İ` as `i`; MariaDB 11.8
+  and later compare by a newer case table and read `ı` as `I`. A pair the
+  server reads as one column is refused before anything is planned, and a
+  declared spelling the server reads as a held column, such as `NAÏVE` for
+  `naïve`, is that column rather than a new one. An offline run treats a
+  non-ASCII column name as a possible conflict with every column in its table:
+  the ASCII half of a pair is why the conflict is table-wide rather than per
+  name, since `İ` collides with plain `i` on MySQL.
 - A non-ASCII column named by a key, a constraint, or its own `UNIQUE` is
   refused for the same reason, and the disagreement runs deeper there. Asked
   whether two columns differing only by the pair are one name, MySQL folds
@@ -1644,6 +1656,10 @@ is compared in capitals, as the server compares role names by case: a role
 named `public` does not receive a grant to `PUBLIC`. Measured on 8.4.13 and
 26.10.0.
 
+A grantee keeps the case it was written in on MySQL, with or without
+backticks, so `GRANT SELECT ON t1 TO public` grants to the role `public`, as
+the server does. MariaDB reads `public` unquoted in any case as its `PUBLIC`.
+
 Each role is read with the grants it holds itself, the ones `SHOW GRANTS FOR`
 lists under its name, and not with what it holds through the roles granted to
 it. On MariaDB the privilege views of `information_schema` list both under the
@@ -2059,6 +2075,12 @@ started with `lower_case_table_names=1`, a URL may spell the database in any
 case: the server folds the name, and the read describes the database under the
 name the server gives it.
 
+Under every setting, accents count. The server keeps `áb_c` and `ab_c` apart
+and reaches neither through the other, while the privilege views compare names
+without regard to accents. A read of `ab_c` reports no grant on `áb_c`, and a
+declared revoke on a table of `ab_c` is not refused because of such a grant.
+Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+
 On a server started with `lower_case_table_names` 1 or 2, a schema file may
 spell a database or a table in any case too. The comparison matches each name
 to the spelling the server holds: a table, view, routine, trigger, foreign key,
@@ -2122,9 +2144,19 @@ An `--include` or `--exclude` pattern follows the same rule. On a server that
 folds names, `--exclude Sales.u` and `--exclude sales.U` both name the table
 `sales.u`, as the server reads it, and `--include T` selects `t`. Both names are
 lowered by the server's table, so `--include ß` selects `ß` and not `ẞ`, and
-`ſ` still matches only `ſ`. A read that holds two names this rule lowers to one
-shows a server that lowers by another table, and a selector that meets both is
-refused rather than applied to each.
+`ſ` still matches only `ſ`.
+
+A server that folds names holds two names that lower to one only when
+`lower_case_table_names` was raised after both were created. MariaDB starts on
+such a data directory, and MySQL refuses to start on it. The server then
+reaches the lowered name by either spelling: with `NM2` beside `nm2`, `DROP
+DATABASE NM2` drops `nm2` and every table in it. So a run whose selection
+covers both names is refused before anything is planned, and the error names
+both. The selection can be a `--schemas` name, an `--include` or `--exclude`
+pattern, or no selector at all, which covers every name the server holds. Drop
+or rename all but one of the names under the setting they were created with,
+or select neither. Measured on MariaDB 12.3.3 started again with
+`lower_case_table_names=1`.
 
 With `lower_case_table_names=0` a pattern is matched byte for byte, and `--exclude Sales.u` names no table
 `sales.u`. A pattern that names nothing is refused by the apply, as it refuses

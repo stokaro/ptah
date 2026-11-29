@@ -1,6 +1,7 @@
 package mysqlname_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -20,16 +21,22 @@ func TestSameDatabase(t *testing.T) {
 	c := qt.New(t)
 
 	c.Assert(mysqlname.SameDatabase("sp.TABLE_SCHEMA", "?"), qt.Equals,
-		"(sp.TABLE_SCHEMA = ? AND (@@lower_case_table_names <> 0 OR "+
+		"(sp.TABLE_SCHEMA = ? AND IF(@@lower_case_table_names <> 0, "+
+			"CAST(LOWER(CONVERT(sp.TABLE_SCHEMA USING utf8mb3) COLLATE utf8mb3_general_ci) AS BINARY) = "+
+			"CAST(LOWER(CONVERT(? USING utf8mb3) COLLATE utf8mb3_general_ci) AS BINARY), "+
 			"CONVERT(sp.TABLE_SCHEMA USING utf8mb4) COLLATE utf8mb4_bin = CONVERT(? USING utf8mb4)))")
+	c.Assert(strings.Count(mysqlname.SameDatabase("sp.TABLE_SCHEMA", "?"), "?"), qt.Equals, mysqlname.Binds)
 }
 
 func TestContainsName(t *testing.T) {
 	c := qt.New(t)
 
 	c.Assert(mysqlname.ContainsName("view_definition", "?"), qt.Equals,
-		"(INSTR(view_definition, ?) > 0 AND (@@lower_case_table_names <> 0 OR "+
+		"(INSTR(view_definition, ?) > 0 AND IF(@@lower_case_table_names <> 0, "+
+			"INSTR(CAST(LOWER(CONVERT(view_definition USING utf8mb3) COLLATE utf8mb3_general_ci) AS BINARY), "+
+			"CAST(LOWER(CONVERT(? USING utf8mb3) COLLATE utf8mb3_general_ci) AS BINARY)) > 0, "+
 			"INSTR(CONVERT(view_definition USING utf8mb4) COLLATE utf8mb4_bin, CONVERT(? USING utf8mb4) COLLATE utf8mb4_bin) > 0))")
+	c.Assert(strings.Count(mysqlname.ContainsName("view_definition", "?"), "?"), qt.Equals, mysqlname.Binds)
 }
 
 // The folding read asks the setting the SQL predicates test, so a connection

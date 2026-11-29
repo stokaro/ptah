@@ -230,7 +230,7 @@ func TestValidateCheckNamesWithinTables_FailurePath(t *testing.T) {
 // here with the server's error, whatever the descriptor's static fold says.
 func TestValidateCheckNamesAs_ResolvedNames(t *testing.T) {
 	database := databaseOf(checkTable{name: "t", checks: []string{"\u1e9e", "\u00df"}})
-	resolved := identifier.ForMySQLFamilyResolvedIndexNames("mysql", []identifier.ResolvedName{
+	resolved := identifier.ForMySQLFamilyResolvedNames("mysql", []identifier.ResolvedName{
 		{Name: "\u00df", Key: "\u00df"}, {Name: "\u1e9e", Key: "\u00df"},
 	})
 

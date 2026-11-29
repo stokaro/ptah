@@ -1045,3 +1045,10 @@ v0.34.0 ptah.run/config/projectconfig
 # more would name app. apidiff sees the signature change and not this one.
 # Pre-v1, so no compatibility is owed.
 v0.36.0 ptah.run/core/annotation
+
+# ForMySQLFamilyResolvedIndexNames is ForMySQLFamilyResolvedNames: the classes
+# a MySQL-family server answers for now resolve column names as well as index
+# names, because the server compares both by one rule, and a name that says
+# index names alone would misstate what the semantics resolve. Pre-v1, so no
+# compatibility is owed.
+v0.37.1 ptah.run/core/platform/identifier

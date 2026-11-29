@@ -233,12 +233,7 @@ func TestWriterDropAllTables_RejectsCrossDatabaseViews(t *testing.T) {
 	c.Assert(recorder.statements(), qt.HasLen, 0)
 	viewQuery, viewArgs := recorder.viewCatalog()
 	c.Assert(viewQuery, qt.Contains, "information_schema.view_table_usage")
-	c.Assert(viewArgs, qt.DeepEquals, []driver.NamedValue{
-		{Ordinal: 1, Value: "test"},
-		{Ordinal: 2, Value: "test"},
-		{Ordinal: 3, Value: "test"},
-		{Ordinal: 4, Value: "test"},
-	})
+	c.Assert(viewArgs, qt.DeepEquals, boundValues("test", "test", "test", "test", "test", "test"))
 }
 
 func TestWriterDropAllTables_RejectsMariaDBCrossDatabaseViews(t *testing.T) {
@@ -257,12 +252,7 @@ func TestWriterDropAllTables_RejectsMariaDBCrossDatabaseViews(t *testing.T) {
 	viewQuery, viewArgs := recorder.viewCatalog()
 	c.Assert(viewQuery, qt.Contains, "information_schema.views")
 	c.Assert(viewQuery, qt.Contains, mysqlname.ContainsName("view_definition", "?"))
-	c.Assert(viewArgs, qt.DeepEquals, []driver.NamedValue{
-		{Ordinal: 1, Value: "test"},
-		{Ordinal: 2, Value: "test"},
-		{Ordinal: 3, Value: "`test`."},
-		{Ordinal: 4, Value: "`test`."},
-	})
+	c.Assert(viewArgs, qt.DeepEquals, boundValues("test", "test", "test", "`test`.", "`test`.", "`test`."))
 }
 
 func TestWriterDropAllTables_RejectsExternalStoredProgramsBeforeMutation(t *testing.T) {
@@ -934,14 +924,16 @@ func TestWriterDropAllTables_DropsAllSupportedObjects(t *testing.T) {
 	c.Assert(catalogQuery, qt.Contains, "information_schema.routines")
 	c.Assert(catalogQuery, qt.Contains, "information_schema.events")
 	c.Assert(catalogQuery, qt.Contains, "'SYSTEM VERSIONED'")
-	c.Assert(catalogArgs, qt.DeepEquals, []driver.NamedValue{
-		{Ordinal: 1, Value: "test"},
-		{Ordinal: 2, Value: "test"},
-		{Ordinal: 3, Value: "test"},
-		{Ordinal: 4, Value: "test"},
-		{Ordinal: 5, Value: "test"},
-		{Ordinal: 6, Value: "test"},
-	})
+	c.Assert(catalogArgs, qt.DeepEquals, boundValues("test", "test", "test", "test", "test", "test", "test", "test", "test"))
+}
+
+// boundValues is the bind list a query sends for values, in order.
+func boundValues(values ...string) []driver.NamedValue {
+	bound := make([]driver.NamedValue, 0, len(values))
+	for position, value := range values {
+		bound = append(bound, driver.NamedValue{Ordinal: position + 1, Value: value})
+	}
+	return bound
 }
 
 func TestWriterDropAllTables_FailsClosedWhenForeignKeyInspectionFails(t *testing.T) {

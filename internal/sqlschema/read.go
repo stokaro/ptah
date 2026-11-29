@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	schemacoverage "ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
@@ -90,6 +91,10 @@ type Options struct {
 	// its `ptah:allow-not-valid` directives to point at; see
 	// [NotValidAllowances].
 	Source string
+	// NameFolding is how the target compares database and table names, as a
+	// connection read it. The zero value is a document read before any server
+	// answered; see [parser.WithNameFolding].
+	NameFolding catalog.NameFolding
 }
 
 // ReadWith is [ReadOnto] with the owners and the coverage vocabulary the
@@ -187,7 +192,7 @@ func convert(
 	if document == nil {
 		document = NewDocument(nil)
 	}
-	options := []parser.Option{parser.WithDialect(dialect), parser.WithSQL(owners)}
+	options := []parser.Option{parser.WithDialect(dialect), parser.WithSQL(owners), parser.WithNameFolding(opts.NameFolding)}
 	if document.base != nil {
 		options = append(options, parser.WithDeclared(document.base.FeatureObjects))
 	}

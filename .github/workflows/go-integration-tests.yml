@@ -551,6 +551,36 @@ jobs:
             mariadb:11.8 \
             --lower-case-table-names=1
 
+      # A MariaDB server whose lower_case_table_names was raised from 0 to 1
+      # after PTAH_REFOLD and ptah_refold_t.T were created, so it holds names
+      # its fold reads as ptah_refold and ptah_refold_t.t. Only a data
+      # directory written under another setting holds them, so the server is
+      # started twice over one volume. Only the tests that ask for
+      # dbtarget.MariaDBRefoldedServer use it.
+      - name: Start a MariaDB server that holds names it folds to one
+        run: |
+          # renovate: datasource=docker depName=mariadb
+          docker run --detach --name ptah-mariadb-refolded \
+            --env MARIADB_ROOT_PASSWORD=root_password \
+            --volume ptah-mariadb-refolded:/var/lib/mysql \
+            mariadb:12.3
+          # The entrypoint's first server takes no TCP connection, so a TCP
+          # answer is the server that keeps the data.
+          until docker exec ptah-mariadb-refolded mariadb -h 127.0.0.1 -u root -proot_password -e 'SELECT 1' >/dev/null 2>&1; do
+            sleep 2
+          done
+          docker exec ptah-mariadb-refolded mariadb -h 127.0.0.1 -u root -proot_password \
+            -e 'CREATE DATABASE PTAH_REFOLD; CREATE DATABASE ptah_refold_t; CREATE TABLE ptah_refold_t.T (id INT PRIMARY KEY)'
+          docker stop ptah-mariadb-refolded
+          docker rm ptah-mariadb-refolded
+          # renovate: datasource=docker depName=mariadb
+          docker run --detach --name ptah-mariadb-refolded \
+            --env MARIADB_ROOT_PASSWORD=root_password \
+            --volume ptah-mariadb-refolded:/var/lib/mysql \
+            --publish 3323:3306 \
+            mariadb:12.3 \
+            --lower-case-table-names=1
+
       - name: Wait for databases to be ready
         run: |
           echo "Waiting for PostgreSQL..."
@@ -588,7 +618,7 @@ jobs:
           done
           echo "MariaDB is ready!"
 
-          for port in 3316 3317 3318 3319 3320 3321 3322; do
+          for port in 3316 3317 3318 3319 3320 3321 3322 3323; do
             echo "Waiting for the server on port $port..."
             until mysqladmin ping -h 127.0.0.1 -P "$port" -u root -proot_password --silent; do
               echo "The server on port $port is unavailable - sleeping"
@@ -870,6 +900,9 @@ jobs:
           MARIADB_FOLDED_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3320/"
           MYSQL_8_4_FOLDED_SERVER_URL: "mysql://root:root_password@127.0.0.1:3321/"
           MARIADB_11_8_FOLDED_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3322/"
+          # A MariaDB server that holds PTAH_REFOLD beside a ptah_refold its
+          # tests create, as a whole: the URL names no database.
+          MARIADB_REFOLDED_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3323/"
           CLICKHOUSE_URL: "clickhouse://ptah_user:ptah_password@localhost:9000/ptah_test"
           CLICKHOUSE_24_10_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9001/ptah_test"
           PTAH_CLICKHOUSE_REALM_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9000/ptah_test"

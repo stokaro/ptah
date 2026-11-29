@@ -142,6 +142,10 @@ func TestOptions_RoleRowReaches(t *testing.T) {
 		{name: "without partial_revokes: a wildcard", options: mysqlgrants.Options{}, row: "x_y", database: "xay", want: true},
 		{name: "without partial_revokes: another case", options: mysqlgrants.Options{}, row: "X_Y", database: "x_y", want: false},
 		{name: "MariaDB: another case", options: mysqlgrants.Options{LiteralDatabaseNames: true, MariaDB: true}, row: "X_Y", database: "x_y", want: false},
+		{name: "partial_revokes: a letter the server lowers", options: mysqlgrants.Options{LiteralDatabaseNames: true}, row: "MN_X_İ", database: "mn_x_i", want: true},
+		{name: "partial_revokes: a capital the server keeps", options: mysqlgrants.Options{LiteralDatabaseNames: true}, row: "MN_X_ẞ", database: "mn_x_ß", want: false},
+		{name: "partial_revokes: a letter only Go folds", options: mysqlgrants.Options{LiteralDatabaseNames: true}, row: "MN_X_ſ", database: "mn_x_s", want: false},
+		{name: "partial_revokes: an accent", options: mysqlgrants.Options{LiteralDatabaseNames: true}, row: "MN_X_É", database: "mn_x_e", want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

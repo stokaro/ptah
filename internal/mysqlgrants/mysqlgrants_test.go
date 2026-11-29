@@ -721,6 +721,8 @@ func TestOptions_MatchesDatabase(t *testing.T) {
 		{name: "a trailing backslash over another byte", pattern: `ab%\`, db: "abxy"},
 		{name: "another case", pattern: "WC%", db: "wc1"},
 		{name: "another case, folded", options: mysqlgrants.Options{FoldCase: true}, pattern: "WC%", db: "wc1", want: true},
+		{name: "a letter the server lowers, folded", options: mysqlgrants.Options{FoldCase: true}, pattern: "MN_Y_İ%", db: "mn_y_i1", want: true},
+		{name: "a capital the server keeps, folded", options: mysqlgrants.Options{FoldCase: true}, pattern: "MN_Y_ẞ%", db: "mn_y_ß1"},
 		{name: "a literal name", options: mysqlgrants.Options{LiteralDatabaseNames: true}, pattern: "cs%", db: "cs1"},
 		{name: "a literal name over itself", options: mysqlgrants.Options{LiteralDatabaseNames: true}, pattern: "cs%", db: "cs%", want: true},
 		{

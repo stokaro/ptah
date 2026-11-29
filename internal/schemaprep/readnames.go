@@ -141,6 +141,13 @@ func DeclaredNamesOf(database *schemamodel.Database, session, dialect string) Re
 // of one database, that the server reads as one: planned, the second CREATE
 // fails on the object the first made.
 //
+// A read is what the comparison compares, after its selection. On a server a
+// connection said folds names, a read that holds two databases, or two
+// tables, views or sequences of one database, that the server reads as one
+// name is refused with a [*FoldedNamesakeError] before anything is respelled:
+// the server reaches one of them by either spelling, so a plan that drops the
+// other drops it.
+//
 // On a server whose folding no connection read, [catalog.NameFoldingUnknown],
 // nothing is respelled. A name that would be is refused with an
 // [*UnknownFoldingError], and so are two declarations that differ only in
@@ -160,7 +167,13 @@ func DeclaredNamesOf(database *schemamodel.Database, session, dialect string) Re
 // part of a body, an expression and a default keep what they were written
 // with, and so does the identity of a feature object.
 func RespellReadNames(database *schemamodel.Database, read ReadNames, folding catalog.NameFolding) (*schemamodel.Database, error) {
-	return RespellReadNamesBy(database, read, FoldingRule(folding))
+	rule := FoldingRule(folding)
+	if database != nil {
+		if err := refuseHeldNamesakes(rule, read); err != nil {
+			return nil, err
+		}
+	}
+	return RespellReadNamesBy(database, read, rule)
 }
 
 // RespellReadNamesBy is [RespellReadNames] under rule: a name that matches

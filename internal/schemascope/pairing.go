@@ -208,6 +208,10 @@ func PairingNames(requested []string, desired *schemamodel.Database, current *ca
 //
 // A name that matches more than one spelling is refused, and so is a name that
 // would be respelled where no connection said how the target compares names.
+// On a server a connection said folds names, a name that meets two of held is
+// refused even where it spells one of them exactly, with a
+// [*schemaprep.FoldedNamesakeError]: the server reaches one of the two by
+// either spelling, so a selection of one can drop the other.
 func (p Pairing) ScopeNames(requested, held, declared []string) ([]string, error) {
 	if len(requested) == 0 {
 		return requested, nil
@@ -229,6 +233,9 @@ func (p Pairing) ScopeNames(requested, held, declared []string) ([]string, error
 // document's spelling of a held schema would match neither side once the
 // document is respelled.
 func (p Pairing) scopeName(name string, held, declared []string) (string, error) {
+	if namesakes := p.rule.Namesakes(name, held); namesakes != nil {
+		return "", &schemaprep.FoldedNamesakeError{Selector: name, Names: namesakes}
+	}
 	for _, spellings := range [][]string{held, declared} {
 		if slices.Contains(spellings, name) {
 			return name, nil

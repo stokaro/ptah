@@ -69,6 +69,13 @@ var routineObjectTypes = map[string]bool{"FUNCTION": true, "PROCEDURE": true, "R
 // role public. Other white space around the name is refused there, matching
 // the SQL Server reader's restriction on principal names.
 // On a server that keeps trailing spaces, the grant keeps the complete name.
+//
+// Where PUBLIC names only a role of that name (the descriptor's
+// PublicNamesARole), there is no keyword, and a grantee keeps the case it was
+// written in, quoted or not: MySQL compares role names by case, so `TO public`
+// grants to the role public and `TO PUBLIC` to a role named PUBLIC. Measured
+// on MySQL 8.4.13, `CREATE ROLE public; GRANT SELECT ON t1 TO public` grants
+// to public, and SHOW GRANTS FOR public lists it (stokaro/ptah#6869).
 func normalizeGrantee(sourcePlatform, role string) (string, error) {
 	names := factsOf(sourcePlatform).names
 	if names.PublicKeyword {
@@ -85,6 +92,12 @@ func normalizeGrantee(sourcePlatform, role string) (string, error) {
 			return "", fmt.Errorf("%w: the grantee %s uses surrounding white space that Ptah does not support on this target; rename the principal",
 				ptaherr.ErrUnsupportedFeature, strings.TrimSpace(role))
 		}
+	}
+	if facts := factsOf(sourcePlatform); facts.publicNamesARole {
+		// MySQL has no PUBLIC keyword, and its role names compare by case:
+		// `TO public` grants to the role public, and `TO PUBLIC` to a role
+		// named PUBLIC, which publicgrantee refuses where none exists.
+		return normalized, nil
 	}
 	trimmed := strings.TrimSpace(role)
 	quoted := strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, "[")

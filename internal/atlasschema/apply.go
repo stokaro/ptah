@@ -1190,6 +1190,7 @@ func loadDesiredApplySchema(
 			Relations:                featureselect.RelationsOf(opts.Runtime),
 			DatabaseURL:              conn.Info().URL,
 			Dialect:                  conn.Info().Dialect,
+			NameFolding:              conn.Info().NameFolding,
 			IgnoreUnknownHCLNames:    opts.IgnoreUnknownHCLNames,
 			ReportIgnored:            opts.Diagnostics,
 			SchemaScope:              schemaScope,
