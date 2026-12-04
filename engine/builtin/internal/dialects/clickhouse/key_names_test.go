@@ -315,9 +315,10 @@ func TestCreateTable_RefusesAKeyElementThatCanBeNull(t *testing.T) {
 }
 
 // The same keys render where NULL cannot reach the element: the column is
-// tested with IS NULL, read in a condition, cast to a type that is not
-// Nullable or compared NULL-safely, or the table turns allow_nullable_key on.
-// Measured on 26.3, the server accepts each.
+// tested with IS NULL, read in a condition or cast to a type that is not
+// Nullable, or the table turns allow_nullable_key on. Measured on 26.3, the
+// server accepts each. A NULL-safe comparison renders on 25.10 and newer
+// (TestRenderStoredNullSafeComparison_HappyPath).
 func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
 	for _, test := range []struct {
 		name, orderBy, settings, want string
@@ -337,10 +338,6 @@ func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
 		{
 			name: "a cast to a type that is not Nullable", orderBy: "(id, d::Date)",
 			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d::Date);\n\n",
-		},
-		{
-			name: "a NULL-safe comparison", orderBy: "(id, d <=> toDate(0))",
-			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d <=> toDate(0));\n\n",
 		},
 		{
 			name: "a function with allow_nullable_key", orderBy: "(id, toYYYYMM(d))", settings: "allow_nullable_key = 1",

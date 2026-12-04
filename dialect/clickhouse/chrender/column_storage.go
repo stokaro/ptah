@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/internal/chkey"
 )
 
 func validateColumnStorage(ctx renderer.ExtensionContext, op *chast.ModifyColumnStorage) error {
@@ -31,6 +32,9 @@ func renderColumnStorage(ctx renderer.ExtensionContext, op *chast.ModifyColumnSt
 	if change := op.Change; change.TTLChanges() {
 		clause := "REMOVE TTL"
 		if op.SetsTTL() {
+			if err := chkey.RefuseNullSafeComparison(ctx.Capabilities, fmt.Sprintf("the TTL of column %q", op.Column), change.After.TTL); err != nil {
+				return nil, err
+			}
 			clause = op.Type + " TTL " + change.After.TTL
 		}
 		statements = append(statements, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s;", table, column, clause))

@@ -209,10 +209,14 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", col.Name, mapping.Notice)
 	}
 	keyword, expression := chcolumn.Value(col)
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, col.Name), expression); err != nil {
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, col.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
 		return "", err
 	}
-	storage, err := columnStorage(col)
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
+		return "", err
+	}
+	storage, err := columnStorage(r.caps, col)
 	if err != nil {
 		return "", err
 	}
@@ -238,10 +242,13 @@ func refuseKeyTTL(node *ast.CreateTableNode, names []string, spec tableEngineSpe
 // columnStorage is the CODEC and TTL clauses a column declares, each after a
 // space, in the order the server prints them after the comment. ClickHouse
 // 24.10 refuses a COMMENT written after a TTL with a syntax error.
-func columnStorage(col *ast.ColumnNode) (string, error) {
+func columnStorage(caps capability.Capabilities, col *ast.ColumnNode) (string, error) {
 	storage, err := chschema.Column(col.Facets)
 	if err != nil {
 		return "", fmt.Errorf("clickhouse: column %q: %w", col.Name, err)
+	}
+	if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the TTL of column %q", col.Name), storage.TTL); err != nil {
+		return "", err
 	}
 	var clauses strings.Builder
 	if storage.Codec != "" {
@@ -724,6 +731,9 @@ func (r *Renderer) resolveAndValidateTableEngine(node *ast.CreateTableNode) (tab
 	if err := refuseStorageNot(node.Name, spec); err != nil {
 		return spec, err
 	}
+	if err := refuseStorageNullSafe(r.caps, node.Name, spec); err != nil {
+		return spec, err
+	}
 
 	if spec.primaryKey == "" || spec.primaryKey == "tuple()" || spec.orderBy == "" {
 		return spec, nil
@@ -754,6 +764,22 @@ func refuseStorageNot(table string, spec tableEngineSpec) error {
 		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
 	} {
 		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseStorageNullSafe refuses a key or TTL clause of table that holds the
+// null-safe comparison where caps say the server evaluates it only in JOIN ON;
+// see [chkey.RefuseNullSafeComparison]. The engine's arguments name columns
+// and are not read.
+func refuseStorageNullSafe(caps capability.Capabilities, table string, spec tableEngineSpec) error {
+	for _, clause := range []struct{ name, text string }{
+		{"ORDER BY", spec.orderBy}, {"PRIMARY KEY", spec.primaryKey},
+		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
+	} {
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
 			return err
 		}
 	}
@@ -793,7 +819,11 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 			continue
 		}
 		name := chcolumn.CheckName(col.CheckName, node.Name, col.Name)
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", name, node.Name), col.Check); err != nil {
+		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
+		if err := chkey.RefuseQuotedNot(subject, col.Check); err != nil {
+			return nil, err
+		}
+		if err := chkey.RefuseNullSafeComparison(r.caps, subject, col.Check); err != nil {
 			return nil, err
 		}
 		lines = append(lines, checkConstraintLine(name, col.Check))
@@ -806,7 +836,11 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 			continue
 		}
 		name := chcolumn.CheckName(c.Name, node.Name, "")
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", name, node.Name), c.Expression); err != nil {
+		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
+		if err := chkey.RefuseQuotedNot(subject, c.Expression); err != nil {
+			return nil, err
+		}
+		if err := chkey.RefuseNullSafeComparison(r.caps, subject, c.Expression); err != nil {
 			return nil, err
 		}
 		lines = append(lines, checkConstraintLine(name, c.Expression))
@@ -934,7 +968,11 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return fmt.Errorf("%w: %s: ALTER TABLE %s ADD CONSTRAINT needs a name for its CHECK (%s); ClickHouse refuses a constraint without one",
 					ptaherr.ErrUnsupportedFeature, DialectName, node.Name, op.Constraint.Expression)
 			}
-			if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name), op.Constraint.Expression); err != nil {
+			subject := fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name)
+			if err := chkey.RefuseQuotedNot(subject, op.Constraint.Expression); err != nil {
+				return err
+			}
+			if err := chkey.RefuseNullSafeComparison(r.caps, subject, op.Constraint.Expression); err != nil {
 				return err
 			}
 			// The statement checks only the rows written after it; the planner
@@ -1027,7 +1065,11 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	if setsNotNull && computed && keyword == "MATERIALIZED" {
 		return r.replaceMaterialized(table, op.Column)
 	}
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name), expression); err != nil {
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+		return err
+	}
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
 		return err
 	}
 	if mapping.Notice != "" {
@@ -1220,7 +1262,11 @@ func (r *Renderer) modifyDefault(quotedTable, column string, op *ast.ModifyColum
 		r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s REMOVE DEFAULT;", quotedTable, column)
 		return nil
 	}
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name), expression); err != nil {
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+		return err
+	}
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
 		return err
 	}
 	r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s DEFAULT %s;", quotedTable, column, expression)
