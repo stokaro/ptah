@@ -1198,6 +1198,10 @@ nothing:
 | `CAST(a AS int unsigned)` | `CAST(a, 'INT UNSIGNED')` |
 | `CASE WHEN a > 0 THEN 1 END` | `multiIf(a > 0, 1, NULL)` |
 | `CASE a WHEN 1 THEN 2 ELSE 3 END` | `caseWithExpression(a, 1, 2, 3)` |
+| `-CASE WHEN a > 0 THEN 1 ELSE 0 END + 1` | `(-multiIf(a > 0, 1, 0)) + 1` |
+| `-INTERVAL 1 DAY + d` | `(-toIntervalDay(1)) + d` |
+| `INTERVAL 1 DAY::IntervalDay` | `CAST(toIntervalDay(1), 'IntervalDay')` |
+| `+a * 2` | `a * 2` |
 | `a IS NOT DISTINCT FROM b` | `a <=> b` |
 
 A default that holds `<=>` or `IS NOT DISTINCT FROM` needs ClickHouse 25.10 or
@@ -1213,12 +1217,14 @@ keep as written, plans nothing either.
 
 A default needs no parentheses around a `CASE` expression, around a name or a
 number with a `::` cast after it, or around an expression that opens with
-`INTERVAL`, as in `DEFAULT INTERVAL 1 DAY + d`. Such a default ends where one in
-parentheses ends: at the comma or the parenthesis that ends the column, or at a
-clause of the column, such as `COMMENT`, `CODEC` or `TTL`. A `CASE` expression
-runs to the `END` that closes it, so the `NULL` of `THEN NULL` belongs to the
-expression, and one without its `END` is refused. A `MATERIALIZED`, `ALIAS` or
-`EPHEMERAL` expression is read the same way.
+`INTERVAL`, as in `DEFAULT INTERVAL 1 DAY + d`. A sign may come before the
+`CASE` or the `INTERVAL`, as in `DEFAULT -CASE WHEN a > 0 THEN 1 END`; the
+server drops a plus there, as it does before any operand. Such a default ends
+where one in parentheses ends: at the comma or the parenthesis that ends the
+column, or at a clause of the column, such as `COMMENT`, `CODEC` or `TTL`. A
+`CASE` expression runs to the `END` that closes it, so the `NULL` of `THEN
+NULL` belongs to the expression, and one without its `END` is refused. A
+`MATERIALIZED`, `ALIAS` or `EPHEMERAL` expression is read the same way.
 
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,

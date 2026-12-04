@@ -12,8 +12,9 @@ import (
 // On a dialect whose grammar states CaseDefaults, IntervalDefaults and
 // WordCasts, a default written without parentheses may be a CASE expression,
 // a name or a number with a `::` cast after it, or an expression that opens
-// with INTERVAL. ClickHouse 24.10 and 26.11 take each and store it as they
-// store it in parentheses. The default ends where one written in parentheses
+// with INTERVAL, and CASE and INTERVAL may have a sign before them.
+// ClickHouse 24.10 and 26.11 take each and store it as they store it in
+// parentheses. The default ends where one written in parentheses
 // ends: at a comma, at a clause of the column, or at a clause an owner reads,
 // such as CODEC and TTL. A clause word inside a CASE expression, such as the
 // NULL of THEN NULL, is the expression's.
@@ -46,6 +47,17 @@ func TestParse_BareDefaultExpression_HappyPath(t *testing.T) {
 		{name: "a COMMENT after an INTERVAL", column: "x IntervalDay DEFAULT INTERVAL 1 DAY COMMENT 'c'", wantExpression: "INTERVAL 1 DAY", wantComment: "c"},
 		{name: "a CODEC after a CASE", column: "x Int32 DEFAULT CASE WHEN id > 0 THEN 1 END CODEC(ZSTD(1))", wantExpression: "CASE WHEN id > 0 THEN 1 END"},
 		{name: "a TTL after an INTERVAL", column: "x DateTime DEFAULT INTERVAL 1 DAY + d TTL d + INTERVAL 1 DAY", wantExpression: "INTERVAL 1 DAY + d"},
+		{name: "a minus before a CASE", column: "x Int32 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END", wantExpression: "-CASE WHEN id > 0 THEN 1 ELSE 0 END"},
+		{name: "a minus and a space before a CASE", column: "x Int32 DEFAULT - case id when 1 then 2 end * 2", wantExpression: "-case id when 1 then 2 end * 2"},
+		{name: "a plus before a CASE", column: "x Int32 DEFAULT +CASE WHEN id > 0 THEN 1 END", wantExpression: "+CASE WHEN id > 0 THEN 1 END"},
+		{name: "a cast after a signed CASE", column: "x Int64 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END::Int64", wantExpression: "-CASE WHEN id > 0 THEN 1 ELSE 0 END::Int64"},
+		{name: "a signed CASE with a NULL branch", column: "x Nullable(Int32) DEFAULT -CASE WHEN id > 0 THEN NULL ELSE 1 END", wantExpression: "-CASE WHEN id > 0 THEN NULL ELSE 1 END"},
+		{name: "a minus before an INTERVAL", column: "x DateTime DEFAULT -INTERVAL 1 DAY + d", wantExpression: "-INTERVAL 1 DAY + d"},
+		{name: "a plus before an INTERVAL string", column: "x DateTime DEFAULT +INTERVAL '1 day' + d", wantExpression: "+INTERVAL '1 day' + d"},
+		{name: "a cast after an INTERVAL", column: "x IntervalDay DEFAULT INTERVAL 1 DAY::IntervalDay", wantExpression: "INTERVAL 1 DAY::IntervalDay"},
+		{name: "a cast inside an INTERVAL", column: "x DateTime DEFAULT INTERVAL id::UInt8 DAY + d", wantExpression: "INTERVAL id::UInt8 DAY + d"},
+		{name: "a COMMENT after a signed CASE", column: "x Int32 DEFAULT -CASE WHEN id > 0 THEN 1 END COMMENT 'c'", wantExpression: "-CASE WHEN id > 0 THEN 1 END", wantComment: "c"},
+		{name: "a TTL after a signed INTERVAL", column: "x DateTime DEFAULT -INTERVAL 1 DAY + d TTL d + INTERVAL 1 DAY", wantExpression: "-INTERVAL 1 DAY + d"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -79,6 +91,8 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 		{name: "a cast name", column: "x Int64 ALIAS id::Int64", wantKind: "ALIAS", wantExpression: "id::Int64"},
 		{name: "an INTERVAL", column: "x DateTime EPHEMERAL INTERVAL 1 HOUR + d", wantKind: "EPHEMERAL", wantExpression: "INTERVAL 1 HOUR + d"},
 		{name: "a CASE before a CODEC", column: "x Int32 MATERIALIZED CASE WHEN id > 0 THEN 1 END CODEC(ZSTD(1))", wantKind: "MATERIALIZED", wantExpression: "CASE WHEN id > 0 THEN 1 END"},
+		{name: "a signed CASE", column: "x Int32 ALIAS -CASE WHEN id > 0 THEN 1 ELSE 0 END", wantKind: "ALIAS", wantExpression: "-CASE WHEN id > 0 THEN 1 ELSE 0 END"},
+		{name: "a signed INTERVAL", column: "x DateTime MATERIALIZED -INTERVAL 1 HOUR + d", wantKind: "MATERIALIZED", wantExpression: "-INTERVAL 1 HOUR + d"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -99,8 +113,8 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 }
 
 // A CASE expression that the default does not close with END is refused
-// where it opens. A shift and a tuple in a group of its own are refused
-// inside a CASE as outside one. A column's STATISTICS, which the parser does
+// where it opens, with a sign before it or without. A shift and a tuple in a
+// group of its own are refused inside a CASE as outside one. A column's STATISTICS, which the parser does
 // not read, ends a CASE expression and is refused. A `::` cast after a number
 // with a sign stays refused: ClickHouse stores -1::Int32 as
 // CAST('-1', 'Int32'), with the sign inside the string, and the comparison
@@ -148,6 +162,22 @@ func TestParse_BareDefaultExpression_FailurePath(t *testing.T) {
 			column:  "x Int32 DEFAULT -1::Int32",
 			wantErr: `line 1, column 58: expected ',' or '\)' after table element`,
 		},
+		{
+			name:    "a signed CASE without END",
+			column:  "x Int32 DEFAULT -CASE WHEN id > 0 THEN 1",
+			wantErr: `line 1, column 57: expected default value: unterminated CASE expression in default: END does not follow it`,
+		},
+		{
+			name:   "a shift inside a signed CASE",
+			column: "x Int32 DEFAULT -CASE WHEN id > 0 THEN id << 1 END",
+			wantErr: `line 1, column 82: expected default value: CASE WHEN id > 0 THEN id continues with << outside parentheses: ` +
+				`ClickHouse 24.10 and 26.10 have no shift operator and answer a syntax error at << and >>; write bitShiftLeft\(a, b\) or bitShiftRight\(a, b\)`,
+		},
+		{
+			name:    "a STATISTICS after a signed INTERVAL",
+			column:  "x DateTime DEFAULT -INTERVAL 1 DAY + d STATISTICS(tdigest)",
+			wantErr: `line 1, column 79: unsupported column attribute: STATISTICS`,
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -163,9 +193,11 @@ func TestParse_BareDefaultExpression_FailurePath(t *testing.T) {
 }
 
 // A dialect whose grammar states none of CaseDefaults, IntervalDefaults and
-// WordCasts reads CASE and INTERVAL as a value, so the column definition is
-// refused at the word after it, and refuses a `::` after a name. A cast after
-// a string, a call or a group is read on every engine.
+// WordCasts reads CASE and INTERVAL as a value, with a sign before it or
+// without, so the column definition is refused at the word after it, or at the
+// sign where the dialect takes an operator only in parentheses, and refuses a
+// `::` after a name. A cast after a string, a call or a group is read on every
+// engine.
 func TestParse_BareDefaultExpression_WithoutGrammar(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -181,6 +213,10 @@ func TestParse_BareDefaultExpression_WithoutGrammar(t *testing.T) {
 		{name: "a CASE on SQLite", dialect: platform.SQLite, column: "x integer DEFAULT CASE WHEN 1 THEN 1 END", wantErr: `line 1, column 52: unsupported column attribute: WHEN`},
 		{name: "a CASE on SQL Server", dialect: platform.SQLServer, column: "x int DEFAULT CASE WHEN 1 = 1 THEN 1 END", wantErr: `line 1, column 48: unsupported column attribute: WHEN`},
 		{name: "a CASE on Oracle", dialect: platform.Oracle, column: "x NUMBER DEFAULT CASE WHEN 1 = 1 THEN 1 END", wantErr: `line 1, column 51: unsupported column attribute: WHEN`},
+		{name: "a signed CASE on PostgreSQL", dialect: platform.Postgres, column: "x integer DEFAULT -CASE WHEN true THEN 1 END", wantErr: `line 1, column 53: unsupported column attribute: WHEN`},
+		{name: "a signed INTERVAL on PostgreSQL", dialect: platform.Postgres, column: "x interval DEFAULT -INTERVAL '1 day'", wantErr: `line 1, column 58: expected ',' or '\)' after table element`},
+		{name: "a signed CASE on MySQL", dialect: platform.MySQL, column: "x integer DEFAULT -CASE WHEN true THEN 1 END", wantErr: `line 1, column 47: expected default value: -CASE is an operator expression outside parentheses: write DEFAULT \(-CASE\); MySQL 26.10 .*`},
+		{name: "a signed CASE on SQLite", dialect: platform.SQLite, column: "x integer DEFAULT +CASE WHEN 1 THEN 1 END", wantErr: `line 1, column 47: expected default value: \+CASE is an operator expression outside parentheses: write DEFAULT \(\+CASE\); SQLite 3.54 .*`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

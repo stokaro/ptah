@@ -4609,10 +4609,24 @@ func (p *Parser) signedOperandFollows() bool {
 // descriptor sets [descriptor.ColumnGrammar.DefaultOperatorRefusal] reads a
 // sign outside parentheses only before a number, so the default is refused
 // at the sign where no operator continues it.
+//
+// A sign before a word [Parser.opensWordOperand] names, as in
+// `DEFAULT -CASE WHEN a > 0 THEN 1 END`, opens the expression the way the word
+// does without it ([Parser.parseWordOpenedDefault]). Read as the name CASE,
+// the operand ends at the word after it, and the column definition is refused
+// there.
 func (p *Parser) parseSignedDefault(start int) (*ast.DefaultValue, error) {
 	sign := p.current
 	p.advance()
 	p.skipWhitespace()
+	if p.opensWordOperand() {
+		// The sign is no operand, so the word after it is read as the first.
+		expression, err := p.readDefaultOperands("")
+		if err != nil {
+			return nil, err
+		}
+		return p.operatorDefault(sign.Value, sign.Value+expression, sign, start)
+	}
 	var operand *ast.DefaultValue
 	var err error
 	switch {

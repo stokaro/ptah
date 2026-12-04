@@ -66,9 +66,9 @@ const bareValuesRead = "SELECT concat(toString(searched), ' ', toString(simple),
 // TestApplyClickHouseBareDefaultExpressionE2E applies defaults written as a
 // bare CASE expression, as a name or a number with a `::` cast after it, and
 // opening with INTERVAL, and applies the same schema again, which has to plan
-// nothing although the server stores each in a spelling of its own. Measured
-// on the batch branch, the parser refused the file at the word after CASE,
-// at the `::` and at the amount after INTERVAL. The COMMENT, CODEC and TTL
+// nothing although the server stores each in a spelling of its own. Read as a
+// value, CASE refuses the file at the word after it, a name at the `::`, and
+// INTERVAL at the amount after it. The COMMENT, CODEC and TTL
 // after a default stay the column's. A change of one default is still
 // planned, and the apply after it plans nothing.
 func TestApplyClickHouseBareDefaultExpressionE2E(t *testing.T) {
@@ -143,6 +143,143 @@ func TestApplyClickHouseBareDefaultExpressionE2E(t *testing.T) {
 				"simple DEFAULT caseWithExpression(id, 1, 2, 3) |  | ",
 				"spelled DEFAULT toIntervalDay(1) + d |  | ",
 				"summed DEFAULT 1 + multiIf(id > 1, NULL, 1) |  | ",
+			}})
+		})
+	}
+}
+
+// clickHouseSignedDefaultSchema declares a CASE expression and an INTERVAL
+// with a sign before them, a `::` cast after an INTERVAL and inside one, and
+// a unary plus before a name, a call and a cast, as defaults and as computed
+// expressions.
+const clickHouseSignedDefaultSchema = "CREATE TABLE t (id UInt64, d DateTime, " +
+	"negcase Int32 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END, " +
+	"negsum Int32 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END + 1, " +
+	"pluscase Int32 DEFAULT +CASE WHEN id > 0 THEN 1 ELSE 0 END * 2, " +
+	"negrecast Int64 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END::Int64 COMMENT 'r', " +
+	"earlier DateTime DEFAULT -INTERVAL 1 DAY + d, " +
+	"spelled DateTime DEFAULT +INTERVAL '1 day' + d TTL d + INTERVAL 1 DAY, " +
+	"span IntervalDay DEFAULT INTERVAL 1 DAY::IntervalDay, " +
+	"shifted DateTime DEFAULT d + INTERVAL 1 DAY::IntervalDay CODEC(ZSTD(1)), " +
+	"counted DateTime DEFAULT INTERVAL id::UInt8 DAY + d, " +
+	"plain Int64 DEFAULT +id, " +
+	"doubled Int64 DEFAULT +abs(id) * 2, " +
+	"recast Int64 DEFAULT +id::Int64, " +
+	"computed Int64 MATERIALIZED +id::Int64 + 1, " +
+	"aliased Int32 ALIAS -CASE WHEN id > 0 THEN 1 ELSE 0 END" +
+	") ENGINE = MergeTree ORDER BY id;\n"
+
+// clickHouseSignedDefaultSchemaChanged changes the branch value of negcase
+// and the amount of span.
+const clickHouseSignedDefaultSchemaChanged = "CREATE TABLE t (id UInt64, d DateTime, " +
+	"negcase Int32 DEFAULT -CASE WHEN id > 0 THEN 2 ELSE 0 END, " +
+	"negsum Int32 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END + 1, " +
+	"pluscase Int32 DEFAULT +CASE WHEN id > 0 THEN 1 ELSE 0 END * 2, " +
+	"negrecast Int64 DEFAULT -CASE WHEN id > 0 THEN 1 ELSE 0 END::Int64 COMMENT 'r', " +
+	"earlier DateTime DEFAULT -INTERVAL 1 DAY + d, " +
+	"spelled DateTime DEFAULT +INTERVAL '1 day' + d TTL d + INTERVAL 1 DAY, " +
+	"span IntervalDay DEFAULT INTERVAL 2 DAY::IntervalDay, " +
+	"shifted DateTime DEFAULT d + INTERVAL 1 DAY::IntervalDay CODEC(ZSTD(1)), " +
+	"counted DateTime DEFAULT INTERVAL id::UInt8 DAY + d, " +
+	"plain Int64 DEFAULT +id, " +
+	"doubled Int64 DEFAULT +abs(id) * 2, " +
+	"recast Int64 DEFAULT +id::Int64, " +
+	"computed Int64 MATERIALIZED +id::Int64 + 1, " +
+	"aliased Int32 ALIAS -CASE WHEN id > 0 THEN 1 ELSE 0 END" +
+	") ENGINE = MergeTree ORDER BY id;\n"
+
+// signedValuesRead reads the values a row inserted with only its id and d
+// took.
+const signedValuesRead = "SELECT concat(toString(negcase), ' ', toString(negsum), ' ', toString(pluscase), ' ', " +
+	"toString(negrecast), ' ', toString(earlier), ' ', toString(spelled), ' ', toString(span), ' ', " +
+	"toString(shifted), ' ', toString(counted), ' ', toString(plain), ' ', toString(doubled), ' ', " +
+	"toString(recast), ' ', toString(computed), ' ', toString(aliased)) FROM t"
+
+// TestApplyClickHouseSignedDefaultExpressionE2E applies defaults that open
+// with a sign before CASE or INTERVAL, cast an INTERVAL with `::`, or write a
+// unary plus, and applies the same schema again, which has to plan nothing.
+// The server stores a negated CASE or INTERVAL as negate over the call it
+// stores the word as, a `::` after an INTERVAL as a cast of that call, and
+// drops a unary plus. Read as a name, a CASE or an INTERVAL after a sign
+// refuses the file at the word after it; compared as written, an INTERVAL
+// cast and a unary plus are planned again on every apply. A change of one
+// default is still planned, and the apply after it plans nothing.
+func TestApplyClickHouseSignedDefaultExpressionE2E(t *testing.T) {
+	c := qt.New(t)
+	tests := []struct {
+		server string
+		url    string
+	}{
+		{server: "current", url: dbtarget.URL(c, dbtarget.ClickHouse)},
+		{server: "24.10", url: dbtarget.URL(c, dbtarget.ClickHouse2410)},
+	}
+	for _, test := range tests {
+		t.Run(test.server, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, test.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}
+			apply := func(schema string) [2]string {
+				c.Helper()
+				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
+				applied := runPtahIn(c, args...)
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				again := runPtahIn(c, args...)
+				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+				return [2]string{applied.Stdout, again.Stdout}
+			}
+
+			created := apply(clickHouseSignedDefaultSchema)
+			conn := connectDevDialect(c, database)
+			_, err := conn.ExecContext(c.Context(), "INSERT INTO t (id, d) VALUES (1, '2100-01-01 00:00:00')")
+			c.Assert(err, qt.IsNil)
+			createdRead := catalogReadBack(c, database, []string{bareDefaultsRead, bareTTLRead, signedValuesRead})
+			changed := apply(clickHouseSignedDefaultSchemaChanged)
+			changedRead := catalogReadBack(c, database, []string{bareDefaultsRead})
+
+			synced := "Schema is synced, no changes to be made.\n"
+			c.Assert(created[1], qt.Equals, synced)
+			c.Assert(createdRead, qt.DeepEquals, [][]string{
+				{
+					"aliased ALIAS -multiIf(id > 0, 1, 0) |  | ",
+					"computed MATERIALIZED CAST(id, 'Int64') + 1 |  | ",
+					"counted DEFAULT toIntervalDay(CAST(id, 'UInt8')) + d |  | ",
+					"doubled DEFAULT abs(id) * 2 |  | ",
+					"earlier DEFAULT (-toIntervalDay(1)) + d |  | ",
+					"negcase DEFAULT -multiIf(id > 0, 1, 0) |  | ",
+					"negrecast DEFAULT -CAST(multiIf(id > 0, 1, 0), 'Int64') | r | ",
+					"negsum DEFAULT (-multiIf(id > 0, 1, 0)) + 1 |  | ",
+					"plain DEFAULT id |  | ",
+					"pluscase DEFAULT multiIf(id > 0, 1, 0) * 2 |  | ",
+					"recast DEFAULT CAST(id, 'Int64') |  | ",
+					"shifted DEFAULT d + CAST(toIntervalDay(1), 'IntervalDay') |  | CODEC(ZSTD(1))",
+					"span DEFAULT CAST(toIntervalDay(1), 'IntervalDay') |  | ",
+					"spelled DEFAULT toIntervalDay(1) + d |  | ",
+				},
+				{"TTL d + toIntervalDay(1)"},
+				{"-1 0 2 -1 2099-12-31 00:00:00 2100-01-02 00:00:00 1 2100-01-02 00:00:00 2100-01-02 00:00:00 1 2 1 2 -1"},
+			})
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `negcase` DEFAULT -CASE WHEN id > 0 THEN 2 ELSE 0 END;\n")
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `span` DEFAULT INTERVAL 2 DAY::IntervalDay;\n")
+			c.Assert(changed[0], qt.Not(qt.Contains), "`shifted`")
+			c.Assert(changed[0], qt.Not(qt.Contains), "`plain`")
+			c.Assert(changed[0], qt.Not(qt.Contains), "`earlier`")
+			c.Assert(changed[1], qt.Equals, synced)
+			c.Assert(changedRead, qt.DeepEquals, [][]string{{
+				"aliased ALIAS -multiIf(id > 0, 1, 0) |  | ",
+				"computed MATERIALIZED CAST(id, 'Int64') + 1 |  | ",
+				"counted DEFAULT toIntervalDay(CAST(id, 'UInt8')) + d |  | ",
+				"doubled DEFAULT abs(id) * 2 |  | ",
+				"earlier DEFAULT (-toIntervalDay(1)) + d |  | ",
+				"negcase DEFAULT -multiIf(id > 0, 2, 0) |  | ",
+				"negrecast DEFAULT -CAST(multiIf(id > 0, 1, 0), 'Int64') | r | ",
+				"negsum DEFAULT (-multiIf(id > 0, 1, 0)) + 1 |  | ",
+				"plain DEFAULT id |  | ",
+				"pluscase DEFAULT multiIf(id > 0, 1, 0) * 2 |  | ",
+				"recast DEFAULT CAST(id, 'Int64') |  | ",
+				"shifted DEFAULT d + CAST(toIntervalDay(1), 'IntervalDay') |  | CODEC(ZSTD(1))",
+				"span DEFAULT CAST(toIntervalDay(2), 'IntervalDay') |  | ",
+				"spelled DEFAULT toIntervalDay(1) + d |  | ",
 			}})
 		})
 	}

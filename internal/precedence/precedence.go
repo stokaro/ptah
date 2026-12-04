@@ -145,6 +145,12 @@ type table struct {
 	// WHEN v THEN r ... ELSE e END is caseWithExpression(x, v, r, ..., e), and
 	// a CASE without ELSE ends with NULL.
 	cases bool
+	// unaryPlus reports that a plus written before an operand is not an
+	// operator: the key is the operand's, as the engine stores +a as a. The
+	// plus still changes how the engine reads a number right after it, which
+	// a cast with :: keeps as the number, and a minus, which it does not fold
+	// into the number after it.
+	unaryPlus bool
 	// membership is the precedence of [NOT] IN and [NOT] LIKE, or 0 where the
 	// table does not read them. Each groups to the left with the binary
 	// operators of its precedence, and its right operand is every operation
@@ -369,8 +375,12 @@ var schemes = map[string]*table{
 	// CAST(a, 'Decimal(10, 2)'). A literal before :: becomes a string, as
 	// -1::Int32 is CAST('-1', 'Int32'), and the lines part on a group before
 	// it: 24.10 and 26.3 print (1)::Int8 as CAST('(1)', 'Int8') and 26.11 as
-	// CAST((1), 'Int8'). So :: is read only after a name, a call, an index or
-	// a CASE expression.
+	// CAST((1), 'Int8'). So :: is read only after a name, a call, an index, a
+	// literal, a CASE expression or an INTERVAL: 24.10, 25.8, 26.3 and 26.11
+	// all store INTERVAL 1 DAY::IntervalDay as CAST(toIntervalDay(1),
+	// 'IntervalDay'). The same four lines drop a unary plus: +a is a,
+	// +CASE WHEN a THEN 1 END is multiIf(a, 1, NULL), +INTERVAL 1 DAY + d is
+	// toIntervalDay(1) + d, and 1 + +2 is 1 + 2.
 	ClickHouseOperators: {
 		binary: map[string]int{
 			"OR":  1,
@@ -424,6 +434,7 @@ var schemes = map[string]*table{
 		casts:             true,
 		multiWordTypes:    clickHouseMultiWordTypes,
 		cases:             true,
+		unaryPlus:         true,
 	},
 }
 
@@ -888,6 +899,9 @@ type reader struct {
 	// lexing reads the type a string names in CAST(x, 'T') the way the
 	// expression was read.
 	lexing lexer.Options
+	// plusOperands holds the index of each token a plus the reader read as
+	// [table.unaryPlus] is written right before.
+	plusOperands map[int]bool
 }
 
 func (r *reader) peek() (token, bool) {
@@ -1366,6 +1380,14 @@ func (r *reader) unary(minimum int) (operation, bool) {
 			return r.prefixWord(strings.ToUpper(tok.text), bound, minimum)
 		}
 	}
+	if tok.kind == kindSymbol && tok.text == "+" && r.table.unaryPlus {
+		r.pos++
+		if r.plusOperands == nil {
+			r.plusOperands = make(map[int]bool)
+		}
+		r.plusOperands[r.pos] = true
+		return r.unary(minimum)
+	}
 	bound, isPrefix := r.table.prefix[tok.text]
 	if tok.kind != kindSymbol || !isPrefix {
 		return r.atom()
@@ -1374,9 +1396,11 @@ func (r *reader) unary(minimum int) (operation, bool) {
 	// ClickHouse folds a minus written right before a number into the
 	// literal, and reads one before anything else, a group included, as
 	// negate: -0 is the UInt8 literal 0, while -(0) and - -0 are negate(0),
-	// an Int16 that makes -(0) + 18446744073709551614 an Int64 -2.
+	// an Int16 that makes -(0) + 18446744073709551614 an Int64 -2. A minus
+	// written right after a unary plus is negate too: ClickHouse 24.10, 25.8,
+	// 26.3 and 26.11 store +-0 as -(0).
 	next, _ := r.peek()
-	folded := next.kind == kindLiteral
+	folded := next.kind == kindLiteral && !r.plusOperands[r.pos-1]
 	operand, ok := r.unary(bound)
 	if !ok {
 		return operation{}, false
@@ -1496,25 +1520,31 @@ func (r *reader) atom() (operation, bool) {
 
 // castOperand returns the operand of a :: written right after op, the primary
 // that starts at the token at index start, as ClickHouse stores it in
-// CAST(x, 'T'). A name, a call, a word such as NULL or true, and a CASE
-// expression stay as they are, and a string stays the string. A number becomes
-// the string of its digits as written, as ClickHouse stores 010::Int32 as
-// CAST('010', 'Int32'). A minus before a number is not read, since ClickHouse
-// takes it into the string, spaces included, and neither is an array, a group
-// or an INTERVAL, which ClickHouse writes as the string of their text or its
-// releases write differently; see [ClickHouseOperators].
+// CAST(x, 'T'). A name, a call, a word such as NULL or true, a CASE
+// expression and an INTERVAL stay as they are, and a string stays the string.
+// A number becomes the string of its digits as written, as ClickHouse stores
+// 010::Int32 as CAST('010', 'Int32'), and stays the number right after a
+// unary plus, as +010::Int32 is CAST(10, 'Int32'). A minus before a number is
+// not read, since ClickHouse takes it into the string, spaces included, unless
+// a unary plus is written right before the minus, which makes the minus negate:
+// +-1::Int32 is -CAST('1', 'Int32'). Neither is an array or a group, which
+// ClickHouse writes as the string of their text or its releases write
+// differently; see [ClickHouseOperators].
 func (r *reader) castOperand(op operation, start int) (operation, bool) {
 	tok := r.tokens[start]
 	switch tok.kind {
-	case kindName:
+	case kindName, kindWord:
 		return op, true
-	case kindWord:
-		return op, !strings.EqualFold(tok.text, "INTERVAL")
 	case kindLiteral:
+		minus := start > 0 && r.tokens[start-1].kind == kindSymbol && r.tokens[start-1].text == "-"
 		switch {
 		case strings.HasPrefix(tok.text, "'"):
 			return op, true
-		case tok.raw == "" || start > 0 && r.tokens[start-1].kind == kindSymbol && r.tokens[start-1].text == "-":
+		case tok.raw == "":
+			return operation{}, false
+		case r.plusOperands[start]:
+			return op, true
+		case minus && !r.plusOperands[start-1]:
 			return operation{}, false
 		}
 		return atomOperation("'" + tok.raw + "'"), true
