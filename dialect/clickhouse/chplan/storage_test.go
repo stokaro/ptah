@@ -1,6 +1,7 @@
 package chplan_test
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -28,16 +29,18 @@ const commonOwner = "example.org/common"
 var builder = objectidentity.NewBuilder(identifier.ForDialect("clickhouse"))
 
 // storageFixture is a table with columns a, b and u, sorted by (a, u) with the
-// primary key a, whose declaration changes the storage to after.
+// primary key a, whose declaration changes the storage to after. settings is
+// the table's settings before and after, index_granularity = 8192 when empty.
 type storageFixture struct {
-	after   func(*chschema.DesiredTable)
-	columns []*ast.ColumnNode
-	dropped []string
+	after    func(*chschema.DesiredTable)
+	columns  []*ast.ColumnNode
+	dropped  []string
+	settings string
 }
 
 func (f storageFixture) request() featureplan.Request {
 	subject := builder.Table("events")
-	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "a, u", PrimaryKey: "a", Settings: "index_granularity = 8192"}
+	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "a, u", PrimaryKey: "a", Settings: cmp.Or(f.settings, "index_granularity = 8192")}
 	after := before.Desired()
 	f.after(after)
 	runtime := must.Must(builtin.New())
@@ -122,6 +125,38 @@ func TestStoragePlanAddsKeyColumnsWithTheNewSortingKey(t *testing.T) {
 	plan, err := plangraph.ScheduleRewritten(t.Context(), commonContribution(request), result.Rewrites, result.Contributions...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stepNames(plan.Steps), qt.DeepEquals, []string{step.ID.Name})
+}
+
+// A nullable column the new sorting key reads inside an expression whose
+// result is not Nullable, or holds on its own on a table that turns
+// allow_nullable_key on, is added Nullable in the ALTER TABLE that changes the
+// key. Measured on 26.3, the server accepts both.
+func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		orderBy  string
+		settings string
+	}{
+		{name: "inside ifNull", orderBy: "a, u, ifNull(k, 0)"},
+		{name: "on its own with allow_nullable_key", orderBy: "a, u, k", settings: "allow_nullable_key = 1, index_granularity = 8192"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := storageFixture{
+				after:    func(v *chschema.DesiredTable) { v.OrderBy.Value = test.orderBy },
+				columns:  []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+				settings: test.settings,
+			}.request()
+
+			result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Err(request), qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			op := result.Contributions[0].Steps[0].Payload.Payload.(*chast.AlterStorage)
+			c.Assert(op.Columns, qt.DeepEquals, []chast.Column{{Name: "k", Type: "Nullable(Int32)"}})
+		})
+	}
 }
 
 // A key expression removed from the end of the sorting key is removed before

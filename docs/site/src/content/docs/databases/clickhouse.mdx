@@ -386,10 +386,12 @@ observation of the table.
 
 ClickHouse keeps the parts already on disk sorted by the old sorting key. A new
 key may therefore drop expressions from its end, and may add an expression only
-over columns the same `ALTER TABLE` adds. Such a column cannot be `Nullable` or
-have a `DEFAULT`, `MATERIALIZED` or `ALIAS` value. When the key gains an
-expression, the plan adds every new column of the table in the statement that
-changes the key:
+over columns the same `ALTER TABLE` adds. Such a column cannot have a
+`DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one the new key holds on its own
+cannot be `Nullable` unless the table sets `allow_nullable_key = 1`. A
+`Nullable` column the new key reads inside `ifNull` is added as `Nullable`.
+When the key gains an expression, the plan adds every new column of the table in
+the statement that changes the key:
 
 ```sql
 ALTER TABLE `events` ADD COLUMN `region` String, MODIFY ORDER BY (id, region);
