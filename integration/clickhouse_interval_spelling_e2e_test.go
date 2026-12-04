@@ -16,7 +16,8 @@ import (
 // expression that ClickHouse stores in a spelling of its own: each INTERVAL as
 // its toInterval call, a rule without the DELETE it takes when it names no
 // action, an operator chain and a condition with the parentheses the grouping
-// implies, and a redundant group kept on 26.11 and dropped on 24.10.
+// implies, a redundant group kept on 26.11 and dropped on 24.10, and an
+// INTERVAL whose string holds its unit.
 const clickHouseIntervalSchema = "CREATE TABLE t1 (id UInt64, v UInt32) ENGINE = MergeTree ORDER BY id " +
 	"TTL toDateTime(v) + INTERVAL 1 DAY;\n" +
 	"CREATE TABLE t2 (id UInt64, d Date) ENGINE = MergeTree ORDER BY id TTL d + interval 3 month DELETE;\n" +
@@ -28,7 +29,13 @@ const clickHouseIntervalSchema = "CREATE TABLE t1 (id UInt64, v UInt32) ENGINE =
 	"CREATE TABLE t6 (id UInt64, d DateTime, x UInt8, y UInt8, z UInt8) ENGINE = MergeTree ORDER BY id " +
 	"TTL d + INTERVAL 1 DAY DELETE WHERE x = 1 OR y = 2 AND z = 3;\n" +
 	"CREATE TABLE t7 (id UInt64, d DateTime DEFAULT now() + INTERVAL 1 DAY, " +
-	"m DateTime MATERIALIZED d + INTERVAL 2 HOUR) ENGINE = MergeTree ORDER BY id;\n"
+	"m DateTime MATERIALIZED d + INTERVAL 2 HOUR) ENGINE = MergeTree ORDER BY id;\n" +
+	clickHouseIntervalStringTable
+
+// clickHouseIntervalStringTable writes each INTERVAL with its unit inside the
+// string, which ClickHouse stores as the same toInterval call.
+const clickHouseIntervalStringTable = "CREATE TABLE t8 (id UInt64, d DateTime, s DateTime DEFAULT now() + INTERVAL '3 hours') " +
+	"ENGINE = MergeTree ORDER BY id TTL d + INTERVAL ' 2  days ';\n"
 
 // clickHouseIntervalSchemaChanged changes the amount of t1's TTL and the unit
 // of t7's default, which the comparison has to see through the same reading.
@@ -43,7 +50,8 @@ const clickHouseIntervalSchemaChanged = "CREATE TABLE t1 (id UInt64, v UInt32) E
 	"CREATE TABLE t6 (id UInt64, d DateTime, x UInt8, y UInt8, z UInt8) ENGINE = MergeTree ORDER BY id " +
 	"TTL d + INTERVAL 1 DAY DELETE WHERE x = 1 OR y = 2 AND z = 3;\n" +
 	"CREATE TABLE t7 (id UInt64, d DateTime DEFAULT now() + INTERVAL 1 HOUR, " +
-	"m DateTime MATERIALIZED d + INTERVAL 2 HOUR) ENGINE = MergeTree ORDER BY id;\n"
+	"m DateTime MATERIALIZED d + INTERVAL 2 HOUR) ENGINE = MergeTree ORDER BY id;\n" +
+	clickHouseIntervalStringTable
 
 // intervalTTLRead lists the TTL rules of each table, as system.tables reports
 // them in engine_full.
@@ -79,6 +87,7 @@ func TestApplyClickHouseIntervalSpellingE2E(t *testing.T) {
 				"t4: (d + toIntervalDay(1))",
 				"t5: (d + toIntervalSecond(1)) + toIntervalMinute(30)",
 				"t6: d + toIntervalDay(1) WHERE (x = 1) OR ((y = 2) AND (z = 3))",
+				"t8: d + toIntervalDay(2)",
 			},
 		},
 		{
@@ -91,6 +100,7 @@ func TestApplyClickHouseIntervalSpellingE2E(t *testing.T) {
 				"t4: d + toIntervalDay(1)",
 				"t5: (d + toIntervalSecond(1)) + toIntervalMinute(30)",
 				"t6: d + toIntervalDay(1) WHERE (x = 1) OR ((y = 2) AND (z = 3))",
+				"t8: d + toIntervalDay(2)",
 			},
 		},
 	}

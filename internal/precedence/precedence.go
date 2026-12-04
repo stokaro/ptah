@@ -15,6 +15,7 @@
 package precedence
 
 import (
+	"regexp"
 	"strings"
 
 	"ptah.run/internal/lexer"
@@ -1401,7 +1402,7 @@ func (r *reader) interval() (operation, bool) {
 	}
 	unit, more := r.peek()
 	if !more || unit.kind != kindWord {
-		return operation{}, false
+		return r.intervalString(amount)
 	}
 	word := strings.ToUpper(unit.text)
 	if r.table.intervalCalls != nil {
@@ -1417,6 +1418,34 @@ func (r *reader) interval() (operation, bool) {
 	}
 	r.pos++
 	return atomOperation("INTERVAL " + amount.enclosed(atomPrecedence) + " " + word), true
+}
+
+// intervalAmount is the amount an INTERVAL string may hold: an optional minus
+// sign and a number without a leading zero, with or without a fraction.
+var intervalAmount = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+
+// intervalString reads INTERVAL 'n unit', the amount and the unit in one
+// string, on a table with [table.intervalCalls], as the call the engine stores
+// it as. Measured on ClickHouse 24.10 and 26.3, INTERVAL '2 days' is stored as
+// toIntervalDay(2), INTERVAL ' 3  hour ' as toIntervalHour(3) and INTERVAL
+// '-1.5 day' as toIntervalDay(-1.5), with every unit spelling INTERVAL n UNIT
+// takes. A string that holds anything else, such as the tuple '1 day 2 hour'
+// is stored as, is not read.
+func (r *reader) intervalString(amount operation) (operation, bool) {
+	text := amount.text
+	if r.table.intervalCalls == nil || amount.precedence != atomPrecedence ||
+		len(text) < 2 || text[0] != '\'' || text[len(text)-1] != '\'' || strings.ContainsAny(text[1:len(text)-1], `'\`) {
+		return operation{}, false
+	}
+	fields := strings.Fields(text[1 : len(text)-1])
+	if len(fields) != 2 || !intervalAmount.MatchString(fields[0]) {
+		return operation{}, false
+	}
+	function, found := r.table.intervalCalls[strings.ToUpper(fields[1])]
+	if !found {
+		return operation{}, false
+	}
+	return atomOperation(function + "(" + fields[0] + ")"), true
 }
 
 // isInterval reports whether an operand is an INTERVAL. No other atom the key

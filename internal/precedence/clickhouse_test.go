@@ -104,6 +104,10 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 		{name: "an INTERVAL amount that is a comparison", declared: "INTERVAL a = 1 DAY", stored: "toIntervalDay(a = 1)", want: "toIntervalDay(`a` = 1)"},
 		{name: "an INTERVAL of a column named like its unit", declared: "d + INTERVAL d D", stored: "d + toIntervalDay(d)", want: "`d` + toIntervalDay(`d`)"},
 		{name: "an INTERVAL of a string", declared: "INTERVAL '1' DAY", stored: "toIntervalDay('1')", want: "toIntervalDay('1')"},
+		{name: "an INTERVAL with its unit in the string", declared: "d + INTERVAL '2 days'", stored: "d + toIntervalDay(2)", want: "`d` + toIntervalDay(2)"},
+		{name: "an INTERVAL string with spaces around", declared: "INTERVAL ' 3  hour '", stored: "toIntervalHour(3)", want: "toIntervalHour(3)"},
+		{name: "an INTERVAL string with a short unit", declared: "INTERVAL '1 d'", stored: "toIntervalDay(1)", want: "toIntervalDay(1)"},
+		{name: "an INTERVAL string with a negative fraction", declared: "INTERVAL '-1.5 day'", stored: "toIntervalDay(-1.5)", want: "toIntervalDay(-1.5)"},
 		{name: "a negative INTERVAL amount", declared: "INTERVAL -1 DAY", stored: "toIntervalDay(-1)", want: "toIntervalDay(-1)"},
 		{name: "two INTERVALs added", declared: "d + INTERVAL 1 SECOND + INTERVAL 30 MINUTE", stored: "(d + toIntervalSecond(1)) + toIntervalMinute(30)", want: "`d` + toIntervalSecond(1) + toIntervalMinute(30)"},
 		{name: "an INTERVAL written first", declared: "INTERVAL 1 DAY + d", stored: "toIntervalDay(1) + d", want: "toIntervalDay(1) + `d`"},
@@ -311,6 +315,10 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "ILIKE", expression: "s ILIKE 'x'"},
 		{name: "GLOBAL IN", expression: "a GLOBAL IN (1)"},
 		{name: "concatenation", expression: "a || b"},
+		{name: "an INTERVAL string of two amounts", expression: "INTERVAL '1 day 2 hour'"},
+		{name: "an INTERVAL string with a leading zero", expression: "INTERVAL '01 day'"},
+		{name: "an INTERVAL string with an unknown unit", expression: "INTERVAL '1 fortnight'"},
+		{name: "an INTERVAL string without a unit", expression: "INTERVAL '1'"},
 		{name: "a lambda", expression: "arrayMap(x -> x + 1, a)"},
 		{name: "a ternary", expression: "a ? 1 : 2"},
 		{name: "a cast", expression: "a::Int32"},
@@ -336,9 +344,6 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "an INTERVAL without a unit", expression: "d + INTERVAL 1"},
 		{name: "an INTERVAL with a unit ClickHouse does not read", expression: "d + INTERVAL 1 FORTNIGHT"},
 		{name: "an INTERVAL with a short form of MICROSECOND", expression: "INTERVAL 1 MCS"},
-		// ClickHouse reads the unit out of the string and stores
-		// toIntervalDay(1); the table does not read inside a string.
-		{name: "an INTERVAL whose string holds the unit", expression: "INTERVAL '1 day'"},
 	}
 
 	for _, test := range tests {

@@ -23,6 +23,7 @@ func TestSameTTL(t *testing.T) {
 		want     bool
 	}{
 		{name: "an INTERVAL", declared: "toDateTime(v) + INTERVAL 1 DAY", stored: "toDateTime(v) + toIntervalDay(1)", want: true},
+		{name: "an INTERVAL with its unit in the string", declared: "e + INTERVAL '2 day'", stored: "e + toIntervalDay(2)", want: true},
 		{name: "a DELETE the server drops", declared: "d + interval 3 month DELETE", stored: "d + toIntervalMonth(3)", want: true},
 		{
 			name:     "two rules as 26.11 stores them",
