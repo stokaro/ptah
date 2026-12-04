@@ -95,6 +95,8 @@ func TestGeneratedExpressions_Spelling(t *testing.T) {
 		{name: "another operand", declared: "a * 3", reported: "a * 4", same: false},
 		{name: "an INTERVAL stored as its call", declared: "d + INTERVAL 2 HOUR", reported: "d + toIntervalHour(2)", same: true},
 		{name: "an INTERVAL of another unit", declared: "d + INTERVAL 2 HOUR", reported: "d + toIntervalDay(2)", same: false},
+		{name: "an array the server spaces", declared: "[a+1,2]", reported: "[a + 1, 2]", same: true},
+		{name: "an array in another order", declared: "[a, b]", reported: "[b, a]", same: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

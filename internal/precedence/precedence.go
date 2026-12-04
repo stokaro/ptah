@@ -55,15 +55,18 @@ const ClickHouseOperators = "clickhouse-operators"
 // them. It reads [NOT] IN and [NOT] LIKE with the comparisons, and writes the
 // operand of IN in parentheses, so that a IN 1 + 2 is a IN (1 + 2). It writes
 // INTERVAL n UNIT as the call the server stores it as, for every spelling of
-// the unit the server reads: INTERVAL 3 months is toIntervalMonth(3).
+// the unit the server reads: INTERVAL 3 months is toIntervalMonth(3). It reads
+// each element of an array literal as an expression, and writes a call of
+// array as the literal: array(1, 2) is [1, 2].
 //
 // It returns "" and false when scheme names no precedence this package holds,
 // or when expression holds anything outside the operators, literals, names and
 // function calls its table reads, such as CASE, a qualified name, LIKE with
-// ESCAPE, or on ClickHouse a character set introducer. A minus before an
-// integer above 9223372036854775807 is not read either. A caller then
-// compares the expression as written, because reading a construct by the
-// wrong grouping could make two different expressions equal.
+// ESCAPE, or on ClickHouse a character set introducer, a tuple or an element
+// taken from an array. A minus before an integer above 9223372036854775807 is
+// not read either. A caller then compares the expression as written, because
+// reading a construct by the wrong grouping could make two different
+// expressions equal.
 func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
 	table, known := schemes[scheme]
 	if !known {
@@ -199,6 +202,10 @@ type table struct {
 	// functionCase reports that the engine tells function names apart by
 	// case, so the key keeps a name as written instead of in lower case.
 	functionCase bool
+	// arrays reports that [a, b] is an array literal, and that a call of
+	// array is the same array: the key writes both as [a, b]. Each element is
+	// read as an expression of its own.
+	arrays bool
 	// decimalNumbers reports that the engine stores a number as its decimal
 	// value: ClickHouse writes 010 as 10, 1.50 as 1.5, 1.0 as 1. and -0 as 0,
 	// though not -(0), which is negate over the literal. The key writes a
@@ -342,7 +349,11 @@ var schemes = map[string]*table{
 		// reads every word below, in any case, and names no other in the
 		// syntax error for a word it does not read: MICROSECOND has no short
 		// form. The function names keep their case, which the server requires.
-		intervalCalls:     clickHouseIntervalCalls(),
+		intervalCalls: clickHouseIntervalCalls(),
+		// ClickHouse 24.10 and 26.11 store DEFAULT ['a','b'] as ['a', 'b'] and
+		// [1+1, 2*3+1] as [1 + 1, (2 * 3) + 1]. 24.10 stores DEFAULT
+		// array(1, 2) as [1, 2], and 26.11 as array(1, 2).
+		arrays:            true,
 		doubleQuotedNames: true,
 		functionCase:      true,
 		decimalNumbers:    true,
@@ -392,6 +403,8 @@ const (
 	kindOpen
 	kindClose
 	kindComma
+	kindOpenBracket
+	kindCloseBracket
 )
 
 type token struct {
@@ -709,6 +722,10 @@ func punctuation(value string) (token, bool) {
 		return token{kind: kindClose}, true
 	case ",":
 		return token{kind: kindComma}, true
+	case "[":
+		return token{kind: kindOpenBracket}, true
+	case "]":
+		return token{kind: kindCloseBracket}, true
 	default:
 		return token{}, false
 	}
@@ -1277,8 +1294,40 @@ func (r *reader) atom() (operation, bool) {
 			return operation{}, false
 		}
 		return group, true
+	case kindOpenBracket:
+		if !r.table.arrays {
+			return operation{}, false
+		}
+		elements, ok := r.elements(kindCloseBracket)
+		if !ok {
+			return operation{}, false
+		}
+		return atomOperation("[" + strings.Join(elements, ", ") + "]"), true
 	default:
 		return operation{}, false
+	}
+}
+
+// elements reads the expressions of a list separated by commas, which the
+// reader is in, through the token of the kind closing that ends it, and
+// returns the text of each. The list may be empty.
+func (r *reader) elements(closing kind) ([]string, bool) {
+	var texts []string
+	if r.consume(closing) {
+		return texts, true
+	}
+	for {
+		element, ok := r.expression(0)
+		if !ok {
+			return nil, false
+		}
+		texts = append(texts, element.text)
+		if r.consume(closing) {
+			return texts, true
+		}
+		if !r.consume(kindComma) {
+			return nil, false
+		}
 	}
 }
 
@@ -1335,6 +1384,9 @@ func (r *reader) call(name string) (operation, bool) {
 	texts := make([]string, len(arguments))
 	for i, argument := range arguments {
 		texts[i] = argument.text
+	}
+	if r.table.arrays && name == "array" {
+		return atomOperation("[" + strings.Join(texts, ", ") + "]"), true
 	}
 	return atomOperation(name + "(" + strings.Join(texts, ", ") + ")"), true
 }

@@ -113,6 +113,19 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 		// ClickHouse 26.11 keeps the parentheses of this one, and 24.10
 		// prints d + toIntervalDay(1).
 		{name: "a group around a sum with an INTERVAL", declared: "(d + toIntervalDay(1))", stored: "d + toIntervalDay(1)", want: "`d` + toIntervalDay(1)"},
+		{name: "an array of strings", declared: "['a','b']", stored: "['a', 'b']", want: "['a', 'b']"},
+		{name: "an array with spaces inside its brackets", declared: "[ 1 , 2 ]", stored: "[1, 2]", want: "[1, 2]"},
+		{name: "an array of arrays", declared: "[[1,2],[3]]", stored: "[[1, 2], [3]]", want: "[[1, 2], [3]]"},
+		{name: "an empty array", declared: "[ ]", stored: "[]", want: "[]"},
+		{name: "an array of operations", declared: "[1+1, 2*3+1]", stored: "[1 + 1, (2 * 3) + 1]", want: "[1 + 1, 2 * 3 + 1]"},
+		{name: "an array of decimals", declared: "[1.50, 010]", stored: "[1.5, 10]", want: "[1.5, 10]"},
+		// ClickHouse 26.11 keeps array(1, 2) as written.
+		{name: "a call of array", declared: "array(1, 2)", stored: "[1, 2]", want: "[1, 2]"},
+		{name: "a call of array without arguments", declared: "array()", stored: "[]", want: "[]"},
+		{name: "an array in a comparison", declared: "has(tags, 'a') AND tags = ['a', 'b']", stored: "has(tags, 'a') AND (tags = ['a', 'b'])", want: "has(`tags`, 'a') AND `tags` = ['a', 'b']"},
+		// ClickHouse 24.10 prints a IN [1, 2] for both, and 26.11 keeps each
+		// as written.
+		{name: "IN of an array", declared: "a IN [1, 2]", stored: "a IN ([1, 2])", want: "`a` IN ([1, 2])"},
 	}
 
 	for _, test := range tests {
@@ -240,6 +253,11 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 		{name: "INTERVALs of two amounts", left: "d + INTERVAL 1 DAY", right: "d + INTERVAL 2 DAY"},
 		{name: "an INTERVAL added and subtracted", left: "d + INTERVAL 1 DAY", right: "d - INTERVAL 1 DAY"},
 		{name: "an INTERVAL and the call of another unit", left: "INTERVAL 1 MONTH", right: "toIntervalMinute(1)"},
+		{name: "arrays in two orders", left: "[1, 2]", right: "[2, 1]"},
+		{name: "an array and a group", left: "[1]", right: "(1)"},
+		{name: "an array inside an array", left: "[[1, 2]]", right: "[1, 2]"},
+		{name: "an array and a call of tuple", left: "array(1, 2)", right: "tuple(1, 2)"},
+		{name: "a call of array and of another function", left: "array(1, 2)", right: "arrayOf(1, 2)"},
 	}
 
 	for _, test := range tests {
@@ -266,7 +284,8 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 // as another expression and IN () as IN tuple(). A minus before an integer above the Int64
 // range means one value written right before the integer and another written
 // before a group around it. An INTERVAL is read only with a unit word
-// ClickHouse reads after its amount.
+// ClickHouse reads after its amount. An array is read, and neither an element
+// taken from one nor a tuple, inside an array too.
 func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -297,7 +316,13 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "a cast", expression: "a::Int32"},
 		{name: "a qualified name", expression: "t.a + 1"},
 		{name: "IS without NULL", expression: "a IS 1"},
-		{name: "an array", expression: "[1, 2]"},
+		{name: "an element of an array", expression: "a[1]"},
+		{name: "an element of an array literal", expression: "[1, 2][1]"},
+		{name: "an array of tuples", expression: "[(1, 'x')]"},
+		{name: "an array without its closing bracket", expression: "[1, 2"},
+		{name: "an array with a comma after its last element", expression: "[1, 2,]"},
+		{name: "an array closed by a parenthesis", expression: "[1, 2)"},
+		{name: "a closing bracket alone", expression: "1]"},
 		// ClickHouse folds a minus written right before an integer into the
 		// literal and reads one before a group as negate, and the two differ
 		// above the Int64 range: -18446744073709551615 is

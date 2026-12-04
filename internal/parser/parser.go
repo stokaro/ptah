@@ -4327,6 +4327,13 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 		}
 		return p.extendDefaultExpression(value, start)
 	}
+	if p.current.MatchOperatorValue("[") {
+		value, err := p.parseArrayDefault()
+		if err != nil {
+			return nil, err
+		}
+		return p.extendDefaultExpression(value, start)
+	}
 
 	if tokens := p.sequenceReferenceTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
@@ -4388,6 +4395,48 @@ func (p *Parser) parseParenthesizedDefault() (*ast.DefaultValue, error) {
 		return nil, err
 	}
 	return &ast.DefaultValue{Expression: group + casts}, nil
+}
+
+// parseArrayDefault reads a default written as an array literal, from the `[`
+// at the cursor through the `]` that closes it: ClickHouse's SHOW CREATE TABLE
+// prints `DEFAULT ['a', 'b']` for an Array(String) column. A comma, a
+// parenthesis or another array inside it is the literal's. The literal is kept
+// as written, except that a run of whitespace and comments is one space, as
+// [Parser.readDefaultOperands] writes an operator default: a `--` comment kept
+// inside it would swallow the rest of the line a renderer writes. A bracket
+// closed by the other kind is refused where it closes.
+func (p *Parser) parseArrayDefault() (*ast.DefaultValue, error) {
+	open := p.current.Start
+	var literal strings.Builder
+	var closers []string
+	space := false
+	for {
+		switch {
+		case p.isAtEnd() || p.current.Type == lexer.TokenSemicolon:
+			return nil, ptaherr.At(open, fmt.Errorf("unterminated array literal in default"))
+		case p.current.Type == lexer.TokenWhitespace || p.current.Type == lexer.TokenComment:
+			space = true
+			p.advance()
+			continue
+		case p.current.MatchOperatorValue("("):
+			closers = append(closers, ")")
+		case p.current.MatchOperatorValue("["):
+			closers = append(closers, "]")
+		case closesGroup(p.current) && p.current.Value != closers[len(closers)-1]:
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%s closes a group the array literal in the default opened with another bracket", p.current.Value))
+		case closesGroup(p.current):
+			closers = closers[:len(closers)-1]
+		}
+		if space {
+			literal.WriteString(" ")
+			space = false
+		}
+		literal.WriteString(p.current.Value)
+		p.advance()
+		if len(closers) == 0 {
+			return &ast.DefaultValue{Expression: literal.String()}, nil
+		}
+	}
 }
 
 // extendDefaultExpression reads the rest of a default that continues with a
@@ -4732,15 +4781,16 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 }
 
 // endsDefaultExpression reports whether the token at the cursor ends an
-// operator default: a comma or a closing parenthesis outside any group, or a
-// part of the column after a complete operand. It counts in depth the groups
-// the token opens and closes.
+// operator default: a comma or a closing bracket outside any group, or a part
+// of the column after a complete operand. It counts in depth the groups the
+// token opens and closes, an array literal's brackets among them, so the comma
+// in `tags = ['a', 'b']` is the literal's.
 func (p *Parser) endsDefaultExpression(depth *int, operand bool) bool {
 	if p.current.Type == lexer.TokenOperator {
 		switch p.current.Value {
-		case "(":
+		case "(", "[":
 			*depth++
-		case ")":
+		case ")", "]":
 			if *depth == 0 {
 				return true
 			}

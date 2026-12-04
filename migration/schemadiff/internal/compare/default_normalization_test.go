@@ -280,3 +280,41 @@ func TestColumns_AClickHouseIntervalDefaultIsItsCall(t *testing.T) {
 		})
 	}
 }
+
+// TestColumns_AClickHouseArrayDefaultIsItsStoredSpelling pins that a ClickHouse
+// default written as an array compares with the spelling the server stores.
+// Each reported spelling is what ClickHouse 24.10 and 26.11 stored for the
+// declared one in system.columns, except array(1, 2), which 24.10 stores as
+// [1, 2] and 26.11 as written. Without the reading every apply modifies the
+// column again.
+func TestColumns_AClickHouseArrayDefaultIsItsStoredSpelling(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		reported string
+		want     map[string]string
+	}{
+		{name: "an array without spaces", declared: "['a','b']", reported: "['a', 'b']", want: make(map[string]string)},
+		{name: "arrays inside an array", declared: "[[1,2],[3]]", reported: "[[1, 2], [3]]", want: make(map[string]string)},
+		{name: "operations inside an array", declared: "[1+1, 2*3+1]", reported: "[1 + 1, (2 * 3) + 1]", want: make(map[string]string)},
+		{name: "a call of array", declared: "array(1, 2)", reported: "[1, 2]", want: make(map[string]string)},
+		{
+			name:     "another element",
+			declared: "['a','b']",
+			reported: "['a', 'c']",
+			want:     map[string]string{"default_expr": "['a', 'c'] -> ['a','b']"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			genCol := schemamodel.Field{Name: "tags", Type: "Array(String)", DefaultExpr: test.declared}
+			dbCol := catalog.Column{Name: "tags", DataType: "Array(String)", IsNullable: "NO", ColumnDefault: new(test.reported)}
+
+			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+
+			c.Assert(result.Changes, qt.DeepEquals, test.want)
+		})
+	}
+}

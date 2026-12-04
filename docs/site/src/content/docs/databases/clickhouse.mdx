@@ -1010,15 +1010,19 @@ nothing:
 | `1.50 * a` | `1.5 * a` |
 | `a IN 1 OR s NOT LIKE 'x%'` | `(a IN (1)) OR (s NOT LIKE 'x%')` |
 | `now() + INTERVAL 1 DAY` | `now() + toIntervalDay(1)` |
+| `['a','b']` | `['a', 'b']` |
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.
 
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,
-`GLOBAL IN`, a cast, a lambda, an array or a qualified name is not read.
-Neither is `NOT (a)` followed by a tighter operator, which ClickHouse 24.10 and
-26.10 group differently.
+`GLOBAL IN`, a cast, a lambda, a tuple, an element taken from an array or a
+qualified name is not read. Neither is `NOT (a)` followed by a tighter
+operator, which ClickHouse 24.10 and 26.10 group differently. A tuple default
+written as `SHOW CREATE TABLE` prints it, `(1, 'x')`, plans nothing; `(1,'x')`
+plans again on every apply, and so does `tuple(1, 'x')` on 24.10, which stores
+it as `(1, 'x')`.
 
 ClickHouse has no shift operator, so a default that holds `<<` or `>>` is
 refused when the file is read; `bitShiftLeft(a, b)` and `bitShiftRight(a, b)`
