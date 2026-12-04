@@ -4535,14 +4535,17 @@ func (p *Parser) parseNegatedDefault(start int) (*ast.DefaultValue, error) {
 
 // signedOperandFollows reports whether the cursor is at a sign written before
 // a name, a call or a parenthesis rather than before a number, and leaves the
-// parser where it is.
+// parser where it is. On a dialect whose descriptor states
+// [descriptor.ColumnGrammar.ArrayDefaults], an array literal is such an
+// operand too, as in `DEFAULT -[1, 2][1]`.
 func (p *Parser) signedOperandFollows() bool {
 	if !p.current.MatchOperatorValue("-") && !p.current.MatchOperatorValue("+") {
 		return false
 	}
 	scan := *p.lexer
 	next := nextSignificantToken(&scan)
-	return next.Type == lexer.TokenIdentifier && !isNumeric(next.Value) || next.MatchOperatorValue("(")
+	return next.Type == lexer.TokenIdentifier && !isNumeric(next.Value) || next.MatchOperatorValue("(") ||
+		next.MatchOperatorValue("[") && p.target.grammar.Columns.ArrayDefaults
 }
 
 // parseSignedDefault reads a default that opens with a sign written before a
@@ -4558,9 +4561,12 @@ func (p *Parser) parseSignedDefault(start int) (*ast.DefaultValue, error) {
 	p.skipWhitespace()
 	var operand *ast.DefaultValue
 	var err error
-	if p.current.MatchOperatorValue("(") {
+	switch {
+	case p.current.MatchOperatorValue("("):
 		operand, err = p.parseParenthesizedDefault()
-	} else {
+	case p.current.MatchOperatorValue("["):
+		operand, err = p.parseArrayDefault()
+	default:
 		operand, err = p.handleFunctionCallOrKeyword()
 	}
 	if err != nil {
@@ -5032,12 +5038,17 @@ func asksForOperand(token lexer.Token) bool {
 // after its first operand: a binary operator of [isDefaultBinaryOperator], a
 // comparison operator, a shift, IS, AND, OR, BETWEEN, IN or LIKE, or a NOT
 // before BETWEEN, IN or LIKE. A NOT before anything else opens the column's
-// NOT NULL.
+// NOT NULL. On a dialect whose descriptor states
+// [descriptor.ColumnGrammar.ElementAccess], a `[` continues it too: it indexes
+// the operand before it, and [Parser.readDefaultOperands] reads the index as a
+// group.
 func (p *Parser) defaultContinues() bool {
 	token := p.current
 	switch {
 	case isDefaultBinaryOperator(token):
 		return true
+	case token.MatchOperatorValue("["):
+		return p.target.grammar.Columns.ElementAccess
 	case isComparisonCharacter(token):
 		form, _ := (&defaultForms{}).comparisonAt(p)
 		return form != noDefaultForm

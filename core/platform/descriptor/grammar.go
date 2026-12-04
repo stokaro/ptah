@@ -173,6 +173,12 @@ type ColumnGrammar struct {
 	// the default of an Array column. Without it a DEFAULT that opens with
 	// `[` is refused at the bracket.
 	ArrayDefaults bool `json:"array_defaults,omitempty"`
+	// ElementAccess reports that an operand of a default may be followed by
+	// an index in brackets, `[1, 2][1]` or `tags[1]`, which reads one element
+	// of an array, a map or a tuple. The index belongs to the expression,
+	// and an operator may follow it. Without it a `[` after an operand ends
+	// the default, and the column definition is refused there.
+	ElementAccess bool `json:"element_access,omitempty"`
 	// ComputedKinds are the words that give a column a value computed from
 	// the expression written after them, in place of a DEFAULT, as
 	// ClickHouse's MATERIALIZED, ALIAS and EPHEMERAL do. The column reads the

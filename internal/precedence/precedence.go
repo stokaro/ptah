@@ -58,13 +58,14 @@ const ClickHouseOperators = "clickhouse-operators"
 // INTERVAL n UNIT as the call the server stores it as, for every spelling of
 // the unit the server reads: INTERVAL 3 months is toIntervalMonth(3). It reads
 // each element of an array literal as an expression, and writes a call of
-// array as the literal: array(1, 2) is [1, 2].
+// array as the literal: array(1, 2) is [1, 2]. It reads an index in brackets
+// after an operand as binding tighter than every operator, so [1, 2][1] + 1
+// and ([1, 2][1]) + 1 are one key.
 //
 // It returns "" and false when scheme names no precedence this package holds,
 // or when expression holds anything outside the operators, literals, names and
 // function calls its table reads, such as CASE, a qualified name, LIKE with
-// ESCAPE, or on ClickHouse a character set introducer, a tuple or an element
-// taken from an array. A minus before an integer above 9223372036854775807 is
+// ESCAPE, or on ClickHouse a character set introducer or a tuple. A minus before an integer above 9223372036854775807 is
 // not read either. A caller then compares the expression as written, because
 // reading a construct by the wrong grouping could make two different
 // expressions equal.
@@ -205,7 +206,11 @@ type table struct {
 	functionCase bool
 	// arrays reports that [a, b] is an array literal, and that a call of
 	// array is the same array: the key writes both as [a, b]. Each element is
-	// read as an expression of its own.
+	// read as an expression of its own. An index in brackets after an
+	// operand, x[1], takes one element of it and binds tighter than every
+	// operator, a prefix minus included: ClickHouse 24.10 and 26.11 store
+	// [1, 2][1] + 1 as ([1, 2][1]) + 1, -[1, 2][1] as -([1, 2][1]) and
+	// [[1, 2], [3]][1][2] as ([[1, 2], [3]][1])[2].
 	arrays bool
 	// decimalNumbers reports that the engine stores a number as its decimal
 	// value: ClickHouse writes 010 as 10, 1.50 as 1.5, 1.0 as 1. and -0 as 0,
@@ -1238,7 +1243,9 @@ func aboveInt64(text string) bool {
 // bound cannot take it as an operand without a parenthesis, so the reading
 // stops there rather than guess how the engine groups it. Before a
 // parenthesis, a word of [table.calledPrefix] is read only where the group is
-// its whole operand. NOT is the one prefix word a table holds.
+// its whole operand, so an index after the group is not taken into it:
+// ClickHouse 24.10 stores NOT (a)[1] as (NOT a)[1] and 26.11 as
+// NOT ((a)[1]). NOT is the one prefix word a table holds.
 func (r *reader) prefixWord(word string, bound, minimum int) (operation, bool) {
 	if minimum > bound {
 		return operation{}, false
@@ -1246,7 +1253,7 @@ func (r *reader) prefixWord(word string, bound, minimum int) (operation, bool) {
 	r.pos++
 	next, more := r.peek()
 	if more && next.kind == kindOpen && r.table.calledPrefix[word] {
-		group, ok := r.atom()
+		group, ok := r.primary()
 		if !ok || r.bindsTighter(bound) {
 			return operation{}, false
 		}
@@ -1272,8 +1279,26 @@ func (r *reader) bindsTighter(bound int) bool {
 	return found && precedence > bound
 }
 
-// atom reads a literal, a name, a function call or a parenthesized group.
+// atom reads what [reader.primary] reads and, on a table that reads arrays,
+// each index in brackets after it.
 func (r *reader) atom() (operation, bool) {
+	op, ok := r.primary()
+	for ok && r.table.arrays {
+		if next, more := r.peek(); !more || next.kind != kindOpenBracket {
+			break
+		}
+		r.pos++
+		var index operation
+		if index, ok = r.expression(0); !ok || !r.consume(kindCloseBracket) {
+			return operation{}, false
+		}
+		op = atomOperation(op.enclosed(atomPrecedence) + "[" + index.text + "]")
+	}
+	return op, ok
+}
+
+// primary reads a literal, a name, a function call or a parenthesized group.
+func (r *reader) primary() (operation, bool) {
 	tok, more := r.peek()
 	if !more {
 		return operation{}, false

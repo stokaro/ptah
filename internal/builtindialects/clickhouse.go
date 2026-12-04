@@ -222,13 +222,15 @@ func clickHouse() descriptor.Dialect {
 		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
 		// condition without parentheses on 24.10 and 26.11, so the condition
 		// is read to the end of its element. A DEFAULT may open with an array
-		// literal, which SHOW CREATE TABLE prints for an Array column. An
+		// literal, which SHOW CREATE TABLE prints for an Array column, and an
+		// operand may be indexed: 24.10 and 26.11 store `DEFAULT [1, 2][1]`
+		// and print it as written. An
 		// engine such as ReplacingMergeTree(ver) takes its arguments in the
 		// ENGINE clause.
 		Grammar: descriptor.Grammar{
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
-				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true,
+				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true, ElementAccess: true,
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "ClickHouse 24.10 and 26.10 have no shift operator and answer a syntax error at << and >>; " +
 						"write bitShiftLeft(a, b) or bitShiftRight(a, b)",
