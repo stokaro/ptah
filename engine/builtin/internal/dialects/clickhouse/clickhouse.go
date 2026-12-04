@@ -574,6 +574,11 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			"ClickHouse refuses a Nullable key element unless the table sets allow_nullable_key = 1",
 			ptaherr.ErrUnsupportedFeature, node.Name, sources[0])
 	}
+	if sources := chkey.ElementNullSources(spec.orderBy, spec.settings, keyTypes(node.Columns)); len(sources) != 0 {
+		return fmt.Errorf("%w: ClickHouse: the key of table %q holds %s, whose value holds NULL inside it; "+
+			"ClickHouse refuses such a key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, node.Name, sources[0])
+	}
 	r.forceNotNullSet = chkey.KeyNotNullColumns(spec.orderBy, spec.primaryKey, spec.settings, names)
 	r.nullReachedSet = chkey.NullableReadColumns(spec.orderBy, spec.settings, names)
 	defer func() { r.forceNotNullSet, r.nullReachedSet = nil, nil }()
@@ -965,9 +970,13 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	if !chcolumn.KnownKind(op.Column.GeneratedKind) {
 		return unknownKind(op.Column)
 	}
+	keyword, expression := chcolumn.Value(op.Column)
+	quotedTable, column := quoteTable(table), quoteName(op.Column.Name)
+	if changesOnlyTheDefault(op, keyword) {
+		return r.modifyDefault(quotedTable, column, op, keyword, expression)
+	}
 	clause := defaultClause(op.Column)
 	setsNotNull := op.HasPreviousNullable && op.PreviousNullable && !chcolumn.Nullable(op.Column)
-	keyword, expression := chcolumn.Value(op.Column)
 	computed := keyword != "" && keyword != "DEFAULT"
 	if setsNotNull {
 		if err := refuseSetNotNull(table, op.Column.Name, mapping.Type, computed, clause); err != nil {
@@ -983,7 +992,6 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	if mapping.Notice != "" {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", op.Column.Name, mapping.Notice)
 	}
-	quotedTable, column := quoteTable(table), quoteName(op.Column.Name)
 	if removesDefault(op, keyword) {
 		r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s REMOVE DEFAULT;", quotedTable, column)
 	}
@@ -1122,6 +1130,60 @@ func (r *Renderer) replaceMaterialized(table string, column *ast.ColumnNode) err
 // on 24.10 and 26.10, MODIFY COLUMN with the new clause replaces the DEFAULT.
 func removesDefault(op *ast.ModifyColumnOperation, keyword string) bool {
 	return op.HasPreviousDefault && op.PreviousDefault != "" && keyword == ""
+}
+
+// keyTypes maps each column to the type it renders with as a key column. A
+// column whose type does not map is left out: rendering its definition
+// reports that.
+func keyTypes(columns []*ast.ColumnNode) map[string]string {
+	types := make(map[string]string, len(columns))
+	for _, column := range columns {
+		if mapping, err := chcolumn.KeyType(column); err == nil {
+			types[column.Name] = mapping.Type
+		}
+	}
+	return types
+}
+
+// changesOnlyTheDefault reports that op sets or removes the DEFAULT of an
+// ordinary column and changes nothing else: among the properties a column
+// clause carries the comparison named only the default ([ast.ColumnProperties]),
+// the column's generation stays, and the declaration writes a DEFAULT or, where
+// the column had one, none. keyword is the keyword of the value clause the
+// declaration writes ([chcolumn.Value]).
+//
+// Such a change is written without the type. Measured on 24.10, 26.3 and
+// 26.11, MODIFY COLUMN with a DEFAULT and no type, and MODIFY COLUMN ...
+// REMOVE DEFAULT, keep the column's type, Nullable and LowCardinality(Nullable)
+// included, on a column the sorting key reads and on any other. A restated type
+// is the type the declaration maps to, and for a nullable column the key reads
+// inside an expression that type has no Nullable: the column is marked as a
+// key member, which [chcolumn.Nullable] reads as NOT NULL. ClickHouse then
+// refuses the statement as an ALTER of a key column, after the plan's earlier
+// statements ran.
+func changesOnlyTheDefault(op *ast.ModifyColumnOperation, keyword string) bool {
+	if !op.HasChanged || op.Changed != (ast.ColumnProperties{Default: true}) || op.PreviousGeneratedKind != "" {
+		return false
+	}
+	return keyword == "DEFAULT" || removesDefault(op, keyword)
+}
+
+// modifyDefault writes the change [changesOnlyTheDefault] reports, to the
+// DEFAULT expression of column of quotedTable or to none. The nullability
+// stays as it is, so the NOT NULL checks of [Renderer.renderModifyColumn] do
+// not apply: for a nullable column the key reads inside an expression,
+// [chcolumn.Nullable] answers NOT NULL, and the removal of its default would
+// read as making it NOT NULL without one.
+func (r *Renderer) modifyDefault(quotedTable, column string, op *ast.ModifyColumnOperation, keyword, expression string) error {
+	if removesDefault(op, keyword) {
+		r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s REMOVE DEFAULT;", quotedTable, column)
+		return nil
+	}
+	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name), expression); err != nil {
+		return err
+	}
+	r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s DEFAULT %s;", quotedTable, column, expression)
+	return nil
 }
 
 // renderColumnNode answers a column that arrives on its own, which is nothing.

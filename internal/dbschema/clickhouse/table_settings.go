@@ -20,13 +20,13 @@ import (
 //
 // The settings are the ones the table states, plus allow_nullable_key where a
 // MergeTree table depends on the server's default for it
-// ([chkey.DependsOnServerNullableKey]) and that default is on: nullable maps each column to whether its
-// type holds NULL, and serverNullableKey reads the server's merge_tree
+// ([chkey.DependsOnServerNullableKey]) and that default is on: types maps
+// each column to its type, and serverNullableKey reads the server's merge_tree
 // default, which only such a table needs.
-func observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, nullable map[string]bool, serverNullableKey func() (bool, error)) (schemaext.Facets, error) {
+func observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, serverNullableKey func() (bool, error)) (schemaext.Facets, error) {
 	clauses := parseEngineFull(engineFull)
 	settings := clauses.Settings
-	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, nullable) {
+	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, types) {
 		on, err := serverNullableKey()
 		if err != nil {
 			return schemaext.Facets{}, fmt.Errorf("read the merge_tree default of allow_nullable_key: %w", err)

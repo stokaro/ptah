@@ -142,6 +142,10 @@ func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
 		{name: "inside coalesce", orderBy: "a, u, coalesce(k, 0)"},
 		{name: "inside isNull", orderBy: "a, u, isNull(k)"},
 		{name: "tested with IS NOT NULL", orderBy: "a, u, k IS NOT NULL"},
+		{name: "in the condition of if", orderBy: "a, u, if(k > 0, 1, 0)"},
+		{name: "in a CASE condition", orderBy: "a, u, CASE WHEN k > 0 THEN 1 ELSE 0 END"},
+		{name: "under a cast to a type that is not Nullable", orderBy: "a, u, k::Int64"},
+		{name: "in a NULL-safe comparison", orderBy: "a, u, k <=> 1"},
 		{name: "on its own with allow_nullable_key", orderBy: "a, u, k", settings: "allow_nullable_key = 1, index_granularity = 8192"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -212,6 +216,9 @@ func TestStoragePlanRefusesWhatClickHouseCannotChangeInPlace(t *testing.T) {
 		{name: "new element that introduces NULL", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, nullIf(k, 0)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32"}},
 		}, code: schemavalidation.UnsupportedFeature, want: "the new sorting key reads nullIf, which makes a key element Nullable"},
+		{name: "new element of an array that holds NULL", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k[1]" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Array(Nullable(Int32))", TypeRawSQL: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "the new sorting key holds k[1], whose value holds NULL inside it"},
 		{name: "raw Nullable key column", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Nullable(Int32)", TypeRawSQL: true}},
 		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
@@ -361,7 +368,8 @@ func TestStoragePlanRefusesAColumnChangeTheStorageReads(t *testing.T) {
 func nullableKeyFixture(after func(*chschema.DesiredTable)) featureplan.Request {
 	request := storageFixture{after: after, settings: "allow_nullable_key = 1"}.request()
 	columns := request.Tables[0].Current.Table.Columns
-	columns[slices.IndexFunc(columns, func(column catalog.Column) bool { return column.Name == "u" })].IsNullable = "YES"
+	u := &columns[slices.IndexFunc(columns, func(column catalog.Column) bool { return column.Name == "u" })]
+	u.DataType, u.IsNullable = "Nullable(UInt64)", "YES"
 	return request
 }
 

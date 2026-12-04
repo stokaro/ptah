@@ -212,7 +212,62 @@ func TestNullableReadColumns_HappyPath(t *testing.T) {
 		{name: "IS NOT NULL, accepted", clause: "d is not null", want: make(map[string]bool)},
 		{name: "IS NULL after a call, accepted", clause: "toYYYYMM(d) IS NULL", want: make(map[string]bool)},
 		{name: "IS NULL after a group, accepted", clause: "(n + m) IS NOT NULL", want: make(map[string]bool)},
-		{name: "IS beside a column, refused", clause: "n, m IS DISTINCT FROM 1", want: map[string]bool{"n": true, "m": true}},
+		{name: "IS DISTINCT FROM beside a column, accepted", clause: "n, m IS DISTINCT FROM 1", want: map[string]bool{"n": true}},
+		{name: "IS NOT DISTINCT FROM, accepted", clause: "n IS NOT DISTINCT FROM 1", want: make(map[string]bool)},
+		{name: "the condition of if, accepted", clause: "if(n > 0, 1, 0)", want: make(map[string]bool)},
+		{name: "a branch of if, refused", clause: "if(n > 0, n, 0)", want: map[string]bool{"n": true}},
+		{name: "the else of if, refused", clause: "if(id > 0, 1, n)", want: map[string]bool{"n": true}},
+		{name: "the conditions of multiIf, accepted", clause: "multiIf(n > 0, 1, m = 1, 2, 0)", want: make(map[string]bool)},
+		{name: "a result of multiIf, refused", clause: "multiIf(n > 0, n, 0)", want: map[string]bool{"n": true}},
+		{name: "the else of multiIf, refused", clause: "multiIf(n > 0, 1, n)", want: map[string]bool{"n": true}},
+		{name: "a CASE condition, accepted", clause: "CASE WHEN n > 0 THEN 1 ELSE 0 END", want: make(map[string]bool)},
+		{name: "a CASE result, refused", clause: "CASE WHEN n > 0 THEN n ELSE 0 END", want: map[string]bool{"n": true}},
+		{name: "a CASE operand, accepted", clause: "CASE n WHEN 1 THEN 1 ELSE 0 END", want: make(map[string]bool)},
+		{name: "a CASE WHEN value, accepted", clause: "case id when n then 1 else 0 end", want: make(map[string]bool)},
+		{name: "a CASE else, refused", clause: "CASE id WHEN 1 THEN 1 ELSE m END", want: map[string]bool{"m": true}},
+		{name: "a CASE inside a CASE result, refused", clause: "CASE WHEN n > 0 THEN CASE WHEN m > 0 THEN 1 ELSE n END END", want: map[string]bool{"n": true}},
+		{name: "the operand of caseWithExpression, accepted", clause: "caseWithExpression(n, m, 1, 0)", want: make(map[string]bool)},
+		{name: "a result of caseWithExpression, refused", clause: "caseWithExpression(id, 1, n, 0)", want: map[string]bool{"n": true}},
+		{name: "a cast AS a type without NULL, accepted", clause: "CAST(n AS Int32)", want: make(map[string]bool)},
+		{name: "a cast to a string type without NULL, accepted", clause: "CAST(n, 'Int32')", want: make(map[string]bool)},
+		{name: "a cast to a Nullable type, its operand left out", clause: "CAST(n AS Nullable(Int32))", want: make(map[string]bool)},
+		{name: "a cast operator, accepted", clause: "n::Int32", want: make(map[string]bool)},
+		{name: "a cast operator over a group, accepted", clause: "(n + 1)::Int32", want: make(map[string]bool)},
+		{name: "a cast operator beside a column, refused", clause: "n::Int32 + m", want: map[string]bool{"m": true}},
+		{name: "a cast operator and IS NULL, accepted", clause: "n::Nullable(Int32) IS NULL", want: make(map[string]bool)},
+		{name: "isNotDistinctFrom, accepted", clause: "isNotDistinctFrom(n, 1)", want: make(map[string]bool)},
+		{name: "isDistinctFrom, accepted", clause: "isDistinctFrom(n, m)", want: make(map[string]bool)},
+		{name: "a NULL-safe comparison, accepted", clause: "n <=> 1", want: make(map[string]bool)},
+		{name: "a NULL-safe comparison of a sum, accepted", clause: "id + n <=> 1", want: make(map[string]bool)},
+		{name: "a NULL-safe comparison and a column, refused", clause: "(n <=> 1) AND m", want: map[string]bool{"m": true}},
+		{name: "a NULL-safe comparison joined by AND, refused", clause: "n <=> 1 AND m", want: map[string]bool{"m": true}},
+		{name: "a NULL-safe comparison joined by OR, accepted", clause: "m OR n IS NOT DISTINCT FROM 1", want: map[string]bool{"m": true}},
+		{name: "a NULL-safe comparison in a CASE result, accepted", clause: "CASE WHEN id > 0 THEN n <=> 1 ELSE m END", want: map[string]bool{"m": true}},
+		{name: "has, accepted", clause: "has([1], n)", want: make(map[string]bool)},
+		{name: "isZeroOrNull, accepted", clause: "isZeroOrNull(n)", want: make(map[string]bool)},
+		{name: "a comparison, refused", clause: "n = 1", want: map[string]bool{"n": true}},
+		{name: "IN, refused", clause: "n IN (1, 2)", want: map[string]bool{"n": true}},
+		{name: "AND, refused", clause: "n AND 1", want: map[string]bool{"n": true}},
+		{name: "a call of tuple, refused", clause: "tuple(n, 1)", want: map[string]bool{"n": true}},
+		{name: "an array literal, refused", clause: "[n]", want: map[string]bool{"n": true}},
+		{name: "<=> under a comparison, refused", clause: "n <=> 0 = m", want: map[string]bool{"m": true}},
+		{name: "a comparison under IS NOT DISTINCT FROM, accepted", clause: "n IS NOT DISTINCT FROM 0 = m", want: make(map[string]bool)},
+		{name: "a comparison under <=>, accepted", clause: "n = 0 <=> m", want: make(map[string]bool)},
+		{name: "IS NULL over a sum, accepted", clause: "n + 1 IS NULL", want: make(map[string]bool)},
+		{name: "IS NULL under a comparison, refused", clause: "n IS NULL = m", want: map[string]bool{"m": true}},
+		{name: "NOT over <=>, accepted", clause: "NOT n <=> m", want: make(map[string]bool)},
+		{name: "<=> as the condition of a ternary, refused", clause: "n <=> 0 ? m : 0", want: map[string]bool{"m": true}},
+		{name: "IS NULL as the condition of a ternary, refused", clause: "n IS NULL ? m : 0", want: map[string]bool{"m": true}},
+		{name: "OR as the condition of a ternary, accepted", clause: "n OR m ? 1 : 0", want: make(map[string]bool)},
+		{name: "the else of a ternary, refused", clause: "id > 0 ? 1 : n", want: map[string]bool{"n": true}},
+		{name: "a cast operator in a ternary branch, accepted", clause: "id > 0 ? n::Int32 : 0", want: make(map[string]bool)},
+		{name: "a ternary in a ternary branch, accepted", clause: "id > 0 ? 1 : (n > 0 ? 1 : 0)", want: make(map[string]bool)},
+		{name: "<=> as a ternary branch, accepted", clause: "id > 0 ? n <=> 1 : 0", want: make(map[string]bool)},
+		{name: "<=> as an operand of BETWEEN, refused", clause: "n <=> 1 BETWEEN m AND 2", want: map[string]bool{"m": true}},
+		{name: "BETWEEN under IS NULL, accepted", clause: "n BETWEEN 1 AND m IS NULL", want: make(map[string]bool)},
+		{name: "BETWEEN, refused", clause: "n BETWEEN 1 AND 2", want: map[string]bool{"n": true}},
+		{name: "AND after BETWEEN, refused", clause: "id BETWEEN 1 AND 2 AND m", want: map[string]bool{"id": true, "m": true}},
+		{name: "IN under a comparison, refused", clause: "id IN (1, 2) = n", want: map[string]bool{"id": true, "n": true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -240,9 +295,13 @@ func TestNullSources_HappyPath(t *testing.T) {
 		{name: "toNullable, refused", clause: "toNullable(k)", want: []string{"toNullable"}},
 		{name: "an OrNull conversion, refused", clause: "toInt32OrNull(toString(k))", want: []string{"toInt32OrNull"}},
 		{name: "accurateCastOrNull, refused", clause: "accurateCastOrNull(k, 'Int8')", want: []string{"accurateCastOrNull"}},
-		{name: "CAST AS Nullable, refused", clause: "CAST(k AS Nullable(Int32))", want: []string{"Nullable"}},
-		{name: "CAST to a Nullable string type, refused", clause: "CAST(k, 'Nullable(Int32)')", want: []string{"'Nullable(Int32)'"}},
-		{name: "a cast operator to Nullable, refused", clause: "k::Nullable(Int32)", want: []string{"Nullable"}},
+		{name: "CAST AS Nullable, refused", clause: "CAST(k AS Nullable(Int32))", want: []string{"Nullable(Int32)"}},
+		{name: "CAST to a Nullable string type, refused", clause: "CAST(k, 'Nullable(Int32)')", want: []string{"Nullable(Int32)"}},
+		{name: "a cast operator to Nullable, refused", clause: "k::Nullable(Int32)", want: []string{"Nullable(Int32)"}},
+		{name: "a cast to an array that holds NULL, refused", clause: "CAST(k, 'Array(Nullable(Int32))')", want: []string{"Array(Nullable(Int32))"}},
+		{name: "NULL in a CASE result, refused", clause: "CASE WHEN k > 0 THEN k ELSE NULL END", want: []string{"NULL"}},
+		{name: "a cast operator to Nullable under IS NULL, accepted", clause: "k::Nullable(Int32) IS NULL"},
+		{name: "NULL in a CASE condition, accepted", clause: "CASE WHEN k IS NULL THEN 1 ELSE 0 END"},
 		{name: "NULL in a branch, refused", clause: "if(k > 0, k, NULL)", want: []string{"NULL"}},
 		{name: "NULL in a multiIf branch, refused", clause: "multiIf(k > 0, k, NULL)", want: []string{"NULL"}},
 		{name: "a bare NULL, refused", clause: "id, NULL", want: []string{"NULL"}},
@@ -252,6 +311,10 @@ func TestNullSources_HappyPath(t *testing.T) {
 		{name: "a cast to a type without NULL, accepted", clause: "CAST(k AS Int64)"},
 		{name: "NULL in a string, accepted", clause: "concat(toString(k), 'NULL')"},
 		{name: "allow_nullable_key, accepted", clause: "nullIf(k, 0)", settings: "allow_nullable_key = 1"},
+		{name: "accurateCast to a Nullable type, refused", clause: "accurateCast(k, 'Nullable(Int32)')", want: []string{"Nullable(Int32)"}},
+		{name: "JSONExtract to a Nullable type, refused", clause: "JSONExtract(s, 'Nullable(Int32)')", want: []string{"Nullable(Int32)"}},
+		{name: "JSONExtract to a type without NULL, accepted", clause: "JSONExtract(s, 'Int32')"},
+		{name: "a NULL-safe comparison as the condition of a ternary, refused", clause: "k <=> 0 ? NULL : 0", want: []string{"NULL"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -267,14 +330,17 @@ func TestNullSources_HappyPath(t *testing.T) {
 // A MergeTree table depends on the server's default for allow_nullable_key
 // where it states no value of its own and its key holds an element that can be
 // NULL: a Nullable column as an element, read under a function that passes its
-// NULL, or a function that introduces NULL. One whose key absorbs NULL, holds
-// no Nullable column, or that states the setting either way does not.
+// NULL, a function that introduces NULL, or an array that holds NULL. One
+// whose key absorbs NULL, holds no Nullable column, or that states the setting
+// either way does not.
 func TestDependsOnServerNullableKey(t *testing.T) {
-	nullable := map[string]bool{"id": false, "d": true, "n": true}
+	types := map[string]string{"id": "Int32", "d": "Nullable(Date)", "n": "Nullable(Int32)", "arr": "Array(Nullable(Int32))"}
 	tests := []struct {
 		name, settings, orderBy string
 		want                    bool
 	}{
+		{name: "an array that holds NULL as an element", settings: "index_granularity = 8192", orderBy: "id, arr", want: true},
+		{name: "the length of an array that holds NULL", settings: "index_granularity = 8192", orderBy: "id, length(arr)", want: false},
 		{name: "a Nullable column as an element", settings: "index_granularity = 8192", orderBy: "id, d", want: true},
 		{name: "a Nullable column under a function", settings: "index_granularity = 8192", orderBy: "id, toYYYYMM(d)", want: true},
 		{name: "an element that introduces NULL", settings: "index_granularity = 8192", orderBy: "id, nullIf(id, 0)", want: true},
@@ -283,12 +349,15 @@ func TestDependsOnServerNullableKey(t *testing.T) {
 		{name: "no Nullable column in the key", settings: "index_granularity = 8192", orderBy: "id", want: false},
 		{name: "the table states it on", settings: "allow_nullable_key = 1", orderBy: "id, d", want: false},
 		{name: "the table states it off", settings: "allow_nullable_key = 0", orderBy: "id, d", want: false},
+		{name: "an element of an array in a sum", settings: "index_granularity = 8192", orderBy: "id, arr[1] + 1", want: true},
+		{name: "a NULL-safe comparison under a comparison", settings: "index_granularity = 8192", orderBy: "id, n <=> 0 = n", want: true},
+		{name: "a comparison under IS NOT DISTINCT FROM", settings: "index_granularity = 8192", orderBy: "id, n IS NOT DISTINCT FROM 0 = n", want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := chkey.DependsOnServerNullableKey(test.settings, test.orderBy, nullable)
+			got := chkey.DependsOnServerNullableKey(test.settings, test.orderBy, types)
 
 			c.Assert(got, qt.Equals, test.want)
 		})
@@ -308,6 +377,69 @@ func TestWithNullableKey(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(chkey.WithNullableKey(test.settings), qt.Equals, test.want)
+		})
+	}
+}
+
+// A key element whose value holds NULL inside an array, a map or a tuple is
+// refused like a Nullable one, and so is an element taken out of a column
+// where the element holds NULL. Each row is a sorting key measured on 26.3:
+// the server refuses the elements the row names and accepts the rest.
+func TestElementNullSources_HappyPath(t *testing.T) {
+	types := map[string]string{
+		"id": "Int32", "n": "Nullable(Int32)", "arr": "Array(Nullable(Int32))", "ints": "Array(Int32)",
+		"t": "Tuple(a Nullable(Int32), b Int32)", "m": "Map(String, Nullable(Int32))", "an": "Array(Array(Nullable(Int8)))",
+	}
+	tests := []struct {
+		name     string
+		clause   string
+		settings string
+		want     []string
+	}{
+		{name: "an array that holds NULL, refused", clause: "id, arr", want: []string{"arr"}},
+		{name: "an element of it, refused", clause: "(id, arr[1])", want: []string{"arr[1]"}},
+		{name: "an element read by arrayElement, refused", clause: "arrayElement(arr, 1)", want: []string{"arrayElement(arr, 1)"}},
+		{name: "its length, accepted", clause: "length(arr)"},
+		{name: "has over it, accepted", clause: "has(arr, 1)"},
+		{name: "a tuple that holds NULL, refused", clause: "t", want: []string{"t"}},
+		{name: "its Nullable element by position, refused", clause: "t.1", want: []string{"t.1"}},
+		{name: "its Nullable element by name, refused", clause: "t.a", want: []string{"t.a"}},
+		{name: "its Nullable element read by tupleElement, refused", clause: "tupleElement(t, 1)", want: []string{"tupleElement(t, 1)"}},
+		{name: "its other element, accepted", clause: "t.2, t.b, tupleElement(t, 'b')"},
+		{name: "a map that holds NULL, refused", clause: "m", want: []string{"m"}},
+		{name: "a value of it, refused", clause: "m['k']", want: []string{"m['k']"}},
+		{name: "its length, accepted too", clause: "length(m)"},
+		{name: "arrays of arrays, refused", clause: "an, an[1], an[1][2]", want: []string{"an", "an[1]", "an[1][2]"}},
+		{name: "an element in descending order, refused", clause: "arr[1] DESC", want: []string{"arr[1]"}},
+		{name: "an array that holds no NULL, accepted", clause: "ints, ints[1]"},
+		{name: "a Nullable column alone, left to the key element rule", clause: "n"},
+		{name: "allow_nullable_key, accepted", clause: "arr", settings: "allow_nullable_key = 1"},
+		{name: "an element in a sum, refused", clause: "arr[1] + 1", want: []string{"arr[1]"}},
+		{name: "an element negated, refused", clause: "-arr[1]", want: []string{"arr[1]"}},
+		{name: "an element under toString, refused", clause: "toString(arr[1])", want: []string{"arr[1]"}},
+		{name: "a tuple element in a sum, refused", clause: "t.1 + 0", want: []string{"t.1"}},
+		{name: "a map value in a sum, refused", clause: "m['k'] + 1", want: []string{"m['k']"}},
+		{name: "an array a function returns sorted, refused", clause: "arraySort(arr)", want: []string{"arr"}},
+		{name: "the values of a map, refused", clause: "mapValues(m)", want: []string{"m"}},
+		{name: "an element under ifNull, accepted", clause: "ifNull(arr[1], 0), ifNull(m['k'], 0)"},
+		{name: "an element under isNull, accepted", clause: "isNull(arr[1])"},
+		{name: "an element under <=>, accepted", clause: "arr[1] <=> 0"},
+		{name: "functions that return no value holding the NULL, accepted", clause: "toString(arr), empty(arr), notEmpty(arr), indexOf(arr, 1), countEqual(arr, 1), hasAny(arr, [1]), arrayStringConcat(arr), toString(t), mapKeys(m)"},
+		{name: "the length of a sorted array, accepted", clause: "length(arraySort(arr))"},
+		{name: "an array after its length, refused", clause: "length(arr), arr", want: []string{"arr"}},
+		{name: "hashes over values that hold NULL, accepted", clause: "cityHash64(arr), sipHash64(m), cityHash64(t), cityHash64(id, arr), xxh3(arr), halfMD5(arr)"},
+		{name: "arrayUniq and arrayDistinct, accepted", clause: "arrayUniq(arr), arrayDistinct(arr)"},
+		{name: "an array function that keeps the NULL, refused", clause: "arrayCompact(arr)", want: []string{"arr"}},
+		{name: "an element as a subscript, refused", clause: "ints[arr[1]]", want: []string{"arr[1]"}},
+		{name: "an element as the index of arrayElement, refused", clause: "arrayElement(ints, arr[1])", want: []string{"arr[1]"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := chkey.ElementNullSources(test.clause, test.settings, types)
+
+			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
 }

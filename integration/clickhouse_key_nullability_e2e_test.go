@@ -14,12 +14,12 @@ import (
 )
 
 // receiptsTable sorts by expressions that read nullable columns through
-// ifNull, which ClickHouse accepts without allow_nullable_key. Every column
-// the key reads is marked is_in_primary_key in system.columns, the nullable
-// ones too.
+// ifNull and in the condition of if, which ClickHouse accepts without
+// allow_nullable_key. Every column the key reads is marked is_in_primary_key
+// in system.columns, the nullable ones too.
 const receiptsTable = "CREATE TABLE receipts (`partition` Int32, `offset` Int64, `date` Nullable(Date), " +
 	"`register` Nullable(String), `shift` Nullable(Int32)) ENGINE = MergeTree " +
-	"ORDER BY (partition, ifNull(date, toDate('1970-01-01')), ifNull(register, ''), offset)"
+	"ORDER BY (partition, ifNull(date, toDate('1970-01-01')), ifNull(register, ''), if(shift > 0, 1, 0), offset)"
 
 // TestClickHouseInspectedKeyNullabilityE2E reads a table whose sorting key
 // reads nullable columns inside ifNull, writes it as HCL with schema inspect,
@@ -74,6 +74,22 @@ func TestClickHouseDeclaredKeyNullabilityE2E(t *testing.T) {
 		{
 			name:   "inside ifNull",
 			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, ifNull(d, toDate('1970-01-01')));\n",
+		},
+		{
+			name:   "in the condition of if",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, if(d > toDate('2000-01-01'), 1, 0));\n",
+		},
+		{
+			name:   "in a CASE condition",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, CASE WHEN d > toDate('2000-01-01') THEN 1 ELSE 0 END);\n",
+		},
+		{
+			name:   "under a cast to a type that is not Nullable",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, CAST(d, 'Date'));\n",
+		},
+		{
+			name:   "in a NULL-safe comparison",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, d <=> toDate('2000-01-01'));\n",
 		},
 		{
 			name:   "an element of its own with allow_nullable_key",

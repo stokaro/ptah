@@ -315,7 +315,9 @@ func TestCreateTable_RefusesAKeyElementThatCanBeNull(t *testing.T) {
 }
 
 // The same keys render where NULL cannot reach the element: the column is
-// tested with IS NULL, or the table turns allow_nullable_key on.
+// tested with IS NULL, read in a condition, cast to a type that is not
+// Nullable or compared NULL-safely, or the table turns allow_nullable_key on.
+// Measured on 26.3, the server accepts each.
 func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
 	for _, test := range []struct {
 		name, orderBy, settings, want string
@@ -323,6 +325,22 @@ func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
 		{
 			name: "IS NULL", orderBy: "(id, d IS NULL)",
 			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d IS NULL);\n\n",
+		},
+		{
+			name: "the condition of if", orderBy: "(id, if(d > toDate(0), 1, 0))",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, if(d > toDate(0), 1, 0));\n\n",
+		},
+		{
+			name: "a CASE condition", orderBy: "(id, CASE WHEN d > toDate(0) THEN 1 ELSE 0 END)",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, CASE WHEN d > toDate(0) THEN 1 ELSE 0 END);\n\n",
+		},
+		{
+			name: "a cast to a type that is not Nullable", orderBy: "(id, d::Date)",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d::Date);\n\n",
+		},
+		{
+			name: "a NULL-safe comparison", orderBy: "(id, d <=> toDate(0))",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d <=> toDate(0));\n\n",
 		},
 		{
 			name: "a function with allow_nullable_key", orderBy: "(id, toYYYYMM(d))", settings: "allow_nullable_key = 1",
@@ -339,4 +357,53 @@ func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
 			c.Assert(render(t, tbl), qt.Equals, test.want)
 		})
 	}
+}
+
+// A key element whose value holds NULL inside an array or a tuple is refused
+// when the table is rendered, as the server refuses it: measured on 26.3, the
+// server answers `Sorting key contains nullable columns` for arr, arr[1] and
+// t.1 over arr Array(Nullable(Int32)) and t Tuple(a Nullable(Int32), b Int32).
+func TestCreateTable_RefusesAKeyElementThatHoldsNullInside(t *testing.T) {
+	for _, test := range []struct {
+		name, orderBy, element string
+	}{
+		{name: "an array that holds NULL", orderBy: "(id, arr)", element: "arr"},
+		{name: "an element of it", orderBy: "(id, arr[1])", element: "arr[1]"},
+		{name: "the Nullable element of a tuple", orderBy: "(id, t.1)", element: "t.1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := renderErr(nestedNullTable(test.orderBy))
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(`unsupported feature: ClickHouse: the key of table "t" holds `+test.element+
+				`, whose value holds NULL inside it; ClickHouse refuses such a key element unless the table sets allow_nullable_key = 1`))
+		})
+	}
+}
+
+// The same columns render in a key that reads them through a function, or
+// reads the element of the tuple that holds no NULL: measured on 26.3, the
+// server accepts length(arr) and t.2.
+func TestCreateTable_RendersAKeyElementOverAValueThatHoldsNull(t *testing.T) {
+	c := qt.New(t)
+
+	got := render(t, nestedNullTable("(id, length(arr), t.2)"))
+
+	c.Assert(got, qt.Equals, "CREATE TABLE `t` (\n  `id` Int64,\n  `arr` Array(Nullable(Int32)),\n  `t` Tuple(a Nullable(Int32), b Int32)\n"+
+		") ENGINE = MergeTree ORDER BY (id, length(arr), t.2);\n\n")
+}
+
+// nestedNullTable is table t with an array and a tuple that hold NULL, sorted
+// by orderBy.
+func nestedNullTable(orderBy string) *ast.CreateTableNode {
+	arr := ast.NewColumn("arr", "Array(Nullable(Int32))").SetNotNull()
+	arr.TypeRawSQL = true
+	tuple := ast.NewColumn("t", "Tuple(a Nullable(Int32), b Int32)").SetNotNull()
+	tuple.TypeRawSQL = true
+	tbl := ast.NewCreateTable("t").AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).AddColumn(arr).AddColumn(tuple)
+	tbl.SetOption("ENGINE", "MergeTree")
+	tbl.SetOption("ORDER_BY", orderBy)
+	return tbl
 }

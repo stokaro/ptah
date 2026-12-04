@@ -38,8 +38,10 @@ func keyedSource(d schemamodel.Field) *schemamodel.Database {
 }
 
 // ClickHouse changes the comment or the default of a sorting-key column in
-// place: measured on 26.3, `MODIFY COLUMN d Date DEFAULT ...` and
-// `COMMENT COLUMN d '...'` run on such a column. The plan writes them.
+// place: measured on 26.3, `MODIFY COLUMN d DEFAULT ...` and
+// `COMMENT COLUMN d '...'` run on such a column. The plan writes them, the
+// default without the type, which a nullable column the key reads would lose
+// its Nullable in.
 func TestKeyColumnMetadataChangeIsPlannedInPlace(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -52,7 +54,7 @@ func TestKeyColumnMetadataChangeIsPlannedInPlace(t *testing.T) {
 		},
 		{
 			name: "default", d: schemamodel.Field{Type: "Date", DefaultExpr: "toDate('2001-01-01')", Comment: "day"},
-			want: []string{"ALTER TABLE `events` MODIFY COLUMN `d` Date DEFAULT toDate('2001-01-01')"},
+			want: []string{"ALTER TABLE `events` MODIFY COLUMN `d` DEFAULT toDate('2001-01-01')"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

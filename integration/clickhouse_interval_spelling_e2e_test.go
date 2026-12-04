@@ -132,7 +132,7 @@ func TestApplyClickHouseIntervalSpellingE2E(t *testing.T) {
 				{"d DEFAULT now() + toIntervalDay(1)", "m MATERIALIZED d + toIntervalHour(2)"},
 			})
 			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t1` MODIFY TTL toDateTime(v) + INTERVAL 2 DAY;\n")
-			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t7` MODIFY COLUMN `d` DateTime DEFAULT now() + INTERVAL 1 HOUR;\n")
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t7` MODIFY COLUMN `d` DEFAULT now() + INTERVAL 1 HOUR;\n")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`t3`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`m`")
 			c.Assert(changed[1], qt.Equals, synced)

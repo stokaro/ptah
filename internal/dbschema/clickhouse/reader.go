@@ -343,11 +343,11 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		}
 		t := catalog.Table{Name: name, Type: "TABLE", Comment: comment}
 		t.Columns = columnsByTable[name]
-		nullable := make(map[string]bool, len(t.Columns))
+		types := make(map[string]string, len(t.Columns))
 		for _, column := range t.Columns {
-			nullable[column.Name] = column.IsNullable == "YES"
+			types[column.Name] = column.DataType
 		}
-		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey, nullable, serverNullableKey)
+		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey, types, serverNullableKey)
 		if err != nil {
 			return nil, nil, fmt.Errorf("table %q: %w", name, err)
 		}

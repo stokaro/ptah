@@ -89,7 +89,7 @@ func TestApplyClickHouseTupleDefaultE2E(t *testing.T) {
 				},
 				{"d + (toIntervalDay(1), toIntervalHour(2))"},
 			})
-			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `packed` Tuple(UInt8, String) DEFAULT (1,'z');\n")
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `packed` DEFAULT (1,'z');\n")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`called`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`later`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "MODIFY TTL")

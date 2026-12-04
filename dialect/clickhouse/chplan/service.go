@@ -217,17 +217,17 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, inde
 // with a Nullable key element, and the table it leaves cannot be created
 // again from its own description. A table that relies on the server's
 // merge_tree default reads with the setting stated
-// ([chkey.WithServerNullableKey]), so a declaration that leaves it out would
+// ([chkey.DependsOnServerNullableKey]), so a declaration that leaves it out would
 // otherwise reset it on every apply.
 func keepsNullableKey(table featureplan.Table, before, after *chschema.ObservedTable) error {
 	if !chkey.AllowsNullableKey(before.Settings) || chkey.AllowsNullableKey(after.Settings) {
 		return nil
 	}
-	nullable := make(map[string]bool, len(table.Current.Table.Columns))
+	types := make(map[string]string, len(table.Current.Table.Columns))
 	for _, column := range table.Current.Table.Columns {
-		nullable[column.Name] = column.IsNullable == "YES"
+		types[column.Name] = column.DataType
 	}
-	if !chkey.KeyHoldsNull(after.OrderBy, nullable) {
+	if !chkey.KeyHoldsNull(after.OrderBy, types) {
 		return nil
 	}
 	return fmt.Errorf("%w: the sorting key holds an element that can be NULL, which ClickHouse accepts only while allow_nullable_key is on; "+

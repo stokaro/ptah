@@ -94,7 +94,7 @@ func TestApplyClickHouseElementAccessDefaultE2E(t *testing.T) {
 				},
 				{"1 2 -1 2 5"},
 			})
-			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `sum` Int32 DEFAULT [1,2][2] + 1;\n")
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `sum` DEFAULT [1,2][2] + 1;\n")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`negated`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`nested`")
 			c.Assert(changed[1], qt.Equals, synced)

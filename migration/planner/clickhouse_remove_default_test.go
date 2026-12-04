@@ -21,7 +21,9 @@ import (
 //
 // A MODIFY COLUMN naming only a type keeps the default the column had, so a
 // removal planned that way changed nothing while the migration reported
-// success (stokaro/ptah#4030).
+// success (stokaro/ptah#4030). A removal that changes nothing else is the
+// REMOVE DEFAULT alone; one that changes the type restates the column after
+// it.
 func TestGenerateSchemaDiffSQLStatements_ClickHouseRemovedDefault(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -33,13 +35,13 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseRemovedDefault(t *testing.T) 
 			name:    "a literal default removed",
 			desired: schemamodel.Field{Type: "INTEGER"},
 			current: schemamodel.Field{Type: "INTEGER", Default: "0", DefaultSet: true},
-			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT", "ALTER TABLE `asn` MODIFY COLUMN `n` Int32"},
+			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT"},
 		},
 		{
 			name:    "an expression default removed",
 			desired: schemamodel.Field{Type: "INTEGER"},
 			current: schemamodel.Field{Type: "INTEGER", DefaultExpr: "toInt32(40 + 2)"},
-			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT", "ALTER TABLE `asn` MODIFY COLUMN `n` Int32"},
+			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT"},
 		},
 		{
 			name:    "a default removed as the type changes",

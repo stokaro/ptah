@@ -92,7 +92,7 @@ func TestApplyClickHouseArrayDefaultE2E(t *testing.T) {
 				},
 				{"['a','b'] ['a','b'] [[1,2],[3]] [] [1,2] 1 [(1,'x')] {'a':1} (1,'x')"},
 			})
-			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `packed` Array(String) DEFAULT ['a','c'];\n")
+			c.Assert(changed[0], qt.Contains, "ALTER TABLE `t` MODIFY COLUMN `packed` DEFAULT ['a','c'];\n")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`tags`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`nested`")
 			c.Assert(changed[1], qt.Equals, synced)

@@ -203,7 +203,7 @@ func TestGenerateMigrationAST_ScansAfterColumnDefinitionChanges(t *testing.T) {
 	}{
 		{name: "type", definition: "Int64", field: schemamodel.Field{Type: "Int64"}},
 		{name: "nullability", definition: "Nullable(Int32)", field: schemamodel.Field{Type: "Int32", Nullable: true}},
-		{name: "default", definition: "Int32 DEFAULT 7", field: schemamodel.Field{Type: "Int32", DefaultExpr: "7"}},
+		{name: "default", definition: "DEFAULT 7", field: schemamodel.Field{Type: "Int32", DefaultExpr: "7"}},
 		{name: "generated expression", definition: "Int32 ALIAS id + 1", field: schemamodel.Field{Type: "Int32", GeneratedKind: "ALIAS", GeneratedExpression: "id + 1"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

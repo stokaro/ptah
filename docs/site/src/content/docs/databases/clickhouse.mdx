@@ -304,13 +304,23 @@ therefore compares as identical.
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as
 `d` in `ORDER BY (id, d)`, one read through a function that passes NULL on,
-such as `toYYYYMM(d)`, and an element that introduces NULL itself, such as
-`nullIf(k, 0)`, `toNullable(k)`, an `...OrNull` conversion or a cast to
-`Nullable`. It accepts a `Nullable` column read through `ifNull`, `coalesce`,
-`isNull`, `assumeNotNull` or `IS [NOT] NULL`, as in
-`ifNull(d, toDate('1970-01-01'))`, and any `Nullable` key element on a table
-that sets `allow_nullable_key = 1`. Ptah refuses the same keys when it renders
-the table or plans the change, before anything runs.
+such as `toYYYYMM(d)`, `d = 1` or a branch of `if`, and an element that
+introduces NULL itself, such as `nullIf(k, 0)`, `toNullable(k)`, an
+`...OrNull` conversion or a cast to `Nullable`. It also refuses an element
+whose value holds NULL inside it: a column of type `Array(Nullable(Int32))` on
+its own, an element of it such as `arr[1]`, and the `Nullable` element of a
+tuple or the value of a map, such as `t.1` or `m['k']`.
+
+ClickHouse accepts a `Nullable` column where its NULL is absorbed: read through
+`ifNull`, `coalesce`, `isNull`, `isNotNull`, `assumeNotNull`, `isZeroOrNull`,
+`has`, `IS [NOT] NULL`, a NULL-safe comparison such as `n <=> 1` or
+`n IS NOT DISTINCT FROM 1`, or a cast to a type that is not `Nullable`, such as
+`n::Int32`, and in the condition of `if`, `multiIf` or `CASE`, as in
+`ifNull(d, toDate('1970-01-01'))` or `if(n > 0, 1, 0)`. A function over an
+array that holds NULL, such as `length(arr)`, is accepted too, and so is any
+key element on a table that sets `allow_nullable_key = 1`. Ptah refuses the
+keys the server refuses when it renders the table or plans the change, before
+anything runs.
 
 A server can turn `allow_nullable_key` on for every table in the
 `merge_tree` section of its configuration, and a table that states no value
@@ -413,11 +423,10 @@ over columns the same `ALTER TABLE` adds. Such a column cannot have a
 `DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one whose NULL would reach a
 key element, on its own or through a function such as `toYYYYMM`, cannot be
 `Nullable` unless the table sets `allow_nullable_key = 1`. A `Nullable` column
-the new key reads only where its NULL is absorbed is added as `Nullable`: the
-argument of `isNull`, `isNotNull` or `assumeNotNull`, an operand of
-`IS [NOT] NULL`, and every argument of `ifNull` or `coalesce` but the last. A
-new element that introduces NULL itself, such as `nullIf(k, 0)`, is refused
-the same way.
+the new key reads only where its NULL is absorbed, as listed under the key
+columns above, is added as `Nullable`. A new element that introduces NULL
+itself, such as `nullIf(k, 0)`, or whose value holds NULL inside it, such as
+`arr[1]`, is refused the same way.
 When the key gains an expression, the plan adds every new column of the table in
 the statement that changes the key:
 
@@ -443,6 +452,12 @@ the version column of `ReplacingMergeTree`, and a TTL rule may stop holding for
 the new type. The comment and the default of such a column change in place,
 with `COMMENT COLUMN` and `MODIFY COLUMN`, beside any other change of the
 table.
+
+A change of the default alone, on any column, is written without the type:
+`MODIFY COLUMN d DEFAULT expr`, or `MODIFY COLUMN d REMOVE DEFAULT` where the
+declaration takes the default away. Measured on 24.10, 26.3 and 26.11, both
+keep the type the column holds, `Nullable` included, so the statement cannot
+change the type of a key column by restating it.
 
 ClickHouse refuses a sampling key that is not one of the primary key's
 expressions, and `allow_sampling_expression_not_in_primary_key` is not a table
@@ -1087,12 +1102,13 @@ refused when the file is read; `bitShiftLeft(a, b)` and `bitShiftRight(a, b)`
 are the functions. `DEFAULT NOT NULL` is the default `NOT NULL`, which is NULL,
 on a nullable column.
 
-A default the declaration takes away is removed with its own statement, written
-before the one that states the type:
+A default the declaration takes away is removed with its own statement. When
+nothing else about the column changes, that statement is the whole change.
+When the type changes too, it comes before the statement that states the type:
 
 ```sql
 ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT;
-ALTER TABLE `asn` MODIFY COLUMN `n` Int32;
+ALTER TABLE `asn` MODIFY COLUMN `n` Int64;
 ```
 
 `REMOVE DEFAULT` comes first. A type the old default cannot take is refused

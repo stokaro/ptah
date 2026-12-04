@@ -163,6 +163,15 @@ func keyColumnAdditions(request featureplan.Request, table featureplan.Table, be
 			return additions{}, existingKeyColumn(name)
 		}
 	}
+	types := make(map[string]string, len(result.columns))
+	for _, column := range result.columns {
+		types[column.Name] = column.Type
+	}
+	if sources := chkey.ElementNullSources(newKey, after.Settings, types); len(sources) != 0 {
+		return additions{}, fmt.Errorf("%w: the new sorting key holds %s, whose value holds NULL inside it: "+
+			"ClickHouse refuses such a sorting-key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, sources[0])
+	}
 	return result, nil
 }
 
