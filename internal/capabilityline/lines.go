@@ -31,7 +31,9 @@ const (
 	// ClickHouse24 is the measured ClickHouse 24 release line, and the only one
 	// below the 24.11 CHECK GRANT step.
 	ClickHouse24 = "24.10"
-	// ClickHouse25 is the measured ClickHouse 25 LTS release line.
+	// ClickHouse25 is the measured ClickHouse 25 LTS release line, and the only
+	// one between the 24.11 CHECK GRANT step and the 25.10 step where a table
+	// may store the null-safe comparison.
 	ClickHouse25 = "25.8"
 	// ClickHouse263 is the measured ClickHouse 26.3 LTS release line.
 	ClickHouse263 = "26.3"
@@ -42,24 +44,23 @@ const (
 	ClickHouse267 = "26.7"
 	// ClickHouse268 is the measured ClickHouse 26.8 release line.
 	//
-	// Measured on 26.8.2.7 against the preset the cell declares: 54 rows, 34
-	// agreements, 0 disagreements, and the cell's floor of 34 met
-	// (stokaro/ptah#2802).
+	// Measured on 26.8.2.7 against ClickHouse2411: 54 rows, 34 agreements, 0
+	// disagreements, and the cell's floor of 34 met (stokaro/ptah#2802).
 	ClickHouse268 = "26.8"
 	// ClickHouse269 is the measured ClickHouse 26.9 release line.
 	//
-	// Measured on 26.9.1.1629 against the preset the cell declares: 58 rows,
-	// 35 agreements, 0 disagreements, and the cell's floor of 35 met.
+	// Measured on 26.9.1.1629 against ClickHouse2411: 58 rows, 35 agreements,
+	// 0 disagreements, and the cell's floor of 35 met.
 	ClickHouse269 = "26.9"
 	// ClickHouse2610 is the measured ClickHouse 26.10 release line.
 	//
-	// Measured on 26.10.3.7 against the preset the cell declares: 149 rows, 99
-	// agreements, 0 disagreements, and the cell's floor of 99 met.
+	// Measured on 26.10.3.7 against ClickHouse2411: 149 rows, 99 agreements, 0
+	// disagreements, and the cell's floor of 99 met.
 	ClickHouse2610 = "26.10"
 	// ClickHouse2611 is the newest measured ClickHouse release line.
 	//
-	// Measured on 26.11.1.2942 against the preset the cell declares: 159 rows,
-	// 103 agreements, 0 disagreements, and the cell's floor of 103 met.
+	// Measured on 26.11.1.2942 against ClickHouse2411: 159 rows, 103
+	// agreements, 0 disagreements, and the cell's floor of 103 met.
 	// Declaring the line without this constant is what the probe refuses: a
 	// server past the newest measured line resolves as saturated, without this
 	// line's measurement behind its answer, and the probe exits non-zero rather

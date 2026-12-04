@@ -30,10 +30,13 @@ func clickHouse() descriptor.Dialect {
 
 		// SELECT version() answers a bare "26.7.3.19"; system.build_options
 		// reports VERSION_FULL "ClickHouse 26.7.3.19", which is the server
-		// naming itself. CHECK GRANT arrived in 24.11. A string with no
-		// readable version takes the lower arm: a database-realm cleanup that
-		// the CHECK GRANT key guards is one Ptah would rather decline than run
-		// on a privilege answer it could not obtain (stokaro/ptah#916).
+		// naming itself. CHECK GRANT arrived in 24.11, and 25.10 is the first
+		// release that evaluates the null-safe comparison in a table's stored
+		// expressions. A string with no readable version takes the lower arm:
+		// a database-realm cleanup that the CHECK GRANT key guards is one Ptah
+		// would rather decline than run on a privilege answer it could not
+		// obtain (stokaro/ptah#916), and a table that stores <=> is refused
+		// rather than planned for a server that may refuse its rows.
 		// Ptah models no identifier limit for ClickHouse.
 		Capabilities: descriptor.Capabilities{
 			DefaultPreset: "ClickHouse24",
@@ -43,6 +46,7 @@ func clickHouse() descriptor.Dialect {
 				Floor:  "ClickHouse24",
 				Steps: []descriptor.VersionStep{
 					{Min: "24.11", Preset: "ClickHouse2411"},
+					{Min: "25.10", Preset: "ClickHouse2510"},
 				},
 				Attribution: "measured-lines",
 				Measured:    capabilityline.ClickHouseMeasured(),
@@ -218,8 +222,9 @@ func clickHouse() descriptor.Dialect {
 		// MySQL's. A default reads every comparison and predicate without
 		// parentheses, and == as =, on 24.10 and 26.10. IS [NOT] DISTINCT
 		// FROM is read as 26.10 reads it: 24.10 answers a syntax error to IS
-		// DISTINCT FROM and refuses IS NOT DISTINCT FROM outside JOIN ON when
-		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
+		// DISTINCT FROM and evaluates IS NOT DISTINCT FROM only in JOIN ON,
+		// so the renderer refuses it in a stored expression below 25.10
+		// (capability.StoredNullSafeComparison). SHOW CREATE TABLE prints a table CHECK's
 		// condition without parentheses on 24.10 and 26.11, so the condition
 		// is read to the end of its element. A DEFAULT may open with an array
 		// literal, which SHOW CREATE TABLE prints for an Array column, and an

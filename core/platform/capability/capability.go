@@ -959,6 +959,29 @@ const (
 	// what gives that dialect a version ladder to have.
 	CheckGrantStatement Capability = "check_grant_statement"
 
+	// StoredNullSafeComparison marks a target where Ptah writes the null-safe
+	// comparison -- `a <=> b`, `a IS NOT DISTINCT FROM b` and the function
+	// isNotDistinctFrom(a, b) -- into an expression a table stores: a sorting,
+	// primary, partition or sampling key, a TTL, a skipping index, a CHECK,
+	// or a column DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL expression.
+	//
+	// It exists because ClickHouse before 25.10 accepts such a table and then
+	// evaluates the comparison nowhere but in JOIN ON. Measured on 24.10.4,
+	// 24.11.5, 25.3.14, 25.8.33 and 25.9.7: CREATE TABLE succeeds, and every
+	// INSERT then fails with `Code: 48 ... Function isNotDistinctFrom can be
+	// used only in the JOIN ON section` when the comparison is in a key, a
+	// DEFAULT, a MATERIALIZED column, a skipping index or a CHECK; a SELECT of
+	// an ALIAS column fails the same way, and a TTL ... WHERE fails at the
+	// merge. 25.10.7, 26.1.12, 26.3 and 26.11.9 create, fill and read the same
+	// tables. Without the key, the ClickHouse renderer refuses a stored
+	// expression that holds the comparison before any statement runs, rather
+	// than plan a table that takes no rows.
+	//
+	// Only the ClickHouse renderer reads it, and every other preset holds it:
+	// those engines evaluate the comparison where a table stores it, or refuse
+	// the statement that creates the table, which needs no refusal of Ptah's.
+	StoredNullSafeComparison Capability = "stored_null_safe_comparison"
+
 	// CatalogViewDependencies marks a catalog that names the tables a view
 	// reads, rather than leaving a caller to parse the view body for them.
 	//
@@ -2286,6 +2309,9 @@ var registry = map[Capability]spec{
 	CheckGrantStatement: {
 		doc: "a statement answering whether the connected account holds a privilege (ClickHouse CHECK GRANT)",
 	},
+	StoredNullSafeComparison: {
+		doc: "a key, TTL, skipping index, CHECK, column default or computed column may hold the null-safe comparison <=> or IS NOT DISTINCT FROM, and the table still takes rows (not ClickHouse before 25.10)",
+	},
 	CatalogViewDependencies: {
 		doc: "a catalog naming the tables a view reads (MySQL information_schema.VIEW_TABLE_USAGE)",
 	},
@@ -2843,6 +2869,7 @@ func buildMySQL84() Capabilities {
 		CatalogRecursiveCTE:             true,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            true,
 		RenameColumnClause:              true,
@@ -3175,6 +3202,7 @@ func buildMariaDB1011() Capabilities {
 		CatalogRecursiveCTE:             true,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              true,
@@ -3421,6 +3449,7 @@ func buildPostgres16() Capabilities {
 		CatalogRecursiveCTE:             true,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              true,
@@ -3805,15 +3834,18 @@ func buildClickHouse24() Capabilities {
 		// shape CockroachDB answers and the probe reads back out of
 		// pg_class.reloptions; `WITH (ttl_expiration_expression = ...)` is a
 		// syntax error here. Measured both ways on 26.7.3.19.
-		RowLevelTTL:                     false,
-		RowDeletionPolicy:               false,
-		RowDeletionPolicyEpochColumn:    false,
-		NamedNotNullConstraints:         false,
-		MigrationLockTimeout:            false,
-		MigrationStatementTimeout:       false,
-		TransactionalDDL:                false,
-		DDLInsideTransaction:            false,
-		CheckGrantStatement:             false,
+		RowLevelTTL:                  false,
+		RowDeletionPolicy:            false,
+		RowDeletionPolicyEpochColumn: false,
+		NamedNotNullConstraints:      false,
+		MigrationLockTimeout:         false,
+		MigrationStatementTimeout:    false,
+		TransactionalDDL:             false,
+		DDLInsideTransaction:         false,
+		CheckGrantStatement:          false,
+		// [StoredNullSafeComparison] is off below 25.10, where the comparison
+		// runs only in JOIN ON; [ClickHouse2510] turns it on.
+		StoredNullSafeComparison:        false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              true,
@@ -3924,7 +3956,7 @@ func buildClickHouse24() Capabilities {
 	})
 }
 
-// ClickHouse2411 is the preset for ClickHouse 24.11 and above.
+// ClickHouse2411 is the preset for ClickHouse 24.11 through 25.9.
 //
 // It differs from [ClickHouse24] in two keys, measured on the two lines the
 // matrix declares furthest apart. `CHECK GRANT SHOW DATABASES, SHOW TABLES ON
@@ -3934,8 +3966,11 @@ func buildClickHouse24() Capabilities {
 // refused on 26.3 and 26.9: `Cannot convert column 'n' from nullable type
 // Nullable(Int32) to non-nullable type Int32. Please specify DEFAULT expression
 // in ALTER MODIFY COLUMN statement`. The release in between that changed it is
-// unmeasured, so the lines from 24.11 are false on the conservative side. Every
-// other registered key answers identically on both.
+// unmeasured, so the lines from 24.11 are false on the conservative side.
+// [StoredNullSafeComparison] stays off, as on 24.10: 24.11.5, 25.3.14,
+// 25.8.33 and 25.9.7 accept a table that stores the comparison and refuse
+// every row, and [ClickHouse2510] is the step where it works. Every other
+// registered key answers identically on 24.10 and 26.7.
 func ClickHouse2411() Capabilities { return presetClickHouse2411() }
 
 var presetClickHouse2411 = sync.OnceValue(buildClickHouse2411)
@@ -3951,6 +3986,24 @@ func buildClickHouse2411() Capabilities {
 		// reads either key for ClickHouse.
 		With(CorrelatedSubqueries, true).
 		With(NonEquiJoins, true)
+}
+
+// ClickHouse2510 is the preset for ClickHouse 25.10 and above.
+//
+// It differs from [ClickHouse2411] in [StoredNullSafeComparison] alone.
+// 25.10.7, 26.1.12, 26.3 and 26.11.9 evaluate `<=>`, IS NOT DISTINCT FROM and
+// isNotDistinctFrom outside JOIN ON: a table that stores the comparison in its
+// sorting key, partition key, a DEFAULT, a MATERIALIZED or ALIAS column, a
+// skipping index, a CHECK or a TTL ... WHERE takes rows and reads them back.
+// 25.9.7 is the newest release measured to refuse the rows, so the step is
+// 25.10.
+func ClickHouse2510() Capabilities { return presetClickHouse2510() }
+
+var presetClickHouse2510 = sync.OnceValue(buildClickHouse2510)
+
+// buildClickHouse2510 builds the [ClickHouse2510] set; the preset builds it once and shares it.
+func buildClickHouse2510() Capabilities {
+	return ClickHouse2411().With(StoredNullSafeComparison, true)
 }
 
 // SQLite3 is the preset for SQLite 3.53 and newer, the line Ptah links. SQLite enforces CHECK
@@ -4061,6 +4114,7 @@ func buildSQLite3() Capabilities {
 		CatalogRecursiveCTE:             false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              true,
@@ -4400,6 +4454,7 @@ func buildSQLServer2022() Capabilities {
 		CatalogRecursiveCTE:             false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              false,
@@ -5052,6 +5107,7 @@ func buildOracle23() Capabilities {
 		// above that does not hold.
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
+		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		RenameColumnClause:              true,
@@ -5245,6 +5301,7 @@ func NamedPresets() []NamedPreset {
 		{"Postgres18", Postgres18()},
 		{"ClickHouse24", ClickHouse24()},
 		{"ClickHouse2411", ClickHouse2411()},
+		{"ClickHouse2510", ClickHouse2510()},
 		{"CockroachDB23", CockroachDB23()},
 		{"CockroachDB25", CockroachDB25()},
 		{"CockroachDB26", CockroachDB26()},

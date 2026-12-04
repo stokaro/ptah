@@ -1,0 +1,72 @@
+package capability_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/platform/capability"
+)
+
+// TestStoredNullSafeComparison_PresetValues pins the key on every preset
+// Ptah ships. Only the two ClickHouse presets below 25.10 lack it: those
+// servers accept a table that stores <=> and refuse every row, and the
+// ClickHouse renderer reads the key to refuse such a table first. Every other
+// preset holds it, so no other dialect's render changes. A preset added to
+// NamedPresets and left out of this table fails here, which is what makes its
+// value a decision rather than an inheritance nobody looked at.
+func TestStoredNullSafeComparison_PresetValues(t *testing.T) {
+	want := map[string]bool{
+		"MySQLLegacy":    true,
+		"MySQL8013":      true,
+		"MySQL8016":      true,
+		"MySQL8019":      true,
+		"MySQL8020":      true,
+		"MySQL8029":      true,
+		"MySQL84":        true,
+		"MariaDBLegacy":  true,
+		"MariaDB102":     true,
+		"MariaDB1011":    true,
+		"Postgres13":     true,
+		"Postgres14":     true,
+		"Postgres16":     true,
+		"Postgres17":     true,
+		"Postgres18":     true,
+		"ClickHouse24":   false,
+		"ClickHouse2411": false,
+		"ClickHouse2510": true,
+		"CockroachDB23":  true,
+		"CockroachDB25":  true,
+		"CockroachDB26":  true,
+		"CockroachDB263": true,
+		"YugabyteDB24":   true,
+		"YugabyteDB25":   true,
+		"SQLite324":      true,
+		"SQLite352":      true,
+		"SQLite3":        true,
+		"SQLServer2022":  true,
+		"Oracle21":       true,
+		"Oracle23":       true,
+	}
+	presets := capability.NamedPresets()
+	c := qt.New(t)
+	c.Assert(presets, qt.HasLen, len(want))
+	for _, preset := range presets {
+		t.Run(preset.Name, func(t *testing.T) {
+			c := qt.New(t)
+			holds, listed := want[preset.Name]
+			c.Assert(listed, qt.IsTrue, qt.Commentf("preset %s has no row here", preset.Name))
+			c.Assert(preset.Capabilities.Has(capability.StoredNullSafeComparison), qt.Equals, holds)
+		})
+	}
+}
+
+// TestClickHouse2510_DiffersFromClickHouse2411InOneKey pins the step: the
+// 25.10 preset is the 24.11 preset with the null-safe comparison allowed in a
+// stored expression, and nothing else.
+func TestClickHouse2510_DiffersFromClickHouse2411InOneKey(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(capability.ClickHouse2510(), qt.DeepEquals,
+		capability.ClickHouse2411().With(capability.StoredNullSafeComparison, true))
+	c.Assert(capability.ClickHouse2411().Has(capability.StoredNullSafeComparison), qt.IsFalse)
+}

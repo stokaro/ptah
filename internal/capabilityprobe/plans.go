@@ -24,6 +24,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys := withInvisibleIndexes(withEnforcementAndMatch(withDeferrableKeys(withComments, normalized), normalized), normalized)
 	withKeys = withTemporalKeys(withKeys, normalized)
 	withKeys = withVirtualGeneratedColumns(withKeys, normalized)
+	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withTypes := withTypeKeys(withSchemaChanges(withKeys, normalized), normalized)
 	withFamilies := withViewOptionKeys(withViewKeys(withSerialKeys(withIndexKeys(withQueryKeys(withTypes, normalized), normalized)), normalized), normalized)
 	withColumnFamilies := withPublicationKeys(withColumnFamilyKeys(withFamilies, normalized))
