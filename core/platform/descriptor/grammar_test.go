@@ -37,6 +37,7 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			},
 			ModifyRefusesReferences: true,
 			TypeArgumentsAreTypes:   true,
+			UnreadClauses:           []string{"SETTINGS", "STATISTICS"},
 		},
 		Constraints: descriptor.ConstraintGrammar{
 			Enforcement: descriptor.Enforcement{Checks: true, ForeignKeys: true, Once: true},
@@ -217,6 +218,16 @@ func TestNewRegistry_Grammar_FailurePath(t *testing.T) {
 			name:    "a sequence pseudocolumn stated twice",
 			dialect: with(func(g *descriptor.Grammar) { g.Columns.SequencePseudocolumns = []string{"NEXTVAL", "NEXTVAL"} }),
 			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: sequence pseudocolumn "NEXTVAL" is written twice`,
+		},
+		{
+			name:    "an unread column clause in lower case",
+			dialect: with(func(g *descriptor.Grammar) { g.Columns.UnreadClauses = []string{"settings"} }),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: unread column clause "settings" is not one upper-case word`,
+		},
+		{
+			name:    "an unread column clause stated twice",
+			dialect: with(func(g *descriptor.Grammar) { g.Columns.UnreadClauses = []string{"SETTINGS", "SETTINGS"} }),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: unread column clause "SETTINGS" is written twice`,
 		},
 		{
 			name:    "a next value clause in lower case",

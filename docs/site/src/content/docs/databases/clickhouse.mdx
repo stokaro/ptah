@@ -402,6 +402,11 @@ order the server prints them; 24.10 refuses a `COMMENT` written after a `TTL`:
 n Int32 DEFAULT 1 COMMENT 'n' CODEC(ZSTD(1)) TTL d + INTERVAL 1 DAY
 ```
 
+A `CODEC` or a `TTL` ends the default or the `MATERIALIZED`, `ALIAS` or
+`EPHEMERAL` expression written before it, with or without parentheses. A column's
+`SETTINGS (...)` and `STATISTICS(...)` are not read, and a SQL schema file that
+writes either is refused.
+
 A SQL file states every column's clauses, so a column written without one has
 none. A plan removes a codec or a TTL the file leaves out, as it removes a column
 comment. Each clause changes in place and keeps the column's type, default,

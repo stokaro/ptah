@@ -185,6 +185,14 @@ type ColumnGrammar struct {
 	// and an operator may follow it. Without it a `[` after an operand ends
 	// the default, and the column definition is refused there.
 	ElementAccess bool `json:"element_access,omitempty"`
+	// UnreadClauses are the words that open a column clause the parser does
+	// not read, such as ClickHouse's SETTINGS and STATISTICS, each one
+	// upper-case word. The column definition is refused at the word, and a
+	// default, a computed expression or an owner's column option written
+	// before it ends there. Without them the word is read into an expression
+	// written without parentheses before it: `DEFAULT 1 + 1 SETTINGS (...)`
+	// would keep the clause as part of the default.
+	UnreadClauses []string `json:"unread_clauses,omitempty"`
 	// GroupedTupleRefusal says why a default, or the expression of a computed
 	// column, that writes a tuple as a list in a group of its own, as in
 	// ((1, 2)) or a IN ((1, 2)), is refused, for an engine whose releases read
@@ -815,7 +823,8 @@ func (d Dialect) validateGrammar() error {
 }
 
 // validateColumnGrammar checks the niladic function names, the computed
-// kinds, the relative time literals and the column constraint kinds.
+// kinds, the relative time literals, the unread clauses and the column
+// constraint kinds.
 func validateColumnGrammar(grammar Grammar) error {
 	if err := validateFunctionNames("niladic function", grammar.Columns.NiladicFunctions); err != nil {
 		return err
@@ -830,6 +839,9 @@ func validateColumnGrammar(grammar Grammar) error {
 		return err
 	}
 	if err := validateClause("next value clause", grammar.Columns.NextValueClause); err != nil {
+		return err
+	}
+	if err := validateFunctionNames("unread column clause", grammar.Columns.UnreadClauses); err != nil {
 		return err
 	}
 	computed := make([]string, len(grammar.Columns.ComputedKinds))

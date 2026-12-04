@@ -3272,10 +3272,17 @@ func columnClauseStart(word string) bool {
 }
 
 // opensColumnClause reports whether word opens a column clause on the
-// dialect being read: one [columnClauseStart] names, or a computed kind the
-// dialect's grammar states.
+// dialect being read: one [columnClauseStart] names, a computed kind the
+// dialect's grammar states, or a word of its
+// [descriptor.ColumnGrammar.UnreadClauses], which the column definition then
+// refuses as an unsupported column attribute.
 func (p *Parser) opensColumnClause(word string) bool {
 	if _, computed := p.computedKind(word); computed {
+		return true
+	}
+	if slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
+		return strings.EqualFold(clause, word)
+	}) {
 		return true
 	}
 	return columnClauseStart(word)
@@ -5095,12 +5102,17 @@ func (p *Parser) defaultContinues() bool {
 
 // currentIsColumnPart reports whether the token at the cursor belongs to the
 // column rather than to a default expression that holds a complete operand:
-// a word that opens a column clause, or a version gate the dialect executes.
+// a word that opens a column clause, a word that opens a column option an
+// owner of the dialect claims, or a version gate the dialect executes. Read
+// into the default, ClickHouse's CODEC and TTL in `DEFAULT 1 + 1 CODEC(ZSTD)`
+// would leave the column without them, and the refusal of MySQL's `DEFAULT
+// now() + 1 ON UPDATE CURRENT_TIMESTAMP` would write ON UPDATE inside the
+// parentheses it asks for.
 func (p *Parser) currentIsColumnPart() bool {
 	if isVersionGate(p.current) {
 		return true
 	}
-	return p.current.Type == lexer.TokenIdentifier && p.opensColumnClause(p.current.Value)
+	return p.opensNextOption(sqlext.ColumnOption)
 }
 
 // isVersionGate reports whether token is a MySQL `/*!NNNNN ... */` or a MariaDB
