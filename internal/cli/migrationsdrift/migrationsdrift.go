@@ -1015,7 +1015,7 @@ func writeStatements(b *strings.Builder, document Document) {
 }
 
 func shutdownObservability(runtime *cliobs.Runtime) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cliobs.ShutdownTimeout)
 	defer cancel()
 	if err := runtime.Shutdown(ctx); err != nil {
 		runtime.Logger().Warn("failed to shut down observability", "error", err)

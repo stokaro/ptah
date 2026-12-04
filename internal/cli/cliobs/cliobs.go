@@ -38,6 +38,12 @@ const (
 	logFormatJSON = "json"
 )
 
+// ShutdownTimeout is how long a command gives [Runtime.Shutdown] after the run
+// to flush what it observed. The trace exporter's retries of a failed export end
+// inside it, so a receiver that keeps refusing is reported with its cause, not
+// cut off by this deadline.
+const ShutdownTimeout = 5 * time.Second
+
 var globalStateMu sync.Mutex
 
 // Options configures command observability.

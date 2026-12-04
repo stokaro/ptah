@@ -48,7 +48,7 @@ func startOTel(ctx context.Context, opts Options) (migrator.Observer, func(conte
 		return nil, nil, nil
 	}
 	otel.SetErrorHandler(warnHandler{})
-	exporter, err := otlptracehttp.New(ctx)
+	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithRetry(exportRetry()))
 	if err != nil {
 		return nil, nil, fmt.Errorf("initialize OTLP trace exporter: %w", err)
 	}
@@ -69,6 +69,21 @@ func startOTel(ctx context.Context, opts Options) (migrator.Observer, func(conte
 		defer otel.SetTracerProvider(previousProvider)
 		return provider.Shutdown(ctx)
 	}, nil
+}
+
+// exportRetry is the exporter's retry policy for a transient failure -- a
+// refused connection, a reset, a 503. The SDK default retries for a minute, so
+// the export that Shutdown flushes outlasts ShutdownTimeout: Shutdown returns
+// "context deadline exceeded" and the refused connection never reaches the log.
+// This budget ends a second before that deadline, which leaves the last attempt
+// and the error handler time to finish.
+func exportRetry() otlptracehttp.RetryConfig {
+	return otlptracehttp.RetryConfig{
+		Enabled:         true,
+		InitialInterval: 500 * time.Millisecond,
+		MaxInterval:     2 * time.Second,
+		MaxElapsedTime:  ShutdownTimeout - time.Second,
+	}
 }
 
 // endpointSet reports whether an endpoint variable holds a value. A value of
