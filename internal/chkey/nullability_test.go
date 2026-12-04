@@ -264,42 +264,50 @@ func TestNullSources_HappyPath(t *testing.T) {
 	}
 }
 
-// A MergeTree table that relies on the server's merge_tree default for
-// allow_nullable_key reads with the setting stated, and any other table reads
-// with its settings as written. The table holds id Int32, d Nullable(Date) and
-// n Nullable(Int32).
-func TestWithServerNullableKey_HappyPath(t *testing.T) {
+// A MergeTree table depends on the server's default for allow_nullable_key
+// where it states no value of its own and its key holds an element that can be
+// NULL: a Nullable column as an element, read under a function that passes its
+// NULL, or a function that introduces NULL. One whose key absorbs NULL, holds
+// no Nullable column, or that states the setting either way does not.
+func TestDependsOnServerNullableKey(t *testing.T) {
 	nullable := map[string]bool{"id": false, "d": true, "n": true}
 	tests := []struct {
 		name, settings, orderBy string
-		serverDefault           bool
-		want                    string
+		want                    bool
 	}{
-		{name: "a Nullable column as an element", settings: "index_granularity = 8192", orderBy: "id, d", serverDefault: true,
-			want: "index_granularity = 8192, allow_nullable_key = 1"},
-		{name: "a Nullable column under a function", settings: "index_granularity = 8192", orderBy: "id, toYYYYMM(d)", serverDefault: true,
-			want: "index_granularity = 8192, allow_nullable_key = 1"},
-		{name: "an element that introduces NULL", settings: "index_granularity = 8192", orderBy: "id, nullIf(id, 0)", serverDefault: true,
-			want: "index_granularity = 8192, allow_nullable_key = 1"},
-		{name: "no other setting", orderBy: "id, d", serverDefault: true, want: "allow_nullable_key = 1"},
-		{name: "NULL absorbed", settings: "index_granularity = 8192", orderBy: "id, ifNull(n, 0)", serverDefault: true,
-			want: "index_granularity = 8192"},
-		{name: "no Nullable column in the key", settings: "index_granularity = 8192", orderBy: "id", serverDefault: true,
-			want: "index_granularity = 8192"},
-		{name: "the table states it on", settings: "allow_nullable_key = 1", orderBy: "id, d", serverDefault: true,
-			want: "allow_nullable_key = 1"},
-		{name: "the table states it off", settings: "allow_nullable_key = 0", orderBy: "id, d", serverDefault: true,
-			want: "allow_nullable_key = 0"},
-		{name: "the server default is off", settings: "index_granularity = 8192", orderBy: "id, d",
-			want: "index_granularity = 8192"},
+		{name: "a Nullable column as an element", settings: "index_granularity = 8192", orderBy: "id, d", want: true},
+		{name: "a Nullable column under a function", settings: "index_granularity = 8192", orderBy: "id, toYYYYMM(d)", want: true},
+		{name: "an element that introduces NULL", settings: "index_granularity = 8192", orderBy: "id, nullIf(id, 0)", want: true},
+		{name: "no setting at all", orderBy: "id, d", want: true},
+		{name: "NULL absorbed", settings: "index_granularity = 8192", orderBy: "id, ifNull(n, 0)", want: false},
+		{name: "no Nullable column in the key", settings: "index_granularity = 8192", orderBy: "id", want: false},
+		{name: "the table states it on", settings: "allow_nullable_key = 1", orderBy: "id, d", want: false},
+		{name: "the table states it off", settings: "allow_nullable_key = 0", orderBy: "id, d", want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := chkey.WithServerNullableKey(test.settings, test.orderBy, nullable, test.serverDefault)
+			got := chkey.DependsOnServerNullableKey(test.settings, test.orderBy, nullable)
 
 			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// The setting is appended after the ones the table states, and stands alone
+// where the table states none.
+func TestWithNullableKey(t *testing.T) {
+	tests := []struct{ name, settings, want string }{
+		{name: "after other settings", settings: "index_granularity = 8192", want: "index_granularity = 8192, allow_nullable_key = 1"},
+		{name: "no other setting", settings: "", want: "allow_nullable_key = 1"},
+		{name: "blank settings", settings: "  ", want: "allow_nullable_key = 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(chkey.WithNullableKey(test.settings), qt.Equals, test.want)
 		})
 	}
 }

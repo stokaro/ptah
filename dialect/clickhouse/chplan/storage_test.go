@@ -391,7 +391,9 @@ func TestStoragePlanTurnsAllowNullableKeyOffWhereTheKeyHoldsNoNull(t *testing.T)
 		{name: "the new key drops the Nullable column", after: func(v *chschema.DesiredTable) {
 			v.OrderBy.Value, v.Settings.Value = "a", "merge_with_ttl_timeout = 100"
 		}},
-		{name: "the setting stays on", after: func(v *chschema.DesiredTable) { v.Settings.Value = "allow_nullable_key = 1, merge_with_ttl_timeout = 100" }},
+		{name: "the setting stays on", after: func(v *chschema.DesiredTable) {
+			v.Settings.Value = "allow_nullable_key = 1, merge_with_ttl_timeout = 100"
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

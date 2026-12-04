@@ -4055,24 +4055,30 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 		return &ast.DefaultValue{Expression: value + "()"}, nil
 	}
 
-	// Handle PostgreSQL array literals like ARRAY[]::TEXT[]
 	if upperValue == "ARRAY" {
-		if p.target.known && !p.target.grammar.Columns.ArrayConstructors {
-			return nil, ptaherr.At(start, fmt.Errorf("%s has no ARRAY[...] constructor", p.dialect))
-		}
-		pArrayLiteral, err := p.parseArrayLiteral(value)
-		if err != nil {
-			return nil, err
-		}
-		if pArrayLiteral == nil {
-			return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '[' after ARRAY"))
-		}
-
-		return &ast.DefaultValue{Expression: *pArrayLiteral}, nil
+		return p.arrayConstructorDefault(start, value)
 	}
 
 	// Regular identifier/keyword
 	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+}
+
+// arrayConstructorDefault reads a default that opens with the word ARRAY,
+// which value holds and start locates, as a PostgreSQL array constructor such
+// as ARRAY[]::TEXT[]. A grammar that declares no constructor
+// ([descriptor.ColumnGrammar.ArrayConstructors]) refuses it at the word.
+func (p *Parser) arrayConstructorDefault(start int, value string) (*ast.DefaultValue, error) {
+	if p.target.known && !p.target.grammar.Columns.ArrayConstructors {
+		return nil, ptaherr.At(start, fmt.Errorf("%s has no ARRAY[...] constructor", p.dialect))
+	}
+	pArrayLiteral, err := p.parseArrayLiteral(value)
+	if err != nil {
+		return nil, err
+	}
+	if pArrayLiteral == nil {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '[' after ARRAY"))
+	}
+	return &ast.DefaultValue{Expression: *pArrayLiteral}, nil
 }
 
 // sequenceReferenceTokens returns how many tokens the default at the cursor

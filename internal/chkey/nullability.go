@@ -107,64 +107,73 @@ type nullReach struct {
 func (r *nullReach) read(tokens []lexer.Token) {
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
-		if token.MatchOperatorValue("(") {
+		switch {
+		case token.MatchOperatorValue("("):
+			// The tokens inside the group are read as the loop goes on,
+			// unless IS [NOT] NULL tests the whole group.
 			if end := closingParenthesis(tokens, i); end >= 0 {
 				if tested := nullTestEnd(tokens, end+1); tested >= 0 {
 					i = tested
 				}
 			}
-			continue
+		case !isIdentifier(token) && !strings.EqualFold(token.Value, "NULL"):
+		case i+1 < len(tokens) && tokens[i+1].MatchOperatorValue("("):
+			i = r.readCall(tokens, i)
+		default:
+			i = r.readName(tokens, i)
 		}
-		if !isIdentifier(token) && !strings.EqualFold(token.Value, "NULL") {
-			continue
-		}
-		if i+1 >= len(tokens) || !tokens[i+1].MatchOperatorValue("(") {
-			if tested := nullTestEnd(tokens, i+1); tested >= 0 {
-				i = tested
-				continue
-			}
-			if strings.EqualFold(token.Value, "NULL") && token.Type != lexer.TokenString {
-				r.sources = append(r.sources, token.Value)
-			} else if name, found := r.known[unquote(token.Value)]; found {
-				r.columns[name] = true
-			}
-			continue
-		}
-		end := closingParenthesis(tokens, i+1)
-		if end < 0 {
-			end = len(tokens)
-		}
-		if tested := nullTestEnd(tokens, end+1); tested >= 0 {
-			i = tested
-			continue
-		}
-		name := strings.ToLower(token.Value)
-		if name == "nullif" || name == "tonullable" || name == "nullable" || strings.HasSuffix(name, "ornull") {
-			r.sources = append(r.sources, token.Value)
-			i = end
-			continue
-		}
-		arguments := listElements(tokens[i+2 : end])
-		if last := len(arguments) - 1; name == "cast" && last > 0 && len(arguments[last]) == 1 && nullableTypeName(arguments[last][0]) {
-			// CAST(x, 'Nullable(T)') names the type as a string.
-			r.sources = append(r.sources, arguments[last][0].Value)
-			i = end
-			continue
-		}
-		// passing counts the arguments, from the last, whose NULL reaches
-		// the call's result.
-		passing := len(arguments)
-		switch name {
-		case "isnull", "isnotnull", "assumenotnull":
-			passing = 0
-		case "ifnull", "coalesce":
-			passing = min(passing, 1)
-		}
-		for _, argument := range arguments[len(arguments)-passing:] {
-			r.read(argument)
-		}
-		i = end
 	}
+}
+
+// readName reads the name or the NULL at tokens[i], and returns the index of
+// the last token it took.
+func (r *nullReach) readName(tokens []lexer.Token, i int) int {
+	if tested := nullTestEnd(tokens, i+1); tested >= 0 {
+		return tested
+	}
+	token := tokens[i]
+	if strings.EqualFold(token.Value, "NULL") && token.Type != lexer.TokenString {
+		r.sources = append(r.sources, token.Value)
+	} else if name, found := r.known[unquote(token.Value)]; found {
+		r.columns[name] = true
+	}
+	return i
+}
+
+// readCall reads the call whose name is tokens[i], and returns the index of
+// the last token it took.
+func (r *nullReach) readCall(tokens []lexer.Token, i int) int {
+	end := closingParenthesis(tokens, i+1)
+	if end < 0 {
+		end = len(tokens)
+	}
+	if tested := nullTestEnd(tokens, end+1); tested >= 0 {
+		return tested
+	}
+	name := strings.ToLower(tokens[i].Value)
+	if name == "nullif" || name == "tonullable" || name == "nullable" || strings.HasSuffix(name, "ornull") {
+		r.sources = append(r.sources, tokens[i].Value)
+		return end
+	}
+	arguments := listElements(tokens[i+2 : end])
+	if last := len(arguments) - 1; name == "cast" && last > 0 && len(arguments[last]) == 1 && nullableTypeName(arguments[last][0]) {
+		// CAST(x, 'Nullable(T)') names the type as a string.
+		r.sources = append(r.sources, arguments[last][0].Value)
+		return end
+	}
+	// passing counts the arguments, from the last, whose NULL reaches the
+	// call's result.
+	passing := len(arguments)
+	switch name {
+	case "isnull", "isnotnull", "assumenotnull":
+		passing = 0
+	case "ifnull", "coalesce":
+		passing = min(passing, 1)
+	}
+	for _, argument := range arguments[len(arguments)-passing:] {
+		r.read(argument)
+	}
+	return end
 }
 
 // nullableTypeName reports whether token is a string that names a type that
@@ -261,16 +270,6 @@ func KeyHoldsNull(orderBy string, nullable map[string]bool) bool {
 // and takes it from the server's merge_tree default: settings names no
 // allow_nullable_key, and the key holds an element that can be NULL
 // ([KeyHoldsNull]).
-func DependsOnServerNullableKey(settings, orderBy string, nullable map[string]bool) bool {
-	_, stated := nullableKeySetting(settings)
-	return !stated && KeyHoldsNull(orderBy, nullable)
-}
-
-// WithServerNullableKey returns settings, the SETTINGS clause a MergeTree
-// table states, with `allow_nullable_key = 1` appended where the table
-// depends on the server's merge_tree default for it
-// ([DependsOnServerNullableKey]) and serverDefault reports that default on.
-// Any other table gets settings back unchanged.
 //
 // Measured on 26.3 with `<merge_tree><allow_nullable_key>1</allow_nullable_key>`
 // in the server configuration, a table created with a Nullable key element
@@ -278,11 +277,16 @@ func DependsOnServerNullableKey(settings, orderBy string, nullable map[string]bo
 // system.tables.engine_full, while the same CREATE TABLE fails on a server
 // without the default. Stating the setting makes the dependency part of the
 // table's description, so a description read from such a server creates the
-// table on any server, and a declaration that states it compares unchanged.
-func WithServerNullableKey(settings, orderBy string, nullable map[string]bool, serverDefault bool) string {
-	if !serverDefault || !DependsOnServerNullableKey(settings, orderBy, nullable) {
-		return settings
-	}
+// table on any server, and a declaration that states it compares unchanged
+// ([WithNullableKey]).
+func DependsOnServerNullableKey(settings, orderBy string, nullable map[string]bool) bool {
+	_, stated := nullableKeySetting(settings)
+	return !stated && KeyHoldsNull(orderBy, nullable)
+}
+
+// WithNullableKey returns settings, the body of a SETTINGS clause, with
+// `allow_nullable_key = 1` appended.
+func WithNullableKey(settings string) string {
 	if strings.TrimSpace(settings) == "" {
 		return "allow_nullable_key = 1"
 	}
