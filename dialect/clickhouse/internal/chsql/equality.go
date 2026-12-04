@@ -1,8 +1,8 @@
 // Package chsql shares ClickHouse storage expression comparisons and the rules
 // of in-place storage changes between the owning comparator, planner, renderer
 // and reversal. It does not assert general SQL equivalence; only token spacing,
-// outer key-list grouping, the order of table settings and the grouping and
-// INTERVAL spelling of TTL rules are normalized.
+// outer key-list grouping, the order of table settings, and the grouping,
+// INTERVAL spelling and action keywords of TTL rules are normalized.
 package chsql
 
 import (

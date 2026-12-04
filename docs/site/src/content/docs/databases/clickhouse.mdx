@@ -466,10 +466,22 @@ as `toIntervalDay(1)` and drops the `DELETE` of a rule that names no other
 action. Each rule's expression and its `WHERE` condition are compared as the
 operations they group, the way a default is. So
 `d + INTERVAL 1 SECOND + INTERVAL 30 MINUTE DELETE` and the stored
-`(d + toIntervalSecond(1)) + toIntervalMinute(30)` are one rule. A rule with
-another action, such as `TO DISK`, `TO VOLUME`, `RECOMPRESS` or `GROUP BY`, is
-compared as written. Write it as `SHOW CREATE TABLE` prints it, or every plan
-changes the TTL again.
+`(d + toIntervalSecond(1)) + toIntervalMinute(30)` are one rule.
+
+The other actions compare as the server stores them too, so
+`d + INTERVAL 3 DAY to disk 'default'` and the stored
+`d + toIntervalDay(3) TO DISK 'default'` are one rule:
+
+- `TO DISK` and `TO VOLUME` compare by the name they give.
+- `RECOMPRESS` compares by its codec as written. A codec name keeps its case,
+  since ClickHouse 24.10 accepts `ZSTD` and refuses `zstd`.
+- `GROUP BY` compares by each key and each `SET` expression, read as
+  operations. `GROUP BY (a, b)` is one key, a tuple, and `GROUP BY a, b` is
+  two.
+
+A rule whose expression holds something the comparison does not read, listed
+under the defaults below, is compared as written. Write it as
+`SHOW CREATE TABLE` prints it, or every plan changes the TTL again.
 
 Each changed clause is one statement, outside a transaction. Settings the
 change sets come first, then the sorting key, the sampling key and TTL, and
