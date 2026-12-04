@@ -133,17 +133,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The patch below is in the cache key: it changes the runtime, and so the
-      # build ID of every package that links it. Restored from a stock-runtime
-      # cache, the job would rebuild the whole graph on every run.
+      # Same cache arrangement as windows-unit-tests below: restored on every
+      # ref, saved from `master` only, under a key of its own.
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            scripts/go-runtime-patch/cl828724.patch
+          cache: false
+
+      - name: Locate the Go caches
+        shell: bash
+        run: |
+          {
+            echo "GO_BUILD_CACHE=$(go env GOCACHE)"
+            echo "GO_MOD_CACHE=$(go env GOMODCACHE)"
+          } >>"$GITHUB_ENV"
+
+      - name: Restore the Go caches
+        id: go-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.GO_BUILD_CACHE }}
+            ${{ env.GO_MOD_CACHE }}
+          key: go-windows-publication-${{ runner.os }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('scripts/go-runtime-patch/cl828724.patch') }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-windows-publication-${{ runner.os }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('scripts/go-runtime-patch/cl828724.patch') }}-
 
       - name: Install dependencies
         run: go mod download
@@ -181,6 +197,17 @@ jobs:
         # whose -run matches nothing -- while running none of them.
         run: go test -v -count=1 ./internal/atlasurl ./internal/atlasschema ./internal/cli/atlas/internal/schematests -run '^(TestSameDatabaseEndpoint_|TestMayAddressSameDatabase_|TestSimulateOnDev_|TestSchemaPlanValidate)' -timeout 5m
 
+      # Runs after a failed test run too, so a cache built by a long job is kept.
+      # Skipped on an exact hit, where the entry already exists.
+      - name: Save the Go caches
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.GO_BUILD_CACHE }}
+            ${{ env.GO_MOD_CACHE }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
   windows-unit-tests:
     name: windows-unit-tests
     needs: scope
@@ -196,23 +223,46 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # The Go caches are saved from `master` only, in the step after the
+      # tests. A pull request reads them and writes nothing: a pull request's
+      # entry is readable by that pull request alone, and its 1 GB crowds the
+      # repository's 10 GB cache limit until the entry `master` saved is evicted
+      # and every new pull request builds the Windows graph from scratch.
+      # `setup-go` cannot do this (`cache: true` saves on every ref and has no
+      # restore-keys), so the restore and the save are separate steps.
+      #
       # The patch below is in the cache key: it changes the runtime, and so the
       # build ID of every package that links it. Restored from a stock-runtime
-      # cache, the job would rebuild the whole graph on every run.
-      #
-      # This workflow file is in the key too, to keep it apart from
-      # windows-publication's. That job builds a fraction of the graph and
-      # finishes first, so with one key between them its cache wins the save
-      # and this job's save fails with "another job may be creating this cache".
+      # cache, the job would rebuild the whole graph on every run. The key
+      # prefix names this job, so the other Windows job never competes for the
+      # same key. `go.sum` is the last part of the key and not of the
+      # restore key: the build cache is content-addressed, so the newest entry
+      # saved under the same patch is a good start after a dependency change.
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            scripts/go-runtime-patch/cl828724.patch
-            .github/workflows/go-unit-tests.yml
+          cache: false
+
+      - name: Locate the Go caches
+        shell: bash
+        run: |
+          {
+            echo "GO_BUILD_CACHE=$(go env GOCACHE)"
+            echo "GO_MOD_CACHE=$(go env GOMODCACHE)"
+          } >>"$GITHUB_ENV"
+
+      - name: Restore the Go caches
+        id: go-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.GO_BUILD_CACHE }}
+            ${{ env.GO_MOD_CACHE }}
+          key: go-windows-unit-tests-${{ runner.os }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('scripts/go-runtime-patch/cl828724.patch') }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-windows-unit-tests-${{ runner.os }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('scripts/go-runtime-patch/cl828724.patch') }}-
 
       - name: Install dependencies
         run: go mod download
@@ -256,6 +306,17 @@ jobs:
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      # Runs after a failed test run too, so a cache built by a long job is kept.
+      # Skipped on an exact hit, where the entry already exists.
+      - name: Save the Go caches
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.GO_BUILD_CACHE }}
+            ${{ env.GO_MOD_CACHE }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   js-wasm-build:
     name: js-wasm-build
