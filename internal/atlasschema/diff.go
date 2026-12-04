@@ -939,12 +939,12 @@ func (d comparedDiff) plan(
 ) (atlasreport.SchemaDiff, *difftypes.SchemaDiff, error) {
 	respelled := *d.compared
 	spellings.Respell(&respelled)
-	changes, err := plannedDiffChanges(ctx, opts, &respelled, d.diff, dialect, d.planOptions)
+	changes, explaining, err := plannedDiffChanges(ctx, opts, &respelled, d.diff, dialect, d.planOptions)
 	if err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
 	}
 	report := d.report
-	report.Changes = changes
+	report.Changes, report.ExplainingLines = changes, explaining
 	return atlasreport.NewSchemaDiff(report), d.diff, nil
 }
 
@@ -1074,9 +1074,9 @@ func plannedDiffChanges(
 	compared, diff *difftypes.SchemaDiff,
 	dialect string,
 	planOptions planext.Options,
-) ([]atlasreport.SchemaChange, error) {
+) ([]atlasreport.SchemaChange, []int, error) {
 	if !diff.HasChanges() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// diff is compared with the diff policy applied, and says whether there is
 	// anything to plan. The plan is made from compared with the kinds the
@@ -1084,14 +1084,16 @@ func plannedDiffChanges(
 	// changes again, and the statements open with a comment for each.
 	changes, plan, err := planChanges(ctx, opts.Runtime, compared, dialect, planOptions)
 	if err != nil {
-		return nil, fmt.Errorf("generate schema diff SQL: %w", err)
+		return nil, nil, fmt.Errorf("generate schema diff SQL: %w", err)
 	}
-	if opts.ChangeComments {
-		if err := nameDiffChanges(changes, plan, dialect); err != nil {
-			return nil, fmt.Errorf("generate schema diff SQL: %w", err)
-		}
+	if !opts.ChangeComments {
+		return changes, nil, nil
 	}
-	return changes, nil
+	explaining, err := nameDiffChanges(changes, plan, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate schema diff SQL: %w", err)
+	}
+	return changes, explaining, nil
 }
 
 // planChanges plans compared and returns its statements, with the plan that
@@ -1120,13 +1122,20 @@ func planChanges(
 }
 
 // nameDiffChanges writes the comment that names each change on the first statement
-// its node renders, as a migration file does.
-func nameDiffChanges(changes []atlasreport.SchemaChange, plan planner.RenderedPlan, dialect string) error {
+// its node renders, as a migration file does. It returns, at the index of each
+// change, how many of the comment lines the change's statement opens with
+// explain it, which go below that comment; see [atlaschange.Explanation].
+func nameDiffChanges(changes []atlasreport.SchemaChange, plan planner.RenderedPlan, dialect string) ([]int, error) {
 	planned, err := plan.PlannedStatements()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	fragments, err := plan.Result.SQLFragments()
+	if err != nil {
+		return nil, err
 	}
 	names := atlaschange.For(dialect).Forward(plan.Request.Nodes)
+	explaining := make([]int, len(changes))
 	heading := -1
 	at := 0
 	for _, piece := range planned {
@@ -1135,11 +1144,12 @@ func nameDiffChanges(changes []atlasreport.SchemaChange, plan planner.RenderedPl
 		}
 		if at < len(changes) && piece.Node >= 0 && piece.Node != heading {
 			changes[at].Comment = names[piece.Node]
+			_, explaining[at] = atlaschange.Explanation(plan.Request.Nodes, fragments, heading+1, piece.Node)
 			heading = piece.Node
 		}
 		at++
 	}
-	return nil
+	return explaining, nil
 }
 
 // compareDiffSides runs the comparison on conn when there is one, and offline

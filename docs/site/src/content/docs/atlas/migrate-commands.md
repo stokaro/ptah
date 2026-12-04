@@ -1637,8 +1637,7 @@ A statement can leave out a declaration the engine has no clause for, such as a
 MySQL table option on SQLite. `migrate diff` prints one warning on standard
 error for each, as the native commands do:
 `warning: sqlite: table t: table option ENGINE=InnoDB was skipped (unsupported)`.
-The file carries no comment for it, because every comment in the file is a
-change heading in the community binary's words.
+The file carries no comment for it; the warning is the only report.
 
 In a native Atlas directory the `sql` template helper writes the comment with
 its first letter in upper case, `-- Create "owners" table`, as the community
@@ -1654,6 +1653,19 @@ its own, with no change comment above it, so it never reads as part of the
 change after it. It ends its line, so a `--format` template that writes the
 statements on one line, such as `{{ range .Changes }}{{ .Cmd }}; {{ end }}`,
 does not turn the statement after it into part of the comment.
+
+A comment that explains the statement after it goes under that statement's
+change comment and stays part of the statement. On ClickHouse the comment above
+an `ADD CONSTRAINT` of a `CHECK`, which says which rows the constraint checks,
+is one. `schema diff` and `schema apply` place it the same way:
+
+```sql
+SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);
+-- Modify "t" table
+-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it; a SELECT ahead of it and one after it scan t for held rows the CHECK refuses
+ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0);
+SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);
+```
 
 Views, routines, triggers, sequences, roles and the objects of a feature owner,
 which the community binary does not plan, follow the same pattern: `create "v"

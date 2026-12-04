@@ -138,6 +138,43 @@ func TestSchemaApplyTemplateExtensions_HappyPath(t *testing.T) {
 	c.Assert(out.String(), qt.Equals, "-- Create \"users\" table\nCREATE TABLE \"users\" (\"id\" integer);\n")
 }
 
+// TestSchemaApplyTemplateExtensions_ExplainingLines_HappyPath pins Ptah's own
+// `sql` helper on a statement that opens with a note and a line explaining it:
+// the explaining line is below the change's name, the note above it. Without
+// the count both stay above the name.
+func TestSchemaApplyTemplateExtensions_ExplainingLines_HappyPath(t *testing.T) {
+	const skip = "-- SKIP: DROP COLUMN of t.w omitted by diff policy (skip: drop_column)\n"
+	const explained = "-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it\n"
+	const add = "ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0)"
+	tests := []struct {
+		name       string
+		explaining []int
+		want       string
+	}{
+		{name: "a count", explaining: []int{1}, want: skip + "-- Modify \"t\" table\n" + explained + add + ";\n"},
+		{name: "no count", want: skip + explained + "-- Modify \"t\" table\n" + add + ";\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(atlasreport.TemplateExtensionsEnvVar, "1")
+			report := atlasreport.NewSchemaApply(atlasreport.SchemaApplyOptions{
+				Driver:          "clickhouse",
+				DryRun:          true,
+				Statements:      []string{skip + explained + add},
+				Comments:        []string{`modify "t" table`},
+				ExplainingLines: test.explaining,
+			})
+			var out bytes.Buffer
+
+			err := atlasreport.WriteSchemaApply(&out, `{{ sql . }}`, report)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(out.String(), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestSchemaApplyTemplateExtensions_FailurePath refuses a malformed value of
 // the variable before any template is parsed, and refuses a call of `sql`
 // with too many arguments without writing what came before it.

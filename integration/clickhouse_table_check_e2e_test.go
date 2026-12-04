@@ -638,3 +638,75 @@ func TestPlanClickHouseTableChecks_CompatMigrateDiffReadsTheOptOut(t *testing.T)
 		})
 	}
 }
+
+// namedCheck is the plan text that adds CHECK t_held to table t, as
+// ptah-compat writes it under the comment naming the change: the scan ahead
+// of the ADD, the comment, the note explaining the ADD, the ADD and the scan
+// after it. modify is the comment as the layout spells it.
+func namedCheck(modify string) string {
+	return heldRowScan("t_held", "v > 0") + "-- " + modify + " \"t\" table\n" + addedCheck("t_held", "v > 0")
+}
+
+// TestPlanClickHouseTableChecks_CompatWritesTheNoteUnderItsChange plans the
+// CHECK t_held onto table t through ptah-compat schema diff and schema apply
+// --dry-run. Each writes the note of the ADD CONSTRAINT under the comment
+// naming the change, next to the statement the note explains.
+func TestPlanClickHouseTableChecks_CompatWritesTheNoteUnderItsChange(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		for _, verb := range []struct {
+			name string
+			args []string
+		}{
+			{name: "schema diff", args: []string{"schema", "diff", "--env", "local", "--from", "{url}", "--to", "file://schema.sql"}},
+			{name: "schema apply --dry-run", args: []string{"schema", "apply", "--env", "local", "--dry-run"}},
+		} {
+			t.Run(server.name+"/"+verb.name, func(t *testing.T) {
+				c := qt.New(t)
+				url := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				devURL := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				args := strings.Split(strings.ReplaceAll(strings.Join(verb.args, "\x00"), "{url}", url), "\x00")
+				_, err := connectDevDialect(c, url).ExecContext(c.Context(), createdT)
+				c.Assert(err, qt.IsNil)
+				dir := planningProject(c, url, devURL, checkedT, "")
+
+				planned := plannedChecks(c, clirun.Compat, dir, nil, args)
+
+				c.Assert(planned, qt.Contains, namedCheck("Modify"))
+			})
+		}
+	}
+}
+
+// TestPlanClickHouseTableChecks_CompatMigrateDiffWritesTheNoteUnderItsChange
+// writes a migration directory that creates table t, then has ptah-compat
+// migrate diff add the CHECK t_held to it, in the Atlas layout and in
+// golang-migrate's. The migration file writes the note of the ADD CONSTRAINT
+// under the comment naming the change, which golang-migrate's layout spells
+// as the change names it. It runs on the current line alone, for the reason
+// TestPlanClickHouseTableChecks_CompatMigrateDiffReadsTheOptOut gives.
+func TestPlanClickHouseTableChecks_CompatMigrateDiffWritesTheNoteUnderItsChange(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "atlas", want: namedCheck("Modify")},
+		{name: "golang-migrate", query: "?format=golang-migrate", want: namedCheck("modify")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			server := dbtarget.URL(c, dbtarget.ClickHouse)
+			url := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			devURL := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := planningProject(c, url, devURL, createdT, test.query)
+			initial := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, "migrate", "diff", "--env", "local", "init")
+			c.Assert(initial.ExitCode, qt.Equals, 0, historyComment(initial))
+			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(checkedT), 0o600), qt.IsNil)
+
+			planned := plannedChecks(c, clirun.Compat, dir, nil, []string{"migrate", "diff", "--env", "local", "add"})
+
+			c.Assert(planned, qt.Contains, test.want)
+		})
+	}
+}

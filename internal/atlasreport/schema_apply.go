@@ -38,6 +38,8 @@ type SchemaApply struct {
 	// helper reads them as when it indents them. It is unexported because
 	// the community binary has no such template member.
 	dialect string
+	// explaining is [SchemaApplyOptions.ExplainingLines].
+	explaining []int
 }
 
 // Env is the target of a `schema apply` report. It is the type of
@@ -96,6 +98,8 @@ type SchemaApplyOptions struct {
 	// Comments names the change of each statement of Statements, at the same
 	// index. Empty names no change.
 	Comments []string
+	// ExplainingLines is [SchemaDiffOptions.ExplainingLines] for Statements.
+	ExplainingLines []int
 }
 
 func NewSchemaApply(opts SchemaApplyOptions) SchemaApply {
@@ -105,7 +109,7 @@ func NewSchemaApply(opts SchemaApplyOptions) SchemaApply {
 			changes[i].Comment = opts.Comments[i]
 		}
 	}
-	report := SchemaApply{dialect: opts.Driver}
+	report := SchemaApply{dialect: opts.Driver, explaining: slices.Clone(opts.ExplainingLines)}
 	// A synced schema carries no environment on the community binary either:
 	// `{{ json . }}` there renders exactly `{"Changes":{}}` when there is
 	// nothing to apply, because the command returns before it fills the env
@@ -175,7 +179,7 @@ func schemaApplySQL(result SchemaApply, indent ...string) (string, error) {
 		return "", fmt.Errorf("unexpected number of arguments: %d", len(indent))
 	}
 	changes := append(slices.Clone(result.Changes.Applied), result.Changes.Pending...)
-	sql := schemaChangesSQLText(changes, capitalized, statementEnd(result.dialect))
+	sql := schemaChangesSQLText(changes, result.explaining, capitalized, statementEnd(result.dialect))
 	if len(indent) == 0 || indent[0] == "" || sql == "" {
 		return sql, nil
 	}

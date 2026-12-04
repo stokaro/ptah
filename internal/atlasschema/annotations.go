@@ -54,10 +54,10 @@ func WriteNamedUnitReports(out io.Writer, units []ApplyUnitReport, annotations [
 	for i, unit := range named {
 		switch {
 		case unit.Native == nil:
-			named[i].SQL = atlasreport.NameStatement(unit.Change, unit.SQL)
+			named[i].SQL = atlasreport.NameStatement(unit.Change, unit.SQL, unit.ExplainingLines)
 		case unit.Native.Text != "":
 			native := *unit.Native
-			native.Text = atlasreport.NameStatement(unit.Change, native.Text)
+			native.Text = atlasreport.NameStatement(unit.Change, native.Text, unit.ExplainingLines)
 			named[i].Native = &native
 		}
 	}

@@ -52,7 +52,7 @@ func planScopedRead(c *qt.C, read *catalog.Database, scope creationScope) (state
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: identifier.ForDialect(platform.Postgres)}
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Postgres, runtime))
 	var diagnostics bytes.Buffer
-	changes, err := inspectCreationPlan(runtime, desired, read, info, scope, &diagnostics)(context.Background())
+	changes, _, err := inspectCreationPlan(runtime, desired, read, info, scope, &diagnostics)(context.Background())
 	var cmds []string
 	for _, change := range changes {
 		cmds = append(cmds, change.Cmd)
@@ -186,7 +186,7 @@ func TestCreationPlanOf_ScopeFromTheRun(t *testing.T) {
 			var diagnostics bytes.Buffer
 			opts := InspectOptions{SQLCreationPlan: runtime, Schemas: test.schemas, Include: test.include, Exclude: test.exclude, Diagnostics: &diagnostics}
 
-			changes, err := creationPlanOf(opts, desired, read, info)(context.Background())
+			changes, _, err := creationPlanOf(opts, desired, read, info)(context.Background())
 
 			c.Assert(err, qt.IsNil)
 			var cmds []string
@@ -280,8 +280,8 @@ func TestInspectCreationPlan_PlansOnce(t *testing.T) {
 	var diagnostics bytes.Buffer
 	plan := inspectCreationPlan(runtime, desired, read, info, creationScope{describeSchemas: true, partial: true}, &diagnostics)
 
-	first, firstErr := plan(context.Background())
-	second, secondErr := plan(context.Background())
+	first, _, firstErr := plan(context.Background())
+	second, _, secondErr := plan(context.Background())
 
 	c.Assert(firstErr, qt.IsNil)
 	c.Assert(secondErr, qt.IsNil)

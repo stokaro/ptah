@@ -20,6 +20,8 @@ type ApplyUnitReport struct {
 	// above it. It is a display projection for the compatibility surface, which
 	// writes it through [WriteNamedUnitReports]; the JSON evidence does not carry it.
 	Change string `json:"-"`
+	// ExplainingLines is [PlanStatement.ExplainingLines] for this unit.
+	ExplainingLines int `json:"-"`
 	// Effects is [PlanStatement.Effects] for this unit: what it does to the
 	// objects it changes, and empty where the plan does not describe it.
 	Effects []planeffect.Effect `json:"effects,omitempty"`
@@ -84,11 +86,13 @@ func (p ApplyRuntimePlan) ReportUnits(ctx context.Context, runtime safety.Runtim
 		return nil, err
 	}
 	report := make([]ApplyUnitReport, len(units))
+	explaining := p.plan.ExplainingLines()
 	for i, unit := range units {
 		report[i].SQL = unit.SQL
 		report[i].Inputs = slices.Clone(unit.Inputs)
 		if i < len(p.plan.changes) {
 			report[i].Change = p.plan.changes[i]
+			report[i].ExplainingLines = explaining[i]
 		}
 		if i < len(p.plan.effects) {
 			report[i].Effects = slices.Clone(p.plan.effects[i])

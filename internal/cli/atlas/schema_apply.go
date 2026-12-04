@@ -700,7 +700,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		formattedPlan := ""
 		if formatOutput {
 			var err error
-			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, plan.Comments())
+			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
 			if err != nil {
 				return "", err
 			}
@@ -985,7 +985,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		statements := plan.StatementSQL()
 		formattedPlan := ""
 		if opts.formatOutput {
-			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, nil)
+			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, nil, nil)
 			if err != nil {
 				return "", err
 			}
@@ -1612,7 +1612,7 @@ func writeAtlasSchemaApplyFormat(
 	driver string,
 	statements []string,
 ) error {
-	rendered, err := renderAtlasSchemaApplyFormat(opts, driver, statements, nil)
+	rendered, err := renderAtlasSchemaApplyFormat(opts, driver, statements, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -1657,18 +1657,19 @@ func validateAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions) error {
 // renderAtlasSchemaApplyFormat renders the --format report of a plan. Only a
 // run that applies without asking reports its changes as Applied; a dry run,
 // and a run that prompts first, reports them as Pending.
-func renderAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions, driver string, statements, comments []string) (string, error) {
+func renderAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions, driver string, statements, comments []string, explaining []int) (string, error) {
 	if opts.edit {
 		// An edit can change the statements, so the comments of the plan no
 		// longer name them.
-		comments = nil
+		comments, explaining = nil, nil
 	}
 	report := atlasreport.NewSchemaApply(atlasreport.SchemaApplyOptions{
-		Driver:     driver,
-		URL:        opts.url,
-		DryRun:     opts.dryRun || !opts.autoApprove,
-		Statements: statements,
-		Comments:   comments,
+		Driver:          driver,
+		URL:             opts.url,
+		DryRun:          opts.dryRun || !opts.autoApprove,
+		Statements:      statements,
+		Comments:        comments,
+		ExplainingLines: explaining,
 	})
 	var out bytes.Buffer
 	if err := atlasreport.WriteSchemaApply(&out, opts.format, report); err != nil {

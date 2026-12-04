@@ -58,6 +58,8 @@ type SchemaDiff struct {
 	// order of Changes, whose Cmd holds it on one line. The `sql` helper writes
 	// it when it is given an indent.
 	laidOut []string
+	// explaining is [SchemaDiffOptions.ExplainingLines].
+	explaining []int
 }
 
 // SchemaDiffLimit names a part of one database source that a diff could not
@@ -118,6 +120,12 @@ type SchemaDiffOptions struct {
 	Changes []SchemaChange
 	// Limits are the parts of a database source the diff could not establish.
 	Limits []SchemaDiffLimit
+	// ExplainingLines holds, at the index of a change, how many of the
+	// comment lines its statement opens with explain the statement itself;
+	// see [NameStatement]. The `sql` helper writes them below the change's
+	// comment, and the statement's other opening comment lines above it. A
+	// change past its end has none.
+	ExplainingLines []int
 	// CommentsAsWritten makes the `sql` helper write each change's comment
 	// as the change carries it. Without it the helper writes the comment's
 	// first letter in upper case, as the community binary's helper does:
@@ -158,6 +166,7 @@ func NewSchemaDiff(opts SchemaDiffOptions) SchemaDiff {
 		dialect:           opts.Dialect,
 		commentsAsWritten: opts.CommentsAsWritten,
 		foreignLayout:     opts.ForeignLayout,
+		explaining:        slices.Clone(opts.ExplainingLines),
 	}
 }
 
@@ -278,9 +287,9 @@ func (d SchemaDiff) MarshalSQL(indent ...string) (string, error) {
 	// Without an indent each statement is on one line, as Cmd holds it; an
 	// indent lays the renderer's lines out with it.
 	if len(indent) == 0 || indent[0] == "" {
-		return schemaChangesSQLText(d.Changes, spell, end), nil
+		return schemaChangesSQLText(d.Changes, d.explaining, spell, end), nil
 	}
-	sql := schemaChangesSQLText(d.laidOutChanges(), spell, end)
+	sql := schemaChangesSQLText(d.laidOutChanges(), d.explaining, spell, end)
 	if sql == "" {
 		return sql, nil
 	}
@@ -317,12 +326,13 @@ func schemaDiffSQL(result SchemaDiff, indent ...string) (string, error) {
 
 // schemaChangesSQLText writes the changes as the script the `sql` template
 // function returns: each change's comment on a line of its own, spelled by
-// spell, then the statement. A change that is only comments -- a planner's
-// note with nothing to run after it -- ends without a semicolon; see
-// [sqlscript]. What follows each statement is end's answer.
-func schemaChangesSQLText(changes []SchemaChange, spell, end func(string) string) string {
+// spell, then the statement. explaining is [SchemaDiffOptions.ExplainingLines]
+// for changes. A change that is only comments -- a planner's note with nothing
+// to run after it -- ends without a semicolon; see [sqlscript]. What follows
+// each statement is end's answer.
+func schemaChangesSQLText(changes []SchemaChange, explaining []int, spell, end func(string) string) string {
 	var sql strings.Builder
-	for _, change := range changes {
+	for i, change := range changes {
 		cmd := strings.TrimSuffix(change.Cmd, ";")
 		if sqlscript.CommentOnly(cmd) {
 			// A note ends its own line; the script adds the line break.
@@ -330,7 +340,7 @@ func schemaChangesSQLText(changes []SchemaChange, spell, end func(string) string
 		}
 		named := cmd
 		if change.Comment != "" {
-			named = afterNotes(cmd, "-- "+spell(change.Comment)+"\n")
+			named = afterNotes(cmd, "-- "+spell(change.Comment)+"\n", explainingAt(explaining, i))
 		}
 		fmt.Fprintf(&sql, "%s%s\n", named, end(cmd))
 	}
@@ -360,24 +370,44 @@ func ChangeLine(comment string) string {
 // changes a diff policy left out or an object the target skipped; they stay
 // above the line, so the line names the statement that follows it rather than
 // the notes.
-func NameStatement(comment, statement string) string {
-	return afterNotes(statement, ChangeLine(comment))
+//
+// explaining is how many of those comment lines, counted back from the SQL,
+// explain the statement itself, as a comment marked
+// [ptah.run/core/ast.CommentNode.ExplainsNext] does;
+// [ptah.run/internal/atlaschange.Explanation] counts them. They go below the
+// line, next to the SQL they explain.
+func NameStatement(comment, statement string, explaining int) string {
+	return afterNotes(statement, ChangeLine(comment), explaining)
 }
 
 // afterNotes is statement with line inserted after the comment lines it opens
-// with.
-func afterNotes(statement, line string) string {
+// with, except the last explaining of them, which stay below line.
+func afterNotes(statement, line string, explaining int) string {
 	if line == "" {
 		return statement
 	}
+	var starts []int
 	at := 0
 	for rest := range strings.Lines(statement) {
 		if !strings.HasPrefix(strings.TrimSpace(rest), "--") || !strings.HasSuffix(rest, "\n") {
 			break
 		}
+		starts = append(starts, at)
 		at += len(rest)
 	}
+	if explaining > 0 && len(starts) > 0 {
+		at = starts[max(len(starts)-explaining, 0)]
+	}
 	return statement[:at] + line + statement[at:]
+}
+
+// explainingAt is the count explaining holds for the change at index i, and
+// zero for an index past its end.
+func explainingAt(explaining []int, i int) int {
+	if i < len(explaining) {
+		return explaining[i]
+	}
+	return 0
 }
 
 // asWritten is text as it is.

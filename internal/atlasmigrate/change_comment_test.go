@@ -84,3 +84,99 @@ func TestBuildMigrationFileContents_WritesEachChangeUnderItsComment_HappyPath(t 
 		})
 	}
 }
+
+// explainedCheckNodes is the ClickHouse plan that adds the CHECK t_held to
+// table t: a scan of the rows t holds, note in front of the ADD CONSTRAINT,
+// and the scan after it.
+func explainedCheckNodes(note ast.Node) []ast.Node {
+	const scan = "SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);"
+	return []ast.Node{
+		ast.NewRawSQL(scan),
+		note,
+		&ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{&ast.AddConstraintOperation{Constraint: &ast.ConstraintNode{
+			Type: ast.CheckConstraint, Name: "t_held", Expression: "v > 0",
+		}}}},
+		ast.NewRawSQL(scan),
+	}
+}
+
+// TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPath
+// pins where a note that explains the statement after it goes in a migration
+// file: under the comment naming that statement's change, next to the
+// statement, in every layout. The note stays on the statement rather than
+// becoming a statement of its own. An ordinary note in the same place is a
+// statement of its own above the change comment.
+func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPath(t *testing.T) {
+	const note = "CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it; " +
+		"a SELECT ahead of it and one after it scan t for held rows the CHECK refuses"
+	const scan = "SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0)"
+	const add = "ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0)"
+	explaining := &ast.CommentNode{Text: note, ExplainsNext: true}
+	tests := []struct {
+		name           string
+		note           ast.Node
+		format         atlasmigrate.FileFormat
+		want           string
+		wantStatements []atlasmigrate.Statement
+	}{
+		{
+			name:   "a native file",
+			note:   explaining,
+			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			want:   scan + ";\n-- Modify \"t\" table\n-- " + note + "\n" + add + ";\n" + scan + ";\n",
+			wantStatements: []atlasmigrate.Statement{
+				{SQL: scan},
+				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
+				{SQL: scan},
+			},
+		},
+		{
+			name:   "a file another tool reads",
+			note:   explaining,
+			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(""), Foreign: true},
+			want:   scan + ";\n-- modify \"t\" table\n-- " + note + "\n" + add + ";\n" + scan + ";\n",
+			wantStatements: []atlasmigrate.Statement{
+				{SQL: scan},
+				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
+				{SQL: scan},
+			},
+		},
+		{
+			name:   "a template that writes every statement on one line",
+			note:   explaining,
+			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
+			want:   scan + "; -- " + note + "\n" + add + "; " + scan + "; ",
+			wantStatements: []atlasmigrate.Statement{
+				{SQL: scan},
+				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
+				{SQL: scan},
+			},
+		},
+		{
+			name:   "an ordinary note",
+			note:   ast.NewComment(note),
+			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			want:   scan + ";\n-- " + note + "\n-- Modify \"t\" table\n" + add + ";\n" + scan + ";\n",
+			wantStatements: []atlasmigrate.Statement{
+				{SQL: scan},
+				{SQL: "-- " + note},
+				{SQL: add, Change: `modify "t" table`},
+				{SQL: scan},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			contents, err := atlasmigrate.BuildMigrationFileContents(
+				t.Context(), selectedRuntime(c),
+				platform.ClickHouse, capability.ForDialect(platform.ClickHouse), tt.format, explainedCheckNodes(tt.note))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(contents, qt.HasLen, 1)
+			c.Assert(contents[0].SQL, qt.Equals, tt.want)
+			c.Assert(contents[0].Statements, qt.DeepEquals, tt.wantStatements)
+		})
+	}
+}

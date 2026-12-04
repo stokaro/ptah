@@ -84,6 +84,10 @@ type PlanStatement struct {
 	// writes above it. It is a display projection for the Atlas `.plan.hcl` shape:
 	// a plan rebuilt from SQL has none, and the JSON document does not carry it.
 	Change string `json:"-"`
+	// ExplainingLines is how many of the comment lines SQL opens with explain
+	// the statement, which go below Change; see [atlasreport.NameStatement].
+	// Like Change, it is a display projection the JSON document does not carry.
+	ExplainingLines int `json:"-"`
 	// Native is a provider-native operation recorded in place of SQL. Only a
 	// plan bound to a provider holds one; see [PlanNative].
 	Native       *PlanNative      `json:"native,omitempty"`
@@ -429,10 +433,12 @@ func PreparePlanFileReportingUndecided(
 	if err != nil {
 		return PlanFile{}, schemadiff.Diagnostics{}, err
 	}
+	explaining := computation.ExplainingLines()
 	for i := range statements {
 		statements[i].Transactions = slices.Clone(computation.transactions[i])
 		statements[i].Inputs = slices.Clone(computation.units[i].Inputs)
 		statements[i].Change = computation.changes[i]
+		statements[i].ExplainingLines = explaining[i]
 		if i < len(computation.effects) {
 			statements[i].Effects = slices.Clone(computation.effects[i])
 		}
@@ -958,7 +964,7 @@ func (p PlanFile) SQL() string {
 func (p PlanFile) NamedSQL() string {
 	named := make([]string, 0, len(p.Statements))
 	for _, statement := range p.Statements {
-		named = append(named, atlasreport.NameStatement(statement.Change, statement.SQL))
+		named = append(named, atlasreport.NameStatement(statement.Change, statement.SQL, statement.ExplainingLines))
 	}
 	return annotatedSQL(named, p.Annotations)
 }

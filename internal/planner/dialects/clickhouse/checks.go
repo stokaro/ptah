@@ -108,16 +108,18 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 		add := columnStep{table: added.table, alter: alterTable(added.table, &ast.AddConstraintOperation{Constraint: &ast.ConstraintNode{
 			Type: ast.CheckConstraint, Name: added.name, Expression: added.expression,
 		}})}
+		// Each note explains the ADD after it, so a plan that names the
+		// change above its statement writes the note under that name.
 		if p.skipCheckScan {
 			warnUnscanned(ctx, added)
-			add.before = []ast.Node{ast.NewComment(unscannedNote(added))}
+			add.before = []ast.Node{&ast.CommentNode{Text: unscannedNote(added), ExplainsNext: true}}
 			changes.additions = append(changes.additions, add)
 			continue
 		}
 		// The note goes above the ADD rather than above the first scan, so
 		// the statement a failed scan reports is the scan alone.
 		first := ast.NewRawSQL(heldRowScan(added))
-		add.before = []ast.Node{ast.NewComment(scannedNote(added))}
+		add.before = []ast.Node{&ast.CommentNode{Text: scannedNote(added), ExplainsNext: true}}
 		if columnsChange[tableID(builder, added.table).Key()] {
 			add.before = append([]ast.Node{first}, add.before...)
 		} else {
