@@ -96,3 +96,29 @@ func TestParse_ArrayDefault_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// A dialect whose grammar declares no array defaults refuses a DEFAULT that
+// opens with a bracket, where the bracket stands, and a document read with no
+// dialect takes the literal as ClickHouse prints it.
+func TestParse_ArrayDefault_ByDialect(t *testing.T) {
+	const sql = "CREATE TABLE t (id integer, tags integer[] DEFAULT [1, 2]);"
+	for _, dialect := range []string{platform.Postgres, platform.MySQL} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, err := parseDialect(c, dialect, sql)
+
+			c.Assert(err, qt.ErrorMatches, `line 1, column 52: expected default value: `+dialect+` has no array literal written in brackets`)
+		})
+	}
+	t.Run("no dialect", func(t *testing.T) {
+		c := qt.New(t)
+
+		statements, err := parseDialect(c, "", sql)
+
+		c.Assert(err, qt.IsNil)
+		table, ok := statements.Statements[0].(*ast.CreateTableNode)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("got %T", statements.Statements[0]))
+		c.Assert(table.Columns[1].Default.Expression, qt.Equals, "[1, 2]")
+	})
+}

@@ -221,12 +221,14 @@ func clickHouse() descriptor.Dialect {
 		// DISTINCT FROM and refuses IS NOT DISTINCT FROM outside JOIN ON when
 		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
 		// condition without parentheses on 24.10 and 26.11, so the condition
-		// is read to the end of its element. An engine such as
-		// ReplacingMergeTree(ver) takes its arguments in the ENGINE clause.
+		// is read to the end of its element. A DEFAULT may open with an array
+		// literal, which SHOW CREATE TABLE prints for an Array column. An
+		// engine such as ReplacingMergeTree(ver) takes its arguments in the
+		// ENGINE clause.
 		Grammar: descriptor.Grammar{
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
-				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true,
+				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true,
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "ClickHouse 24.10 and 26.10 have no shift operator and answer a syntax error at << and >>; " +
 						"write bitShiftLeft(a, b) or bitShiftRight(a, b)",

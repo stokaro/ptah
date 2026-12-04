@@ -168,6 +168,11 @@ type ColumnGrammar struct {
 	// finds: a bare name, or the schema and the name each quoted. Without it
 	// the name is kept as written.
 	QualifiedCollations bool `json:"qualified_collations,omitempty"`
+	// ArrayDefaults reports that a DEFAULT may open with an array literal
+	// written in brackets, `[1, 2]`, as ClickHouse's SHOW CREATE TABLE prints
+	// the default of an Array column. Without it a DEFAULT that opens with
+	// `[` is refused at the bracket.
+	ArrayDefaults bool `json:"array_defaults,omitempty"`
 	// ComputedKinds are the words that give a column a value computed from
 	// the expression written after them, in place of a DEFAULT, as
 	// ClickHouse's MATERIALIZED, ALIAS and EPHEMERAL do. The column reads the

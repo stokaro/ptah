@@ -204,6 +204,8 @@ func TestNullableReadColumns_HappyPath(t *testing.T) {
 		{name: "isNotNull, accepted", clause: "isNotNull(d)", want: make(map[string]bool)},
 		{name: "assumeNotNull, accepted", clause: "assumeNotNull(d)", want: make(map[string]bool)},
 		{name: "allow_nullable_key, accepted", clause: "id, d", settings: "allow_nullable_key = 1", want: make(map[string]bool)},
+		{name: "a column nested in an absorbed argument", clause: "ifNull(toInt32(m) + n, 0)", want: make(map[string]bool)},
+		{name: "a call with no arguments", clause: "ifNull(), coalesce()", want: make(map[string]bool)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

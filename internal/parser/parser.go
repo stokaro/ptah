@@ -4328,6 +4328,9 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 		return p.extendDefaultExpression(value, start)
 	}
 	if p.current.MatchOperatorValue("[") {
+		if p.target.known && !p.target.grammar.Columns.ArrayDefaults {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%s has no array literal written in brackets", p.dialect))
+		}
 		value, err := p.parseArrayDefault()
 		if err != nil {
 			return nil, err
@@ -4399,7 +4402,9 @@ func (p *Parser) parseParenthesizedDefault() (*ast.DefaultValue, error) {
 
 // parseArrayDefault reads a default written as an array literal, from the `[`
 // at the cursor through the `]` that closes it: ClickHouse's SHOW CREATE TABLE
-// prints `DEFAULT ['a', 'b']` for an Array(String) column. A comma, a
+// prints `DEFAULT ['a', 'b']` for an Array(String) column. A dialect whose
+// grammar declares no array defaults refuses the bracket before it is read,
+// and a document read with no dialect takes it. A comma, a
 // parenthesis or another array inside it is the literal's. The literal is kept
 // as written, except that a run of whitespace and comments is one space, as
 // [Parser.readDefaultOperands] writes an operator default: a `--` comment kept

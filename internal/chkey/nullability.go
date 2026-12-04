@@ -65,21 +65,21 @@ func NullableReadColumns(clause, settings string, columns []string) map[string]b
 	if AllowsNullableKey(settings) {
 		return result
 	}
-	readOutsideAbsorption(significantTokens(clause), false, knownColumns(columns), result)
+	readReachingNull(significantTokens(clause), knownColumns(columns), result)
 	return result
 }
 
-// readOutsideAbsorption adds to result each column of known that tokens read
-// outside a position that absorbs NULL; absorbed says whether tokens sit
-// inside one.
-func readOutsideAbsorption(tokens []lexer.Token, absorbed bool, known map[string]string, result map[string]bool) {
+// readReachingNull adds to result each column of known whose NULL reaches the
+// value of tokens. Nothing inside an argument that absorbs NULL reaches it, so
+// such an argument is not read.
+func readReachingNull(tokens []lexer.Token, known map[string]string, result map[string]bool) {
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		if !isIdentifier(token) {
 			continue
 		}
 		if i+1 >= len(tokens) || !tokens[i+1].MatchOperatorValue("(") {
-			if name, found := known[unquote(token.Value)]; found && !absorbed {
+			if name, found := known[unquote(token.Value)]; found {
 				result[name] = true
 			}
 			continue
@@ -96,10 +96,10 @@ func readOutsideAbsorption(tokens []lexer.Token, absorbed bool, known map[string
 		case "isnull", "isnotnull", "assumenotnull":
 			passing = 0
 		case "ifnull", "coalesce":
-			passing = 1
+			passing = min(passing, 1)
 		}
-		for j, argument := range arguments {
-			readOutsideAbsorption(argument, absorbed || j < len(arguments)-passing, known, result)
+		for _, argument := range arguments[len(arguments)-passing:] {
+			readReachingNull(argument, known, result)
 		}
 		i = end
 	}
