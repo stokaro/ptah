@@ -1,6 +1,7 @@
 // Package sqlitekey answers whether a server enforces NOT NULL on a primary key
-// column. Every other engine Ptah renders for decides that from the dialect
-// alone; SQLite decides it from the table's shape.
+// column. Most engines Ptah renders for decide that from the dialect alone;
+// SQLite decides it from the table's shape, and ClickHouse from its key
+// clauses, which its own preparation reads.
 //
 // Measured with `pragma table_info` on SQLite 3.51.0, and confirmed against the
 // pinned Atlas community v1.3.0 binary, which reports the same nullability for
@@ -106,9 +107,13 @@ func IsRowidAlias(table schemamodel.Table, keyColumns []string, field schemamode
 // because table's primary key covers it. keyColumns is what [KeyColumns]
 // returns for the table.
 //
-// Every engine but SQLite makes a key column NOT NULL whatever the column
-// declares; SQLite answers by [ImpliesNotNull]. A column the key does not
-// cover answers false on every engine.
+// An engine whose descriptor states a nullable key column
+// (descriptor.Comparison.PrimaryKeyNullable) answers false, except one with
+// rowid tables, SQLite, which answers by [ImpliesNotNull]. ClickHouse is such
+// an engine: its key does not make a column NOT NULL by itself, and its
+// creation projection states the columns a table holds NOT NULL. Every other
+// engine makes a key column NOT NULL whatever the column declares. A column the
+// key does not cover answers false on every engine.
 //
 // It is the answer the comparison normalizes a desired key column to, so a
 // description of what a server would hold -- a schema file read as the current
@@ -123,10 +128,14 @@ func KeyColumnIsNotNull(
 	if !coversColumn(keyColumns, field.Name) {
 		return false
 	}
-	if platform.NormalizeDialect(dialect) != platform.SQLite {
-		return true
+	described, _ := platform.Lookup(dialect)
+	switch {
+	case described.Comparison.RowidTables:
+		return ImpliesNotNull(table, keyColumns, field)
+	case described.Comparison.PrimaryKeyNullable:
+		return false
 	}
-	return ImpliesNotNull(table, keyColumns, field)
+	return true
 }
 
 // KeyColumns returns every column table's primary key covers, reading the

@@ -226,6 +226,9 @@ func tableColumnsWithSemantics(
 			if sqliteKeyColumnImpliesNotNull(dialect, genTable, keyColumns, genCol) {
 				genCol.Nullable = false
 			}
+			if nullable, found := prepared.ColumnNullability[genCol.Name]; found {
+				genCol.Nullable = nullable
+			}
 			if dbCol.IsPrimaryKey && sqliteRowidAlias(dialect, genTable, keyColumns, genCol) {
 				genCol.Nullable = dbCol.IsNullable == "YES"
 			}

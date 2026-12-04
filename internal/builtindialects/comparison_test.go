@@ -134,6 +134,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		},
 		"clickhouse": {
 			NullableTypes:               true,
+			PrimaryKeyNullable:          true,
 			OperatorPrecedence:          "clickhouse-operators",
 			DefaultGeneratedKind:        "MATERIALIZED",
 			StoredGeneratedKind:         "MATERIALIZED",

@@ -82,6 +82,10 @@ func projectCreation(input schemaprojection.TableCreationInput) (schemaprojectio
 	for _, field := range declaration.Fields {
 		names = append(names, field.Name)
 	}
+	prepared := resolved.Prepared
+	if nullability := chkey.Nullability(declaration, prepared.OrderBy.Value, prepared.PrimaryKey.Value, prepared.Settings.Value); len(nullability) != 0 {
+		result.ColumnNullability = nullability
+	}
 	keys := chkey.ReferencedColumns(resolved.Prepared.PrimaryKey.Value, names)
 	for _, name := range names {
 		if keys[name] {

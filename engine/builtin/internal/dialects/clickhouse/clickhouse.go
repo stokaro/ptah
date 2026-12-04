@@ -59,10 +59,10 @@ type Renderer struct {
 	// forceNotNullSet, when non-nil, lists the set of column names that must
 	// not be wrapped in Nullable(...) regardless of their declared nullability.
 	// It is set by renderCreateTable for the duration of a single table
-	// rendering and cleared on return; it captures the columns that appear in
-	// the MergeTree sorting key and/or PRIMARY KEY, which ClickHouse rejects
-	// when wrapped in Nullable(...).
-	forceNotNullSet map[string]struct{}
+	// rendering and cleared on return; it captures the columns the MergeTree
+	// sorting key or PRIMARY KEY holds as an element of their own, which
+	// ClickHouse rejects when wrapped in Nullable(...) ([chkey.KeyNotNullColumns]).
+	forceNotNullSet map[string]bool
 
 	// sink receives a record for each declaration this target does not emit.
 	// A nil sink drops what it is given, so a render nobody asked to report
@@ -179,7 +179,7 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	if !chcolumn.KnownKind(col.GeneratedKind) {
 		return "", unknownKind(col)
 	}
-	_, forceNotNull := r.forceNotNullSet[col.Name]
+	forceNotNull := r.forceNotNullSet[col.Name]
 	if forceNotNull && col.Nullable && !col.Primary {
 		return "", fmt.Errorf("clickhouse: column %q is part of the sorting/primary key and must be NOT NULL (add not_null=\"true\" or remove it from order_by/primary_key)", col.Name)
 	}
@@ -489,10 +489,11 @@ func maskQuoted(masked []byte, from int, quote byte) int {
 // supply one we fall back to the table's primary key columns and otherwise
 // return an error. PRIMARY KEY must be a prefix of ORDER BY.
 //
-// Columns referenced by ORDER BY / PRIMARY KEY must be NOT NULL — ClickHouse
-// rejects Nullable(T) for sort-key columns. We compute the set up front and
-// thread it through r.forceNotNullSet so the per-column renderer can return
-// a precise error rather than silently stripping Nullable.
+// Columns ORDER BY or PRIMARY KEY holds as an element of their own must be
+// NOT NULL, unless the table turns allow_nullable_key on: ClickHouse rejects a
+// Nullable(T) key element. The set is computed up front and threaded through
+// r.forceNotNullSet so the per-column renderer can return a precise error
+// rather than silently stripping Nullable.
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// Every option outside the engine spec is dropped. It was dropped before
 	// this line too; what is new is that the loss is reported.
@@ -546,7 +547,11 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		return err
 	}
 
-	r.forceNotNullSet = sortKeyColumnSet(spec)
+	names := make([]string, 0, len(node.Columns))
+	for _, column := range node.Columns {
+		names = append(names, column.Name)
+	}
+	r.forceNotNullSet = chkey.KeyNotNullColumns(spec.orderBy, spec.primaryKey, spec.settings, names)
 	defer func() { r.forceNotNullSet = nil }()
 
 	r.w.WriteLinef("CREATE TABLE%s %s (", guard, quoteTable(node.Name))
@@ -610,23 +615,6 @@ func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
 	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
 		r.w.Write(" " + custom)
 	}
-}
-
-// sortKeyColumnSet returns the set of plain column names that appear in the
-// MergeTree sorting key (ORDER BY) and/or PRIMARY KEY. Expression entries
-// (e.g. `toYYYYMM(created_at)`, `intDiv(ts, 86400)`) are skipped because the
-// referenced column may not itself be in the key; ClickHouse only requires
-// columns that appear bare to be NOT NULL.
-func sortKeyColumnSet(spec tableEngineSpec) map[string]struct{} {
-	set := make(map[string]struct{})
-	for _, src := range []string{spec.orderBy, spec.primaryKey} {
-		for _, c := range splitColumns(src) {
-			if name, ok := keyColumn(c); ok {
-				set[name] = struct{}{}
-			}
-		}
-	}
-	return set
 }
 
 // keyColumn returns the column a sorting-key entry names when the entry is a

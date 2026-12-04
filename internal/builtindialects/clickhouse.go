@@ -164,6 +164,15 @@ func clickHouse() descriptor.Dialect {
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			NullableTypes: true,
+			// A key does not make a column NOT NULL by itself. Measured on
+			// 26.3, a sorting key accepts a Nullable column inside an
+			// expression whose result is not Nullable, such as
+			// ifNull(d, toDate('1970-01-01')), and any Nullable column on a
+			// table with allow_nullable_key = 1, and system.columns still
+			// marks it is_in_primary_key. The ClickHouse preparation states
+			// which columns a table holds NOT NULL
+			// (schemapreparation.Table.ColumnNullability).
+			PrimaryKeyNullable: true,
 			// ClickHouse stores a default with every operation it groups in
 			// parentheses, 1 + 2 * 3 as 1 + (2 * 3), so a default is compared
 			// as the operations internal/precedence reads.

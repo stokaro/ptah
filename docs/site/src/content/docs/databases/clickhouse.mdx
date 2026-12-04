@@ -301,6 +301,18 @@ the comparison reads the key columns from those clauses as the server does: the
 inside an expression too. A table identical to its SQL or YAML declaration
 therefore compares as identical.
 
+Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
+`Nullable` key element only where the element is a column on its own, such as
+`d` in `ORDER BY (id, d)`, and accepts one on a table that sets
+`allow_nullable_key = 1`. A column the key reads inside an expression whose
+result is not `Nullable`, such as `ifNull(d, toDate('1970-01-01'))`, keeps the
+nullability it declares. The comparison reads each column the way the table is
+created: a column the key holds on its own is `NOT NULL` unless the table sets
+`allow_nullable_key = 1`, and a column whose raw type is `Nullable(T)` holds
+NULL with or without `null = true`. `schema inspect` writes `null = true` for
+every nullable column, key columns included, so its document compares unchanged
+against the table it came from.
+
 A declaration whose key moves a column into or out of the table's primary key
 is refused when the plan is made. ClickHouse fixes a MergeTree table's primary
 key when the table is created: `MODIFY PRIMARY KEY` is not a statement, and

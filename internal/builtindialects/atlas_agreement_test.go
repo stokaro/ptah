@@ -101,6 +101,13 @@ var switchGoSQLDriver = []string{"mysql", "mariadb"}
 // table's shape on.
 const switchSQLite = "sqlite"
 
+// nullableKeyDialects are the dialects whose key does not make a column NOT
+// NULL by itself: SQLite, whose table shape decides, and ClickHouse, whose
+// preparation reads the key clauses and states the columns a table holds NOT
+// NULL. No switch named ClickHouse; its descriptor states the flag so that
+// internal/atlashclrender keeps the nullability a key column was read with.
+var nullableKeyDialects = []string{"clickhouse", switchSQLite}
+
 func TestDescriptors_URLsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(platform.Dialects().Dialects(), qt.HasLen, len(builtindialects.Descriptors()))
@@ -116,7 +123,7 @@ func TestDescriptors_URLsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 				slices.Contains(switchGoSQLDriver, described.Name))
 			c.Assert(len(described.URLs.FileSchemes) > 0, qt.Equals, described.Name == switchSQLite)
 			c.Assert(described.Comparison.RowidTables, qt.Equals, described.Name == switchSQLite)
-			c.Assert(described.Comparison.PrimaryKeyNullable, qt.Equals, described.Name == switchSQLite)
+			c.Assert(described.Comparison.PrimaryKeyNullable, qt.Equals, slices.Contains(nullableKeyDialects, described.Name))
 		})
 	}
 }

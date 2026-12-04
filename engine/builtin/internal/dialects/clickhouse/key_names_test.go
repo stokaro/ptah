@@ -199,3 +199,34 @@ func TestCreateView_ABodyWithoutAQuotedNotRenders(t *testing.T) {
 	c.Assert(render(t, ast.NewCreateMaterializedView("mv").SetBody(body)), qt.Equals,
 		"CREATE MATERIALIZED VIEW `mv` ENGINE = MergeTree ORDER BY tuple() AS\n"+body+"\n;\n")
 }
+
+// A nullable column the sorting key reads inside an expression, or holds on
+// its own on a table that turns allow_nullable_key on, is written Nullable:
+// measured on 26.3, the server accepts both, and only a Nullable key element
+// on a table without the setting is refused.
+func TestCreateTable_ANullableColumnTheKeyAcceptsIsWrittenNullable(t *testing.T) {
+	for _, test := range []struct {
+		name, orderBy, settings, want string
+	}{
+		{
+			name: "inside ifNull", orderBy: "(id, ifNull(d, toDate('1970-01-01')))",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, ifNull(d, toDate('1970-01-01')));\n\n",
+		},
+		{
+			name: "on its own with allow_nullable_key", orderBy: "(id, d)", settings: "allow_nullable_key = 1",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d) SETTINGS allow_nullable_key = 1;\n\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tbl := ast.NewCreateTable("t").
+				AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).
+				AddColumn(ast.NewColumn("d", "DATE"))
+			tbl.SetOption("ENGINE", "MergeTree")
+			tbl.SetOption("ORDER_BY", test.orderBy)
+			tbl.SetOption("SETTINGS", test.settings)
+
+			c.Assert(render(t, tbl), qt.Equals, test.want)
+		})
+	}
+}

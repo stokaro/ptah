@@ -4,6 +4,7 @@
 package chprepare
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -60,6 +61,13 @@ func prepareTable(table *schemapreparation.Table) error {
 		names = append(names, field.Name)
 	}
 	keys, declared := chkey.PrimaryKeyColumns(table.Desired.Table, names)
+	overrides := table.Desired.Table.Overrides[platform.ClickHouse]
+	orderBy, primaryKey, settings := overrides["order_by"], overrides["primary_key"], overrides["settings"]
+	if !declared && chresolve.IsMergeTree(cmp.Or(overrides["engine"], table.Desired.Table.Engine, "MergeTree")) {
+		// With no key clause, the renderer derives the ORDER BY of a
+		// MergeTree table from its primary-key columns.
+		orderBy = chresolve.ColumnKey(chkey.CommonColumns(table.Desired))
+	}
 	value, typed, err := schemaext.FacetAs[*chschema.DesiredTable](table.Desired.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return err
@@ -88,6 +96,12 @@ func prepareTable(table *schemapreparation.Table) error {
 		}
 		table.ResolvedFacets = append(table.ResolvedFacets, schemaext.FacetRecord{Subject: table.Subject, Values: facets})
 		keys, declared = chkey.ReferencedColumns(resolved.Prepared.PrimaryKey.Value, names), true
+		orderBy, primaryKey, settings = resolved.Prepared.OrderBy.Value, resolved.Prepared.PrimaryKey.Value, resolved.Prepared.Settings.Value
+	}
+	// Read before the key membership below replaces the declared primary
+	// flags, which the renderer reads.
+	if nullability := chkey.Nullability(table.Desired, orderBy, primaryKey, settings); len(nullability) != 0 {
+		table.ColumnNullability = nullability
 	}
 	if !declared {
 		return nil

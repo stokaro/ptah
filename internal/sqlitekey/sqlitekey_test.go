@@ -207,9 +207,10 @@ func TestKeyColumns(t *testing.T) {
 	}
 }
 
-// TestKeyColumnIsNotNull covers the rule across engines: every engine but
-// SQLite holds a key column NOT NULL, SQLite decides by the table's shape, and
-// a column the key does not cover is never NOT NULL on this account.
+// TestKeyColumnIsNotNull covers the rule across engines: most engines hold a
+// key column NOT NULL, SQLite decides by the table's shape, ClickHouse leaves
+// the answer to its creation projection, and a column the key does not cover
+// is never NOT NULL on this account.
 func TestKeyColumnIsNotNull(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -257,6 +258,14 @@ func TestKeyColumnIsNotNull(t *testing.T) {
 			table:      schemamodel.Table{Name: "t"},
 			keyColumns: []string{"id"},
 			field:      schemamodel.Field{Name: "id", Type: "TEXT", Primary: true, Nullable: true},
+			want:       false,
+		},
+		{
+			name:       "ClickHouse key column",
+			dialect:    "clickhouse",
+			table:      schemamodel.Table{Name: "t"},
+			keyColumns: []string{"d"},
+			field:      schemamodel.Field{Name: "d", Type: "Date", Primary: true, Nullable: true},
 			want:       false,
 		},
 		{
