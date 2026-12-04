@@ -302,16 +302,21 @@ inside an expression too. A table identical to its SQL or YAML declaration
 therefore compares as identical.
 
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
-`Nullable` key element only where the element is a column on its own, such as
-`d` in `ORDER BY (id, d)`, and accepts one on a table that sets
-`allow_nullable_key = 1`. A column the key reads inside an expression whose
-result is not `Nullable`, such as `ifNull(d, toDate('1970-01-01'))`, keeps the
-nullability it declares. The comparison reads each column the way the table is
-created: a column the key holds on its own is `NOT NULL` unless the table sets
-`allow_nullable_key = 1`, and a column whose raw type is `Nullable(T)` holds
-NULL with or without `null = true`. `schema inspect` writes `null = true` for
-every nullable column, key columns included, so its document compares unchanged
-against the table it came from.
+key element whose value can be NULL: a `Nullable` column on its own, such as
+`d` in `ORDER BY (id, d)`, or one read through a function that passes NULL on,
+such as `toYYYYMM(d)`. It accepts a `Nullable` column read through `ifNull`,
+`coalesce`, `isNull` or `assumeNotNull`, as in
+`ifNull(d, toDate('1970-01-01'))`, and any `Nullable` key element on a table
+that sets `allow_nullable_key = 1`.
+
+The comparison reads each column the way the table is created: a column the
+key holds on its own is `NOT NULL` unless the table sets
+`allow_nullable_key = 1`, a column the key reads inside an expression keeps the
+nullability it declares, and a column whose raw type is `Nullable(T)` holds
+NULL with or without `null = true`. Such a raw type on a key element of its own
+is refused when the table is rendered. `schema inspect` writes `null = true`
+for every nullable column, key columns included, so its document compares
+unchanged against the table it came from.
 
 A declaration whose key moves a column into or out of the table's primary key
 is refused when the plan is made. ClickHouse fixes a MergeTree table's primary
@@ -387,9 +392,11 @@ observation of the table.
 ClickHouse keeps the parts already on disk sorted by the old sorting key. A new
 key may therefore drop expressions from its end, and may add an expression only
 over columns the same `ALTER TABLE` adds. Such a column cannot have a
-`DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one the new key holds on its own
-cannot be `Nullable` unless the table sets `allow_nullable_key = 1`. A
-`Nullable` column the new key reads inside `ifNull` is added as `Nullable`.
+`DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one whose NULL would reach a
+key element, on its own or through a function such as `toYYYYMM`, cannot be
+`Nullable` unless the table sets `allow_nullable_key = 1`. A `Nullable` column
+the new key reads inside `ifNull`, `coalesce` or `isNull` is added as
+`Nullable`.
 When the key gains an expression, the plan adds every new column of the table in
 the statement that changes the key:
 
