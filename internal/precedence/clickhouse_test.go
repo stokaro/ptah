@@ -96,6 +96,23 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 		{name: "NOT before IN", declared: "NOT a IN (1)", stored: "NOT (a IN (1))", want: "NOT `a` IN (1)"},
 		{name: "IN after IS NULL", declared: "a IS NULL IN (1)", stored: "(a IS NULL) IN (1)", want: "(`a` IS NULL) IN (1)"},
 		{name: "LIKE of a call", declared: "s LIKE concat('a', '%')", stored: "s LIKE concat('a', '%')", want: "`s` LIKE concat('a', '%')"},
+		{name: "an INTERVAL", declared: "toDateTime(v) + INTERVAL 1 DAY", stored: "toDateTime(v) + toIntervalDay(1)", want: "toDateTime(`v`) + toIntervalDay(1)"},
+		{name: "an INTERVAL in lower case", declared: "d + interval 3 month", stored: "d + toIntervalMonth(3)", want: "`d` + toIntervalMonth(3)"},
+		// ClickHouse 24.10 prints d + toIntervalHour(1 + 1) for this one.
+		{name: "an INTERVAL amount in parentheses", declared: "d + INTERVAL (1 + 1) HOUR", stored: "d + toIntervalHour((1 + 1))", want: "`d` + toIntervalHour(1 + 1)"},
+		{name: "an INTERVAL amount without parentheses", declared: "INTERVAL 1 + 1 DAY", stored: "toIntervalDay(1 + 1)", want: "toIntervalDay(1 + 1)"},
+		{name: "an INTERVAL amount that is a comparison", declared: "INTERVAL a = 1 DAY", stored: "toIntervalDay(a = 1)", want: "toIntervalDay(`a` = 1)"},
+		{name: "an INTERVAL of a column named like its unit", declared: "d + INTERVAL d D", stored: "d + toIntervalDay(d)", want: "`d` + toIntervalDay(`d`)"},
+		{name: "an INTERVAL of a string", declared: "INTERVAL '1' DAY", stored: "toIntervalDay('1')", want: "toIntervalDay('1')"},
+		{name: "a negative INTERVAL amount", declared: "INTERVAL -1 DAY", stored: "toIntervalDay(-1)", want: "toIntervalDay(-1)"},
+		{name: "two INTERVALs added", declared: "d + INTERVAL 1 SECOND + INTERVAL 30 MINUTE", stored: "(d + toIntervalSecond(1)) + toIntervalMinute(30)", want: "`d` + toIntervalSecond(1) + toIntervalMinute(30)"},
+		{name: "an INTERVAL written first", declared: "INTERVAL 1 DAY + d", stored: "toIntervalDay(1) + d", want: "toIntervalDay(1) + `d`"},
+		{name: "an INTERVAL multiplied", declared: "INTERVAL 1 DAY * 2", stored: "toIntervalDay(1) * 2", want: "toIntervalDay(1) * 2"},
+		{name: "an INTERVAL negated", declared: "-INTERVAL 1 DAY", stored: "-toIntervalDay(1)", want: "-toIntervalDay(1)"},
+		{name: "IS NULL after an INTERVAL", declared: "INTERVAL 1 DAY IS NULL", stored: "toIntervalDay(1) IS NULL", want: "toIntervalDay(1) IS NULL"},
+		// ClickHouse 26.11 keeps the parentheses of this one, and 24.10
+		// prints d + toIntervalDay(1).
+		{name: "a group around a sum with an INTERVAL", declared: "(d + toIntervalDay(1))", stored: "d + toIntervalDay(1)", want: "`d` + toIntervalDay(1)"},
 	}
 
 	for _, test := range tests {
@@ -109,6 +126,79 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 			c.Assert(storedRead, qt.IsTrue)
 			c.Assert(declared, qt.Equals, test.want)
 			c.Assert(stored, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestCanonical_ClickHouse_IntervalUnits pins the call each unit word of an
+// INTERVAL reads as, in any case. Each is what formatQuerySingleLine prints for
+// INTERVAL 1 and the word on ClickHouse 24.10 and 26.11.
+func TestCanonical_ClickHouse_IntervalUnits(t *testing.T) {
+	tests := []struct {
+		word string
+		want string
+	}{
+		{word: "NANOSECOND", want: "toIntervalNanosecond(1)"},
+		{word: "nanoseconds", want: "toIntervalNanosecond(1)"},
+		{word: "SQL_TSI_NANOSECOND", want: "toIntervalNanosecond(1)"},
+		{word: "NS", want: "toIntervalNanosecond(1)"},
+		{word: "MICROSECOND", want: "toIntervalMicrosecond(1)"},
+		{word: "MICROSECONDS", want: "toIntervalMicrosecond(1)"},
+		{word: "SQL_TSI_MICROSECOND", want: "toIntervalMicrosecond(1)"},
+		{word: "MILLISECOND", want: "toIntervalMillisecond(1)"},
+		{word: "MILLISECONDS", want: "toIntervalMillisecond(1)"},
+		{word: "SQL_TSI_MILLISECOND", want: "toIntervalMillisecond(1)"},
+		{word: "ms", want: "toIntervalMillisecond(1)"},
+		{word: "Second", want: "toIntervalSecond(1)"},
+		{word: "SECONDS", want: "toIntervalSecond(1)"},
+		{word: "SQL_TSI_SECOND", want: "toIntervalSecond(1)"},
+		{word: "SS", want: "toIntervalSecond(1)"},
+		{word: "S", want: "toIntervalSecond(1)"},
+		{word: "MINUTE", want: "toIntervalMinute(1)"},
+		{word: "MINUTES", want: "toIntervalMinute(1)"},
+		{word: "SQL_TSI_MINUTE", want: "toIntervalMinute(1)"},
+		{word: "MI", want: "toIntervalMinute(1)"},
+		{word: "N", want: "toIntervalMinute(1)"},
+		{word: "HOUR", want: "toIntervalHour(1)"},
+		{word: "HOURS", want: "toIntervalHour(1)"},
+		{word: "SQL_TSI_HOUR", want: "toIntervalHour(1)"},
+		{word: "HH", want: "toIntervalHour(1)"},
+		{word: "H", want: "toIntervalHour(1)"},
+		{word: "day", want: "toIntervalDay(1)"},
+		{word: "DAYS", want: "toIntervalDay(1)"},
+		{word: "SQL_TSI_DAY", want: "toIntervalDay(1)"},
+		{word: "DD", want: "toIntervalDay(1)"},
+		{word: "D", want: "toIntervalDay(1)"},
+		{word: "WEEK", want: "toIntervalWeek(1)"},
+		{word: "WEEKS", want: "toIntervalWeek(1)"},
+		{word: "SQL_TSI_WEEK", want: "toIntervalWeek(1)"},
+		{word: "WK", want: "toIntervalWeek(1)"},
+		{word: "WW", want: "toIntervalWeek(1)"},
+		{word: "MONTH", want: "toIntervalMonth(1)"},
+		{word: "MONTHS", want: "toIntervalMonth(1)"},
+		{word: "SQL_TSI_MONTH", want: "toIntervalMonth(1)"},
+		{word: "MM", want: "toIntervalMonth(1)"},
+		{word: "M", want: "toIntervalMonth(1)"},
+		{word: "QUARTER", want: "toIntervalQuarter(1)"},
+		{word: "QUARTERS", want: "toIntervalQuarter(1)"},
+		{word: "SQL_TSI_QUARTER", want: "toIntervalQuarter(1)"},
+		{word: "QQ", want: "toIntervalQuarter(1)"},
+		{word: "Q", want: "toIntervalQuarter(1)"},
+		{word: "YEAR", want: "toIntervalYear(1)"},
+		{word: "YEARS", want: "toIntervalYear(1)"},
+		{word: "SQL_TSI_YEAR", want: "toIntervalYear(1)"},
+		{word: "YYYY", want: "toIntervalYear(1)"},
+		{word: "YY", want: "toIntervalYear(1)"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.word, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, read := precedence.Canonical("INTERVAL 1 "+test.word, precedence.ClickHouseOperators, clickHouseLexing)
+
+			c.Assert(read, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }
@@ -146,6 +236,10 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 		{name: "a comparison inside IN", left: "a IN (1 = 1)", right: "a IN 1 = 1"},
 		{name: "a group around IN after a comparison", left: "a = (b IN (1))", right: "a = b IN (1)"},
 		{name: "IN around NOT", left: "(NOT a) IN (1)", right: "NOT a IN (1)"},
+		{name: "INTERVALs of two units", left: "d + INTERVAL 1 DAY", right: "d + INTERVAL 1 HOUR"},
+		{name: "INTERVALs of two amounts", left: "d + INTERVAL 1 DAY", right: "d + INTERVAL 2 DAY"},
+		{name: "an INTERVAL added and subtracted", left: "d + INTERVAL 1 DAY", right: "d - INTERVAL 1 DAY"},
+		{name: "an INTERVAL and the call of another unit", left: "INTERVAL 1 MONTH", right: "toIntervalMinute(1)"},
 	}
 
 	for _, test := range tests {
@@ -171,7 +265,8 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 // after IN before an operator that binds tighter, and ClickHouse writes || back
 // as another expression and IN () as IN tuple(). A minus before an integer above the Int64
 // range means one value written right before the integer and another written
-// before a group around it.
+// before a group around it. An INTERVAL is read only with a unit word
+// ClickHouse reads after its amount.
 func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -213,6 +308,12 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "a minus before 2 to the 63", expression: "-9223372036854775808"},
 		{name: "a minus before a group around 2 to the 63", expression: "-(9223372036854775808)"},
 		{name: "a minus before 2 to the 63 with a leading zero", expression: "a * -09223372036854775808"},
+		{name: "an INTERVAL without a unit", expression: "d + INTERVAL 1"},
+		{name: "an INTERVAL with a unit ClickHouse does not read", expression: "d + INTERVAL 1 FORTNIGHT"},
+		{name: "an INTERVAL with a short form of MICROSECOND", expression: "INTERVAL 1 MCS"},
+		// ClickHouse reads the unit out of the string and stores
+		// toIntervalDay(1); the table does not read inside a string.
+		{name: "an INTERVAL whose string holds the unit", expression: "INTERVAL '1 day'"},
 	}
 
 	for _, test := range tests {
@@ -245,6 +346,11 @@ func TestKeyword_ClickHouse(t *testing.T) {
 		{word: "between", want: true},
 		{word: "NULL", want: true},
 		{word: "true", want: true},
+		{word: "interval", want: true},
+		// A unit ends an INTERVAL and is a name everywhere else, such as a
+		// column d.
+		{word: "d", want: false},
+		{word: "DAY", want: false},
 		{word: "v", want: false},
 		{word: "V", want: false},
 		{word: "length", want: false},

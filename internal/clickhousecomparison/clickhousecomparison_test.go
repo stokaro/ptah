@@ -93,6 +93,8 @@ func TestGeneratedExpressions_Spelling(t *testing.T) {
 		{name: "a grouping that changes the value", declared: "(a + b) * c", reported: "a + (b * c)", same: false},
 		{name: "a call around the type's default", declared: "", reported: "plus(defaultValueOfTypeName('Int64'), 1)", same: false},
 		{name: "another operand", declared: "a * 3", reported: "a * 4", same: false},
+		{name: "an INTERVAL stored as its call", declared: "d + INTERVAL 2 HOUR", reported: "d + toIntervalHour(2)", same: true},
+		{name: "an INTERVAL of another unit", declared: "d + INTERVAL 2 HOUR", reported: "d + toIntervalDay(2)", same: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

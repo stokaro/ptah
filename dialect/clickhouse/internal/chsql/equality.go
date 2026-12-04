@@ -1,7 +1,8 @@
 // Package chsql shares ClickHouse storage expression comparisons and the rules
 // of in-place storage changes between the owning comparator, planner, renderer
 // and reversal. It does not assert general SQL equivalence; only token spacing,
-// outer key-list grouping and the order of table settings are normalized.
+// outer key-list grouping, the order of table settings and the grouping and
+// INTERVAL spelling of TTL rules are normalized.
 package chsql
 
 import (
@@ -17,8 +18,9 @@ import (
 
 // SameTable compares current storage a with declared storage b, clause by
 // clause: keys without their outer grouping, settings as a set of entries in
-// which index_granularity that only a names does not count, and everything
-// else by tokens. Two observations compare the same way.
+// which index_granularity that only a names does not count, TTL rules by
+// [SameTTL], and everything else by tokens. Two observations compare the same
+// way.
 func SameTable(a, b *chschema.ObservedTable) bool { return len(Changed(a, b)) == 0 }
 
 // SameIndex compares type tokens and the exact unsigned granularity. Type

@@ -53,7 +53,9 @@ const ClickHouseOperators = "clickhouse-operators"
 // On ClickHouse it writes x BETWEEN low AND high as x >= low AND x <= high,
 // and x NOT BETWEEN low AND high as x < low OR x > high, as the server stores
 // them. It reads [NOT] IN and [NOT] LIKE with the comparisons, and writes the
-// operand of IN in parentheses, so that a IN 1 + 2 is a IN (1 + 2).
+// operand of IN in parentheses, so that a IN 1 + 2 is a IN (1 + 2). It writes
+// INTERVAL n UNIT as the call the server stores it as, for every spelling of
+// the unit the server reads: INTERVAL 3 months is toIntervalMonth(3).
 //
 // It returns "" and false when scheme names no precedence this package holds,
 // or when expression holds anything outside the operators, literals, names and
@@ -146,6 +148,11 @@ type table struct {
 	synonyms map[string]string
 	// units holds the words, in upper case, an INTERVAL ends with.
 	units map[string]bool
+	// intervalCalls maps each word an INTERVAL may end with, in upper case, to
+	// the function the engine stores INTERVAL n UNIT as, called with n. A call
+	// of that function reads as itself, so the two spellings give one key. A
+	// table that holds it reads INTERVAL by it and not by [table.units].
+	intervalCalls map[string]string
 	// shifts maps a function name, in lower case, that adds an INTERVAL to its
 	// first argument to the operator it is: date_add(d, INTERVAL 1 DAY) is
 	// d + INTERVAL 1 DAY.
@@ -328,11 +335,43 @@ var schemes = map[string]*table{
 			"CASE", "WHEN", "THEN", "ELSE", "END", "INTERVAL", "DIV", "MOD",
 			"AS", "EXISTS", "SELECT", "DISTINCT", "ALL", "ANY", "FROM", "WITH",
 		),
-		literals:          wordSet("NULL", "TRUE", "FALSE"),
+		literals: wordSet("NULL", "TRUE", "FALSE"),
+		// ClickHouse 24.10 and 26.11 store INTERVAL 1 DAY as toIntervalDay(1),
+		// INTERVAL (1 + 1) HOUR as toIntervalHour(1 + 1), with or without the
+		// parentheses, and INTERVAL '1' DAY as toIntervalDay('1'). Each line
+		// reads every word below, in any case, and names no other in the
+		// syntax error for a word it does not read: MICROSECOND has no short
+		// form. The function names keep their case, which the server requires.
+		intervalCalls:     clickHouseIntervalCalls(),
 		doubleQuotedNames: true,
 		functionCase:      true,
 		decimalNumbers:    true,
 	},
+}
+
+// clickHouseIntervalCalls maps each word a ClickHouse INTERVAL may end with
+// to the function the server stores the INTERVAL as.
+func clickHouseIntervalCalls() map[string]string {
+	spellings := map[string][]string{
+		"toIntervalNanosecond":  {"NANOSECOND", "NANOSECONDS", "SQL_TSI_NANOSECOND", "NS"},
+		"toIntervalMicrosecond": {"MICROSECOND", "MICROSECONDS", "SQL_TSI_MICROSECOND"},
+		"toIntervalMillisecond": {"MILLISECOND", "MILLISECONDS", "SQL_TSI_MILLISECOND", "MS"},
+		"toIntervalSecond":      {"SECOND", "SECONDS", "SQL_TSI_SECOND", "SS", "S"},
+		"toIntervalMinute":      {"MINUTE", "MINUTES", "SQL_TSI_MINUTE", "MI", "N"},
+		"toIntervalHour":        {"HOUR", "HOURS", "SQL_TSI_HOUR", "HH", "H"},
+		"toIntervalDay":         {"DAY", "DAYS", "SQL_TSI_DAY", "DD", "D"},
+		"toIntervalWeek":        {"WEEK", "WEEKS", "SQL_TSI_WEEK", "WK", "WW"},
+		"toIntervalMonth":       {"MONTH", "MONTHS", "SQL_TSI_MONTH", "MM", "M"},
+		"toIntervalQuarter":     {"QUARTER", "QUARTERS", "SQL_TSI_QUARTER", "QQ", "Q"},
+		"toIntervalYear":        {"YEAR", "YEARS", "SQL_TSI_YEAR", "YYYY", "YY"},
+	}
+	calls := make(map[string]string)
+	for function, words := range spellings {
+		for _, word := range words {
+			calls[word] = function
+		}
+	}
+	return calls
 }
 
 func wordSet(words ...string) map[string]bool {
@@ -1250,7 +1289,7 @@ func (r *reader) word(word string) (operation, bool) {
 	switch {
 	case r.table.literals[upper] && !opens:
 		return atomOperation(upper), true
-	case upper == "INTERVAL" && r.table.units != nil:
+	case upper == "INTERVAL" && (r.table.units != nil || r.table.intervalCalls != nil):
 		if opens {
 			r.pos--
 		}
@@ -1301,18 +1340,31 @@ func (r *reader) call(name string) (operation, bool) {
 }
 
 // interval reads the expression and the unit of an INTERVAL, whose keyword the
-// reader has consumed.
+// reader has consumed. On a table with [table.intervalCalls] it is the call
+// the unit maps to, with the expression as its argument.
 func (r *reader) interval() (operation, bool) {
 	amount, ok := r.expression(0)
 	if !ok {
 		return operation{}, false
 	}
 	unit, more := r.peek()
-	if !more || unit.kind != kindWord || !r.table.units[strings.ToUpper(unit.text)] {
+	if !more || unit.kind != kindWord {
+		return operation{}, false
+	}
+	word := strings.ToUpper(unit.text)
+	if r.table.intervalCalls != nil {
+		function, found := r.table.intervalCalls[word]
+		if !found {
+			return operation{}, false
+		}
+		r.pos++
+		return atomOperation(function + "(" + amount.text + ")"), true
+	}
+	if !r.table.units[word] {
 		return operation{}, false
 	}
 	r.pos++
-	return atomOperation("INTERVAL " + amount.enclosed(atomPrecedence) + " " + strings.ToUpper(unit.text)), true
+	return atomOperation("INTERVAL " + amount.enclosed(atomPrecedence) + " " + word), true
 }
 
 // isInterval reports whether an operand is an INTERVAL. No other atom the key

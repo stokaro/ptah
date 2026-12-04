@@ -422,6 +422,16 @@ ClickHouse fixes some settings when the table is created, among them
 setting named twice in one `SETTINGS` clause is refused too, because the plan
 cannot know which value the table runs with.
 
+TTL rules compare as ClickHouse stores them. The server writes `INTERVAL 1 DAY`
+as `toIntervalDay(1)` and drops the `DELETE` of a rule that names no other
+action. Each rule's expression and its `WHERE` condition are compared as the
+operations they group, the way a default is. So
+`d + INTERVAL 1 SECOND + INTERVAL 30 MINUTE DELETE` and the stored
+`(d + toIntervalSecond(1)) + toIntervalMinute(30)` are one rule. A rule with
+another action, such as `TO DISK`, `TO VOLUME`, `RECOMPRESS` or `GROUP BY`, is
+compared as written. Write it as `SHOW CREATE TABLE` prints it, or every plan
+changes the TTL again.
+
 Each changed clause is one statement, outside a transaction. Settings the
 change sets come first, then the sorting key, the sampling key and TTL, and
 settings it resets come last. Column additions the new clauses need run before
@@ -999,6 +1009,7 @@ nothing:
 | `a <> 1` | `a != 1` |
 | `1.50 * a` | `1.5 * a` |
 | `a IN 1 OR s NOT LIKE 'x%'` | `(a IN (1)) OR (s NOT LIKE 'x%')` |
+| `now() + INTERVAL 1 DAY` | `now() + toIntervalDay(1)` |
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.

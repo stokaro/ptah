@@ -41,7 +41,7 @@ func Changed(a, b *chschema.ObservedTable) []Clause {
 		{PrimaryKey, SameKey(a.PrimaryKey, b.PrimaryKey)},
 		{OrderBy, SameKey(a.OrderBy, b.OrderBy)},
 		{SampleBy, SameExpression(a.SampleBy, b.SampleBy)},
-		{TTL, SameExpression(a.TTL, b.TTL)},
+		{TTL, SameTTL(a.TTL, b.TTL)},
 		{Settings, sameSettings(a.Settings, b.Settings)},
 	} {
 		if !clause.same {

@@ -245,3 +245,38 @@ func TestColumns_AnExpressionDefaultIsComparedByPrecedence(t *testing.T) {
 		})
 	}
 }
+
+// TestColumns_AClickHouseIntervalDefaultIsItsCall pins that a ClickHouse
+// default holding an INTERVAL compares with the call the server stores it as.
+// Each reported spelling is what ClickHouse 24.10 and 26.11 stored for the
+// declared one in system.columns, and without the reading every apply
+// modifies the column again.
+func TestColumns_AClickHouseIntervalDefaultIsItsCall(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		reported string
+		want     map[string]string
+	}{
+		{name: "an INTERVAL", declared: "now() + INTERVAL 1 DAY", reported: "now() + toIntervalDay(1)", want: make(map[string]string)},
+		{name: "a plural unit in lower case", declared: "now() + interval 2 hours", reported: "now() + toIntervalHour(2)", want: make(map[string]string)},
+		{
+			name:     "another unit",
+			declared: "now() + INTERVAL 1 DAY",
+			reported: "now() + toIntervalHour(1)",
+			want:     map[string]string{"default_expr": "now() + toIntervalHour(1) -> now() + INTERVAL 1 DAY"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			genCol := schemamodel.Field{Name: "d", Type: "DateTime", DefaultExpr: test.declared}
+			dbCol := catalog.Column{Name: "d", DataType: "DateTime", IsNullable: "NO", ColumnDefault: new(test.reported)}
+
+			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+
+			c.Assert(result.Changes, qt.DeepEquals, test.want)
+		})
+	}
+}
