@@ -21,6 +21,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/chkey"
 )
 
 // Service plans changes to the sorting key, sampling key, TTL rules and
@@ -172,6 +173,9 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, inde
 	if !chsql.SameTable(before, change.Before) || !chsql.SameTable(after, projected) {
 		return plannedChange{}, fmt.Errorf("%w: storage change disagrees with captured parent operands", schemaext.ErrInvalidValue)
 	}
+	if err := keepsNullableKey(table, before, after); err != nil {
+		return plannedChange{}, err
+	}
 	owner := "ptah.run/clickhouse"
 	id := plangraph.StepID{Owner: owner, Name: fmt.Sprintf("table-storage/%d", index)}
 	additions, err := keyColumnAdditions(request, table, before, after)
@@ -204,6 +208,30 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, inde
 		planned.rewrites = []plangraph.Rewrite{{Sources: additions.steps, Replacement: id}}
 	}
 	return planned, nil
+}
+
+// keepsNullableKey refuses a change that turns allow_nullable_key off while
+// the sorting key the table keeps holds an element that can be NULL.
+// ClickHouse refuses such a table at CREATE TABLE and accepts the ALTER:
+// measured on 26.3, `MODIFY SETTING allow_nullable_key = 0` runs on a table
+// with a Nullable key element, and the table it leaves cannot be created
+// again from its own description. A table that relies on the server's
+// merge_tree default reads with the setting stated
+// ([chkey.WithServerNullableKey]), so a declaration that leaves it out would
+// otherwise reset it on every apply.
+func keepsNullableKey(table featureplan.Table, before, after *chschema.ObservedTable) error {
+	if !chkey.AllowsNullableKey(before.Settings) || chkey.AllowsNullableKey(after.Settings) {
+		return nil
+	}
+	nullable := make(map[string]bool, len(table.Current.Table.Columns))
+	for _, column := range table.Current.Table.Columns {
+		nullable[column.Name] = column.IsNullable == "YES"
+	}
+	if !chkey.KeyHoldsNull(after.OrderBy, nullable) {
+		return nil
+	}
+	return fmt.Errorf("%w: the sorting key holds an element that can be NULL, which ClickHouse accepts only while allow_nullable_key is on; "+
+		"keep allow_nullable_key = 1 in the table's SETTINGS", ptaherr.ErrUnsupportedFeature)
 }
 
 func strategy(before, after *chschema.ObservedTable, columns []chast.Column) string {

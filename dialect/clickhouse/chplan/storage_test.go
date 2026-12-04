@@ -355,3 +355,52 @@ func TestStoragePlanRefusesAColumnChangeTheStorageReads(t *testing.T) {
 		c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `column "a" is used by the table's storage clauses after the change; its alter cannot be scheduled`)
 	})
 }
+
+// nullableKeyFixture is the fixture's table with u Nullable(UInt64), which
+// its sorting key (a, u) holds, while the table turns allow_nullable_key on.
+func nullableKeyFixture(after func(*chschema.DesiredTable)) featureplan.Request {
+	request := storageFixture{after: after, settings: "allow_nullable_key = 1"}.request()
+	columns := request.Tables[0].Current.Table.Columns
+	columns[slices.IndexFunc(columns, func(column catalog.Column) bool { return column.Name == "u" })].IsNullable = "YES"
+	return request
+}
+
+// ClickHouse runs `MODIFY SETTING allow_nullable_key = 0` on a table whose
+// key holds a Nullable element (measured on 26.3) and refuses the same table
+// at CREATE TABLE, so the plan refuses a declaration that turns the setting
+// off under such a key.
+func TestStoragePlanRefusesTurningAllowNullableKeyOffUnderANullableKey(t *testing.T) {
+	c := qt.New(t)
+	request := nullableKeyFixture(func(v *chschema.DesiredTable) { v.Settings.Value = "merge_with_ttl_timeout = 100" })
+
+	result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains,
+		"the sorting key holds an element that can be NULL, which ClickHouse accepts only while allow_nullable_key is on; keep allow_nullable_key = 1 in the table's SETTINGS")
+}
+
+// The setting may go off once nothing in the kept key can be NULL, and may
+// stay on beside another settings change.
+func TestStoragePlanTurnsAllowNullableKeyOffWhereTheKeyHoldsNoNull(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		after func(*chschema.DesiredTable)
+	}{
+		{name: "the new key drops the Nullable column", after: func(v *chschema.DesiredTable) {
+			v.OrderBy.Value, v.Settings.Value = "a", "merge_with_ttl_timeout = 100"
+		}},
+		{name: "the setting stays on", after: func(v *chschema.DesiredTable) { v.Settings.Value = "allow_nullable_key = 1, merge_with_ttl_timeout = 100" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := nullableKeyFixture(test.after)
+
+			result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Diagnostics, qt.HasLen, 0)
+		})
+	}
+}

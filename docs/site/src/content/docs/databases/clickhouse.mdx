@@ -312,6 +312,17 @@ such as `toYYYYMM(d)`, and an element that introduces NULL itself, such as
 that sets `allow_nullable_key = 1`. Ptah refuses the same keys when it renders
 the table or plans the change, before anything runs.
 
+A server can turn `allow_nullable_key` on for every table in the
+`merge_tree` section of its configuration, and a table that states no value
+of its own runs with that default. Such a table is read with
+`allow_nullable_key = 1` in its settings where its key holds an element that
+can be NULL, so the description `schema inspect` writes creates the table on
+any server and compares unchanged. A declaration for such a table states the
+setting: one that leaves it out of a `SETTINGS` clause naming other settings
+is refused, because ClickHouse refuses the table without it when the table is
+created again. The plan refuses any change that turns the setting off while
+the key holds an element that can be NULL, for the same reason.
+
 The comparison reads each column the way the table is created: a column the
 key holds on its own is `NOT NULL` unless the table sets
 `allow_nullable_key = 1`, a column the key reads inside an expression keeps the

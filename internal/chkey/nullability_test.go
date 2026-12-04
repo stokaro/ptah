@@ -263,3 +263,43 @@ func TestNullSources_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// A MergeTree table that relies on the server's merge_tree default for
+// allow_nullable_key reads with the setting stated, and any other table reads
+// with its settings as written. The table holds id Int32, d Nullable(Date) and
+// n Nullable(Int32).
+func TestWithServerNullableKey_HappyPath(t *testing.T) {
+	nullable := map[string]bool{"id": false, "d": true, "n": true}
+	tests := []struct {
+		name, settings, orderBy string
+		serverDefault           bool
+		want                    string
+	}{
+		{name: "a Nullable column as an element", settings: "index_granularity = 8192", orderBy: "id, d", serverDefault: true,
+			want: "index_granularity = 8192, allow_nullable_key = 1"},
+		{name: "a Nullable column under a function", settings: "index_granularity = 8192", orderBy: "id, toYYYYMM(d)", serverDefault: true,
+			want: "index_granularity = 8192, allow_nullable_key = 1"},
+		{name: "an element that introduces NULL", settings: "index_granularity = 8192", orderBy: "id, nullIf(id, 0)", serverDefault: true,
+			want: "index_granularity = 8192, allow_nullable_key = 1"},
+		{name: "no other setting", orderBy: "id, d", serverDefault: true, want: "allow_nullable_key = 1"},
+		{name: "NULL absorbed", settings: "index_granularity = 8192", orderBy: "id, ifNull(n, 0)", serverDefault: true,
+			want: "index_granularity = 8192"},
+		{name: "no Nullable column in the key", settings: "index_granularity = 8192", orderBy: "id", serverDefault: true,
+			want: "index_granularity = 8192"},
+		{name: "the table states it on", settings: "allow_nullable_key = 1", orderBy: "id, d", serverDefault: true,
+			want: "allow_nullable_key = 1"},
+		{name: "the table states it off", settings: "allow_nullable_key = 0", orderBy: "id, d", serverDefault: true,
+			want: "allow_nullable_key = 0"},
+		{name: "the server default is off", settings: "index_granularity = 8192", orderBy: "id, d",
+			want: "index_granularity = 8192"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := chkey.WithServerNullableKey(test.settings, test.orderBy, nullable, test.serverDefault)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}

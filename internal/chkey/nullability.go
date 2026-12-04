@@ -1,6 +1,7 @@
 package chkey
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -208,7 +209,13 @@ func nullTestEnd(tokens []lexer.Token, start int) int {
 // repeated entry as written, the last one in effect. A value the server
 // refuses fails loudly where it is set, so reading it as on costs nothing.
 func AllowsNullableKey(settings string) bool {
-	allowed := false
+	allowed, _ := nullableKeySetting(settings)
+	return allowed
+}
+
+// nullableKeySetting reads settings as [AllowsNullableKey] does, and reports
+// as well whether an entry names allow_nullable_key.
+func nullableKeySetting(settings string) (allowed, stated bool) {
 	for _, entry := range listElements(significantTokens(settings)) {
 		if len(entry) < 3 || !isIdentifier(entry[0]) || unquote(entry[0].Value) != "allow_nullable_key" || !entry[1].MatchOperatorValue("=") {
 			continue
@@ -218,6 +225,7 @@ func AllowsNullableKey(settings string) bool {
 			value.WriteString(token.Value)
 		}
 		text := strings.ToLower(value.String())
+		stated = true
 		if quoted, found := strings.CutPrefix(text, "'"); found {
 			quoted = strings.TrimSuffix(quoted, "'")
 			allowed = quoted == "1" || quoted == "true"
@@ -225,7 +233,60 @@ func AllowsNullableKey(settings string) bool {
 		}
 		allowed = text == "true" || nonzeroNumber(text)
 	}
-	return allowed
+	return allowed, stated
+}
+
+// KeyHoldsNull reports whether a key element of orderBy can be NULL where
+// allow_nullable_key is off: an element that introduces NULL itself
+// ([NullSources]), or a column nullable maps to true that the key holds as an
+// element of its own or reads where its NULL reaches an element. nullable
+// maps each column of the table to whether its type holds NULL. PRIMARY KEY
+// is a prefix of ORDER BY, so orderBy holds every key element.
+func KeyHoldsNull(orderBy string, nullable map[string]bool) bool {
+	if len(NullSources(orderBy, "")) != 0 {
+		return true
+	}
+	// A column the key holds as an element of its own is among those whose
+	// NULL reaches an element.
+	for column := range NullableReadColumns(orderBy, "", slices.Sorted(maps.Keys(nullable))) {
+		if nullable[column] {
+			return true
+		}
+	}
+	return false
+}
+
+// DependsOnServerNullableKey reports whether a MergeTree table whose SETTINGS
+// clause is settings and whose sorting key is orderBy needs allow_nullable_key
+// and takes it from the server's merge_tree default: settings names no
+// allow_nullable_key, and the key holds an element that can be NULL
+// ([KeyHoldsNull]).
+func DependsOnServerNullableKey(settings, orderBy string, nullable map[string]bool) bool {
+	_, stated := nullableKeySetting(settings)
+	return !stated && KeyHoldsNull(orderBy, nullable)
+}
+
+// WithServerNullableKey returns settings, the SETTINGS clause a MergeTree
+// table states, with `allow_nullable_key = 1` appended where the table
+// depends on the server's merge_tree default for it
+// ([DependsOnServerNullableKey]) and serverDefault reports that default on.
+// Any other table gets settings back unchanged.
+//
+// Measured on 26.3 with `<merge_tree><allow_nullable_key>1</allow_nullable_key>`
+// in the server configuration, a table created with a Nullable key element
+// and no SETTINGS entry for it lists no allow_nullable_key in
+// system.tables.engine_full, while the same CREATE TABLE fails on a server
+// without the default. Stating the setting makes the dependency part of the
+// table's description, so a description read from such a server creates the
+// table on any server, and a declaration that states it compares unchanged.
+func WithServerNullableKey(settings, orderBy string, nullable map[string]bool, serverDefault bool) string {
+	if !serverDefault || !DependsOnServerNullableKey(settings, orderBy, nullable) {
+		return settings
+	}
+	if strings.TrimSpace(settings) == "" {
+		return "allow_nullable_key = 1"
+	}
+	return settings + ", allow_nullable_key = 1"
 }
 
 // nonzeroNumber reports whether text is a number other than zero, written as

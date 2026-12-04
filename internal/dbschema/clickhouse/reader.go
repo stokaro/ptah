@@ -2,13 +2,17 @@ package clickhouse
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"sync"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/revisiontable"
@@ -302,6 +306,7 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
+	serverNullableKey := sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) })
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
@@ -338,7 +343,11 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		}
 		t := catalog.Table{Name: name, Type: "TABLE", Comment: comment}
 		t.Columns = columnsByTable[name]
-		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey)
+		nullable := make(map[string]bool, len(t.Columns))
+		for _, column := range t.Columns {
+			nullable[column.Name] = column.IsNullable == "YES"
+		}
+		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey, nullable, serverNullableKey)
 		if err != nil {
 			return nil, nil, fmt.Errorf("table %q: %w", name, err)
 		}
@@ -353,6 +362,21 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		return nil, nil, err
 	}
 	return tables, constraints, nil
+}
+
+// serverAllowsNullableKey reads the server's merge_tree default of
+// allow_nullable_key, which a table that states no value of its own runs with.
+// A server that lists no such setting has none to turn on.
+func (r *Reader) serverAllowsNullableKey(ctx context.Context) (bool, error) {
+	var value string
+	err := r.db.QueryRowContext(ctx, "SELECT value FROM system.merge_tree_settings WHERE name = 'allow_nullable_key'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return chkey.AllowsNullableKey("allow_nullable_key = " + value), nil
 }
 
 func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, error) {
