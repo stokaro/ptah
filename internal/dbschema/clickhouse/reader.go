@@ -569,19 +569,20 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 		// sense the other dialects have; the other kinds are read as the
 		// column's generated kind and expression, which the comparison and
 		// the planner read on their own.
+		//
+		// 26.11 reports ((a, b)) as written, for each kind, and reads it as
+		// (a, b), which 24.10 and 26.3 report. The parser and the preparation
+		// refuse the group, so an expression read back in it could not be
+		// read or planned again.
+		expr := precedence.WithoutTupleGroups(defaultExpr, precedence.ClickHouseOperators,
+			dialectlexer.Options(platform.ClickHouse))
 		switch defaultKind {
 		case "DEFAULT":
-			if defaultExpr != "" {
-				// 26.11 reports DEFAULT ((a, b)) as written and reads it as
-				// (a, b), which 24.10 and 26.3 report; the parser refuses the
-				// group, so a default read back in it could not be read again.
-				expr := precedence.WithoutTupleGroups(defaultExpr, precedence.ClickHouseOperators,
-					dialectlexer.Options(platform.ClickHouse))
+			if expr != "" {
 				col.ColumnDefault = &expr
 			}
 		case "MATERIALIZED", "ALIAS", "EPHEMERAL":
-			if defaultExpr != "" {
-				expr := defaultExpr
+			if expr != "" {
 				col.GeneratedExpression = &expr
 			}
 			col.GeneratedKind = defaultKind

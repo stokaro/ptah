@@ -27,8 +27,12 @@ type Service struct{}
 
 // PrepareTables returns independent captures whose column key flags match the
 // declared or retained ClickHouse key. Unknown state required by an omitted
-// typed setting returns chresolve.ErrUnknownCurrent. Invalid input, provider
-// errors, and cancellation return no partial result. Only ClickHouse is accepted.
+// typed setting returns chresolve.ErrUnknownCurrent. A desired DEFAULT,
+// MATERIALIZED, ALIAS or EPHEMERAL expression that writes a tuple in a group of
+// its own, as ((1, 2)), returns schemaext.ErrInvalidValue naming the column:
+// ClickHouse 24.10 stores it as a tuple holding the tuple and later lines as
+// the tuple itself. Invalid input, provider errors, and cancellation return no
+// partial result. Only ClickHouse is accepted.
 func (Service) PrepareTables(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
 	if ctx == nil {
 		return schemapreparation.Result{}, fmt.Errorf("%w: preparation requires a context", schemapreparation.ErrInvalid)
@@ -40,9 +44,13 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 		return schemapreparation.Result{}, fmt.Errorf("%w: ClickHouse preparation target %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	request = request.Clone()
+	grouped := groupedTuplesOf(request.Target)
 	for i := range request.Tables {
 		if len(request.Tables[i].ResolvedFacets) != 0 {
 			return schemapreparation.Result{}, fmt.Errorf("%w: preparation input already carries resolved facets", schemapreparation.ErrInvalid)
+		}
+		if err := grouped.refuse(request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
+			return schemapreparation.Result{}, err
 		}
 		if err := prepareTable(&request.Tables[i]); err != nil {
 			return schemapreparation.Result{}, err

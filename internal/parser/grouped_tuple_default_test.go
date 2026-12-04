@@ -67,7 +67,7 @@ func TestParse_GroupedTupleDefault_WithoutRefusal(t *testing.T) {
 func TestParse_GroupedTupleDefault_FailurePath(t *testing.T) {
 	const lines = `ClickHouse 24.10 reads the group around a tuple of literals as a tuple that holds it, ` +
 		`stored as tuple\(\(1, 2\)\), while 26.3 and 26.11 read the group as the tuple itself, ` +
-		`so the default means a different value on each line`
+		`so the expression means a different value on each line`
 	rows := []struct {
 		name    string
 		column  string

@@ -185,14 +185,16 @@ type ColumnGrammar struct {
 	// and an operator may follow it. Without it a `[` after an operand ends
 	// the default, and the column definition is refused there.
 	ElementAccess bool `json:"element_access,omitempty"`
-	// GroupedTupleRefusal says why a default that writes a tuple as a list in
-	// a group of its own, as in ((1, 2)) or a IN ((1, 2)), is refused, for an
-	// engine whose releases read that group as different values. The parser
-	// writes the tuple, (1, 2), and the tuple that holds it, tuple((1, 2)),
-	// before the sentence. A parenthesis right after a function name opens
-	// its call, so tuple((1, 2)) is read; the words of the engine's
-	// Comparison.OperatorPrecedence tell a function name from an operator.
-	// Empty reads the group as any other.
+	// GroupedTupleRefusal says why a default, or the expression of a computed
+	// column, that writes a tuple as a list in a group of its own, as in
+	// ((1, 2)) or a IN ((1, 2)), is refused, for an engine whose releases read
+	// that group as different values. The parser refuses one a SQL file
+	// writes, and the engine's table preparation one any other source
+	// declares; both write the tuple, (1, 2), and the tuple that holds it,
+	// tuple((1, 2)), before the sentence. A parenthesis right after a
+	// function name opens its call, so tuple((1, 2)) is read; the words of the
+	// engine's Comparison.OperatorPrecedence tell a function name from an
+	// operator. Empty reads the group as any other.
 	GroupedTupleRefusal string `json:"grouped_tuple_refusal,omitempty"`
 	// ComputedKinds are the words that give a column a value computed from
 	// the expression written after them, in place of a DEFAULT, as

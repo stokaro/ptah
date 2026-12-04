@@ -1,6 +1,7 @@
 package precedence_test
 
 import (
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -108,6 +109,62 @@ func TestWithoutTupleGroups(t *testing.T) {
 			got := precedence.WithoutTupleGroups(row.expression, precedence.ClickHouseOperators, clickHouseLexing)
 
 			c.Assert(got, qt.Equals, row.want)
+		})
+	}
+}
+
+// An expression that holds no such group, and any expression where the
+// dialect states no reason, is not refused.
+func TestRefuseGroupedTuple_HappyPath(t *testing.T) {
+	rows := []struct {
+		name       string
+		expression string
+		reason     string
+	}{
+		{name: "a tuple", expression: "(1, 2)", reason: "the lines disagree"},
+		{name: "a call that holds the tuple", expression: "tuple((1, 2))", reason: "the lines disagree"},
+		{name: "the empty expression", expression: "", reason: "the lines disagree"},
+		{name: "a group without a reason", expression: "((1, 2))"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			offset, err := precedence.RefuseGroupedTuple(row.expression, precedence.ClickHouseOperators, clickHouseLexing, row.reason)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(offset, qt.Equals, 0)
+		})
+	}
+}
+
+// The refusal names the expression, the tuple trimmed of the spaces around it
+// and the tuple that holds it, then the reason, and answers where the group
+// opens.
+func TestRefuseGroupedTuple_FailurePath(t *testing.T) {
+	rows := []struct {
+		name       string
+		expression string
+		wantOffset int
+		wantErr    string
+	}{
+		{
+			name: "a group around a tuple", expression: "((1, 2))", wantOffset: 0,
+			wantErr: "((1, 2)) writes the tuple (1, 2) in a group of its own: write (1, 2) for the tuple, or tuple((1, 2)) for a tuple that holds it; the lines disagree",
+		},
+		{
+			name: "spaces inside the group, after IN", expression: "a IN ( (1, 2) )", wantOffset: 5,
+			wantErr: "a IN ( (1, 2) ) writes the tuple (1, 2) in a group of its own: write (1, 2) for the tuple, or tuple((1, 2)) for a tuple that holds it; the lines disagree",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			offset, err := precedence.RefuseGroupedTuple(row.expression, precedence.ClickHouseOperators, clickHouseLexing, "the lines disagree")
+
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(row.wantErr))
+			c.Assert(offset, qt.Equals, row.wantOffset)
 		})
 	}
 }

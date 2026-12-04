@@ -232,7 +232,7 @@ func clickHouse() descriptor.Dialect {
 			Columns: descriptor.ColumnGrammar{
 				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true, ElementAccess: true,
 				GroupedTupleRefusal: "ClickHouse 24.10 reads the group around a tuple of literals as a tuple that holds it, " +
-					"stored as tuple((1, 2)), while 26.3 and 26.11 read the group as the tuple itself, so the default " +
+					"stored as tuple((1, 2)), while 26.3 and 26.11 read the group as the tuple itself, so the expression " +
 					"means a different value on each line",
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "ClickHouse 24.10 and 26.10 have no shift operator and answer a syntax error at << and >>; " +

@@ -4659,20 +4659,14 @@ func (p *Parser) refuseDefaultPipes(text string, start, end int) error {
 // sets [descriptor.ColumnGrammar.GroupedTupleRefusal], naming the tuple and
 // the tuple that holds it, and answers nil everywhere else. The words of the
 // descriptor's operator precedence tell a call, tuple((1, 2)), from a group,
-// a IN ((1, 2)) ([precedence.GroupedTuple]).
+// a IN ((1, 2)) ([precedence.RefuseGroupedTuple]).
 func (p *Parser) refuseGroupedTuple(text string, start int) error {
-	refusal := p.target.grammar.Columns.GroupedTupleRefusal
-	if refusal == "" {
-		return nil
+	offset, err := precedence.RefuseGroupedTuple(text, p.target.operatorPrecedence, lexerOptions(p.dialect),
+		p.target.grammar.Columns.GroupedTupleRefusal)
+	if err != nil {
+		return ptaherr.At(start+offset, err)
 	}
-	offset, tuple, found := precedence.GroupedTuple(text, p.target.operatorPrecedence, lexerOptions(p.dialect))
-	if !found {
-		return nil
-	}
-	tuple = strings.TrimSpace(tuple)
-	return ptaherr.At(start+offset, fmt.Errorf(
-		"%s writes the tuple %s in a group of its own: write %s for the tuple, or tuple(%s) for a tuple that holds it; %s",
-		text, tuple, tuple, tuple, refusal))
+	return nil
 }
 
 // concatenation answers expression written with CONCAT where it writes ||,

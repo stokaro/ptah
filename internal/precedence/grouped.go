@@ -1,6 +1,7 @@
 package precedence
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/internal/lexer"
@@ -16,8 +17,8 @@ import (
 // ClickHouse 24.10 reads such a group around a tuple of literals as a tuple
 // holding it, ((1, 2)) as tuple((1, 2)), and 26.3 and 26.11 read every such
 // group as the tuple itself. A file that writes one declares a different
-// value on each line, so the parser refuses it where the dialect's grammar
-// says so.
+// value on each line, so [RefuseGroupedTuple] refuses it where the dialect's
+// grammar says so.
 func GroupedTuple(expression, scheme string, lexing lexer.Options) (offset int, tuple string, found bool) {
 	groups := tupleGroups(significantTokens(expression, lexing), scheme)
 	if len(groups) == 0 {
@@ -25,6 +26,31 @@ func GroupedTuple(expression, scheme string, lexing lexer.Options) (offset int, 
 	}
 	first := groups[0]
 	return first.open.Start, expression[first.open.End:first.close.Start], true
+}
+
+// RefuseGroupedTuple refuses expression where it writes a tuple in a group of
+// its own ([GroupedTuple]) and reason, the sentence a dialect's
+// descriptor.ColumnGrammar.GroupedTupleRefusal states, is not empty. The
+// error names the tuple and the tuple that holds it before reason, and offset
+// is where the group's opening parenthesis stands in expression. It answers
+// nil everywhere else.
+//
+// The parser refuses a default a SQL file writes with it, and the ClickHouse
+// preparation refuses one an HCL, YAML or Go source declares, which never
+// meets the parser. One function keeps the two refusals alike, and keeps
+// them refusing the same expressions.
+func RefuseGroupedTuple(expression, scheme string, lexing lexer.Options, reason string) (offset int, err error) {
+	if reason == "" {
+		return 0, nil
+	}
+	offset, tuple, found := GroupedTuple(expression, scheme, lexing)
+	if !found {
+		return 0, nil
+	}
+	tuple = strings.TrimSpace(tuple)
+	return offset, fmt.Errorf(
+		"%s writes the tuple %s in a group of its own: write %s for the tuple, or tuple(%s) for a tuple that holds it; %s",
+		expression, tuple, tuple, tuple, reason)
 }
 
 // WithoutTupleGroups answers expression without the parentheses of each group
