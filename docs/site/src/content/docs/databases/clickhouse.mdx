@@ -1125,11 +1125,19 @@ Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,
 `GLOBAL IN`, a lambda, an element taken from a tuple, or a qualified name is
 not read. Neither is a `::` cast after a number with a minus before it, an
-array or a group, which ClickHouse stores as the string of their text. Neither is `NOT (a)` followed by a tighter operator or by an
-index, which ClickHouse 24.10 and 26.10 group differently. A tuple in a group
-of its own, `((1, 2))`, is not read either: ClickHouse 24.10 reads it as a
-tuple that holds the pair, and 26.3 and 26.11 read the pair. The same goes for
-`NOT (1, 2)`, which 24.10 reads as a call of `not` with two arguments.
+array or a group, which ClickHouse stores as the string of their text, nor
+`NOT (a)` followed by a tighter operator or by an index, which ClickHouse 24.10
+and 26.10 group differently. `NOT (1, 2)` is not read either: 24.10 reads it
+as a call of `not` with two arguments.
+
+A tuple in a group of its own, as in `((1, 2))` or `a IN ((1, 2))`, is refused
+when a SQL schema file is read. ClickHouse 24.10 reads the group around a tuple
+of literals as a tuple that holds it, stored as `tuple((1, 2))`, while 26.3 and
+26.11 read the group as the tuple, so the default would mean a different value
+on each line. Write `(1, 2)` for the tuple or `tuple((1, 2))` for a tuple that
+holds it. ClickHouse 26.11 reports a default written `((a, b))` in that
+spelling and reads it as `(a, b)`, so Ptah reads it as `(a, b)` too, and
+`ptah schema inspect` prints `(a, b)`.
 
 ClickHouse has no shift operator, so a default that holds `<<` or `>>` is
 refused when the file is read; `bitShiftLeft(a, b)` and `bitShiftRight(a, b)`

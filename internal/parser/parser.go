@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/nullsdistinct"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/precedence"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/routineext/compound"
 	"ptah.run/internal/sourcepos"
@@ -4483,12 +4484,18 @@ func (p *Parser) parseArrayDefault() (*ast.DefaultValue, error) {
 // [descriptor.ColumnGrammar.DefaultPredicates] leave a comparison or a
 // predicate out refuses it where it continues the expression. One that sets
 // [descriptor.ColumnGrammar.DefaultPipesRefusal] refuses a default from start
-// on that holds ||, in parentheses or without.
+// on that holds ||, in parentheses or without, and one that sets
+// [descriptor.ColumnGrammar.GroupedTupleRefusal] refuses one that writes a
+// tuple in a group of its own.
 func (p *Parser) extendDefaultExpression(value *ast.DefaultValue, start int) (*ast.DefaultValue, error) {
 	end := p.current.Start
 	p.skipWhitespace()
 	if !p.defaultContinues() {
-		return value, p.refuseDefaultPipes(strings.TrimSpace(p.input[start:end]), start, end)
+		text := strings.TrimSpace(p.input[start:end])
+		if err := p.refuseDefaultPipes(text, start, end); err != nil {
+			return nil, err
+		}
+		return value, p.refuseGroupedTuple(text, start)
 	}
 	operator := p.current
 	first := value.Expression
@@ -4513,6 +4520,9 @@ func (p *Parser) extendDefaultExpression(value *ast.DefaultValue, start int) (*a
 // reads || by the session's SQL mode.
 func (p *Parser) operatorDefault(first, expression string, operator lexer.Token, start int) (*ast.DefaultValue, error) {
 	if err := p.refuseDefaultPipes(expression, start, p.current.Start); err != nil {
+		return nil, err
+	}
+	if err := p.refuseGroupedTuple(expression, start); err != nil {
 		return nil, err
 	}
 	if refusal := p.target.grammar.Columns.DefaultOperatorRefusal; refusal != "" {
@@ -4642,6 +4652,27 @@ func (p *Parser) refuseDefaultPipes(text string, start, end int) error {
 		previous = token
 	}
 	return nil
+}
+
+// refuseGroupedTuple refuses the default text, read from start, where it
+// writes a tuple as a list in a group of its own and the dialect's descriptor
+// sets [descriptor.ColumnGrammar.GroupedTupleRefusal], naming the tuple and
+// the tuple that holds it, and answers nil everywhere else. The words of the
+// descriptor's operator precedence tell a call, tuple((1, 2)), from a group,
+// a IN ((1, 2)) ([precedence.GroupedTuple]).
+func (p *Parser) refuseGroupedTuple(text string, start int) error {
+	refusal := p.target.grammar.Columns.GroupedTupleRefusal
+	if refusal == "" {
+		return nil
+	}
+	offset, tuple, found := precedence.GroupedTuple(text, p.target.operatorPrecedence, lexerOptions(p.dialect))
+	if !found {
+		return nil
+	}
+	tuple = strings.TrimSpace(tuple)
+	return ptaherr.At(start+offset, fmt.Errorf(
+		"%s writes the tuple %s in a group of its own: write %s for the tuple, or tuple(%s) for a tuple that holds it; %s",
+		text, tuple, tuple, tuple, refusal))
 }
 
 // concatenation answers expression written with CONCAT where it writes ||,

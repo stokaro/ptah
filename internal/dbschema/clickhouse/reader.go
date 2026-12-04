@@ -9,12 +9,15 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/precedence"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
@@ -569,7 +572,11 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 		switch defaultKind {
 		case "DEFAULT":
 			if defaultExpr != "" {
-				expr := defaultExpr
+				// 26.11 reports DEFAULT ((a, b)) as written and reads it as
+				// (a, b), which 24.10 and 26.3 report; the parser refuses the
+				// group, so a default read back in it could not be read again.
+				expr := precedence.WithoutTupleGroups(defaultExpr, precedence.ClickHouseOperators,
+					dialectlexer.Options(platform.ClickHouse))
 				col.ColumnDefault = &expr
 			}
 		case "MATERIALIZED", "ALIAS", "EPHEMERAL":
