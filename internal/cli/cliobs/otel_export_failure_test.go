@@ -24,8 +24,9 @@ type logRecord struct {
 }
 
 // runAtWarn runs one command span with tracing on and the log at --log-level
-// warn, the level an operator runs with, and returns the records that reached
-// the log. The endpoint variables are whatever the caller set.
+// warn, the level an operator runs with, shuts down within the
+// [cliobs.ShutdownTimeout] a command allows, and returns the records that
+// reached the log. The endpoint variables are whatever the caller set.
 func runAtWarn(c *qt.C) []logRecord {
 	c.Helper()
 	var out bytes.Buffer
@@ -39,7 +40,9 @@ func runAtWarn(c *qt.C) []logRecord {
 	c.Cleanup(func() { c.Check(runtime.Shutdown(context.Background()), qt.IsNil) })
 	_, span := runtime.Observer().StartSpan(c.Context(), "ptah.migrate.up")
 	span.End(nil)
-	c.Assert(runtime.Shutdown(c.Context()), qt.IsNil)
+	shutdownCtx, cancel := context.WithTimeout(c.Context(), cliobs.ShutdownTimeout)
+	defer cancel()
+	c.Assert(runtime.Shutdown(shutdownCtx), qt.IsNil)
 
 	records := make([]logRecord, 0)
 	for line := range strings.Lines(out.String()) {
@@ -88,12 +91,15 @@ func TestStartTreatsABlankEndpointAsUnset(t *testing.T) {
 }
 
 // TestStartLogsARefusedExportAtWarn holds a lost export to the level an
-// operator runs with: the receiver refuses the connection, the run's spans are
-// gone, and the log says so at warn, where --log-level warn keeps it. The
+// operator runs with: the receiver refuses the connection, the exporter retries
+// until its budget runs out, the run's spans are gone, and the log says so at
+// warn, where --log-level warn keeps it. The retries end inside the shutdown
+// window, so the record names the refused request rather than the deadline. The
 // migration itself is unaffected.
 func TestStartLogsARefusedExportAtWarn(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", closedEndpoint(c))
+	endpoint := closedEndpoint(c)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
 
 	records := runAtWarn(c)
@@ -101,7 +107,8 @@ func TestStartLogsARefusedExportAtWarn(t *testing.T) {
 	c.Assert(records, qt.HasLen, 1)
 	c.Assert(records[0].Level, qt.Equals, "WARN")
 	c.Assert(records[0].Msg, qt.Equals, "OpenTelemetry tracing failed")
-	c.Assert(records[0].Error, qt.Contains, "traces export: Post")
+	c.Assert(records[0].Error, qt.Contains, "traces export: ")
+	c.Assert(records[0].Error, qt.Contains, `Post "`+endpoint+`/v1/traces"`)
 }
 
 // TestStartLogsARejectedExportAtWarn is the same loss from a receiver that

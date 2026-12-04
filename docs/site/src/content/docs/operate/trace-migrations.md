@@ -156,7 +156,7 @@ Each `OTEL_EXPORTER_OTLP_*` variable below also has a traces-only form, such as
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers for every export request, as comma-separated `key=value` pairs, for example an authorization token. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, the default, or `http/json`. |
 | `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip`, or `none`, the default. |
-| `OTEL_EXPORTER_OTLP_TIMEOUT` | The time limit for one export request, in milliseconds. The default is `10000`. |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` | The time limit for one export, retries included, in milliseconds. The default is `10000`. |
 | `OTEL_EXPORTER_OTLP_CERTIFICATE` | A PEM file with the certificate authority to trust for TLS. |
 | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `OTEL_EXPORTER_OTLP_CLIENT_KEY` | A PEM client certificate and its key, for a receiver that asks for one. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, as comma-separated `key=value` pairs. |
@@ -171,7 +171,10 @@ same with or without a receiver.
 - **The receiver refuses the connection or rejects the spans.** `ptah` logs
   `OpenTelemetry tracing failed` at the `warn` level, with the exporter's error:
   the refused connection, or the HTTP status the receiver answered with. The
-  record stays visible at `--log-level warn`.
+  record stays visible at `--log-level warn`. A refused connection, a reset
+  connection and a `429`, `502`, `503` or `504` answer are retried for up to
+  four seconds first, so a receiver that starts in that time still gets the
+  spans.
 - **The receiver does not answer.** `ptah` waits up to five seconds after the
   run for the export to finish. Then it logs `failed to shut down
   observability` at the `warn` level, and the spans are lost.
