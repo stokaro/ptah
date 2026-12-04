@@ -52,6 +52,11 @@ func assessParent(request featureplan.Request, table featureplan.Table) (string,
 		if len(common.Effects) == 0 {
 			return "", fmt.Errorf("common operation %v has unknown effects on a ClickHouse table", common.ID)
 		}
+		if common.ColumnMetadataOnly {
+			// ClickHouse changes a comment or a default in place on a
+			// column its storage clauses read; it refuses a type change.
+			continue
+		}
 		for _, effect := range common.Effects {
 			if !columnOf(effect.Subject, table.Subject) || effect.Action == plangraph.Read || effect.Action == plangraph.Create {
 				continue
@@ -250,7 +255,9 @@ func storageDependencies(request featureplan.Request, table featureplan.Table, b
 		}
 	}
 	for _, common := range request.CommonSteps {
-		if common.Parent.Key() != table.Subject.Key() || slices.Contains(claimed, common.ID) {
+		if common.Parent.Key() != table.Subject.Key() || slices.Contains(claimed, common.ID) || common.ColumnMetadataOnly {
+			// A comment or a default changes nothing the storage clauses
+			// read, so the step runs on either side of the change.
 			continue
 		}
 		for _, effect := range common.Effects {

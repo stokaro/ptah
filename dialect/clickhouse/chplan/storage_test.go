@@ -279,3 +279,79 @@ func TestStoragePlanRefusesAnAdditionWithoutItsDefinition(t *testing.T) {
 	c.Assert(result.Diagnostics[0].Problem.Code, qt.Equals, schemavalidation.InvalidSchema)
 	c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `adds column "k" without its definition`)
 }
+
+// alterColumn is a host step that alters column name of the fixture's table,
+// marked as changing only its comment or default where metadataOnly is set.
+func alterColumn(name string, metadataOnly bool) featureplan.CommonStep {
+	subject := builder.Table("events")
+	return featureplan.CommonStep{
+		ID: plangraph.StepID{Owner: commonOwner, Name: "alter-" + name}, Parent: subject, ColumnMetadataOnly: metadataOnly,
+		Effects: []plangraph.Effect{{Subject: subject, Action: plangraph.Read}, {Subject: builder.Column("events", name), Action: plangraph.Alter}},
+	}
+}
+
+// unchangedStorage is the fixture's table with its storage clauses unchanged
+// and step on top of its column additions.
+func unchangedStorage(step featureplan.CommonStep) featureplan.Request {
+	request := storageFixture{after: func(*chschema.DesiredTable) {}}.request()
+	request.Changes = nil
+	request.CommonSteps = append(request.CommonSteps, step)
+	return request
+}
+
+// ClickHouse changes the comment or the default of a column its storage
+// clauses read in place: measured on 26.3, `MODIFY COLUMN d Date DEFAULT ...`,
+// `MODIFY COLUMN d REMOVE DEFAULT` and `COMMENT COLUMN d '...'` run on a
+// column of the sorting key, the partition key, the sampling key and the TTL.
+// A step the host marks as such a change passes the storage owner, alone and
+// beside a change of the sorting key.
+func TestStoragePlanLetsAColumnMetadataChangePass(t *testing.T) {
+	t.Run("column of the retained sorting key", func(t *testing.T) {
+		c := qt.New(t)
+		request := unchangedStorage(alterColumn("a", true))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 0)
+	})
+	for _, column := range []string{"a", "u"} {
+		t.Run("column of a sorting key that drops u: "+column, func(t *testing.T) {
+			c := qt.New(t)
+			request := storageFixture{after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }}.request()
+			request.CommonSteps = append(request.CommonSteps, alterColumn(column, true))
+
+			result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Diagnostics, qt.HasLen, 0)
+		})
+	}
+}
+
+// The same steps without the mark may change the column's type, which
+// ClickHouse refuses on a column its storage clauses read: measured on 26.3,
+// `MODIFY COLUMN p Int64` on a partition key column answers Code 524.
+func TestStoragePlanRefusesAColumnChangeTheStorageReads(t *testing.T) {
+	t.Run("column of the retained sorting key", func(t *testing.T) {
+		c := qt.New(t)
+		request := unchangedStorage(alterColumn("a", false))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 1)
+		c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `column "a" is used by ClickHouse storage; its removal or modification requires a storage rewrite`)
+	})
+	t.Run("column the new sorting key keeps", func(t *testing.T) {
+		c := qt.New(t)
+		request := storageFixture{after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }}.request()
+		request.CommonSteps = append(request.CommonSteps, alterColumn("a", false))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 1)
+		c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `column "a" is used by the table's storage clauses after the change; its alter cannot be scheduled`)
+	})
+}

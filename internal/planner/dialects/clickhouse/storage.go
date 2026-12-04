@@ -99,7 +99,7 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		names[subject.Key()] = removal.Name
 	}
 	captured := capturedTables(request.Tables)
-	common, steps, err := commonColumns(builder, captured, phases.columns)
+	common, steps, err := commonColumns(builder, captured, metadataOnlyColumns(builder, diff), phases.columns)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,12 @@ func commonIndexes(builder objectidentity.Builder, captured map[objectidentity.K
 // whose only change is its comment or a CHECK constraint has no column or
 // feature change, so the request does not capture it, and its steps keep their
 // effects without a parent; the runtime refuses a parent it has not captured.
-func commonColumns(builder objectidentity.Builder, captured map[objectidentity.Key]bool, columns []columnStep) (plangraph.Contribution[[]ast.Node], []featureplan.CommonStep, error) {
+//
+// A step that changes only a column's comment, or only its default where
+// metadata names the column, says so in ColumnMetadataOnly: ClickHouse makes
+// either change in place on a column its storage clauses read, and refuses a
+// change of the column's type there.
+func commonColumns(builder objectidentity.Builder, captured, metadata map[objectidentity.Key]bool, columns []columnStep) (plangraph.Contribution[[]ast.Node], []featureplan.CommonStep, error) {
 	common := plangraph.Contribution[[]ast.Node]{Owner: "ptah.run/common/clickhouse"}
 	var steps []featureplan.CommonStep
 	for i, column := range columns {
@@ -287,7 +292,7 @@ func commonColumns(builder objectidentity.Builder, captured map[objectidentity.K
 		if column.alter == nil {
 			step.Effects = []plangraph.Effect{{Subject: table, Action: plangraph.Read}}
 		} else {
-			effects, err := columnEffects(builder, table, column.alter, &step)
+			effects, err := columnEffects(builder, table, column.alter, metadata, &step)
 			if err != nil {
 				return common, nil, err
 			}
@@ -305,21 +310,23 @@ func commonColumns(builder objectidentity.Builder, captured map[objectidentity.K
 
 // columnEffects are the effects of alter, an ALTER TABLE of table with one
 // operation, and the column step records the column an addition adds.
-func columnEffects(builder objectidentity.Builder, table objectidentity.ID, alter *ast.AlterTableNode, step *featureplan.CommonStep) ([]plangraph.Effect, error) {
+func columnEffects(builder objectidentity.Builder, table objectidentity.ID, alter *ast.AlterTableNode, metadata map[objectidentity.Key]bool, step *featureplan.CommonStep) ([]plangraph.Effect, error) {
 	if len(alter.Operations) != 1 {
 		return nil, fmt.Errorf("%w: expected one common column operation", schemaext.ErrInvalidValue)
 	}
 	var name string
 	var action plangraph.Action
+	metadataOnly := false
 	switch operation := alter.Operations[0].(type) {
 	case *ast.AddColumnOperation:
 		name, action, step.AddedColumn = operation.Column.Name, plangraph.Create, operation.Column
 	case *ast.ModifyColumnOperation:
 		name, action = operation.Column.Name, plangraph.Alter
+		metadataOnly = metadata[columnID(builder, alter.Name, name).Key()]
 	case *ast.DropColumnOperation:
 		name, action = operation.ColumnName, plangraph.Drop
 	case *ast.SetCommentOperation:
-		name, action = operation.Column, plangraph.Alter
+		name, action, metadataOnly = operation.Column, plangraph.Alter, true
 	case *ast.AddConstraintOperation, *ast.DropConstraintOperation:
 		// A CHECK alters the table; its name is no column's.
 		action = plangraph.Alter
@@ -331,7 +338,40 @@ func columnEffects(builder objectidentity.Builder, table objectidentity.ID, alte
 		// table, not a column of it.
 		return []plangraph.Effect{{Subject: table, Action: plangraph.Alter}}, nil
 	}
+	// The runtime refuses the mark on a step bound to no captured table.
+	step.ColumnMetadataOnly = metadataOnly && step.Parent != (objectidentity.ID{})
 	return []plangraph.Effect{{Subject: table, Action: plangraph.Read}, {Subject: columnID(builder, alter.Name, name), Action: action}}, nil
+}
+
+// metadataOnlyColumns are the columns whose modification diff changes only
+// their default. Every other recorded difference, a type, a nullability, a
+// generation or a property the comparison records apart from Changes, leaves a
+// column out.
+func metadataOnlyColumns(builder objectidentity.Builder, diff *difftypes.SchemaDiff) map[objectidentity.Key]bool {
+	result := make(map[objectidentity.Key]bool)
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsModified {
+			if defaultOnly(column) {
+				result[columnID(builder, table.TableName, column.ColumnName).Key()] = true
+			}
+		}
+	}
+	return result
+}
+
+// defaultOnly reports whether column records a change of its default and
+// nothing else beside its comment.
+func defaultOnly(column difftypes.ColumnDiff) bool {
+	if len(column.Changes) == 0 || column.Rounding != nil || column.ReverseRounding != nil || column.CharsetChange != nil ||
+		column.NotNullConstraintNameChange != nil || column.PreviousGeneratedKind != "" || column.TypeNarrows || column.SerialSequence != "" {
+		return false
+	}
+	for key := range column.Changes {
+		if key != "default" && key != "default_expr" {
+			return false
+		}
+	}
+	return true
 }
 
 // materializedViewChanges adds the attached-setting changes of materialized

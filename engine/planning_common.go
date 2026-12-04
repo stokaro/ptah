@@ -31,6 +31,11 @@ func (r *Runtime) snapshotCommonSteps(ctx context.Context, request featureplan.R
 			return nil, fmt.Errorf("%w: common planning step has no captured parent", schemaext.ErrInvalidValue)
 		}
 		step := input.Clone()
+		if step.ColumnMetadataOnly {
+			if err := validateColumnMetadataChange(step); err != nil {
+				return nil, err
+			}
+		}
 		if step.AddedColumn != nil {
 			if err := validateAddedColumn(request, step); err != nil {
 				return nil, err
@@ -55,6 +60,31 @@ func validateAddedColumn(request featureplan.Request, step featureplan.CommonSte
 		return effect.Action == plangraph.Create && effect.Subject.Key() == subject.Key()
 	}) {
 		return fmt.Errorf("%w: common column addition disagrees with its effects", schemaext.ErrInvalidValue)
+	}
+	return nil
+}
+
+// validateColumnMetadataChange refuses a step marked as changing a column's
+// metadata whose effects say something else: an owner that trusts the mark
+// lets the step past a column whose definition it guards.
+func validateColumnMetadataChange(step featureplan.CommonStep) error {
+	// A parent is a captured table or absent, and an absent one names no
+	// table the altered column could belong to.
+	refusal := fmt.Errorf("%w: common column metadata change disagrees with its effects", schemaext.ErrInvalidValue)
+	altered := 0
+	for _, effect := range step.Effects {
+		if effect.Action == plangraph.Read {
+			continue
+		}
+		column := effect.Subject
+		if effect.Action != plangraph.Alter || column.Kind != objectidentity.KindColumn ||
+			!column.SameNamespace(step.Parent) || column.Parent.Normalized != step.Parent.Name.Normalized {
+			return refusal
+		}
+		altered++
+	}
+	if altered != 1 {
+		return refusal
 	}
 	return nil
 }

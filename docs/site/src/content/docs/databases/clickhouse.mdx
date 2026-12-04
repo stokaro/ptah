@@ -419,6 +419,15 @@ engine that merges rows by its sorting key, such as `ReplacingMergeTree`,
 dropping an expression lets rows that differed only in it merge into one, so the
 plan marks that change destructive.
 
+The plan refuses a change of the type or the nullability of a column that
+`ENGINE`, `PARTITION BY`, `ORDER BY`, `PRIMARY KEY`, `SAMPLE BY` or the
+retained table TTL reads, before anything runs. ClickHouse answers
+`ALTER of key column ... is forbidden` for a key column and refuses to narrow
+the version column of `ReplacingMergeTree`, and a TTL rule may stop holding for
+the new type. The comment and the default of such a column change in place,
+with `COMMENT COLUMN` and `MODIFY COLUMN`, beside any other change of the
+table.
+
 ClickHouse refuses a sampling key that is not one of the primary key's
 expressions, and `allow_sampling_expression_not_in_primary_key` is not a table
 setting on the supported lines, so Ptah refuses such a key when the plan is

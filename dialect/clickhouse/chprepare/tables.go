@@ -58,10 +58,15 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 
 // untypedKey returns the key clauses and the settings the renderer reads for
 // declaration when it carries no ClickHouse table facet: those its overrides
-// name and, when declared reports no key clause and the engine is of the
-// MergeTree family, an ORDER BY the renderer derives from the primary-key
+// name and, when the declaration states no key clause and the engine is of
+// the MergeTree family, an ORDER BY the renderer derives from the primary-key
 // columns.
-func untypedKey(declaration schemacapture.TableDeclaration, declared bool) (orderBy, primaryKey, settings string) {
+func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey, settings string) {
+	names := make([]string, 0, len(declaration.Fields))
+	for _, field := range declaration.Fields {
+		names = append(names, field.Name)
+	}
+	_, declared := chkey.PrimaryKeyColumns(declaration.Table, names)
 	overrides := declaration.Table.Overrides[platform.ClickHouse]
 	orderBy, primaryKey, settings = overrides["order_by"], overrides["primary_key"], overrides["settings"]
 	if !declared && chresolve.IsMergeTree(cmp.Or(overrides["engine"], declaration.Table.Engine, "MergeTree")) {
@@ -76,7 +81,7 @@ func prepareTable(table *schemapreparation.Table) error {
 		names = append(names, field.Name)
 	}
 	keys, declared := chkey.PrimaryKeyColumns(table.Desired.Table, names)
-	orderBy, primaryKey, settings := untypedKey(table.Desired, declared)
+	orderBy, primaryKey, settings := untypedKey(table.Desired)
 	value, typed, err := schemaext.FacetAs[*chschema.DesiredTable](table.Desired.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return err

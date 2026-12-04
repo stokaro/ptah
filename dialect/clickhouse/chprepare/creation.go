@@ -69,8 +69,7 @@ func projectCreation(input schemaprojection.TableCreationInput) (schemaprojectio
 		if slices.Contains(declaration.Table.Facets.DeclaredKinds(), chschema.TableKind) {
 			// The facet is excluded for this target, and the renderer
 			// creates the table from the declaration alone.
-			_, declared := chkey.PrimaryKeyColumns(declaration.Table, names)
-			orderBy, primaryKey, settings := untypedKey(declaration, declared)
+			orderBy, primaryKey, settings := untypedKey(declaration)
 			if nullability := chkey.Nullability(declaration, orderBy, primaryKey, settings); len(nullability) != 0 {
 				result.ColumnNullability = nullability
 			}
