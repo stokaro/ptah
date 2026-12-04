@@ -1101,6 +1101,7 @@ nothing:
 | `a IN 1 OR s NOT LIKE 'x%'` | `(a IN (1)) OR (s NOT LIKE 'x%')` |
 | `now() + INTERVAL 1 DAY` | `now() + toIntervalDay(1)` |
 | `now() + INTERVAL '1 day 2 hour'` | `now() + (toIntervalDay(1), toIntervalHour(2))` |
+| `INTERVAL '2.50 hour' + d` | `toIntervalHour(2.5) + d` |
 | `['a','b']` | `['a', 'b']` |
 | `[1,2][1] + 1` | `([1, 2][1]) + 1` |
 | `(1,'x')` | `(1, 'x')` |

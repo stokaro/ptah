@@ -1812,8 +1812,17 @@ func (r *reader) arguments(name string) (arguments []operation, cast *operation,
 
 // interval reads the expression and the unit of an INTERVAL, whose keyword the
 // reader has consumed. On a table with [table.intervalCalls] it is the call
-// the unit maps to, with the expression as its argument.
+// the unit maps to, with the expression as its argument. A string that holds
+// its amounts and their units is the whole INTERVAL ([reader.intervalString]),
+// so an operator after it takes the INTERVAL as its operand: ClickHouse 26.3
+// stores INTERVAL '1 day' + d as toIntervalDay(1) + d.
 func (r *reader) interval() (operation, bool) {
+	if next, more := r.peek(); more && next.kind == kindLiteral {
+		if call, read := r.intervalString(atomOperation(next.text)); read {
+			r.pos++
+			return call, true
+		}
+	}
 	amount, ok := r.expression(0)
 	if !ok {
 		return operation{}, false
@@ -1868,12 +1877,28 @@ func (r *reader) intervalString(amount operation) (operation, bool) {
 		if !found || !intervalAmount.MatchString(part[0]) {
 			return operation{}, false
 		}
-		calls = append(calls, function+"("+part[0]+")")
+		calls = append(calls, function+"("+intervalNumber(part[0])+")")
 	}
 	if len(calls) == 1 {
 		return atomOperation(calls[0]), true
 	}
 	return tupleOperation(calls, false), true
+}
+
+// intervalNumber writes the amount of an INTERVAL string, which
+// [intervalAmount] accepts, as the reader writes the number the engine stores
+// for it: ClickHouse 26.3 stores INTERVAL '1.0 day' as toIntervalDay(1.),
+// '2.50 hour' as toIntervalHour(2.5) and '-0 day' as toIntervalDay(0). The
+// digits take [decimalNumber], and the minus follows the rule [reader.unary]
+// reads a minus before a number with. Only ClickHouse's table holds
+// [table.intervalCalls], and it reads numbers as [table.decimalNumbers] says.
+func intervalNumber(amount string) string {
+	digits, negative := strings.CutPrefix(amount, "-")
+	digits = decimalNumber(digits)
+	if !negative || digits == "0" {
+		return digits
+	}
+	return "-" + digits
 }
 
 // isInterval reports whether an operand is an INTERVAL. No other atom the key
