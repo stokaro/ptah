@@ -4057,6 +4057,9 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 
 	// Handle PostgreSQL array literals like ARRAY[]::TEXT[]
 	if upperValue == "ARRAY" {
+		if p.target.known && !p.target.grammar.Columns.ArrayConstructors {
+			return nil, ptaherr.At(start, fmt.Errorf("%s has no ARRAY[...] constructor", p.dialect))
+		}
 		pArrayLiteral, err := p.parseArrayLiteral(value)
 		if err != nil {
 			return nil, err

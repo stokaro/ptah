@@ -261,6 +261,7 @@ func cockroachDB() descriptor.Dialect {
 			Columns: descriptor.ColumnGrammar{
 				CurrentTimeKeywords:  true,
 				StoredStringDefaults: true,
+				ArrayConstructors:    true,
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "CockroachDB v26.4.1 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
 						"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +

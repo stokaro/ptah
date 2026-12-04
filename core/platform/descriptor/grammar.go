@@ -173,6 +173,12 @@ type ColumnGrammar struct {
 	// the default of an Array column. Without it a DEFAULT that opens with
 	// `[` is refused at the bracket.
 	ArrayDefaults bool `json:"array_defaults,omitempty"`
+	// ArrayConstructors reports that a DEFAULT may be an array constructor,
+	// `ARRAY[1, 2]`, as PostgreSQL writes one. Without it a DEFAULT that opens
+	// with the word ARRAY is refused there: MySQL, MariaDB, Oracle, SQLite and
+	// SQL Server have no such constructor, and ClickHouse reads it as an index
+	// on a column named array.
+	ArrayConstructors bool `json:"array_constructors,omitempty"`
 	// ElementAccess reports that an operand of a default may be followed by
 	// an index in brackets, `[1, 2][1]` or `tags[1]`, which reads one element
 	// of an array, a map or a tuple. The index belongs to the expression,

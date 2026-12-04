@@ -295,6 +295,7 @@ func postgres() descriptor.Dialect {
 			Columns: descriptor.ColumnGrammar{
 				CurrentTimeKeywords:  true,
 				StoredStringDefaults: true,
+				ArrayConstructors:    true,
 				QualifiedCollations:  true,
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "PostgreSQL 18 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +

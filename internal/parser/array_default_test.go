@@ -122,3 +122,38 @@ func TestParse_ArrayDefault_ByDialect(t *testing.T) {
 		c.Assert(table.Columns[1].Default.Expression, qt.Equals, "[1, 2]")
 	})
 }
+
+// The PostgreSQL family reads an ARRAY[...] constructor in a default, and a
+// document read with no dialect takes it too.
+func TestParse_ArrayConstructorDefault_HappyPath(t *testing.T) {
+	const sql = "CREATE TABLE t (id integer, tags integer[] DEFAULT ARRAY[1, 2]);"
+	for _, dialect := range []string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB, ""} {
+		t.Run("dialect "+dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseDialect(c, dialect, sql)
+
+			c.Assert(err, qt.IsNil)
+			table, ok := statements.Statements[0].(*ast.CreateTableNode)
+			c.Assert(ok, qt.IsTrue, qt.Commentf("got %T", statements.Statements[0]))
+			c.Assert(table.Columns[1].Default.Expression, qt.Equals, "ARRAY[1, 2]")
+		})
+	}
+}
+
+// Every other dialect refuses the constructor at the word ARRAY. None of them
+// has one: measured on ClickHouse 26.3, `SELECT ARRAY[1, 2]` reads as an index
+// on a column named array and fails at the comma inside it.
+func TestParse_ArrayConstructorDefault_FailurePath(t *testing.T) {
+	const sql = "CREATE TABLE t (id integer, tags integer DEFAULT ARRAY[1, 2]);"
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB, platform.Oracle, platform.ClickHouse, platform.SQLite, platform.SQLServer} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseDialect(c, dialect, sql)
+
+			c.Assert(err, qt.ErrorMatches, `line 1, column 50: expected default value: `+dialect+` has no ARRAY\[...\] constructor`)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
