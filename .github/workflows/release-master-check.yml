@@ -31,7 +31,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.3
+          version: v2.20.4
           args: check
 
       - uses: anchore/sbom-action/download-syft@v0.24.4
@@ -54,7 +54,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.3
+          version: v2.20.4
           args: release --snapshot --clean --skip=sign,docker
         env:
           GORELEASER_CURRENT_TAG: ${{ steps.release-tag.outputs.tag }}

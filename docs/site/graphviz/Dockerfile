@@ -12,7 +12,7 @@
 # exist, `nshine/dot` publishes only `latest` and carries a 2018 build, and the
 # upstream `graphviz/graphviz` image is a Windows build toolchain last tagged in
 # 2021.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # font-dejavu is not decoration. Graphviz measures every label to lay the graph
 # out, so the fonts present decide the coordinates in the output, and a renderer
