@@ -24,6 +24,20 @@ func tableClickHouseSettingsFixture() schemamodel.Database {
 	)
 }
 
+// columnClickHouseStorageFixture declares a column's codec and TTL as the
+// owner's typed facet, bound to ClickHouse. The TTL reads a column no key reads,
+// because the server refuses a TTL on a key column.
+func columnClickHouseStorageFixture() schemamodel.Database {
+	storage := &chschema.DesiredColumn{Codec: "ZSTD(3)", TTL: "ts + INTERVAL 1 DAY"}
+	return oneTable("Events", schemamodel.Table{Name: "events"},
+		schemamodel.Field{StructName: "Events", FieldName: "TS", Name: "ts", Type: "DateTime"},
+		schemamodel.Field{
+			StructName: "Events", FieldName: "V", Name: "v", Type: "INTEGER", Nullable: true,
+			Facets: must.Must(must.Must(schemaext.NewFacets(storage)).WithTargetScope(chschema.ColumnKind, "clickhouse")),
+		},
+	)
+}
+
 // indexClickHouseSettingsFixture declares a skipping index's settings as the
 // owner's typed facet, the shape source decoding produces, so the census
 // measures each setting of the model.

@@ -382,12 +382,53 @@ A SQL schema file states the engine's parameters in its `ENGINE` clause, as
 list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
 prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
 refused by name: Ptah models no declared projection, so leave it out of the file.
-A plan leaves the projections a table holds as they are. A column `CODEC` or a
-column `TTL` is refused the same way, as `unsupported column attribute: CODEC`:
-Ptah does not model either clause on a declared column, so it can neither
-compare nor change one (stokaro/ptah#7007). `ALTER TABLE ... MODIFY COLUMN`
-keeps the codec and the TTL a column holds, measured on 24.10 and 26.11, so a
-plan that changes the column leaves them as they are.
+A plan leaves the projections a table holds as they are.
+
+### Column codecs and column TTLs
+
+A SQL schema file states a column's `CODEC` and its `TTL` in the column
+definition. Ptah writes both after the column's default and comment, in the
+order the server prints them; 24.10 refuses a `COMMENT` written after a `TTL`:
+
+```sql
+n Int32 DEFAULT 1 COMMENT 'n' CODEC(ZSTD(1)) TTL d + INTERVAL 1 DAY
+```
+
+A SQL file states every column's clauses, so a column written without one has
+none. A plan removes a codec or a TTL the file leaves out, as it removes a column
+comment. Each clause changes in place and keeps the column's type, default,
+comment and values:
+
+| Change | Statement |
+| --- | --- |
+| Set or change a codec | `ALTER TABLE t MODIFY COLUMN c CODEC(...)` |
+| Remove a codec | `ALTER TABLE t MODIFY COLUMN c REMOVE CODEC` |
+| Set or change a TTL | `ALTER TABLE t MODIFY COLUMN c <type> TTL ...` |
+| Remove a TTL | `ALTER TABLE t MODIFY COLUMN c REMOVE TTL` |
+
+The TTL statement names the type the server holds, because 24.10 refuses
+`MODIFY COLUMN c TTL ...` without one, so it runs before a change of the
+column's type. A codec fits some types and not others: both release lines refuse
+`T64` on a `String` with code 431, in `CREATE TABLE` and in a `MODIFY COLUMN`
+that changes the type. So when the type changes too, Ptah removes the codec the
+server holds before the type change and sets the declared codec after it. A codec
+changes on a sorting key or partition key column too; both release lines accept
+it.
+
+The server fills in the parameters a codec leaves out, by the column's type and
+by its release line: `ZSTD` is stored as `ZSTD(1)`, `Delta` on an `Int32` as
+`Delta(4)`, and `Gorilla` on a `Float32` as `Gorilla` on 24.10 and as
+`Gorilla(4)` on 26.11. So a codec written without parameters matches whatever
+the server filled in, and one written with parameters matches only those. A TTL
+matches the expression the server stores: `d + INTERVAL 1 DAY` is stored as
+`d + toIntervalDay(1)`.
+
+A TTL on a column the sorting key, the primary key or the partition key reads is
+refused before any statement runs. The server refuses it with code 44.
+
+Go annotations, YAML and HCL have no spelling for either clause. With those
+sources a plan keeps the codec and the TTL a column holds, and a table created
+again keeps them too.
 
 A MySQL-family storage engine is refused rather than rendered. A table's engine
 reaches the renderer through the same key both families fill, so `engine =
@@ -556,7 +597,7 @@ the two with `EXCHANGE TABLES`. The table stays as it is until the swap:
 SELECT throwIf((SELECT count() FROM system.databases WHERE name = currentDatabase() AND engine = 'Atomic') = 0, '...'), throwIf((SELECT count() FROM `events`) != (SELECT ifNull(sum(total_rows), 0) FROM system.tables WHERE database = currentDatabase() AND name = 'events'), '...') SETTINGS apply_deleted_mask = 0;
 SYSTEM START MERGES `ptah_rebuild_events`;
 CREATE TABLE `ptah_rebuild_events` (`id` UInt64, `name` String) ENGINE = ReplacingMergeTree ORDER BY (id) PRIMARY KEY (id) SETTINGS index_granularity = 8192;
-SELECT throwIf((SELECT arraySort(groupArray((name, compression_codec))) FROM system.columns WHERE ... table = 'ptah_rebuild_events' ...) != (... table = 'events' ...), '...'), throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE ... table = 'ptah_rebuild_events') != (... table = 'events'), '...');
+SELECT throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE ... table = 'ptah_rebuild_events') != (... table = 'events'), '...');
 SYSTEM STOP MERGES `ptah_rebuild_events`;
 INSERT INTO `ptah_rebuild_events` (`id`, `name`) SELECT `id`, `name` FROM `events` SETTINGS max_partitions_per_insert_block = 0, optimize_on_insert = 0, insert_deduplicate = 0;
 WITH (SELECT count() FROM `ptah_rebuild_events`) AS copied, (SELECT count() FROM `events`) AS source SELECT throwIf(copied < source, '...'), throwIf(copied > source, '...');
@@ -617,10 +658,15 @@ rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
 The new table keeps what no declaration can state, and Ptah reads from the table:
-the codec of each column it keeps, every projection, and every `ASSUME` constraint.
-They are added to the new table before the rows, and a check that the new table
-reports the same codecs and projections as the table stops the plan before the copy
-otherwise. The plan names them in a comment.
+every projection and every `ASSUME` constraint. They are added to the new table
+before the rows, and a check that the new table reports the same projections as the
+table stops the plan before the copy otherwise. The plan names them in a comment.
+
+The new table takes each column's codec and TTL from the declaration, as `CREATE
+TABLE` writes them. A codec a SQL file leaves out is not on the new table, and the
+plan names it beside the declared changes, as in `column x: codec Delta(8), ZSTD(1)
+-> none`. Under a source with no spelling for the clauses, the declaration takes the
+codec and TTL the column holds.
 
 The new table holds the declared `CHECK` constraints, and the copy checks every row
 against them. A row that breaks one stops the plan before the swap with code 469,
@@ -628,11 +674,9 @@ and the table is as it was: a constraint `ALTER TABLE ... ADD CONSTRAINT` added 
 than the row leaves the row in place, and a rebuild does not. Drop
 `ptah_rebuild_<table>`, fix or remove the row, and run the plan again.
 
-A codec fits the type it was chosen for, so the codec of a column whose type changes
-is left behind, and the plan names it beside the declared changes, as in
-`column x: codec Delta(8), ZSTD(1) -> none, the type changes`. Carried onto a
-`String` column, the codec of a `UInt64` one is a codec `CREATE TABLE` refuses with
-code 36, measured on 26.10.
+A codec the column holds stays on it when its type changes under such a source.
+Measured on 24.10 and 26.11, `CREATE TABLE` takes `String CODEC(Delta(8), ZSTD(1))`,
+the codec the server printed for a `UInt64` column.
 
 What the declaration states follows the declaration, as it does
 on the `ALTER TABLE` path: a table or column comment the declaration leaves out is
@@ -640,7 +684,7 @@ not on the new table, and the plan names each comment and index that changes. An
 unnamed `CHECK` keeps the name it has on the table. A rebuild that would lose
 something is refused before anything is created:
 
-- a column with a column `TTL`, `STATISTICS` or `SETTINGS`, which Ptah does not carry;
+- a column with `STATISTICS` or `SETTINGS`, which Ptah does not carry;
 - a projection that uses a column the declaration drops;
 - an `ASSUME` constraint that uses a column the declaration drops.
 

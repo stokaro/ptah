@@ -761,11 +761,10 @@ type Column struct {
 	Comment string `json:"comment,omitempty"`
 	// StorageClauses are the clauses of a ClickHouse column's definition that
 	// say how the server stores the column and that no declaration states --
-	// CODEC, STATISTICS, TTL and SETTINGS -- each with its keyword, as the
-	// server's CREATE TABLE spells it and in its order. No comparison reads
-	// them: a table rebuild carries the codec into the new table and refuses a
-	// column with any of the others. A reader for another engine leaves it
-	// empty.
+	// STATISTICS and SETTINGS -- each with its keyword, as the server's CREATE
+	// TABLE spells it and in its order. No comparison reads them, and a table
+	// rebuild refuses a column that has one. The column's CODEC and TTL are a
+	// facet of the column instead. A reader for another engine leaves it empty.
 	StorageClauses []string `json:"storage_clauses,omitempty"`
 	// NotNullConstraintName is the name the target keeps for this column's NOT
 	// NULL, where it keeps one as an addressable catalog object.

@@ -23,10 +23,14 @@ import (
 
 func observedStorageCoverage() schemaext.Coverage {
 	models := must.Must(builtin.New()).Codecs().Definitions()
-	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
-		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
-	})]
-	return must.Must(schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})}}, nil))
+	var kinds []schemaext.KindCoverage
+	for _, kind := range []schemaext.Kind{chschema.TableKind, chschema.ColumnKind} {
+		model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
+			return v.Kind == kind && v.Representation == schemaext.Observed
+		})]
+		kinds = append(kinds, schemaext.KindCoverage{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})})
+	}
+	return must.Must(schemaext.NewCoverage(schemaext.Observed, kinds, nil))
 }
 
 // A direct planner fixture carries the same complete parent observation as a

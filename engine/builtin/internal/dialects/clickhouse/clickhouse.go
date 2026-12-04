@@ -212,7 +212,45 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, col.Name), expression); err != nil {
 		return "", err
 	}
-	return "  " + chcolumn.Definition(col.Name, mapping.Type, keyword, expression, col.Comment), nil
+	storage, err := columnStorage(col)
+	if err != nil {
+		return "", err
+	}
+	return "  " + chcolumn.Definition(col.Name, mapping.Type, keyword, expression, col.Comment) + storage, nil
+}
+
+// refuseKeyTTL refuses a column TTL on a column a key of the table reads;
+// [chschema.RefuseKeyTTL] says why.
+func refuseKeyTTL(node *ast.CreateTableNode, names []string, spec tableEngineSpec) error {
+	var withTTL []string
+	for _, column := range node.Columns {
+		storage, err := chschema.Column(column.Facets)
+		if err != nil {
+			return fmt.Errorf("clickhouse: column %q: %w", column.Name, err)
+		}
+		if storage.TTL != "" {
+			withTTL = append(withTTL, column.Name)
+		}
+	}
+	return chschema.RefuseKeyTTL(withTTL, names, spec.orderBy, spec.primaryKey, spec.partitionBy)
+}
+
+// columnStorage is the CODEC and TTL clauses a column declares, each after a
+// space, in the order the server prints them after the comment. ClickHouse
+// 24.10 refuses a COMMENT written after a TTL with a syntax error.
+func columnStorage(col *ast.ColumnNode) (string, error) {
+	storage, err := chschema.Column(col.Facets)
+	if err != nil {
+		return "", fmt.Errorf("clickhouse: column %q: %w", col.Name, err)
+	}
+	var clauses strings.Builder
+	if storage.Codec != "" {
+		clauses.WriteString(" CODEC(" + storage.Codec + ")")
+	}
+	if storage.TTL != "" {
+		clauses.WriteString(" TTL " + storage.TTL)
+	}
+	return clauses.String(), nil
 }
 
 // unknownKind refuses a generated kind ClickHouse has no clause for, such as
@@ -582,6 +620,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	r.forceNotNullSet = chkey.KeyNotNullColumns(spec.orderBy, spec.primaryKey, spec.settings, names)
 	r.nullReachedSet = chkey.NullableReadColumns(spec.orderBy, spec.settings, names)
 	defer func() { r.forceNotNullSet, r.nullReachedSet = nil, nil }()
+	if err := refuseKeyTTL(node, names, spec); err != nil {
+		return err
+	}
 
 	r.w.WriteLinef("CREATE TABLE%s %s (", guard, quoteTable(node.Name))
 	lines, err := r.renderTableBody(node)

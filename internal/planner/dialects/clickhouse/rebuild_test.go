@@ -44,6 +44,9 @@ type rebuildFixture struct {
 	checks      []catalog.Constraint
 	comment     string
 	constraints []schemamodel.Constraint
+	// declaresColumns makes the source claim every column's CODEC and TTL,
+	// as a SQL document does.
+	declaresColumns bool
 }
 
 func (f *rebuildFixture) name() string {
@@ -76,6 +79,9 @@ func (f *rebuildFixture) plan(c *qt.C, opts planext.Options) ([]string, error) {
 		Fields:      f.fields,
 		Indexes:     f.indexes,
 		Constraints: f.constraints,
+	}
+	if f.declaresColumns {
+		source.FeatureCoverage = must.Must(chschema.ColumnCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	}
 	current := &catalog.Database{FeatureCoverage: observedStorageCoverage(), Tables: []catalog.Table{{
 		Name: f.name(), Facets: must.Must(schemaext.NewFacets(f.before)), Columns: f.current,
@@ -132,13 +138,7 @@ func TestRebuild_HappyPath(t *testing.T) {
 		c.Assert(statements[2], qt.Contains, "CREATE TABLE `ptah_rebuild_events` (")
 		c.Assert(statements[2], qt.Contains, "ENGINE = ReplacingMergeTree(ver) ORDER BY (id)")
 		c.Assert(statements[3:], qt.DeepEquals, []string{
-			"SELECT throwIf((SELECT arraySort(groupArray((name, compression_codec))) FROM system.columns " +
-				"WHERE database = currentDatabase() AND table = 'ptah_rebuild_events' AND name IN ('id', 'name', 'ver')) != " +
-				"(SELECT arraySort(groupArray((name, compression_codec))) FROM system.columns " +
-				"WHERE database = currentDatabase() AND table = 'events' AND name IN ('id', 'name', 'ver')), " +
-				"'cannot create events again: the copy ptah_rebuild_events does not have the codec events has for every column the two share. " +
-				"events is as it was. Drop ptah_rebuild_events and run the plan again'), " +
-				"throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE database = currentDatabase() AND table = 'ptah_rebuild_events') != " +
+			"SELECT throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE database = currentDatabase() AND table = 'ptah_rebuild_events') != " +
 				"(SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE database = currentDatabase() AND table = 'events'), " +
 				"'cannot create events again: the copy ptah_rebuild_events does not have the projections events has. " +
 				"events is as it was. Drop ptah_rebuild_events and run the plan again')",
@@ -228,11 +228,12 @@ func TestRebuild_HappyPath(t *testing.T) {
 		c.Assert(joined, qt.Not(qt.Contains), "throwIf(copied > source, ")
 	})
 
-	t.Run("codecs and projections are carried onto the copy before its rows", func(t *testing.T) {
+	t.Run("the copy takes each column's codec and TTL from the declaration and the projections from the table", func(t *testing.T) {
 		c := qt.New(t)
 		f := newRebuildFixture()
 		f.after.PartitionBy.Value = "intDiv(id, 1000)"
-		f.current[1].StorageClauses = []string{"CODEC(ZSTD(3))"}
+		f.fields[1].Facets = must.Must(schemaext.NewFacets(&chschema.DesiredColumn{Codec: "ZSTD(3)", TTL: "toDateTime(id) + INTERVAL 1 DAY"}))
+		f.current[1].Facets = must.Must(schemaext.NewFacets(&chschema.ObservedColumn{Codec: "ZSTD(3)", TTL: "toDateTime(id) + toIntervalDay(1)"}))
 		f.projections = []catalog.Projection{
 			{Name: "p_by_name", Definition: "(SELECT * ORDER BY name)"},
 			{Name: "p q", Definition: "INDEX name TYPE basic"},
@@ -245,15 +246,15 @@ func TestRebuild_HappyPath(t *testing.T) {
 			return slices.IndexFunc(statements, func(s string) bool { return strings.HasPrefix(s, prefix) })
 		}
 		create := at("CREATE TABLE `ptah_rebuild_events` (")
-		codec := at("ALTER TABLE `ptah_rebuild_events` MODIFY COLUMN `name` CODEC(ZSTD(3))")
 		projection := at("ALTER TABLE `ptah_rebuild_events` ADD PROJECTION `p_by_name` (SELECT * ORDER BY name)")
 		index := at("ALTER TABLE `ptah_rebuild_events` ADD PROJECTION `p q` INDEX name TYPE basic")
-		check := at("SELECT throwIf((SELECT arraySort(groupArray((name, compression_codec)))")
+		check := at("SELECT throwIf((SELECT arraySort(groupArray((name, query)))")
 		copied := at("INSERT INTO `ptah_rebuild_events`")
-		order := []int{create, codec, projection, index, check, copied}
+		order := []int{create, projection, index, check, copied}
 		c.Assert(slices.IsSorted(order) && create >= 0, qt.IsTrue, qt.Commentf("%v %q", order, statements))
-		c.Assert(statements[0], qt.Contains, "The new table keeps what no declaration states and events has: "+
-			"the codecs of columns name CODEC(ZSTD(3)); the projections p_by_name, p q")
+		c.Assert(statements[create], qt.Contains, "`name` String CODEC(ZSTD(3)) TTL toDateTime(id) + INTERVAL 1 DAY,")
+		c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "MODIFY COLUMN")
+		c.Assert(statements[0], qt.Contains, "The new table keeps what no declaration states and events has: the projections p_by_name, p q")
 		c.Assert(statements[0], qt.Not(qt.Contains), "merge_tree_settings")
 	})
 
@@ -414,26 +415,41 @@ func TestRebuild_HappyPath(t *testing.T) {
 				"SETTINGS max_partitions_per_insert_block = 0, optimize_on_insert = 0, insert_deduplicate = 0")
 	})
 
-	// A codec fits the type it was chosen for, so the copy does not take the
-	// codec of a column whose type changes, and the check of the carried codecs
-	// leaves that column out.
-	t.Run("the codec of a column whose type changes is left behind and named", func(t *testing.T) {
+	// The new table takes the codecs the declaration states, so a codec the
+	// declaration leaves out is gone and the plan names it.
+	t.Run("a codec the declaration leaves out is named and the new table does not have it", func(t *testing.T) {
 		c := qt.New(t)
 		f := newRebuildFixture()
 		f.after.Engine.Value = "ReplacingMergeTree(ver)"
+		f.declaresColumns = true
 		f.fields[1].Type = "UInt64"
-		f.current[1].StorageClauses = []string{"CODEC(ZSTD(3))"}
-		f.current[2].StorageClauses = []string{"CODEC(Delta(4), ZSTD(1))"}
+		f.fields[2].Facets = must.Must(schemaext.NewFacets(&chschema.DesiredColumn{Codec: "Delta(4), ZSTD(1)"}))
+		f.current[1].Facets = must.Must(schemaext.NewFacets(&chschema.ObservedColumn{Codec: "ZSTD(3)"}))
+		f.current[2].Facets = must.Must(schemaext.NewFacets(&chschema.ObservedColumn{Codec: "Delta(4), ZSTD(1)"}))
 
 		statements, err := f.plan(c, allowRebuild())
 
 		c.Assert(err, qt.IsNil)
-		joined := strings.Join(statements, "\n")
-		c.Assert(joined, qt.Not(qt.Contains), "MODIFY COLUMN `name`")
-		c.Assert(statements, qt.Contains, "ALTER TABLE `ptah_rebuild_events` MODIFY COLUMN `ver` CODEC(Delta(4), ZSTD(1))")
-		c.Assert(joined, qt.Contains, "WHERE database = currentDatabase() AND table = 'events' AND name IN ('id', 'ver'))")
-		c.Assert(statements[0], qt.Contains, "column name: codec ZSTD(3) -> none, the type changes")
-		c.Assert(statements[0], qt.Contains, "The new table keeps what no declaration states and events has: the codecs of columns ver CODEC(Delta(4), ZSTD(1))")
+		c.Assert(statements[2], qt.Contains, "`name` UInt64,")
+		c.Assert(statements[2], qt.Contains, "`ver` UInt32 CODEC(Delta(4), ZSTD(1))")
+		c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "MODIFY COLUMN")
+		c.Assert(statements[0], qt.Contains, "column name: codec ZSTD(3) -> none")
+	})
+
+	// A source that makes no claim about column clauses, such as Go
+	// annotations, takes the clauses the server holds, so the new table has
+	// them too.
+	t.Run("a codec and a TTL no claiming source states are kept on the new table", func(t *testing.T) {
+		c := qt.New(t)
+		f := newRebuildFixture()
+		f.after.Engine.Value = "ReplacingMergeTree(ver)"
+		f.current[1].Facets = must.Must(schemaext.NewFacets(&chschema.ObservedColumn{Codec: "ZSTD(3)", TTL: "toDateTime(id) + toIntervalDay(1)"}))
+
+		statements, err := f.plan(c, allowRebuild())
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(statements[2], qt.Contains, "`name` String CODEC(ZSTD(3)) TTL toDateTime(id) + toIntervalDay(1),")
+		c.Assert(statements[0], qt.Not(qt.Contains), "column name:")
 	})
 
 	t.Run("a sorting key that does not start with the old one follows into the primary key", func(t *testing.T) {
@@ -612,17 +628,10 @@ func TestRebuild_RefusesWhatTheNewTableWouldLose(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "a column TTL",
-			change: func(f *rebuildFixture) {
-				f.current[1].StorageClauses = []string{"CODEC(ZSTD(1))", "TTL toDateTime(id) + toIntervalDay(1)"}
-			},
-			wantErr: `unsupported feature: cannot create table events again: column name has TTL, which no declaration states and Ptah does not carry into the new table, ` +
-				`so the new table would lose it: TTL toDateTime\(id\) \+ toIntervalDay\(1\)\. Remove it from the column first, or create the table again by hand`,
-		},
-		{
-			name:    "column statistics",
-			change:  func(f *rebuildFixture) { f.current[2].StorageClauses = []string{"STATISTICS(tdigest)"} },
-			wantErr: `unsupported feature: cannot create table events again: column ver has STATISTICS, .*: STATISTICS\(tdigest\)\. .*`,
+			name:   "column statistics",
+			change: func(f *rebuildFixture) { f.current[2].StorageClauses = []string{"STATISTICS(tdigest)"} },
+			wantErr: `unsupported feature: cannot create table events again: column ver has STATISTICS, which no declaration states and Ptah does not carry into the new table, ` +
+				`so the new table would lose it: STATISTICS\(tdigest\)\. Remove it from the column first, or create the table again by hand`,
 		},
 		{
 			name: "column settings",

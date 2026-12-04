@@ -328,8 +328,6 @@ type rebuildColumns struct {
 	copies, read []string
 	// added take their defaults, and the server evaluates computed.
 	added, computed []string
-	// retyped are the copied columns whose type changes.
-	retyped []string
 }
 
 // copiedColumns sorts the new table's columns into those the copy carries, those
@@ -350,14 +348,12 @@ func copiedColumns(table *difftypes.TableDiff, create *ast.CreateTableNode) (reb
 		present[column.Name] = true
 	}
 	changedType := make(map[string]bool)
-	newType := make(map[string]bool)
 	for _, column := range table.ColumnsModified {
 		_, typed := column.Changes["type"]
 		_, nullable := column.Changes["nullable"]
 		if typed || nullable {
 			changedType[column.ColumnName] = true
 		}
-		newType[column.ColumnName] = typed
 	}
 	var columns rebuildColumns
 	for _, column := range create.Columns {
@@ -370,9 +366,6 @@ func copiedColumns(table *difftypes.TableDiff, create *ast.CreateTableNode) (reb
 			continue
 		}
 		expression := quoteIdentifier(column.Name)
-		if newType[column.Name] {
-			columns.retyped = append(columns.retyped, column.Name)
-		}
 		if changedType[column.Name] {
 			mapping, err := chcolumn.Type(column)
 			if err != nil {
@@ -431,7 +424,7 @@ func rebuildComments(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, cop
 	if len(columns.computed) > 0 {
 		nodes = append(nodes, ast.NewComment("Computed columns are not copied, the server evaluates them: "+strings.Join(columns.computed, ", ")))
 	}
-	if changes := append(declaredChanges(diff, table), carried.lostCodecs()...); len(changes) > 0 {
+	if changes := declaredChanges(diff, table); len(changes) > 0 {
 		nodes = append(nodes, ast.NewComment("The new table takes what the declaration states, which changes: "+strings.Join(changes, "; ")))
 	}
 	if kept := carried.names(); len(kept) > 0 {
@@ -460,6 +453,11 @@ func declaredChanges(diff *difftypes.SchemaDiff, table *difftypes.TableDiff) []s
 		}
 		if len(parts) > 0 {
 			changes = append(changes, "column "+column.ColumnName+": "+strings.Join(parts, ", "))
+		}
+	}
+	for _, record := range table.FeatureChanges {
+		if change, ok := record.Value.(*chdiff.Column); ok {
+			changes = append(changes, "column "+record.Subject.Name.Source+": "+change.String())
 		}
 	}
 	builder := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(platform.ClickHouse))

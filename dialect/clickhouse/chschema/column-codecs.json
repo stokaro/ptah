@@ -1,0 +1,30 @@
+{
+  "$id": "ptah.run/clickhouse/column/v1",
+  "$defs": {
+    "storage": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "codec": {"type": "string", "minLength": 1, "pattern": "^\\S(.*\\S)?$"},
+        "ttl": {"type": "string", "minLength": 1, "pattern": "^\\S(.*\\S)?$"}
+      },
+      "additionalProperties": false,
+      "meaning": "codec is the list inside the column's CODEC(...). ttl is the expression of its TTL clause. A clause left out is one the column does not have."
+    }
+  },
+  "values": {
+    "desired": {
+      "ptah.run/clickhouse/column": {
+        "$ref": "#/$defs/storage",
+        "constraint": "At least one clause is present. Values are trimmed text without NUL, as declared."
+      }
+    },
+    "observed": {
+      "ptah.run/clickhouse/column": {
+        "$ref": "#/$defs/storage",
+        "constraint": "At least one clause is present. Each is the clause as system.tables.create_table_query prints it."
+      }
+    }
+  },
+  "canonicalization": "Strings are UTF-8 and kept verbatim, including case. Property order carries no meaning."
+}

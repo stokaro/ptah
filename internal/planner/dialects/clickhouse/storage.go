@@ -411,7 +411,7 @@ func replacementEffects(builder objectidentity.Builder, drops []ast.Node) (dropE
 func withoutRebuiltChanges(changes []schemaext.ChangeRecord) []schemaext.ChangeRecord {
 	return slices.DeleteFunc(slices.Clone(changes), func(change schemaext.ChangeRecord) bool {
 		kind := change.Value.Kind()
-		return kind == chdiff.TableKind || kind == chdiff.IndexKind
+		return kind == chdiff.TableKind || kind == chdiff.IndexKind || kind == chdiff.ColumnKind
 	})
 }
 

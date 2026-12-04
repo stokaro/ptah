@@ -25,6 +25,9 @@ func readClickHouseRefresh(c *qt.C, sql string) (*chschema.DesiredRefresh, bool)
 	c.Assert(database.MaterializedViews[0].Body, qt.Equals, "SELECT count() AS c FROM src")
 	coverage := must.Must(chsource.RefreshCoverage())
 	coverage = must.Must(coverage.Combine(must.Must(chsource.RowPolicyCoverage())))
+	// A ClickHouse document states each column's CODEC and TTL where it
+	// defines the column, so it covers both for every column.
+	coverage = must.Must(coverage.Combine(must.Must(chschema.ColumnCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))))
 	c.Assert(database.FeatureCoverage, qt.DeepEquals, coverage)
 	refresh, found, err := schemaext.FacetAs[*chschema.DesiredRefresh](database.MaterializedViews[0].Facets, chschema.RefreshKind)
 	c.Assert(err, qt.IsNil)

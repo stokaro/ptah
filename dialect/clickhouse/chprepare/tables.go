@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -82,6 +83,7 @@ func prepareTable(table *schemapreparation.Table) error {
 	}
 	keys, declared := chkey.PrimaryKeyColumns(table.Desired.Table, names)
 	orderBy, primaryKey, settings := untypedKey(table.Desired)
+	partitionBy := table.Desired.Table.Overrides[platform.ClickHouse]["partition_by"]
 	value, typed, err := schemaext.FacetAs[*chschema.DesiredTable](table.Desired.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return err
@@ -111,6 +113,10 @@ func prepareTable(table *schemapreparation.Table) error {
 		table.ResolvedFacets = append(table.ResolvedFacets, schemaext.FacetRecord{Subject: table.Subject, Values: facets})
 		keys, declared = chkey.ReferencedColumns(resolved.Prepared.PrimaryKey.Value, names), true
 		orderBy, primaryKey, settings = resolved.Prepared.OrderBy.Value, resolved.Prepared.PrimaryKey.Value, resolved.Prepared.Settings.Value
+		partitionBy = resolved.Prepared.PartitionBy.Value
+	}
+	if err := refuseKeyTTL(table.Desired.Fields, names, orderBy, primaryKey, partitionBy); err != nil {
+		return err
 	}
 	// Read before the key membership below replaces the declared primary
 	// flags, which the renderer reads.
@@ -125,6 +131,22 @@ func prepareTable(table *schemapreparation.Table) error {
 	}
 	table.ColumnPrimaryKeysPrepared = true
 	return nil
+}
+
+// refuseKeyTTL refuses a column TTL on a column the sorting key, the primary
+// key or the partition key reads; [chschema.RefuseKeyTTL] says why.
+func refuseKeyTTL(fields []schemamodel.Field, names []string, keys ...string) error {
+	var withTTL []string
+	for _, field := range fields {
+		storage, err := chschema.Column(field.Facets)
+		if err != nil {
+			return err
+		}
+		if storage.TTL != "" {
+			withTTL = append(withTTL, field.Name)
+		}
+	}
+	return chschema.RefuseKeyTTL(withTTL, names, keys...)
 }
 
 // Both preparation paths consume decoded settings. Sharing this check prevents

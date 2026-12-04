@@ -83,7 +83,7 @@ func observedRefresh(schedule chschema.Schedule) (schemaext.Facets, error) {
 // built on every read.
 var storageRegistry = sync.OnceValues(func() (schemaext.Registry, error) {
 	var codecs []schemaext.OwnedCodec
-	for _, codec := range slices.Concat(chschema.Codecs(), chschema.IndexCodecs(), chschema.RefreshCodecs(), chschema.ViewStorageCodecs()) {
+	for _, codec := range slices.Concat(chschema.Codecs(), chschema.IndexCodecs(), chschema.RefreshCodecs(), chschema.ViewStorageCodecs(), chschema.ColumnCodecs()) {
 		codecs = append(codecs, schemaext.OwnedCodec{Owner: "ptah.run/clickhouse", Codec: codec})
 	}
 	return schemaext.NewRegistry(codecs...)
@@ -113,6 +113,7 @@ func observedCoverage(tables []catalog.Table, index schemaext.Knowledge, viewLim
 		chschema.IndexKind:       index,
 		chschema.RefreshKind:     {State: schemaext.Complete},
 		chschema.ViewStorageKind: {State: schemaext.Complete},
+		chschema.ColumnKind:      {State: schemaext.Complete},
 	}
 	var kinds []schemaext.KindCoverage
 	for _, model := range registry.Definitions() {

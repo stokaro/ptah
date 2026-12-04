@@ -130,7 +130,7 @@ func TestReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 	columnRows[3][3] = "DEFAULT"
 	columnRows[3][4] = "0"
 	columnRows[3][6] = `c\d`
-	tableRows[1][7] = "CREATE TABLE default.table_01 (`id` UInt64, `payload` Nullable(String) DEFAULT 0 COMMENT 'c\\\\d' CODEC(ZSTD(3)), " +
+	tableRows[1][7] = "CREATE TABLE default.table_01 (`id` UInt64, `payload` Nullable(String) DEFAULT 0 COMMENT 'c\\\\d' CODEC(ZSTD(3)) TTL toDateTime(id) + toIntervalDay(1) STATISTICS(tdigest), " +
 		"PROJECTION p (SELECT * ORDER BY payload)) ENGINE = MergeTree ORDER BY id"
 
 	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -169,7 +169,11 @@ func TestReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 	c.Assert(tables[0].Columns[1].StorageClauses, qt.IsNil)
 	c.Assert(tables[1].Projections, qt.DeepEquals, []catalog.Projection{{Name: "p", Definition: "(SELECT * ORDER BY payload)"}})
 	c.Assert(tables[1].Columns[0].StorageClauses, qt.IsNil)
-	c.Assert(tables[1].Columns[1].StorageClauses, qt.DeepEquals, []string{"CODEC(ZSTD(3))"})
+	c.Assert(tables[1].Columns[1].StorageClauses, qt.DeepEquals, []string{"STATISTICS(tdigest)"})
+	storage, err := chschema.Column(tables[1].Columns[1].Facets)
+	c.Assert(err, qt.IsNil)
+	c.Assert(storage, qt.Equals, chschema.ColumnStorage{Codec: "ZSTD(3)", TTL: "toDateTime(id) + toIntervalDay(1)"})
+	c.Assert(tables[1].Columns[0].Facets.Len(), qt.Equals, 0)
 }
 
 // A table whose CREATE TABLE the reader cannot split into elements fails the

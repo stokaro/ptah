@@ -310,9 +310,9 @@ func prepareConstraintFacets(dialect string, facets schemaext.Facets) (schemaext
 }
 
 // prepareColumnFacets projects a column's facets onto the target. The MySQL
-// family writes its own column settings into the column definition; every
-// other active value, and every value on another target, is refused rather
-// than rendered without it.
+// family writes its own column settings into the column definition, and
+// ClickHouse its column CODEC and TTL; every other active value, and every
+// value on another target, is refused rather than rendered without it.
 func prepareColumnFacets(dialect string, facets schemaext.Facets) (schemaext.Facets, error) {
 	projected, err := projectFacets(dialect, facets)
 	if err != nil {
@@ -321,6 +321,11 @@ func prepareColumnFacets(dialect string, facets schemaext.Facets) (schemaext.Fac
 	switch platform.NormalizeDialect(dialect) {
 	case platform.MySQL, platform.MariaDB:
 		if err := mysqlrender.ValidateColumnFacets(projected); err != nil {
+			return schemaext.Facets{}, err
+		}
+		return projected, nil
+	case platform.ClickHouse:
+		if _, err := refuseActiveFacets(dialect, projected.Without(chschema.ColumnKind)); err != nil {
 			return schemaext.Facets{}, err
 		}
 		return projected, nil
