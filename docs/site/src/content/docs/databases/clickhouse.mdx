@@ -1163,10 +1163,11 @@ nothing:
 | `[1,2][1] + 1` | `([1, 2][1]) + 1` |
 | `(1,'x')` | `(1, 'x')` |
 | `CAST(a AS Decimal(10,2))` | `CAST(a, 'Decimal(10, 2)')` |
-| `(a::Int64)` | `CAST(a, 'Int64')` |
+| `a::Int64` | `CAST(a, 'Int64')` |
+| `010::Int32` | `CAST('010', 'Int32')` |
 | `CAST(a AS int unsigned)` | `CAST(a, 'INT UNSIGNED')` |
-| `(CASE WHEN a > 0 THEN 1 END)` | `multiIf(a > 0, 1, NULL)` |
-| `(CASE a WHEN 1 THEN 2 ELSE 3 END)` | `caseWithExpression(a, 1, 2, 3)` |
+| `CASE WHEN a > 0 THEN 1 END` | `multiIf(a > 0, 1, NULL)` |
+| `CASE a WHEN 1 THEN 2 ELSE 3 END` | `caseWithExpression(a, 1, 2, 3)` |
 | `a IS NOT DISTINCT FROM b` | `a <=> b` |
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
@@ -1176,9 +1177,14 @@ A call of `tuple` with two or more arguments is the tuple it builds, so
 `tuple(1, 'x')`, which ClickHouse 24.10 stores as `(1, 'x')` and later lines
 keep as written, plans nothing either.
 
-A schema file writes a `CASE` expression or a `::` cast after a name in a
-default inside parentheses, as above: written bare, the file is refused when it
-is read (stokaro/ptah#7013).
+A default needs no parentheses around a `CASE` expression, around a name or a
+number with a `::` cast after it, or around an expression that opens with
+`INTERVAL`, as in `DEFAULT INTERVAL 1 DAY + d`. Such a default ends where one in
+parentheses ends: at the comma or the parenthesis that ends the column, or at a
+clause of the column, such as `COMMENT`, `CODEC` or `TTL`. A `CASE` expression
+runs to the `END` that closes it, so the `NULL` of `THEN NULL` belongs to the
+expression, and one without its `END` is refused. A `MATERIALIZED`, `ALIAS` or
+`EPHEMERAL` expression is read the same way.
 
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,

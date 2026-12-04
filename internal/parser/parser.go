@@ -4067,6 +4067,19 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 		return p.arrayConstructorDefault(start, value)
 	}
 
+	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
+	// is an expression on a dialect whose grammar states
+	// [descriptor.ColumnGrammar.WordCasts].
+	if p.target.grammar.Columns.WordCasts {
+		casts, err := p.parsePostgresCasts()
+		if err != nil {
+			return nil, err
+		}
+		if casts != "" {
+			return &ast.DefaultValue{Expression: value + casts}, nil
+		}
+	}
+
 	// Regular identifier/keyword
 	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
 }
@@ -4361,8 +4374,8 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 	if tokens := p.nextValueTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
 	}
-	if p.current.MatchIdentifierValue("NOT") {
-		return p.parseNegatedDefault(start)
+	if p.current.MatchIdentifierValue("NOT") || p.opensWordOperand() {
+		return p.parseWordOpenedDefault(start)
 	}
 	if p.signedOperandFollows() {
 		return p.parseSignedDefault(start)
@@ -4540,23 +4553,38 @@ func (p *Parser) operatorDefault(first, expression string, operator lexer.Token,
 	return &ast.DefaultValue{Expression: expression}, nil
 }
 
-// parseNegatedDefault reads a default that opens with NOT, as in
-// `DEFAULT NOT a`, from the NOT at the cursor and at start to where
-// [Parser.endsDefaultExpression] ends it. The NOT is a logical operator, so a
-// dialect whose [descriptor.ColumnGrammar.DefaultPredicates] leave logical
-// operators out refuses it. `DEFAULT NOT NULL` is the operator before NULL
-// too: Oracle Free 23.26 and ClickHouse 24.10 and 26.10 store the default
-// NOT NULL on a nullable column, and PostgreSQL 18, CockroachDB v26.4.1,
-// YugabyteDB 2026.1.2, SQL Server 2022, MySQL 26.10 and MariaDB 12.3 answer
-// a syntax error. Read as the value NOT, the column would take the string
-// 'NOT' and NULL as its nullability.
-func (p *Parser) parseNegatedDefault(start int) (*ast.DefaultValue, error) {
+// parseWordOpenedDefault reads a default that opens with NOT, as in
+// `DEFAULT NOT a`, or with a word [Parser.opensWordOperand] names, as in
+// `DEFAULT CASE WHEN a > 0 THEN 1 END + 1`, from the word at the cursor and
+// at start to where [Parser.endsDefaultExpression] ends it.
+//
+// The NOT is a logical operator, so a dialect whose
+// [descriptor.ColumnGrammar.DefaultPredicates] leave logical operators out
+// refuses it. `DEFAULT NOT NULL` is the operator before NULL too: Oracle Free
+// 23.26 and ClickHouse 24.10 and 26.10 store the default NOT NULL on a
+// nullable column, and PostgreSQL 18, CockroachDB v26.4.1, YugabyteDB
+// 2026.1.2, SQL Server 2022, MySQL 26.10 and MariaDB 12.3 answer a syntax
+// error. Read as the value NOT, the column would take the string 'NOT' and
+// NULL as its nullability.
+func (p *Parser) parseWordOpenedDefault(start int) (*ast.DefaultValue, error) {
 	operator := p.current
 	expression, err := p.readDefaultOperands("")
 	if err != nil {
 		return nil, err
 	}
 	return p.operatorDefault("", expression, operator, start)
+}
+
+// opensWordOperand reports whether the cursor is at a word that opens the
+// first operand of a default written without parentheses, on a dialect whose
+// grammar reads it there: CASE where [descriptor.ColumnGrammar.CaseDefaults]
+// is stated, and INTERVAL where [descriptor.ColumnGrammar.IntervalDefaults]
+// is. Read as a value, the word ends the default, and the column definition
+// is refused at the token after it.
+func (p *Parser) opensWordOperand() bool {
+	columns := p.target.grammar.Columns
+	return columns.CaseDefaults && p.current.MatchIdentifierValue("CASE") ||
+		columns.IntervalDefaults && p.current.MatchIdentifierValue("INTERVAL")
 }
 
 // signedOperandFollows reports whether the cursor is at a sign written before
@@ -4789,19 +4817,24 @@ func closesAtEnd(text string, options lexer.Options) bool {
 // readDefaultOperands reads an operator default from the operator at the
 // cursor to where [Parser.endsDefaultExpression] ends it, and answers the
 // whole expression with read, the text of the first operand, in front. read
-// is empty before a NOT that opens the default.
+// is empty before a word that opens the default, such as NOT.
+//
+// A CASE expression the default does not close with END, on a dialect whose
+// grammar states [descriptor.ColumnGrammar.CaseDefaults], is refused where it
+// opens. Kept as written, the expression would hold whatever followed the
+// CASE up to the comma that ended it, and the server would refuse it.
 func (p *Parser) readDefaultOperands(read string) (string, error) {
 	var expr strings.Builder
 	expr.WriteString(read)
 	operand := strings.TrimSpace(read) != ""
-	depth := 0
+	groups := defaultGroups{}
 	space := false
 	forms := defaultForms{}
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		if p.endsDefaultExpression(&depth, operand) {
+		if p.endsDefaultExpression(&groups, operand) {
 			break
 		}
-		if depth == 0 {
+		if groups.brackets == 0 {
 			form, word := forms.at(p, operand)
 			if err := p.refuseDefaultForm(strings.TrimSpace(expr.String()), form, word); err != nil {
 				return "", err
@@ -4829,33 +4862,62 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 		expr.WriteString(p.current.Value)
 		p.advance()
 	}
+	if len(groups.cases) > 0 {
+		return "", ptaherr.At(groups.cases[0], fmt.Errorf("unterminated CASE expression in default: END does not follow it"))
+	}
 	return strings.TrimSpace(expr.String()), nil
 }
 
+// defaultGroups are the groups open at a token of an operator default, as
+// [Parser.endsDefaultExpression] counts them.
+type defaultGroups struct {
+	// brackets counts the parentheses and brackets open.
+	brackets int
+	// cases holds where each CASE expression whose END is still to come
+	// opens, the outermost first.
+	cases []int
+}
+
 // endsDefaultExpression reports whether the token at the cursor ends an
-// operator default: a comma or a closing bracket outside any group, or a part
-// of the column after a complete operand. It counts in depth the groups the
-// token opens and closes, an array literal's brackets among them, so the comma
-// in `tags = ['a', 'b']` is the literal's.
-func (p *Parser) endsDefaultExpression(depth *int, operand bool) bool {
+// operator default: a comma or a closing bracket outside any parenthesis or
+// bracket, or a part of the column after a complete operand outside any group.
+// It records in groups each group the token opens or closes, an array
+// literal's brackets among them, so the comma in `tags = ['a', 'b']` is the
+// literal's.
+//
+// On a dialect whose grammar states [descriptor.ColumnGrammar.CaseDefaults],
+// CASE opens a group too and END closes it, so the NULL in `1 + CASE WHEN a
+// THEN NULL END` is the expression's. Read as a part of the column, NULL ends
+// the default, and the column definition is refused at the ELSE or END after
+// it.
+func (p *Parser) endsDefaultExpression(groups *defaultGroups, operand bool) bool {
 	if p.current.Type == lexer.TokenOperator {
 		switch p.current.Value {
 		case "(", "[":
-			*depth++
+			groups.brackets++
 		case ")", "]":
-			if *depth == 0 {
+			if groups.brackets == 0 {
 				return true
 			}
-			*depth--
+			groups.brackets--
 		case ",":
-			if *depth == 0 {
+			if groups.brackets == 0 {
 				return true
 			}
 		}
 	}
+	if p.target.grammar.Columns.CaseDefaults {
+		switch {
+		case p.current.MatchIdentifierValue("CASE"):
+			groups.cases = append(groups.cases, p.current.Start)
+		case p.current.MatchIdentifierValue("END") && len(groups.cases) > 0:
+			groups.cases = groups.cases[:len(groups.cases)-1]
+		}
+	}
 	// A NOT before BETWEEN, IN or LIKE negates the predicate; before
 	// anything else it opens the column's NOT NULL.
-	return *depth == 0 && operand && p.currentIsColumnPart() && !p.negatedPredicateFollows()
+	return groups.brackets == 0 && len(groups.cases) == 0 && operand &&
+		p.currentIsColumnPart() && !p.negatedPredicateFollows()
 }
 
 // negatedPredicateFollows reports whether the cursor is at a NOT that

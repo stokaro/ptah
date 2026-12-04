@@ -224,7 +224,11 @@ func clickHouse() descriptor.Dialect {
 		// is read to the end of its element. A DEFAULT may open with an array
 		// literal, which SHOW CREATE TABLE prints for an Array column, and an
 		// operand may be indexed: 24.10 and 26.11 store `DEFAULT [1, 2][1]`
-		// and print it as written. 24.10 and 26.11 take a column's SETTINGS
+		// and print it as written. 24.10 and 26.11 take a default written
+		// as a bare CASE ... END, as a name or a number with a `::` cast
+		// after it, or opening with INTERVAL, and store each as they store it
+		// in parentheses: multiIf(...), CAST(id, 'Int64'), CAST('1', 'Int32')
+		// and toIntervalDay(1). 24.10 and 26.11 take a column's SETTINGS
 		// (...) and STATISTICS(...), which the parser does not read, so a
 		// default before either ends there and the column is refused at it.
 		// An engine such as ReplacingMergeTree(ver) takes its arguments in
@@ -233,6 +237,7 @@ func clickHouse() descriptor.Dialect {
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
 				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true, ElementAccess: true,
+				CaseDefaults: true, IntervalDefaults: true, WordCasts: true,
 				UnreadClauses: []string{"SETTINGS", "STATISTICS"},
 				GroupedTupleRefusal: "ClickHouse 24.10 reads the group around a tuple of literals as a tuple that holds it, " +
 					"stored as tuple((1, 2)), while 26.3 and 26.11 read the group as the tuple itself, so the expression " +

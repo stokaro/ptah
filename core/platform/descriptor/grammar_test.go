@@ -37,6 +37,9 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			},
 			ModifyRefusesReferences: true,
 			TypeArgumentsAreTypes:   true,
+			CaseDefaults:            true,
+			IntervalDefaults:        true,
+			WordCasts:               true,
 			UnreadClauses:           []string{"SETTINGS", "STATISTICS"},
 		},
 		Constraints: descriptor.ConstraintGrammar{

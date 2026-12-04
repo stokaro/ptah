@@ -84,6 +84,8 @@ import (
 // ArrayConstructors read,
 // internal/parser/element_access_default_test.go what ElementAccess reads,
 // internal/parser/default_column_option_test.go what UnreadClauses refuses,
+// internal/parser/bare_default_expression_test.go what CaseDefaults,
+// IntervalDefaults and WordCasts read,
 // internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses, and
 // internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects.
 var noOldSwitch = cmp.Options{
@@ -91,7 +93,7 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
-		"UnreadClauses", "GroupedTupleRefusal"),
+		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",

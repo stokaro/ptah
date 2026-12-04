@@ -185,6 +185,27 @@ type ColumnGrammar struct {
 	// and an operator may follow it. Without it a `[` after an operand ends
 	// the default, and the column definition is refused there.
 	ElementAccess bool `json:"element_access,omitempty"`
+	// CaseDefaults reports that a default may hold a CASE expression written
+	// without parentheses, as in DEFAULT CASE WHEN a > 0 THEN 1 ELSE 0 END.
+	// The expression runs from CASE to the END that closes it, so a word
+	// inside it that would open a column clause, such as the NULL of THEN
+	// NULL, is the expression's; an operator or a `::` cast may follow the
+	// END. A CASE that the default does not close with END is refused there.
+	// Without it CASE is a value, and the column definition is refused at the
+	// word after it.
+	CaseDefaults bool `json:"case_defaults,omitempty"`
+	// IntervalDefaults reports that a default may open with INTERVAL, as in
+	// DEFAULT INTERVAL 1 DAY + now() or DEFAULT INTERVAL '1 day' + now(). The
+	// default is read as the rest of an expression after an operator is.
+	// Without it INTERVAL is a value, and the column definition is refused at
+	// the amount after it.
+	IntervalDefaults bool `json:"interval_defaults,omitempty"`
+	// WordCasts reports that a `::` cast may follow the word that opens a
+	// default: a name, as in DEFAULT id::Int64, or a number written without a
+	// sign, as in DEFAULT 1::Int32. Without it the column definition is
+	// refused at the `::`. A string, a call and a group take a cast on every
+	// engine.
+	WordCasts bool `json:"word_casts,omitempty"`
 	// UnreadClauses are the words that open a column clause the parser does
 	// not read, such as ClickHouse's SETTINGS and STATISTICS, each one
 	// upper-case word. The column definition is refused at the word, and a
