@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 
 # GoReleaser hands buildx a context holding one directory per target platform,
 # so the binary is at linux/amd64/ptah or linux/arm64/ptah rather than at the
