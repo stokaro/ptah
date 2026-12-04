@@ -2,6 +2,7 @@ package chkey
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -32,10 +33,7 @@ func KeyNotNullColumns(orderBy, primaryKey, settings string, columns []string) m
 	if AllowsNullableKey(settings) {
 		return result
 	}
-	known := make(map[string]string, len(columns))
-	for _, column := range columns {
-		known[unquote(column)] = column
-	}
+	known := knownColumns(columns)
 	for _, clause := range []string{orderBy, primaryKey} {
 		for _, element := range listElements(unwrapList(significantTokens(clause))) {
 			if name, found := known[bareColumn(element)]; found {
@@ -46,20 +44,109 @@ func KeyNotNullColumns(orderBy, primaryKey, settings string, columns []string) m
 	return result
 }
 
-// AllowsNullableKey reports whether settings, the body of a table's SETTINGS
-// clause, turns allow_nullable_key on: `allow_nullable_key = 1` or `= true`,
-// the value quoted or not and in any case, as the server reads it. A clause
-// that does not read as `name = value` entries, and any other value, leave it
-// off, which is the server's default.
-func AllowsNullableKey(settings string) bool {
-	for _, entry := range listElements(significantTokens(settings)) {
-		if len(entry) != 3 || !isIdentifier(entry[0]) || unquote(entry[0].Value) != "allow_nullable_key" || !entry[1].MatchOperatorValue("=") {
+// NullableReadColumns returns the columns of columns whose NULL can reach an
+// element of clause, a key clause of a MergeTree table whose SETTINGS clause
+// is settings: those an element reads outside every position that absorbs
+// NULL. The argument of isNull, isNotNull and assumeNotNull absorbs NULL, and
+// so does every argument of ifNull and coalesce but the last, whose NULL
+// passes through. A column an element holds on its own is read outside any
+// such position.
+//
+// Measured on 26.3, the server answers `Sorting key contains nullable
+// columns` for `toYYYYMM(d)`, `n + 1`, `ifNull(n, 0) + n`, `ifNull(n, m)`,
+// `ifNull(n, toInt32(m))` and `(d, n)` over Nullable columns, and accepts
+// `ifNull(n, 0) + 1`, `toYYYYMM(ifNull(d, toDate(0)))`, `coalesce(n, m, 0)`,
+// `isNull(d)`, `isNotNull(d)` and `assumeNotNull(d)`. A function outside that
+// list counts as passing NULL through, whatever it returns. A table whose
+// settings turn allow_nullable_key on accepts a Nullable element, so none of
+// its columns is returned.
+func NullableReadColumns(clause, settings string, columns []string) map[string]bool {
+	result := make(map[string]bool)
+	if AllowsNullableKey(settings) {
+		return result
+	}
+	readOutsideAbsorption(significantTokens(clause), false, knownColumns(columns), result)
+	return result
+}
+
+// readOutsideAbsorption adds to result each column of known that tokens read
+// outside a position that absorbs NULL; absorbed says whether tokens sit
+// inside one.
+func readOutsideAbsorption(tokens []lexer.Token, absorbed bool, known map[string]string, result map[string]bool) {
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		if !isIdentifier(token) {
 			continue
 		}
-		value := strings.ToLower(strings.Trim(entry[2].Value, `'`))
-		return value == "1" || value == "true"
+		if i+1 >= len(tokens) || !tokens[i+1].MatchOperatorValue("(") {
+			if name, found := known[unquote(token.Value)]; found && !absorbed {
+				result[name] = true
+			}
+			continue
+		}
+		end := closingParenthesis(tokens, i+1)
+		if end < 0 {
+			end = len(tokens)
+		}
+		arguments := listElements(tokens[i+2 : end])
+		// passing counts the arguments, from the last, whose NULL reaches
+		// the call's result.
+		passing := len(arguments)
+		switch strings.ToLower(token.Value) {
+		case "isnull", "isnotnull", "assumenotnull":
+			passing = 0
+		case "ifnull", "coalesce":
+			passing = 1
+		}
+		for j, argument := range arguments {
+			readOutsideAbsorption(argument, absorbed || j < len(arguments)-passing, known, result)
+		}
+		i = end
 	}
-	return false
+}
+
+// AllowsNullableKey reports whether settings, the body of a table's SETTINGS
+// clause, turns allow_nullable_key on, reading the value as the server reads
+// a bool. A quoted value is on when it is '1' or 'true' in any case; an
+// unquoted one when it is true in any case or a number other than zero. The
+// last entry that names the setting decides. A clause that does not read as
+// `name = value` entries leaves the setting off, which is the server's
+// default.
+//
+// Measured on 26.3, the server takes `01`, `+1`, `1.0`, `1e0`, `0.5`,
+// `true`, `'1'`, `'TRUE'` and `'True'` as on, refuses `'01'`, `'1.0'`,
+// `' 1'`, `'yes'`, `'on'`, `2` and `-1`, and stores a repeated entry as
+// written, the last one in effect.
+func AllowsNullableKey(settings string) bool {
+	allowed := false
+	for _, entry := range listElements(significantTokens(settings)) {
+		if len(entry) < 3 || !isIdentifier(entry[0]) || unquote(entry[0].Value) != "allow_nullable_key" || !entry[1].MatchOperatorValue("=") {
+			continue
+		}
+		var value strings.Builder
+		for _, token := range entry[2:] {
+			value.WriteString(token.Value)
+		}
+		text := strings.ToLower(value.String())
+		if quoted, found := strings.CutPrefix(text, "'"); found {
+			quoted = strings.TrimSuffix(quoted, "'")
+			allowed = quoted == "1" || quoted == "true"
+			continue
+		}
+		number, err := strconv.ParseFloat(text, 64)
+		allowed = text == "true" || (err == nil && number != 0)
+	}
+	return allowed
+}
+
+// knownColumns maps the name each of columns spells, read the way [unquote]
+// reads it, to the column.
+func knownColumns(columns []string) map[string]string {
+	known := make(map[string]string, len(columns))
+	for _, column := range columns {
+		known[unquote(column)] = column
+	}
+	return known
 }
 
 // Nullability returns the nullability a ClickHouse table created from
@@ -99,8 +186,22 @@ func Nullability(declaration schemacapture.TableDeclaration, orderBy, primaryKey
 }
 
 // unwrapList returns the elements of a key clause written in parentheses or
-// as tuple(...) without them, and any other clause as it is.
+// as tuple(...) without them, and any other clause as it is. A wrapper whose
+// one element is itself a wrapped list is removed too: measured on 26.3, the
+// server reads ORDER BY ((id, d)) and ORDER BY tuple((id, d)) as (id, d).
 func unwrapList(tokens []lexer.Token) []lexer.Token {
+	for {
+		inner := unwrapOnce(tokens)
+		if len(inner) == len(tokens) || len(listElements(inner)) != 1 {
+			return inner
+		}
+		tokens = inner
+	}
+}
+
+// unwrapOnce removes one wrapper, parentheses or tuple(...), around the whole
+// of tokens, and returns any other list as it is.
+func unwrapOnce(tokens []lexer.Token) []lexer.Token {
 	if len(tokens) > 2 && isIdentifier(tokens[0]) && strings.EqualFold(tokens[0].Value, "tuple") && tokens[1].MatchOperatorValue("(") &&
 		closingParenthesis(tokens, 1) == len(tokens)-1 {
 		return tokens[2 : len(tokens)-1]

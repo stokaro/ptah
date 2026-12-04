@@ -57,12 +57,23 @@ func projectCreation(input schemaprojection.TableCreationInput) (schemaprojectio
 	if err := refuseStorageOverrides(declaration.Table.Overrides); err != nil {
 		return schemaprojection.TableCreation{}, err
 	}
+	names := make([]string, 0, len(declaration.Fields))
+	for _, field := range declaration.Fields {
+		names = append(names, field.Name)
+	}
 	value, found, err := schemaext.FacetAs[*chschema.DesiredTable](declaration.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return schemaprojection.TableCreation{}, err
 	}
 	if !found {
 		if slices.Contains(declaration.Table.Facets.DeclaredKinds(), chschema.TableKind) {
+			// The facet is excluded for this target, and the renderer
+			// creates the table from the declaration alone.
+			_, declared := chkey.PrimaryKeyColumns(declaration.Table, names)
+			orderBy, primaryKey, settings := untypedKey(declaration, declared)
+			if nullability := chkey.Nullability(declaration, orderBy, primaryKey, settings); len(nullability) != 0 {
+				result.ColumnNullability = nullability
+			}
 			return result, nil
 		}
 		value = &chschema.DesiredTable{}
@@ -78,10 +89,6 @@ func projectCreation(input schemaprojection.TableCreationInput) (schemaprojectio
 		return schemaprojection.TableCreation{}, err
 	}
 	result.Facets = []schemaext.FacetRecord{{Subject: input.Subject, Values: facets}}
-	names := make([]string, 0, len(declaration.Fields))
-	for _, field := range declaration.Fields {
-		names = append(names, field.Name)
-	}
 	prepared := resolved.Prepared
 	if nullability := chkey.Nullability(declaration, prepared.OrderBy.Value, prepared.PrimaryKey.Value, prepared.Settings.Value); len(nullability) != 0 {
 		result.ColumnNullability = nullability

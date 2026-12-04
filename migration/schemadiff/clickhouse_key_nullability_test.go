@@ -85,6 +85,9 @@ func TestClickHouseKeyNullability_HappyPath(t *testing.T) {
 		{name: "a key element declared nullable is NOT NULL", keyNullabilityCase: keyNullabilityCase{
 			orderBy: "id, d", declared: schemamodel.Field{Type: "Date", Nullable: true}, currentType: "Date",
 		}},
+		{name: "a key element in two parentheses declared nullable is NOT NULL", keyNullabilityCase: keyNullabilityCase{
+			orderBy: "((id, d))", declared: schemamodel.Field{Type: "Date", Nullable: true}, currentType: "Date",
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chtype"
 )
 
 func assessParent(request featureplan.Request, table featureplan.Table) (string, error) {
@@ -98,10 +99,10 @@ type additions struct {
 //
 // A column a new expression uses must have no DEFAULT, MATERIALIZED or ALIAS
 // value: the server answers `Newly added column e has a default expression`.
-// A column the new key holds as an element of its own must also be NOT NULL,
-// unless the table turns allow_nullable_key on ([chkey.KeyNotNullColumns]):
-// the server answers `Sorting key contains nullable columns`. Measured on
-// 26.3, `ADD COLUMN c Nullable(Int32), MODIFY ORDER BY (id, ifNull(c, 0))` is
+// A column whose NULL reaches a new key element must also be NOT NULL, unless
+// the table turns allow_nullable_key on ([chkey.NullableReadColumns]): the
+// server answers `Sorting key contains nullable columns`. Measured on 26.3,
+// `ADD COLUMN c Nullable(Int32), MODIFY ORDER BY (id, ifNull(c, 0))` is
 // accepted, and so is `MODIFY ORDER BY (id, c)` on a table with
 // allow_nullable_key = 1. A column the table already has is refused by name.
 func keyColumnAdditions(request featureplan.Request, table featureplan.Table, before, after *chschema.ObservedTable) (additions, error) {
@@ -114,7 +115,7 @@ func keyColumnAdditions(request featureplan.Request, table featureplan.Table, be
 	}
 	columns := capturedColumns(request, table)
 	keyed := referencedColumns(columns, key.Added...)
-	bare := chkey.KeyNotNullColumns(strings.Join(key.Added, ", "), "", after.Settings, columns)
+	reached := chkey.NullableReadColumns(strings.Join(key.Added, ", "), after.Settings, columns)
 	var result additions
 	added := make(map[objectidentity.Key]bool)
 	for _, common := range request.CommonSteps {
@@ -131,8 +132,8 @@ func keyColumnAdditions(request featureplan.Request, table featureplan.Table, be
 			continue
 		}
 		uses := slices.ContainsFunc(created, func(effect plangraph.Effect) bool { return usesColumn(request, table, keyed, effect.Subject) })
-		element := slices.ContainsFunc(created, func(effect plangraph.Effect) bool { return usesColumn(request, table, bare, effect.Subject) })
-		column, notes, err := addedColumn(common, created[0], keyUse{expression: uses, element: element})
+		nullReaches := slices.ContainsFunc(created, func(effect plangraph.Effect) bool { return usesColumn(request, table, reached, effect.Subject) })
+		column, notes, err := addedColumn(common, created[0], keyUse{expression: uses, nullReaches: nullReaches})
 		if err != nil {
 			return additions{}, err
 		}
@@ -154,12 +155,11 @@ func keyColumnAdditions(request featureplan.Request, table featureplan.Table, be
 }
 
 // keyUse says how a new sorting key uses a column the storage operation adds:
-// expression reports that a new key expression reads it, and element that the
-// new key holds it as an element of its own, which ClickHouse refuses as
-// Nullable.
+// expression reports that a new key expression reads it, and nullReaches that
+// its NULL would reach a new key element, which ClickHouse refuses.
 type keyUse struct {
-	expression bool
-	element    bool
+	expression  bool
+	nullReaches bool
 }
 
 // addedColumn spells one column the storage operation takes over, which a new
@@ -172,21 +172,22 @@ func addedColumn(common featureplan.CommonStep, created plangraph.Effect, use ke
 	}
 	keyword, expression := chcolumn.Value(column)
 	typeOf := chcolumn.Type
-	switch {
-	case use.element && chcolumn.Nullable(column):
-		return chast.Column{}, nil, fmt.Errorf(
-			"%w: column %q joins the sorting key as an element of its own and must be NOT NULL: "+
-				"ClickHouse refuses a Nullable sorting-key element unless the table sets allow_nullable_key = 1",
-			ptaherr.ErrUnsupportedFeature, column.Name,
-		)
-	case use.expression && keyword != "":
-		return chast.Column{}, nil, fmt.Errorf("%w: column %q joins the sorting key, and ClickHouse refuses a %s value for a column a new sorting-key expression uses", ptaherr.ErrUnsupportedFeature, column.Name, keyword)
-	case use.element:
+	if use.nullReaches {
 		typeOf = chcolumn.KeyType
 	}
 	mapping, err := typeOf(column)
 	if err != nil {
 		return chast.Column{}, nil, err
+	}
+	switch {
+	case use.nullReaches && (chcolumn.Nullable(column) || chtype.AdmitsNull(mapping.Type)):
+		return chast.Column{}, nil, fmt.Errorf(
+			"%w: column %q joins the sorting key where its NULL reaches a key element, and must be NOT NULL: "+
+				"ClickHouse refuses a Nullable sorting-key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, column.Name,
+		)
+	case use.expression && keyword != "":
+		return chast.Column{}, nil, fmt.Errorf("%w: column %q joins the sorting key, and ClickHouse refuses a %s value for a column a new sorting-key expression uses", ptaherr.ErrUnsupportedFeature, column.Name, keyword)
 	}
 	var notes []string
 	if mapping.Notice != "" {

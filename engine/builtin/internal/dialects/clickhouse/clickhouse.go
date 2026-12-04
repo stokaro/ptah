@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chtype"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
 )
@@ -169,8 +170,9 @@ func defaultClause(col *ast.ColumnNode) string {
 // renderColumn renders a single column definition for use inside a
 // CREATE TABLE column list. If the column appears in the active table's sort
 // key / PRIMARY KEY (via r.forceNotNullSet) AND the user declared it
-// nullable, an error is returned — ClickHouse rejects Nullable(T) sort-key
-// columns and silently stripping Nullable would be a data-shape change.
+// nullable, or its type is Nullable(T) or LowCardinality(Nullable(T)), an
+// error is returned — ClickHouse rejects Nullable(T) sort-key columns and
+// silently stripping Nullable would be a data-shape change.
 //
 // When the type mapping carries an advisory notice (e.g. JSON→String),
 // renderColumn emits a leading `-- CLICKHOUSE: ...` line BEFORE returning the
@@ -191,6 +193,9 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	mapping, err := typeOf(col)
 	if err != nil {
 		return "", err
+	}
+	if forceNotNull && chtype.AdmitsNull(mapping.Type) {
+		return "", fmt.Errorf("clickhouse: column %q is part of the sorting/primary key and its type %s holds NULL, which ClickHouse refuses in a key element unless the table sets allow_nullable_key = 1", col.Name, mapping.Type)
 	}
 	if mapping.Notice != "" {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", col.Name, mapping.Notice)

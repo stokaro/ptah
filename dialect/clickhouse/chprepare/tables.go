@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chresolve"
@@ -55,19 +56,27 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 	return schemapreparation.Result{Complete: true, Tables: request.Tables}, nil
 }
 
+// untypedKey returns the key clauses and the settings the renderer reads for
+// declaration when it carries no ClickHouse table facet: those its overrides
+// name and, when declared reports no key clause and the engine is of the
+// MergeTree family, an ORDER BY the renderer derives from the primary-key
+// columns.
+func untypedKey(declaration schemacapture.TableDeclaration, declared bool) (orderBy, primaryKey, settings string) {
+	overrides := declaration.Table.Overrides[platform.ClickHouse]
+	orderBy, primaryKey, settings = overrides["order_by"], overrides["primary_key"], overrides["settings"]
+	if !declared && chresolve.IsMergeTree(cmp.Or(overrides["engine"], declaration.Table.Engine, "MergeTree")) {
+		orderBy = chresolve.ColumnKey(chkey.CommonColumns(declaration))
+	}
+	return orderBy, primaryKey, settings
+}
+
 func prepareTable(table *schemapreparation.Table) error {
 	names := make([]string, 0, len(table.Desired.Fields))
 	for _, field := range table.Desired.Fields {
 		names = append(names, field.Name)
 	}
 	keys, declared := chkey.PrimaryKeyColumns(table.Desired.Table, names)
-	overrides := table.Desired.Table.Overrides[platform.ClickHouse]
-	orderBy, primaryKey, settings := overrides["order_by"], overrides["primary_key"], overrides["settings"]
-	if !declared && chresolve.IsMergeTree(cmp.Or(overrides["engine"], table.Desired.Table.Engine, "MergeTree")) {
-		// With no key clause, the renderer derives the ORDER BY of a
-		// MergeTree table from its primary-key columns.
-		orderBy = chresolve.ColumnKey(chkey.CommonColumns(table.Desired))
-	}
+	orderBy, primaryKey, settings := untypedKey(table.Desired, declared)
 	value, typed, err := schemaext.FacetAs[*chschema.DesiredTable](table.Desired.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return err

@@ -230,3 +230,53 @@ func TestCreateTable_ANullableColumnTheKeyAcceptsIsWrittenNullable(t *testing.T)
 		})
 	}
 }
+
+// A key element whose raw type holds NULL is refused like a nullable
+// declaration: measured on 26.3, the server answers `Sorting key contains
+// nullable columns` for Nullable(Int32) and LowCardinality(Nullable(String))
+// on their own, and accepts both inside ifNull or with allow_nullable_key.
+func TestCreateTable_RefusesAKeyElementWhoseTypeHoldsNull(t *testing.T) {
+	for _, columnType := range []string{"Nullable(Int32)", "LowCardinality(Nullable(String))"} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+			column := ast.NewColumn("k", columnType).SetNotNull()
+			column.TypeRawSQL = true
+			tbl := ast.NewCreateTable("t").AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).AddColumn(column)
+			tbl.SetOption("ENGINE", "MergeTree")
+			tbl.SetOption("ORDER_BY", "(id, k)")
+
+			err := renderErr(tbl)
+
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(`clickhouse: rendering column "k" on table "t": clickhouse: column "k" is part of the sorting/primary key and its type `+
+				columnType+` holds NULL, which ClickHouse refuses in a key element unless the table sets allow_nullable_key = 1`))
+		})
+	}
+}
+
+// The same raw type renders where the key does not hold it on its own.
+func TestCreateTable_RendersARawNullableTypeTheKeyAccepts(t *testing.T) {
+	for _, test := range []struct {
+		name, orderBy, settings, want string
+	}{
+		{
+			name: "inside ifNull", orderBy: "(id, ifNull(k, 0))",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `k` Nullable(Int32)\n) ENGINE = MergeTree ORDER BY (id, ifNull(k, 0));\n\n",
+		},
+		{
+			name: "on its own with allow_nullable_key", orderBy: "(id, k)", settings: "allow_nullable_key = 1",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `k` Nullable(Int32)\n) ENGINE = MergeTree ORDER BY (id, k) SETTINGS allow_nullable_key = 1;\n\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := ast.NewColumn("k", "Nullable(Int32)").SetNotNull()
+			column.TypeRawSQL = true
+			tbl := ast.NewCreateTable("t").AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).AddColumn(column)
+			tbl.SetOption("ENGINE", "MergeTree")
+			tbl.SetOption("ORDER_BY", test.orderBy)
+			tbl.SetOption("SETTINGS", test.settings)
+
+			c.Assert(render(t, tbl), qt.Equals, test.want)
+		})
+	}
+}

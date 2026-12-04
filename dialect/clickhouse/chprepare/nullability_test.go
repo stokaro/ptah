@@ -154,3 +154,41 @@ func TestProjectTableCreations_StatesColumnNullability(t *testing.T) {
 		})
 	}
 }
+
+// A table whose ClickHouse facet is excluded for this target is created from
+// the declaration alone, with the ORDER BY the renderer derives from its
+// primary-key columns. The creation projection states the nullability that
+// table holds, as preparation does for the same declaration, so the
+// file-as-current side of a comparison reads the column the renderer writes.
+func TestProjectTableCreations_StatesNullabilityWithAnExcludedFacet(t *testing.T) {
+	c := qt.New(t)
+	facets := must.Must(must.Must(schemaext.NewFacets(&chschema.DesiredTable{})).WithTargetScope(chschema.TableKind, "other"))
+	declaration := schemacapture.TableDeclaration{
+		Table: schemamodel.Table{
+			Name: "events", PrimaryKey: []string{"id", "d"},
+			Facets: must.Must(facets.ForTarget(must.Must(schemaext.NewTargetSelection("clickhouse")))),
+		},
+		Fields: []schemamodel.Field{
+			{Name: "id", Type: "Int32", Primary: true},
+			{Name: "d", Type: "Date", Nullable: true, Primary: true},
+			{Name: "n", Type: "Int32", Nullable: true},
+		},
+	}
+	subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).TableParts("", "events")
+	creation := schemaprojection.TableCreationRequest{Target: "clickhouse", Identifiers: identifier.ForDialect("clickhouse"),
+		Tables: []schemaprojection.TableCreationInput{{Subject: subject, Declaration: declaration}}}
+	preparation := schemapreparation.Request{Target: "clickhouse", Tables: []schemapreparation.Table{{
+		Subject: subject, Desired: declaration, CurrentKnowledge: schemaext.Knowledge{State: schemaext.Absent},
+	}}}
+
+	projected, err := (chprepare.Service{}).ProjectTableCreations(t.Context(), creation)
+	c.Assert(err, qt.IsNil)
+	projected, err = schemaprojection.AcceptTableCreations(creation, projected)
+	c.Assert(err, qt.IsNil)
+	prepared, err := (chprepare.Service{}).PrepareTables(t.Context(), preparation)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(projected.Tables[0].Facets, qt.HasLen, 0)
+	c.Assert(projected.Tables[0].ColumnNullability, qt.DeepEquals, map[string]bool{"d": false})
+	c.Assert(prepared.Tables[0].ColumnNullability, qt.DeepEquals, map[string]bool{"d": false})
+}

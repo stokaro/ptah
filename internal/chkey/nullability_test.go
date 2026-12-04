@@ -31,6 +31,8 @@ func TestKeyNotNullColumns_HappyPath(t *testing.T) {
 		{name: "a column in an arithmetic element", orderBy: "id, n + 1", want: map[string]bool{"id": true}},
 		{name: "a direction after a column", orderBy: "(id DESC, d ASC)", want: map[string]bool{"id": true, "d": true}},
 		{name: "a column in extra parentheses", orderBy: "((d)), id", want: map[string]bool{"id": true, "d": true}},
+		{name: "a list in two parentheses", orderBy: "((id, d))", want: map[string]bool{"id": true, "d": true}},
+		{name: "a parenthesized list in a tuple", orderBy: "tuple((id, d))", want: map[string]bool{"id": true, "d": true}},
 		{name: "quoted names", orderBy: "(`id`, \"d\")", want: map[string]bool{"id": true, "d": true}},
 		{name: "a quoted name with an escape", orderBy: "(id, `a\\\\b`)", want: map[string]bool{"id": true, `a\b`: true}},
 		{name: "a name that is no column", orderBy: "(id, other)", want: map[string]bool{"id": true}},
@@ -70,6 +72,17 @@ func TestAllowsNullableKey_HappyPath(t *testing.T) {
 		{name: "zero", settings: "allow_nullable_key = 0", want: false},
 		{name: "a function value", settings: "allow_nullable_key = toUInt8(1)", want: false},
 		{name: "after another setting", settings: "index_granularity = 8192, allow_nullable_key = 1", want: true},
+		{name: "a leading zero", settings: "allow_nullable_key = 01", want: true},
+		{name: "a sign", settings: "allow_nullable_key = +1", want: true},
+		{name: "a decimal point", settings: "allow_nullable_key = 1.0", want: true},
+		{name: "the stored decimal", settings: "allow_nullable_key = 1., index_granularity = 8192", want: true},
+		{name: "a fraction", settings: "allow_nullable_key = 0.5", want: true},
+		{name: "quoted one", settings: "allow_nullable_key = '1'", want: true},
+		{name: "quoted true in capitals", settings: "allow_nullable_key = 'TRUE'", want: true},
+		{name: "a quoted leading zero", settings: "allow_nullable_key = '01'", want: false},
+		{name: "quoted yes", settings: "allow_nullable_key = 'yes'", want: false},
+		{name: "the last of two entries on", settings: "allow_nullable_key = 0, allow_nullable_key = 1", want: true},
+		{name: "the last of two entries off", settings: "allow_nullable_key = 1, allow_nullable_key = 0", want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -156,6 +169,47 @@ func TestNullability_HappyPath(t *testing.T) {
 			}
 
 			got := chkey.Nullability(declaration, test.orderBy, "", test.settings)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A column is returned when its NULL can reach a key element: read on its
+// own, inside a tuple, or through a function that passes NULL on. The
+// argument of isNull, isNotNull and assumeNotNull absorbs NULL, and so does
+// every argument of ifNull and coalesce but the last. Each row is a sorting
+// key measured on 26.3 over Nullable columns d, n and m.
+func TestNullableReadColumns_HappyPath(t *testing.T) {
+	columns := []string{"id", "d", "n", "m"}
+	tests := []struct {
+		name     string
+		clause   string
+		settings string
+		want     map[string]bool
+	}{
+		{name: "on its own, refused", clause: "id, d", want: map[string]bool{"id": true, "d": true}},
+		{name: "a quoted name, refused", clause: "`d`", want: map[string]bool{"d": true}},
+		{name: "a function, refused", clause: "id, toYYYYMM(d)", want: map[string]bool{"id": true, "d": true}},
+		{name: "arithmetic, refused", clause: "n + 1", want: map[string]bool{"n": true}},
+		{name: "a tuple element, refused", clause: "(d, n)", want: map[string]bool{"d": true, "n": true}},
+		{name: "ifNull beside the column, refused", clause: "ifNull(n, 0) + n", want: map[string]bool{"n": true}},
+		{name: "the last argument of ifNull, refused", clause: "ifNull(n, m)", want: map[string]bool{"m": true}},
+		{name: "the last argument of ifNull inside a function, refused", clause: "ifNull(n, toInt32(m))", want: map[string]bool{"m": true}},
+		{name: "ifNull, accepted", clause: "ifNull(n, 0) + 1", want: make(map[string]bool)},
+		{name: "ifNull in another case, accepted", clause: "IFNULL(n, 0)", want: make(map[string]bool)},
+		{name: "a function over ifNull, accepted", clause: "toYYYYMM(ifNull(d, toDate(0)))", want: make(map[string]bool)},
+		{name: "coalesce, accepted", clause: "coalesce(n, m, 0)", want: make(map[string]bool)},
+		{name: "isNull, accepted", clause: "isNull(d)", want: make(map[string]bool)},
+		{name: "isNotNull, accepted", clause: "isNotNull(d)", want: make(map[string]bool)},
+		{name: "assumeNotNull, accepted", clause: "assumeNotNull(d)", want: make(map[string]bool)},
+		{name: "allow_nullable_key, accepted", clause: "id, d", settings: "allow_nullable_key = 1", want: make(map[string]bool)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := chkey.NullableReadColumns(test.clause, test.settings, columns)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})

@@ -138,6 +138,9 @@ func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
 		settings string
 	}{
 		{name: "inside ifNull", orderBy: "a, u, ifNull(k, 0)"},
+		{name: "inside ifNull under arithmetic", orderBy: "a, u, ifNull(k, 0) + 1"},
+		{name: "inside coalesce", orderBy: "a, u, coalesce(k, 0)"},
+		{name: "inside isNull", orderBy: "a, u, isNull(k)"},
 		{name: "on its own with allow_nullable_key", orderBy: "a, u, k", settings: "allow_nullable_key = 1, index_granularity = 8192"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -195,6 +198,22 @@ func TestStoragePlanRefusesWhatClickHouseCannotChangeInPlace(t *testing.T) {
 		}, code: schemavalidation.UnsupportedFeature, want: "a prefix of the sorting key"},
 		{name: "nullable key column", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column under a function", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, toYYYYMM(k)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Date", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column under arithmetic", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k + 1" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column in a tuple element", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, (k, 1)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "raw Nullable key column", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Nullable(Int32)", TypeRawSQL: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "raw LowCardinality(Nullable) key column", fixture: storageFixture{
+			after:   func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" },
+			columns: []*ast.ColumnNode{{Name: "k", Type: "LowCardinality(Nullable(String))", TypeRawSQL: true}},
 		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
 		{name: "key column with a default", fixture: storageFixture{
 			after:   func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" },
