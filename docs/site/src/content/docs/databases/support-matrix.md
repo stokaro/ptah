@@ -92,11 +92,11 @@ the declared set cannot say one thing here and another in a workflow file.
 | `mariadb` | 11.8 | certified | `MariaDB1011` | yes |
 | `mariadb` | 11.4 | certified | `MariaDB1011` | yes |
 | `mariadb` | 10.11 | certified | `MariaDB1011` | yes |
-| `clickhouse` | 26.11 | certified | `ClickHouse2411` | yes |
-| `clickhouse` | 26.10 | certified | `ClickHouse2411` | yes |
-| `clickhouse` | 26.9 | certified | `ClickHouse2411` | yes |
-| `clickhouse` | 26.8 | certified | `ClickHouse2411` | yes |
-| `clickhouse` | 26.3 | certified | `ClickHouse2411` | yes |
+| `clickhouse` | 26.11 | certified | `ClickHouse2510` | yes |
+| `clickhouse` | 26.10 | certified | `ClickHouse2510` | yes |
+| `clickhouse` | 26.9 | certified | `ClickHouse2510` | yes |
+| `clickhouse` | 26.8 | certified | `ClickHouse2510` | yes |
+| `clickhouse` | 26.3 | certified | `ClickHouse2510` | yes |
 | `clickhouse` | 24.10 | legacy-tested | `ClickHouse24` | yes |
 | `sqlserver` | 17.0 (SQL Server 2025) | certified | `SQLServer2022` | yes |
 | `sqlserver` | 16.0 (SQL Server 2022) | certified | `SQLServer2022` | yes |
@@ -112,7 +112,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `sqlite` | 3 | certified | `SQLite3` | yes |
 | `postgres` | 14 | best-effort | `Postgres14` | no |
 | `mysql` | 26.7 | best-effort | `MySQL84` | no |
-| `clickhouse` | 26.7 | best-effort | `ClickHouse2411` | no |
+| `clickhouse` | 26.7 | best-effort | `ClickHouse2510` | no |
 | `clickhouse` | 25.8 | best-effort | `ClickHouse2411` | no |
 | `oracle` | 21 | best-effort | `Oracle21` | no |
 

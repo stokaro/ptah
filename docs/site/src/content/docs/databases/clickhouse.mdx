@@ -236,7 +236,9 @@ with `AS` or `::` as `CAST(x, 'T')`, a `CASE` as `multiIf` or
 `caseWithExpression`, and `IS NOT DISTINCT FROM` as `<=>`. A key element, the
 key of a skipping index, a `TTL`, a `CHECK` and a default are compared in the
 server's spelling, so `ORDER BY (id, d::Date)` reads back as
-`id, CAST(d, 'Date')` and plans nothing.
+`id, CAST(d, 'Date')` and plans nothing. A table that stores `<=>` or
+`IS NOT DISTINCT FROM` needs ClickHouse 25.10 or newer; see
+[The NULL-safe comparison in a stored expression](#the-null-safe-comparison-in-a-stored-expression).
 
 A cast to a type name of several words, such as `Double Precision` or
 `int unsigned`, is stored with the name in upper case, alone or inside another
@@ -336,7 +338,9 @@ never NULL.
 ClickHouse accepts a `Nullable` column where its NULL is absorbed: read through
 `ifNull`, `coalesce`, `isNull`, `isNotNull`, `assumeNotNull`, `isZeroOrNull`,
 `has`, `IS [NOT] NULL`, a NULL-safe comparison such as `n <=> 1` or
-`n IS NOT DISTINCT FROM 1`, or a cast to a type that is not `Nullable`, such as
+`n IS NOT DISTINCT FROM 1` on ClickHouse 25.10 or newer
+([below](#the-null-safe-comparison-in-a-stored-expression)), or a cast to a type
+that is not `Nullable`, such as
 `n::Int32`, and in the condition of `if`, `multiIf` or `CASE`, as in
 `ifNull(d, toDate('1970-01-01'))` or `if(n > 0, 1, 0)`. A function over an
 array that holds NULL is accepted where its result holds no NULL, such as
@@ -391,6 +395,32 @@ list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the serve
 prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
 refused by name: Ptah models no declared projection, so leave it out of the file.
 A plan leaves the projections a table holds as they are.
+
+### The NULL-safe comparison in a stored expression
+
+ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
+`isNotDistinctFrom(a, b)` in a table's own expressions from 25.10. Before 25.10
+it evaluates them only in `JOIN ON`, yet still creates a table that stores one
+in a key, a `TTL`, the key of a skipping index, a `CHECK`, or a `DEFAULT`,
+`MATERIALIZED` or `ALIAS` value. That table then refuses every row: an `INSERT`,
+a read of the `ALIAS` column or the merge of a `TTL ... WHERE` fails with
+`Function isNotDistinctFrom can be used only in the JOIN ON section`. 24.10,
+24.11, 25.3, 25.8 and 25.9 were measured to fail this way, and 25.10, 26.1,
+26.3 and 26.11 to take the rows.
+
+Ptah refuses such a table, or a change that adds the comparison to one, when
+it plans for a release before 25.10, and nothing runs. `schema apply`,
+`schema plan`, `migrations plan` and `migrations generate` read the release from
+the server they connect to. `schema render` reads it from `--server-version`,
+and plans for 24.10 without it, so name the version of a newer target there.
+The refusal names the table and the clause. Text inside a string literal or a
+comment is not read, and neither is SQL a migration file already holds.
+
+On an older server, write the comparison with `ifNull` or `isNull`:
+`ORDER BY (id, ifNull(n = 0, 0))` sorts the rows as `ORDER BY (id, n <=> 0)`
+would, and 24.10 takes them. `schema inspect --format sql` refuses a table
+that already stores the comparison on such a server, for the same reason; the
+default HCL output still describes it.
 
 ### Column codecs and column TTLs
 
@@ -1169,6 +1199,10 @@ nothing:
 | `CASE WHEN a > 0 THEN 1 END` | `multiIf(a > 0, 1, NULL)` |
 | `CASE a WHEN 1 THEN 2 ELSE 3 END` | `caseWithExpression(a, 1, 2, 3)` |
 | `a IS NOT DISTINCT FROM b` | `a <=> b` |
+
+A default that holds `<=>` or `IS NOT DISTINCT FROM` needs ClickHouse 25.10 or
+newer; see
+[The NULL-safe comparison in a stored expression](#the-null-safe-comparison-in-a-stored-expression).
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.
