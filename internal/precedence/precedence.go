@@ -126,6 +126,20 @@ type table struct {
 	// not read it. Its operand and both bounds are operations that bind
 	// tighter.
 	between int
+	// distinct is the precedence of IS DISTINCT FROM and IS NOT DISTINCT
+	// FROM, or 0 where the table does not read them. Each groups to the left,
+	// and its right operand is every operation that binds tighter. The key
+	// writes IS NOT DISTINCT FROM as <=>.
+	distinct int
+	// casts reports that CAST(x AS T) and x::T are the call CAST(x, 'T'),
+	// with the type written as the engine writes it, and that a call of cast
+	// in any case is CAST.
+	casts bool
+	// cases reports that a CASE expression is the call the engine stores it
+	// as: CASE WHEN c THEN r ... ELSE e END is multiIf(c, r, ..., e), CASE x
+	// WHEN v THEN r ... ELSE e END is caseWithExpression(x, v, r, ..., e), and
+	// a CASE without ELSE ends with NULL.
+	cases bool
 	// membership is the precedence of [NOT] IN and [NOT] LIKE, or 0 where the
 	// table does not read them. Each groups to the left with the binary
 	// operators of its precedence, and its right operand is every operation
@@ -334,22 +348,42 @@ var schemes = map[string]*table{
 	// comparisons, and a IN (1 + 2) for both a IN 1 + 2 and a IN (1 + 2).
 	// || is written back as concat(a, b), and ILIKE, GLOBAL IN, the lambda
 	// arrow and the ternary operator are not read.
+	//
+	// 26.3 and 26.11 print (a = b) <=> c, (a <=> b) = c, (a IN (1, 2)) <=> b
+	// and (a <=> b) IS NULL, so <=> binds with the comparisons, and 24.10
+	// prints the same for each. 26.3 and 26.11 print a <=> (b = c) for
+	// a IS NOT DISTINCT FROM b = c, a IS DISTINCT FROM ((b >= 1) AND
+	// (b <= 2)) for a IS DISTINCT FROM b BETWEEN 1 AND 2,
+	// ((a >= 1) AND (a <= 2)) IS DISTINCT FROM b for the reverse, and
+	// (a IS DISTINCT FROM b) IS NULL, so both IS [NOT] DISTINCT FROM bind
+	// between IS NULL and BETWEEN. 24.10 reads IS NOT DISTINCT FROM and
+	// refuses IS DISTINCT FROM. All three print CASE WHEN a > 0 THEN 1 END as
+	// multiIf(a > 0, 1, NULL), CASE a WHEN 1 THEN 2 END as
+	// caseWithExpression(a, 1, 2, NULL), and CAST(a AS Decimal(10,2)),
+	// cast(a AS Decimal(10,2)) and a::Decimal(10,2) as
+	// CAST(a, 'Decimal(10, 2)'). A literal before :: becomes a string, as
+	// -1::Int32 is CAST('-1', 'Int32'), and the lines part on a group before
+	// it: 24.10 and 26.3 print (1)::Int8 as CAST('(1)', 'Int8') and 26.11 as
+	// CAST((1), 'Int8'). So :: is read only after a name, a call, an index or
+	// a CASE expression.
 	ClickHouseOperators: {
 		binary: map[string]int{
 			"OR":  1,
 			"AND": 2,
-			"=":   6, "==": 6, "!=": 6, "<>": 6, "<": 6, ">": 6, "<=": 6, ">=": 6,
-			"+": 7, "-": 7,
-			"*": 8, "/": 8, "%": 8,
+			"=":   7, "==": 7, "!=": 7, "<>": 7, "<": 7, ">": 7, "<=": 7, ">=": 7, "<=>": 7,
+			"+": 8, "-": 8,
+			"*": 9, "/": 9, "%": 9,
 		},
-		prefix:       map[string]int{"-": 9},
+		prefix:       map[string]int{"-": 10},
 		prefixWords:  map[string]int{"NOT": 3},
 		postfix:      map[string]int{"IS NULL": 4, "IS NOT NULL": 4},
-		between:      5,
-		membership:   6,
+		distinct:     5,
+		between:      6,
+		membership:   7,
 		calledPrefix: wordSet("NOT"),
 		spelling:     map[string]string{"==": "=", "<>": "!="},
 		symbols: []string{
+			"<=>", "::",
 			"==", "!=", "<>", "<=", ">=",
 			"=", "<", ">", "+", "-", "*", "/", "%",
 		},
@@ -382,6 +416,8 @@ var schemes = map[string]*table{
 		doubleQuotedNames: true,
 		functionCase:      true,
 		decimalNumbers:    true,
+		casts:             true,
+		cases:             true,
 	},
 }
 
@@ -435,6 +471,9 @@ const (
 type token struct {
 	kind kind
 	text string
+	// raw is a number as the expression writes it, before
+	// [table.decimalNumbers] rewrites text, and empty for every other token.
+	raw string
 }
 
 // tokenize reads expression into the tokens the reader parses. Whitespace and
@@ -510,8 +549,11 @@ func (r *tokens) add(tok lexer.Token) bool {
 			return ok
 		}
 		next, ok := identifierToken(tok.Value)
-		if ok && next.kind == kindLiteral && r.table.decimalNumbers {
-			next.text = decimalNumber(next.text)
+		if ok && next.kind == kindLiteral {
+			next.raw = tok.Value
+			if r.table.decimalNumbers {
+				next.text = decimalNumber(next.text)
+			}
 		}
 		r.list = append(r.list, next)
 		r.wordEnd = tok.End
@@ -845,23 +887,12 @@ func (r *reader) operations(minimum, first int) (operation, bool) {
 		return operation{}, false
 	}
 	for {
-		if operator, bound, words := r.postfix(); words > 0 && bound >= minimum {
-			r.pos += words
-			left = r.postfixOperation(operator, bound, left)
-			continue
-		}
-		if comparisons, words := r.betweenAt(); words > 0 && r.table.between >= minimum {
-			r.pos += words
-			if left, ok = r.betweenBounds(left, comparisons); !ok {
-				return operation{}, false
-			}
-			continue
-		}
-		if operator, words := r.membershipAt(); words > 0 && r.table.membership >= minimum {
-			r.pos += words
-			if left, ok = r.membership(left, operator); !ok {
-				return operation{}, false
-			}
+		next, matched, read := r.wordOperation(left, minimum)
+		switch {
+		case !read:
+			return operation{}, false
+		case matched:
+			left = next
 			continue
 		}
 		operator, bound, found := r.binary()
@@ -880,6 +911,37 @@ func (r *reader) operations(minimum, first int) (operation, bool) {
 		}
 		left = r.binaryOperation(r.spell(operator), bound, left, right)
 	}
+}
+
+// wordOperation reads the operator spelled in words that follows left and
+// binds at least minimum, with its other operands: IS NULL and the other
+// postfix words, BETWEEN, IN and LIKE, and IS [NOT] DISTINCT FROM. It reports
+// whether one follows, and false in read for one whose operands it cannot
+// read.
+func (r *reader) wordOperation(left operation, minimum int) (next operation, matched, read bool) {
+	if operator, bound, words := r.postfix(); words > 0 && bound >= minimum {
+		r.pos += words
+		return r.postfixOperation(operator, bound, left), true, true
+	}
+	if comparisons, words := r.betweenAt(); words > 0 && r.table.between >= minimum {
+		r.pos += words
+		next, read = r.betweenBounds(left, comparisons)
+		return next, true, read
+	}
+	if operator, words := r.membershipAt(); words > 0 && r.table.membership >= minimum {
+		r.pos += words
+		next, read = r.membership(left, operator)
+		return next, true, read
+	}
+	if operator, words := r.distinctAt(); words > 0 && r.table.distinct >= minimum {
+		r.pos += words
+		right, read := r.expression(r.table.distinct + 1)
+		if !read {
+			return operation{}, true, false
+		}
+		return r.distinctOperation(operator, left, right), true, true
+	}
+	return left, false, true
 }
 
 // binaryOperation writes left operator right, where operator, as spelled,
@@ -1040,6 +1102,48 @@ func (r *reader) betweenOperation(operand, low, high operation, comparisons betw
 		negation: func() operation {
 			return r.betweenOperation(operand, low, high, comparisons.negation())
 		},
+	}
+}
+
+// distinctAt returns IS DISTINCT FROM or IS NOT DISTINCT FROM where its words
+// start at the reader's position, and how many words it spans, without
+// consuming it. It answers 0 words where neither starts there or the table
+// does not read them.
+func (r *reader) distinctAt() (operator string, words int) {
+	if r.table.distinct == 0 {
+		return "", 0
+	}
+	var spelled []string
+	for index := r.pos; index < len(r.tokens) && index < r.pos+4; index++ {
+		tok := r.tokens[index]
+		if tok.kind != kindWord {
+			return "", 0
+		}
+		spelled = append(spelled, strings.ToUpper(tok.text))
+		switch joined := strings.Join(spelled, " "); joined {
+		case "IS DISTINCT FROM", "IS NOT DISTINCT FROM":
+			return joined, len(spelled)
+		case "IS", "IS NOT", "IS DISTINCT", "IS NOT DISTINCT":
+		default:
+			return "", 0
+		}
+	}
+	return "", 0
+}
+
+// distinctOperation writes left operator right, where operator is what
+// [reader.distinctAt] returned. IS NOT DISTINCT FROM is written as <=>, as
+// ClickHouse stores it, so a operand that binds no tighter than <=> takes
+// parentheses: a IS NOT DISTINCT FROM b = c is a <=> (b = c).
+func (r *reader) distinctOperation(operator string, left, right operation) operation {
+	if operator == "IS NOT DISTINCT FROM" {
+		return r.binaryOperation("<=>", r.table.binary["<=>"], left, right)
+	}
+	bound := r.table.distinct
+	return operation{
+		text:       left.enclosed(bound) + " " + operator + " " + right.enclosed(bound+1),
+		precedence: bound,
+		truth:      true,
 	}
 }
 
@@ -1320,6 +1424,9 @@ func (r *reader) bindsTighter(bound int) bool {
 	if _, words := r.membershipAt(); words > 0 {
 		return r.table.membership > bound
 	}
+	if _, words := r.distinctAt(); words > 0 {
+		return r.table.distinct > bound
+	}
 	_, precedence, found := r.binary()
 	return found && precedence > bound
 }
@@ -1328,9 +1435,25 @@ func (r *reader) bindsTighter(bound int) bool {
 // each index in brackets after it. An index after a tuple is not read:
 // ClickHouse 26.3 refuses (1, 'x')[1], since arrayElement takes no tuple.
 func (r *reader) atom() (operation, bool) {
+	start := r.pos
 	op, ok := r.primary()
-	for ok && r.table.arrays {
-		if next, more := r.peek(); !more || next.kind != kindOpenBracket {
+	for primary := true; ok; primary = false {
+		next, more := r.peek()
+		if more && r.table.casts && next.kind == kindSymbol && next.text == "::" {
+			if primary {
+				if op, ok = r.castOperand(op, start); !ok {
+					return operation{}, false
+				}
+			}
+			r.pos++
+			typ, typed := r.castType(false)
+			if !typed {
+				return operation{}, false
+			}
+			op = castOperation(op, typ)
+			continue
+		}
+		if !r.table.arrays || !more || next.kind != kindOpenBracket {
 			break
 		}
 		if op.tuple || op.listed {
@@ -1344,6 +1467,157 @@ func (r *reader) atom() (operation, bool) {
 		op = atomOperation(op.enclosed(atomPrecedence) + "[" + index.text + "]")
 	}
 	return op, ok
+}
+
+// castOperand returns the operand of a :: written right after op, the primary
+// that starts at the token at index start, as ClickHouse stores it in
+// CAST(x, 'T'). A name, a call, a word such as NULL or true, and a CASE
+// expression stay as they are, and a string stays the string. A number becomes
+// the string of its digits as written, as ClickHouse stores 010::Int32 as
+// CAST('010', 'Int32'). A minus before a number is not read, since ClickHouse
+// takes it into the string, spaces included, and neither is an array, a group
+// or an INTERVAL, which ClickHouse writes as the string of their text or its
+// releases write differently; see [ClickHouseOperators].
+func (r *reader) castOperand(op operation, start int) (operation, bool) {
+	tok := r.tokens[start]
+	switch tok.kind {
+	case kindName:
+		return op, true
+	case kindWord:
+		return op, !strings.EqualFold(tok.text, "INTERVAL")
+	case kindLiteral:
+		switch {
+		case strings.HasPrefix(tok.text, "'"):
+			return op, true
+		case tok.raw == "" || start > 0 && r.tokens[start-1].kind == kindSymbol && r.tokens[start-1].text == "-":
+			return operation{}, false
+		}
+		return atomOperation("'" + tok.raw + "'"), true
+	}
+	return operation{}, false
+}
+
+// castType reads the type a cast names and returns it as the engine writes it
+// in the string of CAST(x, 'T'): one space between two words, a comma and a
+// space between arguments, and none inside parentheses, so Decimal( 10 , 2 )
+// is Decimal(10, 2). Written after AS, the type runs to the parenthesis that
+// closes the call, which it consumes; written after ::, it is a word and the
+// arguments in parentheses after it. It reports false for a type it does not
+// read.
+func (r *reader) castType(afterAS bool) (string, bool) {
+	var typ []token
+	depth := 0
+	for {
+		tok, more := r.peek()
+		switch {
+		case afterAS && depth == 0 && more && tok.kind == kindClose:
+			r.pos++
+			return typeText(typ)
+		case !afterAS && depth == 0 && len(typ) > 0 && (!more || len(typ) > 1 || tok.kind != kindOpen):
+			return typeText(typ)
+		case !more, afterAS && depth == 0 && tok.kind == kindComma, !afterAS && len(typ) == 0 && tok.kind != kindWord:
+			return "", false
+		}
+		switch tok.kind {
+		case kindOpen:
+			depth++
+		case kindClose:
+			depth--
+		}
+		typ = append(typ, tok)
+		r.pos++
+	}
+}
+
+// typeText writes the tokens of a type as [reader.castType] says. A type that
+// holds a symbol other than = and a minus is not read.
+func typeText(typ []token) (string, bool) {
+	var b strings.Builder
+	for i, tok := range typ {
+		wordLike := tok.kind == kindWord || tok.kind == kindName || tok.kind == kindLiteral
+		switch {
+		case wordLike && i > 0 && (typ[i-1].kind == kindWord || typ[i-1].kind == kindName || typ[i-1].kind == kindLiteral):
+			b.WriteByte(' ')
+		case tok.kind == kindSymbol && tok.text == "=":
+			b.WriteString(" = ")
+			continue
+		case tok.kind == kindSymbol && tok.text != "-":
+			return "", false
+		}
+		switch tok.kind {
+		case kindName:
+			b.WriteString(quoteName(tok.text))
+		case kindComma:
+			b.WriteString(", ")
+		case kindOpen:
+			b.WriteByte('(')
+		case kindClose:
+			b.WriteByte(')')
+		case kindWord, kindLiteral, kindSymbol:
+			b.WriteString(tok.text)
+		default:
+			return "", false
+		}
+	}
+	return b.String(), b.Len() > 0
+}
+
+// castOperation writes the cast of operand to the type typ as ClickHouse
+// stores it, CAST(x, 'T').
+func castOperation(operand operation, typ string) operation {
+	return atomOperation("CAST(" + operand.text + ", '" + strings.ReplaceAll(typ, "'", "''") + "')")
+}
+
+// caseCall reads a CASE expression, whose keyword the reader has consumed, as
+// the call the table stores it as ([table.cases]).
+func (r *reader) caseCall() (operation, bool) {
+	name, arguments, branches := "multiIf", []string(nil), 0
+	if !r.atWord("WHEN") {
+		operand, ok := r.expression(0)
+		if !ok {
+			return operation{}, false
+		}
+		name, arguments = "caseWithExpression", append(arguments, operand.text)
+	}
+	for r.consumeWord("WHEN") {
+		condition, ok := r.expression(0)
+		if !ok || !r.consumeWord("THEN") {
+			return operation{}, false
+		}
+		result, ok := r.expression(0)
+		if !ok {
+			return operation{}, false
+		}
+		arguments, branches = append(arguments, condition.text, result.text), branches+1
+	}
+	otherwise := operation{text: "NULL"}
+	if r.consumeWord("ELSE") {
+		var ok bool
+		if otherwise, ok = r.expression(0); !ok {
+			return operation{}, false
+		}
+	}
+	if branches == 0 || !r.consumeWord("END") {
+		return operation{}, false
+	}
+	return atomOperation(name + "(" + strings.Join(append(arguments, otherwise.text), ", ") + ")"), true
+}
+
+// atWord reports whether the token at the reader's position is the word
+// upper, in any case.
+func (r *reader) atWord(upper string) bool {
+	tok, more := r.peek()
+	return more && tok.kind == kindWord && strings.EqualFold(tok.text, upper)
+}
+
+// consumeWord consumes the token at the reader's position where it is the word
+// upper, in any case, and reports whether it was.
+func (r *reader) consumeWord(upper string) bool {
+	if !r.atWord(upper) {
+		return false
+	}
+	r.pos++
+	return true
 }
 
 // primary reads a literal, a name, a function call, a parenthesized group or,
@@ -1456,6 +1730,11 @@ func (r *reader) word(word string) (operation, bool) {
 			r.pos--
 		}
 		return r.interval()
+	case upper == "CASE" && r.table.cases:
+		if opens {
+			r.pos--
+		}
+		return r.caseCall()
 	case r.table.niladic[upper] != "" && !opens:
 		return atomOperation(r.table.niladic[upper] + "()"), true
 	case r.table.keywords[upper] || r.table.literals[upper]:
@@ -1472,27 +1751,21 @@ func (r *reader) word(word string) (operation, bool) {
 // call reads the arguments of a call of the function name, whose opening
 // parenthesis the reader has consumed.
 func (r *reader) call(name string) (operation, bool) {
-	var arguments []operation
-	if !r.consume(kindClose) {
-		for {
-			argument, ok := r.expression(0)
-			if !ok {
-				return operation{}, false
-			}
-			arguments = append(arguments, argument)
-			if r.consume(kindClose) {
-				break
-			}
-			if !r.consume(kindComma) {
-				return operation{}, false
-			}
-		}
+	arguments, cast, ok := r.arguments(name)
+	switch {
+	case !ok:
+		return operation{}, false
+	case cast != nil:
+		return *cast, true
 	}
 	if operator, shifts := r.table.shifts[name]; shifts && len(arguments) == 2 && isInterval(arguments[1]) {
 		return r.binaryOperation(operator, r.table.binary[operator], arguments[0], arguments[1]), true
 	}
 	if synonym, found := r.table.synonyms[name]; found {
 		name = synonym
+	}
+	if r.table.casts && strings.EqualFold(name, "cast") {
+		name = "CAST"
 	}
 	texts := make([]string, len(arguments))
 	for i, argument := range arguments {
@@ -1505,6 +1778,36 @@ func (r *reader) call(name string) (operation, bool) {
 		return tupleOperation(texts, false), true
 	}
 	return atomOperation(name + "(" + strings.Join(texts, ", ") + ")"), true
+}
+
+// arguments reads the arguments of a call of name, whose opening parenthesis
+// the reader has consumed, through the parenthesis that closes it. A call of
+// cast whose first argument AS follows is the cast it writes, returned in
+// cast, on a table that reads [table.casts].
+func (r *reader) arguments(name string) (arguments []operation, cast *operation, ok bool) {
+	if r.consume(kindClose) {
+		return nil, nil, true
+	}
+	for {
+		argument, read := r.expression(0)
+		if !read {
+			return nil, nil, false
+		}
+		arguments = append(arguments, argument)
+		if r.table.casts && len(arguments) == 1 && strings.EqualFold(name, "cast") && r.consumeWord("AS") {
+			typ, typed := r.castType(true)
+			if !typed {
+				return nil, nil, false
+			}
+			return nil, new(castOperation(argument, typ)), true
+		}
+		if r.consume(kindClose) {
+			return arguments, nil, true
+		}
+		if !r.consume(kindComma) {
+			return nil, nil, false
+		}
+	}
 }
 
 // interval reads the expression and the unit of an INTERVAL, whose keyword the

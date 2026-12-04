@@ -65,7 +65,10 @@ func TestClickHouseInspectedKeyNullabilityE2E(t *testing.T) {
 // column the key accepts, twice, and reads the column the server created. The
 // first apply creates the column Nullable, and the second plans nothing: a
 // comparison that held every key column NOT NULL plans the column again on
-// every apply and refuses the plan as a storage rewrite.
+// every apply and refuses the plan as a storage rewrite. Each key is one the
+// server accepts, so a key Ptah refuses fails the first apply: IS NULL tests
+// the whole expression before it, and a hash of an array that holds NULL holds
+// none.
 func TestClickHouseDeclaredKeyNullabilityE2E(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -92,6 +95,26 @@ func TestClickHouseDeclaredKeyNullabilityE2E(t *testing.T) {
 			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, d <=> toDate('2000-01-01'));\n",
 		},
 		{
+			name:   "under a cast written with ::",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, d::Date);\n",
+		},
+		{
+			name:   "under a cast written with AS",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, CAST(d AS Date));\n",
+		},
+		{
+			name:   "in IS NOT DISTINCT FROM",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, d IS NOT DISTINCT FROM toDate('2000-01-01'));\n",
+		},
+		{
+			name:   "under IS NULL after arithmetic",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, toYYYYMM(d) + 1 IS NULL);\n",
+		},
+		{
+			name:   "beside a hash of an array that holds NULL",
+			schema: "CREATE TABLE t (id Int32, d Nullable(Date), arr Array(Nullable(Int32))) ENGINE = MergeTree ORDER BY (id, cityHash64(arr), d IS NULL);\n",
+		},
+		{
 			name:   "an element of its own with allow_nullable_key",
 			schema: "CREATE TABLE t (id Int32, d Nullable(Date)) ENGINE = MergeTree ORDER BY (id, d) SETTINGS allow_nullable_key = 1;\n",
 		},
@@ -109,7 +132,7 @@ func TestClickHouseDeclaredKeyNullabilityE2E(t *testing.T) {
 			c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
 			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
 			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
-			reads := []string{"SELECT concat(name, ' ', type, ' ', toString(is_in_primary_key)) FROM system.columns WHERE database = currentDatabase() AND table = 't'"}
+			reads := []string{"SELECT concat(name, ' ', type, ' ', toString(is_in_primary_key)) FROM system.columns WHERE database = currentDatabase() AND table = 't' AND name IN ('id', 'd')"}
 			c.Assert(catalogReadBack(c, database, reads), qt.DeepEquals, [][]string{{"d Nullable(Date) 1", "id Int32 1"}})
 		})
 	}

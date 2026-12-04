@@ -167,11 +167,11 @@ func SortingKey(before, after, primaryKey string) (SortingKeyChange, error) {
 	var change SortingKeyChange
 	kept := 0
 	for _, item := range current {
-		if kept < len(old) && slices.Equal(item.tokens, old[kept].tokens) {
+		if kept < len(old) && item.same(old[kept]) {
 			kept++
 			continue
 		}
-		if slices.ContainsFunc(old, func(previous listItem) bool { return slices.Equal(previous.tokens, item.tokens) }) {
+		if slices.ContainsFunc(old, item.same) {
 			return SortingKeyChange{}, &RecreateRequired{Limit: fmt.Sprintf("MODIFY ORDER BY can only drop the last expressions of a sorting key and add expressions over columns the same ALTER TABLE adds, and %s is already in the key %s",
 				item.text, before)}
 		}
@@ -179,7 +179,7 @@ func SortingKey(before, after, primaryKey string) (SortingKeyChange, error) {
 	}
 	change.Dropped = len(old) - kept
 	primary := keyItems(primaryKey)
-	if len(primary) > len(current) || !slices.EqualFunc(primary, current[:len(primary)], func(a, b listItem) bool { return slices.Equal(a.tokens, b.tokens) }) {
+	if len(primary) > len(current) || !slices.EqualFunc(primary, current[:len(primary)], listItem.same) {
 		return SortingKeyChange{}, &RecreateRequired{Limit: fmt.Sprintf("ClickHouse keeps the primary key %s a prefix of the sorting key, and the new ORDER BY %s does not start with it",
 			primaryKey, after)}
 	}
@@ -197,8 +197,10 @@ func SampleKey(sample, primaryKey string) error {
 	if strings.TrimSpace(sample) == "" {
 		return nil
 	}
-	tokens := keyTokens(sample)
-	if slices.ContainsFunc(keyItems(primaryKey), func(item listItem) bool { return slices.Equal(keyTokens(item.text), tokens) }) {
+	tokens, key := keyTokens(sample), canonical(sample)
+	if slices.ContainsFunc(keyItems(primaryKey), func(item listItem) bool {
+		return slices.Equal(keyTokens(item.text), tokens) || key != "" && key == item.canonical
+	}) {
 		return nil
 	}
 	return fmt.Errorf("%w: ClickHouse requires the sampling key %s to be an expression of the primary key %s", ptaherr.ErrUnsupportedFeature, sample, primaryKey)

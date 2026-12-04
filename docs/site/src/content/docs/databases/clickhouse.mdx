@@ -231,6 +231,13 @@ value. The server prints a name back in its own spelling, and the comparison
 reads a quoted name and its bare spelling as one name: a sorting key written
 ``(`id`, `a b`)`` reads back as `` id, `a b` `` and plans nothing.
 
+The server also stores some expressions in another spelling: a cast written
+with `AS` or `::` as `CAST(x, 'T')`, a `CASE` as `multiIf` or
+`caseWithExpression`, and `IS NOT DISTINCT FROM` as `<=>`. A key element, the
+key of a skipping index, a `TTL`, a `CHECK` and a default are compared in the
+server's spelling, so `ORDER BY (id, d::Date)` reads back as
+`id, CAST(d, 'Date')` and plans nothing.
+
 A name spelled `not`, in any case, cannot appear quoted in such an
 expression, in the arguments of a table engine such as
 ``ReplacingMergeTree(`not`)``, in the body of a view or a materialized view,
@@ -308,8 +315,15 @@ such as `toYYYYMM(d)`, `d = 1` or a branch of `if`, and an element that
 introduces NULL itself, such as `nullIf(k, 0)`, `toNullable(k)`, an
 `...OrNull` conversion or a cast to `Nullable`. It also refuses an element
 whose value holds NULL inside it: a column of type `Array(Nullable(Int32))` on
-its own, an element of it such as `arr[1]`, and the `Nullable` element of a
-tuple or the value of a map, such as `t.1` or `m['k']`.
+its own, an element of it such as `arr[1]`, the `Nullable` element of a
+tuple or the value of a map, such as `t.1` or `m['k']`, each of these inside an
+expression, such as `arr[1] + 1`, and a function that returns such an array,
+such as `arraySort(arr)`.
+
+ClickHouse applies its operator precedence before it decides. `n <=> 0 = m`
+is `(n <=> 0) = m`, which a `Nullable` m makes `Nullable`, and
+`n IS NULL ? m : 0` returns m. `n + 1 IS NULL` is `(n + 1) IS NULL`, which is
+never NULL.
 
 ClickHouse accepts a `Nullable` column where its NULL is absorbed: read through
 `ifNull`, `coalesce`, `isNull`, `isNotNull`, `assumeNotNull`, `isZeroOrNull`,
@@ -317,10 +331,16 @@ ClickHouse accepts a `Nullable` column where its NULL is absorbed: read through
 `n IS NOT DISTINCT FROM 1`, or a cast to a type that is not `Nullable`, such as
 `n::Int32`, and in the condition of `if`, `multiIf` or `CASE`, as in
 `ifNull(d, toDate('1970-01-01'))` or `if(n > 0, 1, 0)`. A function over an
-array that holds NULL, such as `length(arr)`, is accepted too, and so is any
-key element on a table that sets `allow_nullable_key = 1`. Ptah refuses the
-keys the server refuses when it renders the table or plans the change, before
-anything runs.
+array that holds NULL is accepted where its result holds no NULL, such as
+`length(arr)`, `toString(arr)`, `arrayDistinct(arr)` or a hash such as
+`cityHash64(arr)`, and so is any key element on a table that sets
+`allow_nullable_key = 1`. Ptah refuses the keys the server refuses when it
+renders the table or plans the change, before anything runs.
+
+Ptah knows a list of functions whose result holds no NULL from their argument.
+It treats any other function over an array, a map or a tuple that holds NULL
+as passing that NULL on. Such a key is refused even where the server would
+accept it. Set `allow_nullable_key = 1` on the table to use it.
 
 A server can turn `allow_nullable_key` on for every table in the
 `merge_tree` section of its configuration, and a table that states no value
@@ -771,9 +791,10 @@ NULL and is another `CHECK`, which the server then refuses with its own message.
 `V` is another `CHECK` from one over `v`.
 
 A comparison with no server, such as one of two schema files, compares the text, by
-the grouping the operators' precedence gives: there `v > 0 AND v <> 5` and
-`(v > 0) AND (v != 5)` are one condition, and `CAST(v AS Int64) > 0` and
-`CAST(v, 'Int64') > 0` are two. A server without `formatQuerySingleLineOrNull` is
+the grouping the operators' precedence gives and in the spelling the server stores,
+as a default is compared: there `v > 0 AND v <> 5` and `(v > 0) AND (v != 5)` are one
+condition, and so are `CAST(v AS Int64) > 0` and `CAST(v, 'Int64') > 0`. A server
+without `formatQuerySingleLineOrNull` is
 compared the same way, and the run warns, before the plan, that each `CHECK` it
 pairs is compared as written.
 
@@ -984,7 +1005,10 @@ expression as well as the settings. A changed key is planned the same way, as
 `b * 2 + 1` reads back as `(b * 2) + 1`, `LOWER(a)` as `lower(a)`, and
 `tuple(a, b)` as `a, b`. So spacing, case outside string literals, and
 parentheses that only group are not read as a change; a change that only
-regroups an expression or only changes the case of a name plans nothing.
+regroups an expression or only changes the case of a name plans nothing. A key
+written in a spelling the server stores another way, listed under the defaults
+below, is compared in the server's spelling, so `CAST(a AS Int32)` and the
+stored `CAST(a, 'Int32')` are one key.
 
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
@@ -1080,6 +1104,11 @@ nothing:
 | `['a','b']` | `['a', 'b']` |
 | `[1,2][1] + 1` | `([1, 2][1]) + 1` |
 | `(1,'x')` | `(1, 'x')` |
+| `CAST(a AS Decimal(10,2))` | `CAST(a, 'Decimal(10, 2)')` |
+| `(a::Int64)` | `CAST(a, 'Int64')` |
+| `(CASE WHEN a > 0 THEN 1 END)` | `multiIf(a > 0, 1, NULL)` |
+| `(CASE a WHEN 1 THEN 2 ELSE 3 END)` | `caseWithExpression(a, 1, 2, 3)` |
+| `a IS NOT DISTINCT FROM b` | `a <=> b` |
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.
@@ -1088,10 +1117,15 @@ A call of `tuple` with two or more arguments is the tuple it builds, so
 `tuple(1, 'x')`, which ClickHouse 24.10 stores as `(1, 'x')` and later lines
 keep as written, plans nothing either.
 
+A schema file writes a `CASE` expression or a `::` cast after a name in a
+default inside parentheses, as above: written bare, the file is refused when it
+is read (stokaro/ptah#7013).
+
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,
-`GLOBAL IN`, a cast, a lambda, an element taken from a tuple, or a qualified
-name is not read. Neither is `NOT (a)` followed by a tighter operator or by an
+`GLOBAL IN`, a lambda, an element taken from a tuple, or a qualified name is
+not read. Neither is a `::` cast after a number with a minus before it, an
+array or a group, which ClickHouse stores as the string of their text. Neither is `NOT (a)` followed by a tighter operator or by an
 index, which ClickHouse 24.10 and 26.10 group differently. A tuple in a group
 of its own, `((1, 2))`, is not read either: ClickHouse 24.10 reads it as a
 tuple that holds the pair, and 26.3 and 26.11 read the pair. The same goes for
