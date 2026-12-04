@@ -35,10 +35,11 @@ func GroupedTuple(expression, scheme string, lexing lexer.Options) (offset int, 
 // is where the group's opening parenthesis stands in expression. It answers
 // nil everywhere else.
 //
-// The parser refuses a default a SQL file writes with it, and the ClickHouse
-// preparation refuses one an HCL, YAML or Go source declares, which never
-// meets the parser. One function keeps the two refusals alike, and keeps
-// them refusing the same expressions.
+// The parser refuses a default a SQL file writes with it, and schema
+// validation and table preparation refuse one an HCL, YAML or Go source
+// declares, which never meets the parser (schemaprep.RefuseGroupedTupleColumns).
+// One function keeps the refusals alike, and keeps them refusing the same
+// expressions.
 func RefuseGroupedTuple(expression, scheme string, lexing lexer.Options, reason string) (offset int, err error) {
 	if reason == "" {
 		return 0, nil

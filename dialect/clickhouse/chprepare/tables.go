@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/schemaprep"
 )
 
 // Service resolves typed table/index settings and desired column primary-key flags.
@@ -44,12 +45,11 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 		return schemapreparation.Result{}, fmt.Errorf("%w: ClickHouse preparation target %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	request = request.Clone()
-	grouped := groupedTuplesOf(request.Target)
 	for i := range request.Tables {
 		if len(request.Tables[i].ResolvedFacets) != 0 {
 			return schemapreparation.Result{}, fmt.Errorf("%w: preparation input already carries resolved facets", schemapreparation.ErrInvalid)
 		}
-		if err := grouped.refuse(request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
+		if err := schemaprep.RefuseGroupedTupleColumns(request.Target, request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
 			return schemapreparation.Result{}, err
 		}
 		if err := prepareTable(&request.Tables[i]); err != nil {

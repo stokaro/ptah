@@ -1178,7 +1178,8 @@ as a call of `not` with two arguments.
 A tuple in a group of its own, as in `((1, 2))` or `a IN ((1, 2))`, is refused
 in a default and in a `MATERIALIZED`, `ALIAS` or `EPHEMERAL` expression. A SQL
 schema file is refused when it is read. An HCL, YAML or Go schema that declares
-one, such as `default = sql("((1, 2))")`, is refused before anything is planned.
+one, such as `default = sql("((1, 2))")`, is refused before anything is planned
+or rendered.
 ClickHouse 24.10 reads the group around a tuple of literals as a tuple that
 holds it, stored as `tuple((1, 2))`, while 26.3 and 26.11 read the group as the
 tuple, so the expression would mean a different value on each line. Write

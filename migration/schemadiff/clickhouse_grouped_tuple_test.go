@@ -72,32 +72,32 @@ func TestClickHouseGroupedTupleExpression_FailurePath(t *testing.T) {
 		{
 			name:    "a default",
 			column:  schemamodel.Field{DefaultExpr: "((1, 2))"},
-			wantErr: `invalid feature value: ClickHouse column events\.c DEFAULT \(\(1, 2\)\) writes the tuple \(1, 2\) in a group of its own: write \(1, 2\) for the tuple, or tuple\(\(1, 2\)\) for a tuple that holds it; ClickHouse 24\.10 reads .*`,
+			wantErr: `invalid feature value: column events\.c DEFAULT \(\(1, 2\)\) writes the tuple \(1, 2\) in a group of its own: write \(1, 2\) for the tuple, or tuple\(\(1, 2\)\) for a tuple that holds it; ClickHouse 24\.10 reads .*`,
 		},
 		{
 			name:    "a default after IN",
 			column:  schemamodel.Field{DefaultExpr: "if(a IN ((1, 2)), (1, 1), (2, 2))"},
-			wantErr: `invalid feature value: ClickHouse column events\.c DEFAULT if\(a IN \(\(1, 2\)\), \(1, 1\), \(2, 2\)\) writes the tuple \(1, 2\) in a group of its own: .*`,
+			wantErr: `invalid feature value: column events\.c DEFAULT if\(a IN \(\(1, 2\)\), \(1, 1\), \(2, 2\)\) writes the tuple \(1, 2\) in a group of its own: .*`,
 		},
 		{
 			name:    "a materialized expression",
 			column:  schemamodel.Field{GeneratedExpression: "((a, b))", GeneratedKind: "MATERIALIZED"},
-			wantErr: `invalid feature value: ClickHouse column events\.c MATERIALIZED \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
+			wantErr: `invalid feature value: column events\.c MATERIALIZED \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
 		},
 		{
 			name:    "an alias",
 			column:  schemamodel.Field{GeneratedExpression: "((a, b))", GeneratedKind: "ALIAS"},
-			wantErr: `invalid feature value: ClickHouse column events\.c ALIAS \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
+			wantErr: `invalid feature value: column events\.c ALIAS \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
 		},
 		{
 			name:    "an ephemeral expression",
 			column:  schemamodel.Field{GeneratedExpression: "((1, 2))", GeneratedKind: "EPHEMERAL"},
-			wantErr: `invalid feature value: ClickHouse column events\.c EPHEMERAL \(\(1, 2\)\) writes the tuple \(1, 2\) in a group of its own: .*`,
+			wantErr: `invalid feature value: column events\.c EPHEMERAL \(\(1, 2\)\) writes the tuple \(1, 2\) in a group of its own: .*`,
 		},
 		{
 			name:    "a stored expression in the standard spelling",
 			column:  schemamodel.Field{GeneratedExpression: "((a, b))", GeneratedKind: "STORED"},
-			wantErr: `invalid feature value: ClickHouse column events\.c MATERIALIZED \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
+			wantErr: `invalid feature value: column events\.c MATERIALIZED \(\(a, b\)\) writes the tuple \(a, b\) in a group of its own: .*`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

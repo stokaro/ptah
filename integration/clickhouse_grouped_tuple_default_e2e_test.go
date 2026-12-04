@@ -95,10 +95,10 @@ func TestClickHouseGroupedTupleDefaultE2E(t *testing.T) {
 					"or tuple((1, 2)) for a tuple that holds it", historyComment(refused))
 			c.Assert(hclFailed, qt.DeepEquals, map[string]bool{"default": true, "materialized": true})
 			c.Assert(hclRefusals, qt.DeepEquals, map[string]string{
-				"default": "error: compare database schema: invalid feature value: ClickHouse column t.c DEFAULT ((1, 2)) " +
+				"default": "error: compare database schema: invalid feature value: column t.c DEFAULT ((1, 2)) " +
 					"writes the tuple (1, 2) in a group of its own: write (1, 2) for the tuple, or tuple((1, 2)) for a tuple " +
 					"that holds it; " + clickHouseGroupedTupleLines + "\n",
-				"materialized": "error: compare database schema: invalid feature value: ClickHouse column t.m MATERIALIZED ((a, b)) " +
+				"materialized": "error: compare database schema: invalid feature value: column t.m MATERIALIZED ((a, b)) " +
 					"writes the tuple (a, b) in a group of its own: write (a, b) for the tuple, or tuple((a, b)) for a tuple " +
 					"that holds it; " + clickHouseGroupedTupleLines + "\n",
 			})

@@ -1539,6 +1539,9 @@ func validateSchemaWithCapabilities(ctx context.Context, runtime featureplan.Dec
 	if err != nil {
 		return err
 	}
+	if err := schemaprep.RefuseGroupedTuples(dialect, prepared); err != nil {
+		return err
+	}
 	if err := validateEnumDuplicates(dialect, prepared); err != nil {
 		return err
 	}
