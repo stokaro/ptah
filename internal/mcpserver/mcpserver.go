@@ -342,8 +342,12 @@ func wrap[Req any, Res any](
 				// artifact holds now, and whether the undo completed -- and
 				// that last field is the one a caller must not miss. Prose
 				// alone would drop it, so the result is built here, with the
-				// payload attached, rather than left to the SDK.
-				return errorResult(err), result, nil
+				// payload attached as its structured content. Handing the
+				// payload to the SDK as the typed output instead loses it: the
+				// SDK attaches no output to a result with IsError set.
+				failed := errorResult(err)
+				failed.StructuredContent = result
+				return failed, nil, nil
 			}
 			// With no structured answer the error is returned instead, and the
 			// difference is not cosmetic. The SDK packs a returned error into a
