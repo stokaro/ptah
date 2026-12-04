@@ -1,6 +1,7 @@
 package mcpserver_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -47,7 +48,7 @@ func TestSearchDocs_AnUnansweredQuestionReturnsNoPassages(t *testing.T) {
 	})
 
 	c.Assert(result["passages"], qt.HasLen, 0)
-	c.Assert(result["documents"].(float64) > 0, qt.IsTrue)
+	c.Assert(count(c, result["documents"]) > 0, qt.IsTrue)
 }
 
 // The capability is consulted, not merely published. A verdict that
@@ -83,8 +84,19 @@ func TestDescribeSession_ReportsWhatTheDocumentationToolCanReach(t *testing.T) {
 	result := callTool(c, docsSession(c, agentpolicy.VerdictAllow), "describe_session", make(map[string]any))
 
 	documentation := result["documentation"].(map[string]any)
-	c.Assert(documentation["documents"].(float64) > 0, qt.IsTrue)
-	c.Assert(documentation["passages"].(float64) > documentation["documents"].(float64), qt.IsTrue)
+	c.Assert(count(c, documentation["documents"]) > 0, qt.IsTrue)
+	c.Assert(count(c, documentation["passages"]) > count(c, documentation["documents"]), qt.IsTrue)
+}
+
+// count reads a whole number from structured content as the SDK client decodes
+// it: a json.Number, which keeps the value exact.
+func count(c *qt.C, value any) int64 {
+	c.Helper()
+	number, isNumber := value.(json.Number)
+	c.Assert(isNumber, qt.IsTrue, qt.Commentf("%#v is not a json.Number", value))
+	whole, err := number.Int64()
+	c.Assert(err, qt.IsNil)
+	return whole
 }
 
 // docsSession builds a session whose only policy statement is about docs.read.
