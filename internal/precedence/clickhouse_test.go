@@ -190,6 +190,34 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 		{name: "a cast to a tuple of named elements", declared: "CAST(a AS Tuple(x Int32,y String))", stored: "CAST(a, 'Tuple(x Int32, y String)')", want: "CAST(`a`, 'Tuple(x Int32, y String)')"},
 		{name: "a cast to a map", declared: "CAST(a AS Map(String,Array(Int32)))", stored: "CAST(a, 'Map(String, Array(Int32))')", want: "CAST(`a`, 'Map(String, Array(Int32))')"},
 		{name: "a cast of an operation", declared: "CAST(a + 1 AS Int32)", stored: "CAST(a + 1, 'Int32')", want: "CAST(`a` + 1, 'Int32')"},
+		// They store a type name of several words in upper case wherever a
+		// type stands, keep a name of one word as written, and read the first
+		// of two names or more in a tuple argument as the element's name.
+		{name: "a cast to a type of two words", declared: "CAST(a AS Double Precision)", stored: "CAST(a, 'DOUBLE PRECISION')", want: "CAST(`a`, 'DOUBLE PRECISION')"},
+		{name: "a cast to a type of two words in lower case", declared: "CAST(a AS int unsigned)", stored: "CAST(a, 'INT UNSIGNED')", want: "CAST(`a`, 'INT UNSIGNED')"},
+		{name: "a cast to a type of three words with an argument", declared: "CAST(a AS national char varying(10))", stored: "CAST(a, 'NATIONAL CHAR VARYING(10)')", want: "CAST(`a`, 'NATIONAL CHAR VARYING(10)')"},
+		{name: "a type of two words inside other types", declared: "a::LowCardinality(Nullable(char varying))", stored: "CAST(a, 'LowCardinality(Nullable(CHAR VARYING))')", want: "CAST(`a`, 'LowCardinality(Nullable(CHAR VARYING))')"},
+		{name: "a type of two words as a map value", declared: "CAST(a AS Map(String, double precision))", stored: "CAST(a, 'Map(String, DOUBLE PRECISION)')", want: "CAST(`a`, 'Map(String, DOUBLE PRECISION)')"},
+		{name: "types of two words in tuple elements", declared: "CAST(a AS Tuple(x Double Precision, y int unsigned))", stored: "CAST(a, 'Tuple(x DOUBLE PRECISION, y INT UNSIGNED)')", want: "CAST(`a`, 'Tuple(x DOUBLE PRECISION, y INT UNSIGNED)')"},
+		{name: "a tuple element named as the type begins", declared: "CAST(a AS Tuple(double double precision))", stored: "CAST(a, 'Tuple(double DOUBLE PRECISION)')", want: "CAST(`a`, 'Tuple(double DOUBLE PRECISION)')"},
+		{name: "a tuple element of two words is a name and a type", declared: "CAST(a AS Tuple(int unsigned))", stored: "CAST(a, 'Tuple(int unsigned)')", want: "CAST(`a`, 'Tuple(int unsigned)')"},
+		{name: "a type of two words in a tuple in an array", declared: "CAST(a AS Array(Tuple(n bigint unsigned)))", stored: "CAST(a, 'Array(Tuple(n BIGINT UNSIGNED))')", want: "CAST(`a`, 'Array(Tuple(n BIGINT UNSIGNED))')"},
+		{name: "a type of two words after a tuple in a variant", declared: "CAST(a AS Variant(Tuple(t UInt8), int unsigned))", stored: "CAST(a, 'Variant(Tuple(t UInt8), INT UNSIGNED)')", want: "CAST(`a`, 'Variant(Tuple(t UInt8), INT UNSIGNED)')"},
+		{name: "a type of two words whose first word is quoted", declared: "CAST(a AS `double` precision)", stored: "CAST(a, 'DOUBLE PRECISION')", want: "CAST(`a`, 'DOUBLE PRECISION')"},
+		{name: "a type of two words whose first word is double-quoted", declared: `CAST(a AS "int" unsigned)`, stored: "CAST(a, 'INT UNSIGNED')", want: "CAST(`a`, 'INT UNSIGNED')"},
+		{name: "a tuple element whose type opens with a quoted word", declared: "CAST(a AS Tuple(x `int` unsigned))", stored: "CAST(a, 'Tuple(x INT UNSIGNED)')", want: "CAST(`a`, 'Tuple(x INT UNSIGNED)')"},
+		{name: "a type of one word keeps its case", declared: "CAST(a AS int)", stored: "CAST(a, 'int')", want: "CAST(`a`, 'int')"},
+		{name: "a quoted tuple element name", declared: `CAST(a AS Tuple("x" UInt8))`, stored: "CAST(a, 'Tuple(x UInt8)')", want: "CAST(`a`, 'Tuple(x UInt8)')"},
+		{name: "a tuple element name that needs quotes", declared: "CAST(a AS Tuple(`my x` UInt8))", stored: "CAST(a, 'Tuple(`my x` UInt8)')", want: "CAST(`a`, 'Tuple(`my x` UInt8)')"},
+		{name: "a tuple element name that opens with a digit", declared: `CAST(a AS Tuple("1x" UInt8))`, stored: "CAST(a, 'Tuple(`1x` UInt8)')", want: "CAST(`a`, 'Tuple(`1x` UInt8)')"},
+		// 26.11 quotes a tuple element name that is a keyword, and 24.10
+		// writes it bare.
+		{name: "a keyword tuple element name as 26.11 stores it", declared: `CAST(a AS Tuple("select" UInt8))`, stored: "CAST(a, 'Tuple(`select` UInt8)')", want: "CAST(`a`, 'Tuple(select UInt8)')"},
+		{name: "a keyword tuple element name as 24.10 stores it", declared: `CAST(a AS Tuple("select" UInt8))`, stored: "CAST(a, 'Tuple(select UInt8)')", want: "CAST(`a`, 'Tuple(select UInt8)')"},
+		// A type written in the string of CAST(x, 'T') is stored as written.
+		{name: "a type of two words in the string of a cast", declared: "CAST(a, 'double precision')", stored: "CAST(a, 'double precision')", want: "CAST(`a`, 'DOUBLE PRECISION')"},
+		{name: "a type of two words after AS against one in a string", declared: "CAST(a AS double precision)", stored: "CAST(a, 'DOUBLE PRECISION')", want: "CAST(`a`, 'DOUBLE PRECISION')"},
+		{name: "a string that names no type", declared: "CAST(a, 'x!')", stored: "CAST(a, 'x!')", want: "CAST(`a`, 'x!')"},
 		{name: "a call of cast in lower case", declared: "cast(a, 'Int32')", stored: "CAST(a, 'Int32')", want: "CAST(`a`, 'Int32')"},
 		{name: "two casts written with ::", declared: "a::Int32::Int64", stored: "CAST(CAST(a, 'Int32'), 'Int64')", want: "CAST(CAST(`a`, 'Int32'), 'Int64')"},
 		{name: "a number cast with ::", declared: "010::Int32", stored: "CAST('010', 'Int32')", want: "CAST('010', 'Int32')"},

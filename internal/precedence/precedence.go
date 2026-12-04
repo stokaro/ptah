@@ -82,7 +82,7 @@ func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
 	if !ok || len(tokens) == 0 {
 		return "", false
 	}
-	r := reader{tokens: tokens, table: table}
+	r := reader{tokens: tokens, table: table, lexing: lexing}
 	op, ok := r.expression(0)
 	if !ok || r.pos != len(r.tokens) {
 		return "", false
@@ -135,6 +135,11 @@ type table struct {
 	// with the type written as the engine writes it, and that a call of cast
 	// in any case is CAST.
 	casts bool
+	// multiWordTypes holds the type names written in more than one word, in
+	// upper case with one space between the words, that the engine stores in
+	// upper case wherever a type stands in a cast. A name of one word keeps
+	// the case it is written in.
+	multiWordTypes map[string]bool
 	// cases reports that a CASE expression is the call the engine stores it
 	// as: CASE WHEN c THEN r ... ELSE e END is multiIf(c, r, ..., e), CASE x
 	// WHEN v THEN r ... ELSE e END is caseWithExpression(x, v, r, ..., e), and
@@ -417,9 +422,26 @@ var schemes = map[string]*table{
 		functionCase:      true,
 		decimalNumbers:    true,
 		casts:             true,
+		multiWordTypes:    clickHouseMultiWordTypes,
 		cases:             true,
 	},
 }
+
+// clickHouseMultiWordTypes lists the type names of more than one word that
+// system.data_type_families reports on ClickHouse 24.10 and 26.11, the same
+// 28 on both. Each line stores every one of them in upper case, alone, with
+// arguments and inside another type: CAST(a AS double precision) is CAST(a,
+// 'DOUBLE PRECISION'), and Nullable(char varying(10)) is
+// Nullable(CHAR VARYING(10)).
+var clickHouseMultiWordTypes = wordSet(
+	"BIGINT SIGNED", "BIGINT UNSIGNED", "BINARY LARGE OBJECT", "BINARY VARYING",
+	"CHAR LARGE OBJECT", "CHAR VARYING", "CHARACTER LARGE OBJECT", "CHARACTER VARYING",
+	"DOUBLE PRECISION", "INT SIGNED", "INT UNSIGNED", "INT1 SIGNED", "INT1 UNSIGNED",
+	"INTEGER SIGNED", "INTEGER UNSIGNED", "MEDIUMINT SIGNED", "MEDIUMINT UNSIGNED",
+	"NATIONAL CHAR", "NATIONAL CHAR VARYING", "NATIONAL CHARACTER",
+	"NATIONAL CHARACTER LARGE OBJECT", "NATIONAL CHARACTER VARYING", "NCHAR LARGE OBJECT",
+	"NCHAR VARYING", "SMALLINT SIGNED", "SMALLINT UNSIGNED", "TINYINT SIGNED", "TINYINT UNSIGNED",
+)
 
 // clickHouseIntervalCalls maps each word a ClickHouse INTERVAL may end with
 // to the function the server stores the INTERVAL as.
@@ -863,6 +885,9 @@ type reader struct {
 	tokens []token
 	pos    int
 	table  *table
+	// lexing reads the type a string names in CAST(x, 'T') the way the
+	// expression was read.
+	lexing lexer.Options
 }
 
 func (r *reader) peek() (token, bool) {
@@ -1512,9 +1537,9 @@ func (r *reader) castType(afterAS bool) (string, bool) {
 		switch {
 		case afterAS && depth == 0 && more && tok.kind == kindClose:
 			r.pos++
-			return typeText(typ)
+			return r.table.typeText(typ)
 		case !afterAS && depth == 0 && len(typ) > 0 && (!more || len(typ) > 1 || tok.kind != kindOpen):
-			return typeText(typ)
+			return r.table.typeText(typ)
 		case !more, afterAS && depth == 0 && tok.kind == kindComma, !afterAS && len(typ) == 0 && tok.kind != kindWord:
 			return "", false
 		}
@@ -1529,9 +1554,13 @@ func (r *reader) castType(afterAS bool) (string, bool) {
 	}
 }
 
-// typeText writes the tokens of a type as [reader.castType] says. A type that
-// holds a symbol other than = and a minus is not read.
-func typeText(typ []token) (string, bool) {
+// typeText writes the tokens of a type as [reader.castType] says, a type name
+// of several words that the engine stores in upper case in upper case
+// ([table.upperTypeWords]), and a name such as a tuple element's as
+// [typeName] writes it. A type that holds a symbol other than = and a minus is
+// not read.
+func (t *table) typeText(typ []token) (string, bool) {
+	upper := t.upperTypeWords(typ)
 	var b strings.Builder
 	for i, tok := range typ {
 		wordLike := tok.kind == kindWord || tok.kind == kindName || tok.kind == kindLiteral
@@ -1544,22 +1573,129 @@ func typeText(typ []token) (string, bool) {
 		case tok.kind == kindSymbol && tok.text != "-":
 			return "", false
 		}
-		switch tok.kind {
-		case kindName:
-			b.WriteString(quoteName(tok.text))
-		case kindComma:
+		switch {
+		case upper[i]:
+			b.WriteString(strings.ToUpper(tok.text))
+		case tok.kind == kindName:
+			b.WriteString(typeName(tok.text))
+		case tok.kind == kindComma:
 			b.WriteString(", ")
-		case kindOpen:
+		case tok.kind == kindOpen:
 			b.WriteByte('(')
-		case kindClose:
+		case tok.kind == kindClose:
 			b.WriteByte(')')
-		case kindWord, kindLiteral, kindSymbol:
+		case tok.kind == kindWord, tok.kind == kindLiteral, tok.kind == kindSymbol:
 			b.WriteString(tok.text)
 		default:
 			return "", false
 		}
 	}
 	return b.String(), b.Len() > 0
+}
+
+// upperTypeWords reports which tokens of typ are words of a name in
+// [table.multiWordTypes] that stands where a type does: at the start of typ,
+// or of an argument of another type. In an argument of Tuple that opens with
+// two names or more, the first is the element's name and the type follows it:
+// ClickHouse 24.10 and 26.11 read Tuple(int unsigned) as an element int of the
+// type unsigned, and store Array(int unsigned) as Array(INT UNSIGNED) and
+// Tuple(double double precision) as Tuple(double DOUBLE PRECISION).
+func (t *table) upperTypeWords(typ []token) map[int]bool {
+	if len(t.multiWordTypes) == 0 {
+		return nil
+	}
+	upper := make(map[int]bool)
+	tuples := []bool{false}
+	start := 0
+	for i := range typ {
+		if i == start {
+			first, end := start, nameRunEnd(typ, start)
+			if tuples[len(tuples)-1] && end-first > 1 {
+				first++
+			}
+			t.markTypeName(typ, first, end, upper)
+		}
+		switch typ[i].kind {
+		case kindOpen:
+			tuples = append(tuples, i > 0 && typ[i-1].kind == kindWord && strings.EqualFold(typ[i-1].text, "tuple"))
+			start = i + 1
+		case kindComma:
+			start = i + 1
+		case kindClose:
+			tuples = tuples[:max(len(tuples)-1, 1)]
+		}
+	}
+	return upper
+}
+
+// nameRunEnd returns where the run of names and words that begins at start in
+// typ ends.
+func nameRunEnd(typ []token, start int) int {
+	end := start
+	for end < len(typ) && (typ[end].kind == kindWord || typ[end].kind == kindName) {
+		end++
+	}
+	return end
+}
+
+// markTypeName marks in upper the tokens of typ from start to end where they
+// spell a name in [table.multiWordTypes]. The first word may be quoted, and
+// the server stores it in upper case too: ClickHouse 24.10 and 26.11 store
+// CAST(a AS `double` precision) and CAST(a AS "int" unsigned) as
+// CAST(a, 'DOUBLE PRECISION') and CAST(a, 'INT UNSIGNED'), and refuse a quoted
+// word after the first as a syntax error.
+func (t *table) markTypeName(typ []token, start, end int, upper map[int]bool) {
+	words := make([]string, 0, end-start)
+	for i, tok := range typ[start:end] {
+		if i > 0 && tok.kind != kindWord {
+			return
+		}
+		words = append(words, strings.ToUpper(tok.text))
+	}
+	if !t.multiWordTypes[strings.Join(words, " ")] {
+		return
+	}
+	for i := start; i < end; i++ {
+		upper[i] = true
+	}
+}
+
+// typeName writes a name that stands in a type, such as a tuple element's,
+// bare where it is a plain identifier and quoted otherwise. ClickHouse 24.10
+// and 26.11 store Tuple("x" UInt8) as Tuple(x UInt8) and keep `1x` and `a-b`
+// quoted. They part on a name that is also a keyword, which 24.10 writes
+// bare and 26.11 quotes, Tuple(`select` UInt8): writing it bare gives the two
+// one spelling.
+func typeName(name string) string {
+	for i, ch := range name {
+		letter := ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+		if !letter && (i == 0 || ch < '0' || ch > '9') {
+			return quoteName(name)
+		}
+	}
+	if name == "" {
+		return quoteName(name)
+	}
+	return name
+}
+
+// castTypeString writes the type the string literal of CAST(x, 'T') names as
+// [reader.castType] writes a type, so that a type the server stores in that
+// string and one written after AS read alike. A string that does not read as
+// a type stays as written.
+func (r *reader) castTypeString(literal string) string {
+	if len(literal) < 2 || !strings.HasPrefix(literal, "'") || !strings.HasSuffix(literal, "'") {
+		return literal
+	}
+	typ, ok := r.table.tokenize(strings.ReplaceAll(literal[1:len(literal)-1], "''", "'"), r.lexing)
+	if !ok || len(typ) == 0 {
+		return literal
+	}
+	text, ok := r.table.typeText(typ)
+	if !ok {
+		return literal
+	}
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 }
 
 // castOperation writes the cast of operand to the type typ as ClickHouse
@@ -1770,6 +1906,9 @@ func (r *reader) call(name string) (operation, bool) {
 	texts := make([]string, len(arguments))
 	for i, argument := range arguments {
 		texts[i] = argument.text
+	}
+	if r.table.casts && name == "CAST" && len(texts) == 2 {
+		texts[1] = r.castTypeString(texts[1])
 	}
 	if r.table.arrays && name == "array" {
 		return atomOperation("[" + strings.Join(texts, ", ") + "]"), true
