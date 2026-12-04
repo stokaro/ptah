@@ -49,38 +49,83 @@ func KeyNotNullColumns(orderBy, primaryKey, settings string, columns []string) m
 // is settings: those an element reads outside every position that absorbs
 // NULL. The argument of isNull, isNotNull and assumeNotNull absorbs NULL, and
 // so does every argument of ifNull and coalesce but the last, whose NULL
-// passes through. A column an element holds on its own is read outside any
-// such position.
+// passes through, and an operand IS [NOT] NULL tests. A column an element
+// holds on its own is read outside any such position.
 //
 // Measured on 26.3, the server answers `Sorting key contains nullable
 // columns` for `toYYYYMM(d)`, `n + 1`, `ifNull(n, 0) + n`, `ifNull(n, m)`,
 // `ifNull(n, toInt32(m))` and `(d, n)` over Nullable columns, and accepts
 // `ifNull(n, 0) + 1`, `toYYYYMM(ifNull(d, toDate(0)))`, `coalesce(n, m, 0)`,
-// `isNull(d)`, `isNotNull(d)` and `assumeNotNull(d)`. A function outside that
-// list counts as passing NULL through, whatever it returns. A table whose
-// settings turn allow_nullable_key on accepts a Nullable element, so none of
-// its columns is returned.
+// `isNull(d)`, `isNotNull(d)`, `assumeNotNull(d)`, `d IS NULL` and `d IS NOT
+// NULL`. A function outside that list counts as passing NULL through,
+// whatever it returns. A table whose settings turn allow_nullable_key on
+// accepts a Nullable element, so none of its columns is returned.
 func NullableReadColumns(clause, settings string, columns []string) map[string]bool {
-	result := make(map[string]bool)
-	if AllowsNullableKey(settings) {
-		return result
+	reach := nullReach{known: knownColumns(columns), columns: make(map[string]bool)}
+	if !AllowsNullableKey(settings) {
+		reach.read(significantTokens(clause))
 	}
-	readReachingNull(significantTokens(clause), knownColumns(columns), result)
-	return result
+	return reach.columns
 }
 
-// readReachingNull adds to result each column of known whose NULL reaches the
-// value of tokens. Nothing inside an argument that absorbs NULL reaches it, so
-// such an argument is not read.
-func readReachingNull(tokens []lexer.Token, known map[string]string, result map[string]bool) {
+// NullSources returns what makes an element of clause, a key clause of a
+// MergeTree table whose SETTINGS clause is settings, Nullable whatever the
+// columns it reads: a call of nullIf or toNullable, of a function whose name
+// ends in OrNull, or of the type constructor Nullable a cast names, and the
+// NULL literal, each where its NULL reaches the element as
+// [NullableReadColumns] reads it. Each is spelled as written, in the order the
+// clause holds them. A table whose settings turn allow_nullable_key on gets
+// none.
+//
+// Measured on 26.3 over an Int32 column k, the server answers `Sorting key
+// contains nullable columns` for `nullIf(k, 0)`, `toNullable(k)`,
+// `toInt32OrNull(toString(k))`, `accurateCastOrNull(k, 'Int8')`,
+// `CAST(k AS Nullable(Int32))`, `CAST(k, 'Nullable(Int32)')`,
+// `k::Nullable(Int32)`, `if(k > 0, k, NULL)` and `multiIf(k > 0, k, NULL)`,
+// and accepts `ifNull(nullIf(k, 0), 0)`, `nullIf(k, 0) IS NULL` and
+// `toInt32OrZero(toString(k))`.
+func NullSources(clause, settings string) []string {
+	reach := nullReach{columns: make(map[string]bool)}
+	if !AllowsNullableKey(settings) {
+		reach.read(significantTokens(clause))
+	}
+	return reach.sources
+}
+
+// nullReach collects what a key clause reads where its NULL reaches an
+// element: the columns of known, and the sources of a NULL no column holds.
+type nullReach struct {
+	known   map[string]string
+	columns map[string]bool
+	sources []string
+}
+
+// read walks tokens, the value of an element or of an argument whose NULL
+// reaches one. Nothing inside an argument that absorbs NULL reaches it, so
+// such an argument is not read, and neither is an operand IS [NOT] NULL tests.
+func (r *nullReach) read(tokens []lexer.Token) {
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
-		if !isIdentifier(token) {
+		if token.MatchOperatorValue("(") {
+			if end := closingParenthesis(tokens, i); end >= 0 {
+				if tested := nullTestEnd(tokens, end+1); tested >= 0 {
+					i = tested
+				}
+			}
+			continue
+		}
+		if !isIdentifier(token) && !strings.EqualFold(token.Value, "NULL") {
 			continue
 		}
 		if i+1 >= len(tokens) || !tokens[i+1].MatchOperatorValue("(") {
-			if name, found := known[unquote(token.Value)]; found {
-				result[name] = true
+			if tested := nullTestEnd(tokens, i+1); tested >= 0 {
+				i = tested
+				continue
+			}
+			if strings.EqualFold(token.Value, "NULL") && token.Type != lexer.TokenString {
+				r.sources = append(r.sources, token.Value)
+			} else if name, found := r.known[unquote(token.Value)]; found {
+				r.columns[name] = true
 			}
 			continue
 		}
@@ -88,21 +133,65 @@ func readReachingNull(tokens []lexer.Token, known map[string]string, result map[
 		if end < 0 {
 			end = len(tokens)
 		}
+		if tested := nullTestEnd(tokens, end+1); tested >= 0 {
+			i = tested
+			continue
+		}
+		name := strings.ToLower(token.Value)
+		if name == "nullif" || name == "tonullable" || name == "nullable" || strings.HasSuffix(name, "ornull") {
+			r.sources = append(r.sources, token.Value)
+			i = end
+			continue
+		}
 		arguments := listElements(tokens[i+2 : end])
+		if last := len(arguments) - 1; name == "cast" && last > 0 && len(arguments[last]) == 1 && nullableTypeName(arguments[last][0]) {
+			// CAST(x, 'Nullable(T)') names the type as a string.
+			r.sources = append(r.sources, arguments[last][0].Value)
+			i = end
+			continue
+		}
 		// passing counts the arguments, from the last, whose NULL reaches
 		// the call's result.
 		passing := len(arguments)
-		switch strings.ToLower(token.Value) {
+		switch name {
 		case "isnull", "isnotnull", "assumenotnull":
 			passing = 0
 		case "ifnull", "coalesce":
 			passing = min(passing, 1)
 		}
 		for _, argument := range arguments[len(arguments)-passing:] {
-			readReachingNull(argument, known, result)
+			r.read(argument)
 		}
 		i = end
 	}
+}
+
+// nullableTypeName reports whether token is a string that names a type that
+// holds NULL: Nullable(T) or LowCardinality(Nullable(T)), in any case.
+func nullableTypeName(token lexer.Token) bool {
+	if token.Type != lexer.TokenString || !strings.HasPrefix(token.Value, "'") {
+		return false
+	}
+	text := strings.ToLower(strings.Join(strings.Fields(strings.Trim(token.Value, "'")), ""))
+	return strings.HasPrefix(text, "nullable(") || strings.HasPrefix(text, "lowcardinality(nullable(")
+}
+
+// nullTestEnd returns the index of the NULL that closes an IS NULL or IS NOT
+// NULL starting at tokens[start], and -1 where none starts there. Measured on
+// 26.3, the server accepts `d IS NULL` and `d IS NOT NULL` as key elements
+// over a Nullable d.
+func nullTestEnd(tokens []lexer.Token, start int) int {
+	if start >= len(tokens) || !tokens[start].MatchIdentifierValue("IS") {
+		return -1
+	}
+	next := start + 1
+	if next < len(tokens) && tokens[next].MatchIdentifierValue("NOT") {
+		next++
+	}
+	if next >= len(tokens) || !strings.EqualFold(tokens[next].Value, "NULL") || tokens[next].Type == lexer.TokenString {
+		return -1
+	}
+	return next
 }
 
 // AllowsNullableKey reports whether settings, the body of a table's SETTINGS
@@ -113,10 +202,11 @@ func readReachingNull(tokens []lexer.Token, known map[string]string, result map[
 // `name = value` entries leaves the setting off, which is the server's
 // default.
 //
-// Measured on 26.3, the server takes `01`, `+1`, `1.0`, `1e0`, `0.5`,
-// `true`, `'1'`, `'TRUE'` and `'True'` as on, refuses `'01'`, `'1.0'`,
-// `' 1'`, `'yes'`, `'on'`, `2` and `-1`, and stores a repeated entry as
-// written, the last one in effect.
+// Measured on 26.3, the server takes `01`, `+1`, `0x1`, `1.0`, `1e0`,
+// `0.5`, `true`, `'1'`, `'TRUE'` and `'True'` as on, refuses `'01'`,
+// `'1.0'`, `' 1'`, `'yes'`, `'on'`, `2`, `-1`, `nan` and `inf`, and stores a
+// repeated entry as written, the last one in effect. A value the server
+// refuses fails loudly where it is set, so reading it as on costs nothing.
 func AllowsNullableKey(settings string) bool {
 	allowed := false
 	for _, entry := range listElements(significantTokens(settings)) {
@@ -133,10 +223,19 @@ func AllowsNullableKey(settings string) bool {
 			allowed = quoted == "1" || quoted == "true"
 			continue
 		}
-		number, err := strconv.ParseFloat(text, 64)
-		allowed = text == "true" || (err == nil && number != 0)
+		allowed = text == "true" || nonzeroNumber(text)
 	}
 	return allowed
+}
+
+// nonzeroNumber reports whether text is a number other than zero, written as
+// an integer in any base Go's literals take, such as 0x1, or as a decimal.
+func nonzeroNumber(text string) bool {
+	if integer, err := strconv.ParseInt(text, 0, 64); err == nil {
+		return integer != 0
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	return err == nil && number != 0
 }
 
 // knownColumns maps the name each of columns spells, read the way [unquote]

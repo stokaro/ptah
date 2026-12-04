@@ -64,6 +64,10 @@ type Renderer struct {
 	// sorting key or PRIMARY KEY holds as an element of their own, which
 	// ClickHouse rejects when wrapped in Nullable(...) ([chkey.KeyNotNullColumns]).
 	forceNotNullSet map[string]bool
+	// nullReachedSet lists, for the same table, the columns whose NULL would
+	// reach a key element through an expression ([chkey.NullableReadColumns]),
+	// which must not be Nullable either.
+	nullReachedSet map[string]bool
 
 	// sink receives a record for each declaration this target does not emit.
 	// A nil sink drops what it is given, so a render nobody asked to report
@@ -196,6 +200,10 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	}
 	if forceNotNull && chtype.AdmitsNull(mapping.Type) {
 		return "", fmt.Errorf("clickhouse: column %q is part of the sorting/primary key and its type %s holds NULL, which ClickHouse refuses in a key element unless the table sets allow_nullable_key = 1", col.Name, mapping.Type)
+	}
+	if !forceNotNull && r.nullReachedSet[col.Name] && (chcolumn.Nullable(col) || chtype.AdmitsNull(mapping.Type)) {
+		return "", fmt.Errorf("clickhouse: column %q is Nullable and the sorting/primary key reads it where its NULL reaches a key element, which ClickHouse refuses "+
+			"unless the table sets allow_nullable_key = 1; read it through ifNull, coalesce, isNull or assumeNotNull, or declare it NOT NULL", col.Name)
 	}
 	if mapping.Notice != "" {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", col.Name, mapping.Notice)
@@ -498,7 +506,10 @@ func maskQuoted(masked []byte, from int, quote byte) int {
 // NOT NULL, unless the table turns allow_nullable_key on: ClickHouse rejects a
 // Nullable(T) key element. The set is computed up front and threaded through
 // r.forceNotNullSet so the per-column renderer can return a precise error
-// rather than silently stripping Nullable.
+// rather than silently stripping Nullable. A column whose NULL an expression
+// passes on to a key element is refused the same way through
+// r.nullReachedSet, and a key that introduces NULL itself, through nullIf or
+// a cast to Nullable ([chkey.NullSources]), is refused for the whole table.
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// Every option outside the engine spec is dropped. It was dropped before
 	// this line too; what is new is that the loss is reported.
@@ -556,8 +567,16 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	for _, column := range node.Columns {
 		names = append(names, column.Name)
 	}
+	// resolveAndValidateTableEngine refuses a PRIMARY KEY that is not a
+	// prefix of ORDER BY, so ORDER BY holds every key element.
+	if sources := chkey.NullSources(spec.orderBy, spec.settings); len(sources) != 0 {
+		return fmt.Errorf("%w: ClickHouse: the key of table %q reads %s, which makes a key element Nullable; "+
+			"ClickHouse refuses a Nullable key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, node.Name, sources[0])
+	}
 	r.forceNotNullSet = chkey.KeyNotNullColumns(spec.orderBy, spec.primaryKey, spec.settings, names)
-	defer func() { r.forceNotNullSet = nil }()
+	r.nullReachedSet = chkey.NullableReadColumns(spec.orderBy, spec.settings, names)
+	defer func() { r.forceNotNullSet, r.nullReachedSet = nil, nil }()
 
 	r.w.WriteLinef("CREATE TABLE%s %s (", guard, quoteTable(node.Name))
 	lines, err := r.renderTableBody(node)

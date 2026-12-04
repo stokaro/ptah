@@ -141,6 +141,7 @@ func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
 		{name: "inside ifNull under arithmetic", orderBy: "a, u, ifNull(k, 0) + 1"},
 		{name: "inside coalesce", orderBy: "a, u, coalesce(k, 0)"},
 		{name: "inside isNull", orderBy: "a, u, isNull(k)"},
+		{name: "tested with IS NOT NULL", orderBy: "a, u, k IS NOT NULL"},
 		{name: "on its own with allow_nullable_key", orderBy: "a, u, k", settings: "allow_nullable_key = 1, index_granularity = 8192"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -208,6 +209,9 @@ func TestStoragePlanRefusesWhatClickHouseCannotChangeInPlace(t *testing.T) {
 		{name: "nullable column in a tuple element", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, (k, 1)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
 		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "new element that introduces NULL", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, nullIf(k, 0)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32"}},
+		}, code: schemavalidation.UnsupportedFeature, want: "the new sorting key reads nullIf, which makes a key element Nullable"},
 		{name: "raw Nullable key column", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Nullable(Int32)", TypeRawSQL: true}},
 		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},

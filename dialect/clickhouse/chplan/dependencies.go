@@ -101,7 +101,8 @@ type additions struct {
 // value: the server answers `Newly added column e has a default expression`.
 // A column whose NULL reaches a new key element must also be NOT NULL, unless
 // the table turns allow_nullable_key on ([chkey.NullableReadColumns]): the
-// server answers `Sorting key contains nullable columns`. Measured on 26.3,
+// server answers `Sorting key contains nullable columns`, and answers the
+// same to a new element that introduces NULL itself ([chkey.NullSources]). Measured on 26.3,
 // `ADD COLUMN c Nullable(Int32), MODIFY ORDER BY (id, ifNull(c, 0))` is
 // accepted, and so is `MODIFY ORDER BY (id, c)` on a table with
 // allow_nullable_key = 1. A column the table already has is refused by name.
@@ -113,9 +114,15 @@ func keyColumnAdditions(request featureplan.Request, table featureplan.Table, be
 	if err != nil || len(key.Added) == 0 {
 		return additions{}, err
 	}
+	newKey := strings.Join(key.Added, ", ")
+	if sources := chkey.NullSources(newKey, after.Settings); len(sources) != 0 {
+		return additions{}, fmt.Errorf("%w: the new sorting key reads %s, which makes a key element Nullable: "+
+			"ClickHouse refuses a Nullable sorting-key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, sources[0])
+	}
 	columns := capturedColumns(request, table)
 	keyed := referencedColumns(columns, key.Added...)
-	reached := chkey.NullableReadColumns(strings.Join(key.Added, ", "), after.Settings, columns)
+	reached := chkey.NullableReadColumns(newKey, after.Settings, columns)
 	var result additions
 	added := make(map[objectidentity.Key]bool)
 	for _, common := range request.CommonSteps {

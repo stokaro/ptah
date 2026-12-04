@@ -280,3 +280,63 @@ func TestCreateTable_RendersARawNullableTypeTheKeyAccepts(t *testing.T) {
 		})
 	}
 }
+
+// A key element whose value can be NULL is refused when the table is rendered,
+// as the server refuses it: a Nullable column an expression passes on to the
+// element, and an element that introduces NULL itself. Measured on 26.3, the
+// server answers `Sorting key contains nullable columns` to each.
+func TestCreateTable_RefusesAKeyElementThatCanBeNull(t *testing.T) {
+	for _, test := range []struct {
+		name, orderBy, want string
+	}{
+		{
+			name: "a Nullable column under a function", orderBy: "(id, toYYYYMM(d))",
+			want: `clickhouse: rendering column "d" on table "t": clickhouse: column "d" is Nullable and the sorting/primary key reads it where its NULL reaches a key element, ` +
+				`which ClickHouse refuses unless the table sets allow_nullable_key = 1; read it through ifNull, coalesce, isNull or assumeNotNull, or declare it NOT NULL`,
+		},
+		{
+			name: "nullIf over a NOT NULL column", orderBy: "(id, nullIf(k, 0))",
+			want: `unsupported feature: ClickHouse: the key of table "t" reads nullIf, which makes a key element Nullable; ` +
+				`ClickHouse refuses a Nullable key element unless the table sets allow_nullable_key = 1`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tbl := ast.NewCreateTable("t").
+				AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).
+				AddColumn(ast.NewColumn("d", "DATE")).
+				AddColumn(ast.NewColumn("k", "INTEGER").SetNotNull())
+			tbl.SetOption("ENGINE", "MergeTree")
+			tbl.SetOption("ORDER_BY", test.orderBy)
+
+			c.Assert(renderErr(tbl), qt.ErrorMatches, regexp.QuoteMeta(test.want))
+		})
+	}
+}
+
+// The same keys render where NULL cannot reach the element: the column is
+// tested with IS NULL, or the table turns allow_nullable_key on.
+func TestCreateTable_RendersAKeyElementThatCannotBeNull(t *testing.T) {
+	for _, test := range []struct {
+		name, orderBy, settings, want string
+	}{
+		{
+			name: "IS NULL", orderBy: "(id, d IS NULL)",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, d IS NULL);\n\n",
+		},
+		{
+			name: "a function with allow_nullable_key", orderBy: "(id, toYYYYMM(d))", settings: "allow_nullable_key = 1",
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `d` Nullable(Date)\n) ENGINE = MergeTree ORDER BY (id, toYYYYMM(d)) SETTINGS allow_nullable_key = 1;\n\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tbl := ast.NewCreateTable("t").AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).AddColumn(ast.NewColumn("d", "DATE"))
+			tbl.SetOption("ENGINE", "MergeTree")
+			tbl.SetOption("ORDER_BY", test.orderBy)
+			tbl.SetOption("SETTINGS", test.settings)
+
+			c.Assert(render(t, tbl), qt.Equals, test.want)
+		})
+	}
+}

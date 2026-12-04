@@ -303,19 +303,21 @@ therefore compares as identical.
 
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as
-`d` in `ORDER BY (id, d)`, or one read through a function that passes NULL on,
-such as `toYYYYMM(d)`. It accepts a `Nullable` column read through `ifNull`,
-`coalesce`, `isNull` or `assumeNotNull`, as in
+`d` in `ORDER BY (id, d)`, one read through a function that passes NULL on,
+such as `toYYYYMM(d)`, and an element that introduces NULL itself, such as
+`nullIf(k, 0)`, `toNullable(k)`, an `...OrNull` conversion or a cast to
+`Nullable`. It accepts a `Nullable` column read through `ifNull`, `coalesce`,
+`isNull`, `assumeNotNull` or `IS [NOT] NULL`, as in
 `ifNull(d, toDate('1970-01-01'))`, and any `Nullable` key element on a table
-that sets `allow_nullable_key = 1`.
+that sets `allow_nullable_key = 1`. Ptah refuses the same keys when it renders
+the table or plans the change, before anything runs.
 
 The comparison reads each column the way the table is created: a column the
 key holds on its own is `NOT NULL` unless the table sets
 `allow_nullable_key = 1`, a column the key reads inside an expression keeps the
 nullability it declares, and a column whose raw type is `Nullable(T)` holds
-NULL with or without `null = true`. Such a raw type on a key element of its own
-is refused when the table is rendered. `schema inspect` writes `null = true`
-for every nullable column, key columns included, so its document compares
+NULL with or without `null = true`. `schema inspect` writes `null = true` for
+every nullable column, key columns included, so its document compares
 unchanged against the table it came from.
 
 A declaration whose key moves a column into or out of the table's primary key
@@ -395,8 +397,11 @@ over columns the same `ALTER TABLE` adds. Such a column cannot have a
 `DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one whose NULL would reach a
 key element, on its own or through a function such as `toYYYYMM`, cannot be
 `Nullable` unless the table sets `allow_nullable_key = 1`. A `Nullable` column
-the new key reads inside `ifNull`, `coalesce` or `isNull` is added as
-`Nullable`.
+the new key reads only where its NULL is absorbed is added as `Nullable`: the
+argument of `isNull`, `isNotNull` or `assumeNotNull`, an operand of
+`IS [NOT] NULL`, and every argument of `ifNull` or `coalesce` but the last. A
+new element that introduces NULL itself, such as `nullIf(k, 0)`, is refused
+the same way.
 When the key gains an expression, the plan adds every new column of the table in
 the statement that changes the key:
 
@@ -425,9 +430,11 @@ not count. A setting the declaration adds or changes is set with
 ClickHouse fixes some settings when the table is created, among them
 `index_granularity`, `index_granularity_bytes`,
 `enable_mixed_granularity_parts`, `table_disk` and the
-`add_minmax_index_for_*` family. A change to one of them is refused by name, and can be made by creating the table again. A
-setting named twice in one `SETTINGS` clause is refused too, because the plan
-cannot know which value the table runs with.
+`add_minmax_index_for_*` family. A change to one of them is refused by name,
+and can be made by creating the table again. A setting named twice in one
+`SETTINGS` clause is refused too. ClickHouse keeps both entries and runs with
+the last, and on 26.3 a fixed setting named twice makes every later
+`MODIFY SETTING` on the table fail as a change to a read-only setting.
 
 TTL rules compare as ClickHouse stores them. The server writes `INTERVAL 1 DAY`
 as `toIntervalDay(1)` and drops the `DELETE` of a rule that names no other

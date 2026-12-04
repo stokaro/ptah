@@ -74,6 +74,8 @@ func TestAllowsNullableKey_HappyPath(t *testing.T) {
 		{name: "after another setting", settings: "index_granularity = 8192, allow_nullable_key = 1", want: true},
 		{name: "a leading zero", settings: "allow_nullable_key = 01", want: true},
 		{name: "a sign", settings: "allow_nullable_key = +1", want: true},
+		{name: "hexadecimal", settings: "allow_nullable_key = 0x1", want: true},
+		{name: "hexadecimal zero", settings: "allow_nullable_key = 0x0", want: false},
 		{name: "a decimal point", settings: "allow_nullable_key = 1.0", want: true},
 		{name: "the stored decimal", settings: "allow_nullable_key = 1., index_granularity = 8192", want: true},
 		{name: "a fraction", settings: "allow_nullable_key = 0.5", want: true},
@@ -206,12 +208,56 @@ func TestNullableReadColumns_HappyPath(t *testing.T) {
 		{name: "allow_nullable_key, accepted", clause: "id, d", settings: "allow_nullable_key = 1", want: make(map[string]bool)},
 		{name: "a column nested in an absorbed argument", clause: "ifNull(toInt32(m) + n, 0)", want: make(map[string]bool)},
 		{name: "a call with no arguments", clause: "ifNull(), coalesce()", want: make(map[string]bool)},
+		{name: "IS NULL, accepted", clause: "id, d IS NULL", want: map[string]bool{"id": true}},
+		{name: "IS NOT NULL, accepted", clause: "d is not null", want: make(map[string]bool)},
+		{name: "IS NULL after a call, accepted", clause: "toYYYYMM(d) IS NULL", want: make(map[string]bool)},
+		{name: "IS NULL after a group, accepted", clause: "(n + m) IS NOT NULL", want: make(map[string]bool)},
+		{name: "IS beside a column, refused", clause: "n, m IS DISTINCT FROM 1", want: map[string]bool{"n": true, "m": true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
 			got := chkey.NullableReadColumns(test.clause, test.settings, columns)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A key element that introduces NULL itself is Nullable whatever the columns
+// it reads. Each row is a sorting key over an Int32 column k measured on 26.3:
+// the server refuses the elements whose source the row names and accepts the
+// rest.
+func TestNullSources_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		clause   string
+		settings string
+		want     []string
+	}{
+		{name: "nullIf, refused", clause: "id, nullIf(k, 0)", want: []string{"nullIf"}},
+		{name: "toNullable, refused", clause: "toNullable(k)", want: []string{"toNullable"}},
+		{name: "an OrNull conversion, refused", clause: "toInt32OrNull(toString(k))", want: []string{"toInt32OrNull"}},
+		{name: "accurateCastOrNull, refused", clause: "accurateCastOrNull(k, 'Int8')", want: []string{"accurateCastOrNull"}},
+		{name: "CAST AS Nullable, refused", clause: "CAST(k AS Nullable(Int32))", want: []string{"Nullable"}},
+		{name: "CAST to a Nullable string type, refused", clause: "CAST(k, 'Nullable(Int32)')", want: []string{"'Nullable(Int32)'"}},
+		{name: "a cast operator to Nullable, refused", clause: "k::Nullable(Int32)", want: []string{"Nullable"}},
+		{name: "NULL in a branch, refused", clause: "if(k > 0, k, NULL)", want: []string{"NULL"}},
+		{name: "NULL in a multiIf branch, refused", clause: "multiIf(k > 0, k, NULL)", want: []string{"NULL"}},
+		{name: "a bare NULL, refused", clause: "id, NULL", want: []string{"NULL"}},
+		{name: "nullIf under ifNull, accepted", clause: "ifNull(nullIf(k, 0), 0)"},
+		{name: "nullIf under IS NULL, accepted", clause: "nullIf(k, 0) IS NULL"},
+		{name: "an OrZero conversion, accepted", clause: "toInt32OrZero(toString(k))"},
+		{name: "a cast to a type without NULL, accepted", clause: "CAST(k AS Int64)"},
+		{name: "NULL in a string, accepted", clause: "concat(toString(k), 'NULL')"},
+		{name: "allow_nullable_key, accepted", clause: "nullIf(k, 0)", settings: "allow_nullable_key = 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := chkey.NullSources(test.clause, test.settings)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
