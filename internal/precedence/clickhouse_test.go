@@ -140,6 +140,35 @@ func TestCanonical_ClickHouse_HappyPath(t *testing.T) {
 		{name: "an element of a group", declared: "(a + b)[1]", stored: "(a + b)[1]", want: "(`a` + `b`)[1]"},
 		{name: "an element of a call", declared: "array(1, 2)[2]", stored: "[1, 2][2]", want: "[1, 2][2]"},
 		{name: "an operation as the index", declared: "a[1+1]", stored: "a[1 + 1]", want: "`a`[1 + 1]"},
+		{name: "a tuple without spaces", declared: "(1,'x')", stored: "(1, 'x')", want: "(1, 'x')"},
+		// ClickHouse 26.3 and 26.11 keep a call of tuple as written.
+		{name: "a call of tuple", declared: "tuple(1, 'x')", stored: "(1, 'x')", want: "(1, 'x')"},
+		{name: "a tuple of operations", declared: "(1+2, 3*4+1)", stored: "(1 + 2, (3 * 4) + 1)", want: "(1 + 2, 3 * 4 + 1)"},
+		{name: "a tuple holding a tuple", declared: "((1,2),3)", stored: "((1, 2), 3)", want: "((1, 2), 3)"},
+		{name: "a tuple holding a group", declared: "(1, (2))", stored: "(1, 2)", want: "(1, 2)"},
+		{name: "a call of tuple holding a call of tuple", declared: "tuple(tuple(1, 2))", stored: "tuple((1, 2))", want: "tuple((1, 2))"},
+		{name: "a group around a call of tuple", declared: "(tuple(1, 2))", stored: "(1, 2)", want: "(1, 2)"},
+		{name: "a call of tuple with one argument", declared: "tuple( 1 )", stored: "tuple(1)", want: "tuple(1)"},
+		{name: "the empty tuple", declared: "()", stored: "tuple()", want: "tuple()"},
+		{name: "a group around the empty tuple", declared: "(())", stored: "tuple()", want: "tuple()"},
+		// ClickHouse 24.10 reads NOT () as a call of not without arguments.
+		{name: "NOT before a group around the empty tuple", declared: "NOT (())", stored: "NOT tuple()", want: "NOT tuple()"},
+		{name: "an array of tuples", declared: "[(1,'x'), (2, 'y')]", stored: "[(1, 'x'), (2, 'y')]", want: "[(1, 'x'), (2, 'y')]"},
+		{name: "tuples compared", declared: "tuple(1, 2) = (1,2)", stored: "(1, 2) = (1, 2)", want: "(1, 2) = (1, 2)"},
+		{name: "a negated tuple", declared: "- (1, 2)", stored: "-(1, 2)", want: "-(1, 2)"},
+		// ClickHouse 26.3 and 26.11 keep a IN tuple(1, 2) as written.
+		{name: "IN of a call of tuple", declared: "a IN tuple(1, 2)", stored: "a IN (1, 2)", want: "`a` IN (1, 2)"},
+		{name: "IN of a group around a call of tuple", declared: "a IN (tuple(1, 2))", stored: "a IN (1, 2)", want: "`a` IN (1, 2)"},
+		{name: "IN of the empty tuple", declared: "a IN ()", stored: "a IN tuple()", want: "`a` IN (tuple())"},
+		{name: "a tuple IN a list of tuples", declared: "(a,b) IN ((1,2),(3,4))", stored: "(a, b) IN ((1, 2), (3, 4))", want: "(`a`, `b`) IN ((1, 2), (3, 4))"},
+		{name: "an INTERVAL string of two amounts", declared: "INTERVAL '1 day 2 hour'", stored: "(toIntervalDay(1), toIntervalHour(2))", want: "(toIntervalDay(1), toIntervalHour(2))"},
+		{name: "an INTERVAL string of two amounts with spaces around", declared: "d + INTERVAL ' 1  day   2 hours '", stored: "d + (toIntervalDay(1), toIntervalHour(2))", want: "`d` + (toIntervalDay(1), toIntervalHour(2))"},
+		{name: "an INTERVAL string of two short units", declared: "INTERVAL '1 d 2 h'", stored: "(toIntervalDay(1), toIntervalHour(2))", want: "(toIntervalDay(1), toIntervalHour(2))"},
+		{name: "an INTERVAL string with a negative second amount", declared: "INTERVAL '1 day -2 hour'", stored: "(toIntervalDay(1), toIntervalHour(-2))", want: "(toIntervalDay(1), toIntervalHour(-2))"},
+		{name: "an INTERVAL string of one unit twice", declared: "INTERVAL '1 day 1 day'", stored: "(toIntervalDay(1), toIntervalDay(1))", want: "(toIntervalDay(1), toIntervalDay(1))"},
+		{name: "an INTERVAL string of three amounts", declared: "INTERVAL '1 day 2 hour 3 minute'", stored: "(toIntervalDay(1), toIntervalHour(2), toIntervalMinute(3))", want: "(toIntervalDay(1), toIntervalHour(2), toIntervalMinute(3))"},
+		// ClickHouse 26.11 keeps the parentheses of this one.
+		{name: "a group around an INTERVAL string of two amounts", declared: "(INTERVAL '1 day 2 hour')", stored: "(toIntervalDay(1), toIntervalHour(2))", want: "(toIntervalDay(1), toIntervalHour(2))"},
 	}
 
 	for _, test := range tests {
@@ -276,6 +305,16 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 		{name: "two indexes", left: "a[1]", right: "a[2]"},
 		{name: "an element of a sum and a sum with an element", left: "(a + b)[1]", right: "a + b[1]"},
 		{name: "a negated element and an element of a negation", left: "-[1, 2][1]", right: "(-[1, 2])[1]"},
+		{name: "tuples in two orders", left: "(1, 2)", right: "(2, 1)"},
+		{name: "a tuple and an array", left: "(1, 2)", right: "[1, 2]"},
+		{name: "a tuple holding the pair and the pair", left: "tuple((1, 2))", right: "(1, 2)"},
+		{name: "a call of tuple with one argument and its argument", left: "tuple(1)", right: "(1)"},
+		{name: "the empty tuple and the empty array", left: "()", right: "[]"},
+		{name: "a call of tuple and of a function spelled in another case", left: "tuple(1, 2)", right: "Tuple(1, 2)"},
+		{name: "IN of a list and of a tuple holding it", left: "a IN (1, 2)", right: "a IN tuple((1, 2))"},
+		{name: "INTERVAL strings in two orders", left: "INTERVAL '1 day 2 hour'", right: "INTERVAL '2 hour 1 day'"},
+		{name: "an INTERVAL string of one amount and of it twice", left: "INTERVAL '1 day'", right: "INTERVAL '1 day 1 day'"},
+		{name: "an INTERVAL string of two amounts and their sum", left: "INTERVAL '1 day 2 hour'", right: "INTERVAL 1 DAY + INTERVAL 2 HOUR"},
 	}
 
 	for _, test := range tests {
@@ -299,13 +338,18 @@ func TestCanonical_ClickHouse_DistinctExpressions(t *testing.T) {
 // tighter has no grouping the table can state. BETWEEN after an operand that
 // binds no tighter, or with a bound that does not, is not read, nor is a list
 // after IN before an operator that binds tighter, and ClickHouse writes || back
-// as another expression and IN () as IN tuple(). A minus before an integer above the Int64
-// range means one value written right before the integer and another written
-// before a group around it. An INTERVAL is read only with a unit word
-// ClickHouse reads after its amount. An array is read, and a tuple is not,
-// inside an array too. An index after the group of a NOT is not read, since
-// ClickHouse 24.10 stores NOT (a)[1] as (NOT a)[1] and 26.11 as NOT ((a)[1]),
-// nor is one after a list of IN, which is a tuple.
+// as another expression. A minus before an integer above the Int64 range means
+// one value written right before the integer and another written before a
+// group around it. An INTERVAL is read only with a unit word ClickHouse reads
+// after its amount, or with a string of amounts each followed by such a word.
+// An index after the group of a NOT is not read, since ClickHouse 24.10 stores
+// NOT (a)[1] as (NOT a)[1] and 26.11 as NOT ((a)[1]), nor is one after a list
+// of IN, which is a tuple, or after a tuple, which ClickHouse 26.3 refuses. A
+// group around a tuple written as a list is a tuple holding it on ClickHouse
+// 24.10 where its elements are literals and the tuple itself where they are
+// not, while 26.3 and 26.11 read the tuple itself, so no such group is read;
+// nor is NOT before a tuple written as a list, () included, which 24.10 reads
+// as a call of not.
 func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -324,14 +368,15 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "NOT before a group and IN", expression: "NOT (a) IN (1)"},
 		{name: "NOT before a group and LIKE", expression: "NOT (s) LIKE 'a'"},
 		{name: "a list before an addition", expression: "a IN (1, 2) + 3"},
-		{name: "IN of nothing", expression: "a IN ()"},
 		{name: "IN of a list in a group", expression: "a IN ((1, 2))"},
 		{name: "IN without an operand", expression: "a IN"},
 		{name: "NOT twice before IN", expression: "a NOT NOT IN (1)"},
 		{name: "ILIKE", expression: "s ILIKE 'x'"},
 		{name: "GLOBAL IN", expression: "a GLOBAL IN (1)"},
 		{name: "concatenation", expression: "a || b"},
-		{name: "an INTERVAL string of two amounts", expression: "INTERVAL '1 day 2 hour'"},
+		{name: "an INTERVAL string with an amount without its unit", expression: "INTERVAL '1 day 2'"},
+		{name: "an INTERVAL string with a comma between its amounts", expression: "INTERVAL '1 day, 2 hour'"},
+		{name: "an INTERVAL string with an unknown second unit", expression: "INTERVAL '1 day 2 fortnight'"},
 		{name: "an INTERVAL string with a leading zero", expression: "INTERVAL '01 day'"},
 		{name: "an INTERVAL string with an unknown unit", expression: "INTERVAL '1 fortnight'"},
 		{name: "an INTERVAL string without a unit", expression: "INTERVAL '1'"},
@@ -344,7 +389,25 @@ func TestCanonical_ClickHouse_FailurePath(t *testing.T) {
 		{name: "an index after the group of NOT", expression: "NOT (a)[1]"},
 		{name: "an index without its closing bracket", expression: "a[1"},
 		{name: "an empty index", expression: "a[]"},
-		{name: "an array of tuples", expression: "[(1, 'x')]"},
+		{name: "a group around a tuple", expression: "((1, 2))"},
+		{name: "groups around a tuple", expression: "(((1, 'x')))"},
+		{name: "a group around a tuple of operations", expression: "((1 + 1, 2))"},
+		{name: "a group around a tuple inside a tuple", expression: "(((1, 2)), 3)"},
+		{name: "a group around a tuple inside an array", expression: "[((1, 2))]"},
+		{name: "a group around a tuple as an argument", expression: "f(((1, 2)))"},
+		{name: "a group around a tuple in a comparison", expression: "((1, 2)) = (1, 2)"},
+		{name: "NOT before a tuple", expression: "NOT (1, 2)"},
+		{name: "NOT before the empty tuple", expression: "NOT ()"},
+		{name: "NOT before a tuple and AND", expression: "NOT (1, 2) AND b"},
+		{name: "a comma after the last element of a tuple", expression: "(1, 2,)"},
+		{name: "a tuple of one written with a comma", expression: "(1,)"},
+		{name: "a tuple with an empty element", expression: "(1,,2)"},
+		{name: "a tuple without its closing parenthesis", expression: "(1, 2"},
+		{name: "an element of a tuple", expression: "(1, 2).1"},
+		{name: "a named element of a tuple", expression: "tuple(1 AS a, 2)"},
+		{name: "an index after a tuple", expression: "(1, 'x')[1]"},
+		{name: "an index after a call of tuple", expression: "tuple(1, 2)[1]"},
+		{name: "an index after the empty tuple", expression: "()[1]"},
 		{name: "an array without its closing bracket", expression: "[1, 2"},
 		{name: "an array with a comma after its last element", expression: "[1, 2,]"},
 		{name: "an array closed by a parenthesis", expression: "[1, 2)"},

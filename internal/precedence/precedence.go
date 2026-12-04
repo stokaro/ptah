@@ -16,6 +16,7 @@ package precedence
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"ptah.run/internal/lexer"
@@ -56,19 +57,22 @@ const ClickHouseOperators = "clickhouse-operators"
 // them. It reads [NOT] IN and [NOT] LIKE with the comparisons, and writes the
 // operand of IN in parentheses, so that a IN 1 + 2 is a IN (1 + 2). It writes
 // INTERVAL n UNIT as the call the server stores it as, for every spelling of
-// the unit the server reads: INTERVAL 3 months is toIntervalMonth(3). It reads
-// each element of an array literal as an expression, and writes a call of
-// array as the literal: array(1, 2) is [1, 2]. It reads an index in brackets
-// after an operand as binding tighter than every operator, so [1, 2][1] + 1
-// and ([1, 2][1]) + 1 are one key.
+// the unit the server reads: INTERVAL 3 months is toIntervalMonth(3), and
+// INTERVAL '1 day 2 hour' is (toIntervalDay(1), toIntervalHour(2)). It reads
+// each element of an array literal and of a tuple as an expression, writes a
+// call of array as the literal, array(1, 2) as [1, 2], and a call of tuple
+// with two or more arguments as the tuple, tuple(1, 'x') as (1, 'x'). It
+// reads an index in brackets after an operand as binding tighter than every
+// operator, so [1, 2][1] + 1 and ([1, 2][1]) + 1 are one key.
 //
 // It returns "" and false when scheme names no precedence this package holds,
 // or when expression holds anything outside the operators, literals, names and
 // function calls its table reads, such as CASE, a qualified name, LIKE with
-// ESCAPE, or on ClickHouse a character set introducer or a tuple. A minus before an integer above 9223372036854775807 is
-// not read either. A caller then compares the expression as written, because
-// reading a construct by the wrong grouping could make two different
-// expressions equal.
+// ESCAPE, or on ClickHouse a character set introducer, an index after a
+// tuple, a group around a tuple written in parentheses, ((1, 2)), or NOT right
+// before one. A minus before an integer above 9223372036854775807 is not read
+// either. A caller then compares the expression as written, because reading a
+// construct by the wrong grouping could make two different expressions equal.
 func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
 	table, known := schemes[scheme]
 	if !known {
@@ -212,6 +216,12 @@ type table struct {
 	// [1, 2][1] + 1 as ([1, 2][1]) + 1, -[1, 2][1] as -([1, 2][1]) and
 	// [[1, 2], [3]][1][2] as ([[1, 2], [3]][1])[2].
 	arrays bool
+	// tuples reports that a parenthesized list of two or more is a tuple, and
+	// that a call of tuple with two or more arguments is the same tuple: the
+	// key writes both as (a, b), and () as tuple(). A group around a tuple
+	// written as a list, ((a, b)), is not read, nor is a prefix word of
+	// [table.calledPrefix] before one.
+	tuples bool
 	// decimalNumbers reports that the engine stores a number as its decimal
 	// value: ClickHouse writes 010 as 10, 1.50 as 1.5, 1.0 as 1. and -0 as 0,
 	// though not -(0), which is negate over the literal. The key writes a
@@ -359,7 +369,16 @@ var schemes = map[string]*table{
 		// ClickHouse 24.10 and 26.11 store DEFAULT ['a','b'] as ['a', 'b'] and
 		// [1+1, 2*3+1] as [1 + 1, (2 * 3) + 1]. 24.10 stores DEFAULT
 		// array(1, 2) as [1, 2], and 26.11 as array(1, 2).
-		arrays:            true,
+		arrays: true,
+		// ClickHouse 24.10, 26.3 and 26.11 store DEFAULT (1,'x') as (1, 'x'),
+		// () as tuple(), and tuple(1) and tuple() as written. 24.10 stores
+		// tuple(1, 'x') as (1, 'x'), and 26.3 and 26.11 keep it as written.
+		// The lines part on a group around a tuple written as a list: 24.10
+		// reads ((1, 2)) as a tuple holding the pair, Tuple(Tuple(UInt8,
+		// UInt8)), and ((1 + 1, 2)) as the pair, while 26.3 and 26.11 read
+		// both as the pair. 24.10 reads NOT (1, 2) as a call of not with two
+		// arguments, and 26.3 and 26.11 as NOT over the tuple.
+		tuples:            true,
 		doubleQuotedNames: true,
 		functionCase:      true,
 		decimalNumbers:    true,
@@ -749,6 +768,13 @@ type operation struct {
 	// that pushes NOT into the operation ([table.pushesNot]). Nil means NOT is
 	// written before it.
 	negation func() operation
+	// tuple reports a tuple of two or more elements, which the key writes in
+	// parentheses ([table.tuples]).
+	tuple bool
+	// listed reports a tuple written as a parenthesized list, () included.
+	// ClickHouse 24.10 reads such a list after NOT as the arguments of a call
+	// of not, and a group around a list of two or more as a tuple holding it.
+	listed bool
 }
 
 // enclosed returns the operation's text, in parentheses where its precedence
@@ -761,6 +787,18 @@ func (op operation) enclosed(least int) string {
 // no operator splits.
 func atomOperation(text string) operation {
 	return operation{text: text, precedence: atomPrecedence}
+}
+
+// tupleOperation is a tuple of two or more elements, whose texts elements
+// holds, written as (a, b). listed reports that it is written as a
+// parenthesized list.
+func tupleOperation(elements []string, listed bool) operation {
+	return operation{
+		text:       "(" + strings.Join(elements, ", ") + ")",
+		precedence: atomPrecedence,
+		tuple:      true,
+		listed:     listed,
+	}
 }
 
 // complements maps a comparison to the one NOT over it is stored as, after
@@ -1097,8 +1135,10 @@ func negatedOperator(operator string) string {
 // of one as its member ([table.singleMemberIn]) it returns that member, and
 // IN takes nothing else. Elsewhere it is every operation that binds tighter
 // than IN, so that a IN 1 + 2, a IN (1 + 2) and a IN (1) + 2 give one key, as
-// ClickHouse 24.10 and 26.10 read them. A list before an operator that binds
-// tighter is not read, since no measurement says how the engine groups it.
+// ClickHouse 24.10 and 26.10 read them. A tuple there is the list it holds:
+// ClickHouse 24.10 stores a IN tuple(1, 2) as a IN (1, 2). A list before an
+// operator that binds tighter is not read, since no measurement says how the
+// engine groups it.
 func (r *reader) members() (list string, single *operation, ok bool) {
 	level := r.table.membership
 	if list, ok := r.list(); ok {
@@ -1115,6 +1155,9 @@ func (r *reader) members() (list string, single *operation, ok bool) {
 		return "", &member, true
 	}
 	operand, ok := r.expression(level + 1)
+	if operand.tuple {
+		return operand.text, nil, ok
+	}
 	return "(" + operand.text + ")", nil, ok
 }
 
@@ -1245,7 +1288,9 @@ func aboveInt64(text string) bool {
 // parenthesis, a word of [table.calledPrefix] is read only where the group is
 // its whole operand, so an index after the group is not taken into it:
 // ClickHouse 24.10 stores NOT (a)[1] as (NOT a)[1] and 26.11 as
-// NOT ((a)[1]). NOT is the one prefix word a table holds.
+// NOT ((a)[1]). Nor is it read before a tuple written as a list, which the
+// parenthesis may make the arguments of a call. NOT is the one prefix word a
+// table holds.
 func (r *reader) prefixWord(word string, bound, minimum int) (operation, bool) {
 	if minimum > bound {
 		return operation{}, false
@@ -1254,7 +1299,7 @@ func (r *reader) prefixWord(word string, bound, minimum int) (operation, bool) {
 	next, more := r.peek()
 	if more && next.kind == kindOpen && r.table.calledPrefix[word] {
 		group, ok := r.primary()
-		if !ok || r.bindsTighter(bound) {
+		if !ok || group.listed || r.bindsTighter(bound) {
 			return operation{}, false
 		}
 		return r.not(group), true
@@ -1280,12 +1325,16 @@ func (r *reader) bindsTighter(bound int) bool {
 }
 
 // atom reads what [reader.primary] reads and, on a table that reads arrays,
-// each index in brackets after it.
+// each index in brackets after it. An index after a tuple is not read:
+// ClickHouse 26.3 refuses (1, 'x')[1], since arrayElement takes no tuple.
 func (r *reader) atom() (operation, bool) {
 	op, ok := r.primary()
 	for ok && r.table.arrays {
 		if next, more := r.peek(); !more || next.kind != kindOpenBracket {
 			break
+		}
+		if op.tuple || op.listed {
+			return operation{}, false
 		}
 		r.pos++
 		var index operation
@@ -1297,7 +1346,8 @@ func (r *reader) atom() (operation, bool) {
 	return op, ok
 }
 
-// primary reads a literal, a name, a function call or a parenthesized group.
+// primary reads a literal, a name, a function call, a parenthesized group or,
+// on a table that reads tuples, a parenthesized list.
 func (r *reader) primary() (operation, bool) {
 	tok, more := r.peek()
 	if !more {
@@ -1315,11 +1365,7 @@ func (r *reader) primary() (operation, bool) {
 	case kindWord:
 		return r.word(tok.text)
 	case kindOpen:
-		group, ok := r.expression(0)
-		if !ok || !r.consume(kindClose) {
-			return operation{}, false
-		}
-		return group, true
+		return r.group()
 	case kindOpenBracket:
 		if !r.table.arrays {
 			return operation{}, false
@@ -1331,6 +1377,47 @@ func (r *reader) primary() (operation, bool) {
 		return atomOperation("[" + strings.Join(elements, ", ") + "]"), true
 	default:
 		return operation{}, false
+	}
+}
+
+// group reads what follows an opening parenthesis the reader has consumed: a
+// group, which adds nothing to the expression it holds, or on a table that
+// reads tuples ([table.tuples]) a tuple of two or more, or () for the empty
+// one. A comma after the last element is not read. A group around a tuple of
+// two or more written as a list is not read either, since the releases of
+// ClickHouse read it differently; one around () is the empty tuple on 24.10,
+// 26.3 and 26.11.
+func (r *reader) group() (operation, bool) {
+	if r.table.tuples && r.consume(kindClose) {
+		return operation{text: "tuple()", precedence: atomPrecedence, listed: true}, true
+	}
+	first, ok := r.expression(0)
+	if !ok {
+		return operation{}, false
+	}
+	if r.consume(kindClose) {
+		if first.listed && first.tuple {
+			return operation{}, false
+		}
+		first.listed = false
+		return first, true
+	}
+	if !r.table.tuples || !r.consume(kindComma) {
+		return operation{}, false
+	}
+	texts := []string{first.text}
+	for {
+		element, ok := r.expression(0)
+		if !ok {
+			return operation{}, false
+		}
+		texts = append(texts, element.text)
+		if r.consume(kindClose) {
+			return tupleOperation(texts, true), true
+		}
+		if !r.consume(kindComma) {
+			return operation{}, false
+		}
 	}
 }
 
@@ -1414,6 +1501,9 @@ func (r *reader) call(name string) (operation, bool) {
 	if r.table.arrays && name == "array" {
 		return atomOperation("[" + strings.Join(texts, ", ") + "]"), true
 	}
+	if r.table.tuples && name == "tuple" && len(texts) > 1 {
+		return tupleOperation(texts, false), true
+	}
 	return atomOperation(name + "(" + strings.Join(texts, ", ") + ")"), true
 }
 
@@ -1454,8 +1544,11 @@ var intervalAmount = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 // it as. Measured on ClickHouse 24.10 and 26.3, INTERVAL '2 days' is stored as
 // toIntervalDay(2), INTERVAL ' 3  hour ' as toIntervalHour(3) and INTERVAL
 // '-1.5 day' as toIntervalDay(-1.5), with every unit spelling INTERVAL n UNIT
-// takes. A string that holds anything else, such as the tuple '1 day 2 hour'
-// is stored as, is not read.
+// takes. A string of several amounts, each with its unit, is the tuple of the
+// calls in the order written: the same lines and 26.11 store INTERVAL
+// '1 day 2 hour' as (toIntervalDay(1), toIntervalHour(2)), and '1 day 1 day'
+// as (toIntervalDay(1), toIntervalDay(1)). A string that holds anything else,
+// such as an amount without its unit, is not read.
 func (r *reader) intervalString(amount operation) (operation, bool) {
 	text := amount.text
 	if r.table.intervalCalls == nil || amount.precedence != atomPrecedence ||
@@ -1463,14 +1556,21 @@ func (r *reader) intervalString(amount operation) (operation, bool) {
 		return operation{}, false
 	}
 	fields := strings.Fields(text[1 : len(text)-1])
-	if len(fields) != 2 || !intervalAmount.MatchString(fields[0]) {
+	if len(fields) == 0 || len(fields)%2 != 0 {
 		return operation{}, false
 	}
-	function, found := r.table.intervalCalls[strings.ToUpper(fields[1])]
-	if !found {
-		return operation{}, false
+	calls := make([]string, 0, len(fields)/2)
+	for part := range slices.Chunk(fields, 2) {
+		function, found := r.table.intervalCalls[strings.ToUpper(part[1])]
+		if !found || !intervalAmount.MatchString(part[0]) {
+			return operation{}, false
+		}
+		calls = append(calls, function+"("+part[0]+")")
 	}
-	return atomOperation(function + "(" + fields[0] + ")"), true
+	if len(calls) == 1 {
+		return atomOperation(calls[0]), true
+	}
+	return tupleOperation(calls, false), true
 }
 
 // isInterval reports whether an operand is an INTERVAL. No other atom the key

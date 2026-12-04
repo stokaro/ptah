@@ -261,6 +261,18 @@ func TestColumns_AClickHouseIntervalDefaultIsItsCall(t *testing.T) {
 		{name: "an INTERVAL", declared: "now() + INTERVAL 1 DAY", reported: "now() + toIntervalDay(1)", want: make(map[string]string)},
 		{name: "a plural unit in lower case", declared: "now() + interval 2 hours", reported: "now() + toIntervalHour(2)", want: make(map[string]string)},
 		{
+			name:     "a string of two amounts",
+			declared: "now() + INTERVAL '1 day 2 hour'",
+			reported: "now() + (toIntervalDay(1), toIntervalHour(2))",
+			want:     make(map[string]string),
+		},
+		{
+			name:     "a string of two amounts in another order",
+			declared: "now() + INTERVAL '2 hour 1 day'",
+			reported: "now() + (toIntervalDay(1), toIntervalHour(2))",
+			want:     map[string]string{"default_expr": "now() + (toIntervalDay(1), toIntervalHour(2)) -> now() + INTERVAL '2 hour 1 day'"},
+		},
+		{
 			name:     "another unit",
 			declared: "now() + INTERVAL 1 DAY",
 			reported: "now() + toIntervalHour(1)",
@@ -311,6 +323,55 @@ func TestColumns_AClickHouseArrayDefaultIsItsStoredSpelling(t *testing.T) {
 			c := qt.New(t)
 			genCol := schemamodel.Field{Name: "tags", Type: "Array(String)", DefaultExpr: test.declared}
 			dbCol := catalog.Column{Name: "tags", DataType: "Array(String)", IsNullable: "NO", ColumnDefault: new(test.reported)}
+
+			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+
+			c.Assert(result.Changes, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestColumns_AClickHouseTupleDefaultIsItsStoredSpelling pins that a ClickHouse
+// default written as a tuple compares with the spelling the server stores.
+// Each reported spelling is what ClickHouse 24.10, 26.3 and 26.11 stored for
+// the declared one in system.columns, except tuple(1, 'x'), which 24.10 stores
+// as (1, 'x') and the later lines as written. ClickHouse 24.10 stores
+// ((1, 'x')) as tuple((1, 'x')), a tuple holding the pair, which the later
+// lines store as the pair, so that spelling keeps its change.
+func TestColumns_AClickHouseTupleDefaultIsItsStoredSpelling(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		reported string
+		want     map[string]string
+	}{
+		{name: "a tuple without spaces", declared: "(1,'x')", reported: "(1, 'x')", want: make(map[string]string)},
+		{name: "a call of tuple", declared: "tuple(1, 'x')", reported: "(1, 'x')", want: make(map[string]string)},
+		{
+			name:     "another element",
+			declared: "(1,'x')",
+			reported: "(1, 'y')",
+			want:     map[string]string{"default_expr": "(1, 'y') -> (1,'x')"},
+		},
+		{
+			name:     "a tuple holding the pair",
+			declared: "tuple((1, 'x'))",
+			reported: "(1, 'x')",
+			want:     map[string]string{"default_expr": "(1, 'x') -> tuple((1, 'x'))"},
+		},
+		{
+			name:     "a group around a tuple",
+			declared: "((1, 'x'))",
+			reported: "tuple((1, 'x'))",
+			want:     map[string]string{"default_expr": "tuple((1, 'x')) -> ((1, 'x'))"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			genCol := schemamodel.Field{Name: "p", Type: "Tuple(UInt8, String)", DefaultExpr: test.declared}
+			dbCol := catalog.Column{Name: "p", DataType: "Tuple(UInt8, String)", IsNullable: "NO", ColumnDefault: new(test.reported)}
 
 			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
 

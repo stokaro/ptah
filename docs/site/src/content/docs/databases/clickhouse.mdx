@@ -1049,20 +1049,26 @@ nothing:
 | `1.50 * a` | `1.5 * a` |
 | `a IN 1 OR s NOT LIKE 'x%'` | `(a IN (1)) OR (s NOT LIKE 'x%')` |
 | `now() + INTERVAL 1 DAY` | `now() + toIntervalDay(1)` |
+| `now() + INTERVAL '1 day 2 hour'` | `now() + (toIntervalDay(1), toIntervalHour(2))` |
 | `['a','b']` | `['a', 'b']` |
 | `[1,2][1] + 1` | `([1, 2][1]) + 1` |
+| `(1,'x')` | `(1, 'x')` |
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.
 
+A call of `tuple` with two or more arguments is the tuple it builds, so
+`tuple(1, 'x')`, which ClickHouse 24.10 stores as `(1, 'x')` and later lines
+keep as written, plans nothing either.
+
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,
-`GLOBAL IN`, a cast, a lambda, a tuple or a qualified name is not read.
-Neither is `NOT (a)` followed by a tighter operator or by an index, which
-ClickHouse 24.10 and 26.10 group differently. A tuple default
-written as `SHOW CREATE TABLE` prints it, `(1, 'x')`, plans nothing; `(1,'x')`
-plans again on every apply, and so does `tuple(1, 'x')` on 24.10, which stores
-it as `(1, 'x')`.
+`GLOBAL IN`, a cast, a lambda, an element taken from a tuple, or a qualified
+name is not read. Neither is `NOT (a)` followed by a tighter operator or by an
+index, which ClickHouse 24.10 and 26.10 group differently. A tuple in a group
+of its own, `((1, 2))`, is not read either: ClickHouse 24.10 reads it as a
+tuple that holds the pair, and 26.3 and 26.11 read the pair. The same goes for
+`NOT (1, 2)`, which 24.10 reads as a call of `not` with two arguments.
 
 ClickHouse has no shift operator, so a default that holds `<<` or `>>` is
 refused when the file is read; `bitShiftLeft(a, b)` and `bitShiftRight(a, b)`
