@@ -102,10 +102,9 @@ func recordedLoss(dialect string, change Change) typechange.Loss {
 // enforce a declared size. A nil diff holds none. A temporal change removing a
 // zone is included regardless of its digits.
 //
-// A change on an engine whose descriptor states no condition for its kind,
-// such as an array on ClickHouse, is listed too ([Unreadable]):
-// [Policy.Review] warns of it rather than reading its rows, since the server
-// converts its values without an error.
+// A change on an engine whose descriptor states conditions, but none for the
+// kind of change, is listed too: [Refuse] refuses it ([Check]), since the server
+// would convert values nobody read.
 //
 // On a dialect the registry does not know, the engine of an executable
 // provider, every such change is listed: no descriptor says the engine refuses
@@ -141,16 +140,6 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 // states reports whether rules state a condition for any kind of change.
 func states(rules descriptor.Rounding) bool {
 	return rules.Decimal != "" || rules.Temporal != "" || rules.RoundTrip != "" || rules.Arrays != ""
-}
-
-// Unreadable reports whether change is one [Changes] lists on dialect whose
-// values no condition reads: the engine's descriptor states conditions, but
-// none for the kind of change, such as an array on ClickHouse. It is false on
-// a dialect the registry does not know, whose changes [Refuse] refuses, and on
-// one whose descriptor states no condition at all.
-func Unreadable(dialect string, change Change) bool {
-	described, found := platform.Lookup(dialect)
-	return found && states(described.Rounding) && template(described.Rounding, recordedLoss(dialect, change)) == ""
 }
 
 // ErrNotAType is the error for a type spelling outside the grammar a condition
@@ -474,6 +463,10 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 		cast, err := CastType(rules, element)
 		return cast + "[]", err
 	}
+	if name, element, isArray := arrayOf(typ); isArray {
+		cast, err := CastType(rules, element)
+		return name + "(" + cast + ")", err
+	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
 	if spelling, ok := rules.CastTypes[key+" unsigned"]; ok && hasWord(rest, "unsigned") {
@@ -489,10 +482,14 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 // the domain of the type a wrapper [descriptor.Rounding.Wrappers] lists holds,
 // the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
 // standing for what its parentheses hold, or the type with its parenthesized
-// lists taken out. An array compares in the array of its element's domain.
+// lists taken out. An array compares in the array of its element's domain
+// ([elementDomain]).
 func domain(rules descriptor.Rounding, typ string) string {
 	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
-		return domain(rules, strings.TrimSpace(element)) + "[]"
+		return elementDomain(rules, strings.TrimSpace(element)) + "[]"
+	}
+	if name, element, isArray := arrayOf(typ); isArray {
+		return name + "(" + elementDomain(rules, element) + ")"
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
@@ -503,6 +500,33 @@ func domain(rules descriptor.Rounding, typ string) string {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
 	}
 	return typeArguments.ReplaceAllString(typ, "")
+}
+
+// elementDomain is the domain an array's element compares in. It is the
+// element's [domain], except that a wrapper keeps wrapping it: a condition reads
+// an element where it stands, with no assumeNotNull around it, so an array of
+// Nullable(Decimal(8, 3)) compares in Array(Nullable(Decimal(8, 3))). Without
+// the wrapper the CAST of an array that holds a NULL element fails, measured on
+// ClickHouse 26.11 with code 349, "Cannot convert NULL value to non-Nullable
+// type".
+func elementDomain(rules descriptor.Rounding, typ string) string {
+	name, args, rest := splitType(typ)
+	if slices.Contains(rules.Wrappers, strings.ToLower(name)) && args != "" && strings.TrimSpace(rest) == "" {
+		return name + "(" + elementDomain(rules, strings.TrimSpace(args[1:len(args)-1])) + ")"
+	}
+	return domain(rules, typ)
+}
+
+// arrayOf reads typ as ClickHouse spells an array, Array(Decimal(8, 3)): it
+// returns the name as written and the element type. The bracket spelling of
+// the PostgreSQL family, numeric(8,3)[], is read where the callers cut the
+// brackets. typechange reads the same two spellings as an array.
+func arrayOf(typ string) (name, element string, isArray bool) {
+	name, args, rest := splitType(typ)
+	if !strings.EqualFold(name, "array") || args == "" || strings.TrimSpace(rest) != "" {
+		return "", "", false
+	}
+	return name, strings.TrimSpace(args[1 : len(args)-1]), true
 }
 
 // splitType parts typ into its name, what its parentheses hold with them, and
@@ -617,11 +641,9 @@ type Policy struct {
 }
 
 // Review refuses changes while a row holds a value they would change, as
-// [Refuse] does, and returns the changes it read the rows of. A change no
-// condition reads ([Unreadable]) is not read: Review warns of it
-// ([WarnUnread]) and leaves it out of what it returns. With Allowed it reads
-// no row, warns of each change and returns none. It is the one decision every
-// command that plans such a change makes, whichever surface asks.
+// [Refuse] does, and returns the changes it read the rows of. With Allowed it
+// reads no row, warns of each change and returns none. It is the one decision
+// every command that plans such a change makes, whichever surface asks.
 func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change) ([]Change, error) {
 	dialect := ""
 	if conn != nil {
@@ -631,26 +653,10 @@ func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, c
 		Warn(ctx, dialect, changes)
 		return nil, nil
 	}
-	read, unread := Partition(dialect, changes)
-	WarnUnread(ctx, dialect, unread)
-	if err := Refuse(ctx, conn, read, p.Request); err != nil {
+	if err := Refuse(ctx, conn, changes, p.Request); err != nil {
 		return nil, err
 	}
-	return read, nil
-}
-
-// Partition parts changes into those [Refuse] reads and those no condition of
-// dialect reads ([Unreadable]), each in the order changes lists them. A
-// caller warns of the second with [WarnUnread].
-func Partition(dialect string, changes []Change) (read, unread []Change) {
-	for _, change := range changes {
-		if Unreadable(dialect, change) {
-			unread = append(unread, change)
-			continue
-		}
-		read = append(read, change)
-	}
-	return read, unread
+	return changes, nil
 }
 
 // Assertion is one read-only SELECT, on dialect, that answers 1 while no row
@@ -886,34 +892,6 @@ func Warn(ctx context.Context, dialect string, changes []Change) {
 		})
 	}
 	rundiag.Settle(ctx, rundiag.UnscannedRoundings)
-}
-
-// WarnUnread raises, for each change, the run warning that the plan converts
-// it without reading the values the table holds, because no condition of
-// dialect reads such a change ([Unreadable]), and writes the warning before the
-// plan is shown. Without a run it logs the warning.
-func WarnUnread(ctx context.Context, dialect string, changes []Change) {
-	if len(changes) == 0 {
-		return
-	}
-	for _, change := range changes {
-		name := column(change)
-		words := WordingOf(dialect, change)
-		line := fmt.Sprintf("%s changes from %s to %s, which %s, without a scan of the values the table holds, "+
-			"because Ptah has no condition that reads such a change on %s: the server %s",
-			name, change.HeldType, change.DeclaredType, words.Loss, dialect, words.Result)
-		out := rundiag.Stream(ctx)
-		if out == nil {
-			slog.WarnContext(ctx, line)
-			continue
-		}
-		_ = rundiag.Warn(ctx, out, rundiag.UnreadRoundings, rundiag.Record{
-			Key:   name,
-			Line:  line,
-			Attrs: []slog.Attr{slog.String("column", name)},
-		})
-	}
-	rundiag.Settle(ctx, rundiag.UnreadRoundings)
 }
 
 // column names the column of change in a message: `column "price" of table

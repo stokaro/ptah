@@ -106,15 +106,6 @@ var (
 	// values the operator agreed to lose digits of.
 	UnscannedRoundings = &Category{Name: "unscanned-rounding", Each: true}
 
-	// UnreadRoundings is a column a plan converts with a change that rounds,
-	// cuts or strips a value, on an engine with no condition that reads such
-	// a change, such as an array on ClickHouse. The plan converts it without
-	// reading the values the table holds, and the server changes each one
-	// without an error. The warning is written before the plan it concerns;
-	// see [Settle]. Its records carry the column as the "column" attribute.
-	// Each column is a warning of its own.
-	UnreadRoundings = &Category{Name: "unread-rounding", Each: true}
-
 	// UnlockedRoundingScans is a table whose rows a run reads, before a
 	// column type change that would round, cut or strip a value, without a
 	// lock that keeps writers out until the change has run: the engine takes

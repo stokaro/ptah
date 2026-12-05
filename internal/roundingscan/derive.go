@@ -37,8 +37,7 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // statement of the list converts it to for a later one, so a column widened
 // and then narrowed is read as it is narrowed. A dialect that states no
 // condition at all lists nothing. One that states conditions but none for a
-// change's kind, as ClickHouse states none for an array, lists the change, as
-// [Changes] does; [Partition] parts it from the changes a scan reads.
+// change's kind lists the change, as [Changes] does, and [Refuse] refuses it.
 //
 // It is how a saved plan's statements are read as they will run, whatever
 // records the plan file carries. Each ALTER TABLE is read for the types it

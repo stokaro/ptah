@@ -442,9 +442,11 @@ timestamp:
 | ClickHouse | `1234567890.1234567` | `2024-01-01`; a date before 1970 becomes `2149-06-06` |
 
 MySQL rounds the fraction of a second before it drops the time of day. On
-PostgreSQL, CockroachDB and YugabyteDB an array is converted element by element, so
-`numeric(8,3)[]` declared `numeric(8,1)[]` rounds each element, and `timestamp[]`
-declared `date[]` drops each element's time of day.
+PostgreSQL, CockroachDB, YugabyteDB and ClickHouse an array is converted element by
+element, so `numeric(8,3)[]` declared `numeric(8,1)[]` rounds each element,
+`timestamp[]` declared `date[]` drops each element's time of day, and ClickHouse's
+`Array(Decimal(8, 3))` declared `Array(Decimal(8, 1))` cuts each element, at any
+depth of nested arrays.
 
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
@@ -869,13 +871,9 @@ uses, such as `Timestamp64(3)`, is not recognized.
 
 The scan checks fractional digits, including a float under a decimal or an
 integer, significant digits under a floating-point type, the time of day under a
-date and time-zone removal, and on the PostgreSQL family each of them in an
-array. MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)` are not covered.
-
-The scan does not read an array on ClickHouse. The run warns of each such column
-before the plan, names both types and what the server does to the values, and the
-conversion goes ahead. A migration file generated for it carries that comment and no
-check.
+date and time-zone removal, and on the PostgreSQL family and ClickHouse each of
+them in an array. MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)` are not covered. A change
+an engine states no condition for is refused rather than converted unread.
 
 The final scan runs under the table lock the engine has, as
 [A change that rounds stored values](#a-change-that-rounds-stored-values) describes.

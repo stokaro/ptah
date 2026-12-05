@@ -23,9 +23,7 @@ import (
 // hold. The request is [PlanFile.ValueRoundingAllowed]: with it, the records
 // are kept, nothing is read, and each such change is warned of instead. A
 // statement whose conversions cannot be read refuses the plan unless the
-// request was made. A change no condition of the dialect reads, such as a
-// ClickHouse array's, is warned of and left out of Roundings
-// ([roundingscan.Partition]).
+// request was made.
 func (p PlanFile) withStatementRoundings(ctx context.Context, current *catalog.Database, info catalog.ServerInfo) (PlanFile, error) {
 	derived, err := roundingscan.FromStatements(info.Dialect, p.StatementSQL(), heldColumns(current, info, p.PlacedSchema))
 	if p.ValueRoundingAllowed {
@@ -36,9 +34,7 @@ func (p PlanFile) withStatementRoundings(ctx context.Context, current *catalog.D
 		return PlanFile{}, fmt.Errorf("%w. Compute the plan again, with the request to round stored values "+
 			"if they should change", err)
 	}
-	read, unread := roundingscan.Partition(info.Dialect, derived)
-	roundingscan.WarnUnread(ctx, info.Dialect, unread)
-	p.Roundings = planRecords(read)
+	p.Roundings = planRecords(derived)
 	return p, nil
 }
 

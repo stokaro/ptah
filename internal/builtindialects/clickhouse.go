@@ -177,6 +177,11 @@ func clickHouse() descriptor.Dialect {
 			Decimal:   "{column} != CAST(assumeNotNull({column}) AS {type})",
 			Temporal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
 			RoundTrip: "{column} != CAST(CAST(assumeNotNull({column}) AS {type}) AS {held})",
+			// An array compares element by element, and a NULL element equals
+			// a NULL element, so RoundTrip reads an array as it stands: measured
+			// on 26.11, [1234.567, 1.5] under Array(Decimal(8, 1)) compares
+			// unequal, and [1.5, NULL] equal.
+			Arrays: "arrayExists(x -> isNotNull(x), {column})",
 			Domains: map[string]string{
 				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
 				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
