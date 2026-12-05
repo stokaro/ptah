@@ -825,7 +825,10 @@ engine:
 - PostgreSQL and SQL Server take it at the start of the migration's
   transaction, before its first statement, and hold it to the end. A file that
   runs without a transaction (`--tx-mode none`, `-- atlas:txmode none`) runs
-  the converting statement in a transaction of its own that takes the lock.
+  the converting statement in a transaction of its own that takes the lock. On
+  SQL Server the lock is an exclusive application lock and a shared table lock:
+  readers read, and another run that converts a column in the same database
+  waits for the first to commit.
 - MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
   statement alone, because a session that holds it reaches no other table. One
   statement locks every table it converts, since a second `LOCK TABLES`

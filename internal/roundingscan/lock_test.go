@@ -89,7 +89,10 @@ func TestLock_Take_HappyPath(t *testing.T) {
 		{
 			dialect: "sqlserver",
 			tables:  []string{"dbo.orders"},
-			want:    []string{"SELECT TOP (1) 1 FROM [dbo].[orders] WITH (TABLOCK, HOLDLOCK)"},
+			want: []string{"DECLARE @granted int; EXEC @granted = sys.sp_getapplock @Resource = N'ptah value scan', " +
+				"@LockMode = N'Exclusive', @LockOwner = N'Transaction'; " +
+				"IF @granted < 0 THROW 51000, N'the value scan lock was not granted', 1; " +
+				"SELECT TOP (1) 1 FROM [dbo].[orders] WITH (TABLOCK, HOLDLOCK)"},
 		},
 		{dialect: "mysql", tables: []string{"orders"}, want: []string{"LOCK TABLES `orders` WRITE"}},
 		// A second LOCK TABLES releases the first, so one statement locks both.
