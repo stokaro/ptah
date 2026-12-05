@@ -803,8 +803,8 @@ paragraph describes, since no statement of a native operation can be read.
 
 On an engine an [executable provider](../../extend/executable-providers/) serves,
 Ptah has no condition that reads the values. A type change the comparison recognizes
-as one that rounds or removes a time zone is refused without reading any row, with
-each column and both types named and the same refusal code; `--allow-value-rounding`
+as one that rounds or removes a time zone is refused without reading any row, even
+on an empty table, with each column and both types named and the same refusal code; `--allow-value-rounding`
 converts the values unread, with the same warning. Ptah recognizes the change from
 the type names the provider answers with, such as `Decimal(22,9)` declared
 `Decimal(22,2)`. A temporal type name of the provider's own that no built-in engine
