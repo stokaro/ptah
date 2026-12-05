@@ -243,7 +243,8 @@ server's spelling, so `ORDER BY (id, d::Date)` reads back as
 A cast to a type name of several words, such as `Double Precision` or
 `int unsigned`, is stored with the name in upper case, alone or inside another
 type, and is compared that way: `CAST(a AS Tuple(x double precision))` and the
-stored `CAST(a, 'Tuple(x DOUBLE PRECISION)')` are one expression. A name of one
+stored `CAST(a, 'Tuple(x DOUBLE PRECISION)')` are one expression, and so are
+`d::double precision` and the stored `CAST(d, 'DOUBLE PRECISION')`. A name of one
 word keeps its case. A tuple element name is compared bare where it needs no
 quotes, since ClickHouse 26.11 quotes an element named by a keyword, such as
 `select`, and 24.10 does not.
@@ -406,14 +407,16 @@ in a key, a `TTL`, the key of a skipping index, a `CHECK`, or a `DEFAULT`,
 a read of the `ALIAS` column or the merge of a `TTL ... WHERE` fails with
 `Function isNotDistinctFrom can be used only in the JOIN ON section`. 24.10,
 24.11, 25.3, 25.8 and 25.9 were measured to fail this way, and 25.10, 26.1,
-26.3 and 26.11 to take the rows.
+26.3 and 26.11 to take the rows. A row policy whose filter holds the
+comparison fails the same way: 24.10 creates it, and every `SELECT` of its
+table then fails.
 
-Ptah refuses such a table, or a change that adds the comparison to one, when
-it plans for a release before 25.10, and nothing runs. `schema apply`,
+Ptah refuses such a table or row policy, or a change that adds the comparison
+to one, when it plans for a release before 25.10, and nothing runs. `schema apply`,
 `schema plan`, `migrations plan` and `migrations generate` read the release from
 the server they connect to. `schema render` reads it from `--server-version`,
 and plans for 24.10 without it, so name the version of a newer target there.
-The refusal names the table and the clause. Text inside a string literal or a
+The refusal names the table and the clause, or the row policy. Text inside a string literal or a
 comment is not read, and neither is SQL a migration file already holds.
 
 On an older server, write the comparison with `ifNull` or `isNull`:
