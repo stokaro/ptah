@@ -58,6 +58,8 @@ func TestParse_BareDefaultExpression_HappyPath(t *testing.T) {
 		{name: "a cast inside an INTERVAL", column: "x DateTime DEFAULT INTERVAL id::UInt8 DAY + d", wantExpression: "INTERVAL id::UInt8 DAY + d"},
 		{name: "a COMMENT after a signed CASE", column: "x Int32 DEFAULT -CASE WHEN id > 0 THEN 1 END COMMENT 'c'", wantExpression: "-CASE WHEN id > 0 THEN 1 END", wantComment: "c"},
 		{name: "a TTL after a signed INTERVAL", column: "x DateTime DEFAULT -INTERVAL 1 DAY + d TTL d + INTERVAL 1 DAY", wantExpression: "-INTERVAL 1 DAY + d"},
+		{name: "a CASE that reads a name spelled end in a call", column: "x Nullable(Int32) DEFAULT CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END", wantExpression: "CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END"},
+		{name: "a cast to a type of two words", column: "x Float64 DEFAULT id::double precision + 1", wantExpression: "id::double precision + 1"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -93,6 +95,9 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 		{name: "a CASE before a CODEC", column: "x Int32 MATERIALIZED CASE WHEN id > 0 THEN 1 END CODEC(ZSTD(1))", wantKind: "MATERIALIZED", wantExpression: "CASE WHEN id > 0 THEN 1 END"},
 		{name: "a signed CASE", column: "x Int32 ALIAS -CASE WHEN id > 0 THEN 1 ELSE 0 END", wantKind: "ALIAS", wantExpression: "-CASE WHEN id > 0 THEN 1 ELSE 0 END"},
 		{name: "a signed INTERVAL", column: "x DateTime MATERIALIZED -INTERVAL 1 HOUR + d", wantKind: "MATERIALIZED", wantExpression: "-INTERVAL 1 HOUR + d"},
+		{name: "a CASE that reads a name spelled end in a call", column: "x Nullable(Int32) MATERIALIZED CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END", wantKind: "MATERIALIZED", wantExpression: "CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END"},
+		{name: "a name spelled statistics", column: "x UInt8 MATERIALIZED statistics + 1", wantKind: "MATERIALIZED", wantExpression: "statistics + 1"},
+		{name: "a name spelled settings", column: "x UInt8 ALIAS settings", wantKind: "ALIAS", wantExpression: "settings"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -114,11 +119,12 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 
 // A CASE expression that the default does not close with END is refused
 // where it opens, with a sign before it or without. A shift and a tuple in a
-// group of its own are refused inside a CASE as outside one. A column's STATISTICS, which the parser does
-// not read, ends a CASE expression and is refused. A `::` cast after a number
-// with a sign stays refused: ClickHouse stores -1::Int32 as
-// CAST('-1', 'Int32'), with the sign inside the string, and the comparison
-// does not read it.
+// group of its own are refused inside a CASE as outside one. A column's
+// STATISTICS, which the parser does not read, ends a CASE expression and is
+// refused, as it is right after an EPHEMERAL, whose expression is optional.
+// A `::` cast after a number with a sign stays refused: ClickHouse stores
+// -1::Int32 as CAST('-1', 'Int32'), with the sign inside the string, and the
+// comparison does not read it.
 func TestParse_BareDefaultExpression_FailurePath(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -177,6 +183,11 @@ func TestParse_BareDefaultExpression_FailurePath(t *testing.T) {
 			name:    "a STATISTICS after a signed INTERVAL",
 			column:  "x DateTime DEFAULT -INTERVAL 1 DAY + d STATISTICS(tdigest)",
 			wantErr: `line 1, column 79: unsupported column attribute: STATISTICS`,
+		},
+		{
+			name:    "a STATISTICS after an EPHEMERAL",
+			column:  "x Int32 EPHEMERAL STATISTICS(tdigest)",
+			wantErr: `line 1, column 58: unsupported column attribute: STATISTICS`,
 		},
 	}
 	for _, row := range rows {

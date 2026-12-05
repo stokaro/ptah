@@ -3280,12 +3280,18 @@ func (p *Parser) opensColumnClause(word string) bool {
 	if _, computed := p.computedKind(word); computed {
 		return true
 	}
-	if slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
-		return strings.EqualFold(clause, word)
-	}) {
+	if p.unreadClause(word) {
 		return true
 	}
 	return columnClauseStart(word)
+}
+
+// unreadClause reports whether word is one of the dialect's
+// [descriptor.ColumnGrammar.UnreadClauses].
+func (p *Parser) unreadClause(word string) bool {
+	return slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
+		return strings.EqualFold(clause, word)
+	})
 }
 
 // computedKind returns the computed kind of the dialect's grammar that word
@@ -3316,7 +3322,7 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 	}
 	p.advance()
 	p.skipWhitespace()
-	if !p.computedExpressionFollows() {
+	if !p.computedExpressionFollows(kind) {
 		if !kind.ExpressionOptional {
 			return ptaherr.At(p.current.Start, fmt.Errorf("expected %s expression", kind.Keyword))
 		}
@@ -3332,17 +3338,26 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 }
 
 // computedExpressionFollows reports whether an expression starts at the
-// cursor, after a computed kind: anything but the end of the column, which is
-// a comma, a closing parenthesis, the end of the statement, or a word that
-// opens another clause of the column. NULL is an expression there: measured on
-// ClickHouse 24.10 and 26.10, `x Nullable(Int64) EPHEMERAL NULL` reports the
-// expression NULL.
-func (p *Parser) computedExpressionFollows() bool {
+// cursor, after kind: anything but the end of the column, which is a comma, a
+// closing parenthesis, the end of the statement, or a word that opens another
+// clause of the column. NULL is an expression there: measured on ClickHouse
+// 24.10 and 26.10, `x Nullable(Int64) EPHEMERAL NULL` reports the expression
+// NULL.
+//
+// A word of [descriptor.ColumnGrammar.UnreadClauses] starts the expression of
+// a kind that requires one, since no clause the column could hold opens with
+// it there: ClickHouse 24.10 and 26.11 read `x UInt8 MATERIALIZED statistics +
+// 1` and `x UInt8 ALIAS settings` as expressions over the columns statistics
+// and settings. After a kind whose expression is optional, the word opens the
+// clause, which the column definition refuses.
+func (p *Parser) computedExpressionFollows(kind descriptor.ComputedKind) bool {
 	switch {
 	case p.current.Type == lexer.TokenEOF,
 		p.current.MatchOperatorValue(","), p.current.MatchOperatorValue(")"), p.current.MatchOperatorValue(";"):
 		return false
 	case p.current.MatchIdentifierValue("NULL"):
+		return true
+	case !kind.ExpressionOptional && p.current.Type == lexer.TokenIdentifier && p.unreadClause(p.current.Value):
 		return true
 	default:
 		return !p.opensNextOption(sqlext.ColumnOption)
@@ -4877,7 +4892,7 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 		p.advance()
 	}
 	if len(groups.cases) > 0 {
-		return "", ptaherr.At(groups.cases[0], fmt.Errorf("unterminated CASE expression in default: END does not follow it"))
+		return "", ptaherr.At(groups.cases[0].start, fmt.Errorf("unterminated CASE expression in default: END does not follow it"))
 	}
 	return strings.TrimSpace(expr.String()), nil
 }
@@ -4887,9 +4902,20 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 type defaultGroups struct {
 	// brackets counts the parentheses and brackets open.
 	brackets int
-	// cases holds where each CASE expression whose END is still to come
-	// opens, the outermost first.
-	cases []int
+	// cases holds each CASE expression whose END is still to come, the
+	// outermost first.
+	cases []openCase
+}
+
+// openCase is a CASE expression of an operator default whose END is still to
+// come.
+type openCase struct {
+	// start is where the CASE opens.
+	start int
+	// brackets is how many parentheses and brackets are open at the CASE. Only
+	// an END at that depth closes it: an END inside a call it holds, as in
+	// dateDiff('day', start, end), is a column's name.
+	brackets int
 }
 
 // endsDefaultExpression reports whether the token at the cursor ends an
@@ -4923,8 +4949,8 @@ func (p *Parser) endsDefaultExpression(groups *defaultGroups, operand bool) bool
 	if p.target.grammar.Columns.CaseDefaults {
 		switch {
 		case p.current.MatchIdentifierValue("CASE"):
-			groups.cases = append(groups.cases, p.current.Start)
-		case p.current.MatchIdentifierValue("END") && len(groups.cases) > 0:
+			groups.cases = append(groups.cases, openCase{start: p.current.Start, brackets: groups.brackets})
+		case p.current.MatchIdentifierValue("END") && len(groups.cases) > 0 && groups.cases[len(groups.cases)-1].brackets == groups.brackets:
 			groups.cases = groups.cases[:len(groups.cases)-1]
 		}
 	}
