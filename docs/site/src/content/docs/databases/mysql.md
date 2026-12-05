@@ -72,10 +72,13 @@ SQL:
   than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
   into statements by a reader that takes `$` for a name character, so a `;`
   inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
-  runs no JavaScript, so such a routine gets a named skip there. A routine in a
-  language Ptah does not model is refused by name when it is read. A community
-  MySQL server stores a JavaScript routine and refuses to call one with Error
-  6001, as its JavaScript component is not installed.
+  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.4 and
+  later store such a routine; 8.0 refuses the `LANGUAGE` clause with Error 1064,
+  so a plan for an 8.0 server that holds one is refused before any statement
+  runs (`external_routine_languages`). A routine in a language Ptah does not
+  model is refused by name when it is read. A community MySQL server stores a
+  JavaScript routine and refuses to call one with Error 6001, as its JavaScript
+  component is not installed.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and

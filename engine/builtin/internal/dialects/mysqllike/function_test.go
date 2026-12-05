@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
@@ -188,6 +189,34 @@ func TestVisitNode_CreateFunctionInJavaScript(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(r.Output(), qt.Contains, test.want)
+		})
+	}
+}
+
+// TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer refuses a routine
+// in JavaScript on a MySQL server that has no LANGUAGE clause, as the 8.0
+// presets resolve, before anything is written: 8.0.46 refuses the statement
+// with Error 1064, and each statement of the plan before it has already
+// committed. The control renders the same routine on 8.4.
+func TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer(t *testing.T) {
+	routines := []ast.CreateFunctionNode{
+		{Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Language: "javascript", Body: "return 1"},
+		{Name: "p", Kind: "procedure", Volatility: "VOLATILE", Language: "JavaScript", Body: "console.log(1)"},
+	}
+	for _, node := range routines {
+		t.Run(node.Name, func(t *testing.T) {
+			c := qt.New(t)
+			older := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL8029())
+			current := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL84())
+
+			err := older.VisitNode(&node)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, "(?s).*declares language javascript, which the target server does not store: "+
+				"MySQL stores a routine in a language other than SQL from 8.4.*")
+			c.Assert(older.Output(), qt.Equals, "")
+			c.Assert(current.VisitNode(&node), qt.IsNil)
+			c.Assert(current.Output(), qt.Contains, "LANGUAGE JAVASCRIPT AS")
 		})
 	}
 }

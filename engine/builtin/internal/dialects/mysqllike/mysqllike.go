@@ -1619,6 +1619,19 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			}
 		}
 	}
+	// A server older than the LANGUAGE clause refuses the statement with
+	// Error 1064, and on these targets each statement before it has already
+	// committed, so the routine is refused here, before any of the plan runs.
+	if mysqlroutine.External(node.Language) && !r.caps.Has(capability.ExternalRoutineLanguages) {
+		return &ptaherr.CapabilityError{
+			Dialect: r.dialect,
+			Feature: string(capability.ExternalRoutineLanguages),
+			Err:     ptaherr.ErrUnsupportedFeature,
+			Message: fmt.Sprintf("%s %s declares language %s, which the target server does not store: "+
+				"MySQL stores a routine in a language other than SQL from 8.4",
+				routineStatement(node), escapeIdentifier(node.Name), strings.ToLower(strings.TrimSpace(node.Language))),
+		}
+	}
 
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
@@ -1652,6 +1665,15 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	}
 	r.w.WriteLinef("%s", strings.Join(parts, " "))
 	return nil
+}
+
+// routineStatement is the statement that creates node, CREATE FUNCTION or
+// CREATE PROCEDURE.
+func routineStatement(node *ast.CreateFunctionNode) string {
+	if node.IsProcedure() {
+		return "CREATE PROCEDURE"
+	}
+	return "CREATE FUNCTION"
 }
 
 // externalLanguages is each dialect's routine languages other than SQL, the

@@ -108,3 +108,46 @@ func TestMigrationsDownPlanRecreatesAJavaScriptRoutineE2E(t *testing.T) {
 	c.Assert(got.Stdout, qt.Contains, "LANGUAGE JAVASCRIPT AS 'let y = x; return y + 1;'", historyComment(got))
 	c.Assert(scratch.routineSources(c, targetName), qt.Equals, "f_js JAVASCRIPT let y = x; return y + 1;")
 }
+
+// javaScriptRoutineYAML declares a function written in JavaScript.
+const javaScriptRoutineYAML = `functions:
+  f_js:
+    parameters: "x INT"
+    returns: INT
+    language: JAVASCRIPT
+    volatility: IMMUTABLE
+    body: "return x + 1;"
+`
+
+// TestSchemaApplyCreatesAJavaScriptRoutineOnEachMySQLLineE2E applies a
+// declared function in JavaScript to each certified MySQL line CI runs, and
+// plans it again. MySQL 8.4 stores the routine as 26.10 does, so the
+// capability that refuses one on an older server holds on both, the apply
+// creates the routine in JavaScript, and the second plan is empty.
+func TestSchemaApplyCreatesAJavaScriptRoutineOnEachMySQLLineE2E(t *testing.T) {
+	servers := []struct {
+		name   string
+		server dbtarget.Engine
+	}{
+		{name: "MySQL 26.10", server: dbtarget.MySQLAdmin},
+		{name: "MySQL 8.4", server: dbtarget.MySQL84FoldedServer},
+	}
+	for _, server := range servers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, server.server)
+			name, target := scratch.database(c, "jsline")
+			file := filepath.Join(c.TempDir(), "schema.yaml")
+			c.Assert(os.WriteFile(file, []byte(javaScriptRoutineYAML), 0o600), qt.IsNil)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "LANGUAGE JAVASCRIPT AS 'return x + 1;'", historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+			c.Assert(scratch.routineSources(c, name), qt.Equals, "f_js JAVASCRIPT return x + 1;")
+		})
+	}
+}
