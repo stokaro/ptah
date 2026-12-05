@@ -7,6 +7,8 @@ import (
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrateclean"
+	"ptah.run/internal/migratorext"
 	"ptah.run/internal/servercode"
 	"ptah.run/migration/migrationfile"
 )
@@ -240,7 +242,8 @@ func captureRollbackResidue(ctx context.Context, session *dbschema.DatabaseConne
 	if residue == nil {
 		return putBackNothing, nil
 	}
-	restore, err := residue.Capture(ctx, session)
+	scope := migratorext.ResidueScope{Schemas: migrateclean.ClaimedSchemas(session)}
+	restore, err := residue.Capture(ctx, session, scope)
 	if err != nil {
 		return nil, fmt.Errorf("read what a rollback would leave on the session: %w", err)
 	}

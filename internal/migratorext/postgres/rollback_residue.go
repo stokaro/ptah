@@ -30,8 +30,12 @@ import (
 type rollbackResidue struct{}
 
 // Capture implements [migratorext.RollbackResidue].
-func (rollbackResidue) Capture(ctx context.Context, session migratorext.Queryer) (func(context.Context) error, error) {
-	before, err := readSessionResidue(ctx, session, nil)
+func (rollbackResidue) Capture(ctx context.Context, session migratorext.Queryer, scope migratorext.ResidueScope) (func(context.Context) error, error) {
+	sequences, err := listSequences(ctx, session, scope)
+	if err != nil {
+		return nil, err
+	}
+	before, err := readSessionResidue(ctx, session, sequences)
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +77,18 @@ type advisoryLock struct {
 	Shared bool  `json:"shared"`
 }
 
-// sequencesQuery lists the sequences the session can both read and set, named
-// as a statement names them. Another session's temporary sequence cannot be
-// read, so it is left out, and so is a sequence in a schema the session has
-// no USAGE on: reading it by name fails with SQLSTATE 42501, and the session's
-// statements cannot name it either.
+// sequencesQuery lists the sequences of the replay's scope that the session
+// can both read and set, named as a statement names them. $1 is a JSON array
+// of the schemas the replay owns, and $2 is true where it owns every schema.
+// Another session may advance a sequence outside the scope, and putting that
+// sequence back would hand the other session's values out twice.
+//
+// The session's own temporary sequences are the replay's whatever the scope.
+// Another session's temporary sequence cannot be read, so it is left out, and
+// so is a sequence in a schema the session has no USAGE on: reading it by
+// name fails with SQLSTATE 42501, and the session's statements cannot name it
+// either. A sequence an extension owns, such as the run id sequence of
+// pg_cron, is the extension's, whose own sessions advance it.
 //
 // The privileges are asked with has_table_privilege, which answers for any
 // relation. The server may evaluate the condition before the relkind filter,
@@ -91,6 +102,10 @@ FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind = 'S'
   AND (c.relpersistence <> 't' OR n.oid = pg_catalog.pg_my_temp_schema())
+  AND ($2::pg_catalog.bool OR n.oid = pg_catalog.pg_my_temp_schema()
+    OR n.nspname IN (SELECT pg_catalog.json_array_elements_text($1::pg_catalog.text::pg_catalog.json)))
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')
   AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
   AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
   AND pg_catalog.has_table_privilege(c.oid, 'UPDATE')`
@@ -125,17 +140,24 @@ WHERE l.locktype = 'advisory' AND l.granted AND l.pid = pg_catalog.pg_backend_pi
 // sequenceReadBatch bounds how many sequences one statement reads.
 const sequenceReadBatch = 200
 
-// readSessionResidue reads the session's residue. A nil sequences lists the
-// sequences first; otherwise the values of those sequences are read.
-func readSessionResidue(ctx context.Context, session migratorext.Queryer, sequences []sequenceRef) (sessionResidue, error) {
-	var residue sessionResidue
-	if sequences == nil {
-		if err := readJSON(ctx, session, sequencesQuery, &residue.sequences); err != nil {
-			return sessionResidue{}, fmt.Errorf("read the session's sequences: %w", err)
-		}
-	} else {
-		residue.sequences = sequences
+// listSequences lists the sequences of scope; see [sequencesQuery].
+func listSequences(ctx context.Context, session migratorext.Queryer, scope migratorext.ResidueScope) ([]sequenceRef, error) {
+	schemas, err := json.Marshal(append(make([]string, 0, len(scope.Schemas)), scope.Schemas...))
+	if err != nil {
+		return nil, err
 	}
+	var sequences []sequenceRef
+	if err := readJSON(ctx, session, sequencesQuery, &sequences,
+		string(schemas), len(scope.Schemas) == 0); err != nil {
+		return nil, fmt.Errorf("read the session's sequences: %w", err)
+	}
+	return sequences, nil
+}
+
+// readSessionResidue reads the session's residue, with the values of
+// sequences.
+func readSessionResidue(ctx context.Context, session migratorext.Queryer, sequences []sequenceRef) (sessionResidue, error) {
+	residue := sessionResidue{sequences: sequences}
 	values, err := readSequenceValues(ctx, session, residue.sequences)
 	if err != nil {
 		return sessionResidue{}, err
@@ -176,10 +198,10 @@ FROM (` + strings.Join(reads, "\nUNION ALL\n") + `) s`
 	return values, nil
 }
 
-// readJSON scans the one JSON value query answers into target.
-func readJSON(ctx context.Context, session migratorext.Queryer, query string, target any) error {
+// readJSON scans the one JSON value query answers, given args, into target.
+func readJSON(ctx context.Context, session migratorext.Queryer, query string, target any, args ...any) error {
 	var document string
-	if err := session.QueryRowContext(ctx, query).Scan(&document); err != nil {
+	if err := session.QueryRowContext(ctx, query, args...).Scan(&document); err != nil {
 		return err
 	}
 	return json.Unmarshal([]byte(document), target)

@@ -679,7 +679,10 @@ these ways:
   `25001`, `2D000` or `55P04`, such as an enum value used in the transaction
   that added it. The transaction rolls back. The replay puts back each
   sequence value, prepared statement and session-level advisory lock the
-  attempt left, and runs the file again without a transaction.
+  attempt left, and runs the file again without a transaction. It puts back
+  only the sequences of the schemas it owns: the one the dev database URL
+  selects, or every schema when the URL selects none, apart from a sequence
+  an extension owns.
 
 The pinned community binary replays every file without a transaction, so it
 accepts these files too. A file that names `-- atlas:txmode file` keeps its

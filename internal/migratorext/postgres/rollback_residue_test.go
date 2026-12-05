@@ -34,7 +34,7 @@ type residueSession struct {
 	failExec string
 	sent     []sentStatement
 	// read are the queries the session answered, in order.
-	read []string
+	read []sentStatement
 }
 
 // sentStatement is a statement the session was sent, with its arguments.
@@ -78,7 +78,7 @@ func (s *residueSession) QueryRowContext(_ context.Context, query string, args .
 	if s.moved {
 		answers = s.after
 	}
-	s.read = append(s.read, query)
+	s.read = append(s.read, sentStatement{SQL: query, Args: args})
 	if s.failRead != "" && strings.Contains(query, s.failRead) {
 		return answerRow{err: errors.New("permission denied")}
 	}
@@ -203,7 +203,7 @@ func TestPostgresRollbackResidue_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			session := &residueSession{before: residueBefore, after: test.after, held: test.held}
 
-			restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session)
+			restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
 			c.Assert(err, qt.IsNil)
 			session.moved = true
 			err = restore(c.Context())
@@ -222,7 +222,7 @@ func TestPostgresRollbackResidue_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		session := &residueSession{before: residueBefore, failRead: "pg_prepared_statements"}
 
-		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session)
+		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
 
 		c.Assert(err, qt.ErrorMatches, `read the session's prepared statements: permission denied`)
 		c.Assert(restore, qt.IsNil)
@@ -239,7 +239,7 @@ func TestPostgresRollbackResidue_FailurePath(t *testing.T) {
 			},
 			failExec: "setval",
 		}
-		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session)
+		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
 		c.Assert(err, qt.IsNil)
 		session.moved = true
 
@@ -258,10 +258,37 @@ func TestPostgresRollbackResidue_ListsWhatTheSessionMayName(t *testing.T) {
 	c := qt.New(t)
 	session := &residueSession{before: residueBefore}
 
-	_, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session)
+	_, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(session.read[0], qt.Contains, "pg_catalog.has_schema_privilege(n.oid, 'USAGE')")
+	c.Assert(session.read[0].SQL, qt.Contains, "pg_catalog.has_schema_privilege(n.oid, 'USAGE')")
+}
+
+// TestPostgresRollbackResidue_ListsTheReplaysScope lists the sequences of the
+// schemas the replay owns, or of every schema where it owns the database.
+// Another session may advance a sequence outside them while a body runs, and
+// putting it back would hand that session's values out twice.
+func TestPostgresRollbackResidue_ListsTheReplaysScope(t *testing.T) {
+	tests := []struct {
+		name     string
+		scope    migratorext.ResidueScope
+		wantArgs []any
+	}{
+		{name: "one schema", scope: migratorext.ResidueScope{Schemas: []string{"dev"}}, wantArgs: []any{`["dev"]`, false}},
+		{name: "every schema", wantArgs: []any{`[]`, true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := &residueSession{before: residueBefore}
+
+			_, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, test.scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(session.read[0].Args, qt.DeepEquals, test.wantArgs)
+			c.Assert(session.read[0].SQL, qt.Contains, "d.deptype = 'e'")
+		})
+	}
 }
 
 // TestRollbackResidue_OnlyPostgreSQLPutsBack holds the other engines of the

@@ -152,10 +152,22 @@ type RollbackSurvivors interface {
 // run to start where the first one did.
 type RollbackResidue interface {
 	// Capture reads session, the session a body is about to run on, before the
-	// body runs. The function it returns, called on the same session after the
-	// body's transaction rolled back, puts back what the body changed there
-	// that the rollback did not undo.
-	Capture(ctx context.Context, session Queryer) (restore func(context.Context) error, err error)
+	// body runs, and reads only what scope says the replay owns. The function
+	// it returns, called on the same session after the body's transaction
+	// rolled back, puts back what the body changed there that the rollback did
+	// not undo.
+	Capture(ctx context.Context, session Queryer, scope ResidueScope) (restore func(context.Context) error, err error)
+}
+
+// ResidueScope is what a replay owns of the database its session is on, and
+// so what a [RollbackResidue] may read and put back. Another session may use
+// the rest of the database while a body runs, and putting back what that
+// session changed would undo its work.
+type ResidueScope struct {
+	// Schemas are the schemas the replay owns, the one a dev database URL
+	// selects. Empty means every schema of the database, as on a dev database
+	// whose URL selects none and whose reset empties every schema.
+	Schemas []string
 }
 
 // Services is what one engine gives the migrator. A nil service, or a false

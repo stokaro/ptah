@@ -179,10 +179,14 @@ A transaction refuses a file in one of these ways:
   back, and the replay runs the file again without one. First it puts back
   what the rollback does not undo: each sequence value the first attempt
   changed, each statement it named with `PREPARE`, and each session-level
-  advisory lock it took. A row the first attempt inserted then takes the same
-  `serial` value the second time, and a later foreign key to it holds. What
-  the attempt released or deallocated is not taken back. A pending file that
-  PostgreSQL refuses this way stays refused.
+  advisory lock it took. It puts back only the sequences of the schema the
+  shadow database URL selects, or of every schema when the URL selects none,
+  and never one that an extension such as `pg_cron` owns, because another
+  session may advance such a sequence while the file runs. A row the first
+  attempt inserted then takes the same `serial` value the second time, and a
+  later foreign key to it holds. What the attempt released or deallocated is
+  not taken back. A pending file that PostgreSQL refuses this way stays
+  refused.
 
 CockroachDB and YugabyteDB do not roll schema changes back with a transaction,
 so the replay does not run a refused file a second time, and the report fails
