@@ -152,11 +152,8 @@ func Check(dialect string, change Change) error {
 	if template(described.Rounding, change) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
 	}
-	rounding, rounds := typechange.EngineOf(described.Comparison).Rounds(held, declared)
-	if typechange.DropsTimeZone(held, declared) && change.Temporal {
-		return nil
-	}
-	if !rounds || rounding.Temporal != change.Temporal {
+	loss, loses := typechange.EngineOf(described.Comparison).Loses(held, declared)
+	if !loses || loss.Temporal != change.Temporal {
 		return fmt.Errorf("%s under %s is not a change that keeps fewer digits after the point", held, declared)
 	}
 	return nil

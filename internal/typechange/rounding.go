@@ -66,3 +66,29 @@ func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 		return Rounding{}, false
 	}
 }
+
+// Loss is a column type change that changes a value the column holds without an
+// error, of a kind a scan of the rows can read: see [Engine.Loses].
+type Loss struct {
+	// Temporal reports a temporal type. False reports a decimal, under a decimal or an
+	// integer.
+	Temporal bool
+}
+
+// Loses reports whether converting a column of oldType to newType changes a value
+// it holds without an error, as this engine reads the two types: the conversion
+// keeps fewer digits after the point ([Engine.Rounds]) or removes a time zone or
+// offset ([DropsTimeZone]).
+//
+// It is the one recognition of such a change. The comparison records what it
+// answers, a saved plan's record is held to it, and a saved plan's statements
+// are read through it, so a change is classified the same way when it is
+// planned, saved and run.
+func (e Engine) Loses(oldType, newType string) (Loss, bool) {
+	rounding, rounds := e.Rounds(oldType, newType)
+	dropsZone := DropsTimeZone(oldType, newType)
+	if !rounds && !dropsZone {
+		return Loss{}, false
+	}
+	return Loss{Temporal: rounding.Temporal || dropsZone}, true
+}
