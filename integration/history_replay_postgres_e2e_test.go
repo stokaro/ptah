@@ -128,6 +128,26 @@ var (
 			"ALTER SEQUENCE items_id_seq RESTART WITH 100;\n",
 		"0000000003_refs.up.sql": "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (100);\n",
 	})
+	// historyReplayCachedSequence takes serial value 1 in the first file from
+	// a sequence that caches 20 values in the session, so the server records
+	// 20 and the session keeps 2 to 20. The refused file takes 2 from the
+	// session, which the rollback leaves the server recording 20 still; the
+	// session's value is what the replay puts back.
+	historyReplayCachedSequence = historyReplayWith(historyReplaySequence, map[string]string{
+		"0000000001_items.up.sql": historyReplaySequence["0000000001_items.up.sql"] +
+			"ALTER SEQUENCE items_id_seq CACHE 20;\nINSERT INTO items (v) VALUES ('sad');\n",
+		"0000000003_refs.up.sql": "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (2);\n",
+	})
+	// historyReplayCacheCrossedSequence caches 3 values, and the refused file
+	// takes three before the enum value, the last from a new block, so the
+	// server records 6 where it recorded 3.
+	historyReplayCacheCrossedSequence = historyReplayWith(historyReplaySequence, map[string]string{
+		"0000000001_items.up.sql": historyReplaySequence["0000000001_items.up.sql"] +
+			"ALTER SEQUENCE items_id_seq CACHE 3;\nINSERT INTO items (v) VALUES ('sad');\n",
+		"0000000002_happy.up.sql": "INSERT INTO items (v) VALUES ('sad'), ('sad'), ('sad');\nALTER TYPE mood ADD VALUE 'happy';\n" +
+			"INSERT INTO items (v) VALUES (('hap' || 'py')::mood);\n",
+		"0000000003_refs.up.sql": "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (2);\n",
+	})
 	historyReplayPrepared = historyReplayWith(historyReplayEnumType, map[string]string{
 		"0000000002_happy.up.sql": "CREATE FUNCTION prepare_6566(take boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN " +
 			"IF take THEN EXECUTE 'PREPARE q AS SELECT 1'; ELSE EXECUTE 'DEALLOCATE q'; END IF; END $$;\n" +
@@ -417,6 +437,25 @@ func TestHistoryReplayPostgresE2E_HappyPath(t *testing.T) {
 		{
 			name:      "a serial value the rollback keeps after a restart, reported",
 			files:     historyReplayRestartedSequence,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(),
+		},
+		{
+			name:      "a serial value the session caches, reported",
+			files:     historyReplayCachedSequence,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(),
+		},
+		{
+			name:        "a serial value the session caches, checked by an up run",
+			files:       historyReplayCachedSequence,
+			applyArgs:   []string{"--tx-mode", "none"},
+			command:     historyReplayUp(),
+			wantPending: 1,
+		},
+		{
+			name:      "serial values past the session's cache, reported",
+			files:     historyReplayCacheCrossedSequence,
 			applyArgs: []string{"--tx-mode", "none"},
 			command:   historyReplayDrift(),
 		},

@@ -29,6 +29,10 @@ import (
 //     and a later file that refers to row 1. Unless the replay sets the
 //     sequence back after the rollback, the second run inserts row 2 and the
 //     later foreign key fails (SQLSTATE 23503).
+//   - cachedSequence: the same history on a sequence that caches 20 values in
+//     the session. The first file takes 1, the refused one 2 from the
+//     session's cache, which the server does not record, and the later file
+//     refers to row 2.
 var (
 	directoryReplayConcurrently = map[string]string{
 		"20260101000000_items.sql": "CREATE TABLE items (id int PRIMARY KEY, name text);\n" +
@@ -44,6 +48,12 @@ var (
 		"20260102000000_happy.sql": "INSERT INTO items (v) VALUES ('sad');\nALTER TYPE mood ADD VALUE 'happy';\n" +
 			"INSERT INTO items (v) VALUES (('hap' || 'py')::mood);\n",
 		"20260103000000_refs.sql": "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (1);\n",
+	}
+	directoryReplayCachedSequence = map[string]string{
+		"20260101000000_items.sql": directoryReplaySequence["20260101000000_items.sql"] +
+			"ALTER SEQUENCE items_id_seq CACHE 20;\nINSERT INTO items (v) VALUES ('sad');\n",
+		"20260102000000_happy.sql": directoryReplaySequence["20260102000000_happy.sql"],
+		"20260103000000_refs.sql":  "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (2);\n",
 	}
 )
 
@@ -86,6 +96,7 @@ var directoryReplayCases = []struct {
 	{name: "CREATE INDEX CONCURRENTLY beside a CREATE TABLE", files: directoryReplayConcurrently, schema: directoryReplayConcurrentlySchema},
 	{name: "an enum value added and used", files: directoryReplayEnumValue, schema: directoryReplayEnumValueSchema},
 	{name: "a serial value taken before the enum value", files: directoryReplaySequence, schema: directoryReplaySequenceSchema},
+	{name: "a serial value the session caches", files: directoryReplayCachedSequence, schema: directoryReplaySequenceSchema},
 }
 
 // TestMigrateDiffReplaysAFileATransactionRefusesE2E_HappyPath replays each

@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/migratorext"
+	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
 )
 
@@ -53,17 +54,39 @@ type sessionResidue struct {
 	locks     []advisoryLock
 }
 
-// sequenceRef names a sequence the session can read and set.
+// sequenceRef names a sequence the session can read and set. Cached reports a
+// sequence that hands a session more than one value at a time (CACHE above
+// 1).
 type sequenceRef struct {
-	OID  int64  `json:"oid"`
-	Name string `json:"name"`
+	OID    int64  `json:"oid"`
+	Name   string `json:"name"`
+	Cached bool   `json:"cached"`
 }
 
-// sequenceValue is a sequence's state as setval takes it back.
+// sequenceValue is a sequence's state as setval takes it back: Last and
+// Called as the server records them, and, for a cached sequence the session
+// has called, the value the session took last, its currval, in Taken.
+//
+// The server records the end of the block of values it handed the session,
+// and the session hands out the rest of the block from memory. Taking one of
+// them changes nothing the server records, and a rollback does not give it
+// back, so for such a sequence the session's value is the one put back.
 type sequenceValue struct {
 	OID    int64 `json:"oid"`
 	Last   int64 `json:"last"`
 	Called bool  `json:"called"`
+	Taken  int64 `json:"-"`
+	// HasTaken reports that Taken holds the session's currval.
+	HasTaken bool `json:"-"`
+}
+
+// setBack is the value and the is_called flag that setval takes v back with,
+// so that the session's next value is the one it was before.
+func (v sequenceValue) setBack() (int64, bool) {
+	if v.HasTaken {
+		return v.Taken, true
+	}
+	return v.Last, v.Called
 }
 
 // readSequence is a sequence as [residueQuery] reads it. Last is nil where
@@ -166,12 +189,14 @@ func readsSequenceData(banner string) bool {
 const residueQuery = `SELECT pg_catalog.json_build_object(
   'sequences', COALESCE((
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
-      'oid', o.oid::pg_catalog.int8, 'name', o.name, 'last', v.last_value, 'called', v.is_called
+      'oid', o.oid::pg_catalog.int8, 'name', o.name, 'cached', o.cached,
+      'last', v.last_value, 'called', v.is_called
     ) ORDER BY o.oid)
     FROM (
-      SELECT c.oid, pg_catalog.format('%I.%I', n.nspname, c.relname) AS name
+      SELECT c.oid, pg_catalog.format('%I.%I', n.nspname, c.relname) AS name, q.seqcache > 1 AS cached
       FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_catalog.pg_sequence q ON q.seqrelid = c.oid
       WHERE c.relkind = 'S'
         AND (c.relpersistence <> 't' OR n.oid = pg_catalog.pg_my_temp_schema())
         AND ($2::pg_catalog.bool OR n.oid = pg_catalog.pg_my_temp_schema()
@@ -218,9 +243,9 @@ const sequenceValuesBefore18 = `(SELECT r.last_value, r.last_value IS NOT NULL A
 // sequenceReadBatch bounds how many sequences one statement reads by name.
 const sequenceReadBatch = 200
 
-// read reads the residue of the session: one statement, and one more for
-// each [sequenceReadBatch] sequences nothing has called on a server before
-// PostgreSQL 18.
+// read reads the residue of the session: one statement, one more for each
+// [sequenceReadBatch] sequences nothing has called on a server before
+// PostgreSQL 18, and one for each cached sequence ([residueReader.readTaken]).
 func (r residueReader) read(ctx context.Context) (sessionResidue, error) {
 	var answer struct {
 		Sequences []readSequence `json:"sequences"`
@@ -248,7 +273,43 @@ func (r residueReader) read(ctx context.Context) (sessionResidue, error) {
 	if err := r.readUncalled(ctx, uncalled, residue.values); err != nil {
 		return sessionResidue{}, err
 	}
+	if err := r.readTaken(ctx, residue.sequences, residue.values); err != nil {
+		return sessionResidue{}, err
+	}
 	return residue, nil
+}
+
+// undefinedCurrval is the SQLSTATE currval answers for a sequence the session
+// has not called: object_not_in_prerequisite_state.
+const undefinedCurrval = "55000"
+
+// readTaken reads the currval of each cached sequence of sequences that the
+// server records as called, one statement each, into values. A sequence the
+// session has not called keeps no Taken. The capture and the restore run
+// outside a transaction, so a refused currval ends nothing.
+//
+// A sequence that caches one value at a time gives the session nothing the
+// server does not record, and needs no read.
+func (r residueReader) readTaken(ctx context.Context, sequences []sequenceRef, values map[int64]sequenceValue) error {
+	for _, sequence := range sequences {
+		value := values[sequence.OID]
+		if !sequence.Cached || !value.Called {
+			continue
+		}
+		err := r.session.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres,
+			"SELECT pg_catalog.currval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass)"),
+			sequence.OID,
+		).Scan(&value.Taken)
+		if state, _ := servercode.Read(err); state == undefinedCurrval {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read the session's value of sequence %s: %w", sequence.Name, err)
+		}
+		value.HasTaken = true
+		values[sequence.OID] = value
+	}
+	return nil
 }
 
 // readUncalled reads last_value and is_called of each of sequences into
@@ -297,11 +358,12 @@ func (r sessionResidue) restore(ctx context.Context, reader residueReader) error
 		if before == current {
 			continue
 		}
+		last, called := before.setBack()
 		if _, err := session.ExecContext(ctx, sqlutil.Rebind(platform.Postgres,
 			"SELECT pg_catalog.setval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, ?, ?)"),
-			sequence.OID, before.Last, before.Called,
+			sequence.OID, last, called,
 		); err != nil {
-			return fmt.Errorf("set sequence %s back to %d: %w", sequence.Name, before.Last, err)
+			return fmt.Errorf("set sequence %s back to %d: %w", sequence.Name, last, err)
 		}
 	}
 	for _, name := range now.prepared {

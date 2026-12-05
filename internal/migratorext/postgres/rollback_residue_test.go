@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"ptah.run/core/dataext"
 	"ptah.run/internal/migratorext"
@@ -21,6 +22,9 @@ import (
 // called are read by name.
 type sessionAnswers struct {
 	sequences, values, prepared, locks string
+	// currval is what currval of a cached sequence answers: its value, or
+	// the server's refusal for a sequence the session has not called.
+	currval any
 }
 
 // residueSession is a PostgreSQL session that answers the reads of the rollback
@@ -67,6 +71,12 @@ func (r answerRow) Scan(dest ...any) error {
 			return fmt.Errorf("unexpected answer %T for a bool", r.value)
 		}
 		*target = value
+	case *int64:
+		value, ok := r.value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected answer %T for an int64", r.value)
+		}
+		*target = value
 	default:
 		return fmt.Errorf("unexpected scan target %T", dest[0])
 	}
@@ -95,6 +105,11 @@ func (s *residueSession) QueryRowContext(_ context.Context, query string, args .
 			answers.sequences, answers.prepared, answers.locks)}
 	case strings.Contains(query, "AS seq,"):
 		return answerRow{value: answers.values}
+	case strings.Contains(query, "pg_catalog.currval("):
+		if refusal, ok := answers.currval.(error); ok {
+			return answerRow{err: refusal}
+		}
+		return answerRow{value: answers.currval}
 	}
 	return answerRow{err: fmt.Errorf("unexpected query %q", query)}
 }
@@ -364,4 +379,105 @@ func TestRollbackResidue_OnlyPostgreSQLPutsBack(t *testing.T) {
 	c.Assert(postgres.CockroachDB().RollbackResidue, qt.IsNil)
 	c.Assert(postgres.YugabyteDB().RollbackResidue, qt.IsNil)
 	c.Assert(postgres.Postgres().RollbackResidue, qt.IsNotNil)
+}
+
+// residueCachedSequence is a sequence that caches 20 values in a session, as
+// the server records it once the session or another took the block 1 to 20.
+const residueCachedSequence = `[{"oid": 16384, "name": "public.items_id_seq", "cached": true, "last": 20, "called": true}]`
+
+// currvalUndefined is the server's answer to currval of a sequence the
+// session has not called.
+var currvalUndefined = &pgconn.PgError{Severity: "ERROR", Code: "55000", Message: `currval of sequence "items_id_seq" is not yet defined in this session`}
+
+// TestPostgresRollbackResidueOfACachedSequence_HappyPath puts back a sequence
+// that caches values in the session. The server records the end of the
+// session's block, and a value the first run takes from the block changes
+// nothing it records. Without the session's currval the replay sees no change,
+// the second run takes the next value of the block, and a later foreign key
+// to the value the first run took fails (SQLSTATE 23503).
+func TestPostgresRollbackResidueOfACachedSequence_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		before   any
+		after    sessionAnswers
+		wantSent []sentStatement
+	}{
+		{
+			name:   "the session took a value from its block",
+			before: int64(1),
+			after: sessionAnswers{
+				sequences: residueCachedSequence, prepared: residueKeep, locks: residueLock7, currval: int64(2),
+			},
+			wantSent: []sentStatement{{
+				SQL:  "SELECT pg_catalog.setval($1::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, $2, $3)",
+				Args: []any{int64(16384), int64(1), true},
+			}},
+		},
+		{
+			name:   "the session took values past its block",
+			before: int64(1),
+			after: sessionAnswers{
+				sequences: `[{"oid": 16384, "name": "public.items_id_seq", "cached": true, "last": 40, "called": true}]`,
+				prepared:  residueKeep, locks: residueLock7, currval: int64(21),
+			},
+			wantSent: []sentStatement{{
+				SQL:  "SELECT pg_catalog.setval($1::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, $2, $3)",
+				Args: []any{int64(16384), int64(1), true},
+			}},
+		},
+		{
+			name:   "the session had not called the sequence",
+			before: currvalUndefined,
+			after: sessionAnswers{
+				sequences: `[{"oid": 16384, "name": "public.items_id_seq", "cached": true, "last": 40, "called": true}]`,
+				prepared:  residueKeep, locks: residueLock7, currval: int64(21),
+			},
+			wantSent: []sentStatement{{
+				SQL:  "SELECT pg_catalog.setval($1::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, $2, $3)",
+				Args: []any{int64(16384), int64(20), true},
+			}},
+		},
+		{
+			name:   "the session took nothing",
+			before: int64(1),
+			after: sessionAnswers{
+				sequences: residueCachedSequence, prepared: residueKeep, locks: residueLock7, currval: int64(1),
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := &residueSession{
+				before: sessionAnswers{
+					sequences: residueCachedSequence, prepared: residueKeep, locks: residueLock7, currval: test.before,
+				},
+				after: test.after,
+			}
+
+			restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
+			c.Assert(err, qt.IsNil)
+			session.moved = true
+			err = restore(c.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(session.sent, qt.DeepEquals, test.wantSent)
+		})
+	}
+}
+
+// TestPostgresRollbackResidueOfACachedSequence_FailurePath refuses the capture
+// when currval fails for a reason other than a sequence the session has not
+// called: the replay would put the sequence back to a value it did not read.
+func TestPostgresRollbackResidueOfACachedSequence_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	session := &residueSession{before: sessionAnswers{
+		sequences: residueCachedSequence, prepared: residueKeep, locks: residueLock7,
+		currval: &pgconn.PgError{Severity: "ERROR", Code: "42501", Message: "permission denied for sequence items_id_seq"},
+	}}
+
+	restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
+
+	c.Assert(err, qt.ErrorMatches, `read the session's value of sequence public\.items_id_seq: ERROR: permission denied for sequence items_id_seq \(SQLSTATE 42501\)`)
+	c.Assert(restore, qt.IsNil)
 }

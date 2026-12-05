@@ -184,9 +184,14 @@ A transaction refuses a file in one of these ways:
   and never one that an extension such as `pg_cron` owns, because another
   session may advance such a sequence while the file runs. A row the first
   attempt inserted then takes the same `serial` value the second time, and a
-  later foreign key to it holds. What the attempt released or deallocated is
-  not taken back. A pending file that PostgreSQL refuses this way stays
-  refused.
+  later foreign key to it holds. That includes a sequence with `CACHE` above 1,
+  whose values the session hands out from memory and the server does not
+  record: the replay reads the session's `currval` and assumes the session
+  still holds the rest of its block. An `ALTER SEQUENCE` on that sequence, run
+  on the same session after it took the value, drops the block, and nothing the
+  replay can read shows it, so the second attempt then takes a value the apply
+  did not. What the attempt released or deallocated is not taken back. A pending
+  file that PostgreSQL refuses this way stays refused.
 
 CockroachDB and YugabyteDB do not roll schema changes back with a transaction,
 so the replay does not run a refused file a second time, and the report fails

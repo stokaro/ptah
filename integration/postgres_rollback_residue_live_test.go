@@ -77,6 +77,29 @@ func TestPostgresRollbackResidueLive_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(residueValue(c, database, "SELECT nextval('s')"), qt.Equals, int64(2))
 		})
+		t.Run(engine.String()+"/a cached sequence the session took a value of, which it takes more of", func(t *testing.T) {
+			c := qt.New(t)
+			database := newHistoryReplayDatabase(c, engine, "residue")
+			execEach(c, database, "CREATE SEQUENCE s CACHE 20")
+
+			err := captureAndRestoreResidueAfter(c, database, migratorext.ResidueScope{},
+				func(session *dbschema.DatabaseConnection) { advanceOnSession(c, session, "s", 1) },
+				func(session *dbschema.DatabaseConnection) { advanceOnSession(c, session, "s", 2) })
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(residueValue(c, database, "SELECT nextval('s')"), qt.Equals, int64(2))
+		})
+		t.Run(engine.String()+"/a cached sequence another session called, which the session advances", func(t *testing.T) {
+			c := qt.New(t)
+			database := newHistoryReplayDatabase(c, engine, "residue")
+			execEach(c, database, "CREATE SEQUENCE s CACHE 20", "SELECT nextval('s')")
+
+			err := captureAndRestoreResidue(c, database, migratorext.ResidueScope{},
+				func(session *dbschema.DatabaseConnection) { advanceOnSession(c, session, "s", 2) })
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(residueValue(c, database, "SELECT nextval('s')"), qt.Equals, int64(21))
+		})
 		t.Run(engine.String()+"/a sequence an extension owns, which another session advances", func(t *testing.T) {
 			c := qt.New(t)
 			database := newHistoryReplayDatabase(c, engine, "residue")
@@ -126,11 +149,24 @@ func captureAndRestoreResidue(
 	between func(session *dbschema.DatabaseConnection),
 ) error {
 	c.Helper()
+	return captureAndRestoreResidueAfter(c, databaseURL, scope, func(*dbschema.DatabaseConnection) {}, between)
+}
+
+// captureAndRestoreResidueAfter is [captureAndRestoreResidue] on a session
+// that prepare ran on first.
+func captureAndRestoreResidueAfter(
+	c *qt.C,
+	databaseURL string,
+	scope migratorext.ResidueScope,
+	prepare, between func(session *dbschema.DatabaseConnection),
+) error {
+	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(c.Context(), databaseURL)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 	var restored error
 	c.Assert(conn.WithSession(c.Context(), func(session *dbschema.DatabaseConnection) error {
+		prepare(session)
 		scope.ServerVersion = session.Info().Version
 		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, scope)
 		c.Assert(err, qt.IsNil)

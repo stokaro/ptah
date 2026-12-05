@@ -682,7 +682,10 @@ these ways:
   attempt left, and runs the file again without a transaction. It puts back
   only the sequences of the schemas it owns: the one the dev database URL
   selects, or every schema when the URL selects none, apart from a sequence
-  an extension owns.
+  an extension owns. A sequence with `CACHE` above 1 goes back to the
+  session's `currval`. [How each applied migration
+  replays](../../versioned/drift/#how-each-applied-migration-replays) names
+  the history that defeats it.
 
 The pinned community binary replays every file without a transaction, so it
 accepts these files too. A file that names `-- atlas:txmode file` keeps its
