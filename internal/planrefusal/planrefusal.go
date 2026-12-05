@@ -154,8 +154,9 @@ type RoundedValue struct {
 // RoundedValuesError is the refusal of a plan that would convert a column to a
 // type that keeps less of a value: a decimal with a lower scale or under an
 // integer, a temporal type with a lower fractional-second precision, a number
-// under a floating-point type with fewer significant digits, a timestamp under
-// a date, or an array of any of these, while the table holds a value the new
+// under a floating-point type with fewer significant digits, a floating-point
+// number under a decimal or an integer, a timestamp under a date, or an array
+// of any of these, while the table holds a value the new
 // type has no room for. The server rounds or cuts each such value without an
 // error, so the refusal is raised before any statement runs. A value the new
 // type cannot hold at all is refused the same way, with the server's error.

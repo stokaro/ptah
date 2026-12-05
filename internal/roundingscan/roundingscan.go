@@ -4,10 +4,11 @@
 //
 // A decimal given a lower scale, a decimal under an integer, a temporal column
 // given a lower fractional-second precision, a number under a floating-point
-// type that keeps fewer significant digits, and a timestamp under a date are
-// converted by most servers without an error: each value is stored rounded or
-// cut to what the new type keeps. An array of such values is converted element
-// by element. The comparison marks such a change
+// type that keeps fewer significant digits, a floating-point number under a
+// decimal or an integer, and a timestamp under a date are converted by most
+// servers without an error: each value is stored rounded or cut to what the new
+// type keeps. An array of such values is converted element by element. The
+// comparison marks such a change
 // ([difftypes.ColumnDiff.Rounding]) and [typechange.Engine.Loses] says which
 // kind it is; this package counts the rows whose value the server's own CAST
 // to the declared type changes, with the condition the dialect descriptor
@@ -309,7 +310,8 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && loss.Kind == typechange.LossTimeZone:
 		return rules.Arrays
-	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay:
+	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
+		loss.Kind == typechange.LossFixedPoint:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -632,9 +634,11 @@ type Wording struct {
 }
 
 // WordingOf is how a message names what change takes from a value on dialect
-// ([Loss]). A change the engine does not read as a loss, or one on a dialect
-// nobody registered, is named by its zone where it removes one, and by its
-// digits after the point otherwise.
+// ([Loss]). A float under a decimal or an integer is named by its digits after
+// the point, which is what the declared type keeps fewer of. A change the
+// engine does not read as a loss, or one on a dialect nobody registered, is
+// named by its zone where it removes one, and by its digits after the point
+// otherwise.
 func WordingOf(dialect string, change Change) Wording {
 	loss, loses := Loss(dialect, change)
 	if !loses && change.DropsTimeZone() {

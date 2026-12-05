@@ -739,9 +739,9 @@ scope.
 
 A column type change that keeps less of a value, such as a decimal with a lower
 scale, a timestamp with a lower fractional-second precision, a decimal under a
-floating-point type with fewer significant digits, a timestamp under a date, or on
-the PostgreSQL family an array of these, is converted by most servers without an
-error: each stored value is rounded or cut.
+floating-point type with fewer significant digits, a float under a decimal or an
+integer, a timestamp under a date, or on the PostgreSQL family an array of these,
+is converted by most servers without an error: each stored value is rounded or cut.
 `ptah migrations generate` reads the rows of the database it compares with and
 refuses while a row would change; see
 [a change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
@@ -754,10 +754,10 @@ rounds or cuts values carries one check for each such column, above the statemen
 ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1);
 ```
 
-The assertion compares the server's own `CAST` with the stored value. For a float,
-a date or an array, it reads the converted value back in the type the column holds,
-and the comment names what the change takes: fewer significant digits or the time
-of day. With
+The assertion compares the server's own `CAST` with the stored value. For a change
+to or from a float, to a date, or of an array, it reads the converted value back in
+the type the column holds, and the comment names what the change takes: fewer
+digits after the point, fewer significant digits or the time of day. With
 `--replay`, generation scans forward conversions on the dev database the directory
 was replayed on, which holds only the rows the migrations insert. Each direction's
 check reads the database the file runs on.

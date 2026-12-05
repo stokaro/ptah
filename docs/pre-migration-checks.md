@@ -34,9 +34,11 @@ Keys:
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
   direction whose column type change rounds or cuts the values it converts:
-  fewer digits after the point, fewer significant digits under a floating-point
-  type, no time of day under a date, or an array of these. Its assertion reads
-  a float, a date or an array back in the type the column holds. A run
+  fewer digits after the point, including a float under a decimal or an
+  integer, fewer significant digits under a floating-point type, no time of day
+  under a date, or an array of these. Its assertion reads a value converted to
+  or from a float, a value under a date, or an array back in the type the
+  column holds. A run
   asked to round the values (`--allow-value-rounding` on `ptah migrations up` or
   `ptah migrations down`, `PTAH_ALLOW_VALUE_ROUNDING=1` on `ptah-compat migrate apply`
   or `ptah-compat migrate down`) skips this kind and `time-zone-loss`

@@ -2948,8 +2948,9 @@ size or a precision on one side only, or that names `real` or `float`, each of w
 four bytes on one engine and eight on another.
 
 `ColumnDiff.Rounding` describes a forward conversion that changes a value without
-an error: fewer digits after the point, fewer significant digits under a
-floating-point type, no time of day under a date, or no time zone, and on the
+an error: fewer digits after the point, including a float under a decimal or an
+integer, fewer significant digits under a floating-point type, no time of day
+under a date, or no time zone, and on the
 PostgreSQL family an array whose elements change that way. `ReverseRounding`
 records the reverse conversion independently; a widening can have only
 `ReverseRounding`, since new values can need more digits when it is rolled back.

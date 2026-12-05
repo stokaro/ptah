@@ -44,8 +44,9 @@ func TestChecked_HappyPath(t *testing.T) {
 
 // TestChecked_NamesWhatTheChangeTakes writes, for each kind of loss, the comment
 // that names it and the kind of check that guards it: a float keeps fewer
-// significant digits, a date removes the time of day, and an array that removes a
-// zone is a time-zone-loss check like a scalar one.
+// significant digits, a float under a decimal keeps fewer digits after the point,
+// a date removes the time of day, and an array that removes a zone is a
+// time-zone-loss check like a scalar one.
 func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -59,6 +60,14 @@ func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
 -- +ptah check kind=rounded-values name="prices.ratio" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" ` +
 				`WHERE CAST(""ratio"" AS numeric) IS DISTINCT FROM CAST(CAST(""ratio"" AS double precision) AS numeric)) ` +
 				`THEN 0 ELSE 1 END"
+`},
+		{"a float under a decimal",
+			roundingscan.Change{Table: "prices", Column: "ratio", HeldType: "double precision", DeclaredType: "numeric(20,9)"},
+			`-- column "ratio" of table "prices" goes from double precision to numeric(20,9), which keeps fewer digits ` +
+				`after the point; the check refuses the migration while a row holds a value the server would round or cut
+-- +ptah check kind=rounded-values name="prices.ratio" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" ` +
+				`WHERE CAST(""ratio"" AS double precision) IS DISTINCT FROM CAST(CAST(""ratio"" AS numeric(20,9)) AS double ` +
+				`precision)) THEN 0 ELSE 1 END"
 `},
 		{"a timestamp under a date",
 			roundingscan.Change{Table: "events", Column: "day", HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},

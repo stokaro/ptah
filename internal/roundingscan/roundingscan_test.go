@@ -112,8 +112,9 @@ func TestCondition_HappyPath(t *testing.T) {
 }
 
 // roundTrips are the changes whose loss shows when the converted value is read back
-// in the type the column holds: a number under a floating-point type, a timestamp
-// under a date, and on the PostgreSQL family an array, element by element. Each
+// in the type the column holds: a number under a floating-point type, a float under
+// a decimal or an integer, a timestamp under a date, and on the PostgreSQL family
+// an array, element by element. Each
 // engine reads the value back in its own domain: PostgreSQL in the held type with
 // no size, MySQL and SQL Server an integer as a decimal wide enough for the float,
 // ClickHouse in the held type with its arguments. An array that removes a zone
@@ -184,6 +185,24 @@ var roundTrips = []struct {
 	{"ClickHouse a DateTime64 under a date", "clickhouse",
 		roundingscan.Change{HeldType: "DateTime64(6, 'UTC')", DeclaredType: "Date", Temporal: true},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Date) AS DateTime64(6, 'UTC'))"},
+	{"PostgreSQL double precision under a decimal", "postgres",
+		roundingscan.Change{HeldType: "double precision", DeclaredType: "numeric(20,9)"},
+		`CAST("c" AS double precision) IS DISTINCT FROM CAST(CAST("c" AS numeric(20,9)) AS double precision)`},
+	{"PostgreSQL real under an integer", "postgres",
+		roundingscan.Change{HeldType: "real", DeclaredType: "integer"},
+		`CAST("c" AS real) IS DISTINCT FROM CAST(CAST("c" AS integer) AS real)`},
+	{"MySQL DOUBLE under a decimal", "mysql",
+		roundingscan.Change{HeldType: "double", DeclaredType: "DECIMAL(20,9)"},
+		"`c` <> CAST(CAST(`c` AS DECIMAL(20,9)) AS DOUBLE)"},
+	{"MariaDB FLOAT under an integer", "mariadb",
+		roundingscan.Change{HeldType: "float", DeclaredType: "int"},
+		"`c` <> CAST(CAST(`c` AS SIGNED) AS FLOAT)"},
+	{"SQL Server float under a decimal", "sqlserver",
+		roundingscan.Change{HeldType: "FLOAT", DeclaredType: "DECIMAL(20,9)"},
+		"CAST([c] AS FLOAT) <> CAST(CAST([c] AS DECIMAL(20,9)) AS FLOAT)"},
+	{"ClickHouse Float64 under a decimal", "clickhouse",
+		roundingscan.Change{HeldType: "Float64", DeclaredType: "Decimal(20, 9)"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Decimal(20, 9)) AS Float64)"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the

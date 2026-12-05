@@ -31,8 +31,9 @@ type Rounding struct {
 //
 // It answers within one kind of type: two decimals, a decimal and an integer, or two
 // temporal types whose values are made of the same fields. A timestamp under a date
-// loses its time of day, and a decimal under a float keeps fewer significant digits
-// rather than a lower scale, so neither is a rounding here; [Engine.Loses] reads both.
+// loses its time of day, a decimal under a float keeps fewer significant digits rather
+// than a lower scale, and a float under a decimal has no scale to lower, so none is a
+// rounding here; [Engine.Loses] reads each.
 // A type whose digits neither its spelling nor the engine states is not a rounding
 // either, and neither is an array: what the question is asked of is a value, and an
 // array holds several. [Engine.Loses] reads an array by its elements.
@@ -92,6 +93,12 @@ const (
 	LossTimeOfDay
 	// LossTimeZone is a time zone or offset removed ([DropsTimeZone]).
 	LossTimeZone
+	// LossFixedPoint is a floating-point number under a decimal or an
+	// integer, which keeps a fixed number of digits after the point. A float
+	// holds values no such scale keeps, such as 0.1234567890123 under
+	// numeric(20,9) or 1.5 under an integer, so whether a value changes
+	// depends on the value rather than on the two types.
+	LossFixedPoint
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -112,7 +119,8 @@ type Loss struct {
 // Loses reports whether converting a column of oldType to newType changes a value
 // it holds without an error, as this engine reads the two types, and what it
 // takes from the value: digits after the point ([Engine.Rounds]), significant
-// digits, the time of day, or a time zone or offset ([DropsTimeZone]). A change
+// digits, the time of day, a time zone or offset ([DropsTimeZone]), or the
+// digits a fixed scale has no room for under a floating-point type. A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
 // types are arrays.
@@ -147,6 +155,9 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	}
 	if e.fewerSignificantDigits(oldType, newType) {
 		return Loss{Kind: LossSignificantDigits}, true
+	}
+	if e.floatUnderFixedPoint(oldType, newType) {
+		return Loss{Kind: LossFixedPoint}, true
 	}
 	return Loss{}, false
 }
@@ -189,4 +200,20 @@ func (e Engine) fewerSignificantDigits(oldType, newType string) bool {
 	old, oldOK := numericOf(pair.oldRaw, pair.old, &e)
 	updated, newOK := numericOf(pair.newRaw, pair.updated, &e)
 	return oldOK && newOK && updated.kind == numericFloat && numericNarrows(old, updated)
+}
+
+// floatUnderFixedPoint reports a floating-point type under a decimal or an
+// integer. Measured on PostgreSQL 19, 0.1234567890123 reads 0.123456789 under
+// numeric(20,9), 1.5 and 2.5 both read 2 under integer, and a real 2.75 reads
+// 2.8 under numeric(6,1), each without an error. MySQL's FLOAT(10,2) reads as
+// the decimal its digits describe and is left out: CAST has no spelling for it.
+func (e Engine) floatUnderFixedPoint(oldType, newType string) bool {
+	pair, ok := elementSpecs(oldType, newType)
+	if !ok {
+		return false
+	}
+	old, oldOK := numericOf(pair.oldRaw, pair.old, &e)
+	updated, newOK := numericOf(pair.newRaw, pair.updated, &e)
+	fixed := updated.kind == numericInteger || (updated.kind == numericDecimal && pair.updated.kind == "decimal")
+	return oldOK && newOK && old.kind == numericFloat && fixed
 }

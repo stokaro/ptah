@@ -1311,7 +1311,7 @@ type PlanRounding struct {
 	// HeldType is the type the database held, as its catalog spells it, and
 	// DeclaredType the type the plan converts the column to, as the plan's
 	// statement spells it. A fractional scan converts each value to DeclaredType,
-	// and a scan for fewer significant digits or no time of day reads the
+	// and a scan of another loss of digits or of the time of day reads the
 	// converted value back in HeldType; a time-zone-loss scan counts non-NULL
 	// values without converting them. The two types say which scan runs.
 	HeldType     string `json:"held_type"`

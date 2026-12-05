@@ -2247,7 +2247,8 @@ type ColumnDiff struct {
 	// integer, lower fractional-second precision, an interval ending at a
 	// coarser field), fewer significant digits (a number under a
 	// floating-point type whose mantissa is shorter than the number's
-	// digits), or no time of day (a zone-free timestamp under a date). A
+	// digits, or a floating-point number under a decimal or an integer), or
+	// no time of day (a zone-free timestamp under a date). A
 	// zone-free type loses an offset or the unambiguous instant a zoned type
 	// holds even when its digits fit. An array whose element type changes
 	// this way is set too, on an engine whose arrays have element types. It is
