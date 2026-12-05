@@ -198,3 +198,41 @@ func TestSchemaApplyReadsTheSelectedDatabaseCharsetAliasE2E(t *testing.T) {
 		}
 	}
 }
+
+// TestSchemaApplyReadsTheSelectedDatabaseCharsetAliasUnderAScopeE2E plans the
+// same declaration on a MariaDB session whose old_mode leaves out
+// UTF8_IS_UTF8MB3, where utf8 names utf8mb4. The database holds utf8mb3, so
+// the plan alters it, with and without --exclude; the whole database also
+// drops x, which the declaration leaves out. A scoped read that loses
+// what the server says utf8 names reads the alias as utf8mb3 and reports the
+// schema synced.
+func TestSchemaApplyReadsTheSelectedDatabaseCharsetAliasUnderAScopeE2E(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope []string
+	}{
+		{name: "the whole database"},
+		{name: "an exclusion", scope: []string{"--exclude", "x"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, dbtarget.MariaDBAdmin)
+			name, database := scratch.builtAs(c, "charset_alias_scope", "ALTER DATABASE CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci; "+
+				"CREATE TABLE t (id int PRIMARY KEY); CREATE TABLE x (id int PRIMARY KEY);")
+			// The scratch URL carries no query, and the driver sets each
+			// parameter it does not know as a session variable.
+			session := database + "?old_mode=%27NO_PROGRESS_INFO%27"
+			file := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(file, fmt.Appendf(nil, selectedDatabaseAliasHCL, name), 0o600), qt.IsNil)
+			args := append([]string{"schema", "apply", "-u", session, "--to", "file://" + filepath.ToSlash(file), "--dry-run"}, test.scope...)
+
+			planned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()}, args...)
+
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "ALTER DATABASE", historyComment(planned))
+			defaults, _ := scratch.databaseDefaults(c, name)
+			c.Assert(defaults, qt.Equals, "utf8mb3 utf8mb3_general_ci")
+		})
+	}
+}
