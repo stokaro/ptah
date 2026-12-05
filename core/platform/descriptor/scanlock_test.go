@@ -24,6 +24,9 @@ func TestNewRegistry_ScanLock_HappyPath(t *testing.T) {
 		{name: "no lock", lock: descriptor.ScanLock{}},
 		{name: "a lock the transaction ends", lock: descriptor.ScanLock{Table: "LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"}},
 		{name: "a session lock and its release", lock: descriptor.ScanLock{Table: "LOCK TABLES {table} WRITE", Release: "UNLOCK TABLES"}},
+		{name: "one statement for every table", lock: descriptor.ScanLock{
+			Table: "{table} WRITE", Tables: "LOCK TABLES {tables}", Release: "UNLOCK TABLES",
+		}},
 		{name: "no lock and why", lock: descriptor.ScanLock{Absent: "the engine has no table lock"}},
 	}
 	for _, test := range tests {
@@ -51,6 +54,17 @@ func TestNewRegistry_ScanLock_FailurePath(t *testing.T) {
 			name: "a lock that names no table",
 			lock: descriptor.ScanLock{Table: "LOCK TABLE t IN SHARE MODE"},
 			want: `invalid dialect descriptor: dialect "alpha": the scan lock "LOCK TABLE t IN SHARE MODE" has no {table}`,
+		},
+		{
+			name: "a statement for every table without the entry of one",
+			lock: descriptor.ScanLock{Tables: "LOCK TABLES {tables}", Release: "UNLOCK TABLES"},
+			want: `invalid dialect descriptor: dialect "alpha": the scan lock states a statement for every table ` +
+				`"LOCK TABLES {tables}" and no entry for one`,
+		},
+		{
+			name: "a statement for every table that names none",
+			lock: descriptor.ScanLock{Table: "{table} WRITE", Tables: "LOCK TABLES t WRITE", Release: "UNLOCK TABLES"},
+			want: `invalid dialect descriptor: dialect "alpha": the scan lock "LOCK TABLES t WRITE" has no {tables}`,
 		},
 		{
 			name: "a release without a lock",

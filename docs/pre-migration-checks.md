@@ -118,7 +118,9 @@ writers out until the conversion has run, so a row written after the first
 evaluation cannot reach the conversion unread. PostgreSQL and SQL Server take
 the lock at the start of the migration's transaction, or in a transaction of
 the converting statement's own when the file runs without one. MySQL and
-MariaDB take `LOCK TABLES ... WRITE` around the converting statement alone.
+MariaDB take `LOCK TABLES ... WRITE` around the converting statement alone, on
+every table it converts in one statement, since a second `LOCK TABLES` releases
+the locks of the first.
 CockroachDB, YugabyteDB and ClickHouse have no such lock: the check is
 evaluated again right before the statement without one, and the run warns,
 naming each table and the reason.
