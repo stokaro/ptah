@@ -19,10 +19,10 @@ import (
 // timestamp put under a date change a value with no scale of the held type
 // lowered, and every engine below still converts them without an error: the
 // first is stored as the nearest float, the second rounded or cut to the
-// decimal's scale, the third keeps only its date. On the PostgreSQL family an
-// array is converted element by element, so an array of such a type loses what
-// its element loses. These runs drive the shipped binary against each server
-// and read the stored values back.
+// decimal's scale, the third keeps only its date. On the PostgreSQL family and
+// ClickHouse an array is converted element by element, and on ClickHouse a Map
+// and a Tuple are too, so each loses what its elements lose. These runs drive
+// the shipped binary against each server and read the stored values back.
 //
 // Rows 1 to 3 hold values with more significant digits than a float keeps, a
 // float with more digits after the point than the decimal, a time of day, and
@@ -217,33 +217,38 @@ var lossEngines = []roundingEngine{
 		server: server{engine: dbtarget.ClickHouse, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s` SYNC"}},
 		table: "CREATE TABLE prices (id Int32, share Float64, ratio Decimal(20, 9), big Int64, at DateTime64(6), " +
 			"maybe Nullable(Float64), part Nullable(Decimal(20, 9)), day Nullable(DateTime64(6)), " +
-			"amounts Array(Nullable(Decimal(8, 3))), grid Array(Array(Decimal(8, 3)))) ENGINE = MergeTree ORDER BY id",
+			"amounts Array(Nullable(Decimal(8, 3))), grid Array(Array(Decimal(8, 3))), quotes Map(String, Nullable(Decimal(8, 3))), " +
+			"pair Tuple(a Decimal(8, 3), b String)) ENGINE = MergeTree ORDER BY id",
 		desired: "CREATE TABLE prices (id Int32, share Decimal(8, 1), ratio Float64, big Float32, at Date, " +
 			"maybe Nullable(Decimal(8, 1)), part Nullable(Float64), day Nullable(Date), " +
-			"amounts Array(Nullable(Decimal(8, 1))), grid Array(Array(Decimal(8, 1)))) ENGINE = MergeTree ORDER BY id;\n",
+			"amounts Array(Nullable(Decimal(8, 1))), grid Array(Array(Decimal(8, 1))), quotes Map(String, Nullable(Decimal(8, 1))), " +
+			"pair Tuple(a Decimal(8, 1), b String)) ENGINE = MergeTree ORDER BY id;\n",
 		digits: "INSERT INTO prices VALUES " +
 			"(1, 0.25, 1234567890.123456789, 16777217, '2024-01-01 10:00:00.5', 0.25, 1234567890.123456789, '2024-01-01 10:00:00.5', " +
-			"[1234.567, NULL], [[1.25]]), " +
-			"(2, -1234.56, -9876543210.987654321, 123456789012345678, '2024-01-01 23:59:59.5', NULL, NULL, NULL, [], []), " +
+			"[1234.567, NULL], [[1.25]], {'a': 1234.567, 'b': NULL}, (1.234, 'x')), " +
+			"(2, -1234.56, -9876543210.987654321, 123456789012345678, '2024-01-01 23:59:59.5', NULL, NULL, NULL, [], [], {}, (2, 'y')), " +
 			"(3, 0.001, 12345678.123456789, -16777217, '1969-12-31 23:59:59.5', 0.001, 12345678.123456789, '2024-01-02 12:00:00', " +
-			"[0.001], [[], [2.555]]), " +
-			"(4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]])",
-		fits: "INSERT INTO prices VALUES (4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]])",
+			"[0.001], [[], [2.555]], {'c': 0.001}, (0.001, 'w')), " +
+			"(4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]], {'a': 1.5, 'b': NULL}, " +
+			"(1.5, 'z'))",
+		fits: "INSERT INTO prices VALUES (4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]], " +
+			"{'a': 1.5, 'b': NULL}, (1.5, 'z'))",
 		readBack: "SELECT arrayStringConcat(groupArray(concat(toString(share), '|', toString(ratio), '|', toString(big), '|', toString(at), '|', " +
 			"ifNull(toString(maybe), 'NULL'), '|', ifNull(toString(part), 'NULL'), '|', ifNull(toString(day), 'NULL'), '|', " +
-			"toString(amounts), '|', toString(grid))), ',') " +
+			"toString(amounts), '|', toString(grid), '|', toString(quotes), '|', toString(pair))), ',') " +
 			"FROM (SELECT * FROM prices ORDER BY id)",
 		held: "0.25|1234567890.123456789|16777217|2024-01-01 10:00:00.500000|0.25|1234567890.123456789|2024-01-01 10:00:00.500000|" +
-			"[1234.567,NULL]|[[1.25]]," +
-			"-1234.56|-9876543210.987654321|123456789012345678|2024-01-01 23:59:59.500000|NULL|NULL|NULL|[]|[]," +
+			"[1234.567,NULL]|[[1.25]]|{'a':1234.567,'b':NULL}|(1.234,'x')," +
+			"-1234.56|-9876543210.987654321|123456789012345678|2024-01-01 23:59:59.500000|NULL|NULL|NULL|[]|[]|{}|(2,'y')," +
 			"0.001|12345678.123456789|-16777217|1969-12-31 23:59:59.500000|0.001|12345678.123456789|2024-01-02 12:00:00.000000|" +
-			"[0.001]|[[],[2.555]]," +
-			"1.5|1.5|7|2024-01-01 00:00:00.000000|1.5|1.5|2024-01-01 00:00:00.000000|[1.5,NULL]|[[1.5]]",
-		fitted: "1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]",
-		rounded: "0.2|1234567890.1234567|16777216|2024-01-01|0.2|1234567890.1234567|2024-01-01|[1234.5,NULL]|[[1.2]]," +
-			"-1234.5|-9876543210.987656|123456790000000000|2024-01-01|NULL|NULL|NULL|[]|[]," +
-			"0|12345678.123456787|-16777216|2149-06-06|0|12345678.123456787|2024-01-02|[0]|[[],[2.5]]," +
-			"1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]",
+			"[0.001]|[[],[2.555]]|{'c':0.001}|(0.001,'w')," +
+			"1.5|1.5|7|2024-01-01 00:00:00.000000|1.5|1.5|2024-01-01 00:00:00.000000|[1.5,NULL]|[[1.5]]|{'a':1.5,'b':NULL}|(1.5,'z')",
+		fitted: "1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]|{'a':1.5,'b':NULL}|(1.5,'z')",
+		rounded: "0.2|1234567890.1234567|16777216|2024-01-01|0.2|1234567890.1234567|2024-01-01|[1234.5,NULL]|[[1.2]]|" +
+			"{'a':1234.5,'b':NULL}|(1.2,'x')," +
+			"-1234.5|-9876543210.987656|123456790000000000|2024-01-01|NULL|NULL|NULL|[]|[]|{}|(2,'y')," +
+			"0|12345678.123456787|-16777216|2149-06-06|0|12345678.123456787|2024-01-02|[0]|[[],[2.5]]|{'c':0}|(0,'w')," +
+			"1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]|{'a':1.5,'b':NULL}|(1.5,'z')",
 		refused: []string{
 			`column "share" of table "prices" from Float64 to Decimal(8, 1), where 3 rows hold values ` + fewerDigits,
 			`column "at" of table "prices" from DateTime64(6) to Date, where 3 rows hold values ` + noTimeOfDay,
@@ -254,6 +259,10 @@ var lossEngines = []roundingEngine{
 			`column "day" of table "prices" from DateTime64(6) to Date, where 2 rows hold values ` + noTimeOfDay,
 			`column "amounts" of table "prices" from Array(Nullable(Decimal(8, 3))) to Array(Nullable(Decimal(8, 1))), where 2 rows hold values ` + fewerDigits,
 			`column "grid" of table "prices" from Array(Array(Decimal(8, 3))) to Array(Array(Decimal(8, 1))), where 2 rows hold values ` + fewerDigits,
+			`column "quotes" of table "prices" from Map(String, Nullable(Decimal(8, 3))) to Map(String, Nullable(Decimal(8, 1))), ` +
+				`where 2 rows hold values ` + fewerDigits,
+			`column "pair" of table "prices" from Tuple(a Decimal(8, 3), b String) to Tuple(a Decimal(8, 1), b String), ` +
+				`where 2 rows hold values ` + fewerDigits,
 		},
 	},
 }
@@ -479,6 +488,29 @@ func TestSchemaApplyReadsAWrappedTypeFromThePlanStatementsClickHouseE2E(t *testi
 		c.Assert(applied.Stderr, qt.Contains, column)
 	}
 	c.Assert(read(c, target, engine.readBack), qt.Equals, engine.held)
+}
+
+// TestSchemaApplyRefusesAChangeInsideAClickHouseVariantE2E applies a schema
+// that lowers the scale of a type a Variant holds, over a row of that type. No
+// condition reads the values of a Variant: measured on 26.11, the server
+// refuses to cast one to a Variant of other types, so the round trip fails. The
+// apply refuses, names the column, and the value reads back as it was. Read as
+// a change that keeps every value, the plan ran its MODIFY COLUMN, which the
+// server refused part of the way through a mutation.
+func TestSchemaApplyRefusesAChangeInsideAClickHouseVariantE2E(t *testing.T) {
+	c := qt.New(t)
+	target := lossEngineNamed(c, "clickhouse").server.scratch(c,
+		"CREATE TABLE prices (id Int32, either Variant(Decimal(8, 3), String)) ENGINE = MergeTree ORDER BY id",
+		"INSERT INTO prices VALUES (1, CAST(1234.567 AS Decimal(8, 3)))")
+	schema := schemaFile(c,
+		"CREATE TABLE prices (id Int32, either Variant(Decimal(8, 1), String)) ENGINE = MergeTree ORDER BY id;\n")
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, outcome(applied))
+	c.Assert(applied.Stderr, qt.Contains, `read the values of column "either" of table "prices": dialect "clickhouse" reads `+
+		`no value of such a change`)
+	c.Assert(read(c, target, "SELECT toString(either) FROM prices"), qt.Equals, "1234.567")
 }
 
 // lossEngineNamed is the engine of lossEngines with the name.

@@ -117,6 +117,43 @@ func setStatements(c *qt.C, plan string, sql ...string) {
 	c.Assert(os.WriteFile(plan, edited, 0o600), qt.IsNil)
 }
 
+// TestSchemaApplyReadsAColumnCreatedOnlyIfMissingE2E saves a plan, replaces
+// its statements and records with ones that create the table or add the column
+// IF NOT EXISTS and then narrow amount, and applies it over a row with digits
+// past the narrower type. The database holds the column already, so the
+// creation leaves it as it is and the conversion reads its values: the apply
+// refuses, names the column, and the value reads back as it was. Read as
+// created by the plan, the column held no values to read, and the server
+// rounded the value.
+func TestSchemaApplyReadsAColumnCreatedOnlyIfMissingE2E(t *testing.T) {
+	plans := []struct {
+		name       string
+		statements []string
+	}{
+		{"the table", []string{
+			"CREATE TABLE IF NOT EXISTS prices (id int PRIMARY KEY, amount numeric(8,3));",
+			"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1);",
+		}},
+		{"the column", []string{
+			"ALTER TABLE prices ADD COLUMN IF NOT EXISTS amount numeric(8,3), ALTER COLUMN amount TYPE numeric(8,1);",
+		}},
+	}
+	for _, created := range plans {
+		t.Run(created.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := postgresServer.scratch(c, pricesTable, pricesFits)
+			plan := savedPlanWithStatements(c, target, pricesNarrow, created.statements...)
+			run(c, target, pricesDigits)
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+			c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1), where 1 row holds`)
+			c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.567,1.500")
+		})
+	}
+}
+
 // savedPlanWithStatements saves the plan that converts target to desired,
 // removes its rounding records and replaces its statements with sql.
 func savedPlanWithStatements(c *qt.C, target, desired string, sql ...string) string {
