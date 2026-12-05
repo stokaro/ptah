@@ -140,6 +140,58 @@ func TestVisitNode_CreateFunctionLanguageDecidesWhetherTheBodyCanRun(t *testing.
 	}
 }
 
+// TestVisitNode_CreateFunctionInJavaScript pins how a routine in JavaScript is
+// written. MySQL runs it, so its LANGUAGE clause is written and its source
+// becomes a string literal, which MySQL 26.10.0 stores as the source; a
+// semicolon in the source stays inside the literal, where a script splitter
+// cannot end the statement. Without the clause the source was written as an
+// SQL body, and MySQL refused it with Error 1064. MariaDB runs no JavaScript,
+// so the routine is named and skipped there, as a routine in any other
+// language is.
+func TestVisitNode_CreateFunctionInJavaScript(t *testing.T) {
+	for _, test := range []struct {
+		dialect string
+		node    ast.CreateFunctionNode
+		want    string
+	}{
+		{
+			dialect: "mysql",
+			node: ast.CreateFunctionNode{
+				Name: "fn", Parameters: "x int", Returns: "int", Volatility: "IMMUTABLE",
+				Language: "javascript", Body: `let y = x; return y + 1 /* it's \n */;`,
+			},
+			want: "CREATE FUNCTION `fn`(x int) RETURNS int DETERMINISTIC LANGUAGE JAVASCRIPT " +
+				`AS 'let y = x; return y + 1 /* it''s \\n */;';`,
+		},
+		{
+			dialect: "mysql",
+			node: ast.CreateFunctionNode{
+				Name: "p", Kind: "procedure", Parameters: "IN x int", Volatility: "VOLATILE",
+				Security: "INVOKER", Language: "JavaScript", Body: "console.log(x)",
+			},
+			want: "CREATE PROCEDURE `p`(IN x int) READS SQL DATA SQL SECURITY INVOKER " +
+				"LANGUAGE JAVASCRIPT AS 'console.log(x)';",
+		},
+		{
+			dialect: "mariadb",
+			node: ast.CreateFunctionNode{
+				Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Language: "javascript", Body: "return 1",
+			},
+			want: "CREATE FUNCTION `fn` declares language javascript, which this target does not run; skipped.",
+		},
+	} {
+		t.Run(test.dialect+"/"+test.node.Name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRenderer(test.dialect)
+
+			err := r.VisitNode(&test.node)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.Output(), qt.Contains, test.want)
+		})
+	}
+}
+
 // TestVisitNode_CreateFunctionSkipNamesTheWordThatSettlesIt pins the hint a
 // skip carries: a function declared in plpgsql is not generated here, and the
 // message names the declaration that would be, language="sql" or none.

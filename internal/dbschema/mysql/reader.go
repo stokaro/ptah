@@ -15,8 +15,10 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/dbschema/mysql/catalogtext"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlenum"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
@@ -523,7 +525,7 @@ func (r *Reader) readDatabase(
 	}
 	schema.Triggers = triggers
 
-	routines, err := r.readFunctions(ctx, dbName)
+	routines, err := r.readFunctions(ctx, account.dialect(), dbName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read functions: %w", err)
 	}
@@ -1242,7 +1244,7 @@ type routineRead struct {
 // function, and the planner answers it with the destructive DROP-then-CREATE
 // pair. So the names come back too, and [Reader.refuseUnseenObjects] refuses the
 // read unless the run leaves routines out.
-func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead, error) {
+func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (routineRead, error) {
 	parameters, err := r.readRoutineParameters(ctx, dbName)
 	if err != nil {
 		return routineRead{}, err
@@ -1261,7 +1263,8 @@ func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead,
 			COALESCE(ROUTINE_COMMENT, ''),
 			ROUTINE_TYPE,
 			SQL_MODE,
-			@@SESSION.sql_mode
+			@@SESSION.sql_mode,
+			COALESCE(EXTERNAL_LANGUAGE, '')
 		FROM information_schema.ROUTINES
 		WHERE ` + mysqlname.SameDatabase("ROUTINE_SCHEMA", "?") + `
 		-- Both routine kinds. A procedure used to be filtered out here with
@@ -1287,11 +1290,12 @@ func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead,
 			routineType     string
 			storedMode      string
 			sessionMode     string
+			language        string
 		)
 		if err := rows.Scan(
 			&fn.Name, &returns, &isDeterministic, &sqlDataAccess,
 			&fn.Security, &fn.Definer, &read.currentAccount, &body, &fn.Comment, &routineType,
-			&storedMode, &sessionMode,
+			&storedMode, &sessionMode, &language,
 		); err != nil {
 			return routineRead{}, err
 		}
@@ -1307,8 +1311,17 @@ func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead,
 				return routineRead{}, err
 			}
 		}
+		// The language comes from the catalog. Read as SQL, a routine in
+		// JavaScript was written again as an SQL routine whose body is
+		// JavaScript, which the server refuses, and a language this target
+		// is not described to run is refused by name for the same reason.
+		routineLanguage, languageErr := mysqlroutine.LanguageFromCatalog(language, externalLanguages.Get(dialect))
+		if languageErr != nil && readscope.Needs(ctx, readscope.Routines) {
+			return routineRead{}, fmt.Errorf("cannot read %s %q: %w; manage this routine in migration SQL, "+
+				"or leave routines out of the run", fn.Kind, dbName+"."+fn.Name, languageErr)
+		}
+		fn.Language = routineLanguage
 		fn.Body = body.String
-		fn.Language = mysqlroutine.Language
 		fn.Returns = mysqlroutine.NormalizeType(returns.String)
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
@@ -1316,6 +1329,13 @@ func (r *Reader) readFunctions(ctx context.Context, dbName string) (routineRead,
 	}
 	return read, rows.Err()
 }
+
+// externalLanguages is each dialect's routine languages other than SQL, the
+// ExternalLanguages of its [descriptor.RoutineGrammar]; the renderer reads the
+// same field, so a language read here is one it writes back.
+var externalLanguages = descriptortable.New(func(described descriptor.Dialect) []string {
+	return described.Grammar.Routines.ExternalLanguages
+})
 
 // readRoutineParameters returns the rendered argument list of every FUNCTION in
 // dbName, keyed by function name. See readFunctions for why ordinal 0 is

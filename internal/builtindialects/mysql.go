@@ -336,6 +336,11 @@ func mysql() descriptor.Dialect {
 				// binds u there, and answers ERROR 1435 (HY000): Trigger in
 				// wrong schema to `ON q2.u`.
 				TriggerNameSchema: true,
+				// MySQL 26.10.0 stores `CREATE FUNCTION f(x INT) RETURNS INT
+				// DETERMINISTIC LANGUAGE JAVASCRIPT AS 'return x + 1'` and
+				// reports JAVASCRIPT in information_schema.ROUTINES; running
+				// the routine needs the server's JavaScript component.
+				ExternalLanguages: []string{"javascript"},
 			},
 		},
 

@@ -65,6 +65,17 @@ SQL:
   ownership facts fail closed too. An unrelated `--exclude` selector does not
   change the connected account used for this check. A view of another definer
   is refused the same way; see [View security](#view-security).
+- A routine is read in the language the catalog reports for it. MySQL runs
+  JavaScript as well as SQL: a routine declared or read with
+  `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
+  and MySQL keeps the source as written. The source is a string literal rather
+  than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
+  into statements by a reader that takes `$` for a name character, so a `;`
+  inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
+  runs no JavaScript, so such a routine gets a named skip there. A routine in a
+  language Ptah does not model is refused by name when it is read. A community
+  MySQL server stores a JavaScript routine and refuses to call one with Error
+  6001, as its JavaScript component is not installed.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and

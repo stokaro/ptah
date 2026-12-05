@@ -1239,9 +1239,10 @@ file, exactly as any other command reaching the same URL would.
   plan replaces a routine by DROP and CREATE, not the dialect.
 
   What is generated also depends on the declared `language`, not on the target
-  alone. MySQL and MariaDB run exactly one routine language, SQL, so a function
-  declared `language="plpgsql"` is PostgreSQL procedural code that no envelope
-  makes runnable there — `RETURNS VOID ... BEGIN PERFORM set_config(...); END;`
+  alone. MariaDB runs one routine language, SQL, and MySQL runs SQL and
+  JavaScript, as the `ExternalLanguages` of its descriptor's routine grammar
+  state. A function declared `language="plpgsql"` is PostgreSQL procedural code
+  that no envelope makes runnable on either — `RETURNS VOID ... BEGIN PERFORM set_config(...); END;`
   is Error 1064 on MySQL 26.7.0 at the return type, before the body is parsed.
   Such a declaration gets a named skip comment. A function whose body the target
   can run still gets real DDL. That distinction is the point: skipping every

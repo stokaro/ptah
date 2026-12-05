@@ -149,6 +149,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Statements: descriptor.StatementGrammar{UseSelectsDatabase: true, RoleIfNotExists: true},
 		Routines: descriptor.RoutineGrammar{
 			Body: descriptor.RoutineCompoundStatement, TriggerStatementBody: true, TriggerNameSchema: true,
+			ExternalLanguages: []string{"javascript"},
 		},
 	},
 	platform.MariaDB: {

@@ -1081,3 +1081,12 @@ v0.37.1 ptah.run/core/difftypes
 # conversions and reads their rows through RefuseRoundedValues. Pre-v1, so no
 # compatibility is owed.
 v0.37.1 ptah.run/migration/shadow
+
+# A dialect's routine grammar names the languages other than SQL its server
+# runs a routine in (RoutineGrammar.ExternalLanguages), which is what lets a
+# MySQL routine in JavaScript be read and written as JavaScript rather than
+# as an SQL routine whose body is JavaScript (stokaro/ptah#6690). The slice
+# field makes RoutineGrammar no longer comparable with ==, as the grammar's
+# other sections that hold lists already are; nothing in Ptah compares it by
+# value. Pre-v1, so no compatibility is owed.
+v0.37.1 ptah.run/core/platform/descriptor
