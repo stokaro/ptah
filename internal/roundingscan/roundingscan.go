@@ -69,14 +69,16 @@ func (c Change) DropsTimeZone() bool {
 // A change on an engine that refuses the conversion itself, or that does not
 // enforce a declared size, is left out. A nil diff holds none.
 // A temporal change removing a zone is included regardless of its digits.
+//
+// On a dialect the registry does not know, the engine of an executable
+// provider, every such change is listed: no descriptor says the engine refuses
+// the conversion, and none states a condition, so [Refuse] refuses each one
+// ([Unread]) rather than let the server round the values unread.
 func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 	if diff == nil {
 		return nil
 	}
 	described, found := platform.Lookup(dialect)
-	if !found {
-		return nil
-	}
 	var changes []Change
 	for _, table := range diff.TablesModified {
 		for _, column := range table.ColumnsModified {
@@ -90,7 +92,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				DeclaredType: column.Rounding.DeclaredType,
 				Temporal:     column.Rounding.Temporal,
 			}
-			if template(described.Rounding, change) == "" {
+			if found && template(described.Rounding, change) == "" {
 				continue
 			}
 			changes = append(changes, change)
@@ -100,27 +102,134 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 }
 
 // ErrNotAType is the error for a type spelling outside the grammar a condition
-// takes: words, each with an optional parenthesized list of numbers or quoted
-// names, separated by spaces.
+// takes: words separated by spaces, each with an optional parenthesized list
+// whose items are numbers, quoted names, or types of the same grammar, nested
+// at most [maxTypeDepth] lists deep, as ClickHouse's Nullable(DateTime64(3))
+// is.
 var ErrNotAType = errors.New("not a type spelling")
 
-// typeSpelling is that grammar. Nothing it accepts can end a quoted literal, a
-// statement or a comment, so a spelling read from a plan file, which anyone can
-// edit, cannot carry SQL of its own into the scan.
-var typeSpelling = regexp.MustCompile(`^` + typeTerm + `(?: +` + typeTerm + `)*$`)
+// maxTypeDepth is how deep the lists of a type spelling may nest.
+const maxTypeDepth = 4
 
-const (
-	typeWord     = `[A-Za-z_][A-Za-z0-9_]*`
-	typeArgument = `(?:[0-9]+|'[A-Za-z0-9_/+:.-]*')`
-	typeTerm     = typeWord + `(?: *\( *` + typeArgument + `(?: *, *` + typeArgument + `)* *\))?`
-)
+// isTypeSpelling reports whether typ fits that grammar. Nothing it accepts can
+// end a quoted literal, a statement or a comment, so a spelling read from a plan
+// file, which anyone can edit, cannot carry SQL of its own into the scan.
+func isTypeSpelling(typ string) bool {
+	scan := typeScanner{text: typ}
+	return scan.typ(0) && scan.at == len(typ)
+}
+
+// typeScanner reads the type grammar from text, from at.
+type typeScanner struct {
+	text string
+	at   int
+}
+
+// typ reads one or more terms separated by spaces.
+func (s *typeScanner) typ(depth int) bool {
+	if !s.term(depth) {
+		return false
+	}
+	for {
+		mark := s.at
+		s.spaces()
+		if s.at == mark || !s.wordStarts() {
+			s.at = mark
+			return true
+		}
+		if !s.term(depth) {
+			return false
+		}
+	}
+}
+
+// term reads a word and the parenthesized list that may follow it.
+func (s *typeScanner) term(depth int) bool {
+	if !s.wordStarts() {
+		return false
+	}
+	for s.at < len(s.text) && (isTypeLetter(s.text[s.at]) || isTypeDigit(s.text[s.at])) {
+		s.at++
+	}
+	mark := s.at
+	s.spaces()
+	if !s.next('(') {
+		s.at = mark
+		return true
+	}
+	if depth >= maxTypeDepth {
+		return false
+	}
+	for {
+		s.spaces()
+		if !s.argument(depth + 1) {
+			return false
+		}
+		s.spaces()
+		if s.next(')') {
+			return true
+		}
+		if !s.next(',') {
+			return false
+		}
+	}
+}
+
+// argument reads a number, a quoted name, or a type of its own.
+func (s *typeScanner) argument(depth int) bool {
+	switch {
+	case s.at < len(s.text) && isTypeDigit(s.text[s.at]):
+		for s.at < len(s.text) && isTypeDigit(s.text[s.at]) {
+			s.at++
+		}
+		return true
+	case s.next('\''):
+		for s.at < len(s.text) && strings.IndexByte(quotedTypeName, s.text[s.at]) >= 0 {
+			s.at++
+		}
+		return s.next('\'')
+	default:
+		return s.typ(depth)
+	}
+}
+
+// quotedTypeName is what a quoted name in a type may hold besides letters and
+// digits: a time zone such as 'America/New_York' or 'Etc/GMT+3'.
+const quotedTypeName = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_/+:.-"
+
+func (s *typeScanner) wordStarts() bool {
+	return s.at < len(s.text) && isTypeLetter(s.text[s.at])
+}
+
+func (s *typeScanner) spaces() {
+	for s.at < len(s.text) && s.text[s.at] == ' ' {
+		s.at++
+	}
+}
+
+// next consumes b where it is the next byte.
+func (s *typeScanner) next(b byte) bool {
+	if s.at < len(s.text) && s.text[s.at] == b {
+		s.at++
+		return true
+	}
+	return false
+}
+
+func isTypeLetter(b byte) bool {
+	return b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
+}
+
+func isTypeDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
 
 // typeArguments matches one parenthesized list of a spelling the grammar took.
 var typeArguments = regexp.MustCompile(` *\([^()]*\)`)
 
 func spelling(typ string) (string, error) {
 	typ = strings.TrimSpace(typ)
-	if !typeSpelling.MatchString(typ) {
+	if !isTypeSpelling(typ) {
 		return "", fmt.Errorf("%w: %q", ErrNotAType, typ)
 	}
 	return typ, nil
@@ -312,9 +421,10 @@ func hasWord(text, word string) bool {
 // round or cut, with one query for each table, and returns a
 // [*planrefusal.RoundedValuesError] naming every column with such a row or with
 // a value the declared type cannot hold. It returns nil when no row would
-// change, when changes is empty, and for a dialect that is not registered. It
-// refuses a change [Check] refuses with an error, before any query. request is
-// how the caller asks for the change without the scan, which the refusal names.
+// change and when changes is empty. On a dialect that is not registered it
+// reads no row and refuses every change ([Unread]). It refuses a change
+// [Check] refuses with an error, before any query. request is how the caller
+// asks for the change without the scan, which the refusal names.
 func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change, request string) error {
 	if len(changes) == 0 {
 		return nil
@@ -322,7 +432,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	dialect := conn.Info().Dialect
 	described, found := platform.Lookup(dialect)
 	if !found {
-		return nil
+		return Unread(dialect, changes, request)
 	}
 	for _, change := range changes {
 		if err := Check(dialect, change); err != nil {
@@ -341,6 +451,40 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 		return nil
 	}
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: refusal(refused, request)}
+}
+
+// Unread is the refusal of changes on dialect when the registry does not know
+// it, the engine of an executable provider: a [*planrefusal.RoundedValuesError]
+// marking every column Unread. Ptah has no condition that reads the engine's
+// values, so it cannot tell whether a row holds one the change would round or
+// cut, and the server would convert them unread. It returns nil for a
+// registered dialect and for no change. request is how the caller asks for the
+// changes without the scan, which the refusal names.
+func Unread(dialect string, changes []Change, request string) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	if _, found := platform.Lookup(dialect); found {
+		return nil
+	}
+	refused := make([]planrefusal.RoundedValue, len(changes))
+	described := make([]string, len(changes))
+	for i, change := range changes {
+		refused[i] = planrefusal.RoundedValue{
+			Table: change.Table, Column: change.Column,
+			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
+		}
+		described[i] = fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType)
+	}
+	how := "Nothing was changed"
+	if request != "" {
+		how += "; ask for the change with " + request
+	}
+	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
+		"refusing a type change that keeps fewer digits after the point or removes a time zone on %s, "+
+			"an engine whose values Ptah cannot read: %s. No condition reads them, so Ptah cannot tell "+
+			"whether a row holds a value the server would round or cut without an error. %s",
+		dialect, strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.

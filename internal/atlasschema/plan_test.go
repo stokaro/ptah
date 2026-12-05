@@ -191,12 +191,12 @@ func TestVerifyPlanTargetDetectsDriftAndDialectMismatch(t *testing.T) {
 		Runtime: must.Must(builtin.New())})
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New())), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New()))), qt.IsNil)
 
 	// A schema change after planning must be detected as a stale plan.
 	c.Assert(atlasschema.ApplySQL(context.Background(), conn, migrator.MigrationTxModeAll,
 		`CREATE TABLE drifted (id INTEGER PRIMARY KEY);`), qt.IsNil)
-	err = atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New()))
+	err = targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New())))
 	var stale *atlasschema.StalePlanError
 	c.Assert(err, qt.ErrorAs, &stale)
 	c.Assert(stale.PlanFingerprint, qt.Equals, plan.FromFingerprint)
@@ -204,7 +204,7 @@ func TestVerifyPlanTargetDetectsDriftAndDialectMismatch(t *testing.T) {
 
 	mismatched := plan
 	mismatched.Dialect = "mysql"
-	c.Assert(atlasschema.VerifyPlanTarget(t.Context(), conn, mismatched, must.Must(builtin.New())), qt.ErrorMatches,
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, mismatched, must.Must(builtin.New()))), qt.ErrorMatches,
 		`plan file targets dialect "mysql", but the --url database dialect is "sqlite"`)
 }
 
@@ -226,7 +226,7 @@ func TestVerifyPlanTargetAcceptsAnAliasOfTheConnectionsDialect(t *testing.T) {
 			c := qt.New(t)
 			aliased := plan
 			aliased.Dialect = spelling
-			c.Assert(atlasschema.VerifyPlanTarget(t.Context(), conn, aliased, must.Must(builtin.New())), qt.IsNil)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, aliased, must.Must(builtin.New()))), qt.IsNil)
 		})
 	}
 }
@@ -452,4 +452,10 @@ func TestSchemaFingerprintIsDeterministicOverContent(t *testing.T) {
 
 	_, err = atlasschema.SchemaFingerprint(t.Context(), nil, must.Must(builtin.New()))
 	c.Assert(err, qt.ErrorMatches, `schema fingerprint requires schema`)
+}
+
+// targetErr keeps the error of a plan's target verification, for a test that
+// asserts only whether the target matched the plan.
+func targetErr(_ atlasschema.PlanFile, err error) error {
+	return err
 }

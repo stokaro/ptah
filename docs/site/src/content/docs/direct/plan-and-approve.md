@@ -253,7 +253,9 @@ the change would round; see
 [A change that rounds stored values](#a-change-that-rounds-stored-values). That read
 runs before the confirmation prompt and on `--dry-run`. Reading the file refuses a
 record whose types are not type names, whose conversion keeps every digit, or whose
-table, column and declared type disagree with the parsed `ALTER TABLE`.
+table, column and declared type disagree with the parsed `ALTER TABLE`. A plan saved
+with `--allow-value-rounding` records `"value_rounding_allowed": true` in place of the
+records, and only that field lets the plan convert the values unread.
 
 Case and whitespace in type keywords do not matter; precision, scale, signedness
 and time-zone arguments must agree. A mismatch names both types and refuses before
@@ -770,12 +772,25 @@ plan, so this control is worth what review of that file is worth.
 
 ### Rounding checks
 
-A saved plan scans only the conversions its `roundings` records describe. A plan
-created with `--allow-value-rounding` carries none. Validation does not derive
-missing records from SQL, so removing records also removes those scans.
+A saved plan scans the conversions its `roundings` records describe, and the type
+changes its own `ALTER TABLE` statements make that no record names: each statement's
+type is compared with the type the database holds when the plan is applied. A plan
+whose records were removed is therefore scanned as if it carried them, and a plan
+whose `ALTER TABLE` changes a type in a form this build cannot read is refused. Only
+`value_rounding_allowed` skips the scan.
 A provider-native operation without SQL cannot establish the target type for a
-rounding record and is refused if paired with one. Provider operations without
-rounding records get no such scan (stokaro/ptah#6672).
+rounding record and is refused if paired with one. For an engine an executable
+provider serves, the decision is made when the plan is computed, as the next
+paragraph describes, since no statement of a native operation can be read.
+
+On an engine an [executable provider](../../extend/executable-providers/) serves,
+Ptah has no condition that reads the values. A type change the comparison recognizes
+as one that rounds or removes a time zone is refused without reading any row, with
+each column and both types named and the same refusal code; `--allow-value-rounding`
+converts the values unread, with the same warning. Ptah recognizes the change from
+the type names the provider answers with, such as `Decimal(22,9)` declared
+`Decimal(22,2)`. A temporal type name of the provider's own that no built-in engine
+uses, such as `Timestamp64(3)`, is not recognized.
 
 The scan checks fractional digits and scalar time-zone removal. It does not
 cover every change in value, including a decimal converted to floating point,

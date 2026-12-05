@@ -34,12 +34,12 @@ func TestVerifyPlanTargetRefusesAPlanWhoseDeclaredRowsMoved(t *testing.T) {
 		Table: "regions", Keys: []string{"code"}, Columns: []string{"code", "name", "rank"},
 	}})
 	c.Assert(plan.RowsFingerprint, qt.Matches, `sha256:[0-9a-f]{64}`)
-	c.Assert(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))), qt.IsNil)
 
 	_, err = conn.ExecContext(ctx, `UPDATE regions SET name = 'Edited twice' WHERE code = 'NO'`)
 	c.Assert(err, qt.IsNil)
 
-	err = atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))
+	err = targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())))
 	c.Assert(err, qt.ErrorMatches,
 		`pre-planned migration is stale: the declared rows it reads no longer hold what the plan was computed against .*`)
 	var stale *atlasschema.StalePlanError
@@ -77,7 +77,7 @@ func TestVerifyPlanTargetIgnoresAColumnTheDeclarationDoesNotManage(t *testing.T)
 	_, err = conn.ExecContext(ctx, `UPDATE regions SET note = 'written by an application' WHERE code = 'NO'`)
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))), qt.IsNil)
 }
 
 // A table the plan creates holds nothing to read, so nothing is recorded for it:

@@ -149,6 +149,10 @@ type RoundedValue struct {
 	// column holds to the declared type at all, and empty otherwise; Rows is
 	// then zero, as the server counts no row.
 	Unconvertible string `json:"unconvertible,omitempty"`
+	// Unread is true where Ptah cannot read the column's values at all, on the
+	// engine of an executable provider, which no descriptor states a condition
+	// for; Rows is then zero, as nothing counted them.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // RoundedValuesError is the refusal of a plan that would convert a column to a
