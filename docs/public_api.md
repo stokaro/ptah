@@ -2947,11 +2947,14 @@ it, since the `type` entry of `Changes` may hold a folded name with the size gon
 size or a precision on one side only, or that names `real` or `float`, each of which is
 four bytes on one engine and eight on another.
 
-`ColumnDiff.Rounding` describes a forward conversion that keeps fewer digits
-after the point. `ReverseRounding` records the reverse conversion independently;
-a widening can have only `ReverseRounding`, since new values can need more
-digits when it is rolled back. Each contains the engine's type spellings and
-whether the conversion is temporal. A nil pointer means that direction has no
+`ColumnDiff.Rounding` describes a forward conversion that changes a value without
+an error: fewer digits after the point, fewer significant digits under a
+floating-point type, no time of day under a date, or no time zone, and on the
+PostgreSQL family an array whose elements change that way. `ReverseRounding`
+records the reverse conversion independently; a widening can have only
+`ReverseRounding`, since new values can need more digits when it is rolled back.
+Each contains the engine's type spellings and whether the conversion is
+temporal; the kind of loss is read from the two types. A nil pointer means that direction has no
 recognized rounding conversion. The bidirectional generator swaps these facts
 when reversing the diff and writes each direction's value checks into its own
 migration file.
@@ -4892,10 +4895,11 @@ group. Callers can distinguish a group-level precondition failure from an
 assertion execution or result-shape failure with `errors.As`.
 
 `migration/migrator.Check.Kind` names a class of check a run may waive with the
-others of its kind; the one kind is `CheckKindRoundedValues`, which
-`migration/generator` writes before a column type change that keeps fewer digits
-after the point. `Migrator.WithValueRounding` with `ValueRounding.Allowed` skips the
-checks of that kind alone and warns once for each, and `ValueRounding.Waives` is the
+others of its kind. `migration/generator` writes `CheckKindRoundedValues` before
+a column type change that rounds or cuts the values it converts, and
+`CheckKindTimeZoneLoss` before one that removes a time zone or offset.
+`Migrator.WithValueRounding` with `ValueRounding.Allowed` skips the
+checks of those kinds alone and warns once for each, and `ValueRounding.Waives` is the
 predicate it applies. `CheckFailedError.Kind` carries the kind of a failed check, and
 its message for `CheckKindRoundedValues` names `ValueRounding.Request` when it is not
 empty. `Check.Directive` writes the one-line directive `ParseChecks` reads back as the
@@ -4936,11 +4940,11 @@ publication with `generator.ErrMigrationDirectoryChanged` if that history
 changed.
 
 Unless `DiffPolicy.AllowValueRounding` is set, `PlanMigration` reads the rows of each
-column whose type change keeps fewer digits after the point and refuses while a row
+column whose type change rounds or cuts the values it converts and refuses while a row
 would change, with an error that names each column and `DiffPolicy.ValueRoundingRequest`; the up migration then carries a `-- +ptah check` of kind
 `migrator.CheckKindRoundedValues` for each such column. With the field set, it reads
 no rows and writes a comment in place of each check. The down migration carries
-the same check for each column whose reverse conversion keeps fewer digits.
+the same check for each column whose reverse conversion changes a value that way.
 
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed
@@ -4960,8 +4964,8 @@ error matching `shadow.ErrUnmatchedExclude` and returns no statement; the
 `ptah schema apply` and `ptah migrations down --plan` refusals match the same
 sentinel.
 
-For each column the derived statements give fewer digits after the point or no
-time zone, `PlanDynamicRollback` reads the rows on the live database and
+For each column the derived statements give a type that rounds or cuts its
+values or keeps no time zone, `PlanDynamicRollback` reads the rows on the live database and
 refuses while one would change, with an error naming each column and
 `DynamicRollbackOptions.ValueRounding.Request`; `ValueRounding.Allowed` reads
 no row and warns instead. `DynamicRollbackPlan.RefuseRoundedValues` reads

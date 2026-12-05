@@ -246,13 +246,13 @@ themselves are not written into the plan file. A plan that declares no rows
 carries neither field, and the Atlas `.plan.hcl` format, which has no place for
 them, refuses a plan that does.
 
-A plan that gives a column fewer digits after the point records `roundings`, each
+A plan with a type change that rounds or cuts stored values records `roundings`, each
 column with the type the database held and the type the plan converts it to.
 Applying the plan reads those columns again and refuses while a row holds a value
 the change would round; see
 [A change that rounds stored values](#a-change-that-rounds-stored-values). That read
 runs before the confirmation prompt and on `--dry-run`. Reading the file refuses a
-record whose types are not type names, whose conversion keeps every digit, or whose
+record whose types are not type names, whose conversion changes no value, or whose
 table, column and declared type disagree with the parsed `ALTER TABLE`.
 
 Case and whitespace in type keywords do not matter; precision, scale, signedness
@@ -412,14 +412,42 @@ the digits `lc_monetary` gives it, two in the usual locales. Oracle refuses the 
 itself while a row exists, and SQLite stores the declaration without reading it, as
 the section above says.
 
+Two more kinds of change keep the digits after the point and still change values.
+A number declared as a floating-point type keeps the significant digits the float
+has room for: about 15 in `double precision`, 6 in `real`, so a decimal or a
+`bigint` can lose digits. A timestamp declared as a date keeps only its date. With
+`1234567890.123456789` held in a decimal and `2024-01-01 23:59:59.5` in a
+timestamp:
+
+| Engine | Under a double-precision float | Under a date |
+| --- | --- | --- |
+| PostgreSQL, YugabyteDB, CockroachDB | `1234567890.1234567` | `2024-01-01` |
+| MySQL | `1234567890.1234567` | `2024-01-02` |
+| MariaDB | `1234567890.1234567` | `2024-01-01` |
+| SQL Server | `1234567890.1234567` | `2024-01-01` |
+| ClickHouse | `1234567890.1234567` | `2024-01-01`; a date before 1970 becomes `2149-06-06` |
+
+MySQL rounds the fraction of a second before it drops the time of day. On
+PostgreSQL, CockroachDB and YugabyteDB an array is converted element by element, so
+`numeric(8,3)[]` declared `numeric(8,1)[]` rounds each element, and `timestamp[]`
+declared `date[]` drops each element's time of day.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
-A temporal value is compared with its conversion in the declared type: `timetz` declared
-`time(0)`, `timestamptz` declared `timestamp(0)` and `datetimeoffset` declared
-`datetime2(0)` keep the time of day and drop the zone or the offset, so only the digits
-count. When any row would change, the command refuses with exit code `2`, names each
-column with both types and the count, and changes nothing:
+A value under a floating-point type or a date, and an array, is converted to the
+declared type and read back in the type the column holds, and the row counts when that
+differs from the stored value.
+
+So the count is the server's answer. PostgreSQL reads a `double precision` back as 15
+significant digits and SQL Server at the scale the column held, so
+`12345678.123456789` in a `numeric(20,9)` counts on PostgreSQL and not on SQL Server.
+CockroachDB keeps a `FLOAT4` in eight bytes, so `16777217` keeps its value there.
+Midnight keeps its date and does not count.
+
+When any row would change, the command refuses with exit code `2`, names each column
+with both types, the count and what the change takes from the values, and changes
+nothing:
 
 ```text
 error: refusing a type change that keeps fewer digits after the point while the
@@ -455,10 +483,12 @@ The apply or rollback evaluates it on the database the file runs on; see
 [a check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
 
 Removing a time zone or offset is also refused while the column holds a non-NULL
-value, even when both types keep the same fractional digits. This covers scalar
-`timetz` or `timestamptz` becoming a zone-free temporal type on PostgreSQL,
-CockroachDB and YugabyteDB, and SQL Server `datetimeoffset` becoming a zone-free
-temporal type. Empty columns and columns holding only NULL can be converted.
+value, even when both types keep the same fractional digits. This covers
+`timetz` or `timestamptz` becoming a zone-free temporal type, or an array of one
+becoming an array of a zone-free type, on PostgreSQL, CockroachDB and YugabyteDB,
+and SQL Server `datetimeoffset` becoming a zone-free temporal type. A
+`timestamptz` declared `date` is refused this way too. Empty columns, columns
+holding only NULL and arrays holding only NULL elements can be converted.
 Adding a zone and retaining the same zoned type do not trigger this refusal.
 
 A `timetz` or `datetimeoffset` conversion discards the stored offset. PostgreSQL
@@ -777,9 +807,10 @@ A provider-native operation without SQL cannot establish the target type for a
 rounding record and is refused if paired with one. Provider operations without
 rounding records get no such scan (stokaro/ptah#6672).
 
-The scan checks fractional digits and scalar time-zone removal. It does not
-cover every change in value, including a decimal converted to floating point,
-a zone-free timestamp converted to a date, or array elements (stokaro/ptah#6672).
+The scan checks fractional digits, significant digits under a floating-point
+type, the time of day under a date and time-zone removal, and on the PostgreSQL
+family each of them in an array. It does not cover an array on ClickHouse, or
+MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)`.
 The scan also holds no table lock through the `ALTER`, so a concurrent write after
 the final scan can still introduce a value the conversion changes. Stop writes
 for the scan and apply when preserving every stored value is required.
