@@ -127,8 +127,9 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 
 // TestEngineLoses_HappyPath holds the one recognition of a change that alters a
 // stored value to each of its kinds: fewer digits after the point, fewer
-// significant digits, the time of day, and a time zone removed even where the
-// digits stay. An array is read by its elements, on every kind.
+// significant digits, the time of day, a time zone removed even where the
+// digits stay, and a float under a fixed scale. An array is read by its
+// elements, on every kind.
 func TestEngineLoses_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -168,6 +169,20 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 		{"ClickHouse's Int64 under Float64", clickHouseEngine, "Int64", "Float64", typechange.Loss{Kind: typechange.LossSignificantDigits}},
 		{"ClickHouse's Int32 under Float32", clickHouseEngine, "Int32", "Float32", typechange.Loss{Kind: typechange.LossSignificantDigits}},
 
+		{"a double under a decimal", postgresEngine, "double precision", "numeric(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"a double under a decimal of any size", postgresEngine, "float8", "numeric", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"real under an integer", postgresEngine, "real", "integer", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"MySQL's double under a decimal", mysqlEngine, "double", "decimal(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"MySQL's float under an unsigned integer", mysqlEngine, "float", "int unsigned",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"SQL Server's float under a decimal", sqlServerEngine, "float", "decimal(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"SQL Server's real under money", sqlServerEngine, "real", "money", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's Float64 under a decimal", clickHouseEngine, "Float64", "Decimal(20, 9)",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's Float32 under Int64", clickHouseEngine, "Float32", "Int64", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's nullable Float64 under a nullable decimal", clickHouseEngine, "Nullable(Float64)", "Nullable(Decimal(20, 9))",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+
 		{"a timestamp under a date", postgresEngine, "timestamp(6) without time zone", "date",
 			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
 		{"MySQL's datetime under a date", mysqlEngine, "datetime(6)", "date", typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
@@ -187,6 +202,8 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			typechange.Loss{Kind: typechange.LossSignificantDigits, Array: true}},
 		{"an array of timestamps under dates", postgresEngine, "timestamp[]", "date[]",
 			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay, Array: true}},
+		{"an array of doubles under decimals", postgresEngine, "double precision[]", "numeric(20,9)[]",
+			typechange.Loss{Kind: typechange.LossFixedPoint, Array: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -219,7 +236,8 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"smallint under real", postgresEngine, "smallint", "real"},
 		{"real under double precision", postgresEngine, "real", "double precision"},
 		{"MySQL's REAL is eight bytes", mysqlEngine, "int", "real"},
-		{"a float under a decimal", postgresEngine, "double precision", "numeric(20,9)"},
+		{"an integer under a decimal", postgresEngine, "integer", "numeric(12,2)"},
+		{"a float under text", postgresEngine, "double precision", "text"},
 		{"a date under a timestamp", postgresEngine, "date", "timestamp"},
 		{"a time under a date", postgresEngine, "time", "date"},
 		{"an array under its element", postgresEngine, "numeric(8,3)[]", "numeric(8,1)"},

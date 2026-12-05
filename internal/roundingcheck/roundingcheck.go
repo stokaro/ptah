@@ -2,8 +2,9 @@
 // a column type change that rounds or cuts the values it converts: a decimal
 // given a lower scale or put under an integer, a temporal column given a lower
 // fractional-second precision, a number put under a floating-point type that
-// keeps fewer significant digits, a timestamp put under a date, or an array of
-// any of these, which most servers convert without an error.
+// keeps fewer significant digits, a floating-point number put under a decimal or
+// an integer, a timestamp put under a date, or an array of any of these, which
+// most servers convert without an error.
 //
 // The rows that matter are the ones the database holds when the file runs,
 // which may be a different database at a later time than the one the file was

@@ -412,6 +412,15 @@ the digits `lc_monetary` gives it, two in the usual locales. Oracle refuses the 
 itself while a row exists, and SQLite stores the declaration without reading it, as
 the section above says.
 
+A floating-point column declared as a decimal or an integer is converted the same
+way. The float states no digits after the point, so the change lowers no scale, and
+the declared type keeps only its own. A float holding `2.75` reads `2.8` under
+`numeric(8,1)`, and `1.5` reads `2` under an integer. SQL Server and ClickHouse cut
+instead: `1.5` reads `1` on both, and `2.75` reads `2.7` on ClickHouse. PostgreSQL and
+YugabyteDB keep 15 significant digits of a `double precision` declared `numeric` with
+no size, so `0.12345678901234568` reads `0.123456789012346`; CockroachDB keeps every
+digit.
+
 Two more kinds of change keep the digits after the point and still change values.
 A number declared as a floating-point type keeps the significant digits the float
 has room for: about 15 in `double precision`, 6 in `real`, so a decimal or a
@@ -435,9 +444,9 @@ declared `date[]` drops each element's time of day.
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
-A value under a floating-point type or a date, and an array, is converted to the
-declared type and read back in the type the column holds, and the row counts when that
-differs from the stored value.
+For a change to or from a floating-point type, to a date, or of an array, the value
+is converted to the declared type and read back in the type the column holds, and the
+row counts when that differs from the stored value.
 
 So the count is the server's answer. PostgreSQL reads a `double precision` back as 15
 significant digits and SQL Server at the scale the column held, so
@@ -807,9 +816,10 @@ A provider-native operation without SQL cannot establish the target type for a
 rounding record and is refused if paired with one. Provider operations without
 rounding records get no such scan (stokaro/ptah#6672).
 
-The scan checks fractional digits, significant digits under a floating-point
-type, the time of day under a date and time-zone removal, and on the PostgreSQL
-family each of them in an array. It does not cover an array on ClickHouse, or
+The scan checks fractional digits, including a float under a decimal or an
+integer, significant digits under a floating-point type, the time of day under a
+date and time-zone removal, and on the PostgreSQL family each of them in an
+array. It does not cover an array on ClickHouse, or
 MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)`.
 The scan also holds no table lock through the `ALTER`, so a concurrent write after
 the final scan can still introduce a value the conversion changes. Stop writes

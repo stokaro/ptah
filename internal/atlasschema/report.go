@@ -188,7 +188,8 @@ const (
 	// RefusalRoundedValues means the plan would convert a column to a type
 	// that keeps less of a value, a decimal with a lower scale, a temporal type
 	// with a lower fractional-second precision, a number under a floating-point
-	// type with fewer significant digits or a timestamp under a date, while the
+	// type with fewer significant digits, a floating-point number under a
+	// decimal or an integer, or a timestamp under a date, while the
 	// table holds a value the new type has no room for, which the server would
 	// round or cut without an error. Store values the new type keeps, or ask for
 	// the conversion to round them.

@@ -11,8 +11,9 @@ import (
 // changes a value without an error would change a value the column holds: a
 // decimal given a lower scale or put under an integer, a temporal column given
 // a lower fractional-second precision, a number put under a floating-point type
-// that keeps fewer significant digits, a timestamp put under a date, and an
-// array of any of these. Most servers convert such a column without an error,
+// that keeps fewer significant digits, a floating-point number put under a
+// decimal or an integer, a timestamp put under a date, and an array of any of
+// these. Most servers convert such a column without an error,
 // storing each value rounded or cut to what the new type keeps, so the plan
 // reads the rows first and refuses the change while a value would change.
 //
@@ -38,7 +39,8 @@ type Rounding struct {
 	// RoundTrip is the condition for a change whose loss shows when the
 	// converted value is read back in the type the column holds ({held}): a
 	// decimal, an integer or a floating-point number under a floating-point
-	// type that keeps fewer significant digits, and a timestamp under a date.
+	// type that keeps fewer significant digits, a floating-point number under a
+	// decimal or an integer, and a timestamp under a date.
 	// Where Arrays is set, an array of any type a change converts is read
 	// with it too, element by element. Such as `{column} <> CAST(CAST({column}
 	// AS {type}) AS {held})`.

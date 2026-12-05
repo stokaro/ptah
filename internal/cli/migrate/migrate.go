@@ -106,8 +106,8 @@ refused.
 
 A column type change that converts values without an error and changes them,
 such as a lower decimal scale or fractional-second precision, a decimal under a
-floating-point type with fewer significant digits, or a timestamp under a date,
-is refused while a row of the database holds a value the server would round or
+floating-point type with fewer significant digits, a floating-point number under
+a decimal or an integer, or a timestamp under a date, is refused while a row of the database holds a value the server would round or
 cut, unless --allow-value-rounding is given. On PostgreSQL, CockroachDB and
 YugabyteDB the same holds for an array, element by element.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {

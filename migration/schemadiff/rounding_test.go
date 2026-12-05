@@ -64,10 +64,9 @@ func TestCompareColumn_RoundingAsTheEngineReadsIt(t *testing.T) {
 }
 
 // TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt holds the changes that keep
-// their digits after the point and still change a value without an error: a number
-// under a floating-point type with fewer significant digits, a timestamp under a date,
-// and on PostgreSQL an array of either kind. A record carries no kind; the scan reads
-// it from the two types.
+// their digits after the point and still change a value without an error, and whose
+// rollback changes none: a timestamp under a date, and on PostgreSQL an array. A
+// record carries no kind; the scan reads it from the two types.
 func TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -76,17 +75,12 @@ func TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt(t *testing.T) {
 		declared string
 		temporal bool
 	}{
-		{"PostgreSQL a numeric under double precision", "postgres", "numeric(20,9)", "double precision", false},
-		{"PostgreSQL a bigint under real", "postgres", "bigint", "real", false},
 		{"PostgreSQL a timestamp under a date", "postgres", "timestamp(6) without time zone", "date", true},
 		{"PostgreSQL a zoned timestamp under a date", "postgres", "timestamp with time zone", "date", true},
 		{"PostgreSQL an array's scale", "postgres", "numeric(8,3)[]", "numeric(8,1)[]", false},
 		{"PostgreSQL an array's zone", "postgres", "timestamp with time zone[]", "timestamp[]", true},
 		{"MySQL a datetime under a date", "mysql", "datetime(6)", "date", true},
-		{"MySQL a decimal under a double", "mysql", "decimal(20,9)", "double", false},
-		{"SQL Server a decimal under float", "sqlserver", "DECIMAL(20,9)", "float", false},
 		{"SQL Server a datetime2 under a date", "sqlserver", "DATETIME2(7)", "date", true},
-		{"ClickHouse a decimal under Float64", "clickhouse", "Decimal(20, 9)", "Float64", false},
 		{"ClickHouse a DateTime64 under a date", "clickhouse", "DateTime64(6)", "Date", true},
 	}
 	for _, test := range tests {
@@ -104,6 +98,40 @@ func TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt(t *testing.T) {
 				Temporal: test.temporal, HeldType: test.held, DeclaredType: test.declared,
 			})
 			c.Assert(column.ReverseRounding, qt.IsNil)
+		})
+	}
+}
+
+// TestCompareColumn_FloatAndFixedPointLoseInBothDirections holds a number with more
+// significant digits than a float keeps, put under that float. The float keeps fewer
+// of its digits, and the rollback puts a float under a fixed scale, which keeps fewer
+// digits after the point, so each direction carries a record.
+func TestCompareColumn_FloatAndFixedPointLoseInBothDirections(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		held     string
+		declared string
+	}{
+		{"PostgreSQL a numeric under double precision", "postgres", "numeric(20,9)", "double precision"},
+		{"PostgreSQL a bigint under real", "postgres", "bigint", "real"},
+		{"MySQL a decimal under a double", "mysql", "decimal(20,9)", "double"},
+		{"SQL Server a decimal under float", "sqlserver", "DECIMAL(20,9)", "float"},
+		{"ClickHouse a decimal under Float64", "clickhouse", "Decimal(20, 9)", "Float64"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), temporalDeclaration(test.declared),
+				heldTemporalColumn(test.held), test.dialect, builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+			column := diff.TablesModified[0].ColumnsModified[0]
+			c.Assert(column.Rounding, qt.DeepEquals, &difftypes.Rounding{HeldType: test.held, DeclaredType: test.declared})
+			c.Assert(column.ReverseRounding, qt.DeepEquals, &difftypes.Rounding{HeldType: test.declared, DeclaredType: test.held})
 		})
 	}
 }
@@ -129,7 +157,7 @@ func TestCompareColumn_ReverseRoundingAsTheEngineReadsIt(t *testing.T) {
 		{"ClickHouse decimal scale", "clickhouse", "Decimal(8, 1)", "Decimal(8, 3)", false},
 		{"Oracle timestamp precision", "oracle", "TIMESTAMP(0)", "TIMESTAMP(6)", true},
 		{"PostgreSQL a date to a timestamp", "postgres", "date", "timestamp(6)", true},
-		{"PostgreSQL a double to a numeric", "postgres", "double precision", "numeric(20,9)", false},
+		{"PostgreSQL a short numeric to a double", "postgres", "numeric(6,3)", "double precision", false},
 		{"PostgreSQL an array's scale", "postgres", "numeric(8,1)[]", "numeric(8,3)[]", false},
 		{"MySQL a date to a datetime", "mysql", "date", "datetime(6)", true},
 	}

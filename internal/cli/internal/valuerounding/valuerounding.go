@@ -6,7 +6,8 @@
 //
 // A decimal given a lower scale, a temporal column given a lower
 // fractional-second precision, a number under a floating-point type with fewer
-// significant digits, a timestamp under a date, and an array of any of these
+// significant digits, a floating-point number under a decimal or an integer, a
+// timestamp under a date, and an array of any of these
 // are converted by most servers without an error, each value rounded or cut to
 // what the new type keeps. The plan reads the rows first
 // and refuses the change while a value would change, and a generated migration
