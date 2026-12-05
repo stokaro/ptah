@@ -24,6 +24,8 @@ func TestSortingKey_HappyPath(t *testing.T) {
 		{name: "drop the last", before: "(a, u, b)", after: "a", primary: "a", want: chsql.SortingKeyChange{Dropped: 2}},
 		{name: "from an empty key", before: "tuple()", after: "k", want: chsql.SortingKeyChange{Added: []string{"k"}}},
 		{name: "a comma inside an expression", before: "a", after: "a, concat(s, ',')", primary: "a", want: chsql.SortingKeyChange{Added: []string{"concat(s, ',')"}}},
+		{name: "a CASE element kept as stored", before: "id, multiIf(a > 0, 1, 0)", after: "(id, CASE WHEN a > 0 THEN 1 ELSE 0 END, k)", primary: "id", want: chsql.SortingKeyChange{Added: []string{"k"}}},
+		{name: "a primary key stored as a cast", before: "CAST(id, 'Int64')", after: "(id::Int64, k)", primary: "CAST(id, 'Int64')", want: chsql.SortingKeyChange{Added: []string{"k"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -42,6 +44,7 @@ func TestSortingKey_FailurePath(t *testing.T) {
 		{name: "a middle expression dropped", before: "a, u, b", after: "a, b", primary: "a", want: "b is already in the key"},
 		{name: "added before the primary key ends", before: "a, u", after: "a, k, u", primary: "a, u", want: "the primary key a, u a prefix of the sorting key"},
 		{name: "primary key expression dropped", before: "a, u", after: "a", primary: "a, u", want: "a prefix of the sorting key"},
+		{name: "a stored cast reordered", before: "u, CAST(a, 'Int32')", after: "a::Int32, u", want: "a::Int32 is already in the key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -57,6 +60,7 @@ func TestSampleKey_HappyPath(t *testing.T) {
 	for _, test := range []struct{ name, sample, primary string }{
 		{name: "a primary key expression", sample: "intHash32(a)", primary: "a, intHash32(a)"},
 		{name: "parenthesized", sample: "(u)", primary: "(a, u)"},
+		{name: "a cast the primary key holds as stored", sample: "u::UInt32", primary: "a, CAST(u, 'UInt32')"},
 		{name: "removed", sample: "", primary: "a"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -70,6 +74,7 @@ func TestSampleKey_FailurePath(t *testing.T) {
 	for _, test := range []struct{ name, sample, primary string }{
 		{name: "a column only the sorting key holds", sample: "u", primary: "a"},
 		{name: "part of a primary key expression", sample: "a", primary: "intHash32(a)"},
+		{name: "a cast to another type", sample: "u::UInt64", primary: "a, CAST(u, 'UInt32')"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

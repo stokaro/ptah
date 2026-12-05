@@ -231,6 +231,24 @@ value. The server prints a name back in its own spelling, and the comparison
 reads a quoted name and its bare spelling as one name: a sorting key written
 ``(`id`, `a b`)`` reads back as `` id, `a b` `` and plans nothing.
 
+The server also stores some expressions in another spelling: a cast written
+with `AS` or `::` as `CAST(x, 'T')`, a `CASE` as `multiIf` or
+`caseWithExpression`, and `IS NOT DISTINCT FROM` as `<=>`. A key element, the
+key of a skipping index, a `TTL`, a `CHECK` and a default are compared in the
+server's spelling, so `ORDER BY (id, d::Date)` reads back as
+`id, CAST(d, 'Date')` and plans nothing. A table that stores `<=>` or
+`IS NOT DISTINCT FROM` needs ClickHouse 25.10 or newer; see
+[The NULL-safe comparison in a stored expression](#the-null-safe-comparison-in-a-stored-expression).
+
+A cast to a type name of several words, such as `Double Precision` or
+`int unsigned`, is stored with the name in upper case, alone or inside another
+type, and is compared that way: `CAST(a AS Tuple(x double precision))` and the
+stored `CAST(a, 'Tuple(x DOUBLE PRECISION)')` are one expression, and so are
+`d::double precision` and the stored `CAST(d, 'DOUBLE PRECISION')`. A name of one
+word keeps its case. A tuple element name is compared bare where it needs no
+quotes, since ClickHouse 26.11 quotes an element named by a keyword, such as
+`select`, and 24.10 does not.
+
 A name spelled `not`, in any case, cannot appear quoted in such an
 expression, in the arguments of a table engine such as
 ``ReplacingMergeTree(`not`)``, in the body of a view or a materialized view,
@@ -301,6 +319,61 @@ the comparison reads the key columns from those clauses as the server does: the
 inside an expression too. A table identical to its SQL or YAML declaration
 therefore compares as identical.
 
+Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
+key element whose value can be NULL: a `Nullable` column on its own, such as
+`d` in `ORDER BY (id, d)`, one read through a function that passes NULL on,
+such as `toYYYYMM(d)`, `d = 1` or a branch of `if`, and an element that
+introduces NULL itself, such as `nullIf(k, 0)`, `toNullable(k)`, an
+`...OrNull` conversion or a cast to `Nullable`. It also refuses an element
+whose value holds NULL inside it: a column of type `Array(Nullable(Int32))` on
+its own, an element of it such as `arr[1]`, the `Nullable` element of a
+tuple or the value of a map, such as `t.1` or `m['k']`, each of these inside an
+expression, such as `arr[1] + 1`, and a function that returns such an array,
+such as `arraySort(arr)`.
+
+ClickHouse applies its operator precedence before it decides. `n <=> 0 = m`
+is `(n <=> 0) = m`, which a `Nullable` m makes `Nullable`, and
+`n IS NULL ? m : 0` returns m. `n + 1 IS NULL` is `(n + 1) IS NULL`, which is
+never NULL.
+
+ClickHouse accepts a `Nullable` column where its NULL is absorbed: read through
+`ifNull`, `coalesce`, `isNull`, `isNotNull`, `assumeNotNull`, `isZeroOrNull`,
+`has`, `IS [NOT] NULL`, a NULL-safe comparison such as `n <=> 1` or
+`n IS NOT DISTINCT FROM 1` on ClickHouse 25.10 or newer
+([below](#the-null-safe-comparison-in-a-stored-expression)), or a cast to a type
+that is not `Nullable`, such as
+`n::Int32`, and in the condition of `if`, `multiIf` or `CASE`, as in
+`ifNull(d, toDate('1970-01-01'))` or `if(n > 0, 1, 0)`. A function over an
+array that holds NULL is accepted where its result holds no NULL, such as
+`length(arr)`, `toString(arr)`, `arrayDistinct(arr)` or a hash such as
+`cityHash64(arr)`, and so is any key element on a table that sets
+`allow_nullable_key = 1`. Ptah refuses the keys the server refuses when it
+renders the table or plans the change, before anything runs.
+
+Ptah knows a list of functions whose result holds no NULL from their argument.
+It treats any other function over an array, a map or a tuple that holds NULL
+as passing that NULL on. Such a key is refused even where the server would
+accept it. Set `allow_nullable_key = 1` on the table to use it.
+
+A server can turn `allow_nullable_key` on for every table in the
+`merge_tree` section of its configuration, and a table that states no value
+of its own runs with that default. Such a table is read with
+`allow_nullable_key = 1` in its settings where its key holds an element that
+can be NULL, so the description `schema inspect` writes creates the table on
+any server and compares unchanged. A declaration for such a table states the
+setting: one that leaves it out of a `SETTINGS` clause naming other settings
+is refused, because ClickHouse refuses the table without it when the table is
+created again. The plan refuses any change that turns the setting off while
+the key holds an element that can be NULL, for the same reason.
+
+The comparison reads each column the way the table is created: a column the
+key holds on its own is `NOT NULL` unless the table sets
+`allow_nullable_key = 1`, a column the key reads inside an expression keeps the
+nullability it declares, and a column whose raw type is `Nullable(T)` holds
+NULL with or without `null = true`. `schema inspect` writes `null = true` for
+every nullable column, key columns included, so its document compares
+unchanged against the table it came from.
+
 A declaration whose key moves a column into or out of the table's primary key
 is refused when the plan is made. ClickHouse fixes a MergeTree table's primary
 key when the table is created: `MODIFY PRIMARY KEY` is not a statement, and
@@ -323,6 +396,91 @@ list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the serve
 prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
 refused by name: Ptah models no declared projection, so leave it out of the file.
 A plan leaves the projections a table holds as they are.
+
+### The NULL-safe comparison in a stored expression
+
+ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
+`isNotDistinctFrom(a, b)` in a table's own expressions from 25.10. Before 25.10
+it evaluates them only in `JOIN ON`, yet still creates a table that stores one
+in a key, a `TTL`, the key of a skipping index, a `CHECK`, or a `DEFAULT`,
+`MATERIALIZED` or `ALIAS` value. That table then refuses every row: an `INSERT`,
+a read of the `ALIAS` column or the merge of a `TTL ... WHERE` fails with
+`Function isNotDistinctFrom can be used only in the JOIN ON section`. 24.10,
+24.11, 25.3, 25.8 and 25.9 were measured to fail this way, and 25.10, 26.1,
+26.3 and 26.11 to take the rows. A row policy whose filter holds the
+comparison fails the same way: 24.10 creates it, and every `SELECT` of its
+table then fails.
+
+Ptah refuses such a table or row policy, or a change that adds the comparison
+to one, when it plans for a release before 25.10, and nothing runs. `schema apply`,
+`schema plan`, `migrations plan` and `migrations generate` read the release from
+the server they connect to. `schema render` reads it from `--server-version`,
+and plans for 24.10 without it, so name the version of a newer target there.
+The refusal names the table and the clause, or the row policy. Text inside a string literal or a
+comment is not read, and neither is SQL a migration file already holds.
+
+On an older server, write the comparison with `ifNull` or `isNull`:
+`ORDER BY (id, ifNull(n = 0, 0))` sorts the rows as `ORDER BY (id, n <=> 0)`
+would, and 24.10 takes them. `schema inspect --format sql` refuses a table
+that already stores the comparison on such a server, for the same reason; the
+default HCL output still describes it.
+
+### Column codecs and column TTLs
+
+A SQL schema file states a column's `CODEC` and its `TTL` in the column
+definition. Ptah writes both after the column's default and comment, in the
+order the server prints them; 24.10 refuses a `COMMENT` written after a `TTL`:
+
+```sql
+n Int32 DEFAULT 1 COMMENT 'n' CODEC(ZSTD(1)) TTL d + INTERVAL 1 DAY
+```
+
+A `CODEC` or a `TTL` ends the default or the `MATERIALIZED`, `ALIAS` or
+`EPHEMERAL` expression written before it, with or without parentheses. A column's
+`SETTINGS (...)` and `STATISTICS(...)` are not read, and a SQL schema file that
+writes either is refused.
+
+Right after `MATERIALIZED`, `ALIAS` or `EPHEMERAL`, a word starts the
+expression, as it does on the server. `x UInt8 MATERIALIZED ttl + 1` reads a
+column named `ttl`, and `x DateTime EPHEMERAL TTL d + INTERVAL 1 DAY` is
+refused. An `EPHEMERAL` without an expression ends at the end of the column or
+at its `COMMENT`.
+
+A SQL file states every column's clauses, so a column written without one has
+none. A plan removes a codec or a TTL the file leaves out, as it removes a column
+comment. Each clause changes in place and keeps the column's type, default,
+comment and values:
+
+| Change | Statement |
+| --- | --- |
+| Set or change a codec | `ALTER TABLE t MODIFY COLUMN c CODEC(...)` |
+| Remove a codec | `ALTER TABLE t MODIFY COLUMN c REMOVE CODEC` |
+| Set or change a TTL | `ALTER TABLE t MODIFY COLUMN c <type> TTL ...` |
+| Remove a TTL | `ALTER TABLE t MODIFY COLUMN c REMOVE TTL` |
+
+The TTL statement names the type the server holds, because 24.10 refuses
+`MODIFY COLUMN c TTL ...` without one, so it runs before a change of the
+column's type. A codec fits some types and not others: both release lines refuse
+`T64` on a `String` with code 431, in `CREATE TABLE` and in a `MODIFY COLUMN`
+that changes the type. So when the type changes too, Ptah removes the codec the
+server holds before the type change and sets the declared codec after it. A codec
+changes on a sorting key or partition key column too; both release lines accept
+it.
+
+The server fills in the parameters a codec leaves out, by the column's type and
+by its release line: `ZSTD` is stored as `ZSTD(1)`, `Delta` on an `Int32` as
+`Delta(4)`, and `Gorilla` on a `Float32` as `Gorilla` on 24.10 and as
+`Gorilla(4)` on 26.11. So a codec written without parameters matches whatever
+the server filled in, and one written with parameters matches only those. A TTL
+matches the expression the server stores: `d + INTERVAL 1 DAY` is stored as
+`d + toIntervalDay(1)`.
+
+A TTL on a column the sorting key, the primary key or the partition key reads is
+refused before any statement runs. The server refuses it with code 44.
+
+Go annotations, YAML and HCL have no spelling for either clause. With those
+sources a plan keeps the codec and the TTL a column holds, and a table created
+again keeps them too.
 
 A MySQL-family storage engine is refused rather than rendered. A table's engine
 reaches the renderer through the same key both families fill, so `engine =
@@ -374,10 +532,16 @@ observation of the table.
 
 ClickHouse keeps the parts already on disk sorted by the old sorting key. A new
 key may therefore drop expressions from its end, and may add an expression only
-over columns the same `ALTER TABLE` adds. Such a column cannot be `Nullable` or
-have a `DEFAULT`, `MATERIALIZED` or `ALIAS` value. When the key gains an
-expression, the plan adds every new column of the table in the statement that
-changes the key:
+over columns the same `ALTER TABLE` adds. Such a column cannot have a
+`DEFAULT`, `MATERIALIZED` or `ALIAS` value, and one whose NULL would reach a
+key element, on its own or through a function such as `toYYYYMM`, cannot be
+`Nullable` unless the table sets `allow_nullable_key = 1`. A `Nullable` column
+the new key reads only where its NULL is absorbed, as listed under the key
+columns above, is added as `Nullable`. A new element that introduces NULL
+itself, such as `nullIf(k, 0)`, or whose value holds NULL inside it, such as
+`arr[1]`, is refused the same way.
+When the key gains an expression, the plan adds every new column of the table in
+the statement that changes the key:
 
 ```sql
 ALTER TABLE `events` ADD COLUMN `region` String, MODIFY ORDER BY (id, region);
@@ -393,6 +557,21 @@ engine that merges rows by its sorting key, such as `ReplacingMergeTree`,
 dropping an expression lets rows that differed only in it merge into one, so the
 plan marks that change destructive.
 
+The plan refuses a change of the type or the nullability of a column that
+`ENGINE`, `PARTITION BY`, `ORDER BY`, `PRIMARY KEY`, `SAMPLE BY` or the
+retained table TTL reads, before anything runs. ClickHouse answers
+`ALTER of key column ... is forbidden` for a key column and refuses to narrow
+the version column of `ReplacingMergeTree`, and a TTL rule may stop holding for
+the new type. The comment and the default of such a column change in place,
+with `COMMENT COLUMN` and `MODIFY COLUMN`, beside any other change of the
+table.
+
+A change of the default alone, on any column, is written without the type:
+`MODIFY COLUMN d DEFAULT expr`, or `MODIFY COLUMN d REMOVE DEFAULT` where the
+declaration takes the default away. Measured on 24.10, 26.3 and 26.11, both
+keep the type the column holds, `Nullable` included, so the statement cannot
+change the type of a key column by restating it.
+
 ClickHouse refuses a sampling key that is not one of the primary key's
 expressions, and `allow_sampling_expression_not_in_primary_key` is not a table
 setting on the supported lines, so Ptah refuses such a key when the plan is
@@ -404,9 +583,33 @@ not count. A setting the declaration adds or changes is set with
 ClickHouse fixes some settings when the table is created, among them
 `index_granularity`, `index_granularity_bytes`,
 `enable_mixed_granularity_parts`, `table_disk` and the
-`add_minmax_index_for_*` family. A change to one of them is refused by name, and can be made by creating the table again. A
-setting named twice in one `SETTINGS` clause is refused too, because the plan
-cannot know which value the table runs with.
+`add_minmax_index_for_*` family. A change to one of them is refused by name,
+and can be made by creating the table again. A setting named twice in one
+`SETTINGS` clause is refused too. ClickHouse keeps both entries and runs with
+the last, and on 26.3 a fixed setting named twice makes every later
+`MODIFY SETTING` on the table fail as a change to a read-only setting.
+
+TTL rules compare as ClickHouse stores them. The server writes `INTERVAL 1 DAY`
+as `toIntervalDay(1)` and drops the `DELETE` of a rule that names no other
+action. Each rule's expression and its `WHERE` condition are compared as the
+operations they group, the way a default is. So
+`d + INTERVAL 1 SECOND + INTERVAL 30 MINUTE DELETE` and the stored
+`(d + toIntervalSecond(1)) + toIntervalMinute(30)` are one rule.
+
+The other actions compare as the server stores them too, so
+`d + INTERVAL 3 DAY to disk 'default'` and the stored
+`d + toIntervalDay(3) TO DISK 'default'` are one rule:
+
+- `TO DISK` and `TO VOLUME` compare by the name they give.
+- `RECOMPRESS` compares by its codec as written. A codec name keeps its case,
+  since ClickHouse 24.10 accepts `ZSTD` and refuses `zstd`.
+- `GROUP BY` compares by each key and each `SET` expression, read as
+  operations. `GROUP BY (a, b)` is one key, a tuple, and `GROUP BY a, b` is
+  two.
+
+A rule whose expression holds something the comparison does not read, listed
+under the defaults below, is compared as written. Write it as
+`SHOW CREATE TABLE` prints it, or every plan changes the TTL again.
 
 Each changed clause is one statement, outside a transaction. Settings the
 change sets come first, then the sorting key, the sampling key and TTL, and
@@ -446,7 +649,7 @@ the two with `EXCHANGE TABLES`. The table stays as it is until the swap:
 SELECT throwIf((SELECT count() FROM system.databases WHERE name = currentDatabase() AND engine = 'Atomic') = 0, '...'), throwIf((SELECT count() FROM `events`) != (SELECT ifNull(sum(total_rows), 0) FROM system.tables WHERE database = currentDatabase() AND name = 'events'), '...') SETTINGS apply_deleted_mask = 0;
 SYSTEM START MERGES `ptah_rebuild_events`;
 CREATE TABLE `ptah_rebuild_events` (`id` UInt64, `name` String) ENGINE = ReplacingMergeTree ORDER BY (id) PRIMARY KEY (id) SETTINGS index_granularity = 8192;
-SELECT throwIf((SELECT arraySort(groupArray((name, compression_codec))) FROM system.columns WHERE ... table = 'ptah_rebuild_events' ...) != (... table = 'events' ...), '...'), throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE ... table = 'ptah_rebuild_events') != (... table = 'events'), '...');
+SELECT throwIf((SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE ... table = 'ptah_rebuild_events') != (... table = 'events'), '...');
 SYSTEM STOP MERGES `ptah_rebuild_events`;
 INSERT INTO `ptah_rebuild_events` (`id`, `name`) SELECT `id`, `name` FROM `events` SETTINGS max_partitions_per_insert_block = 0, optimize_on_insert = 0, insert_deduplicate = 0;
 WITH (SELECT count() FROM `ptah_rebuild_events`) AS copied, (SELECT count() FROM `events`) AS source SELECT throwIf(copied < source, '...'), throwIf(copied > source, '...');
@@ -507,10 +710,15 @@ rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
 The new table keeps what no declaration can state, and Ptah reads from the table:
-the codec of each column it keeps, every projection, and every `ASSUME` constraint.
-They are added to the new table before the rows, and a check that the new table
-reports the same codecs and projections as the table stops the plan before the copy
-otherwise. The plan names them in a comment.
+every projection and every `ASSUME` constraint. They are added to the new table
+before the rows, and a check that the new table reports the same projections as the
+table stops the plan before the copy otherwise. The plan names them in a comment.
+
+The new table takes each column's codec and TTL from the declaration, as `CREATE
+TABLE` writes them. A codec a SQL file leaves out is not on the new table, and the
+plan names it beside the declared changes, as in `column x: codec Delta(8), ZSTD(1)
+-> none`. Under a source with no spelling for the clauses, the declaration takes the
+codec and TTL the column holds.
 
 The new table holds the declared `CHECK` constraints, and the copy checks every row
 against them. A row that breaks one stops the plan before the swap with code 469,
@@ -518,11 +726,9 @@ and the table is as it was: a constraint `ALTER TABLE ... ADD CONSTRAINT` added 
 than the row leaves the row in place, and a rebuild does not. Drop
 `ptah_rebuild_<table>`, fix or remove the row, and run the plan again.
 
-A codec fits the type it was chosen for, so the codec of a column whose type changes
-is left behind, and the plan names it beside the declared changes, as in
-`column x: codec Delta(8), ZSTD(1) -> none, the type changes`. Carried onto a
-`String` column, the codec of a `UInt64` one is a codec `CREATE TABLE` refuses with
-code 36, measured on 26.10.
+A codec the column holds stays on it when its type changes under such a source.
+Measured on 24.10 and 26.11, `CREATE TABLE` takes `String CODEC(Delta(8), ZSTD(1))`,
+the codec the server printed for a `UInt64` column.
 
 What the declaration states follows the declaration, as it does
 on the `ALTER TABLE` path: a table or column comment the declaration leaves out is
@@ -530,7 +736,7 @@ not on the new table, and the plan names each comment and index that changes. An
 unnamed `CHECK` keeps the name it has on the table. A rebuild that would lose
 something is refused before anything is created:
 
-- a column with a column `TTL`, `STATISTICS` or `SETTINGS`, which Ptah does not carry;
+- a column with `STATISTICS` or `SETTINGS`, which Ptah does not carry;
 - a projection that uses a column the declaration drops;
 - an `ASSUME` constraint that uses a column the declaration drops.
 
@@ -681,9 +887,10 @@ NULL and is another `CHECK`, which the server then refuses with its own message.
 `V` is another `CHECK` from one over `v`.
 
 A comparison with no server, such as one of two schema files, compares the text, by
-the grouping the operators' precedence gives: there `v > 0 AND v <> 5` and
-`(v > 0) AND (v != 5)` are one condition, and `CAST(v AS Int64) > 0` and
-`CAST(v, 'Int64') > 0` are two. A server without `formatQuerySingleLineOrNull` is
+the grouping the operators' precedence gives and in the spelling the server stores,
+as a default is compared: there `v > 0 AND v <> 5` and `(v > 0) AND (v != 5)` are one
+condition, and so are `CAST(v AS Int64) > 0` and `CAST(v, 'Int64') > 0`. A server
+without `formatQuerySingleLineOrNull` is
 compared the same way, and the run warns, before the plan, that each `CHECK` it
 pairs is compared as written.
 
@@ -894,7 +1101,10 @@ expression as well as the settings. A changed key is planned the same way, as
 `b * 2 + 1` reads back as `(b * 2) + 1`, `LOWER(a)` as `lower(a)`, and
 `tuple(a, b)` as `a, b`. So spacing, case outside string literals, and
 parentheses that only group are not read as a change; a change that only
-regroups an expression or only changes the case of a name plans nothing.
+regroups an expression or only changes the case of a name plans nothing. A key
+written in a spelling the server stores another way, listed under the defaults
+below, is compared in the server's spelling, so `CAST(a AS Int32)` and the
+stored `CAST(a, 'Int32')` are one key.
 
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
@@ -985,27 +1195,80 @@ nothing:
 | `a <> 1` | `a != 1` |
 | `1.50 * a` | `1.5 * a` |
 | `a IN 1 OR s NOT LIKE 'x%'` | `(a IN (1)) OR (s NOT LIKE 'x%')` |
+| `now() + INTERVAL 1 DAY` | `now() + toIntervalDay(1)` |
+| `now() + INTERVAL '1 day 2 hour'` | `now() + (toIntervalDay(1), toIntervalHour(2))` |
+| `INTERVAL '2.50 hour' + d` | `toIntervalHour(2.5) + d` |
+| `['a','b']` | `['a', 'b']` |
+| `[1,2][1] + 1` | `([1, 2][1]) + 1` |
+| `(1,'x')` | `(1, 'x')` |
+| `CAST(a AS Decimal(10,2))` | `CAST(a, 'Decimal(10, 2)')` |
+| `a::Int64` | `CAST(a, 'Int64')` |
+| `010::Int32` | `CAST('010', 'Int32')` |
+| `CAST(a AS int unsigned)` | `CAST(a, 'INT UNSIGNED')` |
+| `CASE WHEN a > 0 THEN 1 END` | `multiIf(a > 0, 1, NULL)` |
+| `CASE a WHEN 1 THEN 2 ELSE 3 END` | `caseWithExpression(a, 1, 2, 3)` |
+| `-CASE WHEN a > 0 THEN 1 ELSE 0 END + 1` | `(-multiIf(a > 0, 1, 0)) + 1` |
+| `-INTERVAL 1 DAY + d` | `(-toIntervalDay(1)) + d` |
+| `INTERVAL 1 DAY::IntervalDay` | `CAST(toIntervalDay(1), 'IntervalDay')` |
+| `+a * 2` | `a * 2` |
+| `a IS NOT DISTINCT FROM b` | `a <=> b` |
+
+A default that holds `<=>` or `IS NOT DISTINCT FROM` needs ClickHouse 25.10 or
+newer; see
+[The NULL-safe comparison in a stored expression](#the-null-safe-comparison-in-a-stored-expression).
 
 A parenthesis that changes the grouping is part of the default: `(1 + 2) * 3`
 and `1 + 2 * 3` differ.
 
+A call of `tuple` with two or more arguments is the tuple it builds, so
+`tuple(1, 'x')`, which ClickHouse 24.10 stores as `(1, 'x')` and later lines
+keep as written, plans nothing either.
+
+A default needs no parentheses around a `CASE` expression, around a name or a
+number with a `::` cast after it, or around an expression that opens with
+`INTERVAL`, as in `DEFAULT INTERVAL 1 DAY + d`. A sign may come before the
+`CASE` or the `INTERVAL`, as in `DEFAULT -CASE WHEN a > 0 THEN 1 END`; the
+server drops a plus there, as it does before any operand. Such a default ends
+where one in parentheses ends: at the comma or the parenthesis that ends the
+column, or at a clause of the column, such as `COMMENT`, `CODEC` or `TTL`. A
+`CASE` expression runs to the `END` that closes it, so the `NULL` of `THEN
+NULL` belongs to the expression, and one without its `END` is refused. A
+`MATERIALIZED`, `ALIAS` or `EPHEMERAL` expression is read the same way.
+
 Some expressions are compared as written and may plan again. ClickHouse
 rewrites `||` as `concat()`, so an expression that holds `||`, `ILIKE`,
-`GLOBAL IN`, a cast, a lambda, an array or a qualified name is not read.
-Neither is `NOT (a)` followed by a tighter operator, which ClickHouse 24.10 and
-26.10 group differently.
+`GLOBAL IN`, a lambda, an element taken from a tuple, or a qualified name is
+not read. Neither is a `::` cast after a number with a minus before it, an
+array or a group, which ClickHouse stores as the string of their text, nor
+`NOT (a)` followed by a tighter operator or by an index, which ClickHouse 24.10
+and 26.10 group differently. `NOT (1, 2)` is not read either: 24.10 reads it
+as a call of `not` with two arguments.
+
+A tuple in a group of its own, as in `((1, 2))` or `a IN ((1, 2))`, is refused
+in a default and in a `MATERIALIZED`, `ALIAS` or `EPHEMERAL` expression. A SQL
+schema file is refused when it is read. An HCL, YAML or Go schema that declares
+one, such as `default = sql("((1, 2))")`, is refused before anything is planned
+or rendered.
+ClickHouse 24.10 reads the group around a tuple of literals as a tuple that
+holds it, stored as `tuple((1, 2))`, while 26.3 and 26.11 read the group as the
+tuple, so the expression would mean a different value on each line. Write
+`(1, 2)` for the tuple or `tuple((1, 2))` for a tuple that holds it. ClickHouse
+26.11 reports an expression written `((a, b))` in that spelling and reads it as
+`(a, b)`, so Ptah reads it as `(a, b)` too, and `ptah schema inspect` prints
+`(a, b)`.
 
 ClickHouse has no shift operator, so a default that holds `<<` or `>>` is
 refused when the file is read; `bitShiftLeft(a, b)` and `bitShiftRight(a, b)`
 are the functions. `DEFAULT NOT NULL` is the default `NOT NULL`, which is NULL,
 on a nullable column.
 
-A default the declaration takes away is removed with its own statement, written
-before the one that states the type:
+A default the declaration takes away is removed with its own statement. When
+nothing else about the column changes, that statement is the whole change.
+When the type changes too, it comes before the statement that states the type:
 
 ```sql
 ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT;
-ALTER TABLE `asn` MODIFY COLUMN `n` Int32;
+ALTER TABLE `asn` MODIFY COLUMN `n` Int64;
 ```
 
 `REMOVE DEFAULT` comes first. A type the old default cannot take is refused

@@ -30,10 +30,13 @@ func clickHouse() descriptor.Dialect {
 
 		// SELECT version() answers a bare "26.7.3.19"; system.build_options
 		// reports VERSION_FULL "ClickHouse 26.7.3.19", which is the server
-		// naming itself. CHECK GRANT arrived in 24.11. A string with no
-		// readable version takes the lower arm: a database-realm cleanup that
-		// the CHECK GRANT key guards is one Ptah would rather decline than run
-		// on a privilege answer it could not obtain (stokaro/ptah#916).
+		// naming itself. CHECK GRANT arrived in 24.11, and 25.10 is the first
+		// release that evaluates the null-safe comparison in a table's stored
+		// expressions. A string with no readable version takes the lower arm:
+		// a database-realm cleanup that the CHECK GRANT key guards is one Ptah
+		// would rather decline than run on a privilege answer it could not
+		// obtain (stokaro/ptah#916), and a table that stores <=> is refused
+		// rather than planned for a server that may refuse its rows.
 		// Ptah models no identifier limit for ClickHouse.
 		Capabilities: descriptor.Capabilities{
 			DefaultPreset: "ClickHouse24",
@@ -43,6 +46,7 @@ func clickHouse() descriptor.Dialect {
 				Floor:  "ClickHouse24",
 				Steps: []descriptor.VersionStep{
 					{Min: "24.11", Preset: "ClickHouse2411"},
+					{Min: "25.10", Preset: "ClickHouse2510"},
 				},
 				Attribution: "measured-lines",
 				Measured:    capabilityline.ClickHouseMeasured(),
@@ -164,6 +168,15 @@ func clickHouse() descriptor.Dialect {
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			NullableTypes: true,
+			// A key does not make a column NOT NULL by itself. Measured on
+			// 26.3, a sorting key accepts a Nullable column inside an
+			// expression whose result is not Nullable, such as
+			// ifNull(d, toDate('1970-01-01')), and any Nullable column on a
+			// table with allow_nullable_key = 1, and system.columns still
+			// marks it is_in_primary_key. The ClickHouse preparation states
+			// which columns a table holds NOT NULL
+			// (schemapreparation.Table.ColumnNullability).
+			PrimaryKeyNullable: true,
 			// ClickHouse stores a default with every operation it groups in
 			// parentheses, 1 + 2 * 3 as 1 + (2 * 3), so a default is compared
 			// as the operations internal/precedence reads.
@@ -209,15 +222,31 @@ func clickHouse() descriptor.Dialect {
 		// MySQL's. A default reads every comparison and predicate without
 		// parentheses, and == as =, on 24.10 and 26.10. IS [NOT] DISTINCT
 		// FROM is read as 26.10 reads it: 24.10 answers a syntax error to IS
-		// DISTINCT FROM and refuses IS NOT DISTINCT FROM outside JOIN ON when
-		// the plan applies. SHOW CREATE TABLE prints a table CHECK's
+		// DISTINCT FROM and evaluates IS NOT DISTINCT FROM only in JOIN ON,
+		// so the renderer refuses it in a stored expression below 25.10
+		// (capability.StoredNullSafeComparison). SHOW CREATE TABLE prints a table CHECK's
 		// condition without parentheses on 24.10 and 26.11, so the condition
-		// is read to the end of its element. An engine such as
-		// ReplacingMergeTree(ver) takes its arguments in the ENGINE clause.
+		// is read to the end of its element. A DEFAULT may open with an array
+		// literal, which SHOW CREATE TABLE prints for an Array column, and an
+		// operand may be indexed: 24.10 and 26.11 store `DEFAULT [1, 2][1]`
+		// and print it as written. 24.10 and 26.11 take a default written
+		// as a bare CASE ... END, as a name or a number with a `::` cast
+		// after it, or opening with INTERVAL, and store each as they store it
+		// in parentheses: multiIf(...), CAST(id, 'Int64'), CAST('1', 'Int32')
+		// and toIntervalDay(1). 24.10 and 26.11 take a column's SETTINGS
+		// (...) and STATISTICS(...), which the parser does not read, so a
+		// default before either ends there and the column is refused at it.
+		// An engine such as ReplacingMergeTree(ver) takes its arguments in
+		// the ENGINE clause.
 		Grammar: descriptor.Grammar{
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
 			Columns: descriptor.ColumnGrammar{
-				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true,
+				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true, ElementAccess: true,
+				CaseDefaults: true, IntervalDefaults: true, WordCasts: true,
+				UnreadClauses: []string{"SETTINGS", "STATISTICS"},
+				GroupedTupleRefusal: "ClickHouse 24.10 reads the group around a tuple of literals as a tuple that holds it, " +
+					"stored as tuple((1, 2)), while 26.3 and 26.11 read the group as the tuple itself, so the expression " +
+					"means a different value on each line",
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "ClickHouse 24.10 and 26.10 have no shift operator and answer a syntax error at << and >>; " +
 						"write bitShiftLeft(a, b) or bitShiftRight(a, b)",

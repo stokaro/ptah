@@ -226,6 +226,9 @@ func tableColumnsWithSemantics(
 			if sqliteKeyColumnImpliesNotNull(dialect, genTable, keyColumns, genCol) {
 				genCol.Nullable = false
 			}
+			if nullable, found := prepared.ColumnNullability[genCol.Name]; found {
+				genCol.Nullable = nullable
+			}
 			if dbCol.IsPrimaryKey && sqliteRowidAlias(dialect, genTable, keyColumns, genCol) {
 				genCol.Nullable = dbCol.IsNullable == "YES"
 			}
@@ -1215,11 +1218,12 @@ func isCalledName(token lexer.Token) bool {
 // that stores 3 is never changed to the one that stores the five characters.
 // The quotes also keep a string default `(x)` a different value from `x`.
 //
-// Where the dialect's descriptor names an operator precedence, both are then
-// compared as the operations it groups ([precedence.Canonical]). MySQL stores
-// `(2 * 3 + 1)` as `((2 * 3) + 1)`, and without the reading every apply plans
-// the column again. Either side the precedence cannot read leaves both as
-// written.
+// Where the dialect's descriptor names an operator precedence, both are
+// compared as the operations it groups instead ([precedence.Canonical]).
+// MySQL stores `(2 * 3 + 1)` as `((2 * 3) + 1)`, and ClickHouse stores the
+// tuple `(1,'x')` as `(1, 'x')`; without the reading every apply plans the
+// column again. Either side the precedence cannot read leaves both as
+// written, without the outer parentheses.
 func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, typeName, dialect string) (comparedDeclared, comparedReported string) {
 	if comparisonOf(dialect).DoubleQuotedStrings {
 		declared, reported = quotesDoubled(declared), quotesDoubled(reported)
@@ -1247,17 +1251,17 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 		declared = normalize.FunctionAliases(declared, aliases, lexing.BackslashEscapes)
 		reported = normalize.FunctionAliases(reported, aliases, lexing.BackslashEscapes)
 	}
-	declared, reported = normalize.Expression(declared), normalize.Expression(reported)
-	scheme := comparisonOf(dialect).OperatorPrecedence
-	if scheme == "" {
-		return declared, reported
+	// The precedence reads each side before its outer parentheses go: it
+	// drops a redundant group itself, and on ClickHouse the parentheses of
+	// (1, 'x') make the tuple, without which the text reads as nothing.
+	if scheme := comparisonOf(dialect).OperatorPrecedence; scheme != "" {
+		groupedDeclared, declaredRead := precedence.Canonical(declared, scheme, lexing)
+		groupedReported, reportedRead := precedence.Canonical(reported, scheme, lexing)
+		if declaredRead && reportedRead {
+			return groupedDeclared, groupedReported
+		}
 	}
-	groupedDeclared, declaredRead := precedence.Canonical(declared, scheme, lexing)
-	groupedReported, reportedRead := precedence.Canonical(reported, scheme, lexing)
-	if !declaredRead || !reportedRead {
-		return declared, reported
-	}
-	return groupedDeclared, groupedReported
+	return normalize.Expression(declared), normalize.Expression(reported)
 }
 
 // declaresLiteral reports whether a column declares its default as a literal

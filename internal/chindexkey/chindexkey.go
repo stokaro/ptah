@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/precedence"
 	"ptah.run/internal/sqlident"
 )
 
@@ -88,9 +89,19 @@ func Expression(parts []string) string {
 // literals are dropped, parentheses that only group are removed, and a key
 // that is one tuple() call is read as the list it holds. A change that only
 // regroups an expression, or only changes the case of a name, is therefore
-// not a change here.
+// not a change here. Keys whose forms differ are compared once more as the
+// operations [precedence.Canonical] reads under ClickHouse's precedence, so a
+// key written with CASE, ::, CAST AS or IS NOT DISTINCT FROM equals the
+// multiIf, caseWithExpression, CAST(x, 'T') or <=> the server reports for it.
 func Same(desired, current []string) bool {
-	return keyForm(Expression(desired)) == keyForm(Expression(current))
+	left, right := Expression(desired), Expression(current)
+	if keyForm(left) == keyForm(right) {
+		return true
+	}
+	lexing := dialectlexer.Options(platform.ClickHouse)
+	leftKey, leftRead := precedence.Canonical(left, precedence.ClickHouseOperators, lexing)
+	rightKey, rightRead := precedence.Canonical(right, precedence.ClickHouseOperators, lexing)
+	return leftRead && rightRead && leftKey == rightKey
 }
 
 // keyForm reduces a key expression to the form [Same] compares.

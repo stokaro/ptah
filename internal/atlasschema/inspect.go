@@ -367,7 +367,7 @@ func creationPlanOf(
 	desired *schemamodel.Database,
 	read *catalog.Database,
 	info catalog.ServerInfo,
-) func(context.Context) ([]atlasreport.SchemaChange, error) {
+) func(context.Context) ([]atlasreport.SchemaChange, []int, error) {
 	if opts.SQLCreationPlan == nil {
 		return nil
 	}

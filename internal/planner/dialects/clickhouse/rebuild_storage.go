@@ -18,41 +18,25 @@ import (
 )
 
 // carriedStorage is what a rebuild carries from the table onto the new one
-// because no declaration states it: the codec of each column the new table
-// keeps, the table's projections and its ASSUME constraints. Without it the new
-// table has none of them, and the next plan reports nothing, since no
-// comparison reads any of them.
+// because no declaration states it: the table's projections and its ASSUME
+// constraints. Without it the new table has neither, and the next plan reports
+// nothing, since no comparison reads them.
 //
-// The codec of a column whose type changes is left behind, and the plan says
-// so. A codec fits the type it was chosen for: measured on 26.10, `x UInt64
-// CODEC(Delta, ZSTD)` declared as String would come back as `String
-// CODEC(Delta(8), ZSTD(1))`, which a CREATE TABLE of that column refuses with
-// code 36.
-//
-// The declaration states the rest of what the table keeps, and the new table
-// takes it from there: measured on 24.10 and 26.10, the ALTER path removes a
-// table or column comment the declaration leaves out, and leaves a codec and a
-// projection as they are, which is the line the carry follows.
+// The declaration states the rest of what the table keeps, each column's CODEC
+// and TTL included, and the new table takes it from there: the ALTER path
+// changes a column comment, codec or TTL to what the declaration states, and
+// leaves a projection as it is, which is the line the carry follows. Under a
+// source with no spelling for a codec or a TTL, the comparison takes the ones
+// the column holds into the declaration.
 type carriedStorage struct {
-	// columns are the columns both tables have with the same type, which the
-	// check compares.
-	columns []string
-	codecs  []carriedCodec
-	// lost are the codecs of the columns whose type changes.
-	lost        []carriedCodec
 	projections []catalog.Projection
 	assumptions []catalog.Assumption
 }
 
-type carriedCodec struct {
-	column, clause string
-}
-
 // carryStorage collects what the new table takes from the table. It refuses a
-// column whose definition holds a storage clause other than CODEC -- a column
-// TTL, STATISTICS or SETTINGS, which Ptah does not carry -- and a projection or
-// an ASSUME constraint that uses a column the declaration drops, which the new
-// table cannot have.
+// column whose definition holds STATISTICS or SETTINGS, which Ptah does not
+// carry, and a projection or an ASSUME constraint that uses a column the
+// declaration drops, which the new table cannot have.
 func carryStorage(table *difftypes.TableDiff, create *ast.CreateTableNode, columns rebuildColumns) (carriedStorage, error) {
 	declared := make(map[string]bool, len(create.Columns))
 	for _, column := range create.Columns {
@@ -63,23 +47,11 @@ func carryStorage(table *difftypes.TableDiff, create *ast.CreateTableNode, colum
 		if !declared[column.Name] {
 			continue
 		}
-		retyped := slices.Contains(columns.retyped, column.Name)
-		if !retyped {
-			carried.columns = append(carried.columns, column.Name)
-		}
 		for _, clause := range column.StorageClauses {
-			if keyword := clauseKeyword(clause); keyword != "CODEC" {
-				return carriedStorage{}, unsupportedRebuild(table.TableName, fmt.Sprintf(
-					"column %s has %s, which no declaration states and Ptah does not carry into the new table, so the new table would lose it: %s. "+
-						"Remove it from the column first, or create the table again by hand",
-					column.Name, keyword, clause))
-			}
-			codec := carriedCodec{column: column.Name, clause: clause}
-			if retyped {
-				carried.lost = append(carried.lost, codec)
-				continue
-			}
-			carried.codecs = append(carried.codecs, codec)
+			return carriedStorage{}, unsupportedRebuild(table.TableName, fmt.Sprintf(
+				"column %s has %s, which no declaration states and Ptah does not carry into the new table, so the new table would lose it: %s. "+
+					"Remove it from the column first, or create the table again by hand",
+				column.Name, clauseKeyword(clause), clause))
 		}
 	}
 	dropped := droppedColumns(table, columns)
@@ -139,14 +111,11 @@ func expressionUses(text string, dropped []string) (string, bool) {
 	}
 }
 
-// statements carry the codecs, the projections and the ASSUME constraints onto
-// the empty copy. ALTER TABLE takes each as the server prints it in SHOW CREATE
-// TABLE, every projection form included, measured on 24.10 and 26.10.
+// statements carry the projections and the ASSUME constraints onto the empty
+// copy. ALTER TABLE takes each as the server prints it in SHOW CREATE TABLE,
+// every projection form included, measured on 24.10 and 26.10.
 func (c carriedStorage) statements(copyTable string) []ast.Node {
-	nodes := make([]ast.Node, 0, len(c.codecs)+len(c.projections)+len(c.assumptions))
-	for _, codec := range c.codecs {
-		nodes = append(nodes, ast.NewRawSQL(fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s;", copyTable, quoteIdentifier(codec.column), codec.clause)))
-	}
+	nodes := make([]ast.Node, 0, len(c.projections)+len(c.assumptions))
 	for _, projection := range c.projections {
 		nodes = append(nodes, ast.NewRawSQL(fmt.Sprintf("ALTER TABLE %s ADD PROJECTION %s %s;", copyTable, quoteIdentifier(projection.Name), projection.Definition)))
 	}
@@ -157,28 +126,16 @@ func (c carriedStorage) statements(copyTable string) []ast.Node {
 }
 
 // check is a statement that fails, before a row is copied, unless the copy
-// reports the codec the table has for every column the two share, and the
-// projections the table has. It reads both from the server, so it holds
-// whatever the plan read from the table: a codec or a projection that changed
-// after the plan was made, or that the carry missed, stops the plan here.
+// reports the projections the table has. It reads both from the server, so it
+// holds whatever the plan read from the table: a projection that changed after
+// the plan was made, or that the carry missed, stops the plan here.
 func (c carriedStorage) check(table, copyName string) string {
 	database, name := tableCatalogNames(table)
 	_, copyLiteral := tableCatalogNames(copyName)
-	shared := make([]string, len(c.columns))
-	for i, column := range c.columns {
-		shared[i] = chcolumn.StringLiteral(column)
-	}
-	codecs := func(table string) string {
-		return fmt.Sprintf("(SELECT arraySort(groupArray((name, compression_codec))) FROM system.columns WHERE database = %s AND table = %s AND name IN (%s))",
-			database, table, strings.Join(shared, ", "))
-	}
 	projections := func(table string) string {
 		return fmt.Sprintf("(SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE database = %s AND table = %s)", database, table)
 	}
-	return fmt.Sprintf("SELECT throwIf(%s != %s, %s), throwIf(%s != %s, %s);",
-		codecs(copyLiteral), codecs(name),
-		chcolumn.StringLiteral("cannot create "+table+" again: the copy "+copyName+" does not have the codec "+table+" has for every column the two share. "+
-			table+" is as it was. Drop "+copyName+" and run the plan again"),
+	return fmt.Sprintf("SELECT throwIf(%s != %s, %s);",
 		projections(copyLiteral), projections(name),
 		chcolumn.StringLiteral("cannot create "+table+" again: the copy "+copyName+" does not have the projections "+table+" has. "+
 			table+" is as it was. Drop "+copyName+" and run the plan again"))
@@ -187,13 +144,6 @@ func (c carriedStorage) check(table, copyName string) string {
 // names says what the carry keeps, for the plan's comments.
 func (c carriedStorage) names() []string {
 	var names []string
-	if len(c.codecs) > 0 {
-		columns := make([]string, len(c.codecs))
-		for i, codec := range c.codecs {
-			columns[i] = codec.column + " " + codec.clause
-		}
-		names = append(names, "the codecs of columns "+strings.Join(columns, ", "))
-	}
 	if len(c.projections) > 0 {
 		projections := make([]string, len(c.projections))
 		for i, projection := range c.projections {
@@ -209,18 +159,6 @@ func (c carriedStorage) names() []string {
 		names = append(names, "the ASSUME constraints "+strings.Join(assumptions, ", "))
 	}
 	return names
-}
-
-// lostCodecs names, for the plan's comments, each codec the new table does not
-// take because its column's type changes: "column x: codec Delta(8), ZSTD(1)
-// -> none, the type changes".
-func (c carriedStorage) lostCodecs() []string {
-	lost := make([]string, len(c.lost))
-	for i, codec := range c.lost {
-		codecs := strings.TrimSuffix(strings.TrimPrefix(codec.clause, "CODEC("), ")")
-		lost[i] = "column " + codec.column + ": codec " + codecs + " -> none, the type changes"
-	}
-	return lost
 }
 
 // projectionModeGuard is a condition for [rebuildGuard] that fails when the

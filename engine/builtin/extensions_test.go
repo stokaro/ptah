@@ -80,6 +80,14 @@ func clickhouseRefreshFixture() extensionFixture {
 	return extensionFixture{payload: &chast.ModifyRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR"}}, wantSQL: "ALTER TABLE `items` MODIFY REFRESH EVERY 1 HOUR;\n"}
 }
 
+// clickhouseColumnStorageFixture sets a codec and a TTL, and names the type
+// the TTL statement needs.
+func clickhouseColumnStorageFixture() extensionFixture {
+	return extensionFixture{payload: &chast.ModifyColumnStorage{Column: "c", Type: "Int32", Change: chdiff.Column{
+		Before: chdiff.ColumnClauses{Codec: "ZSTD(1)"}, After: chdiff.ColumnClauses{Codec: "LZ4", TTL: "d + INTERVAL 1 DAY"},
+	}}, wantSQL: "ALTER TABLE `items` MODIFY COLUMN `c` CODEC(LZ4);\nALTER TABLE `items` MODIFY COLUMN `c` Int32 TTL d + INTERVAL 1 DAY;\n"}
+}
+
 func clickhouseRowPolicyFixture() extensionFixture {
 	filter := "tenant = 1"
 	return extensionFixture{payload: &chast.RowPolicy{Database: "app", Table: "orders", Name: "tenant", Change: *chdiff.NewRowPolicy(nil,
@@ -121,7 +129,7 @@ func partitionMoveFixture() extensionFixture {
 }
 
 func allExtensionFixtures() []extensionFixture {
-	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), cockroachDBRowTTLFixture(),
+	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
 		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),

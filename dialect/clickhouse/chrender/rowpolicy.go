@@ -73,7 +73,13 @@ func validateRowPolicyCommand(ctx renderer.ExtensionContext, op *chast.RowPolicy
 // the filter back with the bare word not and refuses its own text with code
 // 62, so CREATE and ALTER ROW POLICY fail after every statement of the plan
 // before them has run. 26.11 accepts the filter.
-func renderRowPolicyCommand(_ renderer.ExtensionContext, op *chast.RowPolicyCommand) ([]string, error) {
+//
+// A filter that holds a null-safe comparison is refused the same way where
+// the target lacks [capability.StoredNullSafeComparison]; see
+// [chkey.RefuseNullSafeComparison]. Measured on 24.10, CREATE ROW POLICY
+// accepts USING n <=> 0 and every SELECT of the table then fails; 26.11
+// filters the rows.
+func renderRowPolicyCommand(ctx renderer.ExtensionContext, op *chast.RowPolicyCommand) ([]string, error) {
 	statement := op.Action + " ROW POLICY " + quoteName(op.Name) + " ON " + quotePolicyTable(op.Database, op.Table)
 	if op.Values == nil {
 		return []string{statement + ";"}, nil
@@ -81,7 +87,11 @@ func renderRowPolicyCommand(_ renderer.ExtensionContext, op *chast.RowPolicyComm
 	if op.FilterSet {
 		using := "NONE"
 		if op.Values.Filter != nil {
-			if err := chkey.RefuseQuotedNot(fmt.Sprintf("the filter of row policy %q on table %q", op.Name, op.Table), *op.Values.Filter); err != nil {
+			subject := fmt.Sprintf("the filter of row policy %q on table %q", op.Name, op.Table)
+			if err := chkey.RefuseQuotedNot(subject, *op.Values.Filter); err != nil {
+				return nil, err
+			}
+			if err := chkey.RefuseNullSafeComparison(ctx.Capabilities, subject, *op.Values.Filter); err != nil {
 				return nil, err
 			}
 			using = "(" + *op.Values.Filter + ")"

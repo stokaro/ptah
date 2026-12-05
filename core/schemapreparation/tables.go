@@ -99,6 +99,17 @@ type Table struct {
 	// the stored one; the source declaration in Desired keeps its type, so a
 	// planned statement restates the column as declared.
 	StoredTypes map[string]string
+	// ColumnNullability holds the nullability the target creates a declared
+	// column with, keyed by the column's declared name, where it differs from
+	// the nullability the column declares: on ClickHouse, a column the
+	// sorting key uses as an element of its own is NOT NULL, and one whose
+	// type is Nullable(T) holds NULL, whatever the column declares. It is
+	// output-only, and a target that creates every column as declared leaves
+	// it nil. The column comparison compares an entry as the column's
+	// nullability, in place of the rule that a key column is NOT NULL; the
+	// source declaration in Desired keeps the nullability it was written
+	// with.
+	ColumnNullability map[string]bool
 }
 
 // Clone returns independent common state and immutable feature snapshots.
@@ -110,6 +121,7 @@ func (t Table) Clone() Table {
 	t.IndexConditions = maps.Clone(t.IndexConditions)
 	t.InheritedCollations = maps.Clone(t.InheritedCollations)
 	t.StoredTypes = maps.Clone(t.StoredTypes)
+	t.ColumnNullability = maps.Clone(t.ColumnNullability)
 	if t.IndexNulls != nil {
 		nulls := make(map[string][]string, len(t.IndexNulls))
 		for name, orders := range t.IndexNulls {
@@ -154,8 +166,8 @@ func (r Request) Clone() Request {
 // IndexMethods the kinds of declared indexes, IndexNulls the NULLS orders of
 // their key parts, IndexConditions their predicates, InheritedCollations the
 // collations of declared columns that name none, DefaultCollation the table's
-// default collation, and StoredTypes the types the target stores declared
-// columns as.
+// default collation, StoredTypes the types the target stores declared columns
+// as, and ColumnNullability the nullability it creates them with.
 // Complete is required even for an empty batch. Errors discard the whole result.
 type Result struct {
 	Complete bool
@@ -262,6 +274,9 @@ func samePreparedTable(before, after Table, semantics identifier.Semantics) erro
 	if err := acceptStoredTypes(before, after.StoredTypes); err != nil {
 		return err
 	}
+	if err := acceptColumnNullability(before, after.ColumnNullability); err != nil {
+		return err
+	}
 	before, after = before.Clone(), after.Clone()
 	after.InheritedCollations, after.DefaultCollation, after.StoredTypes = nil, "", nil
 	if !retainEqualFeatures(&before, &after) {
@@ -317,6 +332,20 @@ func acceptStoredTypes(source Table, stored map[string]string) error {
 			return fmt.Errorf("%w: stored type for undeclared column %q", ErrInvalid, name)
 		case strings.TrimSpace(stored[name]) == "":
 			return fmt.Errorf("%w: empty stored type for column %q", ErrInvalid, name)
+		}
+	}
+	return nil
+}
+
+// acceptColumnNullability refuses a nullability for a column the table does
+// not declare, and an input that already states nullabilities.
+func acceptColumnNullability(source Table, nullability map[string]bool) error {
+	if len(source.ColumnNullability) != 0 {
+		return fmt.Errorf("%w: preparation input already states column nullability", ErrInvalid)
+	}
+	for _, name := range slices.Sorted(maps.Keys(nullability)) {
+		if !slices.ContainsFunc(source.Desired.Fields, func(field schemamodel.Field) bool { return field.Name == name }) {
+			return fmt.Errorf("%w: nullability for undeclared column %q", ErrInvalid, name)
 		}
 	}
 	return nil

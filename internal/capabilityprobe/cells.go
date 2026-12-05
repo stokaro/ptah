@@ -450,8 +450,10 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "mariadb:10.11",
 	},
 
-	// ClickHouse has a ladder of one step: CHECK GRANT arrived in 24.11, so
-	// 24.10 receives ClickHouse24 and every later line ClickHouse2411.
+	// ClickHouse has a ladder of two steps: CHECK GRANT arrived in 24.11, and
+	// 25.10 is the first release that evaluates the null-safe comparison in a
+	// table's stored expressions. 24.10 receives ClickHouse24, 25.8
+	// ClickHouse2411, and every line from 26.3 ClickHouse2510.
 	//
 	// The vendor states a duration rather than a date (docs: three latest
 	// stable releases are supported; LTS releases are supported for a year
@@ -470,62 +472,65 @@ var Cells = []Cell{
 	// to a live 26.7.3.19 throughout.
 	{
 		Dialect: platform.ClickHouse, Line: "26.11",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.11",
 		Note: "certified because .github/workflows/go-integration-tests.yml starts this server, which " +
-			"is what the level asserts. Measured on 26.11.1.2942: 159 rows, 103 agreements, 0 " +
-			"disagreements, and this cell's floor of 103 met, which is what says ClickHouse2411 -- " +
-			"the arm the ClickHouse ladder gives every line above 24.11 -- is right for 26.11 rather " +
-			"than assumed. capabilityline names 26.11 as the newest measured line on the strength of " +
-			"that measurement",
+			"is what the level asserts. Measured on 26.11.1.2942 against ClickHouse2411: 159 rows, 103 " +
+			"agreements, 0 disagreements, and this cell's floor of 103 met. ClickHouse2510 differs from " +
+			"that preset in stored_null_safe_comparison alone, and 26.11.9 creates, fills and reads a " +
+			"table that stores <=>, which is what says the 25.10 arm is right for 26.11 rather than " +
+			"assumed. capabilityline names 26.11 as the newest measured line on the strength of those " +
+			"measurements",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.10",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.10",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.10.3.7: 149 rows, " +
-			"99 agreements, 0 disagreements, and this cell's floor of 99 met, which is what says " +
-			"ClickHouse2411 -- the arm the ClickHouse ladder gives every line above 24.11 -- is " +
-			"right for 26.10 rather than assumed",
+		Note: "certified because the probe fan-out runs this line. Measured on 26.10.3.7 against " +
+			"ClickHouse2411: 149 rows, 99 agreements, 0 disagreements, and this cell's floor of 99 met. " +
+			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, which the " +
+			"probe asks this line by creating a table that stores <=> and inserting a row",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.9",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.9",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.9.1.1629: 58 rows, " +
-			"35 agreements, 0 disagreements, and this cell's floor of 35 met, which is what says " +
-			"ClickHouse2411 -- the arm the ClickHouse ladder gives every line above 24.11 -- is " +
-			"right for 26.9 rather than assumed",
+		Note: "certified because the probe fan-out runs this line. Measured on 26.9.1.1629 against " +
+			"ClickHouse2411: 58 rows, 35 agreements, 0 disagreements, and this cell's floor of 35 met. " +
+			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, which the " +
+			"probe asks this line by creating a table that stores <=> and inserting a row",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.8",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.8",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.8.2.7: 54 rows, " +
-			"34 agreements, 0 disagreements, and this cell's floor of 34 met, which is what says " +
-			"ClickHouse2411 -- the arm the ClickHouse ladder gives every line above 24.11 -- is " +
-			"right for 26.8 rather than assumed (stokaro/ptah#2802)",
+		Note: "certified because the probe fan-out runs this line. Measured on 26.8.2.7 against " +
+			"ClickHouse2411: 54 rows, 34 agreements, 0 disagreements, and this cell's floor of 34 met " +
+			"(stokaro/ptah#2802). ClickHouse2510 differs from that preset in stored_null_safe_comparison " +
+			"alone, which the probe asks this line by creating a table that stores <=> and inserting a row",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.7",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.7",
 		Unprobed: "upstream support ended on 2026-10-24 (endoflife.date/clickhouse)",
 		Note: "upstream support ended 2026-10-24, and the integration suite starts 26.11 and 24.10 " +
 			"rather than this line, so it declares best-effort and no probe job is spent on it. The " +
 			"preset stands on the last live measurement, taken on 26.7.38.18 by probe run 41297894105: " +
 			"147 rows, 97 agreements, 0 disagreements, and the cell's floor of 97 met against " +
-			"ClickHouse2411. A server on this line is operated exactly as any other, and what it loses " +
-			"is the guarantee -- nothing here measures it against the code as that moves",
+			"ClickHouse2411. ClickHouse2510 differs from that preset in stored_null_safe_comparison " +
+			"alone, which releases from 25.10 measure true. A server on this line is operated exactly " +
+			"as any other, and what it loses is the guarantee -- nothing here measures it against the " +
+			"code as that moves",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.3",
-		Preset: capability.ClickHouse2411, PresetName: "ClickHouse2411",
+		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.3",
-		Note: "a supported LTS line. It was best-effort while the matrix had a ClickHouse statement " +
-			"table and no launch recipe to start a server for it; the recipe landed in " +
-			"stokaro/ptah#916, so a probe job runs this line now. Measured live on the recipe's own " +
-			"docker arguments: 30 decided rows, zero mismatches against ClickHouse2411",
+		Note: "a supported LTS line, which a probe job runs on the launch recipe's own docker arguments " +
+			"(stokaro/ptah#916). Measured live against ClickHouse2411: 30 decided rows, zero mismatches. " +
+			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, and 26.3 " +
+			"creates, fills and reads a table that stores <=>",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "25.8",
@@ -536,8 +541,9 @@ var Cells = []Cell{
 			"support ended 2026-08-29, so the line declares best-effort and no probe job is spent " +
 			"on it. The preset stands on the last live measurement, taken on the launch recipe's " +
 			"own docker arguments (stokaro/ptah#916): 30 decided rows, zero mismatches against " +
-			"ClickHouse2411. A server on this line is operated exactly as any other, and what it " +
-			"loses is the guarantee -- nothing here measures it against the code as that moves",
+			"ClickHouse2411. 25.8.33 accepts a table that stores <=> and refuses every row, so the " +
+			"line stays below the 25.10 step. A server on this line is operated exactly as any other, " +
+			"and what it loses is the guarantee -- nothing here measures it against the code as that moves",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "24.10",

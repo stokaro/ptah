@@ -167,8 +167,8 @@ func projectedFacetCoverage(source schemaext.Coverage, slots []creationFacetSlot
 }
 
 // applyPredictedCollations sets the default collation, the inherited column
-// collations and the stored column types the target's creation projection
-// predicts, which a read of the created table reports. A column's Collate
+// collations, the stored column types and the column nullability the target's
+// creation projection predicts, which a read of the created table reports. A column's Collate
 // stays empty, as a read reports it for a column that takes the collation it
 // inherits.
 func applyPredictedCollations(db *catalog.Database, tables []schemaprojection.TableCreation) {
@@ -183,6 +183,12 @@ func applyPredictedCollations(db *catalog.Database, tables []schemaprojection.Ta
 			}
 			if stored, found := table.ColumnTypes[column.Name]; found {
 				column.DataType, column.ColumnType = stored, stored
+			}
+			if nullable, found := table.ColumnNullability[column.Name]; found {
+				column.IsNullable = "NO"
+				if nullable {
+					column.IsNullable = "YES"
+				}
 			}
 		}
 	}

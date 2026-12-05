@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/nullsdistinct"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/precedence"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/routineext/compound"
 	"ptah.run/internal/sourcepos"
@@ -3271,10 +3272,17 @@ func columnClauseStart(word string) bool {
 }
 
 // opensColumnClause reports whether word opens a column clause on the
-// dialect being read: one [columnClauseStart] names, or a computed kind the
-// dialect's grammar states.
+// dialect being read: one [columnClauseStart] names, a computed kind the
+// dialect's grammar states, or a word of its
+// [descriptor.ColumnGrammar.UnreadClauses], which the column definition then
+// refuses as an unsupported column attribute.
 func (p *Parser) opensColumnClause(word string) bool {
 	if _, computed := p.computedKind(word); computed {
+		return true
+	}
+	if slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
+		return strings.EqualFold(clause, word)
+	}) {
 		return true
 	}
 	return columnClauseStart(word)
@@ -3295,7 +3303,7 @@ func (p *Parser) computedKind(word string) (descriptor.ComputedKind, bool) {
 // an expression, such as ClickHouse's `MATERIALIZED a + b * c`, into the
 // column's generated kind and expression. The expression is read as a DEFAULT
 // is and kept as written. A kind whose expression is optional and that is
-// followed by the end of the column reads an empty expression.
+// followed by the end of the column or by a COMMENT reads an empty expression.
 //
 // A column takes one such clause or one DEFAULT: measured on ClickHouse 24.10
 // and 26.10, `x Int64 MATERIALIZED 1 DEFAULT 2` is a syntax error, so the
@@ -3308,7 +3316,7 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 	}
 	p.advance()
 	p.skipWhitespace()
-	if !p.computedExpressionFollows() {
+	if !p.computedExpressionFollows(kind) {
 		if !kind.ExpressionOptional {
 			return ptaherr.At(p.current.Start, fmt.Errorf("expected %s expression", kind.Keyword))
 		}
@@ -3324,20 +3332,28 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 }
 
 // computedExpressionFollows reports whether an expression starts at the
-// cursor, after a computed kind: anything but the end of the column, which is
-// a comma, a closing parenthesis, the end of the statement, or a word that
-// opens another clause of the column. NULL is an expression there: measured on
-// ClickHouse 24.10 and 26.10, `x Nullable(Int64) EPHEMERAL NULL` reports the
-// expression NULL.
-func (p *Parser) computedExpressionFollows() bool {
+// cursor, after kind. Only the end of the column ends the clause there: a
+// comma, a closing parenthesis or the end of the statement. Any other token
+// starts the expression, a word that opens a column clause included, since
+// ClickHouse reads the expression first: 24.10 and 26.11 read `x UInt8
+// MATERIALIZED ttl + 1`, `x UInt8 ALIAS codec` and `x UInt8 EPHEMERAL
+// statistics + 1` as expressions over the columns ttl, codec and statistics,
+// and answer a syntax error at the d of `x UInt8 EPHEMERAL TTL d + INTERVAL 1
+// DAY`. Read as the clause, the expression would be refused, or lost to a
+// column TTL.
+//
+// A kind whose expression is optional stands alone before a COMMENT too, as
+// [descriptor.ComputedKind.ExpressionOptional] states: ClickHouse 26.11 reads
+// `x UInt8 EPHEMERAL COMMENT 'c'` as an EPHEMERAL without an expression and
+// prints the column so in SHOW CREATE TABLE. It answers a syntax error for
+// `x UInt8 EPHEMERAL comment + 1`, and the parser refuses it as well.
+func (p *Parser) computedExpressionFollows(kind descriptor.ComputedKind) bool {
 	switch {
 	case p.current.Type == lexer.TokenEOF,
 		p.current.MatchOperatorValue(","), p.current.MatchOperatorValue(")"), p.current.MatchOperatorValue(";"):
 		return false
-	case p.current.MatchIdentifierValue("NULL"):
-		return true
 	default:
-		return !p.opensNextOption(sqlext.ColumnOption)
+		return !kind.ExpressionOptional || !p.current.MatchIdentifierValue("COMMENT")
 	}
 }
 
@@ -4055,21 +4071,43 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 		return &ast.DefaultValue{Expression: value + "()"}, nil
 	}
 
-	// Handle PostgreSQL array literals like ARRAY[]::TEXT[]
 	if upperValue == "ARRAY" {
-		pArrayLiteral, err := p.parseArrayLiteral(value)
+		return p.arrayConstructorDefault(start, value)
+	}
+
+	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
+	// is an expression on a dialect whose grammar states
+	// [descriptor.ColumnGrammar.WordCasts].
+	if p.target.grammar.Columns.WordCasts {
+		casts, err := p.parsePostgresCasts()
 		if err != nil {
 			return nil, err
 		}
-		if pArrayLiteral == nil {
-			return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '[' after ARRAY"))
+		if casts != "" {
+			return &ast.DefaultValue{Expression: value + casts}, nil
 		}
-
-		return &ast.DefaultValue{Expression: *pArrayLiteral}, nil
 	}
 
 	// Regular identifier/keyword
 	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+}
+
+// arrayConstructorDefault reads a default that opens with the word ARRAY,
+// which value holds and start locates, as a PostgreSQL array constructor such
+// as ARRAY[]::TEXT[]. A grammar that declares no constructor
+// ([descriptor.ColumnGrammar.ArrayConstructors]) refuses it at the word.
+func (p *Parser) arrayConstructorDefault(start int, value string) (*ast.DefaultValue, error) {
+	if p.target.known && !p.target.grammar.Columns.ArrayConstructors {
+		return nil, ptaherr.At(start, fmt.Errorf("%s has no ARRAY[...] constructor", p.dialect))
+	}
+	pArrayLiteral, err := p.parseArrayLiteral(value)
+	if err != nil {
+		return nil, err
+	}
+	if pArrayLiteral == nil {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '[' after ARRAY"))
+	}
+	return &ast.DefaultValue{Expression: *pArrayLiteral}, nil
 }
 
 // sequenceReferenceTokens returns how many tokens the default at the cursor
@@ -4327,6 +4365,16 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 		}
 		return p.extendDefaultExpression(value, start)
 	}
+	if p.current.MatchOperatorValue("[") {
+		if p.target.known && !p.target.grammar.Columns.ArrayDefaults {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%s has no array literal written in brackets", p.dialect))
+		}
+		value, err := p.parseArrayDefault()
+		if err != nil {
+			return nil, err
+		}
+		return p.extendDefaultExpression(value, start)
+	}
 
 	if tokens := p.sequenceReferenceTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
@@ -4334,8 +4382,8 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 	if tokens := p.nextValueTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
 	}
-	if p.current.MatchIdentifierValue("NOT") {
-		return p.parseNegatedDefault(start)
+	if p.current.MatchIdentifierValue("NOT") || p.opensWordOperand() {
+		return p.parseWordOpenedDefault(start)
 	}
 	if p.signedOperandFollows() {
 		return p.parseSignedDefault(start)
@@ -4390,6 +4438,50 @@ func (p *Parser) parseParenthesizedDefault() (*ast.DefaultValue, error) {
 	return &ast.DefaultValue{Expression: group + casts}, nil
 }
 
+// parseArrayDefault reads a default written as an array literal, from the `[`
+// at the cursor through the `]` that closes it: ClickHouse's SHOW CREATE TABLE
+// prints `DEFAULT ['a', 'b']` for an Array(String) column. A dialect whose
+// grammar declares no array defaults refuses the bracket before it is read,
+// and a document read with no dialect takes it. A comma, a
+// parenthesis or another array inside it is the literal's. The literal is kept
+// as written, except that a run of whitespace and comments is one space, as
+// [Parser.readDefaultOperands] writes an operator default: a `--` comment kept
+// inside it would swallow the rest of the line a renderer writes. A bracket
+// closed by the other kind is refused where it closes.
+func (p *Parser) parseArrayDefault() (*ast.DefaultValue, error) {
+	open := p.current.Start
+	var literal strings.Builder
+	var closers []string
+	space := false
+	for {
+		switch {
+		case p.isAtEnd() || p.current.Type == lexer.TokenSemicolon:
+			return nil, ptaherr.At(open, fmt.Errorf("unterminated array literal in default"))
+		case p.current.Type == lexer.TokenWhitespace || p.current.Type == lexer.TokenComment:
+			space = true
+			p.advance()
+			continue
+		case p.current.MatchOperatorValue("("):
+			closers = append(closers, ")")
+		case p.current.MatchOperatorValue("["):
+			closers = append(closers, "]")
+		case closesGroup(p.current) && p.current.Value != closers[len(closers)-1]:
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%s closes a group the array literal in the default opened with another bracket", p.current.Value))
+		case closesGroup(p.current):
+			closers = closers[:len(closers)-1]
+		}
+		if space {
+			literal.WriteString(" ")
+			space = false
+		}
+		literal.WriteString(p.current.Value)
+		p.advance()
+		if len(closers) == 0 {
+			return &ast.DefaultValue{Expression: literal.String()}, nil
+		}
+	}
+}
+
 // extendDefaultExpression reads the rest of a default that continues with a
 // binary operator after its first operand, such as `now() + interval '1 day'`
 // or `'X-' || gen_random_uuid()::text`, or with a comparison or a predicate,
@@ -4420,12 +4512,18 @@ func (p *Parser) parseParenthesizedDefault() (*ast.DefaultValue, error) {
 // [descriptor.ColumnGrammar.DefaultPredicates] leave a comparison or a
 // predicate out refuses it where it continues the expression. One that sets
 // [descriptor.ColumnGrammar.DefaultPipesRefusal] refuses a default from start
-// on that holds ||, in parentheses or without.
+// on that holds ||, in parentheses or without, and one that sets
+// [descriptor.ColumnGrammar.GroupedTupleRefusal] refuses one that writes a
+// tuple in a group of its own.
 func (p *Parser) extendDefaultExpression(value *ast.DefaultValue, start int) (*ast.DefaultValue, error) {
 	end := p.current.Start
 	p.skipWhitespace()
 	if !p.defaultContinues() {
-		return value, p.refuseDefaultPipes(strings.TrimSpace(p.input[start:end]), start, end)
+		text := strings.TrimSpace(p.input[start:end])
+		if err := p.refuseDefaultPipes(text, start, end); err != nil {
+			return nil, err
+		}
+		return value, p.refuseGroupedTuple(text, start)
 	}
 	operator := p.current
 	first := value.Expression
@@ -4452,6 +4550,9 @@ func (p *Parser) operatorDefault(first, expression string, operator lexer.Token,
 	if err := p.refuseDefaultPipes(expression, start, p.current.Start); err != nil {
 		return nil, err
 	}
+	if err := p.refuseGroupedTuple(expression, start); err != nil {
+		return nil, err
+	}
 	if refusal := p.target.grammar.Columns.DefaultOperatorRefusal; refusal != "" {
 		return nil, ptaherr.At(operator.Start, fmt.Errorf(
 			"%s is an operator expression outside parentheses: write DEFAULT (%s); %s",
@@ -4460,17 +4561,20 @@ func (p *Parser) operatorDefault(first, expression string, operator lexer.Token,
 	return &ast.DefaultValue{Expression: expression}, nil
 }
 
-// parseNegatedDefault reads a default that opens with NOT, as in
-// `DEFAULT NOT a`, from the NOT at the cursor and at start to where
-// [Parser.endsDefaultExpression] ends it. The NOT is a logical operator, so a
-// dialect whose [descriptor.ColumnGrammar.DefaultPredicates] leave logical
-// operators out refuses it. `DEFAULT NOT NULL` is the operator before NULL
-// too: Oracle Free 23.26 and ClickHouse 24.10 and 26.10 store the default
-// NOT NULL on a nullable column, and PostgreSQL 18, CockroachDB v26.4.1,
-// YugabyteDB 2026.1.2, SQL Server 2022, MySQL 26.10 and MariaDB 12.3 answer
-// a syntax error. Read as the value NOT, the column would take the string
-// 'NOT' and NULL as its nullability.
-func (p *Parser) parseNegatedDefault(start int) (*ast.DefaultValue, error) {
+// parseWordOpenedDefault reads a default that opens with NOT, as in
+// `DEFAULT NOT a`, or with a word [Parser.opensWordOperand] names, as in
+// `DEFAULT CASE WHEN a > 0 THEN 1 END + 1`, from the word at the cursor and
+// at start to where [Parser.endsDefaultExpression] ends it.
+//
+// The NOT is a logical operator, so a dialect whose
+// [descriptor.ColumnGrammar.DefaultPredicates] leave logical operators out
+// refuses it. `DEFAULT NOT NULL` is the operator before NULL too: Oracle Free
+// 23.26 and ClickHouse 24.10 and 26.10 store the default NOT NULL on a
+// nullable column, and PostgreSQL 18, CockroachDB v26.4.1, YugabyteDB
+// 2026.1.2, SQL Server 2022, MySQL 26.10 and MariaDB 12.3 answer a syntax
+// error. Read as the value NOT, the column would take the string 'NOT' and
+// NULL as its nullability.
+func (p *Parser) parseWordOpenedDefault(start int) (*ast.DefaultValue, error) {
 	operator := p.current
 	expression, err := p.readDefaultOperands("")
 	if err != nil {
@@ -4479,16 +4583,31 @@ func (p *Parser) parseNegatedDefault(start int) (*ast.DefaultValue, error) {
 	return p.operatorDefault("", expression, operator, start)
 }
 
+// opensWordOperand reports whether the cursor is at a word that opens the
+// first operand of a default written without parentheses, on a dialect whose
+// grammar reads it there: CASE where [descriptor.ColumnGrammar.CaseDefaults]
+// is stated, and INTERVAL where [descriptor.ColumnGrammar.IntervalDefaults]
+// is. Read as a value, the word ends the default, and the column definition
+// is refused at the token after it.
+func (p *Parser) opensWordOperand() bool {
+	columns := p.target.grammar.Columns
+	return columns.CaseDefaults && p.current.MatchIdentifierValue("CASE") ||
+		columns.IntervalDefaults && p.current.MatchIdentifierValue("INTERVAL")
+}
+
 // signedOperandFollows reports whether the cursor is at a sign written before
 // a name, a call or a parenthesis rather than before a number, and leaves the
-// parser where it is.
+// parser where it is. On a dialect whose descriptor states
+// [descriptor.ColumnGrammar.ArrayDefaults], an array literal is such an
+// operand too, as in `DEFAULT -[1, 2][1]`.
 func (p *Parser) signedOperandFollows() bool {
 	if !p.current.MatchOperatorValue("-") && !p.current.MatchOperatorValue("+") {
 		return false
 	}
 	scan := *p.lexer
 	next := nextSignificantToken(&scan)
-	return next.Type == lexer.TokenIdentifier && !isNumeric(next.Value) || next.MatchOperatorValue("(")
+	return next.Type == lexer.TokenIdentifier && !isNumeric(next.Value) || next.MatchOperatorValue("(") ||
+		next.MatchOperatorValue("[") && p.target.grammar.Columns.ArrayDefaults
 }
 
 // parseSignedDefault reads a default that opens with a sign written before a
@@ -4498,15 +4617,32 @@ func (p *Parser) signedOperandFollows() bool {
 // descriptor sets [descriptor.ColumnGrammar.DefaultOperatorRefusal] reads a
 // sign outside parentheses only before a number, so the default is refused
 // at the sign where no operator continues it.
+//
+// A sign before a word [Parser.opensWordOperand] names, as in
+// `DEFAULT -CASE WHEN a > 0 THEN 1 END`, opens the expression the way the word
+// does without it ([Parser.parseWordOpenedDefault]). Read as the name CASE,
+// the operand ends at the word after it, and the column definition is refused
+// there.
 func (p *Parser) parseSignedDefault(start int) (*ast.DefaultValue, error) {
 	sign := p.current
 	p.advance()
 	p.skipWhitespace()
+	if p.opensWordOperand() {
+		// The sign is no operand, so the word after it is read as the first.
+		expression, err := p.readDefaultOperands("")
+		if err != nil {
+			return nil, err
+		}
+		return p.operatorDefault(sign.Value, sign.Value+expression, sign, start)
+	}
 	var operand *ast.DefaultValue
 	var err error
-	if p.current.MatchOperatorValue("(") {
+	switch {
+	case p.current.MatchOperatorValue("("):
 		operand, err = p.parseParenthesizedDefault()
-	} else {
+	case p.current.MatchOperatorValue("["):
+		operand, err = p.parseArrayDefault()
+	default:
 		operand, err = p.handleFunctionCallOrKeyword()
 	}
 	if err != nil {
@@ -4571,6 +4707,21 @@ func (p *Parser) refuseDefaultPipes(text string, start, end int) error {
 				text, p.concatenation(text), refusal))
 		}
 		previous = token
+	}
+	return nil
+}
+
+// refuseGroupedTuple refuses the default text, read from start, where it
+// writes a tuple as a list in a group of its own and the dialect's descriptor
+// sets [descriptor.ColumnGrammar.GroupedTupleRefusal], naming the tuple and
+// the tuple that holds it, and answers nil everywhere else. The words of the
+// descriptor's operator precedence tell a call, tuple((1, 2)), from a group,
+// a IN ((1, 2)) ([precedence.RefuseGroupedTuple]).
+func (p *Parser) refuseGroupedTuple(text string, start int) error {
+	offset, err := precedence.RefuseGroupedTuple(text, p.target.operatorPrecedence, lexerOptions(p.dialect),
+		p.target.grammar.Columns.GroupedTupleRefusal)
+	if err != nil {
+		return ptaherr.At(start+offset, err)
 	}
 	return nil
 }
@@ -4688,19 +4839,24 @@ func closesAtEnd(text string, options lexer.Options) bool {
 // readDefaultOperands reads an operator default from the operator at the
 // cursor to where [Parser.endsDefaultExpression] ends it, and answers the
 // whole expression with read, the text of the first operand, in front. read
-// is empty before a NOT that opens the default.
+// is empty before a word that opens the default, such as NOT.
+//
+// A CASE expression the default does not close with END, on a dialect whose
+// grammar states [descriptor.ColumnGrammar.CaseDefaults], is refused where it
+// opens. Kept as written, the expression would hold whatever followed the
+// CASE up to the comma that ended it, and the server would refuse it.
 func (p *Parser) readDefaultOperands(read string) (string, error) {
 	var expr strings.Builder
 	expr.WriteString(read)
 	operand := strings.TrimSpace(read) != ""
-	depth := 0
+	groups := defaultGroups{}
 	space := false
 	forms := defaultForms{}
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		if p.endsDefaultExpression(&depth, operand) {
+		if p.endsDefaultExpression(&groups, operand) {
 			break
 		}
-		if depth == 0 {
+		if groups.brackets == 0 {
 			form, word := forms.at(p, operand)
 			if err := p.refuseDefaultForm(strings.TrimSpace(expr.String()), form, word); err != nil {
 				return "", err
@@ -4728,32 +4884,73 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 		expr.WriteString(p.current.Value)
 		p.advance()
 	}
+	if len(groups.cases) > 0 {
+		return "", ptaherr.At(groups.cases[0].start, fmt.Errorf("unterminated CASE expression in default: END does not follow it"))
+	}
 	return strings.TrimSpace(expr.String()), nil
 }
 
+// defaultGroups are the groups open at a token of an operator default, as
+// [Parser.endsDefaultExpression] counts them.
+type defaultGroups struct {
+	// brackets counts the parentheses and brackets open.
+	brackets int
+	// cases holds each CASE expression whose END is still to come, the
+	// outermost first.
+	cases []openCase
+}
+
+// openCase is a CASE expression of an operator default whose END is still to
+// come.
+type openCase struct {
+	// start is where the CASE opens.
+	start int
+	// brackets is how many parentheses and brackets are open at the CASE. Only
+	// an END at that depth closes it: an END inside a call it holds, as in
+	// dateDiff('day', start, end), is a column's name.
+	brackets int
+}
+
 // endsDefaultExpression reports whether the token at the cursor ends an
-// operator default: a comma or a closing parenthesis outside any group, or a
-// part of the column after a complete operand. It counts in depth the groups
-// the token opens and closes.
-func (p *Parser) endsDefaultExpression(depth *int, operand bool) bool {
+// operator default: a comma or a closing bracket outside any parenthesis or
+// bracket, or a part of the column after a complete operand outside any group.
+// It records in groups each group the token opens or closes, an array
+// literal's brackets among them, so the comma in `tags = ['a', 'b']` is the
+// literal's.
+//
+// On a dialect whose grammar states [descriptor.ColumnGrammar.CaseDefaults],
+// CASE opens a group too and END closes it, so the NULL in `1 + CASE WHEN a
+// THEN NULL END` is the expression's. Read as a part of the column, NULL ends
+// the default, and the column definition is refused at the ELSE or END after
+// it.
+func (p *Parser) endsDefaultExpression(groups *defaultGroups, operand bool) bool {
 	if p.current.Type == lexer.TokenOperator {
 		switch p.current.Value {
-		case "(":
-			*depth++
-		case ")":
-			if *depth == 0 {
+		case "(", "[":
+			groups.brackets++
+		case ")", "]":
+			if groups.brackets == 0 {
 				return true
 			}
-			*depth--
+			groups.brackets--
 		case ",":
-			if *depth == 0 {
+			if groups.brackets == 0 {
 				return true
 			}
 		}
 	}
+	if p.target.grammar.Columns.CaseDefaults {
+		switch {
+		case p.current.MatchIdentifierValue("CASE"):
+			groups.cases = append(groups.cases, openCase{start: p.current.Start, brackets: groups.brackets})
+		case p.current.MatchIdentifierValue("END") && len(groups.cases) > 0 && groups.cases[len(groups.cases)-1].brackets == groups.brackets:
+			groups.cases = groups.cases[:len(groups.cases)-1]
+		}
+	}
 	// A NOT before BETWEEN, IN or LIKE negates the predicate; before
 	// anything else it opens the column's NOT NULL.
-	return *depth == 0 && operand && p.currentIsColumnPart() && !p.negatedPredicateFollows()
+	return groups.brackets == 0 && len(groups.cases) == 0 && operand &&
+		p.currentIsColumnPart() && !p.negatedPredicateFollows()
 }
 
 // negatedPredicateFollows reports whether the cursor is at a NOT that
@@ -4977,12 +5174,17 @@ func asksForOperand(token lexer.Token) bool {
 // after its first operand: a binary operator of [isDefaultBinaryOperator], a
 // comparison operator, a shift, IS, AND, OR, BETWEEN, IN or LIKE, or a NOT
 // before BETWEEN, IN or LIKE. A NOT before anything else opens the column's
-// NOT NULL.
+// NOT NULL. On a dialect whose descriptor states
+// [descriptor.ColumnGrammar.ElementAccess], a `[` continues it too: it indexes
+// the operand before it, and [Parser.readDefaultOperands] reads the index as a
+// group.
 func (p *Parser) defaultContinues() bool {
 	token := p.current
 	switch {
 	case isDefaultBinaryOperator(token):
 		return true
+	case token.MatchOperatorValue("["):
+		return p.target.grammar.Columns.ElementAccess
 	case isComparisonCharacter(token):
 		form, _ := (&defaultForms{}).comparisonAt(p)
 		return form != noDefaultForm
@@ -4995,12 +5197,17 @@ func (p *Parser) defaultContinues() bool {
 
 // currentIsColumnPart reports whether the token at the cursor belongs to the
 // column rather than to a default expression that holds a complete operand:
-// a word that opens a column clause, or a version gate the dialect executes.
+// a word that opens a column clause, a word that opens a column option an
+// owner of the dialect claims, or a version gate the dialect executes. Read
+// into the default, ClickHouse's CODEC and TTL in `DEFAULT 1 + 1 CODEC(ZSTD)`
+// would leave the column without them, and the refusal of MySQL's `DEFAULT
+// now() + 1 ON UPDATE CURRENT_TIMESTAMP` would write ON UPDATE inside the
+// parentheses it asks for.
 func (p *Parser) currentIsColumnPart() bool {
 	if isVersionGate(p.current) {
 		return true
 	}
-	return p.current.Type == lexer.TokenIdentifier && p.opensColumnClause(p.current.Value)
+	return p.opensNextOption(sqlext.ColumnOption)
 }
 
 // isVersionGate reports whether token is a MySQL `/*!NNNNN ... */` or a MariaDB

@@ -15,6 +15,9 @@ type described struct {
 	checkNaming      descriptor.CheckNaming
 	constraintNaming descriptor.ConstraintNaming
 	backslashEscapes bool
+	// groupedTupleRefusal and operatorPrecedence are what
+	// [RefuseGroupedTupleColumns] reads.
+	groupedTupleRefusal, operatorPrecedence string
 }
 
 // describedDialects caches what [describe] found. A spelling keeps the answer
@@ -45,6 +48,9 @@ func describe(dialect string) described {
 		checkNaming:      found.CheckNaming,
 		constraintNaming: found.ConstraintNaming,
 		backslashEscapes: found.Lexical.BackslashEscapes,
+
+		groupedTupleRefusal: found.Grammar.Columns.GroupedTupleRefusal,
+		operatorPrecedence:  found.Comparison.OperatorPrecedence,
 	}
 	describedDialects.Store(dialect, answer)
 	return answer

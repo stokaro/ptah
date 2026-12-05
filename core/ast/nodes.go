@@ -1378,6 +1378,18 @@ type CommentNode struct {
 	// it. The zero value is a comment that reports something, which is always
 	// written.
 	Descriptive bool
+	// ExplainsNext marks a comment that explains the statement that follows
+	// it in the plan, such as a caveat of the change that statement makes,
+	// rather than reporting something else, such as a change the plan
+	// skipped. The zero value is a comment that stands on its own.
+	//
+	// The flag changes no SQL: a plan renders the same text, and in the same
+	// order, whichever value it holds. It decides where a comment goes in
+	// output that writes a line naming each change above the change's
+	// statement, as the Atlas-shaped plans of ptah-compat do: a comment with
+	// ExplainsNext goes below that line, next to the statement it explains,
+	// and any other comment stays above it.
+	ExplainsNext bool
 }
 
 // NewComment creates a new comment node with the specified text. The comment

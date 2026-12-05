@@ -71,13 +71,19 @@ func TestWriteMigrateDiff_ChangeComments_HappyPath(t *testing.T) {
 
 // TestNameStatement_HappyPath pins where the comment that names a change goes:
 // directly above the SQL it names, below any note the plan wrote at the head
-// of the statement, such as a change a diff policy left out.
+// of the statement, such as a change a diff policy left out, and above the
+// lines that explain the statement itself, such as the caveat of a ClickHouse
+// ADD CONSTRAINT.
 func TestNameStatement_HappyPath(t *testing.T) {
+	const skip = "-- SKIP: DROP COLUMN of t.b omitted by diff policy (skip: drop_column)\n"
+	const explained = "-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it\n"
+	const add = "ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0)"
 	tests := []struct {
-		name      string
-		comment   string
-		statement string
-		want      string
+		name       string
+		comment    string
+		statement  string
+		explaining int
+		want       string
 	}{
 		{
 			name:      "a statement",
@@ -97,12 +103,46 @@ func TestNameStatement_HappyPath(t *testing.T) {
 			statement: "-- SKIP: DROP INDEX of t.t_a omitted by diff policy (skip: drop_index)\nALTER TABLE \"t\" ADD COLUMN \"c\" TEXT",
 			want:      "-- SKIP: DROP INDEX of t.t_a omitted by diff policy (skip: drop_index)\nALTER TABLE \"t\" ADD COLUMN \"c\" TEXT",
 		},
+		{
+			name:       "a statement under a line that explains it",
+			comment:    `modify "t" table`,
+			statement:  explained + add,
+			explaining: 1,
+			want:       "-- Modify \"t\" table\n" + explained + add,
+		},
+		{
+			name:       "an explained statement under a note",
+			comment:    `modify "t" table`,
+			statement:  skip + explained + add,
+			explaining: 1,
+			want:       skip + "-- Modify \"t\" table\n" + explained + add,
+		},
+		{
+			name:       "a count past the comment lines",
+			comment:    `modify "t" table`,
+			statement:  explained + add,
+			explaining: 3,
+			want:       "-- Modify \"t\" table\n" + explained + add,
+		},
+		{
+			name:       "a count on a statement with no comment",
+			comment:    `modify "t" table`,
+			statement:  add,
+			explaining: 1,
+			want:       "-- Modify \"t\" table\n" + add,
+		},
+		{
+			name:       "an explained change nothing names",
+			statement:  explained + add,
+			explaining: 1,
+			want:       explained + add,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(atlasreport.NameStatement(tt.comment, tt.statement), qt.Equals, tt.want)
+			c.Assert(atlasreport.NameStatement(tt.comment, tt.statement, tt.explaining), qt.Equals, tt.want)
 		})
 	}
 }
@@ -126,4 +166,60 @@ func TestWriteSchemaDiff_ChangeCommentBelowANote_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(out.String(), qt.Equals, "-- SKIP: DROP COLUMN of t.b omitted by diff policy (skip: drop_column)\n"+
 		"-- Add column \"c\" to table: \"t\"\nALTER TABLE \"t\" ADD COLUMN \"c\" text;\n")
+}
+
+// TestWriteSchemaDiff_ExplainingLinesUnderTheChangeComment_HappyPath pins the
+// `sql` helper on a statement that opens with a note and a line explaining
+// it: the note stays first, the name follows it, and the explaining line is
+// below the name, next to the statement. Without the count the explaining
+// line is a note like any other and stays above the name. Each layout of the
+// helper writes the same order.
+func TestWriteSchemaDiff_ExplainingLinesUnderTheChangeComment_HappyPath(t *testing.T) {
+	const skip = "-- SKIP: DROP COLUMN of t.w omitted by diff policy (skip: drop_column)\n"
+	const explained = "-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it\n"
+	const scan = "SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0)"
+	const add = "ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0)"
+	tests := []struct {
+		name       string
+		format     string
+		explaining []int
+		want       string
+	}{
+		{
+			name:       "one statement a line",
+			format:     `{{ sql . }}`,
+			explaining: []int{0, 1},
+			want:       scan + ";\n" + skip + "-- Modify \"t\" table\n" + explained + add + ";\n",
+		},
+		{
+			name:       "an indented layout",
+			format:     `{{ sql . "  " }}`,
+			explaining: []int{0, 1},
+			want:       scan + ";\n" + skip + "-- Modify \"t\" table\n" + explained + add + ";\n",
+		},
+		{
+			name:   "no count",
+			format: `{{ sql . }}`,
+			want:   scan + ";\n" + skip + explained + "-- Modify \"t\" table\n" + add + ";\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			report := atlasreport.NewSchemaDiff(atlasreport.SchemaDiffOptions{
+				Dialect: "clickhouse",
+				Changes: []atlasreport.SchemaChange{
+					{Cmd: scan},
+					{Cmd: skip + explained + add, Comment: `modify "t" table`},
+				},
+				ExplainingLines: tt.explaining,
+			})
+			var out bytes.Buffer
+
+			err := atlasreport.WriteMigrateDiff(&out, tt.format, report)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(out.String(), qt.Equals, tt.want)
+		})
+	}
 }

@@ -75,8 +75,10 @@ type creationScope struct {
 // Planned, a grant on the database names a database the scope does not
 // describe, and YDB refuses to render one without the database's path.
 //
-// The template helper may call the result more than once. It plans once and
-// writes the note once, and every call returns that answer.
+// The result returns the plan's changes and, at the index of each, how many
+// of the comment lines its statement opens with explain it. The template
+// helper may call the result more than once. It plans once and writes the note
+// once, and every call returns that answer.
 func inspectCreationPlan(
 	runtime CreationPlanRuntime,
 	desired *schemamodel.Database,
@@ -84,17 +86,18 @@ func inspectCreationPlan(
 	info catalog.ServerInfo,
 	scope creationScope,
 	diagnostics io.Writer,
-) func(context.Context) ([]atlasreport.SchemaChange, error) {
+) func(context.Context) ([]atlasreport.SchemaChange, []int, error) {
 	var (
-		once    sync.Once
-		changes []atlasreport.SchemaChange
-		err     error
+		once       sync.Once
+		changes    []atlasreport.SchemaChange
+		explaining []int
+		err        error
 	)
-	return func(ctx context.Context) ([]atlasreport.SchemaChange, error) {
+	return func(ctx context.Context) ([]atlasreport.SchemaChange, []int, error) {
 		once.Do(func() {
-			changes, err = planCreation(ctx, runtime, desired, read, info, scope, diagnostics)
+			changes, explaining, err = planCreation(ctx, runtime, desired, read, info, scope, diagnostics)
 		})
-		return changes, err
+		return changes, explaining, err
 	}
 }
 
@@ -153,19 +156,19 @@ func planCreation(
 	info catalog.ServerInfo,
 	scope creationScope,
 	diagnostics io.Writer,
-) ([]atlasreport.SchemaChange, error) {
+) ([]atlasreport.SchemaChange, []int, error) {
 	options := config.DefaultCompareOptions()
 	empty, leftOut, err := newCreationDatabase(read, info, scope, options)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	leftOut.report(diagnostics)
 	compared, err := schemadiff.CompareWithDatabaseInfo(ctx, desired, empty, info, options, runtime)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !compared.HasChanges() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// The plan is printed as the inspected database's SQL and run later, on a
 	// session nobody knows yet, so it is written for the default sql_mode; see
@@ -176,10 +179,11 @@ func planCreation(
 		Shape:        planext.StatementShapeCatalog,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := nameDiffChanges(changes, plan, info.Dialect); err != nil {
-		return nil, err
+	explaining, err := nameDiffChanges(changes, plan, info.Dialect)
+	if err != nil {
+		return nil, nil, err
 	}
-	return changes, nil
+	return changes, explaining, nil
 }

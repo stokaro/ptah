@@ -966,7 +966,7 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 		r.line("    as {")
 		r.stringAttr(3, "expr", field.GeneratedExpression)
 		r.stringAttr(3, "type", field.GeneratedKind)
-		r.line("  }")
+		r.line("    }")
 	}
 	if field.IdentityGeneration != "" || field.IdentityStart != "" || field.IdentityIncrement != "" || field.IdentityOptions != "" {
 		r.line("    identity {")
@@ -974,7 +974,7 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 		r.integerAttr(3, "start", field.IdentityStart)
 		r.integerAttr(3, "increment", field.IdentityIncrement)
 		r.stringAttr(3, "options", field.IdentityOptions)
-		r.line("  }")
+		r.line("    }")
 	}
 	if field.UniqueExpr != "" {
 		r.stringAttr(2, "unique_expr", field.UniqueExpr)

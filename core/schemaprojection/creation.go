@@ -115,6 +115,13 @@ type TableCreation struct {
 	// MariaDB store `varchar(10) CHARACTER SET binary` as varbinary(10). A
 	// column it leaves out keeps the type it declares.
 	ColumnTypes map[string]string
+	// ColumnNullability maps a declared column to the nullability a read of
+	// the created table reports for it, where that differs from what the
+	// column declares: on ClickHouse, a column the sorting key uses as an
+	// element of its own is NOT NULL, and one whose type is Nullable(T) holds
+	// NULL, whatever the column declares. A column it leaves out keeps the
+	// nullability it declares.
+	ColumnNullability map[string]bool
 }
 
 // TableCreationResult explicitly completes the whole batch, including an empty
@@ -137,6 +144,7 @@ func (r TableCreationResult) Clone() TableCreationResult {
 		r.Tables[i].ColumnPrimaryKeys = slices.Clone(r.Tables[i].ColumnPrimaryKeys)
 		r.Tables[i].ColumnCollations = maps.Clone(r.Tables[i].ColumnCollations)
 		r.Tables[i].ColumnTypes = maps.Clone(r.Tables[i].ColumnTypes)
+		r.Tables[i].ColumnNullability = maps.Clone(r.Tables[i].ColumnNullability)
 	}
 	return r
 }
@@ -208,6 +216,9 @@ func validateTableCreation(input TableCreationInput, output TableCreation, seman
 	if err := validateCreationTypes(input, output.ColumnTypes); err != nil {
 		return err
 	}
+	if err := validateCreationNullability(input, output.ColumnNullability); err != nil {
+		return err
+	}
 	columns := make(map[string]bool)
 	for _, field := range input.Declaration.Fields {
 		columns[field.Name] = true
@@ -256,6 +267,21 @@ func validateCreationTypes(input TableCreationInput, predicted map[string]string
 			return fmt.Errorf("%w: creation projection names a type for undeclared column %q", ErrInvalid, name)
 		case predicted[name] == "":
 			return fmt.Errorf("%w: creation projection names an empty type for column %q", ErrInvalid, name)
+		}
+	}
+	return nil
+}
+
+// validateCreationNullability refuses a predicted nullability for a column the
+// declaration does not declare.
+func validateCreationNullability(input TableCreationInput, predicted map[string]bool) error {
+	declared := make(map[string]bool, len(input.Declaration.Fields))
+	for _, field := range input.Declaration.Fields {
+		declared[field.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(predicted)) {
+		if !declared[name] {
+			return fmt.Errorf("%w: creation projection names a nullability for undeclared column %q", ErrInvalid, name)
 		}
 	}
 	return nil

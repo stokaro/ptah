@@ -13,6 +13,8 @@ const sharedRLSPolicyReason = "no target renders a shared row-level security pol
 // set to match Fields() exactly, requires a reason on every entry that is not
 // DDL, and requires Measure to agree with every entry that is.
 var registry = []Entry{
+	{Field: "chschema.DesiredColumn.Codec", Disposition: DDL},
+	{Field: "chschema.DesiredColumn.TTL", Disposition: DDL},
 	{Field: "chschema.DesiredIndex.Granularity", Disposition: DDL},
 	{Field: "chschema.DesiredIndex.IndexType", Disposition: DDL},
 	{Field: "chschema.DesiredRefresh.Schedule", Disposition: DDL},

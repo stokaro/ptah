@@ -89,7 +89,7 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseColumnDefault_HappyPath(t *te
 			caps:    capability.ClickHouse2411(),
 			desired: schemamodel.Field{Type: "INTEGER", Default: "7"},
 			current: schemamodel.Field{Type: "INTEGER"},
-			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` Int32 DEFAULT '7'"},
+			want:    []string{"ALTER TABLE `asn` MODIFY COLUMN `n` DEFAULT '7'"},
 		},
 	}
 

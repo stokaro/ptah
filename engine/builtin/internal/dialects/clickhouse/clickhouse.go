@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chtype"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
 )
@@ -59,10 +60,14 @@ type Renderer struct {
 	// forceNotNullSet, when non-nil, lists the set of column names that must
 	// not be wrapped in Nullable(...) regardless of their declared nullability.
 	// It is set by renderCreateTable for the duration of a single table
-	// rendering and cleared on return; it captures the columns that appear in
-	// the MergeTree sorting key and/or PRIMARY KEY, which ClickHouse rejects
-	// when wrapped in Nullable(...).
-	forceNotNullSet map[string]struct{}
+	// rendering and cleared on return; it captures the columns the MergeTree
+	// sorting key or PRIMARY KEY holds as an element of their own, which
+	// ClickHouse rejects when wrapped in Nullable(...) ([chkey.KeyNotNullColumns]).
+	forceNotNullSet map[string]bool
+	// nullReachedSet lists, for the same table, the columns whose NULL would
+	// reach a key element through an expression ([chkey.NullableReadColumns]),
+	// which must not be Nullable either.
+	nullReachedSet map[string]bool
 
 	// sink receives a record for each declaration this target does not emit.
 	// A nil sink drops what it is given, so a render nobody asked to report
@@ -169,8 +174,9 @@ func defaultClause(col *ast.ColumnNode) string {
 // renderColumn renders a single column definition for use inside a
 // CREATE TABLE column list. If the column appears in the active table's sort
 // key / PRIMARY KEY (via r.forceNotNullSet) AND the user declared it
-// nullable, an error is returned — ClickHouse rejects Nullable(T) sort-key
-// columns and silently stripping Nullable would be a data-shape change.
+// nullable, or its type is Nullable(T) or LowCardinality(Nullable(T)), an
+// error is returned — ClickHouse rejects Nullable(T) sort-key columns and
+// silently stripping Nullable would be a data-shape change.
 //
 // When the type mapping carries an advisory notice (e.g. JSON→String),
 // renderColumn emits a leading `-- CLICKHOUSE: ...` line BEFORE returning the
@@ -179,7 +185,7 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	if !chcolumn.KnownKind(col.GeneratedKind) {
 		return "", unknownKind(col)
 	}
-	_, forceNotNull := r.forceNotNullSet[col.Name]
+	forceNotNull := r.forceNotNullSet[col.Name]
 	if forceNotNull && col.Nullable && !col.Primary {
 		return "", fmt.Errorf("clickhouse: column %q is part of the sorting/primary key and must be NOT NULL (add not_null=\"true\" or remove it from order_by/primary_key)", col.Name)
 	}
@@ -192,14 +198,66 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if forceNotNull && chtype.AdmitsNull(mapping.Type) {
+		return "", fmt.Errorf("clickhouse: column %q is part of the sorting/primary key and its type %s holds NULL, which ClickHouse refuses in a key element unless the table sets allow_nullable_key = 1", col.Name, mapping.Type)
+	}
+	if !forceNotNull && r.nullReachedSet[col.Name] && (chcolumn.Nullable(col) || chtype.AdmitsNull(mapping.Type)) {
+		return "", fmt.Errorf("clickhouse: column %q is Nullable and the sorting/primary key reads it where its NULL reaches a key element, which ClickHouse refuses "+
+			"unless the table sets allow_nullable_key = 1; read it through ifNull, coalesce, isNull or assumeNotNull, or declare it NOT NULL", col.Name)
+	}
 	if mapping.Notice != "" {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", col.Name, mapping.Notice)
 	}
 	keyword, expression := chcolumn.Value(col)
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, col.Name), expression); err != nil {
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, col.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
 		return "", err
 	}
-	return "  " + chcolumn.Definition(col.Name, mapping.Type, keyword, expression, col.Comment), nil
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
+		return "", err
+	}
+	storage, err := columnStorage(r.caps, col)
+	if err != nil {
+		return "", err
+	}
+	return "  " + chcolumn.Definition(col.Name, mapping.Type, keyword, expression, col.Comment) + storage, nil
+}
+
+// refuseKeyTTL refuses a column TTL on a column a key of the table reads;
+// [chschema.RefuseKeyTTL] says why.
+func refuseKeyTTL(node *ast.CreateTableNode, names []string, spec tableEngineSpec) error {
+	var withTTL []string
+	for _, column := range node.Columns {
+		storage, err := chschema.Column(column.Facets)
+		if err != nil {
+			return fmt.Errorf("clickhouse: column %q: %w", column.Name, err)
+		}
+		if storage.TTL != "" {
+			withTTL = append(withTTL, column.Name)
+		}
+	}
+	return chschema.RefuseKeyTTL(withTTL, names, spec.orderBy, spec.primaryKey, spec.partitionBy)
+}
+
+// columnStorage is the CODEC and TTL clauses a column declares, each after a
+// space, in the order the server prints them after the comment. ClickHouse
+// 24.10 refuses a COMMENT written after a TTL with a syntax error.
+func columnStorage(caps capability.Capabilities, col *ast.ColumnNode) (string, error) {
+	storage, err := chschema.Column(col.Facets)
+	if err != nil {
+		return "", fmt.Errorf("clickhouse: column %q: %w", col.Name, err)
+	}
+	if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the TTL of column %q", col.Name), storage.TTL); err != nil {
+		return "", err
+	}
+	var clauses strings.Builder
+	if storage.Codec != "" {
+		clauses.WriteString(" CODEC(" + storage.Codec + ")")
+	}
+	if storage.TTL != "" {
+		clauses.WriteString(" TTL " + storage.TTL)
+	}
+	return clauses.String(), nil
 }
 
 // unknownKind refuses a generated kind ClickHouse has no clause for, such as
@@ -489,10 +547,14 @@ func maskQuoted(masked []byte, from int, quote byte) int {
 // supply one we fall back to the table's primary key columns and otherwise
 // return an error. PRIMARY KEY must be a prefix of ORDER BY.
 //
-// Columns referenced by ORDER BY / PRIMARY KEY must be NOT NULL — ClickHouse
-// rejects Nullable(T) for sort-key columns. We compute the set up front and
-// thread it through r.forceNotNullSet so the per-column renderer can return
-// a precise error rather than silently stripping Nullable.
+// Columns ORDER BY or PRIMARY KEY holds as an element of their own must be
+// NOT NULL, unless the table turns allow_nullable_key on: ClickHouse rejects a
+// Nullable(T) key element. The set is computed up front and threaded through
+// r.forceNotNullSet so the per-column renderer can return a precise error
+// rather than silently stripping Nullable. A column whose NULL an expression
+// passes on to a key element is refused the same way through
+// r.nullReachedSet, and a key that introduces NULL itself, through nullIf or
+// a cast to Nullable ([chkey.NullSources]), is refused for the whole table.
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// Every option outside the engine spec is dropped. It was dropped before
 	// this line too; what is new is that the loss is reported.
@@ -546,8 +608,28 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		return err
 	}
 
-	r.forceNotNullSet = sortKeyColumnSet(spec)
-	defer func() { r.forceNotNullSet = nil }()
+	names := make([]string, 0, len(node.Columns))
+	for _, column := range node.Columns {
+		names = append(names, column.Name)
+	}
+	// resolveAndValidateTableEngine refuses a PRIMARY KEY that is not a
+	// prefix of ORDER BY, so ORDER BY holds every key element.
+	if sources := chkey.NullSources(spec.orderBy, spec.settings); len(sources) != 0 {
+		return fmt.Errorf("%w: ClickHouse: the key of table %q reads %s, which makes a key element Nullable; "+
+			"ClickHouse refuses a Nullable key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, node.Name, sources[0])
+	}
+	if sources := chkey.ElementNullSources(spec.orderBy, spec.settings, keyTypes(node.Columns)); len(sources) != 0 {
+		return fmt.Errorf("%w: ClickHouse: the key of table %q holds %s, whose value holds NULL inside it; "+
+			"ClickHouse refuses such a key element unless the table sets allow_nullable_key = 1",
+			ptaherr.ErrUnsupportedFeature, node.Name, sources[0])
+	}
+	r.forceNotNullSet = chkey.KeyNotNullColumns(spec.orderBy, spec.primaryKey, spec.settings, names)
+	r.nullReachedSet = chkey.NullableReadColumns(spec.orderBy, spec.settings, names)
+	defer func() { r.forceNotNullSet, r.nullReachedSet = nil, nil }()
+	if err := refuseKeyTTL(node, names, spec); err != nil {
+		return err
+	}
 
 	r.w.WriteLinef("CREATE TABLE%s %s (", guard, quoteTable(node.Name))
 	lines, err := r.renderTableBody(node)
@@ -612,23 +694,6 @@ func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
 	}
 }
 
-// sortKeyColumnSet returns the set of plain column names that appear in the
-// MergeTree sorting key (ORDER BY) and/or PRIMARY KEY. Expression entries
-// (e.g. `toYYYYMM(created_at)`, `intDiv(ts, 86400)`) are skipped because the
-// referenced column may not itself be in the key; ClickHouse only requires
-// columns that appear bare to be NOT NULL.
-func sortKeyColumnSet(spec tableEngineSpec) map[string]struct{} {
-	set := make(map[string]struct{})
-	for _, src := range []string{spec.orderBy, spec.primaryKey} {
-		for _, c := range splitColumns(src) {
-			if name, ok := keyColumn(c); ok {
-				set[name] = struct{}{}
-			}
-		}
-	}
-	return set
-}
-
 // keyColumn returns the column a sorting-key entry names when the entry is a
 // column alone: a bare name, or a quoted one, read back the way the server
 // reads it. An entry with a call or a group in it is an expression.
@@ -666,6 +731,9 @@ func (r *Renderer) resolveAndValidateTableEngine(node *ast.CreateTableNode) (tab
 	if err := refuseStorageNot(node.Name, spec); err != nil {
 		return spec, err
 	}
+	if err := refuseStorageNullSafe(r.caps, node.Name, spec); err != nil {
+		return spec, err
+	}
 
 	if spec.primaryKey == "" || spec.primaryKey == "tuple()" || spec.orderBy == "" {
 		return spec, nil
@@ -696,6 +764,22 @@ func refuseStorageNot(table string, spec tableEngineSpec) error {
 		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
 	} {
 		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseStorageNullSafe refuses a key or TTL clause of table that holds the
+// null-safe comparison where caps say the server evaluates it only in JOIN ON;
+// see [chkey.RefuseNullSafeComparison]. The engine's arguments name columns
+// and are not read.
+func refuseStorageNullSafe(caps capability.Capabilities, table string, spec tableEngineSpec) error {
+	for _, clause := range []struct{ name, text string }{
+		{"ORDER BY", spec.orderBy}, {"PRIMARY KEY", spec.primaryKey},
+		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
+	} {
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
 			return err
 		}
 	}
@@ -735,7 +819,11 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 			continue
 		}
 		name := chcolumn.CheckName(col.CheckName, node.Name, col.Name)
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", name, node.Name), col.Check); err != nil {
+		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
+		if err := chkey.RefuseQuotedNot(subject, col.Check); err != nil {
+			return nil, err
+		}
+		if err := chkey.RefuseNullSafeComparison(r.caps, subject, col.Check); err != nil {
 			return nil, err
 		}
 		lines = append(lines, checkConstraintLine(name, col.Check))
@@ -748,7 +836,11 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 			continue
 		}
 		name := chcolumn.CheckName(c.Name, node.Name, "")
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", name, node.Name), c.Expression); err != nil {
+		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
+		if err := chkey.RefuseQuotedNot(subject, c.Expression); err != nil {
+			return nil, err
+		}
+		if err := chkey.RefuseNullSafeComparison(r.caps, subject, c.Expression); err != nil {
 			return nil, err
 		}
 		lines = append(lines, checkConstraintLine(name, c.Expression))
@@ -876,7 +968,11 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return fmt.Errorf("%w: %s: ALTER TABLE %s ADD CONSTRAINT needs a name for its CHECK (%s); ClickHouse refuses a constraint without one",
 					ptaherr.ErrUnsupportedFeature, DialectName, node.Name, op.Constraint.Expression)
 			}
-			if err := chkey.RefuseQuotedNot(fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name), op.Constraint.Expression); err != nil {
+			subject := fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name)
+			if err := chkey.RefuseQuotedNot(subject, op.Constraint.Expression); err != nil {
+				return err
+			}
+			if err := chkey.RefuseNullSafeComparison(r.caps, subject, op.Constraint.Expression); err != nil {
 				return err
 			}
 			// The statement checks only the rows written after it; the planner
@@ -953,9 +1049,13 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	if !chcolumn.KnownKind(op.Column.GeneratedKind) {
 		return unknownKind(op.Column)
 	}
+	keyword, expression := chcolumn.Value(op.Column)
+	quotedTable, column := quoteTable(table), quoteName(op.Column.Name)
+	if changesOnlyTheDefault(op, keyword) {
+		return r.modifyDefault(quotedTable, column, op, keyword, expression)
+	}
 	clause := defaultClause(op.Column)
 	setsNotNull := op.HasPreviousNullable && op.PreviousNullable && !chcolumn.Nullable(op.Column)
-	keyword, expression := chcolumn.Value(op.Column)
 	computed := keyword != "" && keyword != "DEFAULT"
 	if setsNotNull {
 		if err := refuseSetNotNull(table, op.Column.Name, mapping.Type, computed, clause); err != nil {
@@ -965,13 +1065,16 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	if setsNotNull && computed && keyword == "MATERIALIZED" {
 		return r.replaceMaterialized(table, op.Column)
 	}
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name), expression); err != nil {
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+		return err
+	}
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
 		return err
 	}
 	if mapping.Notice != "" {
 		r.w.WriteLinef("-- CLICKHOUSE: column %q %s", op.Column.Name, mapping.Notice)
 	}
-	quotedTable, column := quoteTable(table), quoteName(op.Column.Name)
 	if removesDefault(op, keyword) {
 		r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s REMOVE DEFAULT;", quotedTable, column)
 	}
@@ -1110,6 +1213,64 @@ func (r *Renderer) replaceMaterialized(table string, column *ast.ColumnNode) err
 // on 24.10 and 26.10, MODIFY COLUMN with the new clause replaces the DEFAULT.
 func removesDefault(op *ast.ModifyColumnOperation, keyword string) bool {
 	return op.HasPreviousDefault && op.PreviousDefault != "" && keyword == ""
+}
+
+// keyTypes maps each column to the type it renders with as a key column. A
+// column whose type does not map is left out: rendering its definition
+// reports that.
+func keyTypes(columns []*ast.ColumnNode) map[string]string {
+	types := make(map[string]string, len(columns))
+	for _, column := range columns {
+		if mapping, err := chcolumn.KeyType(column); err == nil {
+			types[column.Name] = mapping.Type
+		}
+	}
+	return types
+}
+
+// changesOnlyTheDefault reports that op sets or removes the DEFAULT of an
+// ordinary column and changes nothing else: among the properties a column
+// clause carries the comparison named only the default ([ast.ColumnProperties]),
+// the column's generation stays, and the declaration writes a DEFAULT or, where
+// the column had one, none. keyword is the keyword of the value clause the
+// declaration writes ([chcolumn.Value]).
+//
+// Such a change is written without the type. Measured on 24.10, 26.3 and
+// 26.11, MODIFY COLUMN with a DEFAULT and no type, and MODIFY COLUMN ...
+// REMOVE DEFAULT, keep the column's type, Nullable and LowCardinality(Nullable)
+// included, on a column the sorting key reads and on any other. A restated type
+// is the type the declaration maps to, and for a nullable column the key reads
+// inside an expression that type has no Nullable: the column is marked as a
+// key member, which [chcolumn.Nullable] reads as NOT NULL. ClickHouse then
+// refuses the statement as an ALTER of a key column, after the plan's earlier
+// statements ran.
+func changesOnlyTheDefault(op *ast.ModifyColumnOperation, keyword string) bool {
+	if !op.HasChanged || op.Changed != (ast.ColumnProperties{Default: true}) || op.PreviousGeneratedKind != "" {
+		return false
+	}
+	return keyword == "DEFAULT" || removesDefault(op, keyword)
+}
+
+// modifyDefault writes the change [changesOnlyTheDefault] reports, to the
+// DEFAULT expression of column of quotedTable or to none. The nullability
+// stays as it is, so the NOT NULL checks of [Renderer.renderModifyColumn] do
+// not apply: for a nullable column the key reads inside an expression,
+// [chcolumn.Nullable] answers NOT NULL, and the removal of its default would
+// read as making it NOT NULL without one.
+func (r *Renderer) modifyDefault(quotedTable, column string, op *ast.ModifyColumnOperation, keyword, expression string) error {
+	if removesDefault(op, keyword) {
+		r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s REMOVE DEFAULT;", quotedTable, column)
+		return nil
+	}
+	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
+	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+		return err
+	}
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
+		return err
+	}
+	r.w.WriteLinef("ALTER TABLE %s MODIFY COLUMN %s DEFAULT %s;", quotedTable, column, expression)
+	return nil
 }
 
 // renderColumnNode answers a column that arrives on its own, which is nothing.

@@ -21,9 +21,9 @@ func creationPlanReport(c *qt.C, calls *int, changes []atlasreport.SchemaChange,
 		db, &catalog.Database{Schemas: []catalog.Schema{{Name: "public"}}},
 		catalog.ServerInfo{Dialect: "postgres", Schema: "public"}, nil,
 		atlasreport.SchemaInspectReportOptions{
-			CreationPlan: func(context.Context) ([]atlasreport.SchemaChange, error) {
+			CreationPlan: func(context.Context) ([]atlasreport.SchemaChange, []int, error) {
 				*calls++
-				return changes, err
+				return changes, nil, err
 			},
 		},
 	)

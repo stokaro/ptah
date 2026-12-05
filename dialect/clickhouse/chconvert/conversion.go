@@ -61,6 +61,11 @@ func convertValue(from schemaext.Representation, value schemaext.Value) (schemae
 			return v.Observed()
 		case *chschema.DesiredRowPolicy:
 			return v.Observed()
+		case *chschema.DesiredColumn:
+			if err := chschema.ValidateDesiredColumn(v); err != nil {
+				return nil, err
+			}
+			return v.Observed(), nil
 		default:
 			return nil, fmt.Errorf("%w: expected desired ClickHouse storage settings, got %T", schemaext.ErrInvalidValue, value)
 		}
@@ -83,6 +88,11 @@ func convertValue(from schemaext.Representation, value schemaext.Value) (schemae
 		return v.Desired(), nil
 	case *chschema.ObservedRowPolicy:
 		if err := chschema.ValidateObservedRowPolicy(v); err != nil {
+			return nil, err
+		}
+		return v.Desired(), nil
+	case *chschema.ObservedColumn:
+		if err := chschema.ValidateObservedColumn(v); err != nil {
 			return nil, err
 		}
 		return v.Desired(), nil

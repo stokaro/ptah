@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-517 fields are reachable from the desired schema, and each one carries
+519 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 412 | reaches rendered SQL on at least one target |
+| `ddl` | 414 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -273,6 +273,8 @@ migration nobody asked for.
 
 | Field | Disposition | Why it is not rendered |
 | --- | --- | --- |
+| `chschema.DesiredColumn.Codec` | `ddl` | — |
+| `chschema.DesiredColumn.TTL` | `ddl` | — |
 | `chschema.DesiredIndex.Granularity` | `ddl` | — |
 | `chschema.DesiredIndex.IndexType` | `ddl` | — |
 | `chschema.DesiredRefresh.Schedule` | `ddl` | — |

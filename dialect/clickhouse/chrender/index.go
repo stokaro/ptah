@@ -19,7 +19,11 @@ func validateIndex(ctx renderer.ExtensionContext, op *chast.AddSkippingIndex) er
 }
 
 func renderIndex(ctx renderer.ExtensionContext, op *chast.AddSkippingIndex) ([]string, error) {
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the key of index %q on table %q", op.Name, ctx.Parent.Name), op.Expression); err != nil {
+	subject := fmt.Sprintf("the key of index %q on table %q", op.Name, ctx.Parent.Name)
+	if err := chkey.RefuseQuotedNot(subject, op.Expression); err != nil {
+		return nil, err
+	}
+	if err := chkey.RefuseNullSafeComparison(ctx.Capabilities, subject, op.Expression); err != nil {
 		return nil, err
 	}
 	indexType := op.IndexType

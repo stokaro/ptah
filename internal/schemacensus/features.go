@@ -36,6 +36,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		codecs []schemaext.Codec
 	}{
 		{owner: "ptah.run/clickhouse", codecs: chschema.Codecs()},
+		{owner: "ptah.run/clickhouse", codecs: chschema.ColumnCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.IndexCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.RefreshCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.ViewStorageCodecs()},

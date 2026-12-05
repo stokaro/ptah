@@ -227,6 +227,11 @@ type ApplyPlan struct {
 	// above a statement, and is empty for a unit nothing names. It is a display
 	// projection like texts, and only the compatibility surface reads it.
 	changes []string
+	// explaining holds, position for position with changes, how many of the
+	// comment lines a unit opens with explain its statement, which go below
+	// the unit's change; see [atlasreport.NameStatement]. Like changes, it is
+	// a display projection.
+	explaining []int
 	// effects holds, position for position with units, what each unit does to
 	// the objects it changes; see [planeffect.Describe]. It is nil when no unit
 	// is described.
@@ -373,10 +378,11 @@ func (p ApplyPlan) NamedSQL() (string, error) {
 		return "", err
 	}
 	named := make([]string, len(statements))
+	explaining := p.ExplainingLines()
 	for i, statement := range statements {
 		named[i] = statement
 		if i < len(p.changes) {
-			named[i] = atlasreport.NameStatement(p.changes[i], statement)
+			named[i] = atlasreport.NameStatement(p.changes[i], statement, explaining[i])
 		}
 	}
 	return annotatedSQL(named, p.annotations), nil
@@ -386,6 +392,15 @@ func (p ApplyPlan) NamedSQL() (string, error) {
 // same index. Empty names no change.
 func (p ApplyPlan) Comments() []string {
 	return slices.Clone(p.changes)
+}
+
+// ExplainingLines holds, at the index of each statement of [ApplyPlan.Comments],
+// how many of the comment lines the statement opens with explain it; see
+// [atlasreport.NameStatement].
+func (p ApplyPlan) ExplainingLines() []int {
+	explaining := make([]int, len(p.changes))
+	copy(explaining, p.explaining)
+	return explaining
 }
 
 // Statements returns an independent SQL projection with execution boundaries.
@@ -1533,6 +1548,11 @@ func (p ApplyRuntimePlan) Comments() []string {
 	return p.plan.Comments()
 }
 
+// ExplainingLines is [ApplyPlan.ExplainingLines].
+func (p ApplyRuntimePlan) ExplainingLines() []int {
+	return p.plan.ExplainingLines()
+}
+
 func (p ApplyRuntimePlan) Statements() ([]string, error) {
 	return p.plan.Statements()
 }
@@ -1917,7 +1937,7 @@ func (c applyComputation) executionPlan() ApplyPlan {
 	plan.units, plan.transactions, plan.owned = c.executionUnits(), c.executionTransactions(), c.executionAssessments()
 	plan.annotations = c.executionAnnotations()
 	plan.texts = c.executionTexts()
-	plan.changes = c.executionChanges()
+	plan.changes, plan.explaining = c.executionChanges()
 	plan.effects = c.executionEffects()
 	plan.roundings, plan.roundingRequest = c.roundings, c.roundingRequest
 	return plan
@@ -1932,13 +1952,16 @@ func (c applyComputation) executionEffects() [][]planeffect.Effect {
 	return slices.Insert(slices.Clone(c.effects), c.dataIndex(), make([][]planeffect.Effect, len(c.dataStatements))...)
 }
 
-// executionChanges aligns the change names with executionUnits: a data statement
-// names no change.
-func (c applyComputation) executionChanges() []string {
+// executionChanges aligns the change names, and the explaining comment lines
+// of each, with executionUnits: a data statement names no change and opens with
+// no explanation.
+func (c applyComputation) executionChanges() ([]string, []int) {
 	if len(c.changes) == 0 {
-		return nil
+		return nil, nil
 	}
-	return slices.Insert(slices.Clone(c.changes), c.dataIndex(), make([]string, len(c.dataStatements))...)
+	explaining := c.ExplainingLines()
+	return slices.Insert(slices.Clone(c.changes), c.dataIndex(), make([]string, len(c.dataStatements))...),
+		slices.Insert(explaining, c.dataIndex(), make([]int, len(c.dataStatements))...)
 }
 
 // executionTexts aligns the native units' texts with executionUnits: the

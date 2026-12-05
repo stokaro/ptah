@@ -103,6 +103,29 @@ func TestPlanningRejectsMalformedCommonStepsBeforeDispatch(t *testing.T) {
 		{"addition of another column", func(r *featureplan.Request) { r.CommonSteps[0].AddedColumn.Name = "other" }},
 		{"addition with unknown effects", func(r *featureplan.Request) { r.CommonSteps[0].Effects = nil }},
 		{"addition with drop effect", func(r *featureplan.Request) { r.CommonSteps[0].Effects[0].Action = plangraph.Drop }},
+		{"metadata change of an added column", func(r *featureplan.Request) { r.CommonSteps[0].ColumnMetadataOnly = true }},
+		{"metadata change of the table", func(r *featureplan.Request) {
+			metadataChange(r)
+			r.CommonSteps[0].Effects[0].Subject = r.CommonSteps[0].Parent
+		}},
+		{"metadata change of two columns", func(r *featureplan.Request) {
+			metadataChange(r)
+			other := objectidentity.NewBuilder(r.Identifiers).Column("items", "other")
+			r.CommonSteps[0].Effects = append(r.CommonSteps[0].Effects, plangraph.Effect{Subject: other, Action: plangraph.Alter})
+		}},
+		{"metadata change of another table's column", func(r *featureplan.Request) {
+			metadataChange(r)
+			r.CommonSteps[0].Effects[0].Subject = objectidentity.NewBuilder(r.Identifiers).Column("others", "extra")
+		}},
+		{"metadata change that drops a column", func(r *featureplan.Request) {
+			metadataChange(r)
+			other := objectidentity.NewBuilder(r.Identifiers).Column("items", "other")
+			r.CommonSteps[0].Effects = append(r.CommonSteps[0].Effects, plangraph.Effect{Subject: other, Action: plangraph.Drop})
+		}},
+		{"metadata change without parent", func(r *featureplan.Request) {
+			metadataChange(r)
+			r.CommonSteps[0].Parent = objectidentity.ID{}
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -119,6 +142,32 @@ func TestPlanningRejectsMalformedCommonStepsBeforeDispatch(t *testing.T) {
 			c.Assert(called, qt.IsFalse)
 		})
 	}
+}
+
+// metadataChange makes the fixture's step a change of the comment or the
+// default of the column it adds.
+func metadataChange(r *featureplan.Request) {
+	step := &r.CommonSteps[0]
+	step.AddedColumn, step.ColumnMetadataOnly = nil, true
+	step.Effects[0].Action = plangraph.Alter
+}
+
+// A step that changes the comment or the default of one column of its parent
+// reaches the owners with the mark intact, beside the parent's read.
+func TestPlanningCarriesAColumnMetadataChange(t *testing.T) {
+	c := qt.New(t)
+	request := commonPlanningRequest()
+	metadataChange(&request)
+	request.CommonSteps[0].Effects = append([]plangraph.Effect{{Subject: request.CommonSteps[0].Parent, Action: plangraph.Read}}, request.CommonSteps[0].Effects...)
+	var received featureplan.CommonStep
+	provider := planningProvider(planningFunc(func(ctx context.Context, input featureplan.Request) (featureplan.Result, error) {
+		received = input.CommonSteps[0]
+		return plannedFixture(ctx, input)
+	}))
+	_, err := mustRuntime(c, provider).PlanFeatures(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(received, qt.DeepEquals, request.CommonSteps[0])
+	c.Assert(received.ColumnMetadataOnly, qt.IsTrue)
 }
 
 func TestPlanningValidatesCommonColumnFacetCodecs(t *testing.T) {

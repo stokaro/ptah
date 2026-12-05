@@ -35,6 +35,14 @@ type CommonStep struct {
 	// step renames no index. Effects then read Parent, drop the index From
 	// and create the index To.
 	RenamedIndex *ast.RenameIndexOperation
+	// ColumnMetadataOnly reports that the step changes only the comment or the
+	// default of the one column its Alter effect names: the column's type,
+	// nullability and generation stay, and so do the values it holds. False
+	// says nothing about what the step changes, and an owner reads such a step
+	// as a change to the whole column. The runtime refuses a step that sets it
+	// and does not alter exactly one column of Parent, creating and dropping
+	// nothing.
+	ColumnMetadataOnly bool
 }
 
 // Clone returns independent metadata and common column operands. Facets retain

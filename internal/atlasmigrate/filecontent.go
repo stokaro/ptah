@@ -80,6 +80,10 @@ type Statement struct {
 	// writes it above the statement: `create "users" table`. It is empty for a
 	// statement no change names; see [ptah.run/internal/atlaschange].
 	Change string
+	// ExplainingLines is how many of the comment lines SQL opens with explain
+	// the statement itself, which Change goes above; see
+	// [ptah.run/internal/atlasreport.NameStatement].
+	ExplainingLines int
 }
 
 // FileFormat is how the statements of a migration file are written.
@@ -492,12 +496,16 @@ func renderMigrationStatements(
 	for _, piece := range planned {
 		statement := Statement{SQL: piece.SQL}
 		if piece.Node >= 0 && piece.Node != named {
-			if note, rest, ok := cutCarriedNote(piece.SQL, fragments[named+1:piece.Node]); ok {
+			// The comments that explain the statement stay on it, under its
+			// change; only the others are cut off and written above.
+			start, explaining := atlaschange.Explanation(nodes, fragments, named+1, piece.Node)
+			if note, rest, ok := cutCarriedNote(piece.SQL, fragments[named+1:start]); ok {
 				statements = append(statements, Statement{SQL: note})
 				statement.SQL = rest
 			}
 			named = piece.Node
 			statement.Change = names[piece.Node]
+			statement.ExplainingLines = explaining
 		}
 		statements = append(statements, statement)
 	}
@@ -507,7 +515,8 @@ func renderMigrationStatements(
 // cutCarriedNote splits off the start of sql the comment-only fragments
 // between rendered, the nodes that rendered no statement of their own before
 // it, contributed. It reports false when they contributed nothing or sql does
-// not start with them.
+// not start with them. The caller leaves out of between the comments that
+// explain the statement, which sql keeps.
 func cutCarriedNote(sql string, between []string) (note, rest string, ok bool) {
 	parts := make([]string, 0, len(between))
 	for _, fragment := range between {

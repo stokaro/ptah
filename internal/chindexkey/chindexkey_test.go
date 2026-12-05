@@ -26,6 +26,11 @@ func TestSame_ReadsClickHouseFormattingAsOneKey(t *testing.T) {
 		{name: "spacing around an operator", declared: []string{"cityHash64(a)%10"}, reported: []string{"cityHash64(a) % 10"}},
 		{name: "parentheses the server keeps", declared: []string{"(b)"}, reported: []string{"(b)"}},
 		{name: "a string literal", declared: []string{"concat(a, 'X Y')"}, reported: []string{"concat(a, 'X Y')"}},
+		// ClickHouse 24.10, 26.3 and 26.11 store these in another spelling.
+		{name: "a cast written with AS", declared: []string{"CAST(a AS Int32)"}, reported: []string{"CAST(a, 'Int32')"}},
+		{name: "a cast written with ::", declared: []string{"a::Decimal(10,2)"}, reported: []string{"CAST(a, 'Decimal(10, 2)')"}},
+		{name: "a CASE expression", declared: []string{"CASE WHEN a > 0 THEN 1 ELSE 0 END"}, reported: []string{"multiIf(a > 0, 1, 0)"}},
+		{name: "IS NOT DISTINCT FROM", declared: []string{"a IS NOT DISTINCT FROM b"}, reported: []string{"a <=> b"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -52,6 +57,7 @@ func TestSame_SeesAChangedKey(t *testing.T) {
 		{name: "another constant", declared: []string{"b * 3 + 1"}, reported: []string{"(b * 2) + 1"}},
 		{name: "another string literal", declared: []string{"concat(a, 'x y')"}, reported: []string{"concat(a, 'X Y')"}},
 		{name: "a call against a bare name", declared: []string{"f(a)"}, reported: []string{"f a"}},
+		{name: "a cast to another type", declared: []string{"a::Int32"}, reported: []string{"CAST(a, 'Int64')"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

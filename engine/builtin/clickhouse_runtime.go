@@ -41,17 +41,19 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Codecs = append(provider.Codecs, chschema.RefreshCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.ViewStorageCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.RowPolicyCodecs()...)
+	provider.Codecs = append(provider.Codecs, chschema.ColumnCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.Codecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.IndexCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RefreshCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RowPolicyCodecs()...)
+	provider.Codecs = append(provider.Codecs, chdiff.ColumnCodecs()...)
 	provider.Codecs = append(provider.Codecs, chast.Codecs()...)
 	provider.Properties = []engine.PropertySource{
 		{Target: name, Format: schemaext.TablePlatformProperties, Definitions: chsource.Definitions(), Service: chsource.Service{}},
 		{Target: name, Format: schemaext.IndexPlatformProperties, Definitions: chsource.IndexDefinitions(), Service: chsource.IndexService{}},
 	}
 	provider.Conversions = []engine.Conversion{{Target: name,
-		Kinds: []schemaext.Kind{chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.RowPolicyKind}, Service: chconvert.Service{}}}
+		Kinds: []schemaext.Kind{chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.RowPolicyKind, chschema.ColumnKind}, Service: chconvert.Service{}}}
 	provider.Comparisons = []engine.ObjectComparison{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
 		ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}}}
 	provider.Normalizations = []engine.Normalization{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind}, Service: chprobe.Service{}}}
@@ -72,6 +74,10 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindMatView},
 			Kinds: []schemaext.Kind{chschema.ViewStorageKind}, Service: chcompare.ViewStorageService{},
 		},
+		{
+			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindColumn},
+			Kinds: []schemaext.Kind{chschema.ColumnKind}, ChangeKinds: []schemaext.Kind{chdiff.ColumnKind}, Service: chcompare.ColumnService{},
+		},
 	}
 	provider.Planning = []engine.Planning{
 		{
@@ -87,6 +93,10 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			OperationKinds: []schemaext.Kind{chast.ModifyRefreshKind}, Service: chplan.RefreshService{},
 		},
 		{
+			Target: name, Kinds: []schemaext.Kind{chdiff.ColumnKind}, ParentKinds: []schemaext.Kind{chschema.ColumnKind},
+			OperationKinds: []schemaext.Kind{chast.ModifyColumnStorageKind}, Service: chplan.ColumnService{},
+		},
+		{
 			Target: name, Kinds: []schemaext.Kind{chdiff.RowPolicyKind}, ParentKinds: []schemaext.Kind{chschema.RowPolicyKind},
 			OperationKinds: []schemaext.Kind{chast.RowPolicyKind}, Service: chplan.RowPolicyService{},
 		},
@@ -95,6 +105,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 		{Target: name, Kinds: []schemaext.Kind{chdiff.TableKind}, Service: chreverse.Service{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.IndexKind}, Service: chreverse.IndexService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RefreshKind}, Service: chreverse.RefreshService{}},
+		{Target: name, Kinds: []schemaext.Kind{chdiff.ColumnKind}, Service: chreverse.ColumnService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RowPolicyKind}, Service: chreverse.RowPolicyService{}},
 	}
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {

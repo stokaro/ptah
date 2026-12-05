@@ -4,17 +4,21 @@
 package chprepare
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/schemaprep"
 )
 
 // Service resolves typed table/index settings and desired column primary-key flags.
@@ -24,8 +28,12 @@ type Service struct{}
 
 // PrepareTables returns independent captures whose column key flags match the
 // declared or retained ClickHouse key. Unknown state required by an omitted
-// typed setting returns chresolve.ErrUnknownCurrent. Invalid input, provider
-// errors, and cancellation return no partial result. Only ClickHouse is accepted.
+// typed setting returns chresolve.ErrUnknownCurrent. A desired DEFAULT,
+// MATERIALIZED, ALIAS or EPHEMERAL expression that writes a tuple in a group of
+// its own, as ((1, 2)), returns schemaext.ErrInvalidValue naming the column:
+// ClickHouse 24.10 stores it as a tuple holding the tuple and later lines as
+// the tuple itself. Invalid input, provider errors, and cancellation return no
+// partial result. Only ClickHouse is accepted.
 func (Service) PrepareTables(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
 	if ctx == nil {
 		return schemapreparation.Result{}, fmt.Errorf("%w: preparation requires a context", schemapreparation.ErrInvalid)
@@ -41,6 +49,9 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 		if len(request.Tables[i].ResolvedFacets) != 0 {
 			return schemapreparation.Result{}, fmt.Errorf("%w: preparation input already carries resolved facets", schemapreparation.ErrInvalid)
 		}
+		if err := schemaprep.RefuseGroupedTupleColumns(request.Target, request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
+			return schemapreparation.Result{}, err
+		}
 		if err := prepareTable(&request.Tables[i]); err != nil {
 			return schemapreparation.Result{}, err
 		}
@@ -54,12 +65,33 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 	return schemapreparation.Result{Complete: true, Tables: request.Tables}, nil
 }
 
+// untypedKey returns the key clauses and the settings the renderer reads for
+// declaration when it carries no ClickHouse table facet: those its overrides
+// name and, when the declaration states no key clause and the engine is of
+// the MergeTree family, an ORDER BY the renderer derives from the primary-key
+// columns.
+func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey, settings string) {
+	names := make([]string, 0, len(declaration.Fields))
+	for _, field := range declaration.Fields {
+		names = append(names, field.Name)
+	}
+	_, declared := chkey.PrimaryKeyColumns(declaration.Table, names)
+	overrides := declaration.Table.Overrides[platform.ClickHouse]
+	orderBy, primaryKey, settings = overrides["order_by"], overrides["primary_key"], overrides["settings"]
+	if !declared && chresolve.IsMergeTree(cmp.Or(overrides["engine"], declaration.Table.Engine, "MergeTree")) {
+		orderBy = chresolve.ColumnKey(chkey.CommonColumns(declaration))
+	}
+	return orderBy, primaryKey, settings
+}
+
 func prepareTable(table *schemapreparation.Table) error {
 	names := make([]string, 0, len(table.Desired.Fields))
 	for _, field := range table.Desired.Fields {
 		names = append(names, field.Name)
 	}
 	keys, declared := chkey.PrimaryKeyColumns(table.Desired.Table, names)
+	orderBy, primaryKey, settings := untypedKey(table.Desired)
+	partitionBy := table.Desired.Table.Overrides[platform.ClickHouse]["partition_by"]
 	value, typed, err := schemaext.FacetAs[*chschema.DesiredTable](table.Desired.Table.Facets, chschema.TableKind)
 	if err != nil {
 		return err
@@ -88,6 +120,16 @@ func prepareTable(table *schemapreparation.Table) error {
 		}
 		table.ResolvedFacets = append(table.ResolvedFacets, schemaext.FacetRecord{Subject: table.Subject, Values: facets})
 		keys, declared = chkey.ReferencedColumns(resolved.Prepared.PrimaryKey.Value, names), true
+		orderBy, primaryKey, settings = resolved.Prepared.OrderBy.Value, resolved.Prepared.PrimaryKey.Value, resolved.Prepared.Settings.Value
+		partitionBy = resolved.Prepared.PartitionBy.Value
+	}
+	if err := refuseKeyTTL(table.Desired.Fields, names, orderBy, primaryKey, partitionBy); err != nil {
+		return err
+	}
+	// Read before the key membership below replaces the declared primary
+	// flags, which the renderer reads.
+	if nullability := chkey.Nullability(table.Desired, orderBy, primaryKey, settings); len(nullability) != 0 {
+		table.ColumnNullability = nullability
 	}
 	if !declared {
 		return nil
@@ -97,6 +139,22 @@ func prepareTable(table *schemapreparation.Table) error {
 	}
 	table.ColumnPrimaryKeysPrepared = true
 	return nil
+}
+
+// refuseKeyTTL refuses a column TTL on a column the sorting key, the primary
+// key or the partition key reads; [chschema.RefuseKeyTTL] says why.
+func refuseKeyTTL(fields []schemamodel.Field, names []string, keys ...string) error {
+	var withTTL []string
+	for _, field := range fields {
+		storage, err := chschema.Column(field.Facets)
+		if err != nil {
+			return err
+		}
+		if storage.TTL != "" {
+			withTTL = append(withTTL, field.Name)
+		}
+	}
+	return chschema.RefuseKeyTTL(withTTL, names, keys...)
 }
 
 // Both preparation paths consume decoded settings. Sharing this check prevents

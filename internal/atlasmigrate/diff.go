@@ -1016,12 +1016,15 @@ func readReplayedSchema(ctx context.Context,
 
 func renderMigrationDiffSQL(dialect string, statements []Statement, format FileFormat) (string, error) {
 	changes := make([]atlasreport.SchemaChange, 0, len(statements))
+	explaining := make([]int, 0, len(statements))
 	for _, statement := range statements {
 		changes = append(changes, atlasreport.SchemaChange{Cmd: endCommentLine(statement.SQL), Comment: statement.Change})
+		explaining = append(explaining, statement.ExplainingLines)
 	}
 	report := atlasreport.NewSchemaDiff(atlasreport.SchemaDiffOptions{
 		Dialect:           dialect,
 		Changes:           changes,
+		ExplainingLines:   explaining,
 		CommentsAsWritten: format.Foreign,
 		ForeignLayout:     format.Foreign,
 	})

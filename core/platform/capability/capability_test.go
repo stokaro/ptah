@@ -175,6 +175,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"Postgres16":     capability.Postgres16(),
 		"Postgres13":     capability.Postgres13(),
 		"ClickHouse24":   capability.ClickHouse24(),
+		"ClickHouse2510": capability.ClickHouse2510(),
 		"SQLite3":        capability.SQLite3(),
 		"CockroachDB23":  capability.CockroachDB23(),
 		"CockroachDB25":  capability.CockroachDB25(),
@@ -662,13 +663,13 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// literal here reads as though it were the MySQL rows' answer and a
 		// blind replace when one of them moves corrupts the other
 		// (stokaro/ptah#2802).
-		{"clickhouse above the step, on no declared line", "clickhouse", "25.3.1.100", capability.ClickHouse2411(), false, false, capabilityline.ClickHouse2611},
-		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse2411(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2411(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2411(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2411(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2411(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2411(), false, true, capabilityline.ClickHouse2611},
+		{"clickhouse between the two steps, on no declared line", "clickhouse", "25.3.1.100", capability.ClickHouse2411(), false, false, capabilityline.ClickHouse2611},
+		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2510(), false, true, capabilityline.ClickHouse2611},
 		// SQLite has a ladder of two steps, the rename at 3.25 and ALTER
 		// COLUMN ... NOT NULL at 3.53. It reports VersionSpecific because a
 		// version DID select an arm, and no newest measured line because the
@@ -1102,10 +1103,10 @@ func TestBannerPlatform(t *testing.T) {
 // The two "on another dialect" rows are the ones with teeth. The two rows on
 // each product's own dialect are the control: adding a token must not change
 // the answer a matching pair already got.
-// ClickHouse has a ladder of exactly one step, and this is it. CHECK GRANT is a
-// statement on 26.7.3.19 and a syntax error on 24.10.4.191 -- measured on both
-// live servers -- and it is the only registered key on which two declared
-// ClickHouse lines differ (stokaro/ptah#916).
+// ClickHouse has a ladder of two steps. CHECK GRANT is a statement on 26.7.3.19
+// and a syntax error on 24.10.4.191 -- measured on both live servers
+// (stokaro/ptah#916) -- and a table that stores the null-safe comparison takes
+// rows on 25.10.7 and refuses every row on 25.9.7.
 func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1113,25 +1114,35 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 		want    capability.Capabilities
 	}{
 		{
-			name:    "the line below the step",
+			name:    "the line below the first step",
 			version: "24.10.4.191",
 			want:    capability.ClickHouse24(),
 		},
 		{
-			name:    "the step itself",
+			name:    "the first step itself",
 			version: "24.11.1.1",
 			want:    capability.ClickHouse2411(),
 		},
 		{
-			name:    "a line above it",
-			version: "26.7.3.19",
+			name:    "the last release line below the second step",
+			version: "25.9.1.1",
 			want:    capability.ClickHouse2411(),
 		},
 		{
+			name:    "the second step itself",
+			version: "25.10.1.1",
+			want:    capability.ClickHouse2510(),
+		},
+		{
+			name:    "a line above both",
+			version: "26.7.3.19",
+			want:    capability.ClickHouse2510(),
+		},
+		{
 			// An unreadable banner takes the LOWER arm, and that direction is
-			// the safe one: the upper arm only adds a claim that CHECK GRANT
-			// answers, and the refusal that key guards drops every object in a
-			// database.
+			// the safe one: the upper arms only add claims that CHECK GRANT
+			// answers, where the refusal that key guards drops every object in a
+			// database, and that a stored null-safe comparison takes rows.
 			name:    "a banner with no version in it",
 			version: "ClickHouse server (official build)",
 			want:    capability.ClickHouse24(),
@@ -1141,7 +1152,7 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 			// prints and what the probe reads.
 			name:    "a banner naming the product and the version",
 			version: clickHouseVersionFull,
-			want:    capability.ClickHouse2411(),
+			want:    capability.ClickHouse2510(),
 		},
 	}
 
@@ -1154,6 +1165,8 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 			c.Assert(resolution.Capabilities, qt.DeepEquals, tt.want)
 			c.Assert(resolution.Capabilities.Has(capability.CheckGrantStatement),
 				qt.Equals, tt.want.Has(capability.CheckGrantStatement))
+			c.Assert(resolution.Capabilities.Has(capability.StoredNullSafeComparison),
+				qt.Equals, tt.want.Has(capability.StoredNullSafeComparison))
 		})
 	}
 }
@@ -1167,7 +1180,7 @@ func TestResolveServerVersion_ClickHouseBannerOverridesTheDeclaredDialect(t *tes
 	resolution := capability.ResolveServerVersion(platform.MySQL, clickHouseBinaryBanner)
 
 	c.Assert(resolution.ResolvedDialect, qt.Equals, platform.ClickHouse)
-	c.Assert(resolution.Capabilities, qt.DeepEquals, capability.ClickHouse2411())
+	c.Assert(resolution.Capabilities, qt.DeepEquals, capability.ClickHouse2510())
 }
 
 func TestResolveServerVersionSQLServerBannersAnswerFromTheProductTheyName(t *testing.T) {

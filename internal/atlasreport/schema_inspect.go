@@ -61,7 +61,7 @@ type SchemaInspectReport struct {
 	compatibilityHCLFraming bool
 	// creationPlan is what the `sql` helper writes when it is set; see
 	// [SchemaInspectReportOptions.CreationPlan].
-	creationPlan func(context.Context) ([]SchemaChange, error)
+	creationPlan func(context.Context) ([]SchemaChange, []int, error)
 	// describeSchemas renders the schema itself -- CREATE SCHEMA, its comment,
 	// its charset and collation -- into the SQL format. It is false when the
 	// connection URL chose the scope rather than the run choosing it.
@@ -98,8 +98,9 @@ type SchemaInspectReportOptions struct {
 	// rendered schema: the plan that creates the inspected schema on a new
 	// database, each statement under the comment naming its change and on one
 	// line unless the helper is given an indent, as [SchemaDiff.MarshalSQL]
-	// writes a plan. It is called only when a template calls the helper.
-	CreationPlan func(context.Context) ([]SchemaChange, error)
+	// writes a plan. Its second result is [SchemaDiffOptions.ExplainingLines]
+	// for the changes. It is called only when a template calls the helper.
+	CreationPlan func(context.Context) ([]SchemaChange, []int, error)
 }
 
 type atlasSchemaInspectJSONRealm struct {
@@ -565,11 +566,11 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 		return "", fmt.Errorf("unexpected number of arguments: %d", len(indent))
 	}
 	if r.creationPlan != nil {
-		changes, err := r.creationPlan(r.ctx)
+		changes, explaining, err := r.creationPlan(r.ctx)
 		if err != nil {
 			return "", fmt.Errorf("plan SQL: %w", err)
 		}
-		return NewSchemaDiff(SchemaDiffOptions{Dialect: r.info.Dialect, Changes: changes}).MarshalSQL(indent...)
+		return NewSchemaDiff(SchemaDiffOptions{Dialect: r.info.Dialect, Changes: changes, ExplainingLines: explaining}).MarshalSQL(indent...)
 	}
 	// The SQL is printed and run later, on a session nobody knows yet, so it
 	// is written for the default sql_mode; see [backslashmode.ForLater].

@@ -23,6 +23,17 @@ import (
 	"ptah.run/migration/safety"
 )
 
+// fragmentTexts is the text each node rendered, which a statement opens with
+// when the node rendered only comments; an annotation and a native operation
+// have none.
+func fragmentTexts(fragments []renderer.Fragment) []string {
+	texts := make([]string, len(fragments))
+	for i, fragment := range fragments {
+		texts[i] = fragment.SQL
+	}
+	return texts
+}
+
 func captureApplyTarget(info catalog.ServerInfo) (ApplyPlan, error) {
 	binding, err := planProviderBinding(info)
 	if err != nil {
@@ -75,6 +86,7 @@ func captureApplyPlan(
 	}
 	positions := make([]int, len(units)+1)
 	names := atlaschange.For(info.Dialect).Forward(rendered.Request.Nodes)
+	fragments := fragmentTexts(rendered.Result.Fragments)
 	named := -1
 	var indexes []int
 	for i, unit := range units {
@@ -103,8 +115,10 @@ func captureApplyPlan(
 		plan.units = append(plan.units, unit.Fragment)
 		plan.texts = append(plan.texts, nodeText(unit, text))
 		plan.changes = append(plan.changes, "")
+		plan.explaining = append(plan.explaining, 0)
 		if unit.Node != named {
 			plan.changes[len(plan.changes)-1] = names[unit.Node]
+			_, plan.explaining[len(plan.explaining)-1] = atlaschange.Explanation(rendered.Request.Nodes, fragments, named+1, unit.Node)
 			named = unit.Node
 		}
 		indexes = append(indexes, unit.Node)

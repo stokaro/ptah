@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dialect/clickhouse/chast"
@@ -25,6 +26,7 @@ func Handlers() []renderer.ExtensionHandler {
 		renderer.TypedHandler(&chast.AddSkippingIndex{}, ast.AlterExtension, validateIndex, renderIndex),
 		renderer.TypedHandler(&chast.DropSkippingIndex{}, ast.AlterExtension, validateDropIndex, renderDropIndex),
 		renderer.TypedHandler(&chast.ModifyRefresh{}, ast.AlterExtension, validateRefresh, renderRefresh),
+		renderer.TypedHandler(&chast.ModifyColumnStorage{}, ast.AlterExtension, validateColumnStorage, renderColumnStorage),
 		renderer.TypedHandler(&chast.RowPolicy{}, ast.StatementExtension, validateRowPolicy, renderRowPolicy),
 		renderer.TypedHandler(&chast.RowPolicyCommand{}, ast.StatementExtension, validateRowPolicyCommand, renderRowPolicyCommand),
 	}
@@ -59,6 +61,9 @@ func renderStorage(ctx renderer.ExtensionContext, op *chast.AlterStorage) ([]str
 	}
 	changed := chsql.Changed(op.Change.Before, after)
 	if err := refuseStorageNot(ctx.Parent.Name, op, after, changed); err != nil {
+		return nil, err
+	}
+	if err := refuseStorageNullSafe(ctx.Capabilities, ctx.Parent.Name, op, after, changed); err != nil {
 		return nil, err
 	}
 	var set []chsql.Setting
@@ -124,6 +129,29 @@ func refuseStorageNot(table string, op *chast.AlterStorage, after *chschema.Obse
 	}
 	for _, column := range op.Columns {
 		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", column.Value, column.Name), column.Expression); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseStorageNullSafe refuses a changed key or TTL clause, or a column added
+// for a new sorting key, that holds the null-safe comparison where caps say
+// the server evaluates it only in JOIN ON; see
+// [chkey.RefuseNullSafeComparison]. As in [refuseStorageNot], only a changed
+// clause is read, and the engine's arguments, which name columns, are not.
+func refuseStorageNullSafe(caps capability.Capabilities, table string, op *chast.AlterStorage, after *chschema.ObservedTable, changed []chsql.Clause) error {
+	text := map[chsql.Clause]string{
+		chsql.PartitionBy: after.PartitionBy, chsql.PrimaryKey: after.PrimaryKey,
+		chsql.OrderBy: after.OrderBy, chsql.SampleBy: after.SampleBy, chsql.TTL: after.TTL,
+	}
+	for _, clause := range changed {
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s of table %q", clause, table), text[clause]); err != nil {
+			return err
+		}
+	}
+	for _, column := range op.Columns {
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s expression of column %q", column.Value, column.Name), column.Expression); err != nil {
 			return err
 		}
 	}

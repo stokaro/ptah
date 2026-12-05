@@ -1917,6 +1917,50 @@ replacement cannot restore materialized index data. Reverse planning projects
 the forward settings onto the captured index. `chreport.IndexService` and
 `IndexDefinitions()` supply counts and omission labels.
 
+`chschema.ColumnCodecs()` handles a column's `CODEC` and `TTL` under
+`ColumnKind`. `DesiredColumn` and `ObservedColumn` each hold the codec list and
+the TTL expression, as written or as the server prints them. A column without
+the value holds neither clause, and a value that states no clause is refused.
+`ColumnCoverage` builds the model's coverage, `Column` reads either
+representation from a facet collection, and `WithObservedColumn` records a
+read. `RefuseKeyTTL` refuses a TTL on a column that a sorting, primary or
+partition key reads, wrapping `ptaherr.ErrUnsupportedFeature`, because the
+server refuses it with code 44.
+
+`chsource.SQL` reads both clauses into a value bound to the ClickHouse target
+and claims complete coverage, so a column a SQL document writes without a clause
+declares the clause absent. Go annotations, YAML and HCL have no spelling for
+either clause and make no claim.
+
+`chcompare.ColumnService` compares the clauses of columns both sides hold. A
+codec compares codec by codec, and a parameter the declaration leaves out
+matches the one the server filled in; a TTL compares in the spelling the server
+stores. Under a source that claims the clauses, an omitted clause is a removal.
+Under one that does not, the held clauses are adopted into the effective
+declaration, so nothing changes and a rebuilt table keeps them. `chdiff.Column`
+carries the held `Before` and the declared `After` clauses, where an empty
+clause is one the column does not have; its effect is behavioral.
+
+`chplan.ColumnService` plans each change as `chast.ModifyColumnStorage` inside
+the ALTER envelope that names the table, outside a transaction, and before any
+common change to the same column. The step writes the clauses as a subject of
+their own kind, `ColumnKind`, and reads the column, so a common step may change
+the same column. Where a common step changes the column's type, nullability or
+generation, rather than only its default (`ColumnMetadataOnly`), a declared
+codec is set in a second step after it, and the held codec is removed before
+it, since a codec may fit one type and not the other. Its `Type` is the held
+column type, set exactly when a TTL is set, because 24.10 refuses `MODIFY
+COLUMN c TTL ...` without a type.
+
+`chrender` writes the codec statement first and the TTL statement second:
+`MODIFY COLUMN c CODEC(...)` or `MODIFY COLUMN c REMOVE CODEC`, then `MODIFY
+COLUMN c <type> TTL ...` or `MODIFY COLUMN c REMOVE TTL`. A table created again
+takes the clauses from the declaration, and no column change is planned on it.
+`chreverse.ColumnService` restores the prior clauses in place, and
+`chconvert.Service` projects both representations.
+`catalog.Column.StorageClauses` holds only `STATISTICS` and `SETTINGS`. This
+changes behavior; pre-v1, so no compatibility is owed.
+
 `chschema.RefreshCodecs()` handles a materialized view's refresh schedule under
 `RefreshKind`. `DesiredRefresh` and `ObservedRefresh` each hold a `Schedule`:
 `EVERY` or `AFTER` with its interval, and the optional `OFFSET`, `RANDOMIZE

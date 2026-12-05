@@ -1,7 +1,10 @@
 // Package chsql shares ClickHouse storage expression comparisons and the rules
 // of in-place storage changes between the owning comparator, planner, renderer
 // and reversal. It does not assert general SQL equivalence; only token spacing,
-// outer key-list grouping and the order of table settings are normalized.
+// outer key-list grouping, the order of table settings, the operations of a
+// key element and of a TTL rule as ClickHouse's precedence reads them
+// ([precedence.Canonical]), and the action keywords of TTL rules are
+// normalized.
 package chsql
 
 import (
@@ -17,8 +20,9 @@ import (
 
 // SameTable compares current storage a with declared storage b, clause by
 // clause: keys without their outer grouping, settings as a set of entries in
-// which index_granularity that only a names does not count, and everything
-// else by tokens. Two observations compare the same way.
+// which index_granularity that only a names does not count, TTL rules by
+// [SameTTL], and everything else by tokens. Two observations compare the same
+// way.
 func SameTable(a, b *chschema.ObservedTable) bool { return len(Changed(a, b)) == 0 }
 
 // SameIndex compares type tokens and the exact unsigned granularity. Type
@@ -54,8 +58,17 @@ func expressionTokens(expression string) []string {
 // SameExpression compares tokens while preserving literals, case, and order.
 func SameExpression(a, b string) bool { return slices.Equal(expressionTokens(a), expressionTokens(b)) }
 
-// SameKey also accepts catalog key lists without their outer tuple grouping.
-func SameKey(a, b string) bool { return slices.Equal(keyTokens(a), keyTokens(b)) }
+// SameKey also accepts catalog key lists without their outer tuple grouping,
+// and compares the expressions of two lists that differ in tokens as
+// [precedence.Canonical] reads them, so a key written with CASE, ::, CAST AS
+// or IS NOT DISTINCT FROM equals the spelling ClickHouse stores for it.
+func SameKey(a, b string) bool {
+	if slices.Equal(keyTokens(a), keyTokens(b)) {
+		return true
+	}
+	left, right := keyItems(a), keyItems(b)
+	return len(left) == len(right) && slices.EqualFunc(left, right, listItem.same)
+}
 
 func keyTokens(expression string) []string {
 	tokens := expressionTokens(expression)

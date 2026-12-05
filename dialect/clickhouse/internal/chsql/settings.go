@@ -44,8 +44,9 @@ var fixedSettings = []string{
 
 // parseSettings reads a SETTINGS clause body as `name = value` entries in the
 // order written. An entry that is not a name, an equals sign and a value, and a
-// name written twice, are refused: the table's effective value of a repeated
-// name is not something a plan can know.
+// name written twice, are refused. Measured on 26.3, the server keeps both
+// entries and runs with the last, and a fixed setting named twice makes every
+// later MODIFY SETTING on the table fail with READONLY_SETTING.
 func parseSettings(text string) ([]Setting, error) {
 	var result []Setting
 	for _, item := range splitList(text, significant(text)) {

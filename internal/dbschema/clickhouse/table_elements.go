@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/lexer"
 )
@@ -185,7 +187,9 @@ func storageClauses(createQuery string, tokens []lexer.Token) []string {
 
 // withTableElements gives the table the projections, the ASSUME constraints
 // and the column storage clauses its CREATE TABLE lists, and returns its CHECK
-// constraints, which the schema lists beside every other table's.
+// constraints, which the schema lists beside every other table's. A column's
+// CODEC and TTL become its [chschema.ObservedColumn]; STATISTICS and SETTINGS
+// stay in [catalog.Column.StorageClauses], which no comparison reads.
 func withTableElements(table *catalog.Table, createQuery string) ([]catalog.Constraint, error) {
 	elements, err := parseTableElements(createQuery)
 	if err != nil {
@@ -194,7 +198,21 @@ func withTableElements(table *catalog.Table, createQuery string) ([]catalog.Cons
 	table.Projections = elements.projections
 	table.Assumptions = elements.assumptions
 	for i := range table.Columns {
-		table.Columns[i].StorageClauses = elements.clauses[table.Columns[i].Name]
+		column := &table.Columns[i]
+		var storage chschema.ColumnStorage
+		for _, clause := range elements.clauses[column.Name] {
+			switch {
+			case strings.HasPrefix(clause, "CODEC("):
+				storage.Codec = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause, "CODEC("), ")"))
+			case strings.HasPrefix(clause, "TTL "):
+				storage.TTL = strings.TrimSpace(strings.TrimPrefix(clause, "TTL "))
+			default:
+				column.StorageClauses = append(column.StorageClauses, clause)
+			}
+		}
+		if column.Facets, err = chschema.WithObservedColumn(column.Facets, storage); err != nil {
+			return nil, err
+		}
 	}
 	for i := range elements.checks {
 		elements.checks[i].TableName = table.Name

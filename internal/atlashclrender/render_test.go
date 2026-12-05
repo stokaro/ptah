@@ -192,6 +192,30 @@ func TestRenderPrimaryKeyColumnIsNotNullable(t *testing.T) {
 	c.Assert(parsed.Fields[0].Nullable, qt.IsFalse)
 }
 
+// A ClickHouse key does not make a column NOT NULL by itself: a column the
+// sorting key reads inside ifNull is read back nullable and marked
+// is_in_primary_key, and the document keeps null = true for it, so a schema
+// inspect writes compares unchanged against the table it came from.
+func TestRenderClickHouseKeyColumnKeepsItsNullability(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Event", Name: "events"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Event", Name: "id", Type: "Int32", Primary: true},
+			{StructName: "Event", Name: "d", Type: "Nullable(Date)", Nullable: true, Primary: true},
+		},
+	}
+
+	rendered, err := atlashclrender.Render(db, atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: "clickhouse"})
+
+	c.Assert(err, qt.IsNil)
+	parsed, err := atlashcl.ParseWithOptions(t.Context(), rendered.Data, "schema.hcl", atlashcl.Options{HCL: builtintest.Runtime().HCL()})
+	c.Assert(err, qt.IsNil, qt.Commentf("rendered HCL:\n%s", rendered.Data))
+	c.Assert(parsed.Fields, qt.HasLen, 2)
+	c.Assert(parsed.Fields[0].Nullable, qt.IsFalse)
+	c.Assert(parsed.Fields[1].Nullable, qt.IsTrue)
+}
+
 func TestRenderTablesIndexesConstraintsAndDiagnostics(t *testing.T) {
 	c := qt.New(t)
 	falseValue := false

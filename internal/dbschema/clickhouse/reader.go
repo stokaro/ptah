@@ -2,15 +2,22 @@ package clickhouse
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"sync"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/precedence"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
@@ -302,6 +309,7 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
+	serverNullableKey := sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) })
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
@@ -338,7 +346,11 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		}
 		t := catalog.Table{Name: name, Type: "TABLE", Comment: comment}
 		t.Columns = columnsByTable[name]
-		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey)
+		types := make(map[string]string, len(t.Columns))
+		for _, column := range t.Columns {
+			types[column.Name] = column.DataType
+		}
+		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey, types, serverNullableKey)
 		if err != nil {
 			return nil, nil, fmt.Errorf("table %q: %w", name, err)
 		}
@@ -353,6 +365,21 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		return nil, nil, err
 	}
 	return tables, constraints, nil
+}
+
+// serverAllowsNullableKey reads the server's merge_tree default of
+// allow_nullable_key, which a table that states no value of its own runs with.
+// A server that lists no such setting has none to turn on.
+func (r *Reader) serverAllowsNullableKey(ctx context.Context) (bool, error) {
+	var value string
+	err := r.db.QueryRowContext(ctx, "SELECT value FROM system.merge_tree_settings WHERE name = 'allow_nullable_key'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return chkey.AllowsNullableKey("allow_nullable_key = " + value), nil
 }
 
 func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, error) {
@@ -542,15 +569,20 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 		// sense the other dialects have; the other kinds are read as the
 		// column's generated kind and expression, which the comparison and
 		// the planner read on their own.
+		//
+		// 26.11 reports ((a, b)) as written, for each kind, and reads it as
+		// (a, b), which 24.10 and 26.3 report. The parser and the preparation
+		// refuse the group, so an expression read back in it could not be
+		// read or planned again.
+		expr := precedence.WithoutTupleGroups(defaultExpr, precedence.ClickHouseOperators,
+			dialectlexer.Options(platform.ClickHouse))
 		switch defaultKind {
 		case "DEFAULT":
-			if defaultExpr != "" {
-				expr := defaultExpr
+			if expr != "" {
 				col.ColumnDefault = &expr
 			}
 		case "MATERIALIZED", "ALIAS", "EPHEMERAL":
-			if defaultExpr != "" {
-				expr := defaultExpr
+			if expr != "" {
 				col.GeneratedExpression = &expr
 			}
 			col.GeneratedKind = defaultKind

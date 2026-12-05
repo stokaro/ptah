@@ -168,6 +168,63 @@ type ColumnGrammar struct {
 	// finds: a bare name, or the schema and the name each quoted. Without it
 	// the name is kept as written.
 	QualifiedCollations bool `json:"qualified_collations,omitempty"`
+	// ArrayDefaults reports that a DEFAULT may open with an array literal
+	// written in brackets, `[1, 2]`, as ClickHouse's SHOW CREATE TABLE prints
+	// the default of an Array column. Without it a DEFAULT that opens with
+	// `[` is refused at the bracket.
+	ArrayDefaults bool `json:"array_defaults,omitempty"`
+	// ArrayConstructors reports that a DEFAULT may be an array constructor,
+	// `ARRAY[1, 2]`, as PostgreSQL writes one. Without it a DEFAULT that opens
+	// with the word ARRAY is refused there: MySQL, MariaDB, Oracle, SQLite and
+	// SQL Server have no such constructor, and ClickHouse reads it as an index
+	// on a column named array.
+	ArrayConstructors bool `json:"array_constructors,omitempty"`
+	// ElementAccess reports that an operand of a default may be followed by
+	// an index in brackets, `[1, 2][1]` or `tags[1]`, which reads one element
+	// of an array, a map or a tuple. The index belongs to the expression,
+	// and an operator may follow it. Without it a `[` after an operand ends
+	// the default, and the column definition is refused there.
+	ElementAccess bool `json:"element_access,omitempty"`
+	// CaseDefaults reports that a default may hold a CASE expression written
+	// without parentheses, as in DEFAULT CASE WHEN a > 0 THEN 1 ELSE 0 END.
+	// The expression runs from CASE to the END that closes it, so a word
+	// inside it that would open a column clause, such as the NULL of THEN
+	// NULL, is the expression's; an operator or a `::` cast may follow the
+	// END. A CASE that the default does not close with END is refused there.
+	// Without it CASE is a value, and the column definition is refused at the
+	// word after it.
+	CaseDefaults bool `json:"case_defaults,omitempty"`
+	// IntervalDefaults reports that a default may open with INTERVAL, as in
+	// DEFAULT INTERVAL 1 DAY + now() or DEFAULT INTERVAL '1 day' + now(). The
+	// default is read as the rest of an expression after an operator is.
+	// Without it INTERVAL is a value, and the column definition is refused at
+	// the amount after it.
+	IntervalDefaults bool `json:"interval_defaults,omitempty"`
+	// WordCasts reports that a `::` cast may follow the word that opens a
+	// default: a name, as in DEFAULT id::Int64, or a number written without a
+	// sign, as in DEFAULT 1::Int32. Without it the column definition is
+	// refused at the `::`. A string, a call and a group take a cast on every
+	// engine.
+	WordCasts bool `json:"word_casts,omitempty"`
+	// UnreadClauses are the words that open a column clause the parser does
+	// not read, such as ClickHouse's SETTINGS and STATISTICS, each one
+	// upper-case word. The column definition is refused at the word, and a
+	// default, a computed expression or an owner's column option written
+	// before it ends there. Without them the word is read into an expression
+	// written without parentheses before it: `DEFAULT 1 + 1 SETTINGS (...)`
+	// would keep the clause as part of the default.
+	UnreadClauses []string `json:"unread_clauses,omitempty"`
+	// GroupedTupleRefusal says why a default, or the expression of a computed
+	// column, that writes a tuple as a list in a group of its own, as in
+	// ((1, 2)) or a IN ((1, 2)), is refused, for an engine whose releases read
+	// that group as different values. The parser refuses one a SQL file
+	// writes, and schema validation and table preparation one any other
+	// source declares; each writes the tuple, (1, 2), and the tuple that
+	// holds it, tuple((1, 2)), before the sentence. A parenthesis right after a
+	// function name opens its call, so tuple((1, 2)) is read; the words of the
+	// engine's Comparison.OperatorPrecedence tell a function name from an
+	// operator. Empty reads the group as any other.
+	GroupedTupleRefusal string `json:"grouped_tuple_refusal,omitempty"`
 	// ComputedKinds are the words that give a column a value computed from
 	// the expression written after them, in place of a DEFAULT, as
 	// ClickHouse's MATERIALIZED, ALIAS and EPHEMERAL do. The column reads the
@@ -183,8 +240,10 @@ type ComputedKind struct {
 	// one upper-case word.
 	Keyword string `json:"keyword"`
 	// ExpressionOptional reports that the word may stand without an
-	// expression, as ClickHouse's EPHEMERAL does. The column then reads an
-	// empty generated expression.
+	// expression, as ClickHouse's EPHEMERAL does: before the end of the
+	// column or before a COMMENT. The column then reads an empty generated
+	// expression. After any word, every other token starts the expression,
+	// a word that opens another column clause included.
 	ExpressionOptional bool `json:"expression_optional,omitempty"`
 }
 
@@ -787,7 +846,8 @@ func (d Dialect) validateGrammar() error {
 }
 
 // validateColumnGrammar checks the niladic function names, the computed
-// kinds, the relative time literals and the column constraint kinds.
+// kinds, the relative time literals, the unread clauses and the column
+// constraint kinds.
 func validateColumnGrammar(grammar Grammar) error {
 	if err := validateFunctionNames("niladic function", grammar.Columns.NiladicFunctions); err != nil {
 		return err
@@ -802,6 +862,9 @@ func validateColumnGrammar(grammar Grammar) error {
 		return err
 	}
 	if err := validateClause("next value clause", grammar.Columns.NextValueClause); err != nil {
+		return err
+	}
+	if err := validateFunctionNames("unread column clause", grammar.Columns.UnreadClauses); err != nil {
 		return err
 	}
 	computed := make([]string, len(grammar.Columns.ComputedKinds))

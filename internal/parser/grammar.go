@@ -54,6 +54,10 @@ type targetGrammar struct {
 	// character set. Only the MySQL family declares double-quoted strings,
 	// and its grammar holds the other two rules beside it.
 	mysqlStrings bool
+	// operatorPrecedence is the descriptor's Comparison.OperatorPrecedence,
+	// whose words tell a call from a group where the grammar refuses a tuple
+	// in a group of its own.
+	operatorPrecedence string
 }
 
 // targetGrammars derives each dialect's grammar once per registry. A parser is
@@ -74,6 +78,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		collations:          described.Columns.Collations,
 		qualifiedCollations: described.Grammar.Columns.QualifiedCollations,
 		mysqlStrings:        described.Comparison.DoubleQuotedStrings,
+		operatorPrecedence:  described.Comparison.OperatorPrecedence,
 	}
 })
 

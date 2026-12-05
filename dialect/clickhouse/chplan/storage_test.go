@@ -1,6 +1,7 @@
 package chplan_test
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -28,16 +29,18 @@ const commonOwner = "example.org/common"
 var builder = objectidentity.NewBuilder(identifier.ForDialect("clickhouse"))
 
 // storageFixture is a table with columns a, b and u, sorted by (a, u) with the
-// primary key a, whose declaration changes the storage to after.
+// primary key a, whose declaration changes the storage to after. settings is
+// the table's settings before and after, index_granularity = 8192 when empty.
 type storageFixture struct {
-	after   func(*chschema.DesiredTable)
-	columns []*ast.ColumnNode
-	dropped []string
+	after    func(*chschema.DesiredTable)
+	columns  []*ast.ColumnNode
+	dropped  []string
+	settings string
 }
 
 func (f storageFixture) request() featureplan.Request {
 	subject := builder.Table("events")
-	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "a, u", PrimaryKey: "a", Settings: "index_granularity = 8192"}
+	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "a, u", PrimaryKey: "a", Settings: cmp.Or(f.settings, "index_granularity = 8192")}
 	after := before.Desired()
 	f.after(after)
 	runtime := must.Must(builtin.New())
@@ -124,6 +127,46 @@ func TestStoragePlanAddsKeyColumnsWithTheNewSortingKey(t *testing.T) {
 	c.Assert(stepNames(plan.Steps), qt.DeepEquals, []string{step.ID.Name})
 }
 
+// A nullable column the new sorting key reads inside an expression whose
+// result is not Nullable, or holds on its own on a table that turns
+// allow_nullable_key on, is added Nullable in the ALTER TABLE that changes the
+// key. Measured on 26.3, the server accepts both.
+func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		orderBy  string
+		settings string
+	}{
+		{name: "inside ifNull", orderBy: "a, u, ifNull(k, 0)"},
+		{name: "inside ifNull under arithmetic", orderBy: "a, u, ifNull(k, 0) + 1"},
+		{name: "inside coalesce", orderBy: "a, u, coalesce(k, 0)"},
+		{name: "inside isNull", orderBy: "a, u, isNull(k)"},
+		{name: "tested with IS NOT NULL", orderBy: "a, u, k IS NOT NULL"},
+		{name: "in the condition of if", orderBy: "a, u, if(k > 0, 1, 0)"},
+		{name: "in a CASE condition", orderBy: "a, u, CASE WHEN k > 0 THEN 1 ELSE 0 END"},
+		{name: "under a cast to a type that is not Nullable", orderBy: "a, u, k::Int64"},
+		{name: "in a NULL-safe comparison", orderBy: "a, u, k <=> 1"},
+		{name: "on its own with allow_nullable_key", orderBy: "a, u, k", settings: "allow_nullable_key = 1, index_granularity = 8192"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := storageFixture{
+				after:    func(v *chschema.DesiredTable) { v.OrderBy.Value = test.orderBy },
+				columns:  []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+				settings: test.settings,
+			}.request()
+
+			result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Err(request), qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			op := result.Contributions[0].Steps[0].Payload.Payload.(*chast.AlterStorage)
+			c.Assert(op.Columns, qt.DeepEquals, []chast.Column{{Name: "k", Type: "Nullable(Int32)"}})
+		})
+	}
+}
+
 // A key expression removed from the end of the sorting key is removed before
 // the column it used is dropped.
 func TestStoragePlanDropsATrailingKeyColumnAfterTheKey(t *testing.T) {
@@ -160,6 +203,28 @@ func TestStoragePlanRefusesWhatClickHouseCannotChangeInPlace(t *testing.T) {
 		}, code: schemavalidation.UnsupportedFeature, want: "a prefix of the sorting key"},
 		{name: "nullable key column", fixture: storageFixture{
 			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column under a function", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, toYYYYMM(k)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Date", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column under arithmetic", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k + 1" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "nullable column in a tuple element", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, (k, 1)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32", Nullable: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "new element that introduces NULL", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, nullIf(k, 0)" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Int32"}},
+		}, code: schemavalidation.UnsupportedFeature, want: "the new sorting key reads nullIf, which makes a key element Nullable"},
+		{name: "new element of an array that holds NULL", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k[1]" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Array(Nullable(Int32))", TypeRawSQL: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "the new sorting key holds k[1], whose value holds NULL inside it"},
+		{name: "raw Nullable key column", fixture: storageFixture{
+			after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" }, columns: []*ast.ColumnNode{{Name: "k", Type: "Nullable(Int32)", TypeRawSQL: true}},
+		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
+		{name: "raw LowCardinality(Nullable) key column", fixture: storageFixture{
+			after:   func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" },
+			columns: []*ast.ColumnNode{{Name: "k", Type: "LowCardinality(Nullable(String))", TypeRawSQL: true}},
 		}, code: schemavalidation.UnsupportedFeature, want: "must be NOT NULL"},
 		{name: "key column with a default", fixture: storageFixture{
 			after:   func(v *chschema.DesiredTable) { v.OrderBy.Value = "a, u, k" },
@@ -220,4 +285,132 @@ func TestStoragePlanRefusesAnAdditionWithoutItsDefinition(t *testing.T) {
 	c.Assert(result.Diagnostics, qt.HasLen, 1)
 	c.Assert(result.Diagnostics[0].Problem.Code, qt.Equals, schemavalidation.InvalidSchema)
 	c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `adds column "k" without its definition`)
+}
+
+// alterColumn is a host step that alters column name of the fixture's table,
+// marked as changing only its comment or default where metadataOnly is set.
+func alterColumn(name string, metadataOnly bool) featureplan.CommonStep {
+	subject := builder.Table("events")
+	return featureplan.CommonStep{
+		ID: plangraph.StepID{Owner: commonOwner, Name: "alter-" + name}, Parent: subject, ColumnMetadataOnly: metadataOnly,
+		Effects: []plangraph.Effect{{Subject: subject, Action: plangraph.Read}, {Subject: builder.Column("events", name), Action: plangraph.Alter}},
+	}
+}
+
+// unchangedStorage is the fixture's table with its storage clauses unchanged
+// and step on top of its column additions.
+func unchangedStorage(step featureplan.CommonStep) featureplan.Request {
+	request := storageFixture{after: func(*chschema.DesiredTable) {}}.request()
+	request.Changes = nil
+	request.CommonSteps = append(request.CommonSteps, step)
+	return request
+}
+
+// ClickHouse changes the comment or the default of a column its storage
+// clauses read in place: measured on 26.3, `MODIFY COLUMN d Date DEFAULT ...`,
+// `MODIFY COLUMN d REMOVE DEFAULT` and `COMMENT COLUMN d '...'` run on a
+// column of the sorting key, the partition key, the sampling key and the TTL.
+// A step the host marks as such a change passes the storage owner, alone and
+// beside a change of the sorting key.
+func TestStoragePlanLetsAColumnMetadataChangePass(t *testing.T) {
+	t.Run("column of the retained sorting key", func(t *testing.T) {
+		c := qt.New(t)
+		request := unchangedStorage(alterColumn("a", true))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 0)
+	})
+	for _, column := range []string{"a", "u"} {
+		t.Run("column of a sorting key that drops u: "+column, func(t *testing.T) {
+			c := qt.New(t)
+			request := storageFixture{after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }}.request()
+			request.CommonSteps = append(request.CommonSteps, alterColumn(column, true))
+
+			result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Diagnostics, qt.HasLen, 0)
+		})
+	}
+}
+
+// The same steps without the mark may change the column's type, which
+// ClickHouse refuses on a column its storage clauses read: measured on 26.3,
+// `MODIFY COLUMN p Int64` on a partition key column answers Code 524.
+func TestStoragePlanRefusesAColumnChangeTheStorageReads(t *testing.T) {
+	t.Run("column of the retained sorting key", func(t *testing.T) {
+		c := qt.New(t)
+		request := unchangedStorage(alterColumn("a", false))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 1)
+		c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `column "a" is used by ClickHouse storage; its removal or modification requires a storage rewrite`)
+	})
+	t.Run("column the new sorting key keeps", func(t *testing.T) {
+		c := qt.New(t)
+		request := storageFixture{after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }}.request()
+		request.CommonSteps = append(request.CommonSteps, alterColumn("a", false))
+
+		result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Diagnostics, qt.HasLen, 1)
+		c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains, `column "a" is used by the table's storage clauses after the change; its alter cannot be scheduled`)
+	})
+}
+
+// nullableKeyFixture is the fixture's table with u Nullable(UInt64), which
+// its sorting key (a, u) holds, while the table turns allow_nullable_key on.
+func nullableKeyFixture(after func(*chschema.DesiredTable)) featureplan.Request {
+	request := storageFixture{after: after, settings: "allow_nullable_key = 1"}.request()
+	columns := request.Tables[0].Current.Table.Columns
+	u := &columns[slices.IndexFunc(columns, func(column catalog.Column) bool { return column.Name == "u" })]
+	u.DataType, u.IsNullable = "Nullable(UInt64)", "YES"
+	return request
+}
+
+// ClickHouse runs `MODIFY SETTING allow_nullable_key = 0` on a table whose
+// key holds a Nullable element (measured on 26.3) and refuses the same table
+// at CREATE TABLE, so the plan refuses a declaration that turns the setting
+// off under such a key.
+func TestStoragePlanRefusesTurningAllowNullableKeyOffUnderANullableKey(t *testing.T) {
+	c := qt.New(t)
+	request := nullableKeyFixture(func(v *chschema.DesiredTable) { v.Settings.Value = "merge_with_ttl_timeout = 100" })
+
+	result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Problem.Message, qt.Contains,
+		"the sorting key holds an element that can be NULL, which ClickHouse accepts only while allow_nullable_key is on; keep allow_nullable_key = 1 in the table's SETTINGS")
+}
+
+// The setting may go off once nothing in the kept key can be NULL, and may
+// stay on beside another settings change.
+func TestStoragePlanTurnsAllowNullableKeyOffWhereTheKeyHoldsNoNull(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		after func(*chschema.DesiredTable)
+	}{
+		{name: "the new key drops the Nullable column", after: func(v *chschema.DesiredTable) {
+			v.OrderBy.Value, v.Settings.Value = "a", "merge_with_ttl_timeout = 100"
+		}},
+		{name: "the setting stays on", after: func(v *chschema.DesiredTable) {
+			v.Settings.Value = "allow_nullable_key = 1, merge_with_ttl_timeout = 100"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := nullableKeyFixture(test.after)
+
+			result, err := (chplan.Service{}).PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Diagnostics, qt.HasLen, 0)
+		})
+	}
 }

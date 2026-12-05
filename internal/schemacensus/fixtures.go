@@ -88,6 +88,7 @@ func corpus() []Fixture {
 		{Name: "column-enum", Schema: columnEnumFixture()},
 		{Name: "column-enum-foreign-key", Schema: columnEnumForeignKeyFixture()},
 		{Name: "column-mysql", Schema: columnMySQLFixture()},
+		{Name: "column-clickhouse-storage", Schema: columnClickHouseStorageFixture()},
 		{Name: "column-declared-text", Schema: columnDeclaredTextFixture()},
 		{Name: "column-raw-type", Schema: columnRawTypeFixture()},
 		{Name: "column-api", Schema: columnAPIFixture()},

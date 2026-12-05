@@ -765,10 +765,11 @@ const (
 		"        settings: index_granularity = 1024, deduplicate_merge_projection_mode = 'rebuild'\n"
 )
 
-// No declaration states a column codec or a projection, so the new table takes
-// both from the table, and the plan names them. A comment is declared, so it
-// follows the declaration, as it does on the ALTER TABLE path, and the plan
-// names what changes.
+// A YAML declaration has no spelling for a column codec, so the declaration
+// takes the codec the column holds, and the new table has it. No declaration
+// states a projection, so the new table takes it from the table, and the plan
+// names it. A comment is declared, so it follows the declaration, as it does on
+// the ALTER TABLE path, and the plan names what changes.
 func TestClickHouseTableRebuild_KeepsWhatNoDeclarationStates(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -783,7 +784,7 @@ func TestClickHouseTableRebuild_KeepsWhatNoDeclarationStates(t *testing.T) {
 				rebuildStorageColumns,
 			wantColumn:       "CODEC(ZSTD(3)) the name",
 			wantTableComment: "tbl comment",
-			wantPlan:         "-- The new table keeps what no declaration states and t has: the codecs of columns name CODEC(ZSTD(3)); the projections p_by_name",
+			wantPlan:         "-- The new table keeps what no declaration states and t has: the projections p_by_name",
 		},
 		{
 			name: "the declaration leaves the comments out",
@@ -818,11 +819,11 @@ func TestClickHouseTableRebuild_KeepsWhatNoDeclarationStates(t *testing.T) {
 	}
 }
 
-// A codec fits the type it was chosen for: measured on 26.10, the codec of a
-// UInt64 column carried onto a String one is one that CREATE TABLE refuses with
-// code 36. So the new table does not take the codec of a column whose type
-// changes, and the plan says so.
-func TestClickHouseTableRebuild_LeavesTheCodecOfARetypedColumn(t *testing.T) {
+// A YAML declaration has no spelling for a column codec, so the new table takes
+// the codec the column holds even where its type changes. Measured on 24.10 and
+// 26.11, CREATE TABLE takes `String CODEC(Delta(8), ZSTD(1))`, the codec the
+// server printed for the UInt64 column, and the copy reads every row.
+func TestClickHouseTableRebuild_KeepsTheCodecOfARetypedColumn(t *testing.T) {
 	c := qt.New(t)
 	url, conn := rebuildScratch(c)
 	rebuildExec(c, conn,
@@ -834,13 +835,31 @@ func TestClickHouseTableRebuild_LeavesTheCodecOfARetypedColumn(t *testing.T) {
 	applied := rebuildApply(c, url, declaration, "--allow-table-rebuild")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(applied.Stdout, qt.Contains, "column x: codec Delta(8), ZSTD(1) -> none, the type changes")
+	c.Assert(applied.Stdout, qt.Contains, "column x: type UInt64 -> String\n")
 	c.Assert(rebuildDefinition(c, conn)[0], qt.Equals, "ReplacingMergeTree")
 	c.Assert(rebuildCount(c, conn,
 		"SELECT type || ' ' || compression_codec FROM system.columns WHERE database = currentDatabase() AND table = 't' AND name = 'x'",
-	), qt.Equals, "String ")
+	), qt.Equals, "String CODEC(Delta(8), ZSTD(1))")
 	c.Assert(rebuildRows(c, conn, "x"), qt.DeepEquals, [][2]string{{"1", "10"}, {"2", "20"}})
 	rebuildSynced(c, url, declaration)
+}
+
+// A YAML declaration has no spelling for a column TTL, so the declaration takes
+// the TTL the column holds, and the new table has it.
+func TestClickHouseTableRebuild_KeepsAColumnTTL(t *testing.T) {
+	c := qt.New(t)
+	url, conn := rebuildScratch(c)
+	rebuildExec(c, conn, "CREATE TABLE t (id UInt64, name String, ver UInt32, d Date TTL d + INTERVAL 100 YEAR) ENGINE = MergeTree ORDER BY id", rebuildFixtureRows)
+
+	applied := rebuildApply(c, url, rebuildEvents, "--allow-table-rebuild")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stdout, qt.Contains, "  `d` Date TTL d + toIntervalYear(100)\n")
+	c.Assert(rebuildDefinition(c, conn)[0], qt.Equals, "ReplacingMergeTree")
+	c.Assert(rebuildCount(c, conn, "SELECT create_table_query FROM system.tables WHERE database = currentDatabase() AND name = 't'"),
+		qt.Contains, "`d` Date TTL d + toIntervalYear(100)")
+	c.Assert(rebuildRows(c, conn, "name"), qt.DeepEquals, rebuildFixtureRowsRead)
+	rebuildSynced(c, url, rebuildEvents)
 }
 
 // A rebuild that would lose something no declaration states, or could not
@@ -852,13 +871,6 @@ func TestClickHouseTableRebuild_RefusesWhatTheNewTableWouldLose(t *testing.T) {
 		declaration string
 		wantStderr  string
 	}{
-		{
-			name:        "a column TTL",
-			create:      "CREATE TABLE t (id UInt64, name String, ver UInt32, d Date TTL d + INTERVAL 100 YEAR) ENGINE = MergeTree ORDER BY id",
-			declaration: rebuildEvents,
-			wantStderr: "cannot create table t again: column d has TTL, which no declaration states and Ptah does not carry into the new table, " +
-				"so the new table would lose it: TTL d + toIntervalYear(100).",
-		},
 		{
 			name:   "a projection over a column the declaration drops",
 			create: "CREATE TABLE t (id UInt64, name String, ver UInt32, d Date, PROJECTION p_by_d (SELECT d, count() GROUP BY d)) ENGINE = MergeTree ORDER BY id",

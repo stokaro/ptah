@@ -107,3 +107,33 @@ func TestAcceptTableCreations_RefusesPredictedTypes(t *testing.T) {
 		})
 	}
 }
+
+// TestAcceptTableCreations_KeepsPredictedNullability proves an accepted result
+// carries the predicted nullability in its own copy.
+func TestAcceptTableCreations_KeepsPredictedNullability(t *testing.T) {
+	c := qt.New(t)
+	request, result := collationCreation()
+	result.Tables[0].ColumnNullability = map[string]bool{"code": true}
+
+	accepted, err := schemaprojection.AcceptTableCreations(request, result)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(accepted.Tables[0].ColumnNullability, qt.DeepEquals, map[string]bool{"code": true})
+	result.Tables[0].ColumnNullability["code"] = false
+	c.Assert(accepted.Tables[0].ColumnNullability["code"], qt.IsTrue)
+	clone := accepted.Clone()
+	clone.Tables[0].ColumnNullability["code"] = false
+	c.Assert(accepted.Tables[0].ColumnNullability["code"], qt.IsTrue)
+}
+
+func TestAcceptTableCreations_RefusesPredictedNullability(t *testing.T) {
+	c := qt.New(t)
+	request, result := collationCreation()
+	result.Tables[0].ColumnNullability = map[string]bool{"other": true}
+
+	accepted, err := schemaprojection.AcceptTableCreations(request, result)
+
+	c.Assert(err, qt.ErrorIs, schemaprojection.ErrInvalid)
+	c.Assert(err, qt.ErrorMatches, `.*nullability for undeclared column "other"`)
+	c.Assert(accepted, qt.DeepEquals, schemaprojection.TableCreationResult{})
+}

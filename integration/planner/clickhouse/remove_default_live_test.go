@@ -58,9 +58,10 @@ func applyPlan(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, 
 	}
 }
 
-// The default goes with REMOVE DEFAULT. Afterwards system.columns reports
-// none, a row inserted without n takes the type's zero rather than 5, and a
-// second plan finds nothing to do.
+// The default goes with REMOVE DEFAULT, which is the whole change when nothing
+// else changes. Afterwards system.columns reports none, a row inserted without
+// n takes the type's zero rather than 5, and a second plan finds nothing to
+// do.
 func TestRemoveDefault_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -73,7 +74,6 @@ func TestRemoveDefault_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(must.Must(plan.Statements()), qt.DeepEquals, []string{
 		"ALTER TABLE `asn` MODIFY COLUMN `n` REMOVE DEFAULT",
-		"ALTER TABLE `asn` MODIFY COLUMN `n` Int32",
 	})
 	applyPlan(c, ctx, conn, must.Must(plan.Statements()))
 

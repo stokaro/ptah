@@ -57,7 +57,7 @@ func SQL() sqlext.Extension {
 	return sqlext.Extension{
 		Owner:   chschema.Owner,
 		Targets: []string{platform.ClickHouse},
-		Facets:  []schemaext.Kind{chschema.RefreshKind},
+		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ColumnKind},
 		Kinds:   []schemaext.Kind{chschema.RowPolicyKind},
 		Patterns: []sqlext.Pattern{
 			{Name: sqlCreateRowPolicy, Site: sqlext.Statement, Words: []string{"CREATE", "ROW", "POLICY"}, Targeted: true},
@@ -69,6 +69,7 @@ func SQL() sqlext.Extension {
 			{Name: sqlRefresh, Site: sqlext.ViewClause, Words: []string{"REFRESH"},
 				Stops: []string{"ENGINE", "EMPTY", "DEFINER", "SQL", "("}, Targeted: true},
 			{Name: sqlStorage, Site: sqlext.ViewClause, Words: []string{"ENGINE"}, Targeted: true},
+			columnPatterns()[0], columnPatterns()[1],
 		},
 		Parser:   sqlParser{},
 		Coverage: sqlCoverage,
@@ -76,9 +77,19 @@ func SQL() sqlext.Extension {
 }
 
 // sqlCoverage is the owner's claim for a ClickHouse document. The owner reads
-// no header entry, so it is handed none.
+// no header entry, so it is handed none. Beside [ownedCoverage], a document
+// states every column's CODEC and TTL in its column definition, so a column
+// written without one declares that it has none.
 func sqlCoverage(sqlext.CoverageRequest) (schemaext.Coverage, error) {
-	return ownedCoverage()
+	owned, err := ownedCoverage()
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	columns, err := chschema.ColumnCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	return owned.Combine(columns)
 }
 
 // sqlParser reads the spans the owner's patterns claim.
@@ -94,14 +105,17 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 		known[object.Ref.Key()] = object
 	}
 	values := make([]sqlext.Value, 0, len(request.Claims))
-	for _, claim := range request.Claims {
+	var columns columnClaims
+	for i, claim := range request.Claims {
 		if err := ctx.Err(); err != nil {
 			return sqlext.Result{}, err
 		}
 		var value sqlext.Value
 		var err error
-		switch claim.Pattern {
-		case sqlCreateRowPolicy, sqlAlterRowPolicy, sqlDropRowPolicy:
+		switch {
+		case isColumnClaim(claim):
+			err = columns.read(request.Target, i, claim)
+		case claim.Pattern == sqlCreateRowPolicy, claim.Pattern == sqlAlterRowPolicy, claim.Pattern == sqlDropRowPolicy:
 			value, err = readRowPolicy(claim, known)
 		default:
 			value, err = readClaim(request.Target, claim)
@@ -110,6 +124,9 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 			return sqlext.Result{}, err
 		}
 		values = append(values, value)
+	}
+	if err := columns.values(values); err != nil {
+		return sqlext.Result{}, err
 	}
 	return sqlext.Result{Values: values}, nil
 }

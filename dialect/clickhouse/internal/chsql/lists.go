@@ -1,18 +1,41 @@
 package chsql
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/precedence"
 )
 
 // listItem is one top-level element of a comma-separated clause: its text as
-// written and its significant tokens.
+// written, its significant tokens, and the key of the operations it holds,
+// which is empty where [precedence.Canonical] does not read them.
 type listItem struct {
-	text   string
-	tokens []string
+	text      string
+	tokens    []string
+	canonical string
+}
+
+// same reports whether item and other are one expression: equal tokens, or
+// the same operations as [precedence.Canonical] reads them under ClickHouse's
+// precedence. The second reading is what makes an element written as CASE,
+// with ::, with CAST AS or with IS NOT DISTINCT FROM equal to the multiIf,
+// caseWithExpression, CAST(x, 'T') or <=> ClickHouse stores for it.
+func (item listItem) same(other listItem) bool {
+	return slices.Equal(item.tokens, other.tokens) || item.canonical != "" && item.canonical == other.canonical
+}
+
+// canonical returns the key [precedence.Canonical] gives expression under
+// ClickHouse's precedence, or an empty string where it does not read it.
+func canonical(expression string) string {
+	key, read := precedence.Canonical(expression, precedence.ClickHouseOperators, dialectlexer.Options(platform.ClickHouse))
+	if !read {
+		return ""
+	}
+	return key
 }
 
 // significant lexes text as ClickHouse SQL without whitespace and comments.
@@ -48,6 +71,9 @@ func splitList(text string, tokens []lexer.Token) []listItem {
 		}
 		for _, token := range current {
 			item.tokens = append(item.tokens, token.Value)
+		}
+		if item.text != "" {
+			item.canonical = canonical(item.text)
 		}
 		items = append(items, item)
 		current = nil
