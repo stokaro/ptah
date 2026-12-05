@@ -46,10 +46,13 @@ func SetValues(columnType string) []string {
 // and true: the keyword in lower case, then the list, each value in single
 // quotes with each quote and each backslash in it doubled, and the values
 // separated by commas alone. The order and the case of the values are kept,
-// and so is an empty value. Measured on MySQL 26.10 and MariaDB 12.3, the
-// declared type ENUM("ok", 'x') is reported as enum('ok','x'), and the value
-// e\f, written 'e\\f', as 'e\\f'. A type whose list [Values] and [SetValues]
-// do not read, or that names anything after its list, is "" and false.
+// and so is an empty value. The character set and the collation named after
+// the list are left out, since the catalog reports them as the column's own
+// ([Charset] reads them). Measured on MySQL 26.10 and MariaDB 12.3, the
+// declared type ENUM("ok", 'x') CHARACTER SET utf8mb4 is reported as
+// enum('ok','x'), and the value e\f, written 'e\\f', as 'e\\f'. A type whose
+// list [Values] and [SetValues] do not read, or that names anything else
+// after its list, is "" and false.
 func Spelling(columnType string) (string, bool) {
 	keyword := "enum"
 	values, attributes := literals(columnType, keyword)
@@ -57,7 +60,7 @@ func Spelling(columnType string) (string, bool) {
 		keyword = "set"
 		values, attributes = literals(columnType, keyword)
 	}
-	if values == nil || attributes != "" {
+	if values == nil || !namesOnlyCharset(attributes) {
 		return "", false
 	}
 	quoted := make([]string, len(values))
@@ -111,6 +114,24 @@ func Charset(columnType string) (charset, collation string) {
 		}
 	}
 	return charset, collation
+}
+
+// namesOnlyCharset reports whether the text after a list names a character
+// set and a collation and nothing else: each word is part of a CHARACTER SET,
+// CHARSET or COLLATE clause with its name. Empty text names nothing else.
+func namesOnlyCharset(attributes string) bool {
+	words := strings.Fields(attributes)
+	for i := 0; i < len(words); i++ {
+		switch word := strings.ToUpper(words[i]); {
+		case word == "CHARACTER" && i+2 < len(words) && strings.EqualFold(words[i+1], "SET"):
+			i += 2
+		case (word == "CHARSET" || word == "COLLATE") && i+1 < len(words):
+			i++
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // unquoted is name without the quotes or backticks around it.

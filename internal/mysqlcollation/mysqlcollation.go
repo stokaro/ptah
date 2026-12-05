@@ -42,16 +42,18 @@ type Server struct {
 // Default is the table's default collation, empty where the declaration names
 // neither a collation nor a character set for the table, or names a character
 // set whose default the facts do not report. Inherited maps each column that
-// names no collation, and holds one, to the collation it takes; it is nil
-// where no column resolves.
+// leaves Collate empty, and holds a collation, to the collation it takes,
+// which is the one an ENUM or SET type names after its list where it names
+// one; it is nil where no column resolves.
 //
 // Stored maps each column the server stores under another type than the
 // declared one to that type: a character type with the binary character set
 // is stored as the binary type of the same length, `varchar(10) CHARACTER SET
 // binary` as varbinary(10) and `text CHARACTER SET binary` as blob. An ENUM or
 // SET type the catalog spells another way than the declaration is stored as
-// that spelling: `ENUM("ok", 'x')` as enum('ok','x'). It is nil where no
-// column is stored so.
+// that spelling: `ENUM("ok", 'x') CHARACTER SET utf8mb4` as enum('ok','x'),
+// whose character set Inherited holds. It is nil where no column is stored
+// so.
 type Table struct {
 	Default   string
 	Inherited map[string]string
@@ -65,8 +67,10 @@ type Table struct {
 // over both, as it does where CREATE TABLE is rendered. A column of a type
 // that holds a collation, which names none, takes the default collation of
 // the character set it names, the national character set for NCHAR, or else
-// the table's default collation. A type with an attribute that selects a
-// collation of its own, such as `varchar(20) BINARY`, is left out. Another
+// the table's default collation. An ENUM or SET type takes the collation or
+// the character set it names after its list first. A type with an attribute
+// that selects a collation of its own, such as `varchar(20) BINARY`, is left
+// out. Another
 // target wraps ptaherr.ErrUnsupportedDialect, and an owner setting of another
 // type wraps schemaext.ErrInvalidValue.
 func Resolve(target string, table schemamodel.Table, fields []schemamodel.Field, server Server) (Table, error) {
@@ -202,9 +206,15 @@ func declaredTableDefaults(table schemamodel.Table, target string) (collation, c
 }
 
 // inheritedCollation is the collation field takes from its character set or
-// its table. It is empty for a type that holds no collation, and for a
-// character set whose default the facts do not report.
+// its table. An ENUM or SET type that names a collation after its list takes
+// that one, and one that names a character set there takes its default
+// ([mysqlenum.Charset]): the server builds the column with it, and the catalog
+// reports it as the column's own. It is empty for a type that holds no
+// collation, and for a character set whose default the facts do not report.
 func (f facts) inheritedCollation(field schemamodel.Field, tableCollation string) (string, error) {
+	if charset, collation := mysqlenum.Charset(field.Type); collation != "" || charset != "" {
+		return cmp.Or(collation, f.charsetDefault(charset)), nil
+	}
 	name, collated := collatedType(field.Type, f.collated)
 	if !collated {
 		return "", nil
