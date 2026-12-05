@@ -3420,7 +3420,9 @@ CHECK comparison's held table.
 An engine that lists `security.vulnerability-scan` can also list
 `security.advisory-snapshot` at both provider and engine scope. It then puts a
 reviewed, offline JSON snapshot in `Engine.advisory_snapshot_json`. The snapshot
-uses schema version 2 and names the engine ID as its product. The SDK checks
+uses schema version 2 and names the engine ID as its product. An advisory's
+`cvss` is a decimal string with one digit after the point, such as `"9.8"`;
+the host refuses a JSON number there. The SDK checks
 that the payload is present, valid JSON, and at most 1 MiB; the host validates
 its advisory evidence and product before matching a server version. The host
 receives the field only when it lists `security.advisory-snapshot` in its
