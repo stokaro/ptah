@@ -668,6 +668,23 @@ unless the file opts out with `-- +ptah no_transaction` or
 is gone before the next. In a file that opts out, PostgreSQL ignores a
 `SET LOCAL` with a warning, on replay and on apply alike.
 
+A file that names no transaction mode and that a transaction refuses replays
+without one, as `--tx-mode none` applies it. A transaction refuses it in one of
+these ways:
+
+- Before the file runs, Ptah finds a statement that cannot run in a
+  transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY` beside another
+  statement.
+- PostgreSQL refuses a statement for running in a transaction, with SQLSTATE
+  `25001`, `2D000` or `55P04`, such as an enum value used in the transaction
+  that added it. The transaction rolls back. The replay puts back each
+  sequence value, prepared statement and session-level advisory lock the
+  attempt left, and runs the file again without a transaction.
+
+The pinned community binary replays every file without a transaction, so it
+accepts these files too. A file that names `-- atlas:txmode file` keeps its
+transaction, and the refusal stands.
+
 A PostgreSQL migration file that opens and closes its own transaction replays
 as written. Histories written for golang-migrate have files that begin with
 `BEGIN` and end with `COMMIT`. Replay reads such a file as a whole before it

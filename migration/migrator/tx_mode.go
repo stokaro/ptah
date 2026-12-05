@@ -131,9 +131,32 @@ func (m *Migrator) resolveUpMigrationTxMode(migration *Migration) (MigrationTxMo
 //     the replay runs the file again without one, after the engine puts back
 //     what the rollback left ([Migrator.captureRetryResidue]).
 func (m *Migrator) replaysWithoutATransaction(migration *Migration, refused bool) bool {
-	return refused && m.replaysHistory &&
-		migration.parsedUpTxModeForDialect(m.connectionDialect()).Mode == migrationfile.FileTxModeUnspecified &&
-		m.refuseBodyForItsMode(migration, MigrationDirectionUp, ownTransactionRun{mode: MigrationTxModeNone}) == nil
+	return refused && m.replaysHistory && migration.replaysOutsideATransaction(m.conn)
+}
+
+// replaysOutsideATransaction reports whether a replay on conn runs the up body
+// of m without a transaction once a run in one refused the body for being in
+// one: the body names no transaction mode for conn's dialect, and a run
+// without a transaction accepts it. A body that names a mode replays in it,
+// and one that both modes refuse keeps its transaction and its refusal.
+//
+// It is the one rule both replays read: the replay of applied history
+// ([Migrator.WithAppliedHistoryReplay]) and the replay of a directory onto a
+// dev database ([Migration.UpForReplay]). Two copies would agree when the
+// second is written and stop agreeing when the first changes, and then a drift
+// check and a migrate diff over one directory would replay a file apart.
+func (m *Migration) replaysOutsideATransaction(conn *dbschema.DatabaseConnection) bool {
+	return m.parsedUpTxModeForDialect(databaseConnectionDialect(conn)).Mode == migrationfile.FileTxModeUnspecified &&
+		noTransactionRefusal(conn, m, MigrationDirectionUp, m.versionText()) == nil
+}
+
+// transactionRefusesUp reports whether the check a run asks of m's up body
+// before it runs the body in a transaction refuses the body for being in one,
+// such as CREATE INDEX CONCURRENTLY beside another statement on PostgreSQL
+// ([Migrator.refuseWhatATransactionRefuses] asks the same check).
+func (m *Migration) transactionRefusesUp(conn *dbschema.DatabaseConnection) bool {
+	refuse := m.refuseInsideTransaction(MigrationDirectionUp)
+	return refuse != nil && refuse(conn) != nil
 }
 
 // fileModeRefusesBeforeTheRun reports whether a run in tx-mode file refuses

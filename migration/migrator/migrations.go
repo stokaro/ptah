@@ -915,15 +915,26 @@ func (m *Migration) downTimeoutsForDialect(dialect string) (migrationfile.Timeou
 // ignoring an unreadable transaction-mode directive.
 //
 // Replay exists to reconstruct a schema so something else can be computed from
-// it -- a lint analysis, a diff. So it runs the migration the way
-// [Migrator.MigrateUp] would: a migration that runs in a transaction runs in
-// one transaction on conn, committed before this returns, and a migration that
-// opts out runs statement by statement. A statement whose meaning depends on
-// the transaction then means the same thing in both: a SET LOCAL is in effect
-// for the rest of the migration and gone before the next one, and a statement
-// PostgreSQL refuses inside a transaction block is refused here too. A failed
-// migration is rolled back, so it leaves nothing behind for the next caller to
-// read.
+// it -- a lint analysis, a diff. So it runs the migration the way a replay of
+// applied history does ([Migrator.WithAppliedHistoryReplay]): a migration that
+// runs in a transaction runs in one transaction on conn, committed before this
+// returns, and a migration that opts out runs statement by statement. A
+// statement whose meaning depends on the transaction then means the same
+// thing in both: a SET LOCAL is in effect for the rest of the migration and
+// gone before the next one. A failed migration is rolled back, so it leaves
+// nothing behind for the next caller to read.
+//
+// A file whose directive names no mode, and that a transaction refuses,
+// replays without one, as `--tx-mode none` applies it and as the community
+// binary replays every file. A transaction refuses it when the check a run makes before the file's first statement
+// finds a statement the engine cannot run in one, such as CREATE INDEX
+// CONCURRENTLY beside another statement on PostgreSQL, or when the server
+// refuses a statement for running in one, such as an enum value used in the
+// transaction that added it. After the server's refusal the transaction rolls
+// back, and the file runs once more without one on conn, after the sequence
+// values and the session state the rollback left are put back, as the replay
+// of applied history puts them back. A file a run without a transaction
+// refuses too keeps its transaction and its refusal.
 //
 // A directive we cannot read is not a reason to refuse the whole operation,
 // and it runs as the default, in a transaction. The apply path keeps refusing,
@@ -970,9 +981,41 @@ func (m *Migration) UpForReplay(ctx context.Context, conn *dbschema.DatabaseConn
 	if mode == migrationExecutionTransactional && m.runsAloneOutsideATransaction(conn, MigrationDirectionUp) {
 		mode = migrationExecutionNoTransaction
 	}
+	if mode == migrationExecutionTransactional && m.replaysOutsideATransaction(conn) {
+		if !m.transactionRefusesUp(conn) {
+			return m.replayRefusedOutsideATransaction(ctx, conn)
+		}
+		mode = migrationExecutionNoTransaction
+	}
+	return m.replayUpInExecutionMode(ctx, conn, mode)
+}
+
+// replayUpInExecutionMode runs the up body on conn in mode; see
+// [Migration.replayInExecutionMode].
+func (m *Migration) replayUpInExecutionMode(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrationExecutionMode) error {
 	return m.replayInExecutionMode(ctx, conn, mode, func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 		return m.upSQLFunc(ctx, conn, mode)
 	})
+}
+
+// replayRefusedOutsideATransaction runs the up body on conn in a transaction,
+// and when the server refuses a statement of it for running in one, runs it
+// again without one, after it puts back what the rollback left; see
+// [Migration.UpForReplay].
+func (m *Migration) replayRefusedOutsideATransaction(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	restore, err := captureRollbackResidue(ctx, conn)
+	if err != nil {
+		return err
+	}
+	err = m.replayUpInExecutionMode(ctx, conn, migrationExecutionTransactional)
+	if err == nil || !refusedForATransaction(conn, err) {
+		return err
+	}
+	if restoreErr := restore(ctx); restoreErr != nil {
+		return errors.Join(err, fmt.Errorf(
+			"put back what the refused run of migration %d left before running it again: %w", m.versionText(), restoreErr))
+	}
+	return m.replayUpInExecutionMode(ctx, conn, migrationExecutionNoTransaction)
 }
 
 // replayOwnTransactions replays a body that opens and closes its own

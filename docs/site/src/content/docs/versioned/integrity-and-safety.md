@@ -608,7 +608,11 @@ OK: migration SQL validated on dev database
 Replay runs each migration the way `migrations up` does: in one transaction,
 unless the file opts out with `-- +ptah no_transaction` or
 `-- atlas:txmode none`. So a statement whose meaning depends on the transaction,
-such as `SET LOCAL lock_timeout`, means the same thing in both.
+such as `SET LOCAL lock_timeout`, means the same thing in both. A file that
+names no transaction mode and that a transaction refuses, such as one with
+`CREATE INDEX CONCURRENTLY` beside another statement, replays without one, as
+`--tx-mode none` applies it; see
+[Statement forms that fail closed](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed).
 
 PostgreSQL replay keeps consecutive migrations on one pinned physical session.
 `CREATE TEMP TABLE` and `CREATE TEMPORARY TABLE` can stage data for later
