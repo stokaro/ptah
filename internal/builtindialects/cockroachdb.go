@@ -321,5 +321,8 @@ func cockroachDB() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// Measured on CockroachDB 26.4: LOCK TABLE is refused (0A000). A column
+		// type change also runs as a job after its transaction commits.
+		ScanLock: descriptor.ScanLock{Absent: "CockroachDB has no LOCK TABLE and converts a column after the transaction commits"},
 	}
 }

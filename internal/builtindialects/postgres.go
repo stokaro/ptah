@@ -372,6 +372,11 @@ func postgres() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// Measured on PostgreSQL 19: SHARE ROW EXCLUSIVE makes an INSERT wait
+		// and lets a SELECT through, and conflicts with itself, so a second
+		// run waits rather than deadlocks when the ALTER asks for ACCESS
+		// EXCLUSIVE. LOCK TABLE outside a transaction block is refused.
+		ScanLock: descriptor.ScanLock{Table: "LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"},
 	}
 }
 
