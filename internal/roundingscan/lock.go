@@ -58,23 +58,37 @@ func (l Lock) Absent() string {
 	return fmt.Sprintf("dialect %q states no table lock", l.dialect)
 }
 
-// Take locks each of tables through exec, in order. A name that does not
-// parse is refused before any statement is sent. It sends nothing where the
-// engine takes no lock.
+// Take locks each of tables through exec, in order: with one statement where
+// the engine states one for every table ([descriptor.ScanLock.Tables]), since
+// there a second lock statement releases the first, and with a statement for
+// each table otherwise. A name that does not parse is refused before any
+// statement is sent. It sends nothing where the engine takes no lock, or for
+// no table.
 func (l Lock) Take(ctx context.Context, exec catalog.SchemaExecutor, tables []string) error {
-	if !l.Takes() {
+	if !l.Takes() || len(tables) == 0 {
 		return nil
 	}
-	statements := make([]string, 0, len(tables))
+	entries := make([]string, 0, len(tables))
 	for _, table := range tables {
 		ref, parsed := tableref.Parse(table)
 		if !parsed {
 			return fmt.Errorf("lock %s against writers: the table name does not parse", tableref.Phrase(table))
 		}
 		name := sqlident.QualifiedIdent(l.dialect, ref.Schema, ref.Name)
-		statements = append(statements, strings.ReplaceAll(l.lock.Table, descriptor.ScanLockTable, name))
+		entries = append(entries, strings.ReplaceAll(l.lock.Table, descriptor.ScanLockTable, name))
 	}
-	for i, statement := range statements {
+	if l.lock.Tables != "" {
+		statement := strings.ReplaceAll(l.lock.Tables, descriptor.ScanLockTables, strings.Join(entries, ", "))
+		if err := exec.ExecuteSQL(ctx, statement); err != nil {
+			phrases := make([]string, len(tables))
+			for i, table := range tables {
+				phrases[i] = tableref.Phrase(table)
+			}
+			return fmt.Errorf("lock %s against writers: %w", strings.Join(phrases, ", "), err)
+		}
+		return nil
+	}
+	for i, statement := range entries {
 		if err := exec.ExecuteSQL(ctx, statement); err != nil {
 			return fmt.Errorf("lock %s against writers: %w", tableref.Phrase(tables[i]), err)
 		}

@@ -827,7 +827,9 @@ engine:
   runs without a transaction (`--tx-mode none`, `-- atlas:txmode none`) runs
   the converting statement in a transaction of its own that takes the lock.
 - MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
-  statement alone, because a session that holds it reaches no other table.
+  statement alone, because a session that holds it reaches no other table. One
+  statement locks every table it converts, since a second `LOCK TABLES`
+  releases the locks of the first.
 - CockroachDB, YugabyteDB and ClickHouse have no such lock. The check is
   evaluated again right before the statement without one, and the run warns
   for each table and says why.

@@ -24,8 +24,17 @@ type ScanLock struct {
 	// Table is the statement that locks one table against writers, with
 	// {table} standing for the table's name, quoted and qualified as the
 	// engine writes it, such as `LOCK TABLE {table} IN SHARE ROW EXCLUSIVE
-	// MODE`.
+	// MODE`. Where Tables is set, Table is one table's entry in the statement
+	// Tables states, such as `{table} WRITE`.
 	Table string `json:"table,omitempty"`
+	// Tables is the one statement that locks every table of a run at once,
+	// with {tables} standing for each table's Table entry, joined by ", ",
+	// such as `LOCK TABLES {tables}`. It is set where a lock statement
+	// releases every lock the session held before it, as LOCK TABLES does on
+	// MySQL and MariaDB: a statement for each table would leave every table
+	// but the last open to writers. Empty means a Table statement for each
+	// table.
+	Tables string `json:"tables,omitempty"`
 	// Release is the statement that releases every lock Table took, such as
 	// `UNLOCK TABLES`, where the end of a transaction does not. Empty means
 	// the lock lasts until the transaction ends.
@@ -39,13 +48,23 @@ type ScanLock struct {
 // ScanLockTable is the placeholder [ScanLock.Table] holds for the table's name.
 const ScanLockTable = "{table}"
 
+// ScanLockTables is the placeholder [ScanLock.Tables] holds for the entries of
+// every table it locks.
+const ScanLockTables = "{tables}"
+
 // validateScanLock refuses a lock statement without its placeholder, a
-// release without a lock, and a reason beside a lock.
+// statement for every table without the entry of one, a release without a
+// lock, and a reason beside a lock.
 func (d Dialect) validateScanLock() error {
 	lock := d.ScanLock
 	switch {
 	case lock.Table != "" && !strings.Contains(lock.Table, ScanLockTable):
 		return fmt.Errorf("%w: dialect %q: the scan lock %q has no %s", ErrInvalidDescriptor, d.Name, lock.Table, ScanLockTable)
+	case lock.Tables != "" && lock.Table == "":
+		return fmt.Errorf("%w: dialect %q: the scan lock states a statement for every table %q and no entry for one",
+			ErrInvalidDescriptor, d.Name, lock.Tables)
+	case lock.Tables != "" && !strings.Contains(lock.Tables, ScanLockTables):
+		return fmt.Errorf("%w: dialect %q: the scan lock %q has no %s", ErrInvalidDescriptor, d.Name, lock.Tables, ScanLockTables)
 	case lock.Release != "" && lock.Table == "":
 		return fmt.Errorf("%w: dialect %q: the scan lock states a release %q and no lock", ErrInvalidDescriptor, d.Name, lock.Release)
 	case lock.Absent != "" && lock.Table != "":

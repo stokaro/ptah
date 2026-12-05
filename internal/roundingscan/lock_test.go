@@ -92,6 +92,8 @@ func TestLock_Take_HappyPath(t *testing.T) {
 			want:    []string{"SELECT TOP (1) 1 FROM [dbo].[orders] WITH (TABLOCK, HOLDLOCK)"},
 		},
 		{dialect: "mysql", tables: []string{"orders"}, want: []string{"LOCK TABLES `orders` WRITE"}},
+		// A second LOCK TABLES releases the first, so one statement locks both.
+		{dialect: "mariadb", tables: []string{"orders", "app.lines"}, want: []string{"LOCK TABLES `orders` WRITE, `app`.`lines` WRITE"}},
 		{dialect: "clickhouse", tables: []string{"orders"}},
 	}
 	for _, test := range tests {
@@ -126,6 +128,16 @@ func TestLock_Take_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorIs, refused)
 		c.Assert(err, qt.ErrorMatches, `lock table "orders" against writers: lock timeout`)
+	})
+	t.Run("the server refuses the one statement for every table", func(t *testing.T) {
+		c := qt.New(t)
+		refused := errors.New("lock timeout")
+		exec := &recorder{err: refused}
+
+		err := roundingscan.LockOf("mysql").Take(c.Context(), exec, []string{"orders", "app.lines"})
+
+		c.Assert(err, qt.ErrorIs, refused)
+		c.Assert(err, qt.ErrorMatches, `lock table "orders", table "app.lines" against writers: lock timeout`)
 	})
 }
 

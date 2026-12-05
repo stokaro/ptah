@@ -5691,10 +5691,13 @@ in place of a dialect's name:
   create one or roll back to it.
 - `ScanLock`: the statement that keeps writers out of a table from the last
   read of its rows until a statement that would round or cut their values
-  has run, with `ScanLockTable` standing for the table's name; the statement
+  has run, with `ScanLockTable` standing for the table's name; where a lock
+  statement releases the locks taken before it, the one statement that locks
+  every table, with `ScanLockTables` standing for their entries; the statement
   that releases it where the end of a transaction does not; or why the engine
   has none, which the run's warning names. A registry refuses a lock without
-  the placeholder, a release without a lock, and a reason beside a lock.
+  the placeholder, a statement for every table without the entry of one, a
+  release without a lock, and a reason beside a lock.
 
 A `descriptor.Registry` is an immutable, validated set of descriptors.
 `core/platform` serves the process registry through `Dialects` and `Lookup`,

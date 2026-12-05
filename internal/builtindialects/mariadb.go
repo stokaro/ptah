@@ -358,7 +358,11 @@ func mariaDB() descriptor.Dialect {
 		// lock_wait_timeout), ALTER TABLE of the locked table runs and the lock
 		// holds after it, and the session can reach no other table (1100) until
 		// UNLOCK TABLES. DDL commits implicitly, so no transaction holds a lock.
-		ScanLock: descriptor.ScanLock{Table: "LOCK TABLES {table} WRITE", Release: "UNLOCK TABLES"},
+		// LOCK TABLES releases every lock the session held before it, so one
+		// statement locks every table: on both, with a statement for each of
+		// two tables, a writer to the first inserts at once, and with one
+		// statement for both it waits (1205).
+		ScanLock: descriptor.ScanLock{Table: "{table} WRITE", Tables: "LOCK TABLES {tables}", Release: "UNLOCK TABLES"},
 	}
 }
 
