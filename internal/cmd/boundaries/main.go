@@ -32,17 +32,22 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -336,6 +341,10 @@ func relative(path string) string {
 
 // measure loads every package in the module and answers each rule.
 func measure(root string) ([]ruleReport, error) {
+	declarations, err := newDeclarationFiles(root)
+	if err != nil {
+		return nil, err
+	}
 	config := &packages.Config{
 		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
@@ -343,14 +352,20 @@ func measure(root string) ([]ruleReport, error) {
 		// Tests are excluded on purpose. A test may legitimately build a source
 		// description to feed the stage under test; the rule is about what the
 		// production path does.
-		Tests: false,
+		Tests:     false,
+		ParseFile: declarations.parse,
 	}
 	loaded, err := packages.Load(config, "./...")
 	if err != nil {
 		return nil, fmt.Errorf("load packages: %w", err)
 	}
-	if packages.PrintErrors(loaded) > 0 {
+	if declarations.printErrors(loaded) > 0 {
 		return nil, fmt.Errorf("packages failed to load")
+	}
+	for _, pkg := range loaded {
+		if declarations.stripped(pkg) {
+			return nil, fmt.Errorf("package %s was parsed without its function bodies, which the rules read: a file of it lies under GOROOT or GOMODCACHE", pkg.PkgPath)
+		}
 	}
 
 	if err := checkScanFloor(loaded); err != nil {
@@ -579,4 +594,105 @@ func indent(found []finding) string {
 		lines = append(lines, "    "+item.Package+" "+item.Detail)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// declarationFiles parses the files under GOROOT and GOMODCACHE without their
+// function bodies.
+//
+// The rules read the syntax and types of the module's own packages only. Every
+// other package is type-checked so that the module's packages can be, and that
+// takes its declarations and never its function bodies. Skipping the bodies
+// takes about 40 percent off the CPU time of a run.
+//
+// The choice is made by the directory a file lies in, and a file anywhere else
+// is parsed as packages.Load parses it by default. A package of the module
+// can have compiled files outside the module's directory, in the build cache,
+// when it uses cgo or the build covers it (-cover), and those keep their
+// bodies. measure refuses a package of the module that lost any.
+type declarationFiles struct {
+	trees []string
+	mu    sync.Mutex
+	files map[string]bool
+}
+
+// newDeclarationFiles asks the go command for GOROOT and GOMODCACHE, as the
+// loader sees them from root.
+func newDeclarationFiles(root string) (*declarationFiles, error) {
+	command := exec.Command("go", "env", "GOROOT", "GOMODCACHE")
+	command.Dir = root
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	trees := make([]string, 0, 2)
+	for line := range strings.Lines(string(out)) {
+		if dir := strings.TrimSpace(line); dir != "" {
+			trees = append(trees, filepath.Clean(dir)+string(filepath.Separator))
+		}
+	}
+	if len(trees) != 2 {
+		return nil, fmt.Errorf("go env printed %d of the directories GOROOT and GOMODCACHE", len(trees))
+	}
+	return &declarationFiles{trees: trees, files: make(map[string]bool)}, nil
+}
+
+// parse is the packages.Config ParseFile hook.
+func (d *declarationFiles) parse(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
+	if !slices.ContainsFunc(d.trees, func(tree string) bool { return strings.HasPrefix(filename, tree) }) {
+		return parser.ParseFile(fset, filename, src, parser.AllErrors|parser.ParseComments)
+	}
+	file, err := parser.ParseFile(fset, filename, src, parser.AllErrors|parser.SkipObjectResolution)
+	if file == nil {
+		return file, err
+	}
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok {
+			function.Body = nil
+		}
+	}
+	d.mu.Lock()
+	d.files[filename] = true
+	d.mu.Unlock()
+	return file, err
+}
+
+// printErrors prints and counts the load errors as packages.PrintErrors does,
+// except the type errors of a package outside the module. Removing function
+// bodies causes such errors by itself: an import that only a body uses is
+// unused, and an init or generic function has no body. A package outside the
+// module compiles wherever the module does, so it has no type error of its own
+// to report. Its list and parse errors still count, and so does every error of
+// a package of the module.
+func (d *declarationFiles) printErrors(loaded []*packages.Package) int {
+	roots := make(map[*packages.Package]bool, len(loaded))
+	for _, pkg := range loaded {
+		roots[pkg] = true
+	}
+	modules := make(map[*packages.Module]bool)
+	count := 0
+	for pkg := range packages.Postorder(loaded) {
+		for _, loadErr := range pkg.Errors {
+			if loadErr.Kind == packages.TypeError && !roots[pkg] {
+				continue
+			}
+			fmt.Fprintln(os.Stderr, loadErr)
+			count++
+		}
+		if module := pkg.Module; module != nil && module.Error != nil && !modules[module] {
+			modules[module] = true
+			fmt.Fprintln(os.Stderr, module.Error.Err)
+			count++
+		}
+	}
+	return count
+}
+
+// stripped reports whether any file of pkg was parsed without its function
+// bodies.
+func (d *declarationFiles) stripped(pkg *packages.Package) bool {
+	return slices.ContainsFunc(pkg.Syntax, func(file *ast.File) bool {
+		return d.files[pkg.Fset.File(file.FileStart).Name()]
+	})
 }

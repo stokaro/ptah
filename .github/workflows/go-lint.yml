@@ -327,10 +327,9 @@ jobs:
       - name: Install dependencies
         run: go mod download
 
+      # The gate's selftest runs in ptah-go-lint-selftests, beside this job.
       - name: Check architecture boundaries
-        run: |
-          scripts/check-architecture-boundaries.sh
-          scripts/check-architecture-boundaries-selftest.sh
+        run: scripts/check-architecture-boundaries.sh
 
       - name: Check annotation JSON Schema freshness
         run: |
@@ -359,14 +358,6 @@ jobs:
           scripts/check-test-style-selftest.sh
           scripts/check-test-style.sh
 
-      # A gate stops gating quietly: it discovers zero inputs and reports the
-      # same success it reports on a clean tree. This breaks each gate's own
-      # rule in a throwaway worktree and requires the gate to notice, so a gate
-      # that goes blind is caught here rather than by the next audit
-      # (stokaro/ptah#1923).
-      - name: Gate selftests
-        run: scripts/check-gate-selftests.sh
-
       - name: Validate lint SARIF output
         run: go test ./internal/cli/lint -run 'TestRunLint_SARIF' -count=1
 
@@ -380,6 +371,11 @@ jobs:
           sarif_file: ptah-lint.sarif
           category: ptah-lint
 
+      # This step installs golangci-lint for the job and puts it on PATH. Every
+      # later Golint step runs that binary with install-mode: none. A second
+      # install unpacks the archive over the binary, and when a process still
+      # holds it, tar fails with "Text file busy" and the job has to run again
+      # from the start.
       - name: Golint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -397,7 +393,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
 
       # The action lints one directory per invocation, so a nested module needs
       # its own step, one per contour. scripts/check-go-module-lint-coverage.sh
@@ -412,85 +408,121 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (gorm example, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (minimal provider example)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: examples/minimal-provider
 
       - name: Golint (minimal provider example, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: examples/minimal-provider
 
       - name: Golint (documentation source fixture)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (documentation source fixture, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (provider SDK)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: provider-sdk
 
       - name: Golint (provider SDK, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: provider-sdk
 
       - name: Golint (independent provider fixture)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (independent provider fixture, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (SQL syntax module)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           working-directory: sqlsyntax
 
       - name: Golint (SQL syntax module, tagged contour)
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           working-directory: sqlsyntax
+
+  # The selftests read no lint result, and the architecture boundaries selftest
+  # type-checks the module once for each tree the gate judges. So they run
+  # beside ptah-go-lint, on a runner of their own.
+  go-lint-selftests:
+    name: ptah-go-lint-selftests
+    needs: scope
+    if: github.event_name != 'pull_request' || needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Install dependencies
+        run: go mod download
+
+      - name: Architecture boundaries selftest
+        run: scripts/check-architecture-boundaries-selftest.sh
+
+      # A gate stops gating quietly: it discovers zero inputs and reports the
+      # same success it reports on a clean tree. This breaks each gate's own
+      # rule in a throwaway worktree and requires the gate to notice, so a gate
+      # that goes blind is caught here rather than by the next audit
+      # (stokaro/ptah#1923).
+      - name: Gate selftests
+        run: scripts/check-gate-selftests.sh
 
   go-lint-gate:
     name: Go lint gate
@@ -501,6 +533,7 @@ jobs:
       - readme-example
       - public-api
       - go-lint
+      - go-lint-selftests
       - go-lint-windows
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -516,6 +549,7 @@ jobs:
           README_RESULT: ${{ needs.readme-example.result }}
           PUBLIC_API_RESULT: ${{ needs.public-api.result }}
           LINUX_RESULT: ${{ needs.go-lint.result }}
+          SELFTESTS_RESULT: ${{ needs.go-lint-selftests.result }}
           WINDOWS_RESULT: ${{ needs.go-lint-windows.result }}
         run: |
           scripts/check-ci-scope-gate.sh --selftest
@@ -524,6 +558,7 @@ jobs:
             --scope "$CODE_SCOPE" \
             --required "repository-policy=$POLICY_RESULT" \
             --scoped "ptah-go-lint=$LINUX_RESULT" \
+            --scoped "ptah-go-lint-selftests=$SELFTESTS_RESULT" \
             --scoped "ptah-go-lint-windows=$WINDOWS_RESULT"
           scripts/check-ci-scope-gate.sh \
             --scope-result "$SCOPE_RESULT" \
@@ -591,7 +626,9 @@ jobs:
       # .golangci.yml, so a separate step would only run it twice. Four gosec
       # G115 findings were sitting in Windows-only source when this step was
       # added, every one an unchecked narrowing into a structure the Windows
-      # API reads.
+      # API reads. This step installs golangci-lint for the job, and every later
+      # Golint step runs that binary with install-mode: none, as in the Ubuntu
+      # job.
       - name: Golint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -608,7 +645,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
 
       # The action lints one directory per invocation, so a nested module needs
@@ -624,7 +661,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: examples/orm-loaders/gorm
 
@@ -632,7 +669,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: examples/orm-loaders/gorm
 
@@ -640,7 +677,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: examples/minimal-provider
 
@@ -648,7 +685,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: examples/minimal-provider
 
@@ -656,7 +693,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: docs/site/fixtures/source-equivalence
 
@@ -664,7 +701,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: docs/site/fixtures/source-equivalence
 
@@ -672,7 +709,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: provider-sdk
 
@@ -680,7 +717,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: provider-sdk
 
@@ -688,7 +725,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: provider-sdk/testdata/fixture
 
@@ -696,7 +733,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: provider-sdk/testdata/fixture
 
@@ -704,7 +741,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: sqlsyntax
 
@@ -712,6 +749,6 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m --build-tags=integration,observability
-          version: v2.15.0
+          install-mode: none
           skip-cache: true
           working-directory: sqlsyntax
