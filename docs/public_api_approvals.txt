@@ -1089,4 +1089,4 @@ v0.37.1 ptah.run/migration/shadow
 # field makes RoutineGrammar no longer comparable with ==, as the grammar's
 # other sections that hold lists already are; nothing in Ptah compares it by
 # value. Pre-v1, so no compatibility is owed.
-v0.37.1 ptah.run/core/platform/descriptor
+v0.38.0 ptah.run/core/platform/descriptor
