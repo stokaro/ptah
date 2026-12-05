@@ -432,8 +432,8 @@ const postgresFamilySharedSequenceSeed = "SELECT setval('" + descriptor.SeedSequ
 // a change. A conversion removing a zone is checked separately by counting
 // non-NULL values: a clock time does not preserve its offset or instant.
 //
-// A number under a floating-point type and a timestamp under a date are read
-// back in the type the column holds with no size. Measured on
+// A number under a floating-point type, a timestamp under a date and an array
+// are read back in the type the column holds with no size. Measured on
 // PostgreSQL 19 and YugabyteDB 2026.1, the server stores 1234567890.123456789
 // as 1234567890.1234567 under double precision and 16777217 as 16777216 under
 // real, and CAST reads a double back as a numeric of 15 significant digits and
@@ -441,11 +441,14 @@ const postgresFamilySharedSequenceSeed = "SELECT setval('" + descriptor.SeedSequ
 // BIGINT whose double lies above the BIGINT range fails to read back, and the
 // row is refused with the server's error. CockroachDB 26.4 keeps a FLOAT4 as
 // eight bytes, so 16777217 reads back unchanged and no row is counted. Each
-// engine keeps a timestamp's date under date.
+// engine keeps a timestamp's date under date, and converts an array element by
+// element, numeric(8,3)[] to numeric(8,1)[] reading {1.234} back as {1.2}. An
+// array that removes a zone counts the rows with an element that is not NULL.
 var postgresFamilyRounding = descriptor.Rounding{
 	Decimal:   "CAST({column} AS numeric) IS DISTINCT FROM CAST({column} AS {type})",
 	Temporal:  "CAST({column} AS {domain}) IS DISTINCT FROM CAST({column} AS {type})",
 	RoundTrip: "CAST({column} AS {held}) IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+	Arrays:    "cardinality(array_remove({column}, NULL)) > 0",
 	CastTypes: map[string]string{
 		"serial": "integer", "serial4": "integer", "bigserial": "bigint", "serial8": "bigint",
 		"smallserial": "smallint", "serial2": "smallint",

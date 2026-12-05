@@ -55,8 +55,8 @@ type CheckKind string
 // change of its migration would round or cut: a decimal given a lower scale
 // or put under an integer, a temporal column given a lower fractional-second
 // precision, a number put under a floating-point type that keeps fewer
-// significant digits, or a timestamp put under a date, which most servers
-// convert without an error.
+// significant digits, a timestamp put under a date, or an array of any of
+// these, which most servers convert without an error.
 // `ptah migrations generate` writes one before each such change, and
 // [Migrator.WithValueRounding] waives them.
 const CheckKindRoundedValues CheckKind = "rounded-values"

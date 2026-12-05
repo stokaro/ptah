@@ -128,7 +128,7 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 // TestEngineLoses_HappyPath holds the one recognition of a change that alters a
 // stored value to each of its kinds: fewer digits after the point, fewer
 // significant digits, the time of day, and a time zone removed even where the
-// digits stay.
+// digits stay. An array is read by its elements, on every kind.
 func TestEngineLoses_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -176,6 +176,17 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
 		{"ClickHouse's DateTime64 under Date32", clickHouseEngine, "DateTime64(6)", "Date32",
 			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+
+		{"an array of decimals with a lower scale", postgresEngine, "numeric(8,3)[]", "numeric(8,1)[]",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true}},
+		{"an array of timestamps with fewer digits", postgresEngine, "timestamp(6) without time zone[]", "timestamp(0)[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction, Array: true}},
+		{"an array whose zone goes", postgresEngine, "timestamp with time zone[]", "timestamp[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone, Array: true}},
+		{"an array of decimals under double precision", postgresEngine, "numeric[]", "double precision[]",
+			typechange.Loss{Kind: typechange.LossSignificantDigits, Array: true}},
+		{"an array of timestamps under dates", postgresEngine, "timestamp[]", "date[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay, Array: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -190,7 +201,7 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 // TestEngineLoses_FailurePath leaves out each change that keeps every value it
 // holds, and the zero Loss with it. A float keeps every value of a decimal of no
 // more digits than its mantissa holds exactly, and of an integer no wider than
-// it.
+// it; an array under its element, or the reverse, is no change of an element.
 func TestEngineLoses_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -211,6 +222,9 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"a float under a decimal", postgresEngine, "double precision", "numeric(20,9)"},
 		{"a date under a timestamp", postgresEngine, "date", "timestamp"},
 		{"a time under a date", postgresEngine, "time", "date"},
+		{"an array under its element", postgresEngine, "numeric(8,3)[]", "numeric(8,1)"},
+		{"an element under an array", postgresEngine, "timestamptz", "timestamp[]"},
+		{"an array that keeps its digits", postgresEngine, "numeric(8,1)[]", "numeric(8,3)[]"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

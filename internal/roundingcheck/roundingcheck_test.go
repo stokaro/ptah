@@ -44,7 +44,8 @@ func TestChecked_HappyPath(t *testing.T) {
 
 // TestChecked_NamesWhatTheChangeTakes writes, for each kind of loss, the comment
 // that names it and the kind of check that guards it: a float keeps fewer
-// significant digits, and a date removes the time of day.
+// significant digits, a date removes the time of day, and an array that removes a
+// zone is a time-zone-loss check like a scalar one.
 func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -66,6 +67,13 @@ func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
 -- +ptah check kind=rounded-values name="events.day" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""events"" ` +
 				`WHERE CAST(""day"" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST(""day"" AS date) AS timestamp ` +
 				`without time zone)) THEN 0 ELSE 1 END"
+`},
+		{"an array whose zone goes",
+			roundingscan.Change{Table: "events", Column: "at", HeldType: "timestamp with time zone[]", DeclaredType: "timestamp[]", Temporal: true},
+			`-- column "at" of table "events" goes from timestamp with time zone[] to timestamp[], which removes a time ` +
+				`zone or offset; the check refuses the migration while the column holds a non-NULL value
+-- +ptah check kind=time-zone-loss name="events.at" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""events"" ` +
+				`WHERE cardinality(array_remove(""at"", NULL)) > 0) THEN 0 ELSE 1 END"
 `},
 	}
 	for _, test := range tests {

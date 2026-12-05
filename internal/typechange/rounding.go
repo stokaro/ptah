@@ -1,5 +1,11 @@
 package typechange
 
+import (
+	"strings"
+
+	"ptah.run/internal/normalize"
+)
+
 // Rounding is a type change that keeps fewer digits after the point than the type the
 // column holds: a decimal with a lower scale, a decimal under an integer, or a temporal
 // type with a lower fractional-second precision or, for an interval, a coarser last
@@ -29,7 +35,7 @@ type Rounding struct {
 // rather than a lower scale, so neither is a rounding here; [Engine.Loses] reads both.
 // A type whose digits neither its spelling nor the engine states is not a rounding
 // either, and neither is an array: what the question is asked of is a value, and an
-// array holds several.
+// array holds several. [Engine.Loses] reads an array by its elements.
 func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 	if old, ok := parseTemporal(oldType); ok {
 		updated, ok := parseTemporal(newType)
@@ -97,6 +103,10 @@ type Loss struct {
 	Temporal bool
 	// Kind is what the change takes from a value.
 	Kind LossKind
+	// Array reports an array whose elements change by Kind. Both types are
+	// arrays: an array under its element type, or the reverse, is not a
+	// change of this sort.
+	Array bool
 }
 
 // Loses reports whether converting a column of oldType to newType changes a value
@@ -104,13 +114,28 @@ type Loss struct {
 // takes from the value: digits after the point ([Engine.Rounds]), significant
 // digits, the time of day, or a time zone or offset ([DropsTimeZone]). A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
-// under a date is a removed zone.
+// under a date is a removed zone. An array is read by its elements, where both
+// types are arrays.
 //
 // It is the one recognition of such a change. The comparison records what it
 // answers, a saved plan's record is held to it, and a saved plan's statements
 // are read through it, so a change is classified the same way when it is
 // planned, saved and run.
 func (e Engine) Loses(oldType, newType string) (Loss, bool) {
+	oldElement, oldArray := arrayElementOf(oldType)
+	newElement, newArray := arrayElementOf(newType)
+	if oldArray != newArray {
+		return Loss{}, false
+	}
+	loss, loses := e.losesElement(oldElement, newElement)
+	if !loses {
+		return Loss{}, false
+	}
+	loss.Array = oldArray
+	return loss, true
+}
+
+func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if DropsTimeZone(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeZone}, true
 	}
@@ -124,6 +149,16 @@ func (e Engine) Loses(oldType, newType string) (Loss, bool) {
 		return Loss{Kind: LossSignificantDigits}, true
 	}
 	return Loss{}, false
+}
+
+// arrayElementOf is the element type of an array spelled with brackets or as
+// ClickHouse's Array, and raw itself for any other type.
+func arrayElementOf(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if hasWrapper(trimmed, "array(") {
+		return strings.TrimSpace(trimmed[len("array(") : len(trimmed)-1]), true
+	}
+	return normalize.ArrayElement(trimmed)
 }
 
 // dropsTimeOfDay reports a zone-free timestamp or datetime under a date. Measured

@@ -100,8 +100,8 @@ select nothing are refused.
 
 A column type change that converts values without an error and changes them,
 such as a lower decimal scale or fractional-second precision, a decimal under a
-floating-point type with fewer significant digits, or a timestamp under a date,
-is refused while a row of the
+floating-point type with fewer significant digits, a timestamp under a date, or
+on the PostgreSQL family an array of these, is refused while a row of the
 database the plan reads holds a value the server would round or cut. The up
 file then carries a "-- +ptah check kind=rounded-values" for each such column,
 which migrations up evaluates on the database the file runs on. Removing a

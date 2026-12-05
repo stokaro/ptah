@@ -112,11 +112,12 @@ func TestCondition_HappyPath(t *testing.T) {
 }
 
 // roundTrips are the changes whose loss shows when the converted value is read back
-// in the type the column holds: a number under a floating-point type and a
-// timestamp under a date. Each engine reads the value back in its own domain:
-// PostgreSQL in the held type with no size, MySQL and SQL Server an integer as a
-// decimal wide enough for the float, ClickHouse in the held type with its
-// arguments.
+// in the type the column holds: a number under a floating-point type, a timestamp
+// under a date, and on the PostgreSQL family an array, element by element. Each
+// engine reads the value back in its own domain: PostgreSQL in the held type with
+// no size, MySQL and SQL Server an integer as a decimal wide enough for the float,
+// ClickHouse in the held type with its arguments. An array that removes a zone
+// counts the rows holding an element that is not NULL.
 var roundTrips = []struct {
 	name    string
 	dialect string
@@ -132,12 +133,21 @@ var roundTrips = []struct {
 	{"PostgreSQL a timestamp under a date", "postgres",
 		roundingscan.Change{HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
 		`CAST("c" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST("c" AS date) AS timestamp without time zone)`},
+	{"PostgreSQL an array with a lower scale", "postgres",
+		roundingscan.Change{HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"},
+		`CAST("c" AS numeric[]) IS DISTINCT FROM CAST(CAST("c" AS numeric(8,1)[]) AS numeric[])`},
+	{"PostgreSQL an array with fewer fractional-second digits", "postgres",
+		roundingscan.Change{HeldType: "timestamp(6) without time zone[]", DeclaredType: "timestamp(0)[]", Temporal: true},
+		`CAST("c" AS timestamp without time zone[]) IS DISTINCT FROM CAST(CAST("c" AS timestamp(0)[]) AS timestamp without time zone[])`},
+	{"PostgreSQL an array whose zone goes", "postgres",
+		roundingscan.Change{HeldType: "timestamp with time zone[]", DeclaredType: "timestamp[]", Temporal: true},
+		`cardinality(array_remove("c", NULL)) > 0`},
 	{"CockroachDB a decimal under FLOAT8", "cockroachdb",
 		roundingscan.Change{HeldType: "DECIMAL(20,9)", DeclaredType: "FLOAT8"},
 		`CAST("c" AS DECIMAL) IS DISTINCT FROM CAST(CAST("c" AS FLOAT8) AS DECIMAL)`},
-	{"YugabyteDB a timestamp under a date", "yugabytedb",
-		roundingscan.Change{HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
-		`CAST("c" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST("c" AS date) AS timestamp without time zone)`},
+	{"YugabyteDB an array of timestamps under dates", "yugabytedb",
+		roundingscan.Change{HeldType: "timestamp(6) without time zone[]", DeclaredType: "date[]", Temporal: true},
+		`CAST("c" AS timestamp without time zone[]) IS DISTINCT FROM CAST(CAST("c" AS date[]) AS timestamp without time zone[])`},
 	{"MySQL a decimal under DOUBLE", "mysql",
 		roundingscan.Change{HeldType: "decimal(20,9)", DeclaredType: "DOUBLE"},
 		"`c` <> CAST(CAST(`c` AS DOUBLE) AS DECIMAL(20,9))"},
@@ -189,6 +199,8 @@ func TestCondition_FailurePath(t *testing.T) {
 		{"SQLite a scale", "sqlite", roundingscan.Change{HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
 		{"SQLite fractional seconds", "sqlite", roundingscan.Change{HeldType: "datetime", DeclaredType: "datetime", Temporal: true}},
 		{"Oracle a number under a float", "oracle", roundingscan.Change{HeldType: "NUMBER(20,9)", DeclaredType: "BINARY_DOUBLE"}},
+		{"ClickHouse an array", "clickhouse", roundingscan.Change{HeldType: "Array(Decimal(8, 3))", DeclaredType: "Array(Decimal(8, 1))"}},
+		{"SQL Server an array spelling", "sqlserver", roundingscan.Change{HeldType: "decimal(8,3)[]", DeclaredType: "decimal(8,1)[]"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,6 +226,9 @@ var notTypes = []string{
 	"numeric(8,1",
 	"Nullable(Decimal(8, 1))",
 	"numeric(8.1)",
+	"numeric(8,1)[3]",
+	"numeric(8,1)[",
+	"numeric(8,1)[]x",
 	"",
 }
 
@@ -254,6 +269,8 @@ func TestCastType_HappyPath(t *testing.T) {
 		{"a type not listed", " datetime(6) ", "datetime(6)"},
 		{"trailing words", "timestamp(3) with time zone", "DATETIME(3)"},
 		{"a quoted time zone", "DateTime64(3, 'America/New_York')", "DateTime64(3, 'America/New_York')"},
+		{"an array keeps its brackets", "numeric(8,1)[]", "DECIMAL(8,1)[]"},
+		{"an array of a listed name with words after it", "timestamp(3) with time zone[]", "DATETIME(3)[]"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -302,6 +319,7 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"ClickHouse a time zone", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime64(6, 'UTC')", DeclaredType: "DateTime64(3, 'UTC')", Temporal: true}},
 		{"PostgreSQL a decimal under a float", "postgres", roundingscan.Change{Table: "public.prices", Column: "amount", HeldType: "numeric(20,9)", DeclaredType: "double precision"}},
 		{"MySQL a datetime under a date", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DATE", Temporal: true}},
+		{"CockroachDB an array whose zone goes", "cockroachdb", roundingscan.Change{Table: "public.events", Column: "at", HeldType: "TIMESTAMPTZ[]", DeclaredType: "TIMESTAMP[]", Temporal: true}},
 		{"SQL Server an integer under real", "sqlserver", roundingscan.Change{Table: "prices", Column: "whole", HeldType: "INT", DeclaredType: "REAL"}},
 	}
 	for _, test := range tests {
@@ -349,6 +367,8 @@ func TestCheck_FailurePath(t *testing.T) {
 			`numeric\(20,9\) under float8 converts a number, and the record says a temporal type`},
 		{"a float that keeps every digit", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(15,2)", DeclaredType: "float8"},
 			`numeric\(15,2\) under float8 is not a change that alters a stored value without an error`},
+		{"an array on an engine that reads none", "clickhouse", roundingscan.Change{Table: "prices", Column: "amounts", HeldType: "Array(Decimal(8, 3))", DeclaredType: "Array(Decimal(8, 1))"},
+			`the held type is not a type spelling: "Array\(Decimal\(8, 3\)\)"`},
 		{"a dialect nobody registered", "nosuchdialect", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 			`dialect "nosuchdialect" is not registered`},
 	}
@@ -457,6 +477,8 @@ func TestChanges_ListsEveryScannableRoundingInDiffOrder(t *testing.T) {
 				Rounding: &difftypes.Rounding{Temporal: true, HeldType: "timestamp(6) without time zone", DeclaredType: "timestamp(3)"}},
 			{ColumnName: "day", Changes: map[string]string{"type": "timestamp -> date"},
 				Rounding: &difftypes.Rounding{Temporal: true, HeldType: "timestamp(6) without time zone", DeclaredType: "date"}},
+			{ColumnName: "readings", Changes: map[string]string{"type": "numeric[] -> numeric(8,1)[]"},
+				Rounding: &difftypes.Rounding{HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"}},
 		}},
 	}}
 
@@ -466,6 +488,7 @@ func TestChanges_ListsEveryScannableRoundingInDiffOrder(t *testing.T) {
 		{Table: "public.prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 		{Table: "events", Column: "at", HeldType: "timestamp(6) without time zone", DeclaredType: "timestamp(3)", Temporal: true},
 		{Table: "events", Column: "day", HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
+		{Table: "events", Column: "readings", HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"},
 	})
 }
 
@@ -486,6 +509,11 @@ func TestChanges_HoldsNoneWhereNothingIsRead(t *testing.T) {
 		{"a nil diff", nil, "postgres"},
 		{"Oracle", marked, "oracle"},
 		{"SQLite", marked, "sqlite"},
+		{"a ClickHouse array", &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+			TableName: "prices", ColumnsModified: []difftypes.ColumnDiff{{
+				ColumnName: "amounts", Rounding: &difftypes.Rounding{HeldType: "Array(Decimal(8, 3))", DeclaredType: "Array(Decimal(8, 1))"},
+			}},
+		}}}, "clickhouse"},
 		{"a dialect nobody registered", marked, "nosuchdialect"},
 	}
 	for _, test := range tests {
