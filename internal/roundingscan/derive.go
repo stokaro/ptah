@@ -35,8 +35,10 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // ([typechange.Engine.Loses]), in statement order. The type held is what held
 // answers for the column's first conversion, and the type an earlier
 // statement of the list converts it to for a later one, so a column widened
-// and then narrowed is read as it is narrowed. A change on a dialect that
-// states no condition for its kind is left out, as [Changes] leaves it out.
+// and then narrowed is read as it is narrowed. A dialect that states no
+// condition at all lists nothing. One that states conditions but none for a
+// change's kind, as ClickHouse states none for an array, lists the change, as
+// [Changes] does; [Partition] parts it from the changes a scan reads.
 //
 // It is how a saved plan's statements are read as they will run, whatever
 // records the plan file carries. Each ALTER TABLE is read for the types it
@@ -50,7 +52,7 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // or which values it holds, cannot be told.
 func FromStatements(dialect string, statements []string, held HeldColumn) ([]Change, error) {
 	described, found := platform.Lookup(dialect)
-	if !found || described.Rounding.Decimal == "" && described.Rounding.Temporal == "" {
+	if !found || !states(described.Rounding) {
 		return nil, nil
 	}
 	derivation := derivation{
@@ -148,7 +150,7 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		}
 		d.converted[match] = conversion.Type
 		loss, loses := d.engine.Loses(heldType, conversion.Type)
-		if !loses || template(d.rules, loss) == "" {
+		if !loses {
 			continue
 		}
 		d.changes = append(d.changes, Change{
