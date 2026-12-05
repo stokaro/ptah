@@ -116,11 +116,12 @@ func TestSavedPlanRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
 }
 
-// A caller can hold and edit a plan without decoding it from a file. Verifying
-// the target reads the plan's own statements, so the edited record changes
-// nothing and the newly written row is found. Both execution entry points,
-// called without that verification, compare the recorded type with the ALTER
-// before a scan can incorrectly report that the row fits.
+// A caller can hold and edit a plan without decoding it from a file.
+// Verifying the target reads the plan's own statements, so the edited record
+// changes nothing and the newly written row is found under the type the
+// statement converts to. Execution takes the plan verification returns, whose
+// records are read from the statements, so it does not hold them to the
+// statements again.
 func TestSavedPlanRefusesAnEditedRoundingTypeLive(t *testing.T) {
 	c := qt.New(t)
 	target := postgresServer.scratch(c, "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,3))",
@@ -137,17 +138,10 @@ func TestSavedPlanRefusesAnEditedRoundingTypeLive(t *testing.T) {
 	plan.Roundings[0].DeclaredType = "numeric(8,2)"
 	run(c, target, "INSERT INTO prices VALUES (2, 1234.550)")
 
-	verifyErr := targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime))
-	executeErr := plan.Execute(c.Context(), conn, migrator.MigrationTxModeFile)
-	execution, captureErr := plan.ExecutionPlan(c.Context(), conn, runtime)
+	_, verifyErr := atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)
 
 	c.Assert(verifyErr, qt.ErrorAs, new(*planrefusal.RoundedValuesError))
 	c.Assert(verifyErr, qt.ErrorMatches, `(?s)refusing a type change .*column "amount" of table "public.prices" from numeric\(8,3\) to numeric\(8,1\), where 1 row holds a value .*`)
-	c.Assert(executeErr, qt.ErrorMatches, `plan rounding 1 is not a change the plan records: .*declared type .* differs from the statement's type .*`)
-	c.Assert(captureErr, qt.ErrorMatches, `plan rounding 1 is not a change the plan records: .*declared type .* differs from the statement's type .*`)
-	c.Assert(execution.HasChanges(), qt.IsFalse)
-	c.Assert(read(c, target, "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'prices'::regclass AND attname = 'amount'"), qt.Equals, "numeric(8,3)")
-	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.550,1.500")
 }
 
 // CockroachDB compares bare INT as the width its session chooses, but renders
@@ -237,10 +231,4 @@ func TestEditedApplyRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
-}
-
-// targetErr keeps the error of a plan's target verification, for a test that
-// asserts only whether the target matched the plan.
-func targetErr(_ atlasschema.PlanFile, err error) error {
-	return err
 }
