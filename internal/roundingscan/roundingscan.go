@@ -96,12 +96,16 @@ func recordedLoss(dialect string, change Change) typechange.Loss {
 }
 
 // Changes lists the column type changes of diff that round or cut a value, or
-// remove its time zone, and whose values the descriptor of dialect states a
-// condition for, in the order the comparison lists the tables and each table's
-// columns. A change on an engine that refuses the conversion itself, or that
-// does not enforce a declared size, is left out, and so is a change of an
-// array on an engine whose arrays no condition reads. A nil diff holds none.
-// A temporal change removing a zone is included regardless of its digits.
+// remove its time zone, in the order the comparison lists the tables and each
+// table's columns. A change on an engine whose descriptor states no condition
+// at all is left out: the engine refuses the conversion itself, or does not
+// enforce a declared size. A nil diff holds none. A temporal change removing a
+// zone is included regardless of its digits.
+//
+// A change on an engine whose descriptor states no condition for its kind,
+// such as an array on ClickHouse, is listed too ([Unreadable]):
+// [Policy.Review] warns of it rather than reading its rows, since the server
+// converts its values without an error.
 //
 // On a dialect the registry does not know, the engine of an executable
 // provider, every such change is listed: no descriptor says the engine refuses
@@ -125,13 +129,28 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				DeclaredType: column.Rounding.DeclaredType,
 				Temporal:     column.Rounding.Temporal,
 			}
-			if found && template(described.Rounding, recordedLoss(dialect, change)) == "" {
+			if found && !states(described.Rounding) {
 				continue
 			}
 			changes = append(changes, change)
 		}
 	}
 	return changes
+}
+
+// states reports whether rules state a condition for any kind of change.
+func states(rules descriptor.Rounding) bool {
+	return rules.Decimal != "" || rules.Temporal != "" || rules.RoundTrip != "" || rules.Arrays != ""
+}
+
+// Unreadable reports whether change is one [Changes] lists on dialect whose
+// values no condition reads: the engine's descriptor states conditions, but
+// none for the kind of change, such as an array on ClickHouse. It is false on
+// a dialect the registry does not know, whose changes [Refuse] refuses, and on
+// one whose descriptor states no condition at all.
+func Unreadable(dialect string, change Change) bool {
+	described, found := platform.Lookup(dialect)
+	return found && states(described.Rounding) && template(described.Rounding, recordedLoss(dialect, change)) == ""
 }
 
 // ErrNotAType is the error for a type spelling outside the grammar a condition
@@ -598,22 +617,39 @@ type Policy struct {
 }
 
 // Review refuses changes while a row holds a value they would change, as
-// [Refuse] does, and returns the changes it read the rows of. With Allowed it
-// reads no row, warns of each change and returns none. It is the one decision
-// every command that plans such a change makes, whichever surface asks.
+// [Refuse] does, and returns the changes it read the rows of. A change no
+// condition reads ([Unreadable]) is not read: Review warns of it
+// ([WarnUnread]) and leaves it out of what it returns. With Allowed it reads
+// no row, warns of each change and returns none. It is the one decision every
+// command that plans such a change makes, whichever surface asks.
 func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change) ([]Change, error) {
+	dialect := ""
+	if conn != nil {
+		dialect = conn.Info().Dialect
+	}
 	if p.Allowed {
-		dialect := ""
-		if conn != nil {
-			dialect = conn.Info().Dialect
-		}
 		Warn(ctx, dialect, changes)
 		return nil, nil
 	}
-	if err := Refuse(ctx, conn, changes, p.Request); err != nil {
+	read, unread := partition(dialect, changes)
+	WarnUnread(ctx, dialect, unread)
+	if err := Refuse(ctx, conn, read, p.Request); err != nil {
 		return nil, err
 	}
-	return changes, nil
+	return read, nil
+}
+
+// partition parts changes into those [Refuse] reads and those no condition of
+// dialect reads ([Unreadable]), each in the order changes lists them.
+func partition(dialect string, changes []Change) (read, unread []Change) {
+	for _, change := range changes {
+		if Unreadable(dialect, change) {
+			unread = append(unread, change)
+			continue
+		}
+		read = append(read, change)
+	}
+	return read, unread
 }
 
 // Assertion is one read-only SELECT, on dialect, that answers 1 while no row
@@ -849,6 +885,34 @@ func Warn(ctx context.Context, dialect string, changes []Change) {
 		})
 	}
 	rundiag.Settle(ctx, rundiag.UnscannedRoundings)
+}
+
+// WarnUnread raises, for each change, the run warning that the plan converts
+// it without reading the values the table holds, because no condition of
+// dialect reads such a change ([Unreadable]), and writes the warning before the
+// plan is shown. Without a run it logs the warning.
+func WarnUnread(ctx context.Context, dialect string, changes []Change) {
+	if len(changes) == 0 {
+		return
+	}
+	for _, change := range changes {
+		name := column(change)
+		words := WordingOf(dialect, change)
+		line := fmt.Sprintf("%s changes from %s to %s, which %s, without a scan of the values the table holds, "+
+			"because Ptah has no condition that reads such a change on %s: the server %s",
+			name, change.HeldType, change.DeclaredType, words.Loss, dialect, words.Result)
+		out := rundiag.Stream(ctx)
+		if out == nil {
+			slog.WarnContext(ctx, line)
+			continue
+		}
+		_ = rundiag.Warn(ctx, out, rundiag.UnreadRoundings, rundiag.Record{
+			Key:   name,
+			Line:  line,
+			Attrs: []slog.Attr{slog.String("column", name)},
+		})
+	}
+	rundiag.Settle(ctx, rundiag.UnreadRoundings)
 }
 
 // column names the column of change in a message: `column "price" of table

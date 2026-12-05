@@ -555,11 +555,6 @@ func TestChanges_HoldsNoneWhereNothingIsRead(t *testing.T) {
 		{"a nil diff", nil, "postgres"},
 		{"Oracle", marked, "oracle"},
 		{"SQLite", marked, "sqlite"},
-		{"a ClickHouse array", &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
-			TableName: "prices", ColumnsModified: []difftypes.ColumnDiff{{
-				ColumnName: "amounts", Rounding: &difftypes.Rounding{HeldType: "Array(Decimal(8, 3))", DeclaredType: "Array(Decimal(8, 1))"},
-			}},
-		}}}, "clickhouse"},
 		{"a dialect nobody registered", nil, "nosuchdialect"},
 	}
 	for _, test := range tests {

@@ -857,8 +857,13 @@ uses, such as `Timestamp64(3)`, is not recognized.
 The scan checks fractional digits, including a float under a decimal or an
 integer, significant digits under a floating-point type, the time of day under a
 date and time-zone removal, and on the PostgreSQL family each of them in an
-array. It does not cover an array on ClickHouse, or
-MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)`.
+array. MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)` are not covered.
+
+The scan does not read an array on ClickHouse. The run warns of each such column
+before the plan, names both types and what the server does to the values, and the
+conversion goes ahead. A migration file generated for it carries that comment and no
+check.
+
 The final scan runs under the table lock the engine has, as
 [A change that rounds stored values](#a-change-that-rounds-stored-values) describes.
 Where the engine has none, or the plan holds provider operations, the run warns, and a
