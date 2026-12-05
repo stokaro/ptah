@@ -1760,13 +1760,12 @@ func typeChangeRounding(change, dbRawType, renderedType, dialect string) (forwar
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
-	rounding, rounds := typeEngineOf(dialect).Rounds(before, after)
-	dropsZone := typechange.DropsTimeZone(before, after)
-	if !rounds && !dropsZone {
+	loss, loses := typeEngineOf(dialect).Loses(before, after)
+	if !loses {
 		return nil
 	}
 	return &difftypes.Rounding{
-		Temporal:     rounding.Temporal || dropsZone,
+		Temporal:     loss.Temporal,
 		HeldType:     strings.TrimSpace(before),
 		DeclaredType: strings.TrimSpace(after),
 	}

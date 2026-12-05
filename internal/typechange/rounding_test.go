@@ -124,3 +124,52 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestEngineLoses_HappyPath holds the one recognition of a change that alters a
+// stored value to both of its kinds: fewer digits after the point, and a time zone
+// removed even where the digits stay.
+func TestEngineLoses_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		oldType  string
+		newType  string
+		temporal bool
+	}{
+		{"a decimal's scale", "numeric(8,3)", "numeric(8,1)", false},
+		{"a decimal under an integer", "numeric(8,3)", "integer", false},
+		{"fewer fractional-second digits", "timestamp(6)", "timestamp(0)", true},
+		{"a zone removed with the digits kept", "timestamptz(6)", "timestamp(6)", true},
+		{"an offset removed", "timetz", "time", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			loss, loses := postgresEngine.Loses(test.oldType, test.newType)
+			c.Assert(loses, qt.IsTrue)
+			c.Assert(loss.Temporal, qt.Equals, test.temporal)
+		})
+	}
+}
+
+// TestEngineLoses_FailurePath leaves out each change that keeps every value it
+// holds, and the zero Loss with it.
+func TestEngineLoses_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		oldType string
+		newType string
+	}{
+		{"a wider scale", "numeric(8,1)", "numeric(8,3)"},
+		{"more fractional-second digits", "timestamp(0)", "timestamp(6)"},
+		{"a zone added", "timestamp", "timestamptz"},
+		{"an unrelated type", "text", "varchar(10)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			loss, loses := postgresEngine.Loses(test.oldType, test.newType)
+			c.Assert(loses, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
+}
