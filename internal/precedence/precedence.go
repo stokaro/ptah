@@ -438,6 +438,10 @@ var schemes = map[string]*table{
 	},
 }
 
+// maxTypeNameWords is the most words a name in [clickHouseMultiWordTypes]
+// holds.
+const maxTypeNameWords = 4
+
 // clickHouseMultiWordTypes lists the type names of more than one word that
 // system.data_type_families reports on ClickHouse 24.10 and 26.11, the same
 // 28 on both. Each line stores every one of them in upper case, alone, with
@@ -1495,7 +1499,7 @@ func (r *reader) atom() (operation, bool) {
 				}
 			}
 			r.pos++
-			typ, typed := r.castType(false)
+			typ, typed := r.wordCastType()
 			if !typed {
 				return operation{}, false
 			}
@@ -1552,25 +1556,22 @@ func (r *reader) castOperand(op operation, start int) (operation, bool) {
 	return operation{}, false
 }
 
-// castType reads the type a cast names and returns it as the engine writes it
-// in the string of CAST(x, 'T'): one space between two words, a comma and a
-// space between arguments, and none inside parentheses, so Decimal( 10 , 2 )
-// is Decimal(10, 2). Written after AS, the type runs to the parenthesis that
-// closes the call, which it consumes; written after ::, it is a word and the
-// arguments in parentheses after it. It reports false for a type it does not
+// castType reads the type CAST(x AS T) names and returns it as the engine
+// writes it in the string of CAST(x, 'T'): one space between two words, a
+// comma and a space between arguments, and none inside parentheses, so
+// Decimal( 10 , 2 ) is Decimal(10, 2). The type runs to the parenthesis that
+// closes the call, which it consumes. It reports false for a type it does not
 // read.
-func (r *reader) castType(afterAS bool) (string, bool) {
+func (r *reader) castType() (string, bool) {
 	var typ []token
 	depth := 0
 	for {
 		tok, more := r.peek()
 		switch {
-		case afterAS && depth == 0 && more && tok.kind == kindClose:
+		case depth == 0 && more && tok.kind == kindClose:
 			r.pos++
 			return r.table.typeText(typ)
-		case !afterAS && depth == 0 && len(typ) > 0 && (!more || len(typ) > 1 || tok.kind != kindOpen):
-			return r.table.typeText(typ)
-		case !more, afterAS && depth == 0 && tok.kind == kindComma, !afterAS && len(typ) == 0 && tok.kind != kindWord:
+		case !more, depth == 0 && tok.kind == kindComma:
 			return "", false
 		}
 		switch tok.kind {
@@ -1582,6 +1583,60 @@ func (r *reader) castType(afterAS bool) (string, bool) {
 		typ = append(typ, tok)
 		r.pos++
 	}
+}
+
+// wordCastType reads the type written after :: and returns it as
+// [reader.castType] does. The type is a word, or the words of a name in
+// [table.multiWordTypes], and the arguments in parentheses after it: ClickHouse
+// 24.10 and 26.11 store d::double precision + 1 as
+// CAST(d, 'DOUBLE PRECISION') + 1 and s::char varying(10) as
+// CAST(s, 'CHAR VARYING(10)'). It reports false for a type it does not read.
+func (r *reader) wordCastType() (string, bool) {
+	words := r.typeNameLength()
+	if words == 0 {
+		return "", false
+	}
+	typ := slices.Clone(r.tokens[r.pos : r.pos+words])
+	r.pos += words
+	if tok, more := r.peek(); !more || tok.kind != kindOpen {
+		return r.table.typeText(typ)
+	}
+	depth := 0
+	for {
+		tok, more := r.peek()
+		if !more {
+			return "", false
+		}
+		switch tok.kind {
+		case kindOpen:
+			depth++
+		case kindClose:
+			depth--
+		}
+		typ = append(typ, tok)
+		r.pos++
+		if depth == 0 {
+			return r.table.typeText(typ)
+		}
+	}
+}
+
+// typeNameLength returns how many words at the reader's position name the type
+// of a :: cast: the most that spell a name in [table.multiWordTypes], else the
+// one word there. It returns 0 when no word is there.
+func (r *reader) typeNameLength() int {
+	if tok, more := r.peek(); !more || tok.kind != kindWord {
+		return 0
+	}
+	length := 1
+	words := make([]string, 0, maxTypeNameWords)
+	for i := r.pos; i < len(r.tokens) && len(words) < maxTypeNameWords && r.tokens[i].kind == kindWord; i++ {
+		words = append(words, strings.ToUpper(r.tokens[i].text))
+		if r.table.multiWordTypes[strings.Join(words, " ")] {
+			length = len(words)
+		}
+	}
+	return length
 }
 
 // typeText writes the tokens of a type as [reader.castType] says, a type name
@@ -1964,7 +2019,7 @@ func (r *reader) arguments(name string) (arguments []operation, cast *operation,
 		}
 		arguments = append(arguments, argument)
 		if r.table.casts && len(arguments) == 1 && strings.EqualFold(name, "cast") && r.consumeWord("AS") {
-			typ, typed := r.castType(true)
+			typ, typed := r.castType()
 			if !typed {
 				return nil, nil, false
 			}

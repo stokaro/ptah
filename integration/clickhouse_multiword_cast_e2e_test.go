@@ -14,9 +14,10 @@ import (
 
 // clickHouseMultiWordCastSchema casts to type names of several words in a
 // sorting key, a skipping index and defaults, once in the string of a
-// two-argument CAST, and to a tuple whose element is named by a keyword in
-// double quotes. ClickHouse stores each type name of several words in upper
-// case, and 26.11 quotes the keyword element name where 24.10 writes it bare.
+// two-argument CAST and once with ::, and to a tuple whose element is named
+// by a keyword in double quotes. ClickHouse stores each type name of several
+// words in upper case, and 26.11 quotes the keyword element name where 24.10
+// writes it bare.
 const clickHouseMultiWordCastSchema = "CREATE TABLE casts (\n" +
 	"  id Int32,\n" +
 	"  e Int32,\n" +
@@ -24,6 +25,7 @@ const clickHouseMultiWordCastSchema = "CREATE TABLE casts (\n" +
 	"  v Float64 DEFAULT CAST(e, 'double precision'),\n" +
 	"  p Tuple(x Float64, y UInt32) DEFAULT CAST((e, e) AS Tuple(x double precision, y int unsigned)),\n" +
 	"  s String DEFAULT toString(CAST(tuple(e) AS Tuple(\"select\" Int32))),\n" +
+	"  u Float64 DEFAULT e::double precision + 1,\n" +
 	"  INDEX i CAST(e AS int unsigned) TYPE minmax GRANULARITY 1\n" +
 	") ENGINE = MergeTree\n" +
 	"ORDER BY (id, CAST(e AS Double Precision));\n"
@@ -37,6 +39,7 @@ const clickHouseMultiWordCastSchemaChanged = "CREATE TABLE casts (\n" +
 	"  v Float64 DEFAULT CAST(e, 'double precision'),\n" +
 	"  p Tuple(x Float64, y UInt32) DEFAULT CAST((e, e) AS Tuple(x double precision, y int unsigned)),\n" +
 	"  s String DEFAULT toString(CAST(tuple(e) AS Tuple(\"select\" Int32))),\n" +
+	"  u Float64 DEFAULT e::double precision + 1,\n" +
 	"  INDEX i CAST(e AS int unsigned) TYPE minmax GRANULARITY 1\n" +
 	") ENGINE = MergeTree\n" +
 	"ORDER BY (id, CAST(e AS Double Precision));\n"
@@ -94,6 +97,7 @@ func TestApplyConvergesOnAClickHouseMultiWordCastE2E(t *testing.T) {
 				{
 					"p CAST((e, e), 'Tuple(x DOUBLE PRECISION, y INT UNSIGNED)')",
 					test.wantS,
+					"u CAST(e, 'DOUBLE PRECISION') + 1",
 					"v CAST(e, 'double precision')",
 					"w CAST(e, 'DOUBLE PRECISION')",
 				},
@@ -103,6 +107,7 @@ func TestApplyConvergesOnAClickHouseMultiWordCastE2E(t *testing.T) {
 			c.Assert(changed[0], qt.Not(qt.Contains), "`v`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`p`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`s`")
+			c.Assert(changed[0], qt.Not(qt.Contains), "`u`")
 			c.Assert(changed[1], qt.Equals, synced)
 		})
 	}
