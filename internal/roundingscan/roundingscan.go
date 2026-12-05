@@ -61,6 +61,10 @@ type Change struct {
 	HeldType, DeclaredType string
 	// Temporal reports a temporal type; false reports a number.
 	Temporal bool
+	// Unread reports a conversion whose values this build cannot read
+	// ([difftypes.Rounding.Unread]). [Refuse] refuses it without a query, and
+	// [Check] refuses it as a record.
+	Unread bool
 }
 
 // DropsTimeZone reports whether this conversion removes an offset or an
@@ -127,6 +131,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				HeldType:     column.Rounding.HeldType,
 				DeclaredType: column.Rounding.DeclaredType,
 				Temporal:     column.Rounding.Temporal,
+				Unread:       column.Rounding.Unread,
 			}
 			if found && !states(described.Rounding) {
 				continue
@@ -301,6 +306,10 @@ func spelling(typ string) (string, error) {
 func Check(dialect string, change Change) error {
 	if strings.TrimSpace(change.Table) == "" || strings.TrimSpace(change.Column) == "" {
 		return errors.New("it names no table or column")
+	}
+	if change.Unread {
+		return fmt.Errorf("%s under %s is a conversion whose values this build cannot read", change.HeldType,
+			change.DeclaredType)
 	}
 	held, err := spelling(change.HeldType)
 	if err != nil {
@@ -613,6 +622,9 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	if _, found := platform.Lookup(dialect); !found {
 		return Unread(dialect, changes, request)
 	}
+	if err := unreadConversions(changes, request); err != nil {
+		return err
+	}
 	for _, change := range changes {
 		if err := Check(dialect, change); err != nil {
 			return fmt.Errorf("read the values of %s: %w", column(change), err)
@@ -664,6 +676,35 @@ func Unread(dialect string, changes []Change, request string) error {
 			"an engine whose values Ptah cannot read: %s. No condition reads them, so Ptah cannot tell "+
 			"whether a row holds a value the server would round or cut without an error. %s",
 		dialect, strings.Join(described, "; "), how)}
+}
+
+// unreadConversions refuses the changes marked [Change.Unread] with a
+// [*planrefusal.RoundedValuesError] naming each, and returns nil where none is.
+// No condition reads such a conversion's values, so no row is read.
+func unreadConversions(changes []Change, request string) error {
+	var refused []planrefusal.RoundedValue
+	var described []string
+	for _, change := range changes {
+		if !change.Unread {
+			continue
+		}
+		refused = append(refused, planrefusal.RoundedValue{
+			Table: change.Table, Column: change.Column,
+			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
+		})
+		described = append(described, fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType))
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	how := "Nothing was changed"
+	if request != "" {
+		how += "; ask for the change with " + request
+	}
+	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
+		"refusing a type change from or to a type Ptah reads no values of: %s. One of the two types holds "+
+			"numbers or times, so Ptah cannot tell whether a row holds a value the server would round or cut "+
+			"without an error. %s", strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.

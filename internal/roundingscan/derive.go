@@ -192,12 +192,8 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 			heldType = earlier
 		}
 		d.converted[match] = declared
-		var loss typechange.Loss
-		loses := false
-		if d.own(heldType) && d.own(declared) {
-			loss, loses = d.engine.Loses(heldType, declared)
-		}
-		if !loses && d.unread(heldType, declared) {
+		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
+		if unread {
 			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
 				"so it cannot tell whether the conversion rounds stored values", conversion.Column, conversion.Table,
 				heldType, declared)
@@ -210,38 +206,6 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		})
 	}
 	return nil
-}
-
-// unread reports a conversion between two types that are not one spelling,
-// from or to a type this build reads no values of, where either type holds
-// digits: [typechange.Engine.Loses] answers no loss for it because it cannot
-// read it, not because the values keep their digits. A type that is not one of
-// the dialect's own ([derivation.own]) is read as no values at all, so a domain
-// named number or datetime is not read as the type another dialect gives that
-// name. A conversion between two types that hold no digits, such as text under
-// a JSON type, rounds nothing.
-func (d *derivation) unread(held, declared string) bool {
-	if typeKey(held) == typeKey(declared) {
-		return false
-	}
-	heldOwn, declaredOwn := d.own(held), d.own(declared)
-	digits := heldOwn && d.engine.HoldsDigits(held) || declaredOwn && d.engine.HoldsDigits(declared)
-	read := heldOwn && declaredOwn && d.engine.Reads(held) && d.engine.Reads(declared)
-	return digits && !read
-}
-
-// own reports whether typ begins with one of the dialect's own type names
-// ([descriptor.Rounding.BuiltIns]), compared in lower case, or the dialect
-// lists none. A name [declaredType] kept in its quotes is never one.
-func (d *derivation) own(typ string) bool {
-	if len(d.rules.BuiltIns) == 0 {
-		return true
-	}
-	name := strings.ToLower(strings.TrimSpace(typ))
-	if end := strings.IndexAny(name, " (["); end >= 0 {
-		name = name[:end]
-	}
-	return slices.Contains(d.rules.BuiltIns, name)
 }
 
 // leadingName is the piece token begins a type spelling with: the name it
@@ -262,12 +226,6 @@ func leadingName(dialect string, rules descriptor.Rounding, token lexer.Token) t
 func catalogName(rules descriptor.Rounding, token lexer.Token, name string) bool {
 	quoted := token.Value != "" && strings.ContainsRune("\"`[", rune(token.Value[0]))
 	return !quoted || len(rules.CatalogNames) == 0 || slices.Contains(rules.CatalogNames, name)
-}
-
-// typeKey is a type spelling in lower case with its spaces taken out, so two
-// spellings of one type that differ in nothing else compare equal.
-func typeKey(typ string) string {
-	return strings.Join(strings.Fields(strings.ToLower(typ)), "")
 }
 
 // declaredType is typ, a type a statement converts a column to, as the server

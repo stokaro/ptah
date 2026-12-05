@@ -18,6 +18,9 @@ var (
 	comparisons = descriptortable.New(func(described descriptor.Dialect) descriptor.Comparison {
 		return described.Comparison
 	})
+	roundingBuiltIns = descriptortable.New(func(described descriptor.Dialect) []string {
+		return described.Rounding.BuiltIns
+	})
 	columnFacts = descriptortable.New(func(described descriptor.Dialect) descriptor.Columns {
 		return described.Columns
 	})

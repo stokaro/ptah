@@ -2188,6 +2188,11 @@ type Rounding struct {
 	// DeclaredType is the type the plan converts the column to, as the plan's
 	// statement spells it.
 	DeclaredType string `json:"declared_type"`
+	// Unread reports a conversion whose values Ptah cannot read: one type
+	// holds numbers or times and the other is a type Ptah reads no values of,
+	// such as a PostgreSQL domain. Whether it rounds or cuts a value is not
+	// known, so a plan refuses it unless the rounding was asked for.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // ColumnDiff represents specific property changes within a database column.

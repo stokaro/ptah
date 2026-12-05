@@ -1754,13 +1754,21 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 // typeChangeRounding reads the same type operands as typeChangeNarrows and
 // records the rounding in each direction. A generated rollback needs the
 // reverse answer because values can be inserted after the forward change.
+// The forward conversion is read as a saved plan's statements are
+// ([typechange.Engine.Conversion]): one this build cannot answer for, such as
+// a PostgreSQL domain over a decimal, is recorded Unread, and the apply
+// refuses it rather than let the server convert values nobody read.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
-	return roundingForTypes(before, after, dialect), roundingForTypes(after, before, dialect)
+	forward = roundingForTypes(before, after, dialect)
+	if _, _, unread := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after); unread && forward == nil {
+		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
+	}
+	return forward, roundingForTypes(after, before, dialect)
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
-	loss, loses := typeEngineOf(dialect).Loses(before, after)
+	loss, loses, _ := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after)
 	if !loses {
 		return nil
 	}
