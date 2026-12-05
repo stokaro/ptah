@@ -392,6 +392,56 @@ func TestCompatSchemaApplyReadsTheStatementsOfAnAtlasPlanE2E(t *testing.T) {
 	})
 }
 
+// TestCompatSchemaPlanTestReadsTheStatementsOfAnAtlasPlanE2E runs a plan test
+// case that establishes amount, inserts a row with digits past the narrower
+// type, and applies an Atlas plan another tool wrote that narrows amount and
+// widens it back. The test reads the plan's statements as schema apply does,
+// so the case fails with the refusal and the row is not converted. Run
+// without reading them, the plan rounded the row and the case failed on the
+// value it read back instead.
+func TestCompatSchemaPlanTestReadsTheStatementsOfAnAtlasPlanE2E(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	files := map[string]string{
+		"snapshots/v1.sql":      pricesTable + ";\n",
+		"plans/narrow.plan.hcl": atlasPlan,
+		"narrow.plan.test.hcl":  planTestCase,
+	}
+	for name, content := range files {
+		c.Assert(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600), qt.IsNil)
+	}
+
+	tested := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "plan", "test", "--dev-url",
+		postgresServer.scratch(c), dir)
+
+	c.Assert(tested.ExitCode, qt.Equals, 1, outcome(tested))
+	c.Assert(tested.Stdout, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1), where 1 row holds`)
+	c.Assert(tested.Stdout, qt.Not(qt.Contains), "1234.600")
+}
+
+// planTestCase establishes prices, inserts a row narrowing amount would round,
+// applies the Atlas plan and reads the row back.
+const planTestCase = `test "plan" "narrow" {
+  schema {
+    url = "file://snapshots/v1.sql"
+  }
+
+  exec {
+    sql = "INSERT INTO prices VALUES (1, 1234.567)"
+  }
+
+  apply {
+    url = "file://plans/narrow.plan.hcl"
+  }
+
+  exec {
+    sql    = "SELECT amount::text FROM prices"
+    output = "1234.567"
+  }
+}
+`
+
 // TestSchemaApplyReadsSQLEditedBeforeItRunsE2E applies a schema that adds a
 // column, with an editor that appends a statement narrowing amount, over a row
 // with digits past the narrower type. The plan converts no type, so its own
