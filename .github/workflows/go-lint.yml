@@ -372,10 +372,10 @@ jobs:
           category: ptah-lint
 
       # This step installs golangci-lint for the job and puts it on PATH. Every
-      # later step runs that binary with install-mode: none. A second install
-      # unpacks the archive over the binary, and when a process of the step
-      # before still holds it, tar fails with "Text file busy" and the job has
-      # to run again from the start.
+      # later Golint step runs that binary with install-mode: none. A second
+      # install unpacks the archive over the binary, and when a process still
+      # holds it, tar fails with "Text file busy" and the job has to run again
+      # from the start.
       - name: Golint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -488,11 +488,9 @@ jobs:
           install-mode: none
           working-directory: sqlsyntax
 
-  # The selftests break a gate's rule in a throwaway copy of the tree and
-  # require the gate to notice. They read no lint result and are the longest
-  # checks of this workflow: the architecture boundaries selftest type-checks
-  # the whole module once for each defect it plants. So they run beside
-  # ptah-go-lint, on a runner of their own.
+  # The selftests read no lint result, and the architecture boundaries selftest
+  # type-checks the module once for each tree it has the gate judge. So they run
+  # beside ptah-go-lint, on a runner of their own.
   go-lint-selftests:
     name: ptah-go-lint-selftests
     needs: scope
@@ -629,7 +627,8 @@ jobs:
       # G115 findings were sitting in Windows-only source when this step was
       # added, every one an unchecked narrowing into a structure the Windows
       # API reads. This step installs golangci-lint for the job, and every later
-      # step runs that binary with install-mode: none, as in the Ubuntu job.
+      # Golint step runs that binary with install-mode: none, as in the Ubuntu
+      # job.
       - name: Golint
         uses: golangci/golangci-lint-action@v9
         with:

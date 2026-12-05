@@ -358,10 +358,12 @@ check.
    today. A rule that lands at zero is enforced outright; one that does not
    becomes a ratchet.
 3. Add both cases to `scripts/check-architecture-boundaries-selftest.sh`: a
-   defect the gate must refuse, and — where the rule could plausibly misfire —
-   the shape it must **not** refuse. The existing false-positive control is a
-   doc comment naming the type, which is what a spelling-based check gets
-   wrong.
+   defect the gate must refuse, with the message that names the rule, and —
+   where the rule could plausibly misfire — the shape it must **not** refuse.
+   The message is what shows the rule refused the defect: a defect that does
+   not compile is refused too, by every rule at once. The existing
+   false-positive control is a doc comment naming the type, which is what a
+   spelling-based check gets wrong.
 4. Name the property and its evidence in the invariant table above.
 
 A gate without step 3 is not accepted. That is the rule #1344 sets and the

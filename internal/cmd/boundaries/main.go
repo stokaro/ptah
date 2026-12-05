@@ -36,6 +36,8 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
 	"maps"
 	"os"
@@ -43,6 +45,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -336,6 +339,7 @@ func relative(path string) string {
 
 // measure loads every package in the module and answers each rule.
 func measure(root string) ([]ruleReport, error) {
+	declarations := &declarationFiles{root: root + string(filepath.Separator), files: make(map[string]bool)}
 	config := &packages.Config{
 		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
@@ -343,13 +347,14 @@ func measure(root string) ([]ruleReport, error) {
 		// Tests are excluded on purpose. A test may legitimately build a source
 		// description to feed the stage under test; the rule is about what the
 		// production path does.
-		Tests: false,
+		Tests:     false,
+		ParseFile: declarations.parse,
 	}
 	loaded, err := packages.Load(config, "./...")
 	if err != nil {
 		return nil, fmt.Errorf("load packages: %w", err)
 	}
-	if packages.PrintErrors(loaded) > 0 {
+	if declarations.printErrors(loaded) > 0 {
 		return nil, fmt.Errorf("packages failed to load")
 	}
 
@@ -579,4 +584,69 @@ func indent(found []finding) string {
 		lines = append(lines, "    "+item.Package+" "+item.Detail)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// declarationFiles parses the files of every dependency without their
+// function bodies.
+//
+// The rules read the syntax and types of the module's own packages only. A
+// dependency is type-checked so that the module's packages can be, and that
+// takes its declarations and never its function bodies. Skipping the bodies
+// takes about 40 percent off the CPU time of a run. A file under the module's
+// directory is parsed as packages.Load parses it by default.
+type declarationFiles struct {
+	root  string
+	mu    sync.Mutex
+	files map[string]bool
+}
+
+// parse is the packages.Config ParseFile hook.
+func (d *declarationFiles) parse(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
+	if strings.HasPrefix(filename, d.root) {
+		return parser.ParseFile(fset, filename, src, parser.AllErrors|parser.ParseComments)
+	}
+	file, err := parser.ParseFile(fset, filename, src, parser.AllErrors|parser.SkipObjectResolution)
+	if file == nil {
+		return file, err
+	}
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok {
+			function.Body = nil
+		}
+	}
+	d.mu.Lock()
+	d.files[filename] = true
+	d.mu.Unlock()
+	return file, err
+}
+
+// printErrors prints and counts the load errors, as packages.PrintErrors does,
+// except the type errors of a package parsed without its function bodies.
+// Removing the bodies draws such errors by itself: an import that only a body
+// uses is unused, and an init or generic function has no body. A dependency
+// compiles wherever the module does, so it has no type error of its own to
+// report. Its list and parse errors still count.
+//
+// The package is matched by its file names rather than by an error's position,
+// because a //line directive moves the position into a file the type checker
+// never parsed, such as the Ragel source of a generated scanner.
+func (d *declarationFiles) printErrors(loaded []*packages.Package) int {
+	count := 0
+	packages.Visit(loaded, nil, func(pkg *packages.Package) {
+		for _, loadErr := range pkg.Errors {
+			if loadErr.Kind == packages.TypeError && d.declarationsOnly(pkg) {
+				continue
+			}
+			fmt.Fprintln(os.Stderr, loadErr)
+			count++
+		}
+	})
+	return count
+}
+
+// declarationsOnly reports whether pkg was parsed without its function bodies.
+func (d *declarationFiles) declarationsOnly(pkg *packages.Package) bool {
+	return len(pkg.Syntax) > 0 && !slices.ContainsFunc(pkg.Syntax, func(file *ast.File) bool {
+		return !d.files[pkg.Fset.File(file.FileStart).Name()]
+	})
 }
