@@ -2,7 +2,8 @@
 // declaration leaves to the server: the table's default collation, and the
 // collation of each column that names none. It also names the type the server
 // stores a character column of the binary character set as, since that
-// character set is what decides it. Two owner services read the resolution, so
+// character set is what decides it, and the spelling the catalog reports for
+// an ENUM or SET type declared in another one. Two owner services read the resolution, so
 // the two sides of a comparison resolve one way: dialect/mysql/mysqlprepare
 // resolves the declaration a comparison plans toward, and the creation
 // projection in dialect/mysql/mysqlconvert predicts what a read of a table
@@ -47,8 +48,10 @@ type Server struct {
 // Stored maps each column the server stores under another type than the
 // declared one to that type: a character type with the binary character set
 // is stored as the binary type of the same length, `varchar(10) CHARACTER SET
-// binary` as varbinary(10) and `text CHARACTER SET binary` as blob. It is nil
-// where no column is stored so.
+// binary` as varbinary(10) and `text CHARACTER SET binary` as blob. An ENUM or
+// SET type the catalog spells another way than the declaration is stored as
+// that spelling: `ENUM("ok", 'x')` as enum('ok','x'). It is nil where no
+// column is stored so.
 type Table struct {
 	Default   string
 	Inherited map[string]string
@@ -229,8 +232,16 @@ var binaryTypes = map[string]string{
 
 // storedType is the binary type field is stored as where it declares a
 // character type with the binary character set, keeping the declared
-// arguments, and empty elsewhere.
+// arguments, the catalog's spelling of an ENUM or SET type where the
+// declaration spells it another way ([mysqlenum.Spelling]), and empty
+// elsewhere.
 func (f facts) storedType(field schemamodel.Field) (string, error) {
+	if spelled, listed := mysqlenum.Spelling(field.Type); listed {
+		if spelled == field.Type {
+			return "", nil
+		}
+		return spelled, nil
+	}
 	name, collated := collatedType(field.Type, f.collated)
 	binary, mapped := binaryTypes[name]
 	if !collated || !mapped {

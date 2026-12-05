@@ -1634,9 +1634,11 @@ func columnTypeChange(
 // storedAs reports whether the current column's type is the type the target
 // stores the declared column as. A read of a server reports that type, and a
 // side projected from a document reports the declared one, so the comparison
-// accepts either.
+// accepts either. The two are one type where they read as one size, or where
+// they are spelled alike to the byte: the values of an ENUM or SET list are
+// compared as written, since a value whose case changed is another value.
 func storedAs(stored, current, dialect string) bool {
-	return stored != "" && typeEngineOf(dialect).Same(current, stored)
+	return stored != "" && (stored == strings.TrimSpace(current) || typeEngineOf(dialect).Same(current, stored))
 }
 
 // nationalCharMatchesCatalog recognizes the fixed-width CHAR column a server

@@ -163,6 +163,34 @@ func TestPrepareTables_NamesTheStoredBinaryTypes(t *testing.T) {
 	}
 }
 
+// TestPrepareTables_NamesTheCatalogSpellingOfAList names the type the catalog
+// reports for an ENUM or SET column declared in another spelling, such as the
+// one an Atlas HCL schema writes. A list declared in the catalog's spelling,
+// and one followed by an attribute the spelling does not read, are stored as
+// declared.
+func TestPrepareTables_NamesTheCatalogSpellingOfAList(t *testing.T) {
+	for _, target := range []string{"mysql", "mariadb"} {
+		t.Run(target, func(t *testing.T) {
+			c := qt.New(t)
+			fields := []schemamodel.Field{
+				{Name: "hcl", Type: `enum("ok","x")`},
+				{Name: "spaced", Type: "SET('a', 'b')"},
+				{Name: "quoted", Type: `ENUM("it's", 'e\\f')`},
+				{Name: "catalog", Type: "enum('ok','x')"},
+				{Name: "attribute", Type: "enum('ok', 'x') NOT NULL"},
+			}
+
+			table := prepared(c, target, charsetTable("utf8mb4", ""), fields, nil)
+
+			c.Assert(table.StoredTypes, qt.DeepEquals, map[string]string{
+				"hcl":    "enum('ok','x')",
+				"spaced": "set('a','b')",
+				"quoted": `enum('it''s','e\\f')`,
+			})
+		})
+	}
+}
+
 // TestPrepareTables_ReadsWhatTheServerAliasNames resolves utf8 through the
 // alias the read reports, and through the target descriptor's where the read
 // reports none.

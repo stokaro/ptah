@@ -28,7 +28,9 @@ type Service struct{}
 // [schemapreparation.Table.DefaultCollation] set where the declaration leaves
 // the collation to the server and the server's defaults decide it, and
 // [schemapreparation.Table.StoredTypes] set for each character column of the
-// binary character set, which the server stores as a binary type.
+// binary character set, which the server stores as a binary type, and for each
+// ENUM or SET column whose type the catalog spells another way, such as
+// enum('a','b') for a declared ENUM("a", "b").
 //
 // A table's default collation is the one it names, or the default collation of
 // the character set it names. A column of a type that holds a collation, which

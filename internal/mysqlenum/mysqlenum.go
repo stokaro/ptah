@@ -1,9 +1,11 @@
 // Package mysqlenum reads the values of a MySQL-family ENUM column type, such
 // as enum('a','b'), the members of a SET column type, such as set('a','b'),
-// and the character set and collation such a type names after its list. The
-// MySQL catalog reader reads a column type the server reports with it, and the
-// renderer reads a column type a schema declares, such as the one an Atlas HCL
-// schema writes as enum("a", "b"), so both read a value the same way.
+// the character set and collation such a type names after its list, and the
+// spelling the server's catalog reports for such a type. The MySQL catalog
+// reader reads a column type the server reports with it, and the renderer and
+// the comparison read a column type a schema declares, such as the one an
+// Atlas HCL schema writes as enum("a", "b"), so each reads a value the same
+// way.
 package mysqlenum
 
 import (
@@ -29,7 +31,7 @@ import (
 // reads it.
 func Values(columnType string) []string {
 	values, _ := literals(columnType, "enum")
-	return values
+	return withoutEmpty(values)
 }
 
 // SetValues reads the members of a SET column type, such as set('a','b'), as
@@ -37,7 +39,46 @@ func Values(columnType string) []string {
 // no members.
 func SetValues(columnType string) []string {
 	values, _ := literals(columnType, "set")
-	return values
+	return withoutEmpty(values)
+}
+
+// Spelling is an ENUM or SET column type as the server's catalog reports it,
+// and true: the keyword in lower case, then the list, each value in single
+// quotes with each quote and each backslash in it doubled, and the values
+// separated by commas alone. The order and the case of the values are kept,
+// and so is an empty value. Measured on MySQL 26.10 and MariaDB 12.3, the
+// declared type ENUM("ok", 'x') is reported as enum('ok','x'), and the value
+// e\f, written 'e\\f', as 'e\\f'. A type whose list [Values] and [SetValues]
+// do not read, or that names anything after its list, is "" and false.
+func Spelling(columnType string) (string, bool) {
+	keyword := "enum"
+	values, attributes := literals(columnType, keyword)
+	if values == nil {
+		keyword = "set"
+		values, attributes = literals(columnType, keyword)
+	}
+	if values == nil || attributes != "" {
+		return "", false
+	}
+	quoted := make([]string, len(values))
+	for i, value := range values {
+		quoted[i] = "'" + catalogEscapes.Replace(value) + "'"
+	}
+	return keyword + "(" + strings.Join(quoted, ",") + ")", true
+}
+
+// catalogEscapes are the escapes the catalog writes inside a value's quotes.
+var catalogEscapes = strings.NewReplacer(`\`, `\\`, "'", "''")
+
+// withoutEmpty is values without the empty ones.
+func withoutEmpty(values []string) []string {
+	var kept []string
+	for _, value := range values {
+		if value != "" {
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }
 
 // Charset reads the character set and the collation an ENUM or SET column type
@@ -81,8 +122,9 @@ func unquoted(name string) string {
 }
 
 // literals reads the list of string literals of the column type keyword(...),
-// up to the parenthesis that closes it, and returns the text after that
-// parenthesis without the spaces around it.
+// empty ones included, up to the parenthesis that closes it, and returns the
+// text after that parenthesis without the spaces around it. A list that holds
+// no literal reads as nil.
 func literals(columnType, keyword string) (values []string, attributes string) {
 	if len(columnType) < len(keyword) || !strings.EqualFold(columnType[:len(keyword)], keyword) {
 		return nil, ""
@@ -107,9 +149,7 @@ func literals(columnType, keyword string) (values []string, attributes string) {
 			if !read {
 				return nil, ""
 			}
-			if value != "" {
-				values = append(values, value)
-			}
+			values = append(values, value)
 			i = end
 		default:
 			return nil, ""
