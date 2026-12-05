@@ -952,6 +952,14 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// recomputed locally, so those plans rely on the rehearsal gate. The
 		// fingerprint shape is not a security boundary — the derivation is public
 		// — so it only ever adds a check, never removes one.
+		// The Atlas plan format has no place for the request to round stored
+		// values, so an HCL plan takes it from this run, as the plan's rounding
+		// review below does. Without it the statements' type changes are read
+		// as a plan saved without the request, and PTAH_ALLOW_VALUE_ROUNDING=1
+		// cannot apply an HCL plan that rounds.
+		if planFormat == atlasschema.PlanFormatHCL {
+			plan.ValueRoundingAllowed = policy.AllowValueRounding
+		}
 		if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
 			if plan, err = atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, opts.runtime); err != nil {
 				return "", err
