@@ -1069,6 +1069,14 @@ func (o migrateUpOutcome) err() error {
 		if postErr, ok := errors.AsType[*migrator.PostMigrationCheckFailedError](o.runErr); ok {
 			return fmt.Errorf("error running migrations: %w", postErr)
 		}
+		// A check evaluated again where the body converts its column fails
+		// inside the body, and the run records the migration as failed. The
+		// whole text says so, and why a check that held at the start fails;
+		// the precondition refusal below writes no revision row and says
+		// neither.
+		if _, failed := errors.AsType[*migrator.FailedMigrationError](o.runErr); failed {
+			return fmt.Errorf("error running migrations: %w", o.runErr)
+		}
 		if checkErr, ok := errors.AsType[*migrator.CheckFailedError](o.runErr); ok {
 			// Use the waiver's shared kind recognition so every check naming
 			// --allow-value-rounding avoids advice to skip every other check too.

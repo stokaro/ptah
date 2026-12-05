@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/dbschema"
 	"ptah.run/internal/migratorext/builtin"
+	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/migration/migrator"
 )
@@ -25,7 +26,19 @@ import (
 // [dbschema.DatabaseConnection.WithStoredValuesKept]. That session refuses a
 // statement it cannot read, and the whole batch is read first, so such a
 // statement refuses the batch before any of it is sent.
-func applyUnits(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrator.MigrationTxMode, units []renderer.Fragment) error {
+//
+// rescan reads the rows of the batch's value-changing column type changes
+// again where the batch runs, under the engine's scan lock, so no row written
+// after that read reaches the statement that converts its column; see
+// [roundingscan.Rescan.Run]. A batch with such a change runs on one pinned
+// session, which the lock, the read and the statements share.
+func applyUnits(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	mode migrator.MigrationTxMode,
+	units []renderer.Fragment,
+	rescan roundingscan.Rescan,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -47,34 +60,50 @@ func applyUnits(ctx context.Context, conn *dbschema.DatabaseConnection, mode mig
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return err
 		}
-		return executeUnitBatch(ctx, session, mode, prepared, statements)
+		if len(rescan.Changes) == 0 {
+			return executeUnitBatch(ctx, session, mode, prepared, statements, rescan)
+		}
+		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
+			return executeUnitBatch(ctx, pinned, mode, prepared, statements, rescan)
+		})
 	})
 }
 
-// executeUnitBatch sends the validated batch on conn under mode.
+// executeUnitBatch sends the validated batch on conn under mode, reading the
+// rows of rescan's changes where the batch runs them; see [applyUnits].
 func executeUnitBatch(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	mode migrator.MigrationTxMode,
 	prepared []renderer.Fragment,
 	statements []string,
+	rescan roundingscan.Rescan,
 ) error {
+	run := func(ctx context.Context, exec catalog.SchemaExecutor, from, to int) error {
+		return executeApplyRange(ctx, exec, prepared, statements, from, to)
+	}
+	// A provider's executor runs the batch as one dispatch, so no lock
+	// statement can stand between its units.
+	scanned := statements
+	if _, provided := conn.Writer().(dbschema.UnitExecutor); provided {
+		scanned = nil
+	}
 	switch mode {
 	case migrator.MigrationTxModeNone:
-		return executeApplyUnits(ctx, conn.Writer(), prepared, statements)
+		return rescan.Run(ctx, conn, nil, scanned, len(prepared), run)
 	case migrator.MigrationTxModeFile, migrator.MigrationTxModeAll:
 		if !sqliterebuild.OpensTransaction(conn) {
 			// A server that refuses a schema statement inside a transaction
 			// runs the batch without one in every mode, native units as well
 			// as SQL; the SQL path reaches the same answer through
 			// sqliterebuild.BeginTransaction.
-			return executeApplyUnits(ctx, conn.Writer(), prepared, statements)
+			return rescan.Run(ctx, conn, nil, scanned, len(prepared), run)
 		}
 		tx, err := beginUnitTransaction(ctx, conn, statements)
 		if err != nil {
 			return fmt.Errorf("begin schema apply transaction: %w", err)
 		}
-		if err := executeApplyUnits(ctx, tx, prepared, statements); err != nil {
+		if err := rescan.Run(ctx, conn, tx, scanned, len(prepared), run); err != nil {
 			if rollbackErr := tx.Rollback(); rollbackErr != nil {
 				return errors.Join(err, rollbackErr)
 			}
@@ -151,6 +180,28 @@ func validateApplyUnits(ctx context.Context, executor catalog.SchemaExecutor, un
 		return fmt.Errorf("%w: executor does not support native operations", ptaherr.ErrUnsupportedFeature)
 	}
 	return ctx.Err()
+}
+
+// executeApplyRange runs units [from, to) of a batch, whose statements are
+// statements (nil for a native batch), and reports a failed statement at its
+// position in the whole batch.
+func executeApplyRange(
+	ctx context.Context,
+	executor catalog.SchemaExecutor,
+	units []renderer.Fragment,
+	statements []string,
+	from, to int,
+) error {
+	var part []string
+	if statements != nil {
+		part = statements[from:to]
+	}
+	err := executeApplyUnits(ctx, executor, units[from:to], part)
+	if failure, ok := errors.AsType[*migrator.MigrationExecutionError](err); ok && (from > 0 || to < len(units)) {
+		failure.StatementIndex += from
+		failure.Total = len(units)
+	}
+	return err
 }
 
 func executeApplyUnits(ctx context.Context, executor catalog.SchemaExecutor, units []renderer.Fragment, statements []string) error {

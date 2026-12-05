@@ -1731,8 +1731,13 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 	err := r.migrator.MigrateDownDerived(cmd.Context(), migrator.DerivedRollback{
 		TargetVersion: r.targetVersion,
 		Versions:      r.derivedFor,
+		// The apply runs under the migration lock, after the applied
+		// migrations were read again. Apply reads the rows of each column it
+		// narrows again right before the conversion, under the engine's table
+		// lock: the planning found no value it would change, and a row written
+		// while the prompt waited can hold one.
 		Apply: func(ctx context.Context) error {
-			return applyDerivedPlan(ctx, r.conn, r.derivedPlan)
+			return r.derivedPlan.Apply(ctx, r.conn)
 		},
 	}, r.preflightHook)
 	if _, stale := errors.AsType[*migrator.StaleDerivedRollbackError](err); stale {
@@ -1740,40 +1745,6 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 			err, typedCommand(cmd), planFlag)
 	}
 	return err
-}
-
-// applyDerivedPlan runs the derived statements, stopping at the first that
-// fails.
-//
-// It runs under the migration lock, after the applied migrations were read
-// again, so it first reads again the rows of each column type change that
-// keeps fewer digits after the point: the planning found no value it would
-// change, and a row written while the prompt waited can hold one. Without
-// this read the ALTER rounds that row, and the rollback reports success.
-//
-// The statements go through the connection's schema writer, as every other
-// schema statement of a migration does. A connection an executable provider
-// serves exposes no database/sql operations, so a statement sent through
-// ExecContext is refused there before it reaches the provider. The plan is
-// Ptah's, not a file the user wrote, so it runs on a session that refuses a
-// statement that would change a value to fit its column, as `schema apply`
-// does; see [dbschema.DatabaseConnection.WithStoredValuesKept].
-func applyDerivedPlan(ctx context.Context, conn *dbschema.DatabaseConnection, plan shadow.DynamicRollbackPlan) error {
-	if err := plan.RefuseRoundedValues(ctx, conn); err != nil {
-		return err
-	}
-	statements := plan.Statements
-	return conn.WithStoredValuesKept(ctx, func(session *dbschema.DatabaseConnection) error {
-		if err := session.PreflightStoredValues(statements); err != nil {
-			return fmt.Errorf("apply derived rollback statements: %w", err)
-		}
-		for _, statement := range statements {
-			if err := session.Writer().ExecuteSQL(ctx, statement); err != nil {
-				return fmt.Errorf("apply derived rollback statement %q: %w", statement, err)
-			}
-		}
-		return nil
-	})
 }
 
 // rollbackExecution is everything either rollback strategy needs.

@@ -102,10 +102,24 @@ and refuses before changing the column. Shadow rollback verification uses the
 same rounding choice as the target, including on both compatibility output
 paths. A down file with no check gains none at execution. A rollback derived
 with `--plan` executes no down file; it reads the rows of each column it
-narrows before it shows the plan and again right before the statements, and
-refuses while a row would change, under the same rounding choice.
+narrows before it shows the plan and again right before the statement that
+converts it, and refuses while a row would change, under the same rounding
+choice.
 
-A failed precondition writes **no revision row**. Checks run before the migration's
+A check of kind `rounded-values` or `time-zone-loss` is evaluated a second time
+where the body converts the column it names, under a table lock that keeps
+writers out until the conversion has run, so a row written after the first
+evaluation cannot reach the conversion unread. PostgreSQL and SQL Server take
+the lock at the start of the migration's transaction, or in a transaction of
+the converting statement's own when the file runs without one. MySQL and
+MariaDB take `LOCK TABLES ... WRITE` around the converting statement alone.
+CockroachDB, YugabyteDB and ClickHouse have no such lock: the check is
+evaluated again right before the statement without one, and the run warns,
+naming each table and the reason.
+
+A failed precondition writes **no revision row**, unless it fails only at the
+second evaluation above, which runs with the body and is recorded as a failed
+migration. Checks run before the migration's
 bookkeeping row is created, so a blocked migration is recorded as never
 started rather than as dirty: the revision table is left byte-identical, and
 `migrations status` keeps reporting the previous version with the blocked

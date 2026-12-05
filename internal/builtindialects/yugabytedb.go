@@ -255,5 +255,9 @@ func yugabyteDB() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// YugabyteDB's LOCK takes ACCESS SHARE alone unless a cluster enables
+		// table-level locks (enable_object_locking_for_table_locks), which is
+		// off by default; no mode it takes keeps a writer out.
+		ScanLock: descriptor.ScanLock{Absent: "YugabyteDB takes no table lock that keeps writers out unless the cluster enables table-level locks"},
 	}
 }

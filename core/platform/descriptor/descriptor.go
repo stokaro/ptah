@@ -396,6 +396,11 @@ type Dialect struct {
 	// Savepoint is how the engine spells a savepoint inside a transaction;
 	// see savepoint.go. The zero value is an engine with no savepoint.
 	Savepoint Savepoint `json:"savepoint,omitzero"`
+
+	// ScanLock is how the engine keeps writers out of a table between the
+	// last read of its rows for a [Rounding] change and the statement that
+	// converts the column; see scanlock.go. internal/roundingscan reads it.
+	ScanLock ScanLock `json:"scan_lock,omitzero"`
 }
 
 // DevRealm states how Ptah names the dev database a connection selected and
@@ -628,6 +633,7 @@ func (d Dialect) validate() error {
 		d.validateRevisionTable,
 		d.validateAllPrivileges,
 		d.validateRounding,
+		d.validateScanLock,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
