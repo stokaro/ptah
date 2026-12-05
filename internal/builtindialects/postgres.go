@@ -188,7 +188,7 @@ func postgres() descriptor.Dialect {
 		// Measured on PostgreSQL 18.6: ALTER COLUMN TYPE rounds numeric, money,
 		// timestamp, timestamptz, time, timetz and interval to the new digits, and
 		// numeric under an integer, and succeeds.
-		Rounding: postgresFamilyRounding,
+		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			// A bare name folds to lower case and a quoted one keeps its case,
@@ -462,3 +462,39 @@ var postgresFamilyRounding = descriptor.Rounding{
 	// Measured on PostgreSQL 19, dec(8,1) stores numeric(8,1).
 	Synonyms: map[string]string{"dec": "numeric"},
 }
+
+// postgresRounding is postgresFamilyRounding with PostgreSQL's own type
+// names. A domain can take any name, Oracle's number or MySQL's datetime
+// among them, so a type outside these names is the user's, and a conversion
+// from or to one that holds digits is refused rather than read by the
+// built-in it is named like. Measured on PostgreSQL 19, ALTER COLUMN amount
+// TYPE number over a domain number AS numeric(8,1) stores 1234.567 as 1234.6.
+// CockroachDB names its types differently (STRING, BYTES, and a built-in
+// GEOMETRY) and keeps the family rules without the list.
+var postgresRounding = func() descriptor.Rounding {
+	rounding := postgresFamilyRounding
+	rounding.BuiltIns = postgresBuiltIns
+	rounding.CatalogNames = postgresCatalogNames
+	return rounding
+}()
+
+// postgresCatalogNames are the names pg_type holds for PostgreSQL's built-in
+// types, which a quoted type name may be.
+var postgresCatalogNames = []string{
+	"bool", "bytea", "char", "name", "int8", "int2", "int4", "text", "oid", "json", "xml", "point", "lseg",
+	"path", "box", "polygon", "line", "float4", "float8", "circle", "money", "macaddr", "macaddr8", "inet",
+	"cidr", "bpchar", "varchar", "date", "time", "timestamp", "timestamptz", "interval", "timetz", "bit",
+	"varbit", "numeric", "uuid", "tsvector", "tsquery", "jsonb", "jsonpath", "pg_lsn", "pg_snapshot",
+	"txid_snapshot", "int4range", "numrange", "tsrange", "tstzrange", "daterange", "int8range",
+	"int4multirange", "nummultirange", "tsmultirange", "tstzmultirange", "datemultirange", "int8multirange",
+	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator", "regconfig", "regdictionary",
+	"regnamespace", "regrole", "regcollation", "xid", "xid8", "cid", "tid",
+}
+
+// postgresBuiltIns are the names a PostgreSQL type begins with: the catalog
+// names, and the names the grammar reads unquoted, such as integer, double
+// precision and timestamp with time zone.
+var postgresBuiltIns = append(append([]string(nil), postgresCatalogNames...),
+	"bigint", "boolean", "character", "dec", "decimal", "double", "float", "int", "integer", "national",
+	"nchar", "real", "smallint",
+)

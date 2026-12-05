@@ -52,6 +52,13 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			want: []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
 		},
 		{
+			name:       "a PostgreSQL type quoted with its catalog name",
+			dialect:    "postgres",
+			statements: []string{`ALTER TABLE prices ALTER COLUMN amount TYPE "numeric"(8,1)`},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
 			name:    "a column widened, then narrowed below what it held",
 			dialect: "postgres",
 			statements: []string{
@@ -545,6 +552,14 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, so it cannot tell whether the conversion rounds stored values`},
 		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price",
 			`statement 1 of the plan converts column amount of table prices from price to numeric\(8,1\), a type this build reads no values of, .*`},
+		{"a PostgreSQL domain named like Oracle's number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE number", "numeric(8,3)",
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to number, a type this build reads no values of, .*`},
+		{"a PostgreSQL domain named like MySQL's datetime", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE datetime", "timestamp(6) without time zone",
+			`statement 1 of the plan converts column amount of table prices from timestamp\(6\) without time zone to datetime, a type this build reads no values of, .*`},
+		{"a PostgreSQL domain quoted as float", "postgres", `ALTER TABLE prices ALTER COLUMN amount TYPE "float"`, "numeric(8,3)",
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to "float", a type this build reads no values of, .*`},
+		{"a PostgreSQL column of a domain named number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "number",
+			`statement 1 of the plan converts column amount of table prices from number to numeric\(8,1\), a type this build reads no values of, .*`},
 		{"a ClickHouse decimal under Dynamic", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Dynamic", "Decimal(8, 3)",
 			`statement 1 of the plan converts column amount of table prices from Decimal\(8, 3\) to Dynamic, a type this build reads no values of, .*`},
 		{"a SQL Server type this build does not know", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount sql_variant", "decimal(8,3)",

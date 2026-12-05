@@ -3,6 +3,7 @@ package roundingscan
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -191,8 +192,12 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 			heldType = earlier
 		}
 		d.converted[match] = declared
-		loss, loses := d.engine.Loses(heldType, declared)
-		if !loses && unread(d.engine, heldType, declared) {
+		var loss typechange.Loss
+		loses := false
+		if d.own(heldType) && d.own(declared) {
+			loss, loses = d.engine.Loses(heldType, declared)
+		}
+		if !loses && d.unread(heldType, declared) {
 			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
 				"so it cannot tell whether the conversion rounds stored values", conversion.Column, conversion.Table,
 				heldType, declared)
@@ -208,16 +213,44 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 }
 
 // unread reports a conversion between two types that are not one spelling,
-// from or to a type engine reads no values of, where either type holds
+// from or to a type this build reads no values of, where either type holds
 // digits: [typechange.Engine.Loses] answers no loss for it because it cannot
-// read it, not because the values keep their digits. A conversion between two
-// types that hold no digits, such as text under a JSON type, rounds nothing.
-func unread(engine typechange.Engine, held, declared string) bool {
+// read it, not because the values keep their digits. A type that is not one of
+// the dialect's own ([derivation.own]) is read as no values at all, so a domain
+// named number or datetime is not read as the type another dialect gives that
+// name. A conversion between two types that hold no digits, such as text under
+// a JSON type, rounds nothing.
+func (d *derivation) unread(held, declared string) bool {
 	if typeKey(held) == typeKey(declared) {
 		return false
 	}
-	digits := engine.HoldsDigits(held) || engine.HoldsDigits(declared)
-	return digits && (!engine.Reads(held) || !engine.Reads(declared))
+	heldOwn, declaredOwn := d.own(held), d.own(declared)
+	digits := heldOwn && d.engine.HoldsDigits(held) || declaredOwn && d.engine.HoldsDigits(declared)
+	read := heldOwn && declaredOwn && d.engine.Reads(held) && d.engine.Reads(declared)
+	return digits && !read
+}
+
+// own reports whether typ begins with one of the dialect's own type names
+// ([descriptor.Rounding.BuiltIns]), compared in lower case, or the dialect
+// lists none. A name [declaredType] kept in its quotes is never one.
+func (d *derivation) own(typ string) bool {
+	if len(d.rules.BuiltIns) == 0 {
+		return true
+	}
+	name := strings.ToLower(strings.TrimSpace(typ))
+	if end := strings.IndexAny(name, " (["); end >= 0 {
+		name = name[:end]
+	}
+	return slices.Contains(d.rules.BuiltIns, name)
+}
+
+// catalogName reports whether name, read from token, may stand for a type of
+// the dialect's: token is not quoted, the rules list no catalog names, or name
+// is one of them ([descriptor.Rounding.CatalogNames]). On PostgreSQL a quoted
+// "float" names the user's type, since the catalog calls the built-in float8.
+func catalogName(rules descriptor.Rounding, token lexer.Token, name string) bool {
+	quoted := token.Value != "" && strings.ContainsRune("\"`[", rune(token.Value[0]))
+	return !quoted || len(rules.CatalogNames) == 0 || slices.Contains(rules.CatalogNames, name)
 }
 
 // typeKey is a type spelling in lower case with its spaces taken out, so two
@@ -243,6 +276,9 @@ func declaredType(dialect string, rules descriptor.Rounding, typ string) string 
 			pieces = append(pieces, typePiece{text: " ", space: true})
 		case len(pieces) == 0:
 			name, ok := statementName(dialect, token)
+			if ok && !catalogName(rules, token, name) {
+				name, ok = token.Value, false
+			}
 			pieces = append(pieces, typePiece{text: cmp.Or(name, token.Value), word: ok})
 		default:
 			_, quoted := statementName(dialect, token)

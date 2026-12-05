@@ -90,6 +90,24 @@ type Rounding struct {
 	// convert a column to replaced, so the change is read, and the rows
 	// scanned, as the type the server stores.
 	Synonyms map[string]string `json:"synonyms,omitempty"`
+	// BuiltIns lists, in lowercase, the names the dialect's own types begin
+	// with, for a dialect that lets a user name a type of its own. A type a
+	// statement converts a column to, or a column holds, that begins with any
+	// other name is the user's: a domain, an extension's type, or a name
+	// another dialect gives a built-in type, such as Oracle's NUMBER or
+	// MySQL's DATETIME, which a domain may take. Its values are not read by
+	// the name it shares with a built-in type, so a conversion from or to one
+	// where the other type holds numbers or times is refused rather than
+	// converted unread. Empty reads every name as the dialect's own.
+	BuiltIns []string `json:"built_ins,omitempty"`
+	// CatalogNames lists, in lowercase, the type names the server's catalog
+	// holds, which a quoted type name may be: PostgreSQL's "numeric" and
+	// "float8" are its types, while "float" and "integer" are names only
+	// the grammar reads unquoted, so a quoted one names a type of the user's.
+	// A quoted name not listed is read with its quotes, as the user's own
+	// type ([Rounding.BuiltIns]). Empty reads every quoted name without its
+	// quotes.
+	CatalogNames []string `json:"catalog_names,omitempty"`
 }
 
 // RoundingColumn and the placeholders after it are what the Rounding
@@ -157,12 +175,31 @@ func (d Dialect) validateRounding() error {
 	for _, names := range []struct {
 		what string
 		of   []string
-	}{{"wrapper", rounding.Wrappers}, {"composite", rounding.Composites}} {
+	}{
+		{"wrapper", rounding.Wrappers}, {"composite", rounding.Composites}, {"built-in name", rounding.BuiltIns},
+		{"catalog name", rounding.CatalogNames},
+	} {
 		for _, name := range names.of {
 			if strings.TrimSpace(name) == "" || name != strings.ToLower(name) {
 				return fmt.Errorf("%w: dialect %q: the rounding %s %q needs a lowercase name", ErrInvalidDescriptor, d.Name,
 					names.what, name)
 			}
+		}
+	}
+	return validateBuiltIns(d.Name, rounding)
+}
+
+// validateBuiltIns refuses a catalog name or a synonym that is not one of the
+// dialect's own names, where the rounding lists them: the reader would read
+// the name as the user's type and the catalog name or synonym as nothing.
+func validateBuiltIns(dialect string, rounding Rounding) error {
+	if len(rounding.BuiltIns) == 0 {
+		return nil
+	}
+	for _, name := range slices.Concat(rounding.CatalogNames, slices.Collect(maps.Keys(rounding.Synonyms))) {
+		if first, _, _ := strings.Cut(name, " "); !slices.Contains(rounding.BuiltIns, first) {
+			return fmt.Errorf("%w: dialect %q: the rounding name %q is not one of its built-in names",
+				ErrInvalidDescriptor, dialect, name)
 		}
 	}
 	return nil

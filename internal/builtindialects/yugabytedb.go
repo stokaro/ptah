@@ -139,7 +139,7 @@ func yugabyteDB() descriptor.Dialect {
 		// covers fails at CREATE TABLE, indexed or not, as on PostgreSQL.
 		ForeignKeyReferencesCheckedAtCreate: true,
 		// The PostgreSQL conversion, which rounds, and the PostgreSQL functions.
-		Rounding: postgresFamilyRounding,
+		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			// A bare name folds to lower case and a quoted one keeps its case,
