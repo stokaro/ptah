@@ -808,7 +808,30 @@ A check of kind `rounded-values` reads the rows before the body and refuses
 `phase=after`. A file that carries no check is not scanned at execution. A
 rollback derived with `--plan` runs no down file and reads the rows itself: for
 each column it narrows, before it shows the plan and again right before the
-statements, refusing while a row would change, under the same request. Under
+statement that converts it, refusing while a row would change, under the same
+request.
+
+The run evaluates a `rounded-values` or `time-zone-loss` check a second time
+where the body converts the column, under a table lock that keeps writers out
+until the conversion has run. A row written after the first evaluation then
+cannot reach the conversion unread. Where the lock is held depends on the
+engine:
+
+- PostgreSQL and SQL Server take it at the start of the migration's
+  transaction, before its first statement, and hold it to the end. A file that
+  runs without a transaction (`--tx-mode none`, `-- atlas:txmode none`) runs
+  the converting statement in a transaction of its own that takes the lock.
+- MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
+  statement alone, because a session that holds it reaches no other table.
+- CockroachDB, YugabyteDB and ClickHouse have no such lock. The check is
+  evaluated again right before the statement without one, and the run warns
+  for each table and says why.
+
+The same warning covers a check whose name does not read as `table.column`, a
+body in which no statement reads as the conversion, a statement an interceptor
+runs, and a body that opens its own transaction. A failure of the second
+evaluation stops the migration as a failed statement does, so the revision
+table records it as failed. Under
 `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so `ptah-compat migrate apply`
 refuses the file, as it refuses every other check; `migrate hash`,
 `migrate status` and `migrate validate` without `--dev-url` read the bytes and keep

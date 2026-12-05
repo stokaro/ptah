@@ -338,7 +338,10 @@ still run. `ptah-compat migrate down` uses `PTAH_ALLOW_VALUE_ROUNDING=1`, with
 or without `--format`. Shadow verification uses the same choice.
 
 A down file with no check gains none at execution. `--plan` runs no down file,
-so it reads the rows itself, before the prompt and again under the lock. See
+so it reads the rows itself: before the prompt, and again, holding the
+migration lock, right before the statement that converts each column and under
+the table lock the engine has. A down file's check is evaluated again the same
+way; see
 [Generated checks](../integrity-and-safety/#a-check-a-generated-file-carries)
 for the generation opt-in and check limits.
 
