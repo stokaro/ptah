@@ -467,6 +467,7 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 }
 
 // domain is the type a condition compares typ in, for a type the grammar took:
+// the domain of the type a wrapper [descriptor.Rounding.Wrappers] lists holds,
 // the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
 // standing for what its parentheses hold, or the type with its parenthesized
 // lists taken out. An array compares in the array of its element's domain.
@@ -474,8 +475,12 @@ func domain(rules descriptor.Rounding, typ string) string {
 	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
 		return domain(rules, strings.TrimSpace(element)) + "[]"
 	}
-	name, args, _ := splitType(typ)
-	if spelling, ok := rules.Domains[strings.ToLower(name)]; ok {
+	name, args, rest := splitType(typ)
+	key := strings.ToLower(name)
+	if slices.Contains(rules.Wrappers, key) && args != "" && strings.TrimSpace(rest) == "" {
+		return domain(rules, strings.TrimSpace(args[1:len(args)-1]))
+	}
+	if spelling, ok := rules.Domains[key]; ok {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
 	}
 	return typeArguments.ReplaceAllString(typ, "")

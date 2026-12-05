@@ -168,6 +168,11 @@ func clickHouse() descriptor.Dialect {
 		// 1969-12-31 23:59:59 stored as 2149-06-06. A round trip reads the value
 		// back in the type the column holds, with its arguments; an integer the
 		// float rounds past its range wraps there, which counts the row too.
+		//
+		// A Nullable or LowCardinality column is read back in the type it wraps.
+		// Measured on 24.10 and 26.11, Nullable(Decimal) is Decimal(10, 0), so
+		// reading 1.5 back in it counts a row the change keeps, and a bare
+		// Nullable is no type at all.
 		Rounding: descriptor.Rounding{
 			Decimal:   "{column} != CAST(assumeNotNull({column}) AS {type})",
 			Temporal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
@@ -177,6 +182,7 @@ func clickHouse() descriptor.Dialect {
 				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
 				"datetime": "DateTime{args}", "datetime64": "DateTime64{args}",
 			},
+			Wrappers: []string{"nullable", "lowcardinality"},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
