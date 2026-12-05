@@ -14,9 +14,14 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/engine/builtin"
+	"ptah.run/migration/planner"
+	"ptah.run/migration/schemadiff"
 )
 
 // outlivedPolicyRead is a ClickHouse read holding the table keep, the policy q
@@ -84,4 +89,37 @@ func TestRefuseDropsOfOutlivedPolicies_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 		})
 	}
+}
+
+// TestRefuseDropsOfOutlivedPolicies_MatchesThePlansDrop plans a schema that
+// leaves out the policy leak, which the target keeps for the table orders it
+// no longer holds, and refuses the plan's own DROP ROW POLICY. The match is by
+// text, so it holds only while the plan and [chpolicyexport] render the drop
+// alike; were the plan to render it otherwise, the refusal would not fire and
+// the rehearsal would fail on the dev database with code 523 instead.
+func TestRefuseDropsOfOutlivedPolicies_MatchesThePlansDrop(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "orders", StructName: "Order"}},
+		Fields: []schemamodel.Field{{Name: "id", StructName: "Order", Type: "UInt64", Primary: true}},
+		FeatureCoverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired,
+			schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	leak := must.Must(chschema.ObservedRowPolicyObject(chschema.RowPolicyRef("", "orders", "leak"), chschema.ObservedRowPolicy{
+		Filter: new("1"), Composition: chschema.Permissive,
+		Roles: chschema.RoleSelection{All: true, Names: make([]string, 0), Except: make([]string, 0)},
+	}))
+	current := &catalog.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(leak)),
+		FeatureCoverage: must.Must(chschema.RowPolicyCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.ClickHouse, runtime))
+	statements := must.Must(planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), runtime, diff, platform.ClickHouse, planext.Options{}))
+
+	err := refuseDropsOfOutlivedPolicies(statements, current, platform.ClickHouse)
+
+	c.Assert(err, qt.ErrorMatches, "statement 1 cannot be rehearsed on the dev database: it drops ClickHouse row policy \"leak\" on "+
+		"table \"orders\", which the target holds .*, with DROP ROW POLICY `leak` ON `orders`, and plan again")
 }

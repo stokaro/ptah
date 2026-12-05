@@ -179,8 +179,7 @@ func dropStatement(object schemaext.Object) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	operation := &chast.RowPolicy{Database: chschema.RowPolicyDatabase(object.Ref), Table: object.Ref.Parent.Source,
-		Name: object.Ref.Name.Source, Change: *chdiff.NewRowPolicy(observed, nil)}
+	operation := chast.NewRowPolicy(object.Ref, *chdiff.NewRowPolicy(observed, nil))
 	statements, err := registry.Render(renderer.ExtensionContext{Target: platform.ClickHouse,
 		Capabilities: capability.Capabilities{}.With(capability.RowLevelSecurity, true)}, ast.StatementExtension, operation)
 	if err != nil {

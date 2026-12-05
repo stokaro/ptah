@@ -28,6 +28,15 @@ import (
 // rendered as the plan renders it, and compared token by token without
 // whitespace, comments or a trailing semicolon. statements are the plan's, as
 // the target runs them, and dialect is the target's.
+//
+// The two texts cannot drift apart. The plan's step and [chpolicyexport]
+// build the operation with the one constructor, [chast.NewRowPolicy], and
+// render it through the one ClickHouse handler, whose DROP ROW POLICY reads
+// only the policy's name, database and table: the rendering context decides
+// whether the drop renders at all, never its text. A change to the handler
+// changes both texts alike, and
+// TestRefuseDropsOfOutlivedPolicies_MatchesThePlansDrop renders both and
+// fails when they part.
 func refuseDropsOfOutlivedPolicies(statements []string, current *catalog.Database, dialect string) error {
 	outlived, err := chpolicyexport.Outlived(current)
 	if err != nil || len(outlived) == 0 {
