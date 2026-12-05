@@ -65,6 +65,20 @@ SQL:
   ownership facts fail closed too. An unrelated `--exclude` selector does not
   change the connected account used for this check. A view of another definer
   is refused the same way; see [View security](#view-security).
+- A routine is read in the language the catalog reports for it. MySQL runs
+  JavaScript as well as SQL: a routine declared or read with
+  `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
+  and MySQL keeps the source as written. The source is a string literal rather
+  than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
+  into statements by a reader that takes `$` for a name character, so a `;`
+  inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
+  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.4 and
+  later store such a routine; 8.0 refuses the `LANGUAGE` clause with Error 1064,
+  so a plan for an 8.0 server that holds one is refused before any statement
+  runs (`external_routine_languages`). A routine in a language Ptah does not
+  model is refused by name when it is read. A community MySQL server stores a
+  JavaScript routine and refuses to call one with Error 6001, as its JavaScript
+  component is not installed.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and
@@ -751,6 +765,26 @@ leaves out the ones its schema block states, as the Atlas community binary
 writes them; SQL writes both on every table, and JSON lists both on every
 table.
 
+## A database's character set
+
+An HCL `schema` block takes `charset` and `collate`, the defaults a table
+created later in the database takes. A plan compares them with the database
+the URL names and changes the ones that differ, as it does for each database
+of a whole server:
+
+```sql
+ALTER DATABASE `app` CHARACTER SET latin1 COLLATE latin1_swedish_ci
+```
+
+One the block leaves out is the server's to choose. The server keeps the
+character set and collation of every table that exists through the change.
+A name spelled with the `utf8` alias is compared as the name the server
+stores it under, as for a [column collation](#column-collations): on MySQL,
+`charset = "utf8"` and `collate = "utf8_general_ci"` are the `utf8mb3` and
+`utf8mb3_general_ci` a database holds, and plan no change. With a `--dev-url`
+the rehearsal leaves the `ALTER DATABASE` out; see
+[dev databases](../../concepts/database-urls-and-dev-databases/).
+
 ## Table partitioning
 
 Ptah does not model MySQL or MariaDB partitioning
@@ -790,6 +824,25 @@ file's clause as an option the server refuses with ERROR 1064, reports a table
 that exists without partitions as synced, and fails to parse a MySQL HCL
 table's `partition` block. We are stricter here, deliberately: a declaration Ptah cannot
 carry out is refused rather than lost.
+
+## System-versioned tables
+
+Ptah does not model MariaDB system versioning: no declaration can state `WITH
+SYSTEM VERSIONING`, and SQL written from a read would create the table without
+its history. A read of a database that holds a system-versioned table refuses
+the table by name, so `db read`, `schema plan`, `schema apply` and
+`ptah-compat schema inspect` stop before anything is planned:
+
+```text illustration
+unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude
+```
+
+A run whose `--exclude` or `--include` leaves the table out reads the rest of
+the database. The table, its rows and its history stay as they are.
+
+The community binary leaves such a table out of what it reads without a word,
+so `ptah-compat` is stricter here, deliberately. The measurement is under
+[A MariaDB system-versioned table](../../atlas/retained-divergences/#a-mariadb-system-versioned-table).
 
 ## A column default with an operator
 
@@ -1300,7 +1353,12 @@ MariaDB stores a column default that reads a sequence with the database, as
 database off there too: the rollback creates the table drawing from the
 sequence of the database it runs in, and `ptah schema apply` of
 `DEFAULT NEXTVAL(s)` finds nothing to change on the next run. A default that
-reads another database's sequence keeps that database.
+reads another database's sequence keeps that database. A declared default
+compares by the sequence it reads, so `NEXTVAL(app.s)` and
+``NEXTVAL(`app`.`s`)`` are the stored reference too, through a URL that names
+the database and through one that names none. Through a URL that names none,
+a default that leaves its sequence unqualified fails to apply, because the
+statement runs with no database selected (stokaro/ptah#7037).
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the
@@ -1329,10 +1387,38 @@ one pair of parentheses after `on`. A comparison reads the two spellings
 alike: the parentheses that open a `FROM` clause of joins, the parentheses
 around a whole `ON` condition, `AS` before a table alias, and `INNER`,
 `CROSS` and `OUTER` in a join keyword. A declared join of the same query
-plans nothing. The server also writes `t RIGHT JOIN u` as `u left join t`,
-`USING (id)` as an `ON` condition and `FROM t, u` as `from t join u`. A
-comparison does not read those, so a view declared with one of them is
-replaced on every apply.
+plans nothing.
+
+The server also rewrites three join shapes, and a comparison reads each the
+way the server stores it:
+
+- `t RIGHT JOIN u ON c` is stored as `u left join t on c`. Everything the
+  right join takes on its left moves to its right, in parentheses where it
+  holds a join.
+- `t JOIN u USING (id, a)` is stored as
+  `t join u on t.id = u.id and t.a = u.a`, with each column qualified by its
+  table's alias, or by its table where it has no alias. A column of the list
+  that the query names without a table is stored as the left table's column,
+  or the right table's in a `RIGHT JOIN`, so `SELECT id FROM t LEFT JOIN u
+  USING (id)` is `select t.id`. The table stays part of the comparison: under
+  a `LEFT JOIN`, `u.id` is NULL where `u` has no row, so a stored
+  `select u.id` over the same join is another query and the view is
+  replaced.
+- `FROM t, u` is stored as `from t join u`. A comma binds looser than
+  `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
+
+Some declarations still compare as another body, so the view is replaced on
+every apply. One is a `USING` list after another join, as in
+`t JOIN u USING (id) JOIN w USING (id)`: the server qualifies the column
+with whichever table on the left holds it, and the view body does not say
+which one that is. Another is a `RIGHT JOIN` with a `USING` list on
+MySQL, which writes the right table's column first. MariaDB writes the left
+table's column first, and that form is read (stokaro/ptah#7042). A third is a
+select list that names another expression after a column of the `USING` list
+and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
+`SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There the
+name may stand for the alias, and the two servers store it differently, so
+the list is not read.
 
 `migrations drift` and `migrations up --check-drift` replay the applied history in a
 shadow database and compare it with the target. A view, a routine, or on MariaDB a
@@ -1526,6 +1612,15 @@ when that role exists and the login on `%` otherwise; the login's grants
 never count as the role's.
 A grant declaration names a bare principal. Grants to accounts on other hosts
 remain separate and are not described under that bare name.
+
+A URL that names one database reads the grants on that database and on its
+objects, and no others. A declared grant or revoke on another database, such
+as `GRANT SELECT ON crm.* TO r` or `REVOKE INSERT ON crm.t FROM r` through a
+URL naming `shop`, is refused before anything is planned, and the message
+names the database. Without the refusal, the grant is planned again on every
+run, and the revoke reads as satisfied whether or not `r` holds the
+privilege. Declare such grants through a URL that names no database, with
+`--schemas` selecting both databases: that read reads the grants on each.
 
 A login's grant is removed only by a `REVOKE` the schema writes. No description
 declares a login, so `ptah db read`, `ptah migrations checkpoint` and

@@ -210,6 +210,9 @@ func mariaDB() descriptor.Dialect {
 			OperatorPrecedence: "mysql-operators",
 			// A whole server compares its databases too.
 			ServerDatabases: true,
+			// MariaDB 12.3 stores DEFAULT NEXTVAL(s) in app as
+			// nextval(`app`.`s`).
+			QualifiedSequenceReads: true,
 		},
 
 		// As MySQL.

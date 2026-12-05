@@ -36,7 +36,7 @@ func serverCatalog(selected any) dbtest.QueryHandler {
 			serverTablesIn,
 			func([]driver.NamedValue) dbtest.QueryResult { return dbtest.QueryResult{} },
 		}
-		markers := []string{"SELECT DATABASE()", "FROM information_schema.SCHEMATA", "TABLE_TYPE = 'BASE TABLE'"}
+		markers := []string{"SELECT DATABASE()", "FROM information_schema.SCHEMATA", "TABLE_TYPE IN ('BASE TABLE'"}
 		asked := slices.IndexFunc(markers, func(marker string) bool { return strings.Contains(query, marker) })
 		return answers[(asked+len(answers))%len(answers)](args), nil
 	}

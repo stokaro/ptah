@@ -769,6 +769,17 @@ type RoutineGrammar struct {
 	// [RoutineQuotedBody] grammar reads a DO block, so a registry refuses the
 	// field with any other.
 	DefaultDoBlockLanguage string `json:"default_do_block_language,omitempty"`
+	// ExternalLanguages are the languages other than SQL that a routine of
+	// the [RoutineCompoundStatement] grammar may name in its LANGUAGE clause,
+	// each one lower-case word, such as javascript. The body of such a
+	// routine is a string after AS, which the server keeps as written: Ptah
+	// writes it as a string literal, and a server may print it in another
+	// quoting, as MySQL's SHOW CREATE prints dollar quotes. Empty means the
+	// dialect runs routines in SQL alone. A routine in a language the list
+	// leaves out is not rendered, and a read refuses one by name. A server
+	// may store none of them below some version; the capability
+	// external_routine_languages says which.
+	ExternalLanguages []string `json:"external_languages,omitempty"`
 }
 
 const (
@@ -953,9 +964,14 @@ func validateGrammarNames(grammar Grammar) error {
 
 // validateRoutineGrammar checks the default language of a DO block: it is
 // stated only with the grammar that reads a DO block, and in the form the
-// parser gives a block, one lower-case word. It also refuses a refinement of
-// the shared trigger order beside a trigger grammar that does not read it.
+// parser gives a block, one lower-case word. The external routine languages
+// are checked the same way, beside the grammar whose LANGUAGE clause names
+// them. It also refuses a refinement of the shared trigger order beside a
+// trigger grammar that does not read it.
 func validateRoutineGrammar(grammar Grammar) error {
+	if err := validateExternalLanguages(grammar.Routines); err != nil {
+		return err
+	}
 	if trigger := grammar.Routines.Trigger; trigger != "" {
 		switch {
 		case grammar.Routines.TriggerConditions:
@@ -978,6 +994,30 @@ func validateRoutineGrammar(grammar Grammar) error {
 	default:
 		return nil
 	}
+}
+
+// validateExternalLanguages checks that external routine languages are
+// stated only with the grammar whose LANGUAGE clause names them, each once,
+// as one lower-case word, and never SQL, which every routine of that grammar
+// runs.
+func validateExternalLanguages(routines RoutineGrammar) error {
+	if len(routines.ExternalLanguages) > 0 && routines.Body != RoutineCompoundStatement {
+		return fmt.Errorf("external routine languages %q are stated, and routine grammar %q names no language",
+			routines.ExternalLanguages, routines.Body)
+	}
+	seen := make(map[string]bool, len(routines.ExternalLanguages))
+	for _, language := range routines.ExternalLanguages {
+		switch {
+		case language == "" || language != strings.ToLower(language) || strings.ContainsFunc(language, unicode.IsSpace):
+			return fmt.Errorf("external routine language %q is not one lower-case word", language)
+		case language == "sql":
+			return errors.New(`external routine language "sql" is stated, and every routine runs SQL`)
+		case seen[language]:
+			return fmt.Errorf("external routine language %q is stated twice", language)
+		}
+		seen[language] = true
+	}
+	return nil
 }
 
 // validateStatementForms checks the kinds a DROP states, each once, and each

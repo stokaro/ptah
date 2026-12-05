@@ -55,6 +55,44 @@ func TestRefuseOutsideDatabase_FailurePath(t *testing.T) {
 			wantErr: `sequence "other.s" is in database "other", .*`,
 		},
 		{
+			name:    "a grant on another database",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "other"}}},
+			wantErr: `grant on "other.\*" is in database "other", but the target URL is limited to database "app"; ` +
+				`name no database in the URL and select "app" and "other" with --schemas \(--schema in ptah-compat\), ` +
+				`which reads the grants on each`,
+		},
+		{
+			name:    "a grant on a table of another database",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnTable: "other.t"}}},
+			wantErr: `grant on "other.t" is in database "other", .*`,
+		},
+		{
+			name: "a grant on a table of a database whose name holds a dot",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{
+				{Role: "r", Privileges: []string{"SELECT"}, OnTable: `"app.x".t`},
+			}},
+			wantErr: `grant on "\\"app\.x\\"\.t" is in database "app\.x", .*`,
+		},
+		{
+			name:    "a grant on a sequence of another database",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"USAGE"}, OnSequence: "other.s"}}},
+			wantErr: `grant on "other.s" is in database "other", .*`,
+		},
+		{
+			name: "a grant on a routine of another database",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{
+				{Role: "r", Privileges: []string{"EXECUTE"}, OnRoutine: "other.p", RoutineKind: "PROCEDURE"},
+			}},
+			wantErr: `grant on "other.p" is in database "other", .*`,
+		},
+		{
+			name:    "a revoke on another database",
+			desired: schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "r", Privileges: []string{"INSERT"}, OnSchema: "other"}}},
+			wantErr: `revoke on "other.\*" is in database "other", but the target URL is limited to database "app"; ` +
+				`name no database in the URL and select "app" and "other" with --schemas \(--schema in ptah-compat\), ` +
+				`which reads the grants on each`,
+		},
+		{
 			name:    "a table in the URL's database spelled in another case, on a server that keeps case apart",
 			desired: schemamodel.Database{Tables: []schemamodel.Table{{Name: "u", Schema: "APP"}}},
 			wantErr: `table "APP.u" is in database "APP", but the target URL is limited to database "app"; .*`,
@@ -111,7 +149,26 @@ func TestRefuseOutsideDatabase_HappyPath(t *testing.T) {
 				Views:     []schemamodel.View{{Name: "APP.v"}},
 				Functions: []schemamodel.Function{{Name: "APP.f"}},
 				Triggers:  []schemamodel.Trigger{{Name: "tr", Table: "APP.t"}},
+				Grants: []schemamodel.Grant{
+					{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "APP"},
+					{Role: "r", Privileges: []string{"SELECT"}, OnTable: "App.t"},
+				},
+				RevokedGrants: []schemamodel.Grant{{Role: "r", Privileges: []string{"INSERT"}, OnSchema: "aPP"}},
 			}},
+		{name: "grants on the URL's database, its objects and the database a statement runs in", dialect: platform.MariaDB, limit: "app",
+			desired: schemamodel.Database{
+				Grants: []schemamodel.Grant{
+					{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "app"},
+					{Role: "r", Privileges: []string{"SELECT"}, OnTable: "t"},
+					{Role: "r", Privileges: []string{"SELECT"}, OnTable: "`app`.`t`"},
+					{Role: "r", Privileges: []string{"USAGE"}, OnSequence: "app.s"},
+					{Role: "r", Privileges: []string{"EXECUTE"}, OnRoutine: "p", RoutineKind: "PROCEDURE"},
+					{Role: "r", Privileges: []string{"SELECT"}, OnDatabase: true},
+				},
+				RevokedGrants: []schemamodel.Grant{{Role: "r", Privileges: []string{"INSERT"}, OnTable: "app.t"}},
+			}},
+		{name: "a grant on another database over a whole server", dialect: platform.MySQL, limit: "",
+			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "other"}}}},
 		{name: "a whole server", dialect: platform.MySQL, limit: "", desired: inOther},
 		{name: "a PostgreSQL schema", dialect: platform.Postgres, limit: "public", desired: inOther},
 		{name: "ClickHouse, a table and a database named for the URL's database", dialect: platform.ClickHouse, limit: "app",

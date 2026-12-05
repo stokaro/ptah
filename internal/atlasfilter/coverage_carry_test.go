@@ -52,16 +52,20 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 					{Name: "kept", Schema: "public"},
 					{Name: "dropped", Schema: "public"},
 				},
-				NotDescribed:            coverage.Set{}.With(coverage.Refused(coverage.Extension)),
-				DatabasePath:            "/local",
-				ConnectedRole:           "app",
-				ConnectedRoleSuperuser:  true,
-				PublicIsRole:            true,
-				RoutineWideGrantsUnread: true,
-				UnreadRoles:             []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}},
-				EveryAccountHoldsUnread: &catalog.EveryAccountUnread{Roles: []string{"mand"}, Cause: "the read could not read it"},
-				PlanningContextObjects:  contextObjects,
-				PlanningContextCoverage: context,
+				NotDescribed:             coverage.Set{}.With(coverage.Refused(coverage.Extension)),
+				DatabasePath:             "/local",
+				CurrentCharset:           "latin1",
+				CurrentCollate:           "latin1_bin",
+				CharsetDefaultCollations: map[string]string{"utf8mb4": "utf8mb4_uca1400_ai_ci"},
+				CharsetAliases:           map[string]string{"utf8": "utf8mb4"},
+				ConnectedRole:            "app",
+				ConnectedRoleSuperuser:   true,
+				PublicIsRole:             true,
+				RoutineWideGrantsUnread:  true,
+				UnreadRoles:              []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}},
+				EveryAccountHoldsUnread:  &catalog.EveryAccountUnread{Roles: []string{"mand"}, Cause: "the read could not read it"},
+				PlanningContextObjects:   contextObjects,
+				PlanningContextCoverage:  context,
 				// No selection keeps the table, and the filter keeps the record.
 				UnreadTables: []catalog.UnreadTable{{Identity: objectidentity.NewBuilder(identifier.ForDialect("postgres")).TablePartsVerbatim("public", "rep"),
 					Reason: "rep is a replica table"}},
@@ -76,6 +80,10 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 			c.Assert(got.NotDescribed, qt.DeepEquals,
 				coverage.Set{}.With(coverage.Refused(coverage.Extension)))
 			c.Assert(got.DatabasePath, qt.Equals, "/local")
+			c.Assert(got.CurrentCharset, qt.Equals, "latin1")
+			c.Assert(got.CurrentCollate, qt.Equals, "latin1_bin")
+			c.Assert(got.CharsetDefaultCollations, qt.DeepEquals, map[string]string{"utf8mb4": "utf8mb4_uca1400_ai_ci"})
+			c.Assert(got.CharsetAliases, qt.DeepEquals, map[string]string{"utf8": "utf8mb4"})
 			c.Assert(got.ConnectedRole, qt.Equals, "app")
 			c.Assert(got.ConnectedRoleSuperuser, qt.IsTrue)
 			c.Assert(got.PublicIsRole, qt.IsTrue)

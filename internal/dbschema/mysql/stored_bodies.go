@@ -13,6 +13,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/internal/fanout"
 	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/mysqlstored"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlrunner"
@@ -86,7 +87,7 @@ func (r *Reader) readStoredBodies(
 	}
 	bodies, err := fanout.InOrder(ctx, sessions, len(read.bodies), func(ctx context.Context, on sqlrunner.Runner, index int) (string, error) {
 		object := read.bodies[index]
-		body, err := reader.body(ctx, on, object.kind, object.name)
+		body, err := reader.body(ctx, on, object)
 		if err != nil {
 			return "", fmt.Errorf("failed to read the body of %s %s: %w", strings.ToLower(object.kind), object.name, err)
 		}
@@ -115,6 +116,9 @@ type storedBodyObject struct {
 	kind string
 	name string
 	body *string
+	// external reports a routine in a language other than SQL, whose body
+	// SHOW CREATE prints as its source in dollar quotes.
+	external bool
 }
 
 // storedBodyRead finds the triggers and routines of schema the run keeps. The
@@ -142,7 +146,10 @@ func (r *Reader) storedBodyRead(ctx context.Context, account sessionAccount, dbN
 			scope.Objects = append(scope.Objects, readscope.Object{
 				Kind: readscope.Routines, Schema: cmp.Or(routine.Schema, dbName), Name: routine.Name,
 			})
-			read.bodies = append(read.bodies, storedBodyObject{kind: strings.ToUpper(routine.Kind), name: routine.Name, body: &routine.Body})
+			read.bodies = append(read.bodies, storedBodyObject{
+				kind: strings.ToUpper(routine.Kind), name: routine.Name, body: &routine.Body,
+				external: mysqlroutine.External(routine.Language),
+			})
 		}
 	}
 	if len(read.bodies) == 0 {
@@ -267,9 +274,12 @@ type bodyReader struct {
 	dbName  string
 }
 
-// body reads on db the body of the object of kind, TRIGGER, FUNCTION or
-// PROCEDURE, named name, as SHOW CREATE prints it, written for the session.
-func (b bodyReader) body(ctx context.Context, db sqlrunner.Runner, kind, name string) (string, error) {
+// body reads on db the body of object, a TRIGGER, FUNCTION or PROCEDURE, as
+// SHOW CREATE prints it, written for the session. The body of a routine in a
+// language other than SQL is its source, taken out of the dollar quotes SHOW
+// CREATE prints around it.
+func (b bodyReader) body(ctx context.Context, db sqlrunner.Runner, object storedBodyObject) (string, error) {
+	kind, name := object.kind, object.name
 	query := "SHOW CREATE " + kind + " " + quoteName(b.dbName) + "." + quoteName(name)
 	rows, err := db.QueryContext(ctx, query)
 	var serverErr *mysqldriver.MySQLError
@@ -321,6 +331,15 @@ func (b bodyReader) body(ctx context.Context, db sqlrunner.Runner, kind, name st
 	body, err := mysqlstored.Body(stored, definition.String)
 	if err != nil {
 		return "", err
+	}
+	if object.external {
+		// The source is not SQL, and the server keeps it as written under
+		// any sql_mode, so it is not respelled for the session.
+		source, err := mysqlroutine.QuotedBody(body)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", mysqlstored.ErrUnreadableBody, err)
+		}
+		return source, nil
 	}
 	return mysqlstored.Respell(body, stored, b.session)
 }

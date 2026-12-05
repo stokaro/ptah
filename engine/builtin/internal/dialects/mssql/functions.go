@@ -56,7 +56,8 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	} else if r.refuses(capability.Functions, "CREATE FUNCTION", node.Name) {
 		return nil
 	}
-	if !mysqlroutine.RunsLanguage(node.Language) {
+	// SQL Server runs T-SQL alone, so no other language is passed.
+	if !mysqlroutine.RunsLanguage(node.Language, nil) {
 		language := strings.ToLower(strings.TrimSpace(node.Language))
 		r.w.WriteLinef(
 			"-- SQLSERVER: CREATE FUNCTION %s declares language %s, which this target does not run; skipped.",

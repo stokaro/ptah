@@ -151,3 +151,66 @@ func TestCharset_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestSpelling_HappyPath spells a declared ENUM or SET type the way the
+// catalog reports it. The rows are the spellings measured on MySQL 26.10 and
+// MariaDB 12.3: an Atlas HCL schema writes enum("ok","x"), and a YAML schema
+// writes the keyword in upper case with a space after each comma.
+func TestSpelling_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, columnType, want string
+	}{
+		{name: "an HCL enum", columnType: `enum("ok","x")`, want: "enum('ok','x')"},
+		{name: "an HCL set", columnType: `set("a", "b")`, want: "set('a','b')"},
+		{name: "spaces after the commas", columnType: "ENUM('ok', 'x')", want: "enum('ok','x')"},
+		{name: "a space before the list", columnType: "SET ('a','b')", want: "set('a','b')"},
+		{name: "the catalog's own spelling", columnType: "enum('ok','x')", want: "enum('ok','x')"},
+		{name: "the case of a value is kept", columnType: `ENUM("Up", "down")`, want: "enum('Up','down')"},
+		{name: "an empty value is kept", columnType: `ENUM('', "a")`, want: "enum('','a')"},
+		{name: "a character set after the list", columnType: "ENUM('ok', 'x') CHARACTER SET utf8mb4", want: "enum('ok','x')"},
+		{name: "a collation after the list", columnType: "SET('a', 'b') COLLATE utf8mb4_bin", want: "set('a','b')"},
+		{name: "both in lower case", columnType: `enum("ok") charset latin1 collate latin1_bin`, want: "enum('ok')"},
+		{
+			// Measured for ENUM('', 'e\\f', 'it''s', "q""d"): the catalog
+			// reports enum('','e\\f','it''s','q"d').
+			name:       "a backslash and quotes",
+			columnType: `ENUM('e\\f', "it's", "q""d")`,
+			want:       `enum('e\\f','it''s','q"d')`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, listed := mysqlenum.Spelling(test.columnType)
+
+			c.Assert(listed, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestSpelling_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, columnType string
+	}{
+		{name: "not an enum or a set", columnType: "varchar(10)"},
+		{name: "a bare keyword", columnType: "ENUM"},
+		{name: "an empty list", columnType: "enum()"},
+		{name: "a list nothing closes", columnType: "enum('a','b'"},
+		{name: "a value that is not a literal", columnType: "set('a', b)"},
+		{name: "an attribute after the list", columnType: "enum('a') NOT NULL"},
+		{name: "an attribute after a collation", columnType: "enum('a') COLLATE utf8mb4_bin NOT NULL"},
+		{name: "a character set with no name", columnType: "enum('a') CHARACTER SET"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, listed := mysqlenum.Spelling(test.columnType)
+
+			c.Assert(listed, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
