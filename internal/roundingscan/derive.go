@@ -244,6 +244,17 @@ func (d *derivation) own(typ string) bool {
 	return slices.Contains(d.rules.BuiltIns, name)
 }
 
+// leadingName is the piece token begins a type spelling with: the name it
+// reads as, unquoted where the dialect's catalog holds that name
+// ([catalogName]), and otherwise token as written.
+func leadingName(dialect string, rules descriptor.Rounding, token lexer.Token) typePiece {
+	name, ok := statementName(dialect, token)
+	if ok && !catalogName(rules, token, name) {
+		name, ok = token.Value, false
+	}
+	return typePiece{text: cmp.Or(name, token.Value), word: ok}
+}
+
 // catalogName reports whether name, read from token, may stand for a type of
 // the dialect's: token is not quoted, the rules list no catalog names, or name
 // is one of them ([descriptor.Rounding.CatalogNames]). On PostgreSQL a quoted
@@ -275,11 +286,7 @@ func declaredType(dialect string, rules descriptor.Rounding, typ string) string 
 		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
 			pieces = append(pieces, typePiece{text: " ", space: true})
 		case len(pieces) == 0:
-			name, ok := statementName(dialect, token)
-			if ok && !catalogName(rules, token, name) {
-				name, ok = token.Value, false
-			}
-			pieces = append(pieces, typePiece{text: cmp.Or(name, token.Value), word: ok})
+			pieces = append(pieces, leadingName(dialect, rules, token))
 		default:
 			_, quoted := statementName(dialect, token)
 			word := keyword([]lexer.Token{token}, 0) != ""
