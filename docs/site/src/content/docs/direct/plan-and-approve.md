@@ -436,9 +436,27 @@ plan as usual. Under `--json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
-saved plan against the database, and again right before the first statement runs,
-after the confirmation prompt, since a row written in between can hold a value the
-change would round.
+saved plan against the database, and again after the confirmation prompt, since a row
+written in between can hold a value the change would round. The second read runs under
+a table lock that keeps writers out until the statement that converts the column has
+run, so no row the read did not see reaches the conversion:
+
+| Engine | Lock | Held |
+| --- | --- | --- |
+| PostgreSQL | `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` | From the start of the apply transaction to its end. Readers are not blocked. |
+| SQL Server | `SELECT TOP (1) 1 FROM ... WITH (TABLOCK, HOLDLOCK)` | From the start of the apply transaction to its end. Readers are not blocked. |
+| MySQL, MariaDB | `LOCK TABLES ... WRITE` | From right before the statement that converts the column to right after it. Readers wait too, and the session reaches no other table meanwhile. |
+| CockroachDB, YugabyteDB, ClickHouse | None | The run warns. |
+
+With `--tx-mode none`, PostgreSQL and SQL Server run each converting statement in a
+transaction of its own that takes the lock and reads the rows first. CockroachDB has no
+`LOCK TABLE` and converts a column after its transaction commits; YugabyteDB keeps
+writers out of a table only on a cluster that enables table-level locks; ClickHouse
+has no table lock. On those engines the second read takes no lock, and the run warns
+for each table that a value written between the read and the change is converted
+without being read. A plan of provider operations warns the same way, since no lock
+statement can stand between them. Stop writes to the table for the apply there when
+every stored value has to be kept.
 
 To round the values, pass `--allow-value-rounding` to `ptah schema plan` or
 `ptah schema apply`. The command reads no rows, warns once for each column, and the
@@ -780,9 +798,12 @@ rounding records get no such scan (stokaro/ptah#6672).
 The scan checks fractional digits and scalar time-zone removal. It does not
 cover every change in value, including a decimal converted to floating point,
 a zone-free timestamp converted to a date, or array elements (stokaro/ptah#6672).
-The scan also holds no table lock through the `ALTER`, so a concurrent write after
-the final scan can still introduce a value the conversion changes. Stop writes
-for the scan and apply when preserving every stored value is required.
+The final scan runs under the table lock the engine has, as
+[A change that rounds stored values](#a-change-that-rounds-stored-values) describes.
+Where the engine has none, or the plan holds provider operations, the run warns, and a
+concurrent write after the final scan can still introduce a value the conversion
+changes. Stop writes for the scan and apply there when preserving every stored value
+is required.
 
 ## Next steps
 

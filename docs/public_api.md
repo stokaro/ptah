@@ -4964,8 +4964,10 @@ For each column the derived statements give fewer digits after the point or no
 time zone, `PlanDynamicRollback` reads the rows on the live database and
 refuses while one would change, with an error naming each column and
 `DynamicRollbackOptions.ValueRounding.Request`; `ValueRounding.Allowed` reads
-no row and warns instead. `DynamicRollbackPlan.RefuseRoundedValues` reads
-those rows again on the caller's connection, right before the statements run.
+no row and warns instead. `DynamicRollbackPlan.Apply` runs the statements on
+the caller's connection and reads those rows again right before the statement
+that converts each column, under a table lock that keeps writers out until it
+has run where the engine has one; elsewhere it warns, naming each table.
 
 Every replay into a `migration/shadow` shadow database, of the history and of a
 candidate, runs through the dev replay guard `ptah migrations validate` runs.
@@ -5682,6 +5684,12 @@ in place of a dialect's name:
   (`capability.TransactionalDDL`). A registry refuses a descriptor whose cleanup is
   schema-scoped (`Cleanup.SchemaScoped`) and whose savepoint names no way to
   create one or roll back to it.
+- `ScanLock`: the statement that keeps writers out of a table from the last
+  read of its rows until a statement that would round or cut their values
+  has run, with `ScanLockTable` standing for the table's name; the statement
+  that releases it where the end of a transaction does not; or why the engine
+  has none, which the run's warning names. A registry refuses a lock without
+  the placeholder, a release without a lock, and a reason beside a lock.
 
 A `descriptor.Registry` is an immutable, validated set of descriptors.
 `core/platform` serves the process registry through `Dialects` and `Lookup`,

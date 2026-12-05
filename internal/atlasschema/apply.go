@@ -1648,8 +1648,20 @@ func applyStatements(
 	txMode migrator.MigrationTxMode,
 	statements []string,
 ) error {
+	return applyStatementsRescanned(ctx, conn, txMode, statements, roundingscan.Rescan{})
+}
+
+// applyStatementsRescanned is [applyStatements] with the last read of the rows
+// of the statements' value-changing column type changes; see [applyUnits].
+func applyStatementsRescanned(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	txMode migrator.MigrationTxMode,
+	statements []string,
+	rescan roundingscan.Rescan,
+) error {
 	executable, positions := executableStatements(statements, conn.Info().Dialect)
-	if err := applyUnits(ctx, conn, txMode, renderer.SQLFragments(executable)); err != nil {
+	if err := applyUnits(ctx, conn, txMode, renderer.SQLFragments(executable), rescan); err != nil {
 		return &listedStatementsError{err: err, positions: positions, total: len(statements)}
 	}
 	return nil

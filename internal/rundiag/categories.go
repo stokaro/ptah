@@ -106,6 +106,16 @@ var (
 	// values the operator agreed to lose digits of.
 	UnscannedRoundings = &Category{Name: "unscanned-rounding", Each: true}
 
+	// UnlockedRoundingScans is a table whose rows a run reads, before a
+	// column type change that would round, cut or strip a value, without a
+	// lock that keeps writers out until the change has run: the engine takes
+	// no such lock, or the statement that converts the column cannot be told
+	// apart. A row written between the read and the change is converted
+	// without being read. The warning is written before the change runs; see
+	// [Settle]. Its records carry the table as the "table" attribute.
+	// Each table is a warning of its own.
+	UnlockedRoundingScans = &Category{Name: "unlocked-rounding-scan", Each: true}
+
 	// UnprobedDeclarations is a declaration a probe would spell that is
 	// compared as written instead, because its text could reach past the
 	// place the probe statement writes it in: it leaves a string, quoted name
