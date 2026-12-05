@@ -110,3 +110,51 @@ CREATE SQL SECURITY INVOKER VIEW c3 AS SELECT t.id FROM t JOIN u ON u.id = t.id,
 		})
 	}
 }
+
+// TestSchemaApplyViewReadsAUsingColumnFromItsRelationE2E applies views that
+// read the right relation's column of a LEFT JOIN, then a file declaring the
+// same joins with a USING list and the column named without a relation. The
+// server reads such a column from the left relation, so the second file asks
+// other rows and the apply replaces both views: under a LEFT JOIN the right
+// relation's column is NULL where it has no row. Without the qualifier the
+// comparison keeps, the two read alike, the apply reports the schema synced
+// and the views keep returning the rows of the first file.
+func TestSchemaApplyViewReadsAUsingColumnFromItsRelationE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "view_using_column")
+			const tables = "CREATE TABLE t (id int PRIMARY KEY, a int);\nCREATE TABLE u (id int PRIMARY KEY, b int);\n"
+			dir := c.TempDir()
+			right := filepath.Join(dir, "right.sql")
+			c.Assert(os.WriteFile(right, []byte(tables+`CREATE SQL SECURITY INVOKER VIEW w AS SELECT u.id AS id FROM t LEFT JOIN u ON t.id = u.id;
+CREATE SQL SECURITY INVOKER VIEW v AS SELECT t.a FROM t LEFT JOIN u ON t.id = u.id WHERE u.id IS NULL;
+`), 0o600), qt.IsNil)
+			using := filepath.Join(dir, "using.sql")
+			c.Assert(os.WriteFile(using, []byte(tables+`CREATE SQL SECURITY INVOKER VIEW w AS SELECT id FROM t LEFT JOIN u USING (id);
+CREATE SQL SECURITY INVOKER VIEW v AS SELECT t.a FROM t LEFT JOIN u USING (id) WHERE id IS NULL;
+`), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", right, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", using, "--auto-approve")
+			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", using, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			database := sqlident.Quote("mysql", name)
+			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, 2), (2, 3)", database))
+			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.u VALUES (1, 4)", database))
+			c.Assert(err, qt.IsNil)
+			var rows string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf(
+				"SELECT CONCAT_WS(' ', (SELECT COUNT(id) FROM %[1]s.w), (SELECT COUNT(*) FROM %[1]s.v))", database,
+			)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, "2 0")
+		})
+	}
+}

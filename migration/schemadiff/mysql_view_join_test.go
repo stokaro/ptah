@@ -82,6 +82,16 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 			held:     "select `t`.`id` AS `id` from (`u` left join `t` on(`t`.`id` = `u`.`id`))",
 		},
 		{
+			name: "mariadb a right join's USING column named without its relation", dialect: "mariadb",
+			declared: "SELECT id FROM t RIGHT JOIN u USING (id)",
+			held:     "select `u`.`id` AS `id` from (`u` left join `t` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name: "mariadb a right join's USING column in a condition and a grouping", dialect: "mariadb",
+			declared: "SELECT id FROM t RIGHT JOIN u USING (id) WHERE id > 1 GROUP BY id",
+			held:     "select `u`.`id` AS `id` from (`u` left join `t` on(`t`.`id` = `u`.`id`)) where `u`.`id` > 1 group by `u`.`id`",
+		},
+		{
 			name: "a subquery that joins", dialect: "mysql",
 			declared: "SELECT s.a FROM (SELECT t.id AS a FROM t JOIN u ON u.id = t.id) s",
 			held:     "select `s`.`a` AS `a` from (select `t`.`id` AS `a` from (`t` join `u` on((`u`.`id` = `t`.`id`)))) `s`",
@@ -102,8 +112,11 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 
 // A declared join that asks another query than the stored one is still a
 // change: another join kind, a condition grouped another way, an outer join
-// nested another way, and a join the server reorders, which the comparison
-// does not read.
+// nested another way, a join the server reorders, which the comparison does
+// not read, and a column of a USING list read from the other relation. Under
+// an outer join the two columns of a USING list differ where one side has no
+// row, so `SELECT id FROM t LEFT JOIN u USING (id)` reads t.id, and a view
+// that reads u.id returns other rows.
 func TestMySQLViewJoin_KeepsDifferentQueries(t *testing.T) {
 	for _, test := range []struct{ name, dialect, declared, held string }{
 		{
@@ -167,6 +180,26 @@ func TestMySQLViewJoin_KeepsDifferentQueries(t *testing.T) {
 			name: "a right join with a USING list, whose equality MySQL writes the other way round", dialect: "mysql",
 			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id)",
 			held:     "select `t`.`id` AS `id` from (`u` left join `t` on((`u`.`id` = `t`.`id`)))",
+		},
+		{
+			name: "a left join's USING column named without its relation against the right relation's", dialect: "mysql",
+			declared: "SELECT id FROM t LEFT JOIN u USING (id)",
+			held:     "select `u`.`id` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`)))",
+		},
+		{
+			name: "a left join's USING column in a condition against the right relation's", dialect: "mysql",
+			declared: "SELECT t.a FROM t LEFT JOIN u USING (id) WHERE id IS NULL",
+			held:     "select `t`.`a` AS `a` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) where (`u`.`id` is null)",
+		},
+		{
+			name: "a right join's USING column named without its relation against the left relation's", dialect: "mariadb",
+			declared: "SELECT id FROM t RIGHT JOIN u USING (id)",
+			held:     "select `t`.`id` AS `id` from (`u` left join `t` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name: "a USING list against a condition on one relation", dialect: "mysql",
+			declared: "SELECT id FROM t JOIN u USING (id)",
+			held:     "select `t`.`id` AS `id` from (`t` join `u` on((`t`.`id` = `t`.`id`)))",
 		},
 		{
 			name: "a USING list after a join, which the comparison does not read", dialect: "mysql",
@@ -266,6 +299,48 @@ func TestMySQLViewJoin_MatchesARewrittenJoin(t *testing.T) {
 			declared: "SELECT id, b FROM t JOIN u USING (id)",
 			mysql:    "select `t`.`id` AS `id`,`u`.`b` AS `b` from (`t` join `u` on((`t`.`id` = `u`.`id`)))",
 			mariadb:  "select `t`.`id` AS `id`,`u`.`b` AS `b` from (`t` join `u` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name:     "a left join's USING column named without its relation",
+			declared: "SELECT id FROM t LEFT JOIN u USING (id)",
+			mysql:    "select `t`.`id` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`)))",
+			mariadb:  "select `t`.`id` AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name:     "a USING column in a condition",
+			declared: "SELECT t.a FROM t LEFT JOIN u USING (id) WHERE id IS NULL",
+			mysql:    "select `t`.`a` AS `a` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) where (`t`.`id` is null)",
+			mariadb:  "select `t`.`a` AS `a` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) where `t`.`id` is null",
+		},
+		{
+			name:     "a USING column of aliased relations in the order",
+			declared: "SELECT id, b FROM t x JOIN u y USING (id) ORDER BY id",
+			mysql:    "select `x`.`id` AS `id`,`y`.`b` AS `b` from (`t` `x` join `u` `y` on((`x`.`id` = `y`.`id`))) order by `x`.`id`",
+			mariadb:  "select `x`.`id` AS `id`,`y`.`b` AS `b` from (`t` `x` join `u` `y` on(`x`.`id` = `y`.`id`)) order by `x`.`id`",
+		},
+		{
+			name:     "a USING column in a function",
+			declared: "SELECT COALESCE(id, 0) AS c FROM t LEFT JOIN u USING (id)",
+			mysql:    "select coalesce(`t`.`id`,0) AS `c` from (`t` left join `u` on((`t`.`id` = `u`.`id`)))",
+			mariadb:  "select coalesce(`t`.`id`,0) AS `c` from (`t` left join `u` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name:     "an alias named as a USING column",
+			declared: "SELECT a AS id FROM t JOIN u USING (id)",
+			mysql:    "select `t`.`a` AS `id` from (`t` join `u` on((`t`.`id` = `u`.`id`)))",
+			mariadb:  "select `t`.`a` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id`))",
+		},
+		{
+			name:     "a USING column in a having clause",
+			declared: "SELECT id FROM t JOIN u USING (id) HAVING id > 0",
+			mysql:    "select `t`.`id` AS `id` from (`t` join `u` on((`t`.`id` = `u`.`id`))) having (`t`.`id` > 0)",
+			mariadb:  "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id`)) having `t`.`id` > 0",
+		},
+		{
+			name:     "a USING column after a subquery, named without its relation",
+			declared: "SELECT id FROM (SELECT id FROM t) s JOIN u USING (id)",
+			mysql:    "select `s`.`id` AS `id` from ((select `t`.`id` AS `id` from `t`) `s` join `u` on((`s`.`id` = `u`.`id`)))",
+			mariadb:  "select `s`.`id` AS `id` from ((select `t`.`id` AS `id` from `t`) `s` join `u` on(`s`.`id` = `u`.`id`))",
 		},
 		{
 			name:     "a USING list of two columns",

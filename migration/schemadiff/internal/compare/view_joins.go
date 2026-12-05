@@ -37,7 +37,11 @@ import (
 //     `t JOIN u ON c RIGHT JOIN w ON d` is w left join (t join u on c) on d;
 //   - `l JOIN r USING (a, b)` is l join r on l.a = r.a and l.b = r.b, each
 //     column named by the alias of its relation, or by the relation's name
-//     where it has none, and a column the list repeats written once.
+//     where it has none, and a column the list repeats written once. A column
+//     of the list the query names without a relation is the column of l, or
+//     of r in a RIGHT JOIN, and is written so wherever the query block reads
+//     it: `SELECT id FROM t LEFT JOIN u USING (id) WHERE id IS NULL` is
+//     select t.id from t left join u on t.id = u.id where t.id is null.
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
@@ -47,18 +51,47 @@ import (
 // in the order the declaration names the relations; MySQL writes u.a = t.a.
 // Such a declaration still compares as another body on MySQL
 // (stokaro/ptah#7042).
-func foldViewJoins(body, dialect string) string {
+//
+// It answers the [joinedColumns] of the USING lists it folds too; nil where
+// it folds none.
+func foldViewJoins(body, dialect string) (string, joinedColumns) {
 	if !comparisonOf(dialect).ViewJoinsParenthesized {
-		return body
+		return body, nil
 	}
+	var joined joinedColumns
 	for range len(body) {
-		folded, changed := foldOneJoin(body, viewTokens(body, dialect))
+		folded, pairs, changed := foldOneJoin(body, viewTokens(body, dialect))
 		if !changed {
 			break
 		}
+		for _, pair := range pairs {
+			if joined == nil {
+				joined = make(joinedColumns)
+			}
+			joined[pair] = struct{}{}
+		}
 		body = folded
 	}
-	return body
+	return body, joined
+}
+
+// joinedColumns are the columns of the USING lists [foldViewJoins] folds, each
+// with the relations on both sides of its join, keyed as relation.column in
+// lower case. The relation is the alias, or the last part of the name where
+// the relation has none.
+//
+// Such a column is two columns, one of each relation, and the qualifier is
+// what says which one a reference reads: under a LEFT JOIN, t.id is the
+// column of every row and u.id is NULL where u has no row. A comparison that
+// takes the qualifiers a server adds off both bodies must keep these, or
+// `SELECT u.id` and `SELECT t.id` over the same join read as one query.
+type joinedColumns map[string]struct{}
+
+// keeps reports whether the qualifier name in front of column names one of
+// the joined columns.
+func (j joinedColumns) keeps(name, column string) bool {
+	_, ok := j[strings.ToLower(name+"."+column)]
+	return ok
 }
 
 // viewTokens is body's tokens without white space and comments, read as
@@ -76,9 +109,10 @@ func viewTokens(body, dialect string) []lexer.Token {
 	return tokens
 }
 
-// joinFolds are the steps of [foldViewJoins], in the order [foldOneJoin]
-// tries them on a token. Each answers body with the step applied at the token
-// at index, and whether it applied there.
+// joinFolds are the steps of [foldViewJoins] other than [usingAsOn], in the
+// order [foldOneJoin] tries them on a token, before usingAsOn. Each answers
+// body with the step applied at the token at index, and whether it applied
+// there.
 var joinFolds = []func(body string, tokens []lexer.Token, index int) (string, bool){
 	withoutJoinWord,
 	withoutAliasAs,
@@ -86,20 +120,23 @@ var joinFolds = []func(body string, tokens []lexer.Token, index int) (string, bo
 	fromWithoutParentheses,
 	commaAsJoin,
 	rightJoinAsLeft,
-	usingAsOn,
 }
 
 // foldOneJoin applies the first step of [foldViewJoins] that reaches a token
-// of body, and reports whether one did.
-func foldOneJoin(body string, tokens []lexer.Token) (string, bool) {
+// of body, and reports whether one did, with the [joinedColumns] keys of a
+// USING list it folded.
+func foldOneJoin(body string, tokens []lexer.Token) (string, []string, bool) {
 	for i := range tokens {
 		for _, fold := range joinFolds {
 			if folded, ok := fold(body, tokens, i); ok {
-				return folded, true
+				return folded, nil, true
 			}
 		}
+		if folded, pairs, ok := usingAsOn(body, tokens, i); ok {
+			return folded, pairs, true
+		}
 	}
-	return body, false
+	return body, nil, false
 }
 
 // withoutJoinWord is body without the INNER or CROSS at index before JOIN, or
@@ -259,30 +296,50 @@ func rightJoinAsLeft(body string, tokens []lexer.Token, index int) (string, bool
 // usingAsOn is body with the USING list at index written as the ON condition
 // the server stores, and reports whether the list was read: each side of the
 // join is one relation. A right join's list is read as a left join's, and
-// the right join is then read as [foldViewJoins] says.
-func usingAsOn(body string, tokens []lexer.Token, index int) (string, bool) {
+// the right join is then read as [foldViewJoins] says. Each column of the
+// list the query block reads without a relation is qualified with the
+// relation the server reads it from, the left one, or the right one in a
+// RIGHT JOIN, as MySQL 26.10 and MariaDB 12.3 store it. It answers the
+// [joinedColumns] keys of the list too.
+func usingAsOn(body string, tokens []lexer.Token, index int) (string, []string, bool) {
 	if !isWord(tokens, index, "using") || !isOperator(tokens, index+1, "(") {
-		return body, false
+		return body, nil, false
 	}
 	closing := matchingParenthesis(tokens, index+1)
 	join, keyword := usingJoin(tokens, index)
 	if closing < 0 || join < 0 || isWord(tokens, keyword-1, "natural") {
-		return body, false
+		return body, nil, false
 	}
 	start := operandStart(tokens, keyword)
 	if start < 0 {
-		return body, false
+		return body, nil, false
 	}
 	leftEnd, leftName, leftOK := relation(body, tokens, start)
 	rightEnd, rightName, rightOK := relation(body, tokens, join+1)
 	if !leftOK || !rightOK || leftName == "" || rightName == "" || leftEnd != keyword || rightEnd != index {
-		return body, false
+		return body, nil, false
 	}
-	conditions := usingConditions(body, tokens[index+2:closing], leftName, rightName)
-	if len(conditions) == 0 {
-		return body, false
+	columns := usingColumns(body, tokens[index+2:closing])
+	if len(columns) == 0 {
+		return body, nil, false
 	}
-	return body[:tokens[index].Start] + "on " + strings.Join(conditions, " and ") + body[tokens[closing].End:], true
+	resolved := leftName
+	if isWord(tokens, keyword, "right") {
+		resolved = rightName
+	}
+	edits, ok := columnReferences(body, tokens, index, columns, resolved)
+	if !ok {
+		return body, nil, false
+	}
+	edits = append(edits, bodyEdit{
+		start: tokens[index].Start, end: tokens[closing].End, text: "on " + usingConditions(columns, leftName, rightName),
+	})
+	pairs := make([]string, 0, 2*len(columns))
+	for _, column := range columns {
+		pairs = append(pairs,
+			strings.ToLower(lastNamePart(leftName)+"."+column), strings.ToLower(lastNamePart(rightName)+"."+column))
+	}
+	return applyEdits(body, edits), pairs, true
 }
 
 // usingJoin answers the index of the JOIN the USING list at index belongs to,
@@ -305,21 +362,128 @@ func usingJoin(tokens []lexer.Token, index int) (join, keyword int) {
 	return join, keyword
 }
 
-// usingConditions writes each column of a USING list as the equality of the
-// column of left and the column of right, a column the list repeats written
-// once, compared in either case.
-func usingConditions(body string, list []lexer.Token, left, right string) []string {
-	var conditions []string
-	seen := make(map[string]bool)
+// usingColumns is each column of a USING list as body spells it, a column the
+// list repeats written once, compared in either case.
+func usingColumns(body string, list []lexer.Token) []string {
+	var columns []string
 	for _, token := range list {
 		column := body[token.Start:token.End]
-		if token.MatchOperatorValue(",") || seen[strings.ToLower(column)] {
+		if token.MatchOperatorValue(",") || slices.ContainsFunc(columns, func(seen string) bool { return strings.EqualFold(seen, column) }) {
 			continue
 		}
-		seen[strings.ToLower(column)] = true
+		columns = append(columns, column)
+	}
+	return columns
+}
+
+// usingConditions writes each column as the equality of the column of left
+// and the column of right.
+func usingConditions(columns []string, left, right string) string {
+	conditions := make([]string, 0, len(columns))
+	for _, column := range columns {
 		conditions = append(conditions, left+"."+column+" = "+right+"."+column)
 	}
-	return conditions
+	return strings.Join(conditions, " and ")
+}
+
+// columnReferences answers the edits that qualify with relation each name of
+// columns the query block holding the USING list at index reads without a
+// relation: in its select list, its conditions, its GROUP BY, HAVING and
+// ORDER BY, and the functions it calls. A subquery is a block of its own and
+// is left as it is, and so is the list of any USING. It reports false where a
+// parenthesis is left open, as no server stores.
+func columnReferences(body string, tokens []lexer.Token, index int, columns []string, relation string) ([]bodyEdit, bool) {
+	low, high := queryBlock(tokens, index)
+	if low < 0 {
+		return nil, false
+	}
+	var edits []bodyEdit
+	for i := low; i < high; i++ {
+		switch {
+		case isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with", "values", "table"),
+			isWord(tokens, i, "using") && isOperator(tokens, i+1, "("):
+			closing := matchingParenthesis(tokens, i)
+			if isWord(tokens, i, "using") {
+				closing = matchingParenthesis(tokens, i+1)
+			}
+			if closing < 0 {
+				return nil, false
+			}
+			i = closing
+		case unqualifiedColumn(body, tokens, i, columns):
+			edits = append(edits, bodyEdit{start: tokens[i].Start, end: tokens[i].Start, text: relation + "."})
+		}
+	}
+	return edits, true
+}
+
+// queryBlock answers the tokens of the query block that holds the token at
+// index, from low to before high: the subquery whose parentheses hold it, or
+// the whole body, cut at a UNION, EXCEPT or INTERSECT of the block's own
+// level. The parentheses of a group of joins or of a condition do not start a
+// block. low is -1 where a parenthesis is left open.
+func queryBlock(tokens []lexer.Token, index int) (low, high int) {
+	low, high = 0, len(tokens)
+	depth := 0
+	for i := index - 1; i >= 0 && low == 0; i-- {
+		switch {
+		case isOperator(tokens, i, ")"):
+			depth++
+		case isOperator(tokens, i, "(") && depth > 0:
+			depth--
+		case isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with", "values", "table"):
+			low, high = i+1, matchingParenthesis(tokens, i)
+		}
+	}
+	if high < 0 {
+		return -1, -1
+	}
+	depth = 0
+	for i := low; i < high; i++ {
+		switch {
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			depth--
+		case depth == 0 && isWord(tokens, i, "union", "except", "intersect") && i < index:
+			low = i + 1
+		case depth == 0 && isWord(tokens, i, "union", "except", "intersect"):
+			return low, i
+		}
+	}
+	return low, high
+}
+
+// unqualifiedColumn reports whether the token at index reads one of columns
+// without a relation: a name no dot touches, that calls nothing and that no
+// AS makes an alias.
+func unqualifiedColumn(body string, tokens []lexer.Token, index int, columns []string) bool {
+	if !isName(tokens, index) || isOperator(tokens, index-1, ".") || isOperator(tokens, index+1, ".") ||
+		isOperator(tokens, index+1, "(") || isWord(tokens, index-1, "as") {
+		return false
+	}
+	name := body[tokens[index].Start:tokens[index].End]
+	return slices.ContainsFunc(columns, func(column string) bool { return strings.EqualFold(column, name) })
+}
+
+// lastNamePart is the last part of a dotted name: the relation of db.t is t.
+func lastNamePart(name string) string {
+	return name[strings.LastIndex(name, ".")+1:]
+}
+
+// bodyEdit replaces the text of a body from start to before end.
+type bodyEdit struct {
+	start, end int
+	text       string
+}
+
+// applyEdits is body with edits applied, none of which overlaps another.
+func applyEdits(body string, edits []bodyEdit) string {
+	slices.SortFunc(edits, func(a, b bodyEdit) int { return b.start - a.start })
+	for _, edit := range edits {
+		body = body[:edit.start] + edit.text + body[edit.end:]
+	}
+	return body
 }
 
 // relation reads the relation of body that begins at index, a name that may

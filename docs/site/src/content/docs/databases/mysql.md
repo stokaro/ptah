@@ -1384,7 +1384,13 @@ way the server stores it:
   holds a join.
 - `t JOIN u USING (id, a)` is stored as
   `t join u on t.id = u.id and t.a = u.a`, with each column qualified by its
-  table's alias, or by its table where it has no alias.
+  table's alias, or by its table where it has no alias. A column of the list
+  that the query names without a table is stored as the left table's column,
+  or the right table's in a `RIGHT JOIN`, so `SELECT id FROM t LEFT JOIN u
+  USING (id)` is `select t.id`. The table stays part of the comparison: under
+  a `LEFT JOIN`, `u.id` is NULL where `u` has no row, so a stored
+  `select u.id` over the same join is another query and the view is
+  replaced.
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
