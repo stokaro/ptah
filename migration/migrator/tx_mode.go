@@ -242,7 +242,7 @@ func captureRollbackResidue(ctx context.Context, session *dbschema.DatabaseConne
 	if residue == nil {
 		return putBackNothing, nil
 	}
-	scope := migratorext.ResidueScope{Schemas: migrateclean.ClaimedSchemas(session)}
+	scope := migratorext.ResidueScope{Schemas: migrateclean.ClaimedSchemas(session), ServerVersion: session.Info().Version}
 	restore, err := residue.Capture(ctx, session, scope)
 	if err != nil {
 		return nil, fmt.Errorf("read what a rollback would leave on the session: %w", err)

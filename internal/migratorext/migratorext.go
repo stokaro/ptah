@@ -168,6 +168,9 @@ type ResidueScope struct {
 	// selects. Empty means every schema of the database, as on a dev database
 	// whose URL selects none and whose reset empties every schema.
 	Schemas []string
+	// ServerVersion is the server's version banner, as the connection read
+	// it, which tells an engine which reads the server has.
+	ServerVersion string
 }
 
 // Services is what one engine gives the migrator. A nil service, or a false

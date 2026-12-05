@@ -16,7 +16,9 @@ import (
 )
 
 // sessionAnswers is what a session reads as at one moment, each list as the
-// JSON its catalog query answers.
+// JSON the residue's read answers: sequences, prepared and locks in the one
+// statement that reads the session, and values when the sequences nothing has
+// called are read by name.
 type sessionAnswers struct {
 	sequences, values, prepared, locks string
 }
@@ -88,14 +90,11 @@ func (s *residueSession) QueryRowContext(_ context.Context, query string, args .
 		released := s.held > 0
 		s.held--
 		return answerRow{value: released}
-	case strings.Contains(query, "pg_catalog.pg_class"):
-		return answerRow{value: answers.sequences}
-	case strings.Contains(query, "is_called FROM"):
+	case strings.Contains(query, "'sequences'"):
+		return answerRow{value: fmt.Sprintf(`{"sequences": %s, "prepared": %s, "locks": %s}`,
+			answers.sequences, answers.prepared, answers.locks)}
+	case strings.Contains(query, "AS seq,"):
 		return answerRow{value: answers.values}
-	case strings.Contains(query, "pg_prepared_statements"):
-		return answerRow{value: answers.prepared}
-	case strings.Contains(query, "pg_locks"):
-		return answerRow{value: answers.locks}
 	}
 	return answerRow{err: fmt.Errorf("unexpected query %q", query)}
 }
@@ -115,10 +114,12 @@ func (s *residueSession) ExecContext(_ context.Context, query string, args ...an
 
 // A session holding one sequence that nothing has called, the statement
 // "keep" and the lock on key 7: the state of a replay session before the body
-// a server refuses inside its transaction.
+// a server refuses inside its transaction. A server before PostgreSQL 18 reads
+// no value for the sequence until it is read by name.
 const (
-	residueSequences = `[{"oid": 16384, "name": "public.items_id_seq"}]`
+	residueSequences = `[{"oid": 16384, "name": "public.items_id_seq", "last": null, "called": false}]`
 	residueNoCall    = `[{"oid": 16384, "last": 1, "called": false}]`
+	residueCalled    = `[{"oid": 16384, "name": "public.items_id_seq", "last": 1, "called": true}]`
 	residueKeep      = `["keep"]`
 	residueLock7     = `[{"pair": false, "key": 7, "first": 0, "second": 7, "shared": false}]`
 )
@@ -144,8 +145,7 @@ func TestPostgresRollbackResidue_HappyPath(t *testing.T) {
 		{
 			name: "a sequence the first run advanced is set back",
 			after: sessionAnswers{
-				sequences: residueSequences,
-				values:    `[{"oid": 16384, "last": 1, "called": true}]`,
+				sequences: residueCalled,
 				prepared:  residueKeep,
 				locks:     residueLock7,
 			},
@@ -224,7 +224,7 @@ func TestPostgresRollbackResidue_FailurePath(t *testing.T) {
 
 		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, migratorext.ResidueScope{})
 
-		c.Assert(err, qt.ErrorMatches, `read the session's prepared statements: permission denied`)
+		c.Assert(err, qt.ErrorMatches, `read the session's sequences, prepared statements and advisory locks: permission denied`)
 		c.Assert(restore, qt.IsNil)
 	})
 	t.Run("a sequence the server does not set back", func(t *testing.T) {
@@ -232,8 +232,7 @@ func TestPostgresRollbackResidue_FailurePath(t *testing.T) {
 		session := &residueSession{
 			before: residueBefore,
 			after: sessionAnswers{
-				sequences: residueSequences,
-				values:    `[{"oid": 16384, "last": 3, "called": true}]`,
+				sequences: `[{"oid": 16384, "name": "public.items_id_seq", "last": 3, "called": true}]`,
 				prepared:  residueKeep,
 				locks:     residueLock7,
 			},
@@ -287,6 +286,72 @@ func TestPostgresRollbackResidue_ListsTheReplaysScope(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(session.read[0].Args, qt.DeepEquals, test.wantArgs)
 			c.Assert(session.read[0].SQL, qt.Contains, "d.deptype = 'e'")
+		})
+	}
+}
+
+// TestPostgresRollbackResidue_ReadsTheSessionInOneStatement reads the residue
+// a replay captures before each file it may run twice in one statement, so the
+// capture costs one round trip. Only a server before PostgreSQL 18, which has
+// no pg_get_sequence_data, reads a sequence nothing has called by name in a
+// second one.
+func TestPostgresRollbackResidue_ReadsTheSessionInOneStatement(t *testing.T) {
+	tests := []struct {
+		name         string
+		banner       string
+		sequences    string
+		wantReads    int
+		wantFunction string
+	}{
+		{
+			name:         "PostgreSQL 19, a sequence nothing has called",
+			banner:       "PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1) on x86_64-pc-linux-gnu",
+			sequences:    `[{"oid": 16384, "name": "public.items_id_seq", "last": 1, "called": false}]`,
+			wantReads:    1,
+			wantFunction: "pg_catalog.pg_get_sequence_data(",
+		},
+		{
+			name:         "PostgreSQL 18 beta, a sequence nothing has called",
+			banner:       "PostgreSQL 18beta1 on x86_64-pc-linux-gnu",
+			sequences:    `[{"oid": 16384, "name": "public.items_id_seq", "last": 1, "called": false}]`,
+			wantReads:    1,
+			wantFunction: "pg_catalog.pg_get_sequence_data(",
+		},
+		{
+			name:         "PostgreSQL 13, a sequence something has called",
+			banner:       "PostgreSQL 13.22 (Debian 13.22-1.pgdg13+1) on x86_64-pc-linux-gnu",
+			sequences:    residueCalled,
+			wantReads:    1,
+			wantFunction: "pg_catalog.pg_sequence_last_value(",
+		},
+		{
+			name:         "PostgreSQL 13, a sequence nothing has called",
+			banner:       "PostgreSQL 13.22 (Debian 13.22-1.pgdg13+1) on x86_64-pc-linux-gnu",
+			sequences:    residueSequences,
+			wantReads:    2,
+			wantFunction: "pg_catalog.pg_sequence_last_value(",
+		},
+		{
+			name:         "a banner that names no version",
+			banner:       "PostgreSQL",
+			sequences:    residueSequences,
+			wantReads:    2,
+			wantFunction: "pg_catalog.pg_sequence_last_value(",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := &residueSession{before: sessionAnswers{
+				sequences: test.sequences, values: residueNoCall, prepared: residueKeep, locks: residueLock7,
+			}}
+
+			_, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session,
+				migratorext.ResidueScope{ServerVersion: test.banner})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(session.read, qt.HasLen, test.wantReads)
+			c.Assert(session.read[0].SQL, qt.Contains, test.wantFunction)
 		})
 	}
 }

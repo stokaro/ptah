@@ -55,6 +55,28 @@ func TestPostgresRollbackResidueLive_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(residueValue(c, database, "SELECT nextval('other.s')"), qt.Equals, int64(2))
 		})
+		t.Run(engine.String()+"/a sequence restarted and not called since, which the session advances", func(t *testing.T) {
+			c := qt.New(t)
+			database := newHistoryReplayDatabase(c, engine, "residue")
+			execEach(c, database, "CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART WITH 100")
+
+			err := captureAndRestoreResidue(c, database, migratorext.ResidueScope{},
+				func(session *dbschema.DatabaseConnection) { advanceOnSession(c, session, "s", 2) })
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(residueValue(c, database, "SELECT nextval('s')"), qt.Equals, int64(100))
+		})
+		t.Run(engine.String()+"/a sequence called before, which the session advances", func(t *testing.T) {
+			c := qt.New(t)
+			database := newHistoryReplayDatabase(c, engine, "residue")
+			execEach(c, database, "CREATE SEQUENCE s", "SELECT nextval('s')")
+
+			err := captureAndRestoreResidue(c, database, migratorext.ResidueScope{},
+				func(session *dbschema.DatabaseConnection) { advanceOnSession(c, session, "s", 2) })
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(residueValue(c, database, "SELECT nextval('s')"), qt.Equals, int64(2))
+		})
 		t.Run(engine.String()+"/a sequence an extension owns, which another session advances", func(t *testing.T) {
 			c := qt.New(t)
 			database := newHistoryReplayDatabase(c, engine, "residue")
@@ -94,8 +116,9 @@ func TestClaimedSchemasLive_HappyPath(t *testing.T) {
 }
 
 // captureAndRestoreResidue pins one session of databaseURL, captures its
-// rollback residue in scope, calls between on the same session, and returns
-// what putting the residue back returned.
+// rollback residue in scope, with the server version the session reports,
+// calls between on the same session, and returns what putting the residue back
+// returned.
 func captureAndRestoreResidue(
 	c *qt.C,
 	databaseURL string,
@@ -108,6 +131,7 @@ func captureAndRestoreResidue(
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 	var restored error
 	c.Assert(conn.WithSession(c.Context(), func(session *dbschema.DatabaseConnection) error {
+		scope.ServerVersion = session.Info().Version
 		restore, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session, scope)
 		c.Assert(err, qt.IsNil)
 		between(session)
@@ -115,6 +139,15 @@ func captureAndRestoreResidue(
 		return nil
 	}), qt.IsNil)
 	return restored
+}
+
+// advanceOnSession takes times values of sequence on session.
+func advanceOnSession(c *qt.C, session *dbschema.DatabaseConnection, sequence string, times int) {
+	c.Helper()
+	for range times {
+		_, err := session.ExecContext(c.Context(), "SELECT nextval($1::regclass)", sequence)
+		c.Assert(err, qt.IsNil)
+	}
 }
 
 // execEach runs each statement on databaseURL, as the account it names.

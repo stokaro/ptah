@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -31,16 +32,16 @@ type rollbackResidue struct{}
 
 // Capture implements [migratorext.RollbackResidue].
 func (rollbackResidue) Capture(ctx context.Context, session migratorext.Queryer, scope migratorext.ResidueScope) (func(context.Context) error, error) {
-	sequences, err := listSequences(ctx, session, scope)
+	reader, err := newResidueReader(session, scope)
 	if err != nil {
 		return nil, err
 	}
-	before, err := readSessionResidue(ctx, session, sequences)
+	before, err := reader.read(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) error {
-		return before.restore(ctx, session)
+		return before.restore(ctx, reader)
 	}, nil
 }
 
@@ -65,8 +66,23 @@ type sequenceValue struct {
 	Called bool  `json:"called"`
 }
 
+// readSequence is a sequence as [residueQuery] reads it. Last is nil where
+// the server reports no value: a sequence nothing has called, on a server
+// before PostgreSQL 18.
+type readSequence struct {
+	sequenceRef
+	Last   *int64 `json:"last"`
+	Called bool   `json:"called"`
+}
+
 // advisoryLock is a session-level advisory lock, read back into the keys it
-// was taken with; see [locksQuery].
+// was taken with.
+//
+// pg_locks shows a lock taken by one bigint key as objsubid 1, with the key's
+// high half in classid and its low half in objid, and a lock taken by two
+// integer keys as objsubid 2, with the keys in classid and objid. Both columns
+// are oids, so [residueQuery] folds a negative integer key, which reads as its
+// unsigned 32-bit value, back.
 type advisoryLock struct {
 	// Pair reports a lock taken by two integer keys, First and Second, rather
 	// than by the one bigint Key.
@@ -77,107 +93,167 @@ type advisoryLock struct {
 	Shared bool  `json:"shared"`
 }
 
-// sequencesQuery lists the sequences of the replay's scope that the session
-// can both read and set, named as a statement names them. $1 is a JSON array
-// of the schemas the replay owns, and $2 is true where it owns every schema.
-// Another session may advance a sequence outside the scope, and putting that
-// sequence back would hand the other session's values out twice.
-//
-// The session's own temporary sequences are the replay's whatever the scope.
-// Another session's temporary sequence cannot be read, so it is left out, and
-// so is a sequence in a schema the session has no USAGE on: reading it by
-// name fails with SQLSTATE 42501, and the session's statements cannot name it
-// either. A sequence an extension owns, such as the run id sequence of
-// pg_cron, is the extension's, whose own sessions advance it.
-//
-// The privileges are asked with has_table_privilege, which answers for any
-// relation. The server may evaluate the condition before the relkind filter,
-// and has_sequence_privilege fails on a relation that is not a sequence, such
-// as a TOAST table: "pg_toast_18064" is not a sequence (SQLSTATE 42809).
-const sequencesQuery = `SELECT COALESCE(pg_catalog.json_agg(pg_catalog.json_build_object(
-  'oid', c.oid::pg_catalog.int8,
-  'name', pg_catalog.format('%I.%I', n.nspname, c.relname)
-) ORDER BY c.oid), '[]')
-FROM pg_catalog.pg_class c
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind = 'S'
-  AND (c.relpersistence <> 't' OR n.oid = pg_catalog.pg_my_temp_schema())
-  AND ($2::pg_catalog.bool OR n.oid = pg_catalog.pg_my_temp_schema()
-    OR n.nspname IN (SELECT pg_catalog.json_array_elements_text($1::pg_catalog.text::pg_catalog.json)))
-  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
-    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')
-  AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
-  AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
-  AND pg_catalog.has_table_privilege(c.oid, 'UPDATE')`
-
-// preparedQuery lists the statements the session named with PREPARE. The
-// driver's own prepared statements are not from SQL, and stay.
-const preparedQuery = `SELECT COALESCE(pg_catalog.json_agg(p.name ORDER BY p.name), '[]')
-FROM pg_catalog.pg_prepared_statements p
-WHERE p.from_sql`
-
-// locksQuery lists the advisory locks the session holds, with the keys each
-// was taken with. A transaction-level lock is gone once the transaction ends,
-// so after a rollback every one left is the session's.
-//
-// pg_locks shows a lock taken by one bigint key as objsubid 1, with the key's
-// high half in classid and its low half in objid, and a lock taken by two
-// integer keys as objsubid 2, with the keys in classid and objid. Both columns
-// are oids, so a negative integer key reads as its unsigned 32-bit value and
-// is folded back here.
-const locksQuery = `SELECT COALESCE(pg_catalog.json_agg(pg_catalog.json_build_object(
-  'pair', l.objsubid = 2,
-  'key', (l.classid::pg_catalog.int8 << 32) | l.objid::pg_catalog.int8,
-  'first', CASE WHEN l.classid::pg_catalog.int8 > 2147483647
-    THEN l.classid::pg_catalog.int8 - 4294967296 ELSE l.classid::pg_catalog.int8 END,
-  'second', CASE WHEN l.objid::pg_catalog.int8 > 2147483647
-    THEN l.objid::pg_catalog.int8 - 4294967296 ELSE l.objid::pg_catalog.int8 END,
-  'shared', l.mode = 'ShareLock'
-) ORDER BY l.classid, l.objid, l.objsubid, l.mode), '[]')
-FROM pg_catalog.pg_locks l
-WHERE l.locktype = 'advisory' AND l.granted AND l.pid = pg_catalog.pg_backend_pid()`
-
-// sequenceReadBatch bounds how many sequences one statement reads.
-const sequenceReadBatch = 200
-
-// listSequences lists the sequences of scope; see [sequencesQuery].
-func listSequences(ctx context.Context, session migratorext.Queryer, scope migratorext.ResidueScope) ([]sequenceRef, error) {
-	schemas, err := json.Marshal(append(make([]string, 0, len(scope.Schemas)), scope.Schemas...))
-	if err != nil {
-		return nil, err
-	}
-	var sequences []sequenceRef
-	if err := readJSON(ctx, session, sequencesQuery, &sequences,
-		string(schemas), len(scope.Schemas) == 0); err != nil {
-		return nil, fmt.Errorf("read the session's sequences: %w", err)
-	}
-	return sequences, nil
+// residueReader reads the residue of one session in one scope.
+type residueReader struct {
+	session migratorext.Queryer
+	// query is [residueQuery] for the session's server, and schemas and every
+	// are its arguments.
+	query   string
+	schemas string
+	every   bool
 }
 
-// readSessionResidue reads the session's residue, with the values of
-// sequences.
-func readSessionResidue(ctx context.Context, session migratorext.Queryer, sequences []sequenceRef) (sessionResidue, error) {
-	residue := sessionResidue{sequences: sequences}
-	values, err := readSequenceValues(ctx, session, residue.sequences)
+// newResidueReader is the reader of session in scope.
+func newResidueReader(session migratorext.Queryer, scope migratorext.ResidueScope) (residueReader, error) {
+	schemas, err := json.Marshal(append(make([]string, 0, len(scope.Schemas)), scope.Schemas...))
 	if err != nil {
+		return residueReader{}, err
+	}
+	values := sequenceValuesBefore18
+	if readsSequenceData(scope.ServerVersion) {
+		values = sequenceValuesSince18
+	}
+	return residueReader{
+		session: session,
+		query:   strings.Replace(residueQuery, "{{values}}", values, 1),
+		schemas: string(schemas),
+		every:   len(scope.Schemas) == 0,
+	}, nil
+}
+
+// readsSequenceData reports whether banner, the server's version(), names
+// PostgreSQL 18 or later, which has pg_get_sequence_data. A banner it cannot
+// read takes the reads every version has.
+func readsSequenceData(banner string) bool {
+	rest, ok := strings.CutPrefix(banner, "PostgreSQL ")
+	if !ok {
+		return false
+	}
+	major, err := strconv.Atoi(rest[:len(rest)-len(strings.TrimLeft(rest, "0123456789"))])
+	return err == nil && major >= 18
+}
+
+// residueQuery reads the residue of the session in one statement, so that a
+// replay pays one round trip for it before each file it may run twice: the
+// sequences of the replay's scope with their values, the statements the session
+// named with PREPARE, and its advisory locks. {{values}} is the source of a
+// sequence's value for the server; see [sequenceValuesSince18] and
+// [sequenceValuesBefore18].
+//
+// $1 is a JSON array of the schemas the replay owns, and $2 is true where it
+// owns every schema. Another session may advance a sequence outside the
+// scope, and putting that sequence back would hand the other session's values
+// out twice. The session's own temporary sequences are the replay's whatever
+// the scope. Another session's temporary sequence cannot be read, so it is
+// left out, and so is a sequence in a schema the session has no USAGE on:
+// reading it by name fails with SQLSTATE 42501, and the session's statements
+// cannot name it either. A sequence an extension owns, such as the run id
+// sequence of pg_cron, is the extension's, whose own sessions advance it.
+//
+// The sequences are chosen in a subquery that OFFSET 0 keeps from being
+// merged into the one that reads their values, so that no value is read for
+// a relation the conditions leave out: on PostgreSQL 13,
+// pg_sequence_last_value fails with SQLSTATE 42501 on a sequence the session
+// may not read, where PostgreSQL 19 answers NULL. The privileges are asked with has_table_privilege,
+// which answers for any relation; has_sequence_privilege fails on a relation
+// that is not a sequence, such as a TOAST table: "pg_toast_18064" is not a
+// sequence (SQLSTATE 42809).
+//
+// The statements named with PREPARE are listed without the driver's own, which
+// are not from SQL and stay. A transaction-level advisory lock is gone once the
+// transaction ends, so after a rollback every one left is the session's; see
+// [advisoryLock] for how its keys are read.
+const residueQuery = `SELECT pg_catalog.json_build_object(
+  'sequences', COALESCE((
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'oid', o.oid::pg_catalog.int8, 'name', o.name, 'last', v.last_value, 'called', v.is_called
+    ) ORDER BY o.oid)
+    FROM (
+      SELECT c.oid, pg_catalog.format('%I.%I', n.nspname, c.relname) AS name
+      FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'S'
+        AND (c.relpersistence <> 't' OR n.oid = pg_catalog.pg_my_temp_schema())
+        AND ($2::pg_catalog.bool OR n.oid = pg_catalog.pg_my_temp_schema()
+          OR n.nspname IN (SELECT pg_catalog.json_array_elements_text($1::pg_catalog.text::pg_catalog.json)))
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')
+        AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+        AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+        AND pg_catalog.has_table_privilege(c.oid, 'UPDATE')
+      OFFSET 0
+    ) AS o
+    CROSS JOIN LATERAL {{values}} AS v), '[]'::pg_catalog.json),
+  'prepared', COALESCE((
+    SELECT pg_catalog.json_agg(p.name ORDER BY p.name)
+    FROM pg_catalog.pg_prepared_statements p
+    WHERE p.from_sql), '[]'::pg_catalog.json),
+  'locks', COALESCE((
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'pair', l.objsubid = 2,
+      'key', (l.classid::pg_catalog.int8 << 32) | l.objid::pg_catalog.int8,
+      'first', CASE WHEN l.classid::pg_catalog.int8 > 2147483647
+        THEN l.classid::pg_catalog.int8 - 4294967296 ELSE l.classid::pg_catalog.int8 END,
+      'second', CASE WHEN l.objid::pg_catalog.int8 > 2147483647
+        THEN l.objid::pg_catalog.int8 - 4294967296 ELSE l.objid::pg_catalog.int8 END,
+      'shared', l.mode = 'ShareLock'
+    ) ORDER BY l.classid, l.objid, l.objsubid, l.mode)
+    FROM pg_catalog.pg_locks l
+    WHERE l.locktype = 'advisory' AND l.granted AND l.pid = pg_catalog.pg_backend_pid()), '[]'::pg_catalog.json)
+)::pg_catalog.text`
+
+// sequenceValuesSince18 reads a sequence's value and whether it was called
+// with pg_get_sequence_data, which PostgreSQL 18 added and which answers for
+// a sequence nothing has called too.
+const sequenceValuesSince18 = `pg_catalog.pg_get_sequence_data(o.oid::pg_catalog.regclass)`
+
+// sequenceValuesBefore18 reads a sequence's value with pg_sequence_last_value,
+// which answers no value for a sequence nothing has called. Such a sequence's
+// value is read by its name afterwards ([residueReader.readUncalled]),
+// because setval needs it back: it is not the start value after `RESTART WITH
+// 100`.
+const sequenceValuesBefore18 = `(SELECT r.last_value, r.last_value IS NOT NULL AS is_called
+      FROM (SELECT pg_catalog.pg_sequence_last_value(o.oid::pg_catalog.regclass) AS last_value) AS r)`
+
+// sequenceReadBatch bounds how many sequences one statement reads by name.
+const sequenceReadBatch = 200
+
+// read reads the residue of the session: one statement, and one more for
+// each [sequenceReadBatch] sequences nothing has called on a server before
+// PostgreSQL 18.
+func (r residueReader) read(ctx context.Context) (sessionResidue, error) {
+	var answer struct {
+		Sequences []readSequence `json:"sequences"`
+		Prepared  []string       `json:"prepared"`
+		Locks     []advisoryLock `json:"locks"`
+	}
+	if err := readJSON(ctx, r.session, r.query, &answer, r.schemas, r.every); err != nil {
+		return sessionResidue{}, fmt.Errorf("read the session's sequences, prepared statements and advisory locks: %w", err)
+	}
+	residue := sessionResidue{
+		sequences: make([]sequenceRef, 0, len(answer.Sequences)),
+		values:    make(map[int64]sequenceValue, len(answer.Sequences)),
+		prepared:  answer.Prepared,
+		locks:     answer.Locks,
+	}
+	var uncalled []sequenceRef
+	for _, sequence := range answer.Sequences {
+		residue.sequences = append(residue.sequences, sequence.sequenceRef)
+		if sequence.Last == nil {
+			uncalled = append(uncalled, sequence.sequenceRef)
+			continue
+		}
+		residue.values[sequence.OID] = sequenceValue{OID: sequence.OID, Last: *sequence.Last, Called: sequence.Called}
+	}
+	if err := r.readUncalled(ctx, uncalled, residue.values); err != nil {
 		return sessionResidue{}, err
-	}
-	residue.values = values
-	if err := readJSON(ctx, session, preparedQuery, &residue.prepared); err != nil {
-		return sessionResidue{}, fmt.Errorf("read the session's prepared statements: %w", err)
-	}
-	if err := readJSON(ctx, session, locksQuery, &residue.locks); err != nil {
-		return sessionResidue{}, fmt.Errorf("read the session's advisory locks: %w", err)
 	}
 	return residue, nil
 }
 
-// readSequenceValues reads last_value and is_called of each sequence, a batch
-// of them in one statement. pg_sequences answers no value for a sequence
-// nothing has called, so it cannot tell `RESTART WITH 100` from a new
-// sequence, and setval needs that value back.
-func readSequenceValues(ctx context.Context, session migratorext.Queryer, sequences []sequenceRef) (map[int64]sequenceValue, error) {
-	values := make(map[int64]sequenceValue, len(sequences))
+// readUncalled reads last_value and is_called of each of sequences into
+// values, a batch of them in one statement.
+func (r residueReader) readUncalled(ctx context.Context, sequences []sequenceRef, values map[int64]sequenceValue) error {
 	for batch := range slices.Chunk(sequences, sequenceReadBatch) {
 		reads := make([]string, 0, len(batch))
 		for _, sequence := range batch {
@@ -188,14 +264,14 @@ func readSequenceValues(ctx context.Context, session migratorext.Queryer, sequen
   'oid', s.seq, 'last', s.last_value, 'called', s.is_called)), '[]')
 FROM (` + strings.Join(reads, "\nUNION ALL\n") + `) s`
 		var read []sequenceValue
-		if err := readJSON(ctx, session, query, &read); err != nil {
-			return nil, fmt.Errorf("read the session's sequence values: %w", err)
+		if err := readJSON(ctx, r.session, query, &read); err != nil {
+			return fmt.Errorf("read the session's sequence values: %w", err)
 		}
 		for _, value := range read {
 			values[value.OID] = value
 		}
 	}
-	return values, nil
+	return nil
 }
 
 // readJSON scans the one JSON value query answers, given args, into target.
@@ -210,8 +286,9 @@ func readJSON(ctx context.Context, session migratorext.Queryer, query string, ta
 // restore puts the session back to r: each sequence whose value changed is
 // set back, and each prepared statement and advisory lock the session holds
 // and r did not is dropped.
-func (r sessionResidue) restore(ctx context.Context, session migratorext.Queryer) error {
-	now, err := readSessionResidue(ctx, session, r.sequences)
+func (r sessionResidue) restore(ctx context.Context, reader residueReader) error {
+	session := reader.session
+	now, err := reader.read(ctx)
 	if err != nil {
 		return err
 	}
