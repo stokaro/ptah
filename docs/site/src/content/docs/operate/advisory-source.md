@@ -32,10 +32,10 @@ ptah db vulnerabilities --db-url "$DATABASE_URL" --advisory-source bundled
 The default advisory source, `--advisory-source repository`, is the reviewed
 snapshot files on Ptah's master branch, kept current by the daily advisory
 refresh, so a released binary reads a merged refresh without a new release.
-That holds while the file keeps the format the binary reads. A binary built
-before the format of a field changed, such as `cvss` becoming a string, cannot
-read the file and falls back to its built-in snapshot, so a run that names the
-source fails on that gap until the binary is upgraded.
+A binary reads a file only in the format it was built for. One built for
+another format, such as a release that reads `cvss` as a number, falls back to
+its cached copy or its built-in snapshot, and a run that names the source then
+fails under `--fail-on incomplete` or `both` until the binary is upgraded.
 The request goes to `raw.githubusercontent.com`, path
 `/stokaro/ptah/master/internal/vulnerability/<file>`; allow that host where
 outbound traffic is filtered.

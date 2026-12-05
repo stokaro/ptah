@@ -46,6 +46,19 @@ func TestSecurityAdvisorySnapshotAcceptsAStringScore(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 }
 
+// TestSecurityAdvisorySnapshotNamesTheAdvisoryWithANumericScore names the
+// advisory whose score is a JSON number, so the provider's author can find it.
+func TestSecurityAdvisorySnapshotNamesTheAdvisoryWithANumericScore(t *testing.T) {
+	c := qt.New(t)
+	description := advisoryDescription()
+	description.Engines[0].AdvisorySnapshotJson = []byte(`{"schema_version":2,"product":"rows","advisories":[{"id":"CVE-1","cvss":"9.8"},{"id":"CVE-2","cvss":9.8}]}`)
+
+	err := provider.ValidateDescription(description, nil)
+
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(err, qt.ErrorMatches, `.*advisory "CVE-2" writes cvss as a JSON number.*`)
+}
+
 func TestSecurityAdvisorySnapshotRejectsIncompleteClaims(t *testing.T) {
 	tests := []struct {
 		name   string
