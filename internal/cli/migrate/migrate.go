@@ -104,10 +104,11 @@ replaces it.
 as migrations generate --include does. Selectors that select nothing are
 refused.
 
-A column type change that keeps fewer digits after the point, such as a lower
-decimal scale or fractional-second precision, is refused while a row of the
-database holds a value the server would round or cut, unless
---allow-value-rounding is given.`,
+A column type change that converts values without an error and changes them,
+such as a lower decimal scale or fractional-second precision, a decimal under a
+floating-point type with fewer significant digits, or a timestamp under a date,
+is refused while a row of the database holds a value the server would round or
+cut, unless --allow-value-rounding is given.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return migrateCommandWithOptions(cmd, &opts)
 		},

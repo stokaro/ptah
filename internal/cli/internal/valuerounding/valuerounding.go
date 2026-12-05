@@ -1,12 +1,14 @@
 // Package valuerounding declares --allow-value-rounding, the flag a native
 // command that plans schema changes takes to convert a column to a type that
-// keeps fewer digits after the point without reading the values its table
-// holds, and that `migrations up` and `migrations down` take to execute such a
-// conversion a migration file's check would refuse.
+// rounds or cuts its values without reading the values its table holds, and
+// that `migrations up` and `migrations down` take to execute such a conversion
+// a migration file's check would refuse.
 //
-// A decimal given a lower scale, or a temporal column given a lower
-// fractional-second precision, is converted by most servers without an error,
-// each value rounded or cut to the new digits. The plan reads the rows first
+// A decimal given a lower scale, a temporal column given a lower
+// fractional-second precision, a number under a floating-point type with fewer
+// significant digits, and a timestamp under a date are converted by most
+// servers without an error, each value rounded or cut to
+// what the new type keeps. The plan reads the rows first
 // and refuses the change while a value would change, and a generated migration
 // file carries a check that reads them again where it runs; the flag asks, on
 // this one invocation, for the change anyway. It reads no environment
@@ -28,8 +30,8 @@ const FlagName = "allow-value-rounding"
 // Request is how the flag is written, as a refusal names it.
 const Request = "--" + FlagName
 
-const usage = "Allow a column type change to round stored values or remove their time zone or offset without scanning " +
-	"the rows: the server keeps fewer digits or discards the zone information"
+const usage = "Allow a column type change to round or cut stored values or remove their time zone or offset without " +
+	"scanning the rows: the server keeps fewer digits, drops the time of day or discards the zone information"
 
 const applyUsage = "Skip pre-migration checks of kind rounded-values and time-zone-loss, allowing the migration to round " +
 	"stored values or discard their time zone or offset"

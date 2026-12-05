@@ -1622,7 +1622,7 @@ type dynamicRollback struct {
 	// nothing into a warning.
 	allowUnmatchedExclude bool
 	// valueRounding is how the run treats a derived column type change that
-	// keeps fewer digits after the point or removes a time zone, as it treats
+	// rounds or cuts a value or removes a time zone, as it treats
 	// the checks of those kinds in a down file.
 	valueRounding migrator.ValueRounding
 	// derivedPlan is the plan deriveRollback derived before the prompt: the
@@ -1747,7 +1747,7 @@ func runDynamicRollback(cmd *cobra.Command, r rollbackExecution) error {
 //
 // It runs under the migration lock, after the applied migrations were read
 // again, so it first reads again the rows of each column type change that
-// keeps fewer digits after the point: the planning found no value it would
+// rounds or cuts a value: the planning found no value it would
 // change, and a row written while the prompt waited can hold one. Without
 // this read the ALTER rounds that row, and the rollback reports success.
 //

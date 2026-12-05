@@ -42,6 +42,63 @@ func TestChecked_HappyPath(t *testing.T) {
 `)
 }
 
+// TestChecked_NamesWhatTheChangeTakes writes, for each kind of loss, the comment
+// that names it and the kind of check that guards it: a float keeps fewer
+// significant digits, and a date removes the time of day.
+func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
+	tests := []struct {
+		name   string
+		change roundingscan.Change
+		want   string
+	}{
+		{"a decimal under a float",
+			roundingscan.Change{Table: "prices", Column: "ratio", HeldType: "numeric(20,9)", DeclaredType: "double precision"},
+			`-- column "ratio" of table "prices" goes from numeric(20,9) to double precision, which keeps fewer significant ` +
+				`digits; the check refuses the migration while a row holds a value the server would round
+-- +ptah check kind=rounded-values name="prices.ratio" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" ` +
+				`WHERE CAST(""ratio"" AS numeric) IS DISTINCT FROM CAST(CAST(""ratio"" AS double precision) AS numeric)) ` +
+				`THEN 0 ELSE 1 END"
+`},
+		{"a timestamp under a date",
+			roundingscan.Change{Table: "events", Column: "day", HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
+			`-- column "day" of table "events" goes from timestamp(6) without time zone to date, which removes the time of ` +
+				`day; the check refuses the migration while a row holds a time of day other than midnight
+-- +ptah check kind=rounded-values name="events.day" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""events"" ` +
+				`WHERE CAST(""day"" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST(""day"" AS date) AS timestamp ` +
+				`without time zone)) THEN 0 ELSE 1 END"
+`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			block, err := roundingcheck.Checked("postgres", []roundingscan.Change{test.change})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(block, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestAllowed_NamesWhatTheChangeTakes writes the note of a change made without a
+// scan in the words of its kind.
+func TestAllowed_NamesWhatTheChangeTakes(t *testing.T) {
+	c := qt.New(t)
+
+	block := roundingcheck.Allowed("mysql", []roundingscan.Change{
+		{Table: "prices", Column: "ratio", HeldType: "decimal(20,9)", DeclaredType: "DOUBLE"},
+		{Table: "events", Column: "day", HeldType: "datetime(6)", DeclaredType: "DATE", Temporal: true},
+	})
+
+	c.Assert(block, qt.Equals, `-- column "ratio" of table "prices" goes from decimal(20,9) to DOUBLE, which keeps fewer `+
+		`significant digits; the rounding was allowed when this file was generated, so no check reads the rows and the `+
+		`server rounds each value to the significant digits the new type keeps
+-- column "day" of table "events" goes from datetime(6) to DATE, which removes the time of day; the rounding was `+
+		`allowed when this file was generated, so no check reads the rows and the server removes the time of day from `+
+		`each value
+`)
+}
+
 // TestChecked_ReadsBackAsTheChecksTheMigratorRuns parses the block the way a run does:
 // each change is one check of kind rounded-values, named after its column, whose
 // assertion is the one the scan builds, and the block declares no other directive,
@@ -115,7 +172,7 @@ func TestChecked_FailurePath(t *testing.T) {
 func TestAllowed_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	block := roundingcheck.Allowed([]roundingscan.Change{prices, events})
+	block := roundingcheck.Allowed("postgres", []roundingscan.Change{prices, events})
 
 	c.Assert(block, qt.Equals, `-- column "amount" of table "public.prices" goes from numeric(8,3) to numeric(8,1), `+
 		`which keeps fewer digits after the point; the rounding was allowed when this file was generated, so no check `+
@@ -127,7 +184,7 @@ func TestAllowed_HappyPath(t *testing.T) {
 	checks, err := migrator.ParseChecks(block, "postgres")
 	c.Assert(err, qt.IsNil)
 	c.Assert(checks, qt.HasLen, 0)
-	c.Assert(roundingcheck.Allowed(nil), qt.Equals, "")
+	c.Assert(roundingcheck.Allowed("postgres", nil), qt.Equals, "")
 }
 
 // TestName names a check after its column, qualified as the table is, with a part that

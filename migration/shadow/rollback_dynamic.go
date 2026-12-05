@@ -95,9 +95,9 @@ type DynamicRollbackOptions struct {
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
 	// ValueRounding is how the planning treats a column type change of the
-	// rollback that keeps fewer digits after the point or removes a time
-	// zone: a narrowing back over a widening, after which rows can hold
-	// digits the target version has no room for. The zero value reads the
+	// rollback that rounds or cuts a value or removes a time zone: a
+	// narrowing back over a widening, after which rows can hold values the
+	// target version has no room for. The zero value reads the
 	// rows of each such change on the live database and refuses while a row
 	// holds a value the server would round, cut or strip of its zone, with an
 	// error that names each column and [migrator.ValueRounding.Request].
@@ -110,8 +110,8 @@ type DynamicRollbackPlan struct {
 	// Statements take the live database to the schema of the target version,
 	// in the order they run.
 	Statements []string
-	// roundings are the column type changes of Statements that keep fewer
-	// digits after the point or remove a time zone, whose rows the planning
+	// roundings are the column type changes of Statements that round or cut
+	// a value or remove a time zone, whose rows the planning
 	// read and found no value they would change.
 	roundings []roundingscan.Change
 	// roundingRequest is how the caller asks for those changes without the
@@ -120,7 +120,7 @@ type DynamicRollbackPlan struct {
 }
 
 // RefuseRoundedValues reads the rows of each column type change of the plan
-// that keeps fewer digits after the point or removes a time zone again, on
+// that rounds or cuts a value or removes a time zone again, on
 // conn, and refuses while a row holds a value the change would round, cut or
 // strip of its zone, with an error that names each such column. The planning
 // found no such value, and a row written since can hold one, so a caller runs
@@ -296,7 +296,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		atlasschema.ReportRollbackUnmanagedDenies(opts.Diagnostics, structural.UnmanagedDenies)
 	}
 	// A narrowing back over a widening runs over the rows written since the
-	// widening, and the comparison marks each one that keeps fewer digits.
+	// widening, and the comparison marks each one that keeps less of a value.
 	// Without this read the derived ALTER rounds them, and the rollback
 	// reports success.
 	rounding := roundingscan.Policy{Allowed: opts.ValueRounding.Allowed, Request: opts.ValueRounding.Request}

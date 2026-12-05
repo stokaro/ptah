@@ -24,11 +24,12 @@ type Rounding struct {
 // point, as the engine reads a type that declares no size, and which kind of type it is.
 //
 // It answers within one kind of type: two decimals, a decimal and an integer, or two
-// temporal types whose values are made of the same fields. A date under a timestamp loses
-// more than digits, and a float under a decimal is not a scale, so neither is a rounding
-// here; [Engine.Narrows] calls both a narrowing. A type whose digits neither its spelling
-// nor the engine states is not a rounding either, and neither is an array: what the
-// question is asked of is a value, and an array holds several.
+// temporal types whose values are made of the same fields. A timestamp under a date
+// loses its time of day, and a decimal under a float keeps fewer significant digits
+// rather than a lower scale, so neither is a rounding here; [Engine.Loses] reads both.
+// A type whose digits neither its spelling nor the engine states is not a rounding
+// either, and neither is an array: what the question is asked of is a value, and an
+// array holds several.
 func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 	if old, ok := parseTemporal(oldType); ok {
 		updated, ok := parseTemporal(newType)
@@ -67,28 +68,90 @@ func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 	}
 }
 
+// LossKind is what a type change takes from a value it converts without an
+// error.
+type LossKind int
+
+const (
+	// LossFraction is fewer digits after the point: a decimal with a lower
+	// scale or under an integer, a temporal type with a lower fractional-second
+	// precision, or an interval that ends at a coarser field ([Engine.Rounds]).
+	LossFraction LossKind = iota + 1
+	// LossSignificantDigits is fewer significant digits: a decimal, an integer
+	// or a floating-point number under a floating-point type whose mantissa
+	// cannot hold every value of the type the column holds.
+	LossSignificantDigits
+	// LossTimeOfDay is a zone-free timestamp or datetime under a date, which
+	// keeps the day and removes the time of day.
+	LossTimeOfDay
+	// LossTimeZone is a time zone or offset removed ([DropsTimeZone]).
+	LossTimeZone
+)
+
 // Loss is a column type change that changes a value the column holds without an
 // error, of a kind a scan of the rows can read: see [Engine.Loses].
 type Loss struct {
-	// Temporal reports a temporal type. False reports a decimal, under a decimal or an
-	// integer.
+	// Temporal reports a temporal type. False reports a number: a decimal under
+	// a decimal, an integer or a floating-point type, or an integer or a
+	// floating-point number under a floating-point type.
 	Temporal bool
+	// Kind is what the change takes from a value.
+	Kind LossKind
 }
 
 // Loses reports whether converting a column of oldType to newType changes a value
-// it holds without an error, as this engine reads the two types: the conversion
-// keeps fewer digits after the point ([Engine.Rounds]) or removes a time zone or
-// offset ([DropsTimeZone]).
+// it holds without an error, as this engine reads the two types, and what it
+// takes from the value: digits after the point ([Engine.Rounds]), significant
+// digits, the time of day, or a time zone or offset ([DropsTimeZone]). A change
+// that removes a zone is that kind whatever else it removes, so a timestamptz
+// under a date is a removed zone.
 //
 // It is the one recognition of such a change. The comparison records what it
 // answers, a saved plan's record is held to it, and a saved plan's statements
 // are read through it, so a change is classified the same way when it is
 // planned, saved and run.
 func (e Engine) Loses(oldType, newType string) (Loss, bool) {
-	rounding, rounds := e.Rounds(oldType, newType)
-	dropsZone := DropsTimeZone(oldType, newType)
-	if !rounds && !dropsZone {
-		return Loss{}, false
+	if DropsTimeZone(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossTimeZone}, true
 	}
-	return Loss{Temporal: rounding.Temporal || dropsZone}, true
+	if rounding, rounds := e.Rounds(oldType, newType); rounds {
+		return Loss{Temporal: rounding.Temporal, Kind: LossFraction}, true
+	}
+	if dropsTimeOfDay(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossTimeOfDay}, true
+	}
+	if e.fewerSignificantDigits(oldType, newType) {
+		return Loss{Kind: LossSignificantDigits}, true
+	}
+	return Loss{}, false
+}
+
+// dropsTimeOfDay reports a zone-free timestamp or datetime under a date. Measured
+// on PostgreSQL 19, CockroachDB 26.4, YugabyteDB 2026.1, MariaDB 12.3, SQL Server
+// 2025 and ClickHouse 26.11, the conversion keeps the date of '2024-01-01
+// 10:00:00.5' and drops the time without an error; MySQL 26.10 rounds the
+// fraction first, so '2024-01-01 23:59:59.5' becomes 2024-01-02 with a note.
+// ClickHouse stores '1969-12-31 23:59:59.999999' under Date as 2149-06-06.
+func dropsTimeOfDay(oldType, newType string) bool {
+	old, oldOK := parseTemporal(oldType)
+	updated, newOK := parseTemporal(newType)
+	return oldOK && newOK && !old.array && !updated.array && old.family == familyDateTime &&
+		updated.family == familyDate && !old.holdsTimeZone()
+}
+
+// fewerSignificantDigits reports a number under a floating-point type whose
+// mantissa cannot hold every value of the number's type, as [Engine.Narrows]
+// reads the two: a decimal of more digits than the mantissa keeps exactly, an
+// integer wider than the mantissa, or a wider floating-point type. Measured on
+// PostgreSQL 19, 1234567890.123456789 reads 1234567890.1234567 under double
+// precision and 16777217 reads 1.6777216e+07 under real, on MySQL 26.10 and
+// SQL Server 2025 as well, each without an error.
+func (e Engine) fewerSignificantDigits(oldType, newType string) bool {
+	pair, ok := elementSpecs(oldType, newType)
+	if !ok {
+		return false
+	}
+	old, oldOK := numericOf(pair.oldRaw, pair.old, &e)
+	updated, newOK := numericOf(pair.newRaw, pair.updated, &e)
+	return oldOK && newOK && updated.kind == numericFloat && numericNarrows(old, updated)
 }

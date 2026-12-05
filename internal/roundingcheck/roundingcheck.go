@@ -1,8 +1,9 @@
 // Package roundingcheck writes what a generated migration file carries before
-// a column type change that keeps fewer digits after the point: a decimal
-// given a lower scale or put under an integer, or a temporal column given a
-// lower fractional-second precision, which most servers convert without an
-// error, rounding or cutting each value.
+// a column type change that rounds or cuts the values it converts: a decimal
+// given a lower scale or put under an integer, a temporal column given a lower
+// fractional-second precision, a number put under a floating-point type that
+// keeps fewer significant digits, or a timestamp put under a date, which most
+// servers convert without an error.
 //
 // The rows that matter are the ones the database holds when the file runs,
 // which may be a different database at a later time than the one the file was
@@ -27,12 +28,13 @@ import (
 )
 
 // Checked is the text a migration file for dialect carries before its
-// statements for changes: for each change, a comment naming the column and
-// both types, and a check of kind [migrator.CheckKindRoundedValues] or
+// statements for changes: for each change, a comment naming the column, both
+// types and what the change takes from a value ([roundingscan.WordingOf]), and
+// a check of kind [migrator.CheckKindRoundedValues] or
 // [migrator.CheckKindTimeZoneLoss] named after the column. It holds while no
-// row loses fractional digits or zone information. Each line ends with a line
-// break. No change writes nothing. It refuses a change [roundingscan.Assertion]
-// refuses.
+// row would lose digits, its time of day or zone information. Each line ends
+// with a line break. No change writes nothing. It refuses a change
+// [roundingscan.Assertion] refuses.
 func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 	var block strings.Builder
 	for _, change := range changes {
@@ -40,13 +42,10 @@ func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		words := roundingscan.WordingOf(dialect, change)
 		kind := migrator.CheckKindRoundedValues
-		loss := "keeps fewer digits after the point"
-		refused := "a row holds a value the server would round or cut"
-		if change.DropsTimeZone() {
+		if words.Zone {
 			kind = migrator.CheckKindTimeZoneLoss
-			loss = "removes a time zone or offset"
-			refused = "the column holds a non-NULL value"
 		}
 		directive, err := migrator.Check{
 			Kind:   kind,
@@ -57,30 +56,30 @@ func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 			return "", fmt.Errorf("write the check of %s: %w", column(change), err)
 		}
 		writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which %s; the check refuses the migration while %s",
-			column(change), change.HeldType, change.DeclaredType, loss, refused))
+			column(change), change.HeldType, change.DeclaredType, words.Loss, words.Refused))
 		block.WriteString(directive)
 		block.WriteByte('\n')
 	}
 	return block.String(), nil
 }
 
-// Allowed is the text a migration file carries before its statements for
-// changes the plan was asked to make without reading the rows: for each
-// change, the comment [Checked] writes for it with a note that no check reads
-// the rows in place of the check. No change writes nothing.
-func Allowed(changes []roundingscan.Change) string {
+// Allowed is the text a migration file for dialect carries before its
+// statements for changes the plan was asked to make without reading the rows:
+// for each change, the comment [Checked] writes for it with a note that no
+// check reads the rows in place of the check. No change writes nothing.
+func Allowed(dialect string, changes []roundingscan.Change) string {
 	var block strings.Builder
 	for _, change := range changes {
-		if change.DropsTimeZone() {
+		words := roundingscan.WordingOf(dialect, change)
+		if words.Zone {
 			writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which removes a time zone or offset; "+
 				"the information loss was allowed when this file was generated, so no check reads the rows",
 				column(change), change.HeldType, change.DeclaredType))
 			continue
 		}
-		writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which keeps fewer digits after the point; "+
-			"the rounding was allowed when this file was generated, so no check reads the rows and the server "+
-			"rounds or cuts each value to the new digits",
-			column(change), change.HeldType, change.DeclaredType))
+		writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which %s; "+
+			"the rounding was allowed when this file was generated, so no check reads the rows and the server %s",
+			column(change), change.HeldType, change.DeclaredType, words.Loss, words.Result))
 	}
 	return block.String()
 }

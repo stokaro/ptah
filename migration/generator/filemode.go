@@ -15,7 +15,7 @@ import (
 
 // planMigrationFiles plans the migration files for diff and marks those the
 // migrator would refuse to run in transaction mode file. It first reads the
-// rows of each column whose type change keeps fewer digits after the point and
+// rows of each column whose type change rounds or cuts the values it converts and
 // refuses while a row would change, unless the policy allows the rounding; see
 // [DiffPolicy.AllowValueRounding].
 func planMigrationFiles(

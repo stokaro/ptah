@@ -523,8 +523,8 @@ func (m *Migrator) warnWaivedChecks(ctx context.Context, migration *Migration, d
 			continue
 		}
 		line := fmt.Sprintf("pre-migration check %s of migration %d is skipped, so migration %d converts a column to a "+
-			"type that keeps fewer digits after the point without a scan of the values the table holds: the server rounds "+
-			"or cuts each value to the new digits", check.Name, version, version)
+			"type that keeps fewer digits or no time of day without a scan of the values the table holds: the server "+
+			"rounds or cuts each value to what the new type keeps", check.Name, version, version)
 		if check.Kind == CheckKindTimeZoneLoss {
 			line = fmt.Sprintf("pre-migration check %s of migration %d is skipped, so migration %d removes a time zone "+
 				"or offset without a scan of the values the column holds", check.Name, version, version)
