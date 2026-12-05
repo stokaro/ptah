@@ -112,24 +112,31 @@ func (l Lock) Release(ctx context.Context, exec catalog.SchemaExecutor) error {
 }
 
 // Converts reports whether statement, written for dialect, changes the type of
-// the column of change ([conversions]). Names compare without regard to case,
-// as [HeldColumn] matches them. A statement that names the table and the
-// column and whose conversions cannot be read is taken to convert it, so the
-// lock is taken around it rather than left out. An executable comment is read
-// as the SQL it holds, as [FromStatements] reads it.
+// the column of change ([conversions]) in any statement the server runs from
+// it ([statementsOf]). Names compare without regard to case, as [HeldColumn]
+// matches them. A statement that names the table and the column and whose
+// statements or conversions cannot be read is taken to convert it, so the lock
+// is taken around it rather than left out. An executable comment is read as
+// the SQL it holds, as [FromStatements] reads it.
 func Converts(dialect, statement string, change Change) bool {
 	statement = sqlsafety.SQLForAssessment(statement, dialect)
 	if !Names(dialect, statement, change) {
 		return false
 	}
-	converted, err := conversions(dialect, statement)
+	parts, err := statementsOf(dialect, statement)
 	if err != nil {
 		return true
 	}
-	for _, typeChange := range converted {
-		name, ok := statementName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: typeChange.Column})
-		if ok && strings.EqualFold(name, change.Column) && sameTableFolded(dialect, typeChange.Table, change.Table) {
+	for _, part := range parts {
+		converted, err := conversions(dialect, part)
+		if err != nil {
 			return true
+		}
+		for _, typeChange := range converted {
+			name, ok := statementName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: typeChange.Column})
+			if ok && strings.EqualFold(name, change.Column) && sameTableFolded(dialect, typeChange.Table, change.Table) {
+				return true
+			}
 		}
 	}
 	return false

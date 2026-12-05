@@ -44,8 +44,8 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 //
 // It is how a saved plan's statements are read as they will run, whatever
 // records the plan file carries. Each ALTER TABLE is read for the types it
-// converts ([conversions]); a statement that holds several is divided at its
-// semicolons first. An executable comment of the MySQL family is read as the
+// converts ([conversions]); a statement that holds several is divided into the
+// statements the server runs from it first ([statementsOf]). An executable comment of the MySQL family is read as the
 // SQL it holds, whatever version it names
 // ([sqlsafety.SQLForAssessment]): the plan may run on a server that runs it.
 // A type is read as the server stores it ([declaredType]), so a synonym or a
@@ -55,8 +55,10 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // only IF NOT EXISTS is left out only where the database does not hold the
 // column already.
 //
-// It returns an error, and no changes, for an ALTER TABLE that converts a type
-// in a form this build cannot read, for a table name it cannot place, for a
+// It returns an error, and no changes, for a statement whose statement
+// boundaries the dialect's reader cannot find, for an ALTER TABLE that
+// converts a type in a form this build cannot read, for a table name it cannot
+// place, for a
 // converted column the database does not hold and no earlier statement
 // creates, and for a conversion from or to a type this build reads no values
 // of, where either type holds digits ([typechange.Engine.Reads]): what such a
@@ -71,7 +73,11 @@ func FromStatements(dialect string, statements []string, held HeldColumn) ([]Cha
 		created: make(map[string]creation), converted: make(map[Held]string),
 	}
 	for i, statement := range statements {
-		for _, part := range splitStatements(dialect, sqlsafety.SQLForAssessment(statement, dialect)) {
+		parts, err := statementsOf(dialect, sqlsafety.SQLForAssessment(statement, dialect))
+		if err != nil {
+			return nil, fmt.Errorf("statement %d of the plan cannot be read, so the column types it converts cannot be told: %w", i+1, err)
+		}
+		for _, part := range parts {
 			if err := derivation.read(part); err != nil {
 				return nil, fmt.Errorf("statement %d of the plan %w", i+1, err)
 			}

@@ -189,6 +189,9 @@ func TestConverts(t *testing.T) {
 		{name: "a MySQL executable comment", dialect: "mysql", statement: "/*!80000 ALTER TABLE `orders` MODIFY COLUMN `amount` decimal(10,1) */", want: true},
 		{name: "a MariaDB executable comment on MariaDB", dialect: "mariadb", statement: "/*M!100500 ALTER TABLE orders MODIFY amount decimal(10,1) */", want: true},
 		{name: "a MariaDB executable comment on MySQL, which skips it", dialect: "mysql", statement: "/*M!100500 ALTER TABLE orders MODIFY amount decimal(10,1) */"},
+		{name: "a SQL Server SET before the ALTER", dialect: "sqlserver", statement: "SET NOCOUNT ON\nALTER TABLE orders ALTER COLUMN amount decimal(10,1)", want: true},
+		{name: "a SQL Server ALTER an IF runs", dialect: "sqlserver", statement: "IF 1 = 1 ALTER TABLE orders ALTER COLUMN amount decimal(10,1)", want: true},
+		{name: "a SQL Server batch that names the column and converts another", dialect: "sqlserver", statement: "UPDATE orders SET amount = 0\nALTER TABLE orders ALTER COLUMN total decimal(10,1)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

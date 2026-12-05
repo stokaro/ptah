@@ -29,6 +29,8 @@ func TestCheckStatements_HappyPath(t *testing.T) {
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "DateTime64(3,'Asia/Kolkata')"}},
 		{"time zone qualifier", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(3) with time zone;",
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "TIMESTAMP (3) WITH TIME ZONE"}},
+		{"SQL Server ALTER after a SET", "sqlserver", "SET NOCOUNT ON\nALTER TABLE prices ALTER COLUMN amount decimal(8,1)",
+			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "decimal(8,1)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

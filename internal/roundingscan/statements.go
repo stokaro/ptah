@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/parser"
 	"ptah.run/internal/tableref"
 )
 
@@ -29,7 +30,8 @@ func CheckStatements(dialect string, statements []string, change Change) error {
 }
 
 // StatementType returns the type the ALTER TABLE statements apply to change's
-// table and column, as [conversions] reads them. Multiple conversions must name the same type.
+// table and column, as [conversions] reads them in each statement the server
+// runs from one ([statementsOf]). Multiple conversions must name the same type.
 // Missing, conflicting or unparseable conversions return an error. Plan
 // generation uses this spelling for its scan, since a comparison can resolve
 // an alias such as INT to int8 while the rendered statement keeps INT.
@@ -39,7 +41,7 @@ func StatementType(dialect string, statements []string, change Change) (string, 
 		if !Names(dialect, statement, change) {
 			continue
 		}
-		changes, err := conversions(dialect, statement)
+		changes, err := statementConversions(dialect, statement)
 		if err != nil {
 			return "", fmt.Errorf("cannot read the type applied to %s: %w", column(change), err)
 		}
@@ -115,4 +117,22 @@ func typeTokens(dialect, typ string) string {
 		normalized.WriteByte(0)
 	}
 	return normalized.String()
+}
+
+// statementConversions lists the conversions of each statement the server runs
+// from statement ([statementsOf]), in order.
+func statementConversions(dialect, statement string) ([]parser.ColumnTypeChange, error) {
+	parts, err := statementsOf(dialect, statement)
+	if err != nil {
+		return nil, err
+	}
+	var all []parser.ColumnTypeChange
+	for _, part := range parts {
+		changes, err := conversions(dialect, part)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, changes...)
+	}
+	return all, nil
 }

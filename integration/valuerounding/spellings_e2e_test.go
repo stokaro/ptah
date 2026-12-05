@@ -49,14 +49,27 @@ const (
 	mysqlPricesNote     = "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,3), note TEXT);\n"
 	mysqlPricesNarrow   = "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,1));\n"
 	mysqlPricesAmounts  = "SELECT GROUP_CONCAT(amount ORDER BY id) FROM prices"
+	sqlServerNarrow     = "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,1));\n"
+	sqlServerAmounts    = "SELECT STRING_AGG(CAST(amount AS varchar(20)), ',') WITHIN GROUP (ORDER BY id) FROM prices"
 )
+
+// sqlServerBatch is a saved plan's statement that runs a conversion of amount
+// on SQL Server, in a T-SQL batch whose first word is not the ALTER's.
+func sqlServerBatch(name, statement string) spelledConversion {
+	return spelledConversion{
+		name: name, engine: "sqlserver", table: decimalPrices, digits: decimalPricesDigits, fits: decimalPricesFits,
+		desired: sqlServerNarrow, statement: statement,
+		amounts: sqlServerAmounts, held: "1234.567,1.500", refused: "to decimal(8,1), where 1 row holds",
+	}
+}
 
 // TestSchemaApplyReadsATypeAsTheEngineSpellsItE2E saves a plan, replaces its
 // statements and records with one statement that converts amount in a spelling
 // the engine accepts, and applies it over a row with digits past the new type.
 // The apply refuses, and the value reads back as it was. Read as written, DEC,
 // "numeric" and BFloat16 named no type this build reads, the statement inside
-// the executable comment was a comment, and the server rounded the value.
+// the executable comment was a comment, a T-SQL batch was read by its first
+// word, and the server rounded the value.
 func TestSchemaApplyReadsATypeAsTheEngineSpellsItE2E(t *testing.T) {
 	conversions := []spelledConversion{
 		{
@@ -89,6 +102,10 @@ func TestSchemaApplyReadsATypeAsTheEngineSpellsItE2E(t *testing.T) {
 			amounts:   "SELECT arrayStringConcat(groupArray(toString(amount)), ',') FROM (SELECT amount FROM prices ORDER BY id)",
 			held:      "1.2345,1.5", refused: "from Float32 to BFloat16, where 1 row holds",
 		},
+		sqlServerBatch("a SQL Server SET before the ALTER", "SET NOCOUNT ON\nALTER TABLE prices ALTER COLUMN amount decimal(8,1)"),
+		sqlServerBatch("a SQL Server ADD before the ALTER",
+			"ALTER TABLE prices ADD note int\nALTER TABLE prices ALTER COLUMN amount decimal(8,1)"),
+		sqlServerBatch("a SQL Server ALTER an IF runs", "IF 1 = 1 ALTER TABLE prices ALTER COLUMN amount decimal(8,1)"),
 	}
 	for _, conversion := range conversions {
 		t.Run(conversion.name, func(t *testing.T) {
@@ -119,8 +136,14 @@ func TestSchemaApplyReadsEditedSQLAsTheEngineSpellsItE2E(t *testing.T) {
 			name: "a SQL Server type name in brackets", engine: "sqlserver", table: decimalPrices, digits: decimalPricesDigits,
 			desired:   "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,3), note NVARCHAR(10));\n",
 			statement: "ALTER TABLE [dbo].[prices] ALTER COLUMN [amount] [decimal](8, 1) NULL;",
-			amounts:   "SELECT STRING_AGG(CAST(amount AS varchar(20)), ',') WITHIN GROUP (ORDER BY id) FROM prices",
+			amounts:   sqlServerAmounts,
 			held:      "1234.567", refused: "to decimal(8, 1), where 1 row holds",
+		},
+		{
+			name: "a SQL Server ALTER in a TRY block", engine: "sqlserver", table: decimalPrices, digits: decimalPricesDigits,
+			desired:   "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,3), note NVARCHAR(10));\n",
+			statement: "BEGIN TRY ALTER TABLE prices ALTER COLUMN amount decimal(8,1) END TRY BEGIN CATCH THROW; END CATCH;",
+			amounts:   sqlServerAmounts, held: "1234.567", refused: "to decimal(8,1), where 1 row holds",
 		},
 		{
 			name: "MariaDB NOWAIT", engine: "mariadb", table: decimalPrices, digits: decimalPricesDigits,

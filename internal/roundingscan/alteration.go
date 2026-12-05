@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/sqlserverbatch"
 )
 
 // conversions lists the column type conversions statement makes, in source
@@ -404,6 +405,27 @@ var typeEnds = []string{
 	"invisible", "visible", "materialized", "alias", "ephemeral", "settings", "storage", "column_format",
 	"engine_attribute", "secondary_engine_attribute", "srid", "identity", "rowguidcol", "sparse", "masked",
 	"encrypted", "hidden", "persisted", "key", "compression", "filestream",
+}
+
+// statementsOf lists the statements the server runs from text, which is sent
+// to it as one batch. T-SQL needs no separator between statements and nests
+// them in IF, WHILE and BEGIN ... END, so text of a dialect whose bodies are
+// T-SQL ([sqlserverbatch.Reads]) is read by the one T-SQL reader the
+// splitter, the safety rating and the migrator read it with, and each
+// statement it runs is listed ([sqlserverbatch.Leaves]): `SET NOCOUNT ON`
+// and an ALTER TABLE on the next line, or `IF 1 = 1 ALTER TABLE ...`, run the
+// ALTER. Text whose statement boundaries that reader cannot find is an error,
+// since what it runs cannot be told. Text of any other dialect is divided at
+// its semicolons ([splitStatements]).
+func statementsOf(dialect, text string) ([]string, error) {
+	if !sqlserverbatch.Reads(dialect) {
+		return splitStatements(dialect, text), nil
+	}
+	read, err := sqlserverbatch.Read(text)
+	if err != nil {
+		return nil, err
+	}
+	return sqlserverbatch.Leaves(read), nil
 }
 
 // splitStatements divides text at each semicolon the dialect's lexer reads

@@ -855,6 +855,10 @@ skips the scan. The statements are read under these rules:
 - An operation that changes a type in a form this build cannot read refuses the
   plan, and so does a conversion from or to a type Ptah reads no values of, such as
   a boolean or ClickHouse's `Dynamic`, where either type holds numbers or times.
+- A SQL Server statement is read as the T-SQL batch the server runs: an `ALTER`
+  after `SET NOCOUNT ON`, inside `IF`, `WHILE` or `BEGIN TRY`, or in an `EXEC` of a
+  string literal is read, and a batch whose statements cannot be told apart
+  refuses the plan.
 - A MySQL or MariaDB executable comment is read as the SQL it holds, whatever
   server version it names, since the plan may run on a server that runs it. A
   `/*M!` comment is read on MariaDB only, as MySQL skips it.
