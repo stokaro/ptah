@@ -1594,7 +1594,8 @@ limits `schema apply` and `schema diff` to it, and on the native surface `ptah
 schema compare`, `ptah schema drift`, `ptah migrations generate` and `ptah
 migrations plan` too. A document that declares another database, or puts a table,
 view, routine, sequence or trigger in one, is refused by name before anything is
-planned.
+planned. On MySQL and MariaDB so is a grant or a revoke on another database or
+on one of its objects: the read of one database reads no grant there.
 
 Measured on 2026-09-28 against MySQL 8.4.11, with the URL naming `app`:
 

@@ -1,6 +1,7 @@
 package schemascope
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/tableref"
 )
 
 // OutsideDatabaseError refuses a desired object that a URL naming one database
@@ -73,6 +75,14 @@ func (e *OutsideDatabaseError) Error() string {
 // connection read compares as bytes.
 // Measured on MySQL 26.10.0 and MariaDB 12.3.3 with lower_case_table_names=1,
 // `CREATE TABLE FA.items` on a connection to fa creates fa.items.
+//
+// On the MySQL family a grant or a revoke on another database, or on an
+// object of one, is refused too. A read of one database reads the grants on
+// that database and its objects alone. Without the refusal, a declared
+// `GRANT SELECT ON other.* TO r` is planned again on every run, and a declared
+// `REVOKE SELECT ON other.* FROM r` reads as satisfied whether or not r holds
+// the privilege, so it is never planned. A read of the whole server reads the
+// grants on each database it describes, and a plan there converges.
 func RefuseOutsideDatabase(dialect, limit string, names mysqlname.Names, side string, desired *schemamodel.Database) error {
 	described, _ := platform.Lookup(dialect)
 	noServerScope := described.Schemas.ConnectedDatabaseOnly
@@ -82,45 +92,80 @@ func RefuseOutsideDatabase(dialect, limit string, names mysqlname.Names, side st
 	if limit == "" || desired == nil {
 		return nil
 	}
-	outside := func(kind, name, database string) error {
-		if database == "" || names.Same(database, limit) {
-			return nil
+	objects := placedObjects(desired)
+	if !noServerScope {
+		objects = append(objects, placedGrants(desired)...)
+	}
+	for _, object := range objects {
+		if object.database == "" || names.Same(object.database, limit) {
+			continue
 		}
 		return &OutsideDatabaseError{
-			Kind: kind, Name: name, Database: database, Side: side, Limit: limit, NoServerScope: noServerScope,
-		}
-	}
-	for _, schema := range desired.Schemas {
-		if err := outside("database", schema.Name, schema.Name); err != nil {
-			return err
-		}
-	}
-	for _, table := range desired.Tables {
-		if err := outside("table", qualifiedName(table.Schema, table.Name), table.Schema); err != nil {
-			return err
-		}
-	}
-	for _, sequence := range desired.Sequences {
-		if err := outside("sequence", qualifiedName(sequence.Schema, sequence.Name), sequence.Schema); err != nil {
-			return err
-		}
-	}
-	for _, view := range desired.Views {
-		if err := outside("view", view.Name, qualifier(view.Name)); err != nil {
-			return err
-		}
-	}
-	for _, function := range desired.Functions {
-		if err := outside("routine", function.Name, qualifier(function.Name)); err != nil {
-			return err
-		}
-	}
-	for _, trigger := range desired.Triggers {
-		if err := outside("trigger table", trigger.Table, qualifier(trigger.Table)); err != nil {
-			return err
+			Kind: object.kind, Name: object.name, Database: object.database, Side: side, Limit: limit, NoServerScope: noServerScope,
 		}
 	}
 	return nil
+}
+
+// placedObject is an object of a desired schema as [OutsideDatabaseError]
+// names it, and the database the document puts it in, or "" where the
+// document names none.
+type placedObject struct {
+	kind, name, database string
+}
+
+// placedObjects lists the databases, tables, sequences, views, routines and
+// trigger tables of desired, in that order, each kind in document order.
+func placedObjects(desired *schemamodel.Database) []placedObject {
+	var objects []placedObject
+	for _, schema := range desired.Schemas {
+		objects = append(objects, placedObject{kind: "database", name: schema.Name, database: schema.Name})
+	}
+	for _, table := range desired.Tables {
+		objects = append(objects, placedObject{kind: "table", name: qualifiedName(table.Schema, table.Name), database: table.Schema})
+	}
+	for _, sequence := range desired.Sequences {
+		objects = append(objects, placedObject{kind: "sequence", name: qualifiedName(sequence.Schema, sequence.Name), database: sequence.Schema})
+	}
+	for _, view := range desired.Views {
+		objects = append(objects, placedObject{kind: "view", name: view.Name, database: qualifier(view.Name)})
+	}
+	for _, function := range desired.Functions {
+		objects = append(objects, placedObject{kind: "routine", name: function.Name, database: qualifier(function.Name)})
+	}
+	for _, trigger := range desired.Triggers {
+		objects = append(objects, placedObject{kind: "trigger table", name: trigger.Table, database: qualifier(trigger.Table)})
+	}
+	return objects
+}
+
+// placedGrants lists the objects the grants of desired name, then those its
+// revokes name, each in document order.
+func placedGrants(desired *schemamodel.Database) []placedObject {
+	var objects []placedObject
+	for _, grant := range desired.Grants {
+		target, database := grantTarget(grant)
+		objects = append(objects, placedObject{kind: "grant on", name: target, database: database})
+	}
+	for _, grant := range desired.RevokedGrants {
+		target, database := grantTarget(grant)
+		objects = append(objects, placedObject{kind: "revoke on", name: target, database: database})
+	}
+	return objects
+}
+
+// grantTarget answers the object grant names, as a statement writes it, and
+// the database the name qualifies it with, or "" where it names none. A grant
+// on a database names that database.
+func grantTarget(grant schemamodel.Grant) (target, database string) {
+	if grant.OnSchema != "" {
+		return grant.OnSchema + ".*", grant.OnSchema
+	}
+	target = cmp.Or(grant.OnTable, grant.OnSequence, grant.OnRoutine)
+	if ref, ok := tableref.Parse(target); ok && ref.Qualified {
+		return target, ref.Schema
+	}
+	return target, ""
 }
 
 // qualifiedName joins a database and a name, or answers the name alone.

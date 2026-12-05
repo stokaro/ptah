@@ -1561,6 +1561,15 @@ never count as the role's.
 A grant declaration names a bare principal. Grants to accounts on other hosts
 remain separate and are not described under that bare name.
 
+A URL that names one database reads the grants on that database and on its
+objects, and no others. A declared grant or revoke on another database, such
+as `GRANT SELECT ON crm.* TO r` or `REVOKE INSERT ON crm.t FROM r` through a
+URL naming `shop`, is refused before anything is planned, and the message
+names the database. Without the refusal, the grant is planned again on every
+run, and the revoke reads as satisfied whether or not `r` holds the
+privilege. Declare such grants through a URL that names no database, with
+`--schemas` selecting both databases: that read reads the grants on each.
+
 A login's grant is removed only by a `REVOKE` the schema writes. No description
 declares a login, so `ptah db read`, `ptah migrations checkpoint` and
 `ptah-compat schema inspect` print no grant to one, and a comparison of two
