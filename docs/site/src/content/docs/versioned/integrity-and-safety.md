@@ -605,13 +605,17 @@ OK: migrations directory matches ptah.sum
 OK: migration SQL validated on dev database
 ```
 
-Replay runs each migration the way `migrations up` does: in one transaction,
-unless the file opts out with `-- +ptah no_transaction` or
-`-- atlas:txmode none`. So a statement whose meaning depends on the transaction,
-such as `SET LOCAL lock_timeout`, means the same thing in both. A file that
-names no transaction mode and that a transaction refuses, such as one with
-`CREATE INDEX CONCURRENTLY` beside another statement, replays without one, as
-`--tx-mode none` applies it; see
+Replay runs the directory as `migrations up` runs it on an empty database.
+It reads the same `--tx-mode` and `--runner`, with the same defaults, and
+`migration.tx_mode` and `migration.runner` from the project config when no flag
+sets them. Under the default, `--tx-mode file`, each file runs in a transaction
+of its own unless it opts out with `-- +ptah no_transaction` or
+`-- atlas:txmode none`. So a statement whose meaning depends on the
+transaction, such as `SET LOCAL lock_timeout`, means the same thing in both.
+A file that names no transaction mode and that a transaction refuses, such as
+one with `CREATE INDEX CONCURRENTLY` beside another statement, is refused, as
+`migrations up` refuses it. Under `--tx-mode none` it runs without a
+transaction, and under `--tx-mode all` every file runs in one transaction; see
 [Statement forms that fail closed](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed).
 
 PostgreSQL replay keeps consecutive migrations on one pinned physical session.
