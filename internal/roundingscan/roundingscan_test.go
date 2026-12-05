@@ -98,6 +98,9 @@ func TestCondition_HappyPath(t *testing.T) {
 		{"ClickHouse milliseconds in a time zone", "clickhouse",
 			roundingscan.Change{HeldType: "DateTime64(6, 'UTC')", DeclaredType: "DateTime64(3, 'Asia/Kolkata')", Temporal: true},
 			"`c` != CAST(assumeNotNull(`c`) AS DateTime64(3, 'Asia/Kolkata'))"},
+		{"ClickHouse milliseconds of a Nullable column", "clickhouse",
+			roundingscan.Change{HeldType: "Nullable(DateTime64(6))", DeclaredType: "Nullable(DateTime64(3))", Temporal: true},
+			"`c` != CAST(assumeNotNull(`c`) AS Nullable(DateTime64(3)))"},
 	}
 	tests = append(tests, roundTrips...)
 	for _, test := range tests {
@@ -204,6 +207,21 @@ var roundTrips = []struct {
 	{"ClickHouse Float64 under a decimal", "clickhouse",
 		roundingscan.Change{HeldType: "Float64", DeclaredType: "Decimal(20, 9)"},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Decimal(20, 9)) AS Float64)"},
+	{"ClickHouse a Nullable float under a decimal", "clickhouse",
+		roundingscan.Change{HeldType: "Nullable(Float64)", DeclaredType: "Nullable(Decimal(10, 2))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Nullable(Decimal(10, 2))) AS Float64)"},
+	{"ClickHouse a Nullable decimal under a float", "clickhouse",
+		roundingscan.Change{HeldType: "Nullable(Decimal(20, 10))", DeclaredType: "Nullable(Float32)"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Nullable(Float32)) AS Decimal(20, 10))"},
+	{"ClickHouse a Nullable DateTime64 under a date", "clickhouse",
+		roundingscan.Change{HeldType: "Nullable(DateTime64(6))", DeclaredType: "Nullable(Date)", Temporal: true},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Nullable(Date)) AS DateTime64(6))"},
+	{"ClickHouse a LowCardinality float under a decimal", "clickhouse",
+		roundingscan.Change{HeldType: "LowCardinality(Nullable(Float64))", DeclaredType: "Nullable(Decimal(10, 1))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Nullable(Decimal(10, 1))) AS Float64)"},
+	{"ClickHouse a LowCardinality DateTime under a date", "clickhouse",
+		roundingscan.Change{HeldType: "LowCardinality(Nullable(DateTime))", DeclaredType: "LowCardinality(Nullable(Date))", Temporal: true},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS LowCardinality(Nullable(Date))) AS DateTime)"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the

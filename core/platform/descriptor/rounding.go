@@ -70,6 +70,12 @@ type Rounding struct {
 	// stands for what the type's parentheses hold, with them. An array
 	// compares in the array of its element's domain.
 	Domains map[string]string `json:"domains,omitempty"`
+	// Wrappers lists, in lowercase, the names of types that hold one other
+	// type's values unchanged, such as ClickHouse's Nullable and
+	// LowCardinality. A wrapped type compares in the domain of the type it
+	// wraps: Nullable(Decimal(20, 10)) in Decimal(20, 10). A wrapper not listed
+	// is read as any other name, and its domain loses the type it wraps.
+	Wrappers []string `json:"wrappers,omitempty"`
 }
 
 // RoundingColumn and the placeholders after it are what the Rounding
@@ -128,6 +134,11 @@ func (d Dialect) validateRounding() error {
 				return fmt.Errorf("%w: dialect %q: the rounding %s %q -> %q needs a lowercase name and a spelling",
 					ErrInvalidDescriptor, d.Name, spellings.what, name, spelling)
 			}
+		}
+	}
+	for _, wrapper := range rounding.Wrappers {
+		if strings.TrimSpace(wrapper) == "" || wrapper != strings.ToLower(wrapper) {
+			return fmt.Errorf("%w: dialect %q: the rounding wrapper %q needs a lowercase name", ErrInvalidDescriptor, d.Name, wrapper)
 		}
 	}
 	return nil

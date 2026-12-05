@@ -34,6 +34,10 @@ func TestNewRegistry_Rounding_HappyPath(t *testing.T) {
 			Arrays:    "cardinality(array_remove({column}, NULL)) > 0",
 			Domains:   map[string]string{"decimal": "DECIMAL{args}"},
 		}},
+		{name: "a round trip through wrappers", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			Wrappers:  []string{"nullable", "lowcardinality"},
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -100,6 +104,16 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			name:     "a domain name in capitals",
 			rounding: descriptor.Rounding{Temporal: "{column} <> CAST({column} AS {type})", Domains: map[string]string{"Interval": "interval"}},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding domain "Interval" -> "interval" needs a lowercase name and a spelling`,
+		},
+		{
+			name:     "a wrapper in capitals",
+			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", Wrappers: []string{"Nullable"}},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding wrapper "Nullable" needs a lowercase name`,
+		},
+		{
+			name:     "a blank wrapper",
+			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", Wrappers: []string{" "}},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding wrapper " " needs a lowercase name`,
 		},
 	}
 	for _, test := range tests {
