@@ -1,10 +1,12 @@
 package migrator
 
 import (
+	"context"
 	"fmt"
 	"path"
 
 	"ptah.run/core/platform/capability"
+	"ptah.run/dbschema"
 	"ptah.run/internal/servercode"
 	"ptah.run/migration/migrationfile"
 )
@@ -126,9 +128,8 @@ func (m *Migrator) resolveUpMigrationTxMode(migration *Migration) (MigrationTxMo
 //   - a server's refusal of a statement inside the file's one transaction on
 //     a target whose rollback undoes schema changes
 //     ([Migrator.refusedInItsTransaction]). The transaction rolls back, and
-//     the replay runs the file again without one. Sequence values and session
-//     state a rollback does not undo, such as a prepared statement or an
-//     advisory lock, stay, so a file that depends on them may not replay.
+//     the replay runs the file again without one, after the engine puts back
+//     what the rollback left ([Migrator.captureRetryResidue]).
 func (m *Migrator) replaysWithoutATransaction(migration *Migration, refused bool) bool {
 	return refused && m.replaysHistory &&
 		migration.parsedUpTxModeForDialect(m.connectionDialect()).Mode == migrationfile.FileTxModeUnspecified &&
@@ -156,24 +157,76 @@ func (m *Migrator) fileModeRefusesBeforeTheRun(migration *Migration) bool {
 }
 
 // refusedInItsTransaction reports whether err is a server's refusal of a
-// statement of migration's up body because it ran inside a transaction
-// ([servercode.RefusedInATransaction]), in a run that sent the whole body in
-// one transaction to a target that rolls schema changes back with it
-// (capability.TransactionalDDL). The rollback undoes the file's schema
-// changes and rows, so the file can run again without a transaction; what a
-// rollback does not undo stays, as [Migrator.replaysWithoutATransaction]
-// says. A target whose rollback leaves schema changes in place, such as
-// CockroachDB, is never asked to run the file twice. A refusal the static
-// checks cannot see is one of these: a COMMIT inside a procedure the file
-// calls, or an enum value the file adds and then uses.
+// statement of migration's up body because it ran inside a transaction, in a
+// run whose refusal [Migrator.refusableInItsTransaction] reads. The rollback
+// undoes the file's schema changes and rows, so the file can run again without
+// a transaction; what a rollback does not undo is put back first, as
+// [Migrator.replaysWithoutATransaction] says. A refusal the static checks
+// cannot see is one of these: a COMMIT inside a procedure the file calls, or
+// an enum value the file adds and then uses.
 func (m *Migrator) refusedInItsTransaction(migration *Migration, txMode MigrationTxMode, err error) bool {
-	if txMode != MigrationTxModeFile || !servercode.RefusedInATransaction(err) ||
-		!m.conn.Info().Capabilities.Has(capability.TransactionalDDL) {
+	return refusedForATransaction(m.conn, err) && m.refusableInItsTransaction(migration, txMode)
+}
+
+// refusableInItsTransaction reports whether a run of migration's up body in
+// txMode sends the whole body in one transaction of the migrator's, so that
+// a server's refusal of a statement for being in it rolls the whole body
+// back.
+func (m *Migrator) refusableInItsTransaction(migration *Migration, txMode MigrationTxMode) bool {
+	if txMode != MigrationTxModeFile {
 		return false
 	}
 	own, ownErr := m.ownTransactionMode(migration, txMode, MigrationDirectionUp)
 	return ownErr == nil && own.mode == MigrationTxModeFile && own.blocks.Empty()
 }
+
+// refusedForATransaction reports whether err is the server's refusal of a
+// statement because it ran inside a transaction
+// ([servercode.RefusedInATransaction]), on a target that rolls schema changes
+// back with the transaction (capability.TransactionalDDL). Only there does a
+// second run without a transaction start from where the first one did. A
+// target whose rollback leaves schema changes in place, such as CockroachDB,
+// is never asked to run the body twice.
+func refusedForATransaction(conn *dbschema.DatabaseConnection, err error) bool {
+	return servercode.RefusedInATransaction(err) && conn.Info().Capabilities.Has(capability.TransactionalDDL)
+}
+
+// captureRetryResidue reads what a rollback would leave of migration's up body,
+// when a replay may run the body again without a transaction after the server
+// refuses it in txMode, and returns the function that puts it back; see
+// [captureRollbackResidue]. Where no second run can follow, it reads nothing,
+// and the function does nothing.
+func (m *Migrator) captureRetryResidue(
+	ctx context.Context,
+	migration *Migration,
+	txMode MigrationTxMode,
+) (func(context.Context) error, error) {
+	if m.conn.Writer().IsDryRun() ||
+		!m.replaysWithoutATransaction(migration, m.refusableInItsTransaction(migration, txMode)) {
+		return putBackNothing, nil
+	}
+	return captureRollbackResidue(ctx, m.bodyConnection())
+}
+
+// captureRollbackResidue reads session, the session a body is about to run
+// on, through its engine's [migratorext.RollbackResidue], and returns the
+// function that puts back on session what a rollback of the body leaves. An
+// engine with none returns a function that does nothing.
+func captureRollbackResidue(ctx context.Context, session *dbschema.DatabaseConnection) (func(context.Context) error, error) {
+	residue := servicesFor(session).RollbackResidue
+	if residue == nil {
+		return putBackNothing, nil
+	}
+	restore, err := residue.Capture(ctx, session)
+	if err != nil {
+		return nil, fmt.Errorf("read what a rollback would leave on the session: %w", err)
+	}
+	return restore, nil
+}
+
+// putBackNothing is the restore of a body whose rollback leaves nothing to
+// put back.
+func putBackNothing(context.Context) error { return nil }
 
 func (m *Migrator) resolveDownMigrationTxMode(migration *Migration) (MigrationTxMode, error) {
 	fileMode := migration.parsedDownTxModeForDialect(m.connectionDialect())

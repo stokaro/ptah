@@ -53,7 +53,24 @@ import (
 //   - sequence: migration 2 inserts a row, whose serial id is 1, and then adds
 //     an enum value and uses it, so only --tx-mode none applies it. Migration
 //     3 refers to row 1. The rollback of the first attempt keeps the sequence
-//     value it took, so the second attempt inserts row 2.
+//     value it took, so unless the replay sets the sequence back, the second
+//     attempt inserts row 2.
+//   - restartedSequence: the same, with the sequence restarted at 100 before
+//     migration 2. Nothing has called it, so pg_sequences answers no value
+//     for it, and setting it back to its start would make the second attempt
+//     insert row 1.
+//   - prepared: migration 2 prepares a statement before the enum value, so
+//     unless the replay deallocates it, the second attempt's PREPARE fails
+//     with SQLSTATE 42P05.
+//   - advisoryLock: migration 2 takes a session advisory lock before the enum
+//     value and releases it after. Unless the replay releases the lock the
+//     first attempt took, the session holds it once after the second
+//     attempt, and migration 3, which records how many it holds under a
+//     CHECK that the count is 0, fails with SQLSTATE 23514.
+//
+// In both a function migration 2 creates does the work, since the replay
+// guard refuses PREPARE and pg_advisory_lock written in a file, trusted or
+// not; the replay trusts the SQL so that the function can be created.
 
 var (
 	historyReplaySetLocal = map[string]string{
@@ -106,6 +123,26 @@ var (
 		"0000000003_refs.up.sql":    "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (1);\n",
 		"0000000003_refs.down.sql":  "DROP TABLE refs;\n",
 	}
+	historyReplayRestartedSequence = historyReplayWith(historyReplaySequence, map[string]string{
+		"0000000001_items.up.sql": historyReplaySequence["0000000001_items.up.sql"] +
+			"ALTER SEQUENCE items_id_seq RESTART WITH 100;\n",
+		"0000000003_refs.up.sql": "CREATE TABLE refs (item_id int NOT NULL REFERENCES items (id));\nINSERT INTO refs VALUES (100);\n",
+	})
+	historyReplayPrepared = historyReplayWith(historyReplayEnumType, map[string]string{
+		"0000000002_happy.up.sql": "CREATE FUNCTION prepare_6566(take boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN " +
+			"IF take THEN EXECUTE 'PREPARE q AS SELECT 1'; ELSE EXECUTE 'DEALLOCATE q'; END IF; END $$;\n" +
+			"SELECT prepare_6566(true);\n" + historyReplayEnumValueUp + "SELECT prepare_6566(false);\n",
+		"0000000002_happy.down.sql": "DELETE FROM m;\n",
+	})
+	historyReplayAdvisoryLock = historyReplayWith(historyReplayEnumType, map[string]string{
+		"0000000002_happy.up.sql": "CREATE FUNCTION lock_6566(take boolean) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN " +
+			"IF take THEN PERFORM pg_advisory_lock(6566); RETURN true; END IF; RETURN pg_advisory_unlock(6566); END $$;\n" +
+			"SELECT lock_6566(true);\n" + historyReplayEnumValueUp + "SELECT lock_6566(false);\n",
+		"0000000002_happy.down.sql": "DELETE FROM m;\n",
+		"0000000003_held.up.sql": "CREATE TABLE held (locks bigint NOT NULL CHECK (locks = 0));\n" +
+			"INSERT INTO held SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 6566 AND pid = pg_backend_pid();\n",
+		"0000000003_held.down.sql": "DROP TABLE held;\n",
+	})
 )
 
 // historyReplayWith is a copy of files with the files of next added.
@@ -364,6 +401,44 @@ func TestHistoryReplayPostgresE2E_HappyPath(t *testing.T) {
 			applyArgs: []string{"--tx-mode", "none"},
 			command:   historyReplayRollback(historyReplayTrustFlag),
 		},
+		{
+			name:      "a serial value the rollback keeps, reported",
+			files:     historyReplaySequence,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(),
+		},
+		{
+			name:        "a serial value the rollback keeps, checked by an up run",
+			files:       historyReplaySequence,
+			applyArgs:   []string{"--tx-mode", "none"},
+			command:     historyReplayUp(),
+			wantPending: 1,
+		},
+		{
+			name:      "a serial value the rollback keeps after a restart, reported",
+			files:     historyReplayRestartedSequence,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(),
+		},
+		{
+			name:      "a statement a function prepares before the enum value, reported",
+			files:     historyReplayPrepared,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(historyReplayTrustEnv),
+		},
+		{
+			name:        "a statement a function prepares before the enum value, checked by an up run",
+			files:       historyReplayPrepared,
+			applyArgs:   []string{"--tx-mode", "none"},
+			command:     historyReplayUp(historyReplayTrustFlag),
+			wantPending: 1,
+		},
+		{
+			name:      "an advisory lock a function takes before the enum value, reported",
+			files:     historyReplayAdvisoryLock,
+			applyArgs: []string{"--tx-mode", "none"},
+			command:   historyReplayDrift(historyReplayTrustEnv),
+		},
 	}
 
 	for _, test := range tests {
@@ -494,10 +569,8 @@ func TestHistoryReplayPostgresE2E_PendingFileKeepsItsRefusal(t *testing.T) {
 // TestHistoryReplayPostgresFamilyE2E_FailurePathTheReplayCannotRunTwice
 // replays histories whose refused file a second attempt cannot reproduce, and
 // the replay fails with the server's error rather than reporting drift; the
-// pending migration does not run. On PostgreSQL the rollback of the first
-// attempt keeps the serial value it took, so migration 3 refers to a row the
-// replay does not hold. CockroachDB does not roll schema changes back with a
-// transaction, so the refused file is not run a second time.
+// pending migration does not run. CockroachDB does not roll schema changes
+// back with a transaction, so the refused file is not run a second time.
 func TestHistoryReplayPostgresFamilyE2E_FailurePathTheReplayCannotRunTwice(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -510,22 +583,6 @@ func TestHistoryReplayPostgresFamilyE2E_FailurePathTheReplayCannotRunTwice(t *te
 		wantFailed string
 		wantErr    string
 	}{
-		{
-			name:       "a serial value the rollback keeps, reported",
-			engine:     dbtarget.PostgreSQL,
-			files:      historyReplaySequence,
-			command:    historyReplayDrift(),
-			wantFailed: "replay the applied migrations: failed to apply migration 3",
-			wantErr:    "(SQLSTATE 23503)",
-		},
-		{
-			name:       "a serial value the rollback keeps, checked by an up run",
-			engine:     dbtarget.PostgreSQL,
-			files:      historyReplaySequence,
-			command:    historyReplayUp(),
-			wantFailed: "replay the applied migrations: failed to apply migration 3",
-			wantErr:    "(SQLSTATE 23503)",
-		},
 		{
 			name:       "a procedure that commits on CockroachDB, reported",
 			engine:     dbtarget.CockroachDB,
