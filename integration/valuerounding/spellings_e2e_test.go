@@ -35,7 +35,9 @@ type spelledConversion struct {
 	// amounts reads every amount back, and held is what it answers before
 	// anything converts them.
 	amounts, held string
-	// refused is what the refusal says of the conversion.
+	// refused is what the refusal says of the conversion: the two types and
+	// the rows read, which a refusal of a conversion this build cannot read
+	// does not say.
 	refused string
 }
 
@@ -61,21 +63,21 @@ func TestSchemaApplyReadsATypeAsTheEngineSpellsItE2E(t *testing.T) {
 			name: "a MySQL synonym of DECIMAL", engine: "mysql",
 			table: decimalPrices, digits: decimalPricesDigits, fits: decimalPricesFits,
 			desired: mysqlPricesNarrow, statement: "ALTER TABLE `prices` MODIFY COLUMN `amount` DEC(8,1) NULL;",
-			amounts: mysqlPricesAmounts, held: "1234.567,1.500", refused: "from decimal(8,3) to decimal(8,1)",
+			amounts: mysqlPricesAmounts, held: "1234.567,1.500", refused: "from decimal(8,3) to decimal(8,1), where 1 row holds",
 		},
 		{
 			name: "a MySQL executable comment", engine: "mysql",
 			table: decimalPrices, digits: decimalPricesDigits, fits: decimalPricesFits,
 			desired:   mysqlPricesNarrow,
 			statement: "/*!80000 ALTER TABLE prices MODIFY COLUMN amount decimal(8,1) */;",
-			amounts:   mysqlPricesAmounts, held: "1234.567,1.500", refused: "from decimal(8,3) to decimal(8,1)",
+			amounts:   mysqlPricesAmounts, held: "1234.567,1.500", refused: "from decimal(8,3) to decimal(8,1), where 1 row holds",
 		},
 		{
 			name: "a PostgreSQL type name in quotes", engine: "postgres",
 			table: pricesTable, digits: pricesDigits, fits: pricesFits,
 			desired:   pricesNarrow,
 			statement: `ALTER TABLE prices ALTER COLUMN amount TYPE "numeric"(8,1);`,
-			amounts:   pricesAmounts, held: "1234.567,1.500", refused: "from numeric(8,3) to numeric(8,1)",
+			amounts:   pricesAmounts, held: "1234.567,1.500", refused: "from numeric(8,3) to numeric(8,1), where 1 row holds",
 		},
 		{
 			name: "ClickHouse BFloat16", engine: "clickhouse",
@@ -85,7 +87,7 @@ func TestSchemaApplyReadsATypeAsTheEngineSpellsItE2E(t *testing.T) {
 			desired:   "CREATE TABLE prices (id Int32, amount Decimal(8, 1)) ENGINE = MergeTree ORDER BY id;\n",
 			statement: "ALTER TABLE prices MODIFY COLUMN amount BFloat16;",
 			amounts:   "SELECT arrayStringConcat(groupArray(toString(amount)), ',') FROM (SELECT amount FROM prices ORDER BY id)",
-			held:      "1.2345,1.5", refused: "from Float32 to BFloat16",
+			held:      "1.2345,1.5", refused: "from Float32 to BFloat16, where 1 row holds",
 		},
 	}
 	for _, conversion := range conversions {
@@ -118,12 +120,12 @@ func TestSchemaApplyReadsEditedSQLAsTheEngineSpellsItE2E(t *testing.T) {
 			desired:   "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,3), note NVARCHAR(10));\n",
 			statement: "ALTER TABLE [dbo].[prices] ALTER COLUMN [amount] [decimal](8, 1) NULL;",
 			amounts:   "SELECT STRING_AGG(CAST(amount AS varchar(20)), ',') WITHIN GROUP (ORDER BY id) FROM prices",
-			held:      "1234.567", refused: "to decimal(8, 1)",
+			held:      "1234.567", refused: "to decimal(8, 1), where 1 row holds",
 		},
 		{
 			name: "MariaDB NOWAIT", engine: "mariadb", table: decimalPrices, digits: decimalPricesDigits,
 			desired: mysqlPricesNote, statement: "ALTER TABLE prices NOWAIT MODIFY amount DECIMAL(8,1);",
-			amounts: mysqlPricesAmounts, held: "1234.567", refused: "from decimal(8,3) to DECIMAL(8,1)",
+			amounts: mysqlPricesAmounts, held: "1234.567", refused: "from decimal(8,3) to DECIMAL(8,1), where 1 row holds",
 		},
 	}
 	for _, conversion := range conversions {
