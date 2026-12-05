@@ -33,21 +33,12 @@ import (
 // types and what the change takes from a value ([roundingscan.WordingOf]), and
 // a check of kind [migrator.CheckKindRoundedValues] or
 // [migrator.CheckKindTimeZoneLoss] named after the column. It holds while no
-// row would lose digits, its time of day or zone information. A change no
-// condition of dialect reads ([roundingscan.Unreadable]), such as an array on
-// ClickHouse, gets the comment alone, saying that no check reads the rows.
-// Each line ends with a line break. No change writes nothing. It refuses a
+// row would lose digits, its time of day or zone information. Each line ends
+// with a line break. No change writes nothing. It refuses a
 // change [roundingscan.Assertion] refuses.
 func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 	var block strings.Builder
 	for _, change := range changes {
-		if roundingscan.Unreadable(dialect, change) {
-			words := roundingscan.WordingOf(dialect, change)
-			writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which %s; no check reads the rows, because Ptah has "+
-				"no condition that reads such a change on %s, and the server %s",
-				column(change), change.HeldType, change.DeclaredType, words.Loss, dialect, words.Result))
-			continue
-		}
 		assertion, err := roundingscan.Assertion(dialect, change)
 		if err != nil {
 			return "", err

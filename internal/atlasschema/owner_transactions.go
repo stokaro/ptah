@@ -126,13 +126,11 @@ func (p ApplyRuntimePlan) editedRoundings(ctx context.Context, statements []stri
 	if err != nil {
 		return roundingscan.Rescan{}, fmt.Errorf("read the edited SQL: %w", err)
 	}
-	read, unread := roundingscan.Partition(info.Dialect, derived)
-	roundingscan.WarnUnread(ctx, info.Dialect, unread)
-	if err := roundingscan.Refuse(ctx, p.conn, read, p.plan.roundingRequest); err != nil {
+	if err := roundingscan.Refuse(ctx, p.conn, derived, p.plan.roundingRequest); err != nil {
 		return roundingscan.Rescan{}, err
 	}
 	return roundingscan.Rescan{
-		Changes: read,
+		Changes: derived,
 		Request: p.plan.roundingRequest,
 		Since:   "The edited SQL found no such value when it was read; a row written since holds one",
 	}, nil

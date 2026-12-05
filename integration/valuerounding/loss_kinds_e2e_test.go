@@ -216,27 +216,34 @@ var lossEngines = []roundingEngine{
 		name:   "clickhouse",
 		server: server{engine: dbtarget.ClickHouse, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s` SYNC"}},
 		table: "CREATE TABLE prices (id Int32, share Float64, ratio Decimal(20, 9), big Int64, at DateTime64(6), " +
-			"maybe Nullable(Float64), part Nullable(Decimal(20, 9)), day Nullable(DateTime64(6))) ENGINE = MergeTree ORDER BY id",
+			"maybe Nullable(Float64), part Nullable(Decimal(20, 9)), day Nullable(DateTime64(6)), " +
+			"amounts Array(Nullable(Decimal(8, 3))), grid Array(Array(Decimal(8, 3)))) ENGINE = MergeTree ORDER BY id",
 		desired: "CREATE TABLE prices (id Int32, share Decimal(8, 1), ratio Float64, big Float32, at Date, " +
-			"maybe Nullable(Decimal(8, 1)), part Nullable(Float64), day Nullable(Date)) ENGINE = MergeTree ORDER BY id;\n",
+			"maybe Nullable(Decimal(8, 1)), part Nullable(Float64), day Nullable(Date), " +
+			"amounts Array(Nullable(Decimal(8, 1))), grid Array(Array(Decimal(8, 1)))) ENGINE = MergeTree ORDER BY id;\n",
 		digits: "INSERT INTO prices VALUES " +
-			"(1, 0.25, 1234567890.123456789, 16777217, '2024-01-01 10:00:00.5', 0.25, 1234567890.123456789, '2024-01-01 10:00:00.5'), " +
-			"(2, -1234.56, -9876543210.987654321, 123456789012345678, '2024-01-01 23:59:59.5', NULL, NULL, NULL), " +
-			"(3, 0.001, 12345678.123456789, -16777217, '1969-12-31 23:59:59.5', 0.001, 12345678.123456789, '2024-01-02 12:00:00'), " +
-			"(4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00')",
-		fits: "INSERT INTO prices VALUES (4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00')",
+			"(1, 0.25, 1234567890.123456789, 16777217, '2024-01-01 10:00:00.5', 0.25, 1234567890.123456789, '2024-01-01 10:00:00.5', " +
+			"[1234.567, NULL], [[1.25]]), " +
+			"(2, -1234.56, -9876543210.987654321, 123456789012345678, '2024-01-01 23:59:59.5', NULL, NULL, NULL, [], []), " +
+			"(3, 0.001, 12345678.123456789, -16777217, '1969-12-31 23:59:59.5', 0.001, 12345678.123456789, '2024-01-02 12:00:00', " +
+			"[0.001], [[], [2.555]]), " +
+			"(4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]])",
+		fits: "INSERT INTO prices VALUES (4, 1.5, 1.5, 7, '2024-01-01 00:00:00', 1.5, 1.5, '2024-01-01 00:00:00', [1.5, NULL], [[1.5]])",
 		readBack: "SELECT arrayStringConcat(groupArray(concat(toString(share), '|', toString(ratio), '|', toString(big), '|', toString(at), '|', " +
-			"ifNull(toString(maybe), 'NULL'), '|', ifNull(toString(part), 'NULL'), '|', ifNull(toString(day), 'NULL'))), ',') " +
+			"ifNull(toString(maybe), 'NULL'), '|', ifNull(toString(part), 'NULL'), '|', ifNull(toString(day), 'NULL'), '|', " +
+			"toString(amounts), '|', toString(grid))), ',') " +
 			"FROM (SELECT * FROM prices ORDER BY id)",
-		held: "0.25|1234567890.123456789|16777217|2024-01-01 10:00:00.500000|0.25|1234567890.123456789|2024-01-01 10:00:00.500000," +
-			"-1234.56|-9876543210.987654321|123456789012345678|2024-01-01 23:59:59.500000|NULL|NULL|NULL," +
-			"0.001|12345678.123456789|-16777217|1969-12-31 23:59:59.500000|0.001|12345678.123456789|2024-01-02 12:00:00.000000," +
-			"1.5|1.5|7|2024-01-01 00:00:00.000000|1.5|1.5|2024-01-01 00:00:00.000000",
-		fitted: "1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01",
-		rounded: "0.2|1234567890.1234567|16777216|2024-01-01|0.2|1234567890.1234567|2024-01-01," +
-			"-1234.5|-9876543210.987656|123456790000000000|2024-01-01|NULL|NULL|NULL," +
-			"0|12345678.123456787|-16777216|2149-06-06|0|12345678.123456787|2024-01-02," +
-			"1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01",
+		held: "0.25|1234567890.123456789|16777217|2024-01-01 10:00:00.500000|0.25|1234567890.123456789|2024-01-01 10:00:00.500000|" +
+			"[1234.567,NULL]|[[1.25]]," +
+			"-1234.56|-9876543210.987654321|123456789012345678|2024-01-01 23:59:59.500000|NULL|NULL|NULL|[]|[]," +
+			"0.001|12345678.123456789|-16777217|1969-12-31 23:59:59.500000|0.001|12345678.123456789|2024-01-02 12:00:00.000000|" +
+			"[0.001]|[[],[2.555]]," +
+			"1.5|1.5|7|2024-01-01 00:00:00.000000|1.5|1.5|2024-01-01 00:00:00.000000|[1.5,NULL]|[[1.5]]",
+		fitted: "1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]",
+		rounded: "0.2|1234567890.1234567|16777216|2024-01-01|0.2|1234567890.1234567|2024-01-01|[1234.5,NULL]|[[1.2]]," +
+			"-1234.5|-9876543210.987656|123456790000000000|2024-01-01|NULL|NULL|NULL|[]|[]," +
+			"0|12345678.123456787|-16777216|2149-06-06|0|12345678.123456787|2024-01-02|[0]|[[],[2.5]]," +
+			"1.5|1.5|7|2024-01-01|1.5|1.5|2024-01-01|[1.5,NULL]|[[1.5]]",
 		refused: []string{
 			`column "share" of table "prices" from Float64 to Decimal(8, 1), where 3 rows hold values ` + fewerDigits,
 			`column "at" of table "prices" from DateTime64(6) to Date, where 3 rows hold values ` + noTimeOfDay,
@@ -245,6 +252,8 @@ var lossEngines = []roundingEngine{
 			`column "maybe" of table "prices" from Float64 to Decimal(8, 1), where 2 rows hold values ` + fewerDigits,
 			`column "part" of table "prices" from Decimal(20, 9) to Float64, where 2 rows hold values ` + fewerSignificantDigits,
 			`column "day" of table "prices" from DateTime64(6) to Date, where 2 rows hold values ` + noTimeOfDay,
+			`column "amounts" of table "prices" from Array(Nullable(Decimal(8, 3))) to Array(Nullable(Decimal(8, 1))), where 2 rows hold values ` + fewerDigits,
+			`column "grid" of table "prices" from Array(Array(Decimal(8, 3))) to Array(Array(Decimal(8, 1))), where 2 rows hold values ` + fewerDigits,
 		},
 	},
 }

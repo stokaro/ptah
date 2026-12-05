@@ -204,6 +204,13 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay, Array: true}},
 		{"an array of doubles under decimals", postgresEngine, "double precision[]", "numeric(20,9)[]",
 			typechange.Loss{Kind: typechange.LossFixedPoint, Array: true}},
+		{"a ClickHouse array of decimals", clickHouseEngine, "Array(Decimal(8, 3))", "Array(Decimal(8, 1))",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true}},
+		{"a ClickHouse array of arrays of decimals", clickHouseEngine, "Array(Array(Decimal(8, 3)))", "Array(Array(Decimal(8, 1)))",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true}},
+		{"a ClickHouse array of arrays of Nullable DateTime64", clickHouseEngine,
+			"Array(Array(Nullable(DateTime64(6))))", "Array(Array(Nullable(DateTime64(3))))",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction, Array: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -227,6 +234,7 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		newType string
 	}{
 		{"a wider scale", postgresEngine, "numeric(8,1)", "numeric(8,3)"},
+		{"an array of arrays under an array", clickHouseEngine, "Array(Array(Decimal(8, 3)))", "Array(Decimal(8, 1))"},
 		{"more fractional-second digits", postgresEngine, "timestamp(0)", "timestamp(6)"},
 		{"a zone added", postgresEngine, "timestamp", "timestamptz"},
 		{"an unrelated type", postgresEngine, "text", "varchar(10)"},

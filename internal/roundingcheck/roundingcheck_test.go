@@ -152,12 +152,10 @@ func TestChecked_WritesNothingWithoutAChange(t *testing.T) {
 	c.Assert(block, qt.Equals, "")
 }
 
-// TestChecked_WritesNoCheckWhereNoConditionReads writes, for an array on ClickHouse,
-// the comment alone, saying that no check reads the rows and what the server does to
-// them, and the check of the scalar beside it. Without the comment the file converts
-// the array with nothing said; with a check it would carry an assertion Ptah cannot
-// write.
-func TestChecked_WritesNoCheckWhereNoConditionReads(t *testing.T) {
+// TestChecked_WritesACheckForAClickHouseArray writes, for an array of decimals
+// on ClickHouse, a check that reads its elements, as for the scalar beside it.
+// Without the array's condition the file converts the array with no check.
+func TestChecked_WritesACheckForAClickHouseArray(t *testing.T) {
 	c := qt.New(t)
 	changes := []roundingscan.Change{
 		{Table: "prices", Column: "amounts", HeldType: "Array(Decimal(8, 3))", DeclaredType: "Array(Decimal(8, 1))"},
@@ -168,8 +166,9 @@ func TestChecked_WritesNoCheckWhereNoConditionReads(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(block, qt.Equals, `-- column "amounts" of table "prices" goes from Array(Decimal(8, 3)) to Array(Decimal(8, 1)), `+
-		`which keeps fewer digits after the point; no check reads the rows, because Ptah has no condition that reads such `+
-		`a change on clickhouse, and the server rounds or cuts each value to the new digits
+		`which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server would round or cut
+-- +ptah check kind=rounded-values name="prices.amounts" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM `+"`prices`"+
+		` WHERE `+"`amounts`"+` != CAST(CAST(assumeNotNull(`+"`amounts`"+`) AS Array(Decimal(8, 1))) AS Array(Decimal(8, 3)))) THEN 0 ELSE 1 END"
 -- column "amount" of table "prices" goes from Decimal(8, 3) to Decimal(8, 1), which keeps fewer digits after the `+
 		`point; the check refuses the migration while a row holds a value the server would round or cut
 -- +ptah check kind=rounded-values name="prices.amount" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM `+"`prices`"+
@@ -177,7 +176,7 @@ func TestChecked_WritesNoCheckWhereNoConditionReads(t *testing.T) {
 `)
 	checks, err := migrator.ParseChecks(block, "clickhouse")
 	c.Assert(err, qt.IsNil)
-	c.Assert(checks, qt.HasLen, 1)
+	c.Assert(checks, qt.HasLen, 2)
 }
 
 // TestChecked_FailurePath refuses a change the scan cannot read, so a type spelling

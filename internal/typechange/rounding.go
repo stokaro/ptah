@@ -123,23 +123,32 @@ type Loss struct {
 // digits a fixed scale has no room for under a floating-point type. A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
-// types are arrays.
+// types are arrays to the same depth: Array(Array(Decimal(8, 3))) under
+// Array(Array(Decimal(8, 1))) loses what its innermost elements lose.
 //
 // It is the one recognition of such a change. The comparison records what it
 // answers, a saved plan's record is held to it, and a saved plan's statements
 // are read through it, so a change is classified the same way when it is
 // planned, saved and run.
 func (e Engine) Loses(oldType, newType string) (Loss, bool) {
-	oldElement, oldArray := arrayElementOf(oldType)
-	newElement, newArray := arrayElementOf(newType)
-	if oldArray != newArray {
-		return Loss{}, false
+	array := false
+	for {
+		oldElement, oldArray := arrayElementOf(oldType)
+		newElement, newArray := arrayElementOf(newType)
+		if oldArray != newArray {
+			return Loss{}, false
+		}
+		if !oldArray {
+			break
+		}
+		array = true
+		oldType, newType = oldElement, newElement
 	}
-	loss, loses := e.losesElement(oldElement, newElement)
+	loss, loses := e.losesElement(oldType, newType)
 	if !loses {
 		return Loss{}, false
 	}
-	loss.Array = oldArray
+	loss.Array = array
 	return loss, true
 }
 
