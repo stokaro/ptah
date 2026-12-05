@@ -774,7 +774,8 @@ values the new type keeps, or ask for the change with --allow-value-rounding
 
 To execute the file and round the values, pass `--allow-value-rounding` to
 `ptah migrations up` or `ptah migrations down`, or set `PTAH_ALLOW_VALUE_ROUNDING=1`
-for `ptah-compat migrate apply` or `ptah-compat migrate down`.
+for `ptah-compat migrate apply` or `ptah-compat migrate down`, with or without
+`--format`.
 Either skips checks of kind `rounded-values` and `time-zone-loss`,
 warns once for each one skipped, and evaluates every other check; `--skip-checks` and
 `PTAH_SKIP_CHECKS=1` skip them all, and warn the same way for each check of this kind.
@@ -812,9 +813,9 @@ protect information the conversion discarded.
 A check of kind `rounded-values` reads the rows before the body and refuses
 `phase=after`. A file that carries no check is not scanned at execution. A
 rollback derived with `--plan` runs no down file and reads the rows itself: for
-each column it narrows, before it shows the plan and again right before the
-statement that converts it, refusing while a row would change, under the same
-request.
+each column it narrows, before it shows the plan and again, holding the
+migration lock, right before the statement that converts it and under the table
+lock the engine has, refusing while a row would change, under the same request.
 
 The run evaluates a `rounded-values` or `time-zone-loss` check a second time
 where the body converts the column, under a table lock that keeps writers out
