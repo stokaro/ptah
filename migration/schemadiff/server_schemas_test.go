@@ -169,3 +169,72 @@ func TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_FailurePath(
 		})
 	}
 }
+
+// selectedDatabase is a read of the one database r1 a connection selected,
+// which holds the character set utf8mb4.
+func selectedDatabase() *catalog.Database {
+	return &catalog.Database{CurrentDatabase: "r1", CurrentCharset: "utf8mb4", CurrentCollate: "utf8mb4_0900_ai_ci"}
+}
+
+// TestCompareWithDatabaseInfo_ComparesTheSelectedDatabase compares a
+// declaration of the database a connection selected with that database. A
+// declared character set or collation that differs is changed, as for a
+// database of a whole server; without the comparison a declaration whose only
+// change is the database's character set reads as synced (stokaro/ptah#6665).
+// An attribute the declaration leaves out is the server's, and a schema of
+// another name is not this database.
+func TestCompareWithDatabaseInfo_ComparesTheSelectedDatabase(t *testing.T) {
+	tests := []struct {
+		name         string
+		dialect      string
+		declared     schemamodel.Schema
+		wantModified []difftypes.SchemaChange
+	}{
+		{
+			name:     "MySQL, a character set that differs",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1", Charset: "latin1"},
+			wantModified: []difftypes.SchemaChange{{
+				Name: "r1", Charset: "latin1", CurrentCharset: "utf8mb4", CurrentCollate: "utf8mb4_0900_ai_ci",
+			}},
+		},
+		{
+			name:     "MariaDB, a collation that differs",
+			dialect:  platform.MariaDB,
+			declared: schemamodel.Schema{Name: "r1", Collate: "utf8mb4_bin"},
+			wantModified: []difftypes.SchemaChange{{
+				Name: "r1", Collate: "utf8mb4_bin", CurrentCharset: "utf8mb4", CurrentCollate: "utf8mb4_0900_ai_ci",
+			}},
+		},
+		{
+			name:     "MySQL, the same attributes in another case",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1", Charset: "UTF8MB4", Collate: "UTF8MB4_0900_AI_CI"},
+		},
+		{
+			name:     "MySQL, no attributes declared",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1"},
+		},
+		{
+			name:     "MySQL, a schema of another name",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r2", Charset: "latin1"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Schemas: []schemamodel.Schema{test.declared}}
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(
+				t.Context(), desired, selectedDatabase(), catalog.ServerInfo{Dialect: test.dialect, Schema: "r1"}, nil, must.Must(builtin.New()),
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.SchemasModified, qt.DeepEquals, test.wantModified)
+			c.Assert(diff.SchemasAdded, qt.IsNil)
+			c.Assert(diff.SchemasRemoved, qt.IsNil)
+		})
+	}
+}

@@ -102,6 +102,40 @@ func ServerSchemas(
 	SortRemovalsBlocked(diff)
 }
 
+// CurrentDatabase records on diff the change a declared schema asks of the
+// one database current describes, [catalog.Database.CurrentDatabase]: the
+// character set or collation the declaration gives the schema of that name
+// where the database holds another, as [ServerSchemas] records it for a
+// database of a whole server. An attribute the declaration leaves out is the
+// server's to choose, and a read of no one database records nothing. The
+// server keeps every table's own settings through the change.
+//
+// Without it a declaration whose only change is the database's character set
+// reads as synced over a one-database URL, and a table created later takes
+// the server's default rather than the declared one.
+func CurrentDatabase(
+	diff *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
+	current *catalog.Database,
+	semantics identifier.Semantics,
+) {
+	if desired == nil || current == nil || current.CurrentDatabase == "" {
+		return
+	}
+	key := semantics.TableIdentityKey(current.CurrentDatabase)
+	for _, schema := range desired.Schemas {
+		if semantics.TableIdentityKey(schema.Name) != key {
+			continue
+		}
+		existing := catalog.Schema{Name: current.CurrentDatabase, Charset: current.CurrentCharset, Collate: current.CurrentCollate}
+		if change, changed := schemaAttributeChange(schema, existing); changed {
+			change.Name = current.CurrentDatabase
+			diff.SchemasModified = append(diff.SchemasModified, change)
+		}
+		return
+	}
+}
+
 // SortRemovalsBlocked puts [difftypes.SchemaDiff.RemovalsBlocked] in the order
 // its documentation states: the drops the selection blocks before the ones a
 // kept table needs, then by kind, then name.

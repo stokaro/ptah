@@ -127,11 +127,10 @@ func Resolve(target string, table schemamodel.Table, fields []schemamodel.Field,
 // ([mysqlenum.Charset]), the owner's character set setting, and Collate. A
 // column that names neither takes the table's defaults, read as [Resolve]
 // reads them. A declaration that names none of them reports false, and so
-// does a binary default of the schema the table is in: a plan creates a table
-// in an existing schema without changing the schema's default
-// (stokaro/ptah#6665), so the column takes the default the server already
-// has, which a declaration does not know. The server's default is not
-// consulted either. An owner setting of another type wraps
+// does a binary default of the schema the table is in: a table that exists
+// keeps its own character set when its schema's default changes, and a
+// declaration does not say whether the table exists. The server's default is
+// not consulted either. An owner setting of another type wraps
 // schemaext.ErrInvalidValue.
 func Binary(target string, table schemamodel.Table, field schemamodel.Field) (bool, error) {
 	charset, collation := mysqlenum.Charset(field.Type)

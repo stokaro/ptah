@@ -191,6 +191,12 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.CharsetDefaultCollations, schema.CharsetAliases = defaults, aliases
 	schema.CurrentDatabase = selected.String
+	// The server sets both variables whenever the session's database changes,
+	// so they describe the selected database without a lookup by its name.
+	if err := r.db.QueryRowContext(ctx, "SELECT @@character_set_database, @@collation_database").
+		Scan(&schema.CurrentCharset, &schema.CurrentCollate); err != nil {
+		return nil, fmt.Errorf("failed to read the database's character set: %w", err)
+	}
 	if err := r.refuseNamesakes(ctx, account.dialect(), schema); err != nil {
 		return nil, err
 	}

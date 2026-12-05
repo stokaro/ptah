@@ -2617,6 +2617,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// this role's memberships whatever the filter keeps.
 		CurrentAccount:         schema.CurrentAccount,
 		CurrentDatabase:        schema.CurrentDatabase,
+		CurrentCharset:         schema.CurrentCharset,
+		CurrentCollate:         schema.CurrentCollate,
 		ConnectedRole:          schema.ConnectedRole,
 		ConnectedRoleSuperuser: schema.ConnectedRoleSuperuser,
 		// The names a filter keeps are spelled as the read spelled them, so

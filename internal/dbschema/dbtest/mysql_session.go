@@ -57,6 +57,11 @@ func MySQLSession(version string, grants []string, next QueryHandler) QueryHandl
 				Columns: []string{"Variable_name", "Value"},
 				Rows:    [][]driver.Value{{"default_collation_for_utf8mb4", "utf8mb4_0900_ai_ci"}},
 			}, nil
+		case strings.TrimSpace(query) == "SELECT @@character_set_database, @@collation_database":
+			return QueryResult{
+				Columns: []string{"@@character_set_database", "@@collation_database"},
+				Rows:    [][]driver.Value{{"utf8mb4", "utf8mb4_0900_ai_ci"}},
+			}, nil
 		case strings.TrimSpace(query) == "SELECT CHARSET(CONVERT('' USING utf8))":
 			return QueryResult{Columns: []string{"CHARSET(CONVERT('' USING utf8))"}, Rows: [][]driver.Value{{"utf8mb3"}}}, nil
 		case strings.TrimSpace(query) == mysqlname.FoldsNamesQuery:

@@ -751,6 +751,20 @@ leaves out the ones its schema block states, as the Atlas community binary
 writes them; SQL writes both on every table, and JSON lists both on every
 table.
 
+## A database's character set
+
+An HCL `schema` block takes `charset` and `collate`, the defaults a table
+created later in the database takes. A plan compares them with the database
+the URL names and changes the ones that differ, as it does for each database
+of a whole server:
+
+```sql
+ALTER DATABASE `app` CHARACTER SET latin1 COLLATE latin1_swedish_ci
+```
+
+One the block leaves out is the server's to choose. The server keeps the
+character set and collation of every table that exists through the change.
+
 ## Table partitioning
 
 Ptah does not model MySQL or MariaDB partitioning

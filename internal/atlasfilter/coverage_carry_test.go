@@ -54,6 +54,8 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 				},
 				NotDescribed:            coverage.Set{}.With(coverage.Refused(coverage.Extension)),
 				DatabasePath:            "/local",
+				CurrentCharset:          "latin1",
+				CurrentCollate:          "latin1_bin",
 				ConnectedRole:           "app",
 				ConnectedRoleSuperuser:  true,
 				PublicIsRole:            true,
@@ -76,6 +78,8 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 			c.Assert(got.NotDescribed, qt.DeepEquals,
 				coverage.Set{}.With(coverage.Refused(coverage.Extension)))
 			c.Assert(got.DatabasePath, qt.Equals, "/local")
+			c.Assert(got.CurrentCharset, qt.Equals, "latin1")
+			c.Assert(got.CurrentCollate, qt.Equals, "latin1_bin")
 			c.Assert(got.ConnectedRole, qt.Equals, "app")
 			c.Assert(got.ConnectedRoleSuperuser, qt.IsTrue)
 			c.Assert(got.PublicIsRole, qt.IsTrue)
