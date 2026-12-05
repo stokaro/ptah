@@ -479,6 +479,14 @@ table, and a table whose values already fit, such as `1.500` under `DECIMAL(8,1)
 plan as usual. Under `--json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
+A conversion from or to a type Ptah reads no values of, where the other type holds
+numbers or times, is refused before any row is read, whether it fits or not. On
+PostgreSQL this covers a domain and any type whose name is not one of PostgreSQL's
+own: a domain named `number` or `datetime` is not read as Oracle's or MySQL's type of
+that name, and a quoted `"float"` names a type of the user's, while `"numeric"` and
+`"float8"` are PostgreSQL's types. Declare the domain's base type in the column, or
+ask for the change with `--allow-value-rounding`.
+
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
 saved plan against the database, and again after the confirmation prompt, since a row
 written in between can hold a value the change would round. The second read runs under
@@ -854,7 +862,8 @@ skips the scan. The statements are read under these rules:
   `Float64`. A PostgreSQL array written with `ARRAY` or a size is read as `[]`.
 - An operation that changes a type in a form this build cannot read refuses the
   plan, and so does a conversion from or to a type Ptah reads no values of, such as
-  a boolean or ClickHouse's `Dynamic`, where either type holds numbers or times.
+  a boolean, ClickHouse's `Dynamic` or a PostgreSQL domain, where either type holds
+  numbers or times.
 - A SQL Server statement is read as the T-SQL batch the server runs: an `ALTER`
   after `SET NOCOUNT ON`, inside `IF`, `WHILE` or `BEGIN TRY`, or in an `EXEC` of a
   string literal is read, and a batch whose statements cannot be told apart
