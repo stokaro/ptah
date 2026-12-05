@@ -1081,4 +1081,4 @@ v0.37.1 ptah.run/core/difftypes
 # conversions and runs the statements through Apply, which reads those rows
 # again under a table lock right before each conversion. Pre-v1, so no
 # compatibility is owed.
-v0.37.1 ptah.run/migration/shadow
+v0.38.0 ptah.run/migration/shadow
