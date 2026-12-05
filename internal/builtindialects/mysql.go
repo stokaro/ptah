@@ -203,35 +203,9 @@ func mysql() descriptor.Dialect {
 		// decimal, a decimal under an integer, and a datetime, timestamp or time to
 		// the new digits, with a note at most.
 		Rounding: mysqlFamilyRounding,
-		// Comparison: what comparing a declaration with a catalog reads.
-		// MySQL creates an index for every foreign key unasked, and a
-		// database is the schema, so a key into another database is accepted
-		// and read back with that database's name (stokaro/ptah#3891).
-		Comparison: descriptor.Comparison{
-			TimePrecision:                  descriptor.TimePrecision{Compared: true},
-			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
-			ColumnPrimaryKeyIsTheTablesKey: true,
-			ForeignKeysOutside:             true,
-			ForeignKeyBackingIndex:         true,
-			DefaultGeneratedKind:           "VIRTUAL",
-			DoubleQuotedStrings:            true,
-			RestrictIsNoAction:             true,
-			PrimaryKeyName:                 "PRIMARY",
-			ConstraintComments:             true,
-			RoutineNamesFold:               true,
-			RoutineTypeAliases:             "mysqlroutine",
-			ViewPredicatesAsIntegers:       true,
-			ViewJoinsParenthesized:         true,
-			ViewSQLSecurity:                true,
-			AutoIncrementFlag:              true,
-			// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
-			OperatorPrecedence: "mysql-operators",
-			// A whole server compares its databases too.
-			ServerDatabases: true,
-			// A mysql:// URL may name a MariaDB server, which stores
-			// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
-			QualifiedSequenceReads: true,
-		},
+		// Comparison: what comparing a declaration with a catalog reads; see
+		// mysqlComparison.
+		Comparison: mysqlComparison(),
 
 		// An enum column is the ENUM column type, and a serial type is the
 		// integer with AUTO_INCREMENT: written as INT alone, a SERIAL key took
@@ -708,4 +682,36 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"serial": "bigint unsigned", "float4": "float", "float8": "double", "real": "double",
 		"double precision": "double", "long": "mediumtext",
 	},
+}
+
+// mysqlComparison is what comparing a declaration with a catalog reads.
+// MySQL creates an index for every foreign key unasked, and a
+// database is the schema, so a key into another database is accepted
+// and read back with that database's name (stokaro/ptah#3891).
+func mysqlComparison() descriptor.Comparison {
+	return descriptor.Comparison{
+		TimePrecision:                  descriptor.TimePrecision{Compared: true},
+		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ColumnPrimaryKeyIsTheTablesKey: true,
+		ForeignKeysOutside:             true,
+		ForeignKeyBackingIndex:         true,
+		DefaultGeneratedKind:           "VIRTUAL",
+		DoubleQuotedStrings:            true,
+		RestrictIsNoAction:             true,
+		PrimaryKeyName:                 "PRIMARY",
+		ConstraintComments:             true,
+		RoutineNamesFold:               true,
+		RoutineTypeAliases:             "mysqlroutine",
+		ViewPredicatesAsIntegers:       true,
+		ViewJoinsParenthesized:         true,
+		ViewSQLSecurity:                true,
+		AutoIncrementFlag:              true,
+		// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
+		OperatorPrecedence: "mysql-operators",
+		// A whole server compares its databases too.
+		ServerDatabases: true,
+		// A mysql:// URL may name a MariaDB server, which stores
+		// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
+		QualifiedSequenceReads: true,
+	}
 }
