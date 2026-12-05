@@ -38,30 +38,35 @@ stage() {
 
 run_gate() {
 	stage
-	(cd "$tree" && bash scripts/check-architecture-boundaries.sh >"$gate_output" 2>&1)
+	(cd "$tree" && bash scripts/check-architecture-boundaries.sh) >"$gate_output" 2>&1
 }
 
-# require_refusal requires the gate to refuse the tree with the message given:
-# the rule the defect breaks, and how. A refusal for another reason, a defect
-# that no longer compiles among them, says nothing about that rule.
+# require_refusal requires the gate to refuse the tree and to print every line
+# given after the description: the rule the defect breaks, and the finding in
+# the package the defect was planted in. A refusal for another reason, a defect
+# that no longer compiles among them, says nothing about that rule, and another
+# package of the same rule reaching the defect says nothing about this one.
 require_refusal() {
-	local what="$1" message="$2"
+	local what="$1" message
+	shift
 	if run_gate; then
 		echo "check-architecture-boundaries-selftest: the gate ACCEPTED $what" >&2
 		exit 1
 	fi
-	if ! grep -qF "$message" "$gate_output"; then
-		echo "check-architecture-boundaries-selftest: the gate refused $what without reporting: $message" >&2
-		cat "$gate_output" >&2
-		exit 1
-	fi
+	for message in "$@"; do
+		if ! grep -qF -- "$message" "$gate_output"; then
+			echo "check-architecture-boundaries-selftest: the gate refused $what without reporting: $message" >&2
+			cat "$gate_output" >&2
+			exit 1
+		fi
+	done
 	refusals=$((refusals + 1))
 }
 
 # accepted holds the git tree id of every tree the gate accepted. The gate reads
-# the copy's files and its index, the id covers both because each gate run
-# stages every file first, and nothing else the gate reads changes during this
-# script. So the gate accepts a tree it accepted before. Most controls below
+# the copy's files and its index. Each gate run stages every file first, so the
+# id covers both, and nothing else the gate reads changes during this script.
+# So the gate accepts a tree it accepted before. Most controls below
 # repair a defect and so restore a tree, and each such control is a lookup
 # instead of one more type check of the whole module. A tree with any other
 # content, a file a fixture left behind included, runs the gate.
@@ -88,6 +93,7 @@ require_acceptance() {
 	fi
 	if ! run_gate; then
 		echo "check-architecture-boundaries-selftest: the gate REFUSED $what" >&2
+		cat "$gate_output" >&2
 		exit 1
 	fi
 	accepted+="$id "
@@ -104,7 +110,8 @@ package planner
 import _ "ptah.run/migration/migrator"
 GO
 require_refusal "planning importing versioned execution" \
-	'rule "pipeline-imports-execution" grew'
+	'rule "pipeline-imports-execution" grew' \
+	'    migration/planner imports migration/migrator'
 rm -f "$target"
 require_acceptance "the repaired tree"
 
@@ -117,7 +124,8 @@ package goschema
 import _ "ptah.run/internal/sqlschema"
 GO
 require_refusal "the canonical model taking one more pipeline import" \
-	'rule "model-imports-pipeline" grew'
+	'rule "model-imports-pipeline" grew' \
+	'    core/goschema imports internal/sqlschema'
 rm -f "$target"
 require_acceptance "the repaired tree"
 
@@ -133,7 +141,8 @@ func boundariesSelftestDefect() *schemamodel.Database {
 }
 GO
 require_refusal "a planner constructing a source schema description" \
-	'rule "pipeline-builds-source-description" grew'
+	'rule "pipeline-builds-source-description" grew' \
+	'    internal/planner/dialects/sqlite constructs core/schemamodel.Database'
 rm -f "$target"
 require_acceptance "the repaired tree"
 
@@ -182,7 +191,8 @@ package engine
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "a provider contract transitively linking a concrete feature" \
-	'rule "provider-contracts-import-implementation" grew'
+	'rule "provider-contracts-import-implementation" grew' \
+	'    engine links ptah.run/feature/boundaryfixture'
 rm -f "$tree/engine/boundaries_selftest_defect.go"
 require_acceptance "the repaired provider contract"
 
@@ -194,7 +204,8 @@ package schemacapture
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "captured parent contracts transitively linking a concrete feature" \
-	'rule "provider-contracts-import-implementation" grew'
+	'rule "provider-contracts-import-implementation" grew' \
+	'    core/schemacapture links ptah.run/feature/boundaryfixture'
 rm -f "$tree/core/schemacapture/boundaries_selftest_defect.go"
 require_acceptance "the repaired parent contract"
 
@@ -205,7 +216,8 @@ package featureplan
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "feature planning contracts transitively linking a concrete feature" \
-	'rule "provider-contracts-import-implementation" grew'
+	'rule "provider-contracts-import-implementation" grew' \
+	'    core/featureplan links ptah.run/feature/boundaryfixture'
 rm -f "$tree/core/featureplan/boundaries_selftest_defect.go"
 require_acceptance "the repaired feature planning contract"
 
@@ -216,7 +228,8 @@ package schemavalidation
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "schema validation contracts transitively linking a concrete feature" \
-	'rule "provider-contracts-import-implementation" grew'
+	'rule "provider-contracts-import-implementation" grew' \
+	'    core/schemavalidation links ptah.run/feature/boundaryfixture'
 rm -f "$tree/core/schemavalidation/boundaries_selftest_defect.go"
 require_acceptance "the repaired validation contract"
 
@@ -233,7 +246,8 @@ package genexprprobe
 import _ "ptah.run/internal/renderboundaryfixture"
 GO
 require_refusal "a rendering consumer transitively linking a built-in factory" \
-	'rule "renderer-consumers-import-builtins" grew'
+	'rule "renderer-consumers-import-builtins" grew' \
+	'    internal/genexprprobe links ptah.run/engine/builtin'
 
 # A similar package name is not the forbidden package or one of its children.
 cat >"$tree/engine/builtinlookalike/empty.go" <<'GO'
@@ -257,7 +271,8 @@ package astbuilder
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "a neutral package transitively linking a concrete feature" \
-	'rule "neutral-packages-link-owners" grew'
+	'rule "neutral-packages-link-owners" grew' \
+	'    core/astbuilder links feature/boundaryfixture'
 rm -f "$tree/core/astbuilder/boundaries_selftest_defect.go"
 require_acceptance "the repaired neutral package"
 
@@ -271,7 +286,8 @@ package goschema
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "a source frontend linking an owner" \
-	'rule "neutral-packages-link-owners" grew'
+	'rule "neutral-packages-link-owners" grew' \
+	'    core/goschema links feature/boundaryfixture'
 rm -f "$tree/core/goschema/boundaries_selftest_defect.go"
 require_acceptance "the repaired source frontend"
 
@@ -284,7 +300,8 @@ package goschematogo
 import _ "ptah.run/feature/boundaryfixture"
 GO
 require_refusal "Go annotation export directly linking a concrete feature" \
-	'rule "neutral-packages-link-owners" grew'
+	'rule "neutral-packages-link-owners" grew' \
+	'    internal/convert/goschematogo links feature/boundaryfixture'
 rm -f "$target"
 require_acceptance "the repaired Go annotation writer"
 
@@ -295,7 +312,8 @@ package goschematogo
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "Go annotation export transitively linking a concrete feature" \
-	'rule "neutral-packages-link-owners" grew'
+	'rule "neutral-packages-link-owners" grew' \
+	'    internal/convert/goschematogo links feature/boundaryfixture'
 rm -f "$target"
 require_acceptance "the repaired Go annotation writer's import graph"
 
@@ -308,7 +326,8 @@ package goannotationcleanup
 import _ "ptah.run/$dependency"
 GO
   require_refusal "Go annotation cleanup linking $dependency" \
-    'rule "neutral-packages-link-owners" grew'
+    'rule "neutral-packages-link-owners" grew' \
+    '    internal/goannotationcleanup links feature/boundaryfixture'
   rm -f "$target"
   require_acceptance "the repaired Go annotation cleanup"
 done
@@ -322,7 +341,8 @@ package sqlschema
 import _ "ptah.run/internal/boundaryfixture"
 GO
 require_refusal "the SQL schema reader transitively linking a concrete feature" \
-	'rule "sql-reader-links-owners" grew'
+	'rule "sql-reader-links-owners" grew' \
+	'    internal/sqlschema links feature/boundaryfixture'
 rm -f "$target"
 require_acceptance "the repaired SQL schema reader"
 
@@ -333,7 +353,8 @@ package parser
 import _ "ptah.run/feature/boundaryfixture"
 GO
 require_refusal "the shared SQL parser directly linking a concrete feature" \
-	'rule "sql-reader-links-owners" grew'
+	'rule "sql-reader-links-owners" grew' \
+	'    internal/parser links feature/boundaryfixture'
 
 # A dialect helper outside the owner families is allowed: it interprets an
 # object of the common model, as internal/pgname names an unnamed constraint.
@@ -370,19 +391,24 @@ require_refusal "a shared package naming a dialect constant" \
 rm -f "$target"
 require_acceptance "the repaired shared package"
 
-# migration/migrator already carries debt. One more reference is a package
-# count that grew, which a check of the total alone would also see; the move
-# case below is the one only a per-package check sees.
-target="$tree/migration/migrator/boundaries_selftest_defect.go"
-cat >"$target" <<'GO'
-package migrator
+# A package with recorded debt naming one more dialect is a package count that
+# grew, which a check of the total alone would also see; the move case below
+# is the one only a per-package check sees. The package is the first one the
+# baseline records debt for, so a package that pays its debt off does not turn
+# this case into a second copy of the one above.
+debt_dir="$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r='shared-packages-name-dialects'; print(sorted(n for n,c in d['packages'][r].items() if c>0)[0])" "$baseline")"
+debt_count="$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['packages']['shared-packages-name-dialects'][sys.argv[2]])" "$baseline" "$debt_dir")"
+debt_package="$(cd "$tree" && go list -f '{{.Name}}' "./$debt_dir")"
+target="$tree/$debt_dir/boundaries_selftest_defect.go"
+cat >"$target" <<GO
+package $debt_package
 
 import "ptah.run/core/platform"
 
 var _ = platform.MySQL
 GO
 require_refusal "a package with recorded debt naming one more dialect" \
-	'rule "shared-packages-name-dialects" grew in migration/migrator'
+	"rule \"shared-packages-name-dialects\" grew in $debt_dir from $debt_count to $((debt_count + 1))"
 rm -f "$target"
 
 # A literal in a switch case is a dialect name without the constant.

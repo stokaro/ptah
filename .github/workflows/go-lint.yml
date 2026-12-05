@@ -489,7 +489,7 @@ jobs:
           working-directory: sqlsyntax
 
   # The selftests read no lint result, and the architecture boundaries selftest
-  # type-checks the module once for each tree it has the gate judge. So they run
+  # type-checks the module once for each tree the gate judges. So they run
   # beside ptah-go-lint, on a runner of their own.
   go-lint-selftests:
     name: ptah-go-lint-selftests
