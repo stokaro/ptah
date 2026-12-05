@@ -2251,8 +2251,9 @@ type ColumnDiff struct {
 	// no time of day (a zone-free timestamp under a date). A
 	// zone-free type loses an offset or the unambiguous instant a zoned type
 	// holds even when its digits fit. An array whose element type changes
-	// this way is set too, on an engine whose arrays have element types. It is
-	// nil for other changes.
+	// this way is set too, on an engine whose arrays have element types, and
+	// so is a ClickHouse Map, Tuple or Variant one of whose element types
+	// does. It is nil for other changes.
 	Rounding *Rounding `json:"rounding,omitempty"`
 
 	// ReverseRounding describes the same conversion in the rollback direction

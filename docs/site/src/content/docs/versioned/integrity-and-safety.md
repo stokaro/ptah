@@ -740,8 +740,9 @@ scope.
 A column type change that keeps less of a value, such as a decimal with a lower
 scale, a timestamp with a lower fractional-second precision, a decimal under a
 floating-point type with fewer significant digits, a float under a decimal or an
-integer, a timestamp under a date, or on the PostgreSQL family an array of these,
-is converted by most servers without an error: each stored value is rounded or cut.
+integer, a timestamp under a date, or on the PostgreSQL family and ClickHouse an
+array of these, and on ClickHouse a Map or a Tuple of them, is converted by most
+servers without an error: each stored value is rounded or cut.
 `ptah migrations generate` reads the rows of the database it compares with and
 refuses while a row would change; see
 [a change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).

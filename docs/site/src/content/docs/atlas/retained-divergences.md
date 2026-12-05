@@ -2482,14 +2482,16 @@ says. The strict session refuses `VARCHAR(20000)` in a `utf8mb4` table with erro
 **Current boundary.** A decimal with a lower scale or declared as an integer, a
 temporal type with a lower fractional-second precision, a number declared as a
 floating-point type with fewer significant digits, a float declared as a decimal or
-an integer, a timestamp declared as a date, and on the PostgreSQL family an array
-of these, keeps less of a value, and the server rounds or cuts each stored value
+an integer, a timestamp declared as a date, and on the PostgreSQL family and
+ClickHouse an array of these, and on ClickHouse a Map or a Tuple of them, keeps
+less of a value, and the server rounds or cuts each stored value
 without an error. `ptah-compat schema apply` and `schema plan new` count the rows
 whose value the server's `CAST` to the declared type changes, read back in the held
-type for a change to or from a float, to a date, or of an array, and refuse while
-any row would. The
-refusal names each column, both types and the count, and the table is unchanged.
-An empty table, and values whose extra digits are zero, plan as usual.
+type for a change to or from a float, to a date, of an array, or inside a Map or a
+Tuple, and refuse while any row would.
+
+The refusal names each column, both types and the count, and the table is
+unchanged. An empty table, and values whose extra digits are zero, plan as usual.
 
 A `.plan.hcl` records no such change, so `schema apply --plan` reads them from the
 `--to` state and from the plan's own statements, and counts the rows before it runs.

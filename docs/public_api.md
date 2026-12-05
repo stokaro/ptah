@@ -2951,9 +2951,11 @@ four bytes on one engine and eight on another.
 an error: fewer digits after the point, including a float under a decimal or an
 integer, fewer significant digits under a floating-point type, no time of day
 under a date, or no time zone, and on the
-PostgreSQL family an array whose elements change that way. `ReverseRounding`
+PostgreSQL family and ClickHouse an array whose elements change that way, and on
+ClickHouse a Map or a Tuple whose elements do. `ReverseRounding`
 records the reverse conversion independently; a widening can have only
 `ReverseRounding`, since new values can need more digits when it is rolled back.
+
 Each contains the engine's type spellings and whether the conversion is
 temporal; the kind of loss is read from the two types. A nil pointer means that direction has no
 recognized rounding conversion. The bidirectional generator swaps these facts

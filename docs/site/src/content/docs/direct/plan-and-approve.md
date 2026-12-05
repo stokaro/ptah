@@ -846,15 +846,30 @@ edited is therefore scanned as the statements run. Only `value_rounding_allowed`
 skips the scan. The statements are read under these rules:
 
 - An `ALTER TABLE` is read one operation at a time, so an operation that changes no
-  type, such as a ClickHouse TTL or codec, or a PostgreSQL identity, is not mistaken
-  for one that does.
-- An operation that changes a type in a form this build cannot read refuses the plan.
+  type, such as a ClickHouse TTL, codec or `AFTER` position, or a PostgreSQL
+  identity, is not mistaken for one that does.
+- A type is read as the server stores it. A type name in quotes or brackets is read
+  without them, and a synonym as the type it names: MySQL's `DEC` and `FIXED` as
+  `DECIMAL`, PostgreSQL's `dec` as `numeric`, ClickHouse's `DOUBLE PRECISION` as
+  `Float64`. A PostgreSQL array written with `ARRAY` or a size is read as `[]`.
+- An operation that changes a type in a form this build cannot read refuses the
+  plan, and so does a conversion from or to a type Ptah reads no values of, such as
+  a boolean or ClickHouse's `Dynamic`, where either type holds numbers or times.
+- A MySQL or MariaDB executable comment is read as the SQL it holds, whatever
+  server version it names, since the plan may run on a server that runs it. A
+  `/*M!` comment is read on MariaDB only, as MySQL skips it.
 - A conversion of a column the database does not hold refuses the plan, unless an
-  earlier statement creates the table or adds the column.
+  earlier statement creates the table or adds the column. A table or column created
+  `IF NOT EXISTS` that the database already holds keeps its values, so a later
+  conversion of it is read.
 - A name matches each column whose name differs from it only in letter case, since
   engines fold a name written without quotes differently.
 - SQL edited with `--edit` before it runs is read the same way, since the plan's own
   reading describes the statements before the edit.
+- A conversion that only runs inside other SQL, such as a PostgreSQL `DO` block or a
+  statement a function builds and executes, is not read. Do not edit one into a plan
+  that must keep its values.
+
 A provider-native operation without SQL cannot establish the target type for a
 rounding record and is refused if paired with one. For an engine an executable
 provider serves, the decision is made when the plan is computed, as the next
@@ -872,8 +887,10 @@ uses, such as `Timestamp64(3)`, is not recognized.
 The scan checks fractional digits, including a float under a decimal or an
 integer, significant digits under a floating-point type, the time of day under a
 date and time-zone removal, and on the PostgreSQL family and ClickHouse each of
-them in an array. MySQL's `FLOAT(M,D)` and `DOUBLE(M,D)` are not covered. A change
-an engine states no condition for is refused rather than converted unread.
+them in an array, and on ClickHouse in a `Map` or a `Tuple`. MySQL's `FLOAT(M,D)`
+and `DOUBLE(M,D)` are not covered. A change an engine states no condition for is
+refused rather than converted unread, such as a change of a type a ClickHouse
+`Variant` holds, which the server refuses to convert.
 
 The final scan runs under the table lock the engine has, as
 [A change that rounds stored values](#a-change-that-rounds-stored-values) describes.
