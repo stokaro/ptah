@@ -142,3 +142,105 @@ func TestMigrateDiffReplaysAFileATransactionRefusesE2E_FailurePath(t *testing.T)
 	c.Assert(err.Error(), qt.Contains, "cannot run inside a transaction")
 	c.Assert(heldColumns(c, dev, directoryReplayHeldTables), qt.Equals, "")
 }
+
+// TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath validates each
+// directory with migrations validate --dev-url in a transaction mode that runs
+// the refused file without a transaction, as migrations up in that mode
+// applies it: tx-mode none, or tx-mode file over a file whose directive names
+// none.
+func TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		files  map[string]string
+		txMode string
+	}{
+		{name: "CREATE INDEX CONCURRENTLY beside a CREATE TABLE, tx-mode none", files: directoryReplayConcurrently, txMode: "none"},
+		{name: "an enum value added and used, tx-mode none", files: directoryReplayEnumValue, txMode: "none"},
+		{name: "a serial value taken before the enum value, tx-mode none", files: directoryReplaySequence, txMode: "none"},
+		{
+			name: "CREATE INDEX CONCURRENTLY in a file that names no transaction, tx-mode file",
+			files: map[string]string{
+				"20260101000000_items.sql": "-- atlas:txmode none\n\n" + directoryReplayConcurrently["20260101000000_items.sql"],
+			},
+			txMode: "file",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, _ := writeDirectoryReplayProject(c, test.files, "")
+			dev, _ := scratchReplayDatabase(c)
+
+			out, err := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dev-url", dev, "--tx-mode", test.txMode)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "OK: migration SQL validated on dev database")
+		})
+	}
+}
+
+// TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath validates each
+// directory in the transaction modes that keep the refused file in a
+// transaction. migrations up in those modes refuses the file, so the
+// validation does, and says how to run it without one. The default is tx-mode
+// file, as it is for migrations up.
+func TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   map[string]string
+		args    []string
+		wantErr string
+	}{
+		{
+			name:  "CREATE INDEX CONCURRENTLY beside a CREATE TABLE, the default mode",
+			files: directoryReplayConcurrently,
+			wantErr: "tx-mode file runs migration 20260101000000 in a transaction, which refuses it; " +
+				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: " +
+				"20260101000000_items.sql cannot run inside a transaction",
+		},
+		{
+			name:  "an enum value added and used, tx-mode file",
+			files: directoryReplayEnumValue,
+			args:  []string{"--tx-mode", "file"},
+			wantErr: "tx-mode file runs migration 20260102000000 in a transaction, which refuses it; " +
+				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ",
+		},
+		{
+			name:  "a serial value taken before the enum value, tx-mode all",
+			files: directoryReplaySequence,
+			args:  []string{"--tx-mode", "all"},
+			wantErr: "tx-mode all runs migration 20260102000000 in a transaction, which refuses it; " +
+				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, _ := writeDirectoryReplayProject(c, test.files, "")
+			dev, _ := scratchReplayDatabase(c)
+
+			out, err := runPtahNativeWithError(append([]string{"migrations", "validate", "--dir", dir, "--dev-url", dev}, test.args...)...)
+
+			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, test.wantErr)
+			c.Assert(out, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
+		})
+	}
+}
+
+// TestMigrateValidateReplaysAFileATransactionRefusesE2E_HappyPath is the
+// compatibility verb, which takes no --tx-mode: it validates each directory as
+// the community binary does, replaying the refused file without a transaction.
+func TestMigrateValidateReplaysAFileATransactionRefusesE2E_HappyPath(t *testing.T) {
+	for _, test := range directoryReplayCases {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, _ := writeDirectoryReplayProject(c, test.files, "")
+			dev, _ := scratchReplayDatabase(c)
+
+			out, err := runCompatVerb("migrate", "validate", "--dir", "file://"+dir, "--dev-url", dev)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		})
+	}
+}

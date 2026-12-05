@@ -135,3 +135,58 @@ func assertSQLiteTableCount(c *qt.C, dbPath, table string, want int) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(count, qt.Equals, want)
 }
+
+// validateVacuumSQL is a file with no directive that SQLite refuses inside a
+// transaction, for VACUUM beside another statement.
+const validateVacuumSQL = "CREATE TABLE native_validate_vacuum (id INTEGER PRIMARY KEY);\nVACUUM;\n"
+
+// TestMigrateValidate_DevURLAnswersForTheTxMode_HappyPath validates a file a
+// transaction refuses in tx-mode none, where migrations up applies it without
+// a transaction.
+func TestMigrateValidate_DevURLAnswersForTheTxMode_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	migrationsDir := t.TempDir()
+	devDBPath := filepath.Join(t.TempDir(), "dev.db")
+	writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
+
+	stdout, _, err := executeValidate(
+		"--dir", migrationsDir,
+		"--dir-format", "atlas",
+		"--dev-url", "sqlite://"+devDBPath,
+		"--tx-mode", "none",
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Contains, "OK: migration SQL validated on dev database")
+}
+
+// TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath validates the
+// same file in the default tx-mode, file, where migrations up refuses it, and
+// a malformed mode, which is refused before the directory is read.
+func TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath(t *testing.T) {
+	t.Run("the default tx-mode", func(t *testing.T) {
+		c := qt.New(t)
+		migrationsDir := t.TempDir()
+		devDBPath := filepath.Join(t.TempDir(), "dev.db")
+		writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
+
+		stdout, stderr, err := executeValidate(
+			"--dir", migrationsDir,
+			"--dir-format", "atlas",
+			"--dev-url", "sqlite://"+devDBPath,
+		)
+
+		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+		c.Assert(stderr, qt.Contains, "tx-mode file runs migration 1 in a transaction, which refuses it; "+
+			"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ")
+		c.Assert(stdout, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
+	})
+	t.Run("a malformed tx-mode", func(t *testing.T) {
+		c := qt.New(t)
+
+		_, stderr, err := executeValidate("--dir", filepath.Join(t.TempDir(), "missing"), "--tx-mode", "bogus")
+
+		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+		c.Assert(stderr, qt.Contains, `invalid tx-mode "bogus": expected file, all, or none`)
+	})
+}

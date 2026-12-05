@@ -688,6 +688,21 @@ The pinned community binary replays every file without a transaction, so it
 accepts these files too. A file that names `-- atlas:txmode file` keeps its
 transaction, and the refusal stands.
 
+`ptah migrations validate --dev-url` answers for the `migrations up` run that
+would apply the directory, so it reads the same `--tx-mode`, with the same
+default, `file`, and the same `PTAH_TX_MODE` variable. In `file` and `all` it
+refuses a file that names no mode and that a transaction refuses, as that run
+refuses it, and says to run the file in `--tx-mode none` or to give it the
+directive `-- atlas:txmode none`. In `none` it replays the file without a
+transaction. `migrations generate --replay`, `migrations lint --dev-url` and
+the `ptah-compat` verbs, `migrate validate` included, replay the directory as
+applied history, which may have been applied in any mode, and accept such a
+file.
+
+```sh
+ptah migrations validate --dir migrations --dev-url "$DEV_URL" --tx-mode none
+```
+
 A PostgreSQL migration file that opens and closes its own transaction replays
 as written. Histories written for golang-migrate have files that begin with
 `BEGIN` and end with `COMMIT`. Replay reads such a file as a whole before it

@@ -73,6 +73,11 @@ type Options struct {
 	// sets it for a golang-migrate directory, which reaches the replay
 	// converted to Atlas's layout.
 	OwnTransactions bool
+	// TxMode, when set, is the transaction mode of the `migrations up` run the
+	// replay answers for, rather than applied history; see
+	// [migrator.WithReplayTxMode]. A validation of the directory sets it, and a
+	// replay that reconstructs the directory's schema leaves it empty.
+	TxMode migrator.MigrationTxMode
 }
 
 // Replay connects to the configured dev database and replays the migration
@@ -128,6 +133,7 @@ func Replay(ctx context.Context, opts Options) error {
 			observeVersion:  opts.ObserveVersion,
 			consume:         observerConsumer(opts.ObserveReplayed),
 			ownTransactions: opts.OwnTransactions,
+			txMode:          opts.TxMode,
 		},
 	)
 }
@@ -263,6 +269,8 @@ type replayHooks struct {
 	consume Consumer
 	// ownTransactions loads the directory with [migrator.WithOwnTransactions].
 	ownTransactions bool
+	// txMode, when set, loads the directory with [migrator.WithReplayTxMode].
+	txMode migrator.MigrationTxMode
 }
 
 func replayOnConnection(
@@ -324,6 +332,9 @@ func replayOnLockedConnection(
 		}
 		if hooks.ownTransactions {
 			options = append(options, migrator.WithOwnTransactions())
+		}
+		if hooks.txMode != "" {
+			options = append(options, migrator.WithReplayTxMode(hooks.txMode))
 		}
 		provider, err := migrator.NewFSMigrationProvider(fsys, options...)
 		if err != nil {
