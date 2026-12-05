@@ -150,9 +150,6 @@ type FSMigrationProvider struct {
 	// written for a runner that opens no transaction around a file; see
 	// [WithOwnTransactions].
 	ownTransactions bool
-	// replayTxMode is the run every loaded migration's replay answers for; see
-	// [WithReplayTxMode].
-	replayTxMode MigrationTxMode
 	// loadsRepeatables asks for the directory's repeatable migrations, which
 	// repeatables then holds in execution order; see
 	// [WithRepeatableMigrations].
@@ -327,7 +324,6 @@ func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationP
 	}
 	for _, migration := range p.migrations {
 		migration.ownTransactions = p.ownTransactions
-		migration.replayTxMode = p.replayTxMode
 	}
 	return p, nil
 }

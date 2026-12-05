@@ -173,10 +173,11 @@ func newRebaseShapedReplayFixture(c *qt.C) serverWideReplayFixture {
 }
 
 // rebaseShapedRefusal is the refusal of that directory on a server the run
-// neither owns nor trusts the SQL on, from the replay prefix on. The schema is
-// accepted, and the first routine is refused.
-const rebaseShapedRefusal = "replay migration 20240101000000 on dev database: " +
-	"failed to validate migration SQL in 20240101000000_rebase.sql: " +
+// neither owns nor trusts the SQL on, from the file's name on. The schema is
+// accepted, and the first routine is refused. The compatibility verb frames
+// it as the replay of migration 20240101000000; the native verb refuses it
+// before the first file runs, as migrations up does.
+const rebaseShapedRefusal = "failed to validate migration SQL in 20240101000000_rebase.sql: " +
 	"postgres migration replay rejects CREATE routine definition because its effects cannot be confined to the disposable database realm; " +
 	"if nothing else uses this server, declare it disposable with PTAH_DEV_SERVER_DISPOSABLE=1, or use a docker:// or docker+<driver>:// dev URL; " +
 	"if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1\n" +

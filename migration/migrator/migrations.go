@@ -767,9 +767,6 @@ type Migration struct {
 	// ownTransactions marks a migration of a directory written for a runner
 	// that opens no transaction around a file; see [WithOwnTransactions].
 	ownTransactions bool
-	// replayTxMode is the run [Migration.UpForReplay] answers for, or empty
-	// for applied history; see [WithReplayTxMode].
-	replayTxMode MigrationTxMode
 	// atlasCheckFiles are raw Atlas txtar checks.sql and checks/*.sql sections.
 	// They are parsed with the live connection dialect before `-- +ptah check`
 	// directives in UpSQL, preventing dialect-blind boundary decisions.
@@ -939,9 +936,8 @@ func (m *Migration) downTimeoutsForDialect(dialect string) (migrationfile.Timeou
 // of applied history puts them back. A file a run without a transaction
 // refuses too keeps its transaction and its refusal.
 //
-// A directory loaded with [WithReplayTxMode] in tx-mode file or all answers
-// for a run in that mode instead, and such a file keeps its transaction and
-// its refusal, as that run refuses it.
+// [ReplayUpRun] replays a directory as a run of `migrations up` in a given
+// transaction mode applies it instead.
 //
 // A directive we cannot read is not a reason to refuse the whole operation,
 // and it runs as the default, in a transaction. The apply path keeps refusing,
@@ -989,9 +985,6 @@ func (m *Migration) UpForReplay(ctx context.Context, conn *dbschema.DatabaseConn
 		mode = migrationExecutionNoTransaction
 	}
 	if mode == migrationExecutionTransactional && m.replaysOutsideATransaction(conn) {
-		if m.replayKeepsItsTransaction() {
-			return m.replayInItsTransaction(ctx, conn)
-		}
 		if !m.transactionRefusesUp(conn) {
 			return m.replayRefusedOutsideATransaction(ctx, conn)
 		}
@@ -1006,18 +999,6 @@ func (m *Migration) replayUpInExecutionMode(ctx context.Context, conn *dbschema.
 	return m.replayInExecutionMode(ctx, conn, mode, func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 		return m.upSQLFunc(ctx, conn, mode)
 	})
-}
-
-// replayInItsTransaction runs the up body on conn in a transaction, as a run
-// in the mode [WithReplayTxMode] names runs a file that names no mode, and
-// says how to run the file without one when the transaction refuses it.
-func (m *Migration) replayInItsTransaction(ctx context.Context, conn *dbschema.DatabaseConnection) error {
-	err := m.replayUpInExecutionMode(ctx, conn, migrationExecutionTransactional)
-	if err == nil || (!m.transactionRefusesUp(conn) && !refusedForATransaction(conn, err)) {
-		return err
-	}
-	return fmt.Errorf("tx-mode %s runs migration %d in a transaction, which refuses it; run it in tx-mode none, "+
-		"or give the file the directive `-- atlas:txmode none`: %w", m.replayTxMode, m.versionText(), err)
 }
 
 // replayRefusedOutsideATransaction runs the up body on conn in a transaction,
@@ -1064,20 +1045,28 @@ func (m *Migration) replayOwnTransactions(
 	if txMode.Source != 0 && txMode.Mode == migrationfile.FileTxModeFile {
 		return fmt.Errorf("migration %d asks for a transaction around the file and opens its own", m.versionText())
 	}
-	var session *ownTransactionSession
 	blocks, statements, err := m.bodyOwnTransactions(conn, MigrationDirectionUp)
 	if err != nil {
 		return err
 	}
-	if !blocks.Empty() {
-		session = &ownTransactionSession{conn: conn, transactions: blocks}
-		if txMode.Mode != migrationfile.FileTxModeNone {
-			session.transactions = blocks.AsOneQuery(len(statements))
-			session.oneQuery = true
-		}
+	own := ownTransactionRun{blocks: blocks, statements: statements, transactions: blocks}
+	if txMode.Mode != migrationfile.FileTxModeNone {
+		own.transactions = blocks.AsOneQuery(len(statements))
+		own.oneQuery = true
+	}
+	return m.replayOwnTransactionRun(ctx, conn, own)
+}
+
+// replayOwnTransactionRun runs the up body on conn as own says, outside any
+// transaction of the replay's, committing in the transactions own names; see
+// [Migration.replayOwnTransactions].
+func (m *Migration) replayOwnTransactionRun(ctx context.Context, conn *dbschema.DatabaseConnection, own ownTransactionRun) error {
+	var session *ownTransactionSession
+	if !own.blocks.Empty() {
+		session = &ownTransactionSession{conn: conn, transactions: own.transactions, oneQuery: own.oneQuery}
 		ctx = session.withSessionHooks(ctx)
 	}
-	err = m.upSQLFunc(ctx, conn, migrationExecutionNoTransaction)
+	err := m.upSQLFunc(ctx, conn, migrationExecutionNoTransaction)
 	if err == nil {
 		err = session.finish(ctx)
 	}

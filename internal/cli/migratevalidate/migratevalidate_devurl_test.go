@@ -177,8 +177,7 @@ func TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath(t *testing.T) {
 		)
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-		c.Assert(stderr, qt.Contains, "tx-mode file runs migration 1 in a transaction, which refuses it; "+
-			"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ")
+		c.Assert(stderr, qt.Contains, "1_vacuum.sql cannot run inside a transaction: line 2 VACUUM is refused inside a transaction block")
 		c.Assert(stdout, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
 	})
 	t.Run("a malformed tx-mode", func(t *testing.T) {

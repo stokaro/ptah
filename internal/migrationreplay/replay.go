@@ -75,8 +75,9 @@ type Options struct {
 	OwnTransactions bool
 	// TxMode, when set, is the transaction mode of the `migrations up` run the
 	// replay answers for, rather than applied history; see
-	// [migrator.WithReplayTxMode]. A validation of the directory sets it, and a
-	// replay that reconstructs the directory's schema leaves it empty.
+	// [migrator.ReplayUpRun]. A validation of the directory sets it, and a
+	// replay that reconstructs the directory's schema leaves it empty. Such a
+	// replay observes no version, so it cannot be set beside ObserveVersion.
 	TxMode migrator.MigrationTxMode
 }
 
@@ -86,6 +87,9 @@ func Replay(ctx context.Context, opts Options) error {
 	devURL := strings.TrimSpace(opts.DevURL)
 	if devURL == "" {
 		return nil
+	}
+	if opts.TxMode != "" && opts.ObserveVersion != nil {
+		return errors.New("replay migrations: a replay that answers for a run of migrations up observes no version")
 	}
 	// A docker:// value is provisioned into a real database here rather than
 	// refused. The release runs on every exit path below, including the panic
@@ -269,7 +273,8 @@ type replayHooks struct {
 	consume Consumer
 	// ownTransactions loads the directory with [migrator.WithOwnTransactions].
 	ownTransactions bool
-	// txMode, when set, loads the directory with [migrator.WithReplayTxMode].
+	// txMode, when set, replays the directory with [migrator.ReplayUpRun] as a
+	// run of `migrations up` in that mode applies it.
 	txMode migrator.MigrationTxMode
 }
 
@@ -332,9 +337,6 @@ func replayOnLockedConnection(
 		}
 		if hooks.ownTransactions {
 			options = append(options, migrator.WithOwnTransactions())
-		}
-		if hooks.txMode != "" {
-			options = append(options, migrator.WithReplayTxMode(hooks.txMode))
 		}
 		provider, err := migrator.NewFSMigrationProvider(fsys, options...)
 		if err != nil {
@@ -431,6 +433,34 @@ func replayMigrations(
 			resultErr = errors.Join(resultErr, fmt.Errorf("drop session objects after replay: %w", sessionErr))
 		}
 	}()
+	if err := replayEachMigration(ctx, conn, migrations, hooks); err != nil {
+		return err
+	}
+	if hooks.consume != nil {
+		if err := hooks.consume(conn, baseline); err != nil {
+			return err
+		}
+	}
+	replaySucceeded = true
+	return nil
+}
+
+// replayEachMigration replays migrations on conn in order: as a run of
+// `migrations up` in hooks.txMode applies them when it is set, and as applied
+// history otherwise, with hooks.observeVersion asked before each migration.
+func replayEachMigration(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	migrations []*migrator.Migration,
+	hooks replayHooks,
+) error {
+	if hooks.txMode != "" {
+		failed, err := migrator.ReplayUpRun(ctx, conn, hooks.txMode, migrations)
+		if failed != nil {
+			return newMigrationError(failed, conn.Info().Dialect, err)
+		}
+		return err
+	}
 	for _, migration := range migrations {
 		versionLabel := replayMigrationVersionLabel(migration.RevisionVersion())
 		if hooks.observeVersion != nil {
@@ -442,12 +472,6 @@ func replayMigrations(
 			return newMigrationError(migration, conn.Info().Dialect, err)
 		}
 	}
-	if hooks.consume != nil {
-		if err := hooks.consume(conn, baseline); err != nil {
-			return err
-		}
-	}
-	replaySucceeded = true
 	return nil
 }
 

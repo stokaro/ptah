@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -154,11 +155,40 @@ func TestMigrateDiffReplaysAFileATransactionRefusesE2E_FailurePath(t *testing.T)
 	c.Assert(heldColumns(c, dev, directoryReplayHeldTables), qt.Equals, "")
 }
 
+// Directories whose files migrations up refuses in some transaction mode
+// before or while it runs them, beside the ones above.
+//   - lockTable: LOCK TABLE, which PostgreSQL runs only inside a transaction
+//     (SQLSTATE 25P01), so tx-mode none, which opens none, is refused.
+//   - directiveNone: a file whose Atlas directive names none, which tx-mode
+//     all refuses, since it holds every file in one transaction.
+//   - transactionControl: a file that opens and commits its own transaction,
+//     which every mode refuses: Ptah manages the transaction in file and all,
+//     and checkpoints each statement in none.
+var (
+	directoryReplayLockTable = map[string]string{
+		"20260101000000_s.sql": "CREATE SCHEMA s;\n",
+		"20260102000000_t.sql": "CREATE TABLE s.t (id int);\nLOCK TABLE s.t IN SHARE MODE;\n",
+	}
+	directoryReplayDirectiveNone = map[string]string{
+		"20260101000000_a.sql": "-- atlas:txmode none\nCREATE TABLE a (id int);\n",
+	}
+	directoryReplayTransactionControl = map[string]string{
+		"20260101000000_a.sql": "BEGIN;\nCREATE TABLE a (id int);\nCOMMIT;\n",
+	}
+)
+
+// upOnAFreshDatabase applies dir with migrations up, args appended, to a
+// database of its own on the PostgreSQL test server.
+func upOnAFreshDatabase(c *qt.C, dir string, args ...string) (string, error) {
+	c.Helper()
+	target, _ := scratchReplayDatabase(c)
+	return runPtahNativeWithError(append([]string{"migrations", "up", "--db-url", target, "--migrations-dir", dir, "--dir-format", "atlas"}, args...)...)
+}
+
 // TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath validates each
 // directory with migrations validate --dev-url in a transaction mode that runs
-// the refused file without a transaction, as migrations up in that mode
-// applies it: tx-mode none, or tx-mode file over a file whose directive names
-// none.
+// the refused file without a transaction, and applies it with migrations up in
+// the same mode to a database of its own. Both accept it.
 func TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -175,6 +205,7 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath(t *testing.T) {
 			},
 			txMode: "file",
 		},
+		{name: "an enum value added to a type created in the same transaction, tx-mode all", files: directoryReplaySequence, txMode: "all"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -183,18 +214,20 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath(t *testing.T) {
 			dev, _ := scratchReplayDatabase(c)
 
 			out, err := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dev-url", dev, "--tx-mode", test.txMode)
+			upOut, upErr := upOnAFreshDatabase(c, dir, "--tx-mode", test.txMode)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "OK: migration SQL validated on dev database")
+			c.Assert(upErr, qt.IsNil, qt.Commentf("%s", upOut))
 		})
 	}
 }
 
 // TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath validates each
-// directory in the transaction modes that keep the refused file in a
-// transaction. migrations up in those modes refuses the file, so the
-// validation does, and says how to run it without one. The default is tx-mode
-// file, as it is for migrations up.
+// directory with migrations validate --dev-url in a transaction mode that
+// migrations up refuses it in, and applies it with migrations up in the same
+// mode to a database of its own. Both refuse it, for the same reason. The
+// default is tx-mode file for both.
 func TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -203,25 +236,44 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:  "CREATE INDEX CONCURRENTLY beside a CREATE TABLE, the default mode",
-			files: directoryReplayConcurrently,
-			wantErr: "tx-mode file runs migration 20260101000000 in a transaction, which refuses it; " +
-				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: " +
-				"20260101000000_items.sql cannot run inside a transaction",
+			name:    "CREATE INDEX CONCURRENTLY beside a CREATE TABLE, the default mode",
+			files:   directoryReplayConcurrently,
+			wantErr: "20260101000000_items.sql cannot run inside a transaction: line 2 CREATE or DROP INDEX CONCURRENTLY is refused inside a transaction block",
 		},
 		{
-			name:  "an enum value added and used, tx-mode file",
-			files: directoryReplayEnumValue,
-			args:  []string{"--tx-mode", "file"},
-			wantErr: "tx-mode file runs migration 20260102000000 in a transaction, which refuses it; " +
-				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ",
+			name:    "an enum value added and used, tx-mode file",
+			files:   directoryReplayEnumValue,
+			args:    []string{"--tx-mode", "file"},
+			wantErr: `unsafe use of new value "happy" of enum type mood`,
 		},
 		{
-			name:  "a serial value taken before the enum value, tx-mode all",
-			files: directoryReplaySequence,
-			args:  []string{"--tx-mode", "all"},
-			wantErr: "tx-mode all runs migration 20260102000000 in a transaction, which refuses it; " +
-				"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ",
+			name:    "LOCK TABLE, tx-mode none",
+			files:   directoryReplayLockTable,
+			args:    []string{"--tx-mode", "none"},
+			wantErr: "LOCK TABLE can only be used in transaction blocks (SQLSTATE 25P01)",
+		},
+		{
+			name:    "a directive that names none, tx-mode all",
+			files:   directoryReplayDirectiveNone,
+			args:    []string{"--tx-mode", "all"},
+			wantErr: `cannot set txmode directive to "none" in "20260101000000_a.sql" when txmode "all" is set globally`,
+		},
+		{
+			name:    "transaction control, the default mode",
+			files:   directoryReplayTransactionControl,
+			wantErr: "migration 20260101000000 cannot run tx-mode file up statement 1 because it controls transaction state",
+		},
+		{
+			name:    "transaction control, tx-mode all",
+			files:   directoryReplayTransactionControl,
+			args:    []string{"--tx-mode", "all"},
+			wantErr: "migration 20260101000000 cannot run tx-mode all up statement 1 because it controls transaction state",
+		},
+		{
+			name:    "transaction control, tx-mode none",
+			files:   directoryReplayTransactionControl,
+			args:    []string{"--tx-mode", "none"},
+			wantErr: `migration 20260101000000 cannot run up statement 1 without a transaction because "BEGIN" controls transaction state`,
 		},
 	}
 	for _, test := range tests {
@@ -231,12 +283,31 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath(t *testing.T) {
 			dev, _ := scratchReplayDatabase(c)
 
 			out, err := runPtahNativeWithError(append([]string{"migrations", "validate", "--dir", dir, "--dev-url", dev}, test.args...)...)
+			upOut, upErr := upOnAFreshDatabase(c, dir, test.args...)
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, test.wantErr)
 			c.Assert(out, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
+			c.Assert(upErr, qt.ErrorMatches, "(?s).*"+regexp.QuoteMeta(test.wantErr)+".*", qt.Commentf("%s", upOut))
 		})
 	}
+}
+
+// TestMigrationsValidateNamesTheWayOutOfAServerRefusalE2E_FailurePath
+// validates a directory whose enum value the server refuses inside the file's
+// transaction, which no check before the run can see, in the default mode,
+// tx-mode file. The refusal names the two ways out a migrations up run has.
+func TestMigrationsValidateNamesTheWayOutOfAServerRefusalE2E_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dir, _ := writeDirectoryReplayProject(c, directoryReplayEnumValue, "")
+	dev, _ := scratchReplayDatabase(c)
+
+	out, err := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dev-url", dev)
+
+	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "tx-mode file runs migration 20260102000000 in a transaction, which refuses it; "+
+		"run it in tx-mode none, or give the file the directive `-- atlas:txmode none`: ")
+	c.Assert(out, qt.Contains, `unsafe use of new value "happy" of enum type mood`)
 }
 
 // TestMigrateValidateReplaysAFileATransactionRefusesE2E_HappyPath is the

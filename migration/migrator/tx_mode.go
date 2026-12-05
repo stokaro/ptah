@@ -152,31 +152,6 @@ func (m *Migration) replaysOutsideATransaction(conn *dbschema.DatabaseConnection
 		noTransactionRefusal(conn, m, MigrationDirectionUp, m.versionText()) == nil
 }
 
-// WithReplayTxMode loads a directory whose replay onto a dev database
-// ([Migration.UpForReplay]) answers for a run of `migrations up` in mode,
-// rather than for applied history, which may have been applied in any mode.
-//
-// In [MigrationTxModeFile] and [MigrationTxModeAll] a file that names no
-// transaction mode and that a transaction refuses is refused, as that run
-// refuses it: by the check before the file's first statement, such as CREATE
-// INDEX CONCURRENTLY beside another statement on PostgreSQL, or by the server,
-// such as an enum value used in the transaction that added it. In
-// [MigrationTxModeNone], and without this option, such a file replays without
-// a transaction, as a run in that mode applies it. A file that names a mode
-// replays in it whatever the option says.
-func WithReplayTxMode(mode MigrationTxMode) FSProviderOption {
-	return func(p *FSMigrationProvider) {
-		p.replayTxMode = mode
-	}
-}
-
-// replayKeepsItsTransaction reports whether m's replay answers for a run that
-// keeps a file in its transaction and refuses what the transaction refuses;
-// see [WithReplayTxMode].
-func (m *Migration) replayKeepsItsTransaction() bool {
-	return m.replayTxMode == MigrationTxModeFile || m.replayTxMode == MigrationTxModeAll
-}
-
 // transactionRefusesUp reports whether the check a run asks of m's up body
 // before it runs the body in a transaction refuses the body for being in one,
 // such as CREATE INDEX CONCURRENTLY beside another statement on PostgreSQL
