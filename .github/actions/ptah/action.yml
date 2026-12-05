@@ -101,8 +101,8 @@ inputs:
     default: "false"
   allow-value-rounding:
     description: >-
-      Plan and generate a column type change that keeps fewer digits after the
-      point without reading the stored values, passed through as
+      Plan and generate a column type change that rounds or cuts the values it
+      converts without reading the stored values, passed through as
       --allow-value-rounding. Without it, the plan and the generation refuse
       such a change while a row holds a value the server would round.
     required: false

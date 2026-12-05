@@ -72,8 +72,8 @@ common_args=(migrations plan "${source_args[@]}" --db-url "${INPUT_DB_URL:?db-ur
 if [[ "$schemas" != "$schemas_unset" ]]; then
 	common_args+=(--schemas "$schemas")
 fi
-# The plan and the generation read the rows of a column whose type change keeps
-# fewer digits after the point, and refuse while a row would round. The flag
+# The plan and the generation read the rows of a column whose type change rounds
+# or cuts its values, and refuse while a row would change. The flag
 # reads no environment variable, so the input is the only way to ask, and it
 # reaches every command that reads those rows.
 allow_value_rounding="false"
