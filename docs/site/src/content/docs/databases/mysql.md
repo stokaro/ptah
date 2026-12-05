@@ -778,7 +778,9 @@ character set and collation of every table that exists through the change.
 A name spelled with the `utf8` alias is compared as the name the server
 stores it under, as for a [column collation](#column-collations): on MySQL,
 `charset = "utf8"` and `collate = "utf8_general_ci"` are the `utf8mb3` and
-`utf8mb3_general_ci` a database holds, and plan no change.
+`utf8mb3_general_ci` a database holds, and plan no change. With a `--dev-url`
+the rehearsal leaves the `ALTER DATABASE` out; see
+[dev databases](../../concepts/database-urls-and-dev-databases/).
 
 ## Table partitioning
 

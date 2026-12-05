@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 // selectedDatabaseCharsetHCL declares the database %[1]s with the character
@@ -52,6 +53,11 @@ func (s mysqlScratch) databaseDefaults(c *qt.C, database string) (defaults, tabl
 // the table keeps its own, and the second plan is empty. Without the
 // comparison the first plan already read as synced and the database kept
 // utf8mb4.
+//
+// With a --dev-url the rehearsal leaves the ALTER DATABASE out, so the plan
+// applies as it does without one, and the dev server holds no database
+// afterwards. Rehearsed, the statement is refused by the replay guard and
+// the apply fails before it changes the target.
 func TestSchemaApplyChangesTheSelectedDatabaseCharsetE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -74,8 +80,22 @@ func TestSchemaApplyChangesTheSelectedDatabaseCharsetE2E(t *testing.T) {
 			plan:   []string{"schema", "apply", "-u", "{url}", "--to", "file://{file}", "--dry-run"},
 			synced: "Schema is synced, no changes to be made",
 		},
+		{
+			name:   "ptah with a dev URL",
+			target: clirun.Ptah,
+			apply:  []string{"schema", "apply", "--db-url", "{url}", "--schema-file", "{file}", "--dev-url", "{dev}", "--auto-approve"},
+			plan:   []string{"schema", "apply", "--db-url", "{url}", "--schema-file", "{file}", "--dev-url", "{dev}", "--dry-run"},
+			synced: "Schema is synced, no changes to be made.",
+		},
+		{
+			name:   "ptah-compat with a dev URL",
+			target: clirun.Compat,
+			apply:  []string{"schema", "apply", "-u", "{url}", "--to", "file://{file}", "--dev-url", "{dev}", "--auto-approve"},
+			plan:   []string{"schema", "apply", "-u", "{url}", "--to", "file://{file}", "--dev-url", "{dev}", "--dry-run"},
+			synced: "Schema is synced, no changes to be made",
+		},
 	}
-	for _, engine := range mysqlServerEngines {
+	for _, engine := range mysqlDevServerEngines {
 		for _, test := range tests {
 			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
@@ -84,7 +104,7 @@ func TestSchemaApplyChangesTheSelectedDatabaseCharsetE2E(t *testing.T) {
 				_, tableBefore := scratch.databaseDefaults(c, name)
 				file := filepath.Join(c.TempDir(), "schema.hcl")
 				c.Assert(os.WriteFile(file, fmt.Appendf(nil, selectedDatabaseCharsetHCL, name), 0o600), qt.IsNil)
-				places := strings.NewReplacer("{url}", database, "{file}", filepath.ToSlash(file))
+				places := strings.NewReplacer("{url}", database, "{file}", filepath.ToSlash(file), "{dev}", dbtarget.URL(c, engine.dev))
 				run := func(args []string) clirun.Result {
 					replaced := make([]string, 0, len(args))
 					for _, arg := range args {
@@ -103,6 +123,7 @@ func TestSchemaApplyChangesTheSelectedDatabaseCharsetE2E(t *testing.T) {
 				defaults, tableAfter := scratch.databaseDefaults(c, name)
 				c.Assert(defaults, qt.Equals, "latin1 latin1_swedish_ci")
 				c.Assert(tableAfter, qt.Equals, tableBefore)
+				c.Assert(databasesOn(c, engine.dev, name), qt.Equals, 0)
 			})
 		}
 	}
