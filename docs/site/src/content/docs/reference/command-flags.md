@@ -1443,6 +1443,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
+| `--tx-mode` | `string` | `file` | `PTAH_TX_MODE` | — |
 
 </div>
 

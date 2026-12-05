@@ -974,11 +974,17 @@ func (m *Migrator) WithTransactionMode(mode MigrationTxMode) *Migrator {
 //     transaction for being in one (SQLSTATE 25001, 2D000 or 55P04), such as a
 //     CALL of a procedure that commits or an enum value used in the
 //     transaction that added it. The transaction rolls back, and the file
-//     runs once more without one, on the same session. Sequence values and
-//     session state a rollback does not undo, such as a prepared statement or
-//     an advisory lock, stay, so a file that depends on them may not replay.
-//     A target whose rollback does not undo schema changes, such as
-//     CockroachDB, returns the refusal, and the file does not run again.
+//     runs once more without one, on the same session. Before it does, on
+//     PostgreSQL, each sequence goes back to the value the session would
+//     have taken next before the first run, and the prepared statements and
+//     session advisory locks the first run added are dropped. For a sequence
+//     that caches more than one value in the session, that value follows the
+//     session's currval, so it assumes the session still holds the rest of
+//     the block it took; an ALTER SEQUENCE on the same session after it took
+//     the value drops the block, which no catalog shows. A prepared statement
+//     or a lock the first run removed stays removed. A target whose rollback does not undo schema
+//     changes, such as CockroachDB, returns the refusal, and the file does not
+//     run again.
 //
 // A file whose txmode directive names a mode runs in that mode. Down
 // migrations run as they do without the rule.
@@ -3012,12 +3018,14 @@ func (m *Migrator) applyUpMigrationsInRun(ctx context.Context, migrations []*Mig
 		if err != nil {
 			return nil, err
 		}
+		restoreResidue, err := m.captureRetryResidue(ctx, migration, txMode)
+		if err != nil {
+			return nil, err
+		}
 		m.logMigrationEvent(ctx, "up", migration, MigrationLogStarted, nil)
 		deferred, err := m.applyUpMigrationObserved(ctx, migration, txMode, i == 0)
 		if err != nil && m.replaysWithoutATransaction(migration, m.refusedInItsTransaction(migration, txMode, err)) {
-			m.logger.Info("Replaying migration again without a transaction, as the server refused it in one",
-				"version", m.logVersion(migration.Version), "reason", err.Error())
-			deferred, err = m.applyUpMigrationObserved(ctx, migration, MigrationTxModeNone, i == 0)
+			deferred, err = m.replayAgainWithoutATransaction(ctx, migration, err, restoreResidue, i == 0)
 		}
 		if err != nil {
 			m.logMigrationEvent(ctx, "up", migration, MigrationLogFailed, err)
@@ -3039,6 +3047,29 @@ func (m *Migrator) applyUpMigrationsInRun(ctx context.Context, migrations []*Mig
 	}
 
 	return checksDeferred, nil
+}
+
+// replayAgainWithoutATransaction runs migration's up body a second time,
+// without a transaction, after the server refused a statement of its first
+// run for running inside one; see [Migrator.replaysWithoutATransaction]. It
+// first puts back with restore what the first run left that its rollback did
+// not undo, so the second run starts where the first one did. A failure to
+// put it back is returned with refusal, and the body does not run again.
+func (m *Migrator) replayAgainWithoutATransaction(
+	ctx context.Context,
+	migration *Migration,
+	refusal error,
+	restore func(context.Context) error,
+	observesApplyState bool,
+) (bool, error) {
+	if err := restore(ctx); err != nil {
+		return false, errors.Join(refusal, fmt.Errorf(
+			"put back what the refused run of migration %d left before running it again: %w",
+			m.versionText(migration.Version), err))
+	}
+	m.logger.Info("Replaying migration again without a transaction, as the server refused it in one",
+		"version", m.logVersion(migration.Version), "reason", refusal.Error())
+	return m.applyUpMigrationObserved(ctx, migration, MigrationTxModeNone, observesApplyState)
 }
 
 // upSQLTexts is what the batch about to run in one transaction will execute,

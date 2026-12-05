@@ -668,6 +668,44 @@ unless the file opts out with `-- +ptah no_transaction` or
 is gone before the next. In a file that opts out, PostgreSQL ignores a
 `SET LOCAL` with a warning, on replay and on apply alike.
 
+A file that names no transaction mode and that a transaction refuses replays
+without one, as `--tx-mode none` applies it. A transaction refuses it in one of
+these ways:
+
+- Before the file runs, Ptah finds a statement that cannot run in a
+  transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY` beside another
+  statement.
+- PostgreSQL refuses a statement for running in a transaction, with SQLSTATE
+  `25001`, `2D000` or `55P04`, such as an enum value used in the transaction
+  that added it. The transaction rolls back. The replay puts back each
+  sequence value, prepared statement and session-level advisory lock the
+  attempt left, and runs the file again without a transaction. It puts back
+  only the sequences of the schemas it owns: the one the dev database URL
+  selects, or every schema when the URL selects none, apart from a sequence
+  an extension owns. A sequence with `CACHE` above 1 goes back to the
+  session's `currval`. [How each applied migration
+  replays](../../versioned/drift/#how-each-applied-migration-replays) names
+  the history that defeats it.
+
+The pinned community binary replays every file without a transaction, so it
+accepts these files too. A file that names `-- atlas:txmode file` keeps its
+transaction, and the refusal stands.
+
+`ptah migrations validate --dev-url` answers for the `migrations up` run that
+would apply the directory, so it reads the same `--tx-mode`, with the same
+default, `file`, and the same `PTAH_TX_MODE` variable. In `file` and `all` it
+refuses a file that names no mode and that a transaction refuses, as that run
+refuses it, and says to run the file in `--tx-mode none` or to give it the
+directive `-- atlas:txmode none`. In `none` it replays the file without a
+transaction. `migrations generate --replay`, `migrations lint --dev-url` and
+the `ptah-compat` verbs, `migrate validate` included, replay the directory as
+applied history, which may have been applied in any mode, and accept such a
+file.
+
+```sh
+ptah migrations validate --dir migrations --dev-url "$DEV_URL" --tx-mode none
+```
+
 A PostgreSQL migration file that opens and closes its own transaction replays
 as written. Histories written for golang-migrate have files that begin with
 `BEGIN` and end with `COMMIT`. Replay reads such a file as a whole before it

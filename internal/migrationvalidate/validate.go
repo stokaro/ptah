@@ -9,6 +9,7 @@ import (
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 // Options configures a migration validation run.
@@ -33,6 +34,11 @@ type Options struct {
 	// DevServerDisposable declares the server DevURL names the run's own; see
 	// [migrationreplay.Options.DevServerDisposable].
 	DevServerDisposable bool
+	// TxMode, when set, is the transaction mode of the `migrations up` run the
+	// replay on DevURL answers for; see [migrationreplay.Options.TxMode]. Empty
+	// replays the directory as applied history, which may have been applied
+	// in any mode.
+	TxMode migrator.MigrationTxMode
 }
 
 // Result is the validated integrity result plus optional dev-database replay
@@ -64,6 +70,7 @@ func Validate(ctx context.Context, opts Options) (Result, error) {
 		DirFormat:           migrationFormatForSum(integrity),
 		DevURL:              opts.DevURL,
 		DevServerDisposable: opts.DevServerDisposable,
+		TxMode:              opts.TxMode,
 	}); err != nil {
 		return result, fmt.Errorf("error validating migration SQL on dev database: %w", err)
 	}
