@@ -58,7 +58,8 @@ func TestRefuseOutsideDatabase_FailurePath(t *testing.T) {
 			name:    "a grant on another database",
 			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "other"}}},
 			wantErr: `grant on "other.\*" is in database "other", but the target URL is limited to database "app"; ` +
-				`name no database in the URL to reach the whole server, or leave the database out of the name`,
+				`name no database in the URL and select "app" and "other" with --schemas \(--schema in ptah-compat\), ` +
+				`which reads the grants on each`,
 		},
 		{
 			name:    "a grant on a table of another database",
@@ -87,7 +88,9 @@ func TestRefuseOutsideDatabase_FailurePath(t *testing.T) {
 		{
 			name:    "a revoke on another database",
 			desired: schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "r", Privileges: []string{"INSERT"}, OnSchema: "other"}}},
-			wantErr: `revoke on "other.\*" is in database "other", .*`,
+			wantErr: `revoke on "other.\*" is in database "other", but the target URL is limited to database "app"; ` +
+				`name no database in the URL and select "app" and "other" with --schemas \(--schema in ptah-compat\), ` +
+				`which reads the grants on each`,
 		},
 		{
 			name:    "a table in the URL's database spelled in another case, on a server that keeps case apart",

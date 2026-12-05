@@ -43,13 +43,20 @@ type OutsideDatabaseError struct {
 	Side, Limit string
 	// NoServerScope reports an engine where no URL reaches a whole server.
 	NoServerScope bool
+	// Privilege reports that the object is a grant or a revoke, which names
+	// its database to mean it: left out, the grant is on another object.
+	Privilege bool
 }
 
 // Error implements error.
 func (e *OutsideDatabaseError) Error() string {
 	remedy := "name no database in the URL to reach the whole server, or leave the database out of the name"
-	if e.NoServerScope {
+	switch {
+	case e.NoServerScope:
 		remedy = "name that database in the URL, or leave the database out of the name"
+	case e.Privilege:
+		remedy = fmt.Sprintf("name no database in the URL and select %q and %q with --schemas "+
+			"(--schema in ptah-compat), which reads the grants on each", e.Limit, e.Database)
 	}
 	if e.Kind == "database" {
 		return fmt.Sprintf("the document declares database %q, but %s is limited to database %q; %s",
@@ -102,6 +109,7 @@ func RefuseOutsideDatabase(dialect, limit string, names mysqlname.Names, side st
 		}
 		return &OutsideDatabaseError{
 			Kind: object.kind, Name: object.name, Database: object.database, Side: side, Limit: limit, NoServerScope: noServerScope,
+			Privilege: object.privilege,
 		}
 	}
 	return nil
@@ -112,6 +120,9 @@ func RefuseOutsideDatabase(dialect, limit string, names mysqlname.Names, side st
 // document names none.
 type placedObject struct {
 	kind, name, database string
+	// privilege reports a grant or a revoke; see
+	// [OutsideDatabaseError.Privilege].
+	privilege bool
 }
 
 // placedObjects lists the databases, tables, sequences, views, routines and
@@ -145,11 +156,11 @@ func placedGrants(desired *schemamodel.Database) []placedObject {
 	var objects []placedObject
 	for _, grant := range desired.Grants {
 		target, database := grantTarget(grant)
-		objects = append(objects, placedObject{kind: "grant on", name: target, database: database})
+		objects = append(objects, placedObject{kind: "grant on", name: target, database: database, privilege: true})
 	}
 	for _, grant := range desired.RevokedGrants {
 		target, database := grantTarget(grant)
-		objects = append(objects, placedObject{kind: "revoke on", name: target, database: database})
+		objects = append(objects, placedObject{kind: "revoke on", name: target, database: database, privilege: true})
 	}
 	return objects
 }
