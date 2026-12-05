@@ -385,7 +385,7 @@ func writeTable(w io.Writer, target targetReport) error {
 func writeAssessment(w io.Writer, assessment vulnerability.Assessment) error {
 	severity := "not supplied"
 	if assessment.CVSS != nil {
-		severity = fmt.Sprintf("CVSS %.1f %s", *assessment.CVSS, assessment.Severity)
+		severity = fmt.Sprintf("CVSS %s %s", assessment.CVSS, assessment.Severity)
 	}
 	line := fmt.Sprintf("%s %s %s: %s (server %s", strings.ToUpper(assessment.Status),
 		assessment.ID, assessment.Component, assessment.Description, assessment.InstalledVersion)

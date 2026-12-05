@@ -186,8 +186,8 @@ func TestNew_DefaultClientTimeout(t *testing.T) {
 }
 
 // historyProducts maps each directory of ../vulnerability/testdata/history,
-// which holds every version of a bundled snapshot master has published, to
-// its product.
+// which holds published versions of a bundled snapshot, written in the form
+// this binary reads, to its product.
 var historyProducts = map[string]string{"clickhouse": "clickhouse", "mariadb": "mariadb", "mysql": "mysql", "postgresql": "postgres"}
 
 // publishedRefreshes returns each refresh master has published for dir: the
@@ -207,9 +207,10 @@ func publishedRefreshes(c *qt.C, dir string) [][2][]byte {
 	return refreshes
 }
 
-// TestCheck_EveryPublishedRefreshIsAccepted replays every refresh master has
-// published as a binary that bundles the version it replaced reads it, an
-// hour after its retrieval: each one is accepted.
+// TestCheck_EveryPublishedRefreshIsAccepted replays each refresh the history
+// holds as a binary that bundles the version it replaced reads it, an hour
+// after its retrieval: each one is accepted. Both versions are in the form this
+// binary reads; a change of form is not a refresh this replays.
 func TestCheck_EveryPublishedRefreshIsAccepted(t *testing.T) {
 	refreshes := 0
 	for dir, product := range historyProducts {
