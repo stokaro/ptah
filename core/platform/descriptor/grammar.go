@@ -240,8 +240,10 @@ type ComputedKind struct {
 	// one upper-case word.
 	Keyword string `json:"keyword"`
 	// ExpressionOptional reports that the word may stand without an
-	// expression, as ClickHouse's EPHEMERAL does. The column then reads an
-	// empty generated expression.
+	// expression, as ClickHouse's EPHEMERAL does: before the end of the
+	// column or before a COMMENT. The column then reads an empty generated
+	// expression. After any word, every other token starts the expression,
+	// a word that opens another column clause included.
 	ExpressionOptional bool `json:"expression_optional,omitempty"`
 }
 

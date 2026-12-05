@@ -440,6 +440,12 @@ A `CODEC` or a `TTL` ends the default or the `MATERIALIZED`, `ALIAS` or
 `SETTINGS (...)` and `STATISTICS(...)` are not read, and a SQL schema file that
 writes either is refused.
 
+Right after `MATERIALIZED`, `ALIAS` or `EPHEMERAL`, a word starts the
+expression, as it does on the server. `x UInt8 MATERIALIZED ttl + 1` reads a
+column named `ttl`, and `x DateTime EPHEMERAL TTL d + INTERVAL 1 DAY` is
+refused. An `EPHEMERAL` without an expression ends at the end of the column or
+at its `COMMENT`.
+
 A SQL file states every column's clauses, so a column written without one has
 none. A plan removes a codec or a TTL the file leaves out, as it removes a column
 comment. Each clause changes in place and keeps the column's type, default,

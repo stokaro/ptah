@@ -69,7 +69,10 @@ func TestParse_ComputedColumn_HappyPath(t *testing.T) {
 
 // TestParse_ComputedColumn_FailurePath refuses a computed clause the engine
 // refuses, a column that carries two values, and the words on an engine whose
-// grammar states no computed kinds.
+// grammar states no computed kinds. A word written right after the kind is the
+// first operand of the expression, as ClickHouse 24.10 and 26.11 read it, so a
+// clause written there in place of the expression is refused at the token
+// after the word, where both servers answer a syntax error.
 func TestParse_ComputedColumn_FailurePath(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -82,8 +85,8 @@ func TestParse_ComputedColumn_FailurePath(t *testing.T) {
 			wantErr: `line 1, column 57: expected MATERIALIZED expression`,
 		},
 		{
-			name: "ALIAS without an expression before a comment", dialect: platform.ClickHouse, column: "x Int64 ALIAS COMMENT 'c'",
-			wantErr: `line 1, column 51: expected ALIAS expression`,
+			name: "ALIAS reads COMMENT as its expression", dialect: platform.ClickHouse, column: "x Int64 ALIAS COMMENT 'c'",
+			wantErr: `line 1, column 59: expected ',' or '\)' after table element`,
 		},
 		{
 			name: "MATERIALIZED and DEFAULT", dialect: platform.ClickHouse, column: "x Int64 MATERIALIZED 1 DEFAULT 2",
@@ -94,8 +97,12 @@ func TestParse_ComputedColumn_FailurePath(t *testing.T) {
 			wantErr: `line 1, column 55: column x carries a second value: it takes one of DEFAULT and MATERIALIZED, ALIAS, EPHEMERAL; remove one of them`,
 		},
 		{
-			name: "EPHEMERAL and ALIAS", dialect: platform.ClickHouse, column: "x Int64 EPHEMERAL ALIAS 2",
-			wantErr: `line 1, column 55: column x carries a second value: it takes one of DEFAULT and MATERIALIZED, ALIAS, EPHEMERAL; remove one of them`,
+			name: "EPHEMERAL and ALIAS", dialect: platform.ClickHouse, column: "x Int64 EPHEMERAL 1 ALIAS 2",
+			wantErr: `line 1, column 57: column x carries a second value: it takes one of DEFAULT and MATERIALIZED, ALIAS, EPHEMERAL; remove one of them`,
+		},
+		{
+			name: "EPHEMERAL reads ALIAS as its expression", dialect: platform.ClickHouse, column: "x Int64 EPHEMERAL ALIAS 2",
+			wantErr: `line 1, column 61: unsupported column attribute: 2`,
 		},
 		{
 			name: "MATERIALIZED on PostgreSQL", dialect: platform.Postgres, column: "x bigint MATERIALIZED 1",

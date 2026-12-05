@@ -3280,18 +3280,12 @@ func (p *Parser) opensColumnClause(word string) bool {
 	if _, computed := p.computedKind(word); computed {
 		return true
 	}
-	if p.unreadClause(word) {
+	if slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
+		return strings.EqualFold(clause, word)
+	}) {
 		return true
 	}
 	return columnClauseStart(word)
-}
-
-// unreadClause reports whether word is one of the dialect's
-// [descriptor.ColumnGrammar.UnreadClauses].
-func (p *Parser) unreadClause(word string) bool {
-	return slices.ContainsFunc(p.target.grammar.Columns.UnreadClauses, func(clause string) bool {
-		return strings.EqualFold(clause, word)
-	})
 }
 
 // computedKind returns the computed kind of the dialect's grammar that word
@@ -3309,7 +3303,7 @@ func (p *Parser) computedKind(word string) (descriptor.ComputedKind, bool) {
 // an expression, such as ClickHouse's `MATERIALIZED a + b * c`, into the
 // column's generated kind and expression. The expression is read as a DEFAULT
 // is and kept as written. A kind whose expression is optional and that is
-// followed by the end of the column reads an empty expression.
+// followed by the end of the column or by a COMMENT reads an empty expression.
 //
 // A column takes one such clause or one DEFAULT: measured on ClickHouse 24.10
 // and 26.10, `x Int64 MATERIALIZED 1 DEFAULT 2` is a syntax error, so the
@@ -3338,29 +3332,28 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 }
 
 // computedExpressionFollows reports whether an expression starts at the
-// cursor, after kind: anything but the end of the column, which is a comma, a
-// closing parenthesis, the end of the statement, or a word that opens another
-// clause of the column. NULL is an expression there: measured on ClickHouse
-// 24.10 and 26.10, `x Nullable(Int64) EPHEMERAL NULL` reports the expression
-// NULL.
+// cursor, after kind. Only the end of the column ends the clause there: a
+// comma, a closing parenthesis or the end of the statement. Any other token
+// starts the expression, a word that opens a column clause included, since
+// ClickHouse reads the expression first: 24.10 and 26.11 read `x UInt8
+// MATERIALIZED ttl + 1`, `x UInt8 ALIAS codec` and `x UInt8 EPHEMERAL
+// statistics + 1` as expressions over the columns ttl, codec and statistics,
+// and answer a syntax error at the d of `x UInt8 EPHEMERAL TTL d + INTERVAL 1
+// DAY`. Read as the clause, the expression would be refused, or lost to a
+// column TTL.
 //
-// A word of [descriptor.ColumnGrammar.UnreadClauses] starts the expression of
-// a kind that requires one, since no clause the column could hold opens with
-// it there: ClickHouse 24.10 and 26.11 read `x UInt8 MATERIALIZED statistics +
-// 1` and `x UInt8 ALIAS settings` as expressions over the columns statistics
-// and settings. After a kind whose expression is optional, the word opens the
-// clause, which the column definition refuses.
+// A kind whose expression is optional stands alone before a COMMENT too, as
+// [descriptor.ComputedKind.ExpressionOptional] states: ClickHouse 26.11 reads
+// `x UInt8 EPHEMERAL COMMENT 'c'` as an EPHEMERAL without an expression and
+// prints the column so in SHOW CREATE TABLE. It answers a syntax error for
+// `x UInt8 EPHEMERAL comment + 1`, and the parser refuses it as well.
 func (p *Parser) computedExpressionFollows(kind descriptor.ComputedKind) bool {
 	switch {
 	case p.current.Type == lexer.TokenEOF,
 		p.current.MatchOperatorValue(","), p.current.MatchOperatorValue(")"), p.current.MatchOperatorValue(";"):
 		return false
-	case p.current.MatchIdentifierValue("NULL"):
-		return true
-	case !kind.ExpressionOptional && p.current.Type == lexer.TokenIdentifier && p.unreadClause(p.current.Value):
-		return true
 	default:
-		return !p.opensNextOption(sqlext.ColumnOption)
+		return !kind.ExpressionOptional || !p.current.MatchIdentifierValue("COMMENT")
 	}
 }
 

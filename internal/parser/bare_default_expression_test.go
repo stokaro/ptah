@@ -81,7 +81,12 @@ func TestParse_BareDefaultExpression_HappyPath(t *testing.T) {
 }
 
 // A computed column reads a CASE expression, a cast name and an expression
-// that opens with INTERVAL as a DEFAULT does.
+// that opens with INTERVAL as a DEFAULT does. A word that opens a column
+// clause, written right after the kind, is the first operand of the expression,
+// as ClickHouse 24.10 and 26.11 read it: the columns ttl, codec, comment and
+// statistics, and the NOT before an operand. Read as the clause, the
+// expression after MATERIALIZED or ALIAS is refused, and the one after
+// EPHEMERAL is lost to a column TTL.
 func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 	rows := []struct {
 		name           string
@@ -98,6 +103,16 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 		{name: "a CASE that reads a name spelled end in a call", column: "x Nullable(Int32) MATERIALIZED CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END", wantKind: "MATERIALIZED", wantExpression: "CASE WHEN dateDiff('day', d, end) > 0 THEN NULL ELSE 1 END"},
 		{name: "a name spelled statistics", column: "x UInt8 MATERIALIZED statistics + 1", wantKind: "MATERIALIZED", wantExpression: "statistics + 1"},
 		{name: "a name spelled settings", column: "x UInt8 ALIAS settings", wantKind: "ALIAS", wantExpression: "settings"},
+		{name: "a name spelled ttl", column: "x UInt8 MATERIALIZED ttl + 1", wantKind: "MATERIALIZED", wantExpression: "ttl + 1"},
+		{name: "a name spelled codec", column: "x UInt8 ALIAS codec", wantKind: "ALIAS", wantExpression: "codec"},
+		{name: "a name spelled comment", column: "x UInt8 MATERIALIZED comment + 1", wantKind: "MATERIALIZED", wantExpression: "comment + 1"},
+		{name: "a NOT", column: "x UInt8 ALIAS NOT id", wantKind: "ALIAS", wantExpression: "NOT id"},
+		{name: "a name spelled ttl before a TTL", column: "x UInt8 MATERIALIZED ttl TTL d + INTERVAL 1 DAY", wantKind: "MATERIALIZED", wantExpression: "ttl"},
+		{name: "a name spelled codec before a CODEC", column: "x UInt8 MATERIALIZED codec CODEC(ZSTD(1))", wantKind: "MATERIALIZED", wantExpression: "codec"},
+		{name: "a name spelled ttl after an EPHEMERAL", column: "x UInt8 EPHEMERAL ttl + 1", wantKind: "EPHEMERAL", wantExpression: "ttl + 1"},
+		{name: "a name spelled codec after an EPHEMERAL", column: "x UInt8 EPHEMERAL codec", wantKind: "EPHEMERAL", wantExpression: "codec"},
+		{name: "a name spelled statistics after an EPHEMERAL", column: "x UInt8 EPHEMERAL statistics + 1", wantKind: "EPHEMERAL", wantExpression: "statistics + 1"},
+		{name: "a name spelled alias after an EPHEMERAL", column: "x UInt8 EPHEMERAL alias", wantKind: "EPHEMERAL", wantExpression: "alias"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -121,7 +136,9 @@ func TestParse_BareComputedExpression_HappyPath(t *testing.T) {
 // where it opens, with a sign before it or without. A shift and a tuple in a
 // group of its own are refused inside a CASE as outside one. A column's
 // STATISTICS, which the parser does not read, ends a CASE expression and is
-// refused, as it is right after an EPHEMERAL, whose expression is optional.
+// refused. A TTL right after MATERIALIZED or EPHEMERAL is the name ttl, so the
+// column definition is refused at the word after it, where ClickHouse 24.10
+// and 26.11 answer a syntax error.
 // A `::` cast after a number with a sign stays refused: ClickHouse stores
 // -1::Int32 as CAST('-1', 'Int32'), with the sign inside the string, and the
 // comparison does not read it.
@@ -185,9 +202,14 @@ func TestParse_BareDefaultExpression_FailurePath(t *testing.T) {
 			wantErr: `line 1, column 79: unsupported column attribute: STATISTICS`,
 		},
 		{
-			name:    "a STATISTICS after an EPHEMERAL",
-			column:  "x Int32 EPHEMERAL STATISTICS(tdigest)",
-			wantErr: `line 1, column 58: unsupported column attribute: STATISTICS`,
+			name:    "a TTL right after a MATERIALIZED",
+			column:  "x DateTime MATERIALIZED TTL d + INTERVAL 1 DAY",
+			wantErr: `line 1, column 68: unsupported column attribute: D`,
+		},
+		{
+			name:    "a TTL right after an EPHEMERAL",
+			column:  "x DateTime EPHEMERAL TTL d + INTERVAL 1 DAY",
+			wantErr: `line 1, column 65: unsupported column attribute: D`,
 		},
 	}
 	for _, row := range rows {
