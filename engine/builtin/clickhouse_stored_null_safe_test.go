@@ -78,7 +78,7 @@ var storedNullSafeTables = []struct {
 // ClickHouse renderer writes it below 25.10.
 func storedNullSafeRefusal(subject, comparison string) string {
 	return "unsupported feature: ClickHouse: " + subject + " holds the null-safe comparison " + comparison +
-		", which ClickHouse 25.10 and newer evaluate outside JOIN ON; an older server accepts the table and then " +
+		", which ClickHouse 25.10 and newer evaluate outside JOIN ON; an older server accepts the statement and then " +
 		"refuses every row with `Function isNotDistinctFrom can be used only in the JOIN ON section`. This run " +
 		"plans for a release before 25.10: for a server on 25.10 or newer, name its version with --server-version " +
 		"or plan against the server itself; on an older server, write the comparison with ifNull or isNull"

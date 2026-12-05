@@ -117,6 +117,53 @@ func TestRenderRowPolicy_AFilterThatNamesNotIsRefused(t *testing.T) {
 	}
 }
 
+// A filter that holds a null-safe comparison is refused before any statement
+// is written where the target lacks capability.StoredNullSafeComparison, on a
+// creation, a change and a command read from SQL: ClickHouse 24.10 accepts
+// CREATE ROW POLICY ... USING n <=> 0 and then fails every SELECT of the
+// table with `Function isNotDistinctFrom can be used only in the JOIN ON
+// section`.
+func TestRenderRowPolicy_AFilterWithANullSafeComparisonIsRefused(t *testing.T) {
+	observed := &chschema.ObservedRowPolicy{Filter: new("tenant = 1"), Composition: chschema.Permissive}
+	for _, test := range []struct {
+		name    string
+		op      ast.ExtensionPayload
+		written string
+	}{
+		{name: "a creation", written: "<=>", op: &chast.RowPolicy{Table: "orders", Name: "tenant",
+			Change: *chdiff.NewRowPolicy(nil, &chschema.DesiredRowPolicy{Filter: new("n <=> 0")})}},
+		{name: "a change", written: "IS NOT DISTINCT FROM", op: &chast.RowPolicy{Table: "orders", Name: "tenant",
+			Change: *chdiff.NewRowPolicy(observed, &chschema.DesiredRowPolicy{Filter: new("n IS NOT DISTINCT FROM 0")})}},
+		{name: "a command", written: "isNotDistinctFrom", op: &chast.RowPolicyCommand{Action: "CREATE", Table: "orders", Name: "tenant",
+			Values: &chschema.DesiredRowPolicy{Filter: new("isNotDistinctFrom(n, 0)")}, FilterSet: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := must.Must(chrender.Registry()).Render(renderer.ExtensionContext{Target: "clickhouse", Capabilities: rowPolicyCaps()}, ast.StatementExtension, test.op)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(`unsupported feature: ClickHouse: the filter of row policy "tenant" on table "orders" `+
+				`holds the null-safe comparison `+test.written+`, which ClickHouse 25.10 and newer evaluate outside JOIN ON`)+`.*`)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
+// A filter that holds a null-safe comparison is written as declared where the
+// target holds capability.StoredNullSafeComparison: ClickHouse 25.10 and
+// newer filter the rows.
+func TestRenderRowPolicy_AFilterWithANullSafeComparisonRendersOnANewerTarget(t *testing.T) {
+	c := qt.New(t)
+	op := &chast.RowPolicy{Table: "orders", Name: "tenant",
+		Change: *chdiff.NewRowPolicy(nil, &chschema.DesiredRowPolicy{Filter: new("n <=> 0")})}
+
+	statements, err := renderRowPolicy(c, "clickhouse", rowPolicyCaps().With(capability.StoredNullSafeComparison, true), op)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{"CREATE ROW POLICY `tenant` ON `orders` USING (n <=> 0) AS PERMISSIVE;"})
+}
+
 // A filter that names not as the operator, as a string or as a function is
 // written as declared.
 func TestRenderRowPolicy_AFilterWithoutAQuotedNotRenders(t *testing.T) {

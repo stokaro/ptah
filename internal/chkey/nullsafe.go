@@ -47,9 +47,9 @@ func NullSafeComparison(expression string) (string, bool) {
 // says what to do on a newer and on an older server. It answers nil where caps
 // hold the key or the expression holds no such comparison.
 //
-// ClickHouse before 25.10 accepts the table and evaluates the comparison only
-// in JOIN ON, so every INSERT, the SELECT of an ALIAS column, or the merge of a
-// TTL ... WHERE then fails with `Function isNotDistinctFrom can be used only in
+// ClickHouse before 25.10 accepts the statement and evaluates the comparison
+// only in JOIN ON, so every INSERT, the SELECT of an ALIAS column or of a table
+// a row policy filters, or the merge of a TTL ... WHERE then fails with `Function isNotDistinctFrom can be used only in
 // the JOIN ON section`.
 func RefuseNullSafeComparison(caps capability.Capabilities, subject, expression string) error {
 	if caps.Has(capability.StoredNullSafeComparison) {
@@ -60,7 +60,7 @@ func RefuseNullSafeComparison(caps capability.Capabilities, subject, expression 
 		return nil
 	}
 	return fmt.Errorf("%w: ClickHouse: %s holds the null-safe comparison %s, which ClickHouse 25.10 and newer "+
-		"evaluate outside JOIN ON; an older server accepts the table and then refuses every row with "+
+		"evaluate outside JOIN ON; an older server accepts the statement and then refuses every row with "+
 		"`Function isNotDistinctFrom can be used only in the JOIN ON section`. This run plans for a "+
 		"release before 25.10: for a server on 25.10 or newer, name its version with --server-version or plan "+
 		"against the server itself; on an older server, write the comparison with ifNull or isNull",
