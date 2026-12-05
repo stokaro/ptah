@@ -238,3 +238,85 @@ func TestCompareWithDatabaseInfo_ComparesTheSelectedDatabase(t *testing.T) {
 		})
 	}
 }
+
+// TestCompareWithDatabaseInfo_ReadsADatabaseCharsetAlias compares a declared
+// character set or collation written with an alias such as utf8 as the name
+// the server stores it under: on MySQL a declared utf8 is the utf8mb3 a
+// database holds, and utf8_general_ci its utf8mb3_general_ci. The server's
+// own answer wins over the descriptor's, so on a MariaDB whose old_mode
+// leaves out UTF8_IS_UTF8MB3 a declared utf8 is utf8mb4, and a database of
+// utf8mb3 changes. Read as written, a database declared utf8 is altered on
+// every apply.
+func TestCompareWithDatabaseInfo_ReadsADatabaseCharsetAlias(t *testing.T) {
+	tests := []struct {
+		name         string
+		dialect      string
+		wholeServer  bool
+		aliases      map[string]string
+		declared     schemamodel.Schema
+		wantModified []difftypes.SchemaChange
+	}{
+		{
+			name:     "MySQL, the selected database, a character set alias",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1", Charset: "utf8"},
+		},
+		{
+			name:     "MySQL, the selected database, a collation named after the alias",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1", Charset: "UTF8", Collate: "utf8_general_ci"},
+		},
+		{
+			name:        "MariaDB, a database of a whole server, a character set alias",
+			dialect:     platform.MariaDB,
+			wholeServer: true,
+			declared:    schemamodel.Schema{Name: "r1", Charset: "utf8"},
+		},
+		{
+			name:     "MariaDB, the server's alias",
+			dialect:  platform.MariaDB,
+			aliases:  map[string]string{"utf8": "utf8mb4"},
+			declared: schemamodel.Schema{Name: "r1", Charset: "utf8"},
+			wantModified: []difftypes.SchemaChange{{
+				Name: "r1", Charset: "utf8", CurrentCharset: "utf8mb3", CurrentCollate: "utf8mb3_general_ci",
+			}},
+		},
+		{
+			name:        "MariaDB, a database of a whole server, the server's alias",
+			dialect:     platform.MariaDB,
+			wholeServer: true,
+			aliases:     map[string]string{"utf8": "utf8mb4"},
+			declared:    schemamodel.Schema{Name: "r1", Charset: "utf8"},
+			wantModified: []difftypes.SchemaChange{{
+				Name: "r1", Charset: "utf8", CurrentCharset: "utf8mb3", CurrentCollate: "utf8mb3_general_ci",
+			}},
+		},
+		{
+			name:     "MySQL, a collation of another character set",
+			dialect:  platform.MySQL,
+			declared: schemamodel.Schema{Name: "r1", Collate: "utf8mb4_bin"},
+			wantModified: []difftypes.SchemaChange{{
+				Name: "r1", Collate: "utf8mb4_bin", CurrentCharset: "utf8mb3", CurrentCollate: "utf8mb3_general_ci",
+			}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			current := &catalog.Database{
+				CurrentDatabase: "r1", CurrentCharset: "utf8mb3", CurrentCollate: "utf8mb3_general_ci",
+				Schemas:        []catalog.Schema{{Name: "r1", Charset: "utf8mb3", Collate: "utf8mb3_general_ci"}},
+				CharsetAliases: test.aliases,
+			}
+			desired := &schemamodel.Database{Schemas: []schemamodel.Schema{test.declared}}
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(
+				t.Context(), desired, current,
+				catalog.ServerInfo{Dialect: test.dialect, Schema: "r1", WholeServer: test.wholeServer}, nil, must.Must(builtin.New()),
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.SchemasModified, qt.DeepEquals, test.wantModified)
+		})
+	}
+}

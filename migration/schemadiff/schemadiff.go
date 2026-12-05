@@ -734,9 +734,9 @@ func compareSchemaContainers(
 	switch {
 	case !comparesServerDatabases(opts.Dialect):
 	case opts.ServerSchemas:
-		compare.ServerSchemas(diff, desired, database.Schemas, semantics, cov, database.SchemaRemovalBlockers, heldDatabases)
+		compare.ServerSchemas(diff, desired, database, opts.Dialect, semantics, cov, heldDatabases)
 	default:
-		compare.CurrentDatabase(diff, desired, database, semantics)
+		compare.CurrentDatabase(diff, desired, database, opts.Dialect, semantics)
 	}
 	if comparisons.Get(opts.Dialect).DeclaredSchemas {
 		compare.DeclaredSchemas(diff, desired, database.Schemas, cov, semantics)

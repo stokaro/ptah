@@ -107,3 +107,73 @@ func TestSchemaApplyChangesTheSelectedDatabaseCharsetE2E(t *testing.T) {
 		}
 	}
 }
+
+// selectedDatabaseAliasHCL declares the database %[1]s with the character
+// set and collation spelled with the alias utf8, and the table t it holds.
+const selectedDatabaseAliasHCL = `schema "%[1]s" {
+  charset = "utf8"
+  collate = "utf8_general_ci"
+}
+table "t" {
+  schema = schema.%[1]s
+  column "id" {
+    type = int
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`
+
+// TestSchemaApplyReadsTheSelectedDatabaseCharsetAliasE2E plans a declaration
+// that spells the database's character set and collation with the alias
+// utf8 against a database of utf8mb3, which is what utf8 names on MySQL and
+// on a MariaDB whose old_mode holds UTF8_IS_UTF8MB3, its default. The plan is
+// empty and the database keeps its defaults. Read as written, every apply
+// plans ALTER DATABASE ... CHARACTER SET utf8.
+func TestSchemaApplyReadsTheSelectedDatabaseCharsetAliasE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		target clirun.Target
+		plan   []string
+		synced string
+	}{
+		{
+			name:   "ptah",
+			target: clirun.Ptah,
+			plan:   []string{"schema", "apply", "--db-url", "{url}", "--schema-file", "{file}", "--dry-run"},
+			synced: "Schema is synced, no changes to be made.",
+		},
+		{
+			name:   "ptah-compat",
+			target: clirun.Compat,
+			plan:   []string{"schema", "apply", "-u", "{url}", "--to", "file://{file}", "--dry-run"},
+			synced: "Schema is synced, no changes to be made",
+		},
+	}
+	for _, engine := range mysqlServerEngines {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				scratch := newMySQLFamilyScratch(c, engine.admin)
+				name, database := scratch.builtAs(c, "charset_alias",
+					"ALTER DATABASE CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci; CREATE TABLE t (id int PRIMARY KEY);")
+				file := filepath.Join(c.TempDir(), "schema.hcl")
+				c.Assert(os.WriteFile(file, fmt.Appendf(nil, selectedDatabaseAliasHCL, name), 0o600), qt.IsNil)
+				places := strings.NewReplacer("{url}", database, "{file}", filepath.ToSlash(file))
+				args := make([]string, 0, len(test.plan))
+				for _, arg := range test.plan {
+					args = append(args, places.Replace(arg))
+				}
+
+				planned := clirun.Run(c, test.target, clirun.Options{Dir: c.TempDir()}, args...)
+
+				c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+				c.Assert(planned.Stdout, qt.Contains, test.synced, historyComment(planned))
+				c.Assert(planned.Stdout, qt.Not(qt.Contains), "ALTER DATABASE", historyComment(planned))
+				defaults, _ := scratch.databaseDefaults(c, name)
+				c.Assert(defaults, qt.Equals, "utf8mb3 utf8mb3_general_ci")
+			})
+		}
+	}
+}
