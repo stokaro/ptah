@@ -115,6 +115,21 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", Wrappers: []string{" "}},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding wrapper " " needs a lowercase name`,
 		},
+		{
+			name: "a catalog name outside the built-in names",
+			rounding: descriptor.Rounding{
+				Decimal: "{column} <> CAST({column} AS {type})", BuiltIns: []string{"numeric"}, CatalogNames: []string{"float8"},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": the rounding name "float8" is not one of its built-in names`,
+		},
+		{
+			name: "a synonym outside the built-in names",
+			rounding: descriptor.Rounding{
+				Decimal: "{column} <> CAST({column} AS {type})", BuiltIns: []string{"numeric"},
+				Synonyms: map[string]string{"dec": "numeric"},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": the rounding name "dec" is not one of its built-in names`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
