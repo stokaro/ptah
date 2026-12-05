@@ -2492,7 +2492,8 @@ refusal names each column, both types and the count, and the table is unchanged.
 An empty table, and values whose extra digits are zero, plan as usual.
 
 A `.plan.hcl` records no such change, so `schema apply --plan` reads them from the
-`--to` state and counts the rows before it runs.
+`--to` state and from the plan's own statements, and counts the rows before it runs.
+A plan another tool wrote is read the same way.
 
 `migrate apply` and `migrate down` read the rows only where the file asks them to.
 Each generated direction that converts such a column carries a

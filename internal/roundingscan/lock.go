@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/dbschema"
 	"ptah.run/internal/lexer"
-	"ptah.run/internal/parser"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
@@ -112,20 +111,21 @@ func (l Lock) Release(ctx context.Context, exec catalog.SchemaExecutor) error {
 }
 
 // Converts reports whether statement, written for dialect, changes the type of
-// the column of change. A statement that names the table and the column and that
-// the dialect's parser cannot read is taken to convert it, so the lock is
-// taken around it rather than left out.
+// the column of change ([conversions]). Names compare without regard to case,
+// as [HeldColumn] matches them. A statement that names the table and the
+// column and whose conversions cannot be read is taken to convert it, so the
+// lock is taken around it rather than left out.
 func Converts(dialect, statement string, change Change) bool {
 	if !Names(dialect, statement, change) {
 		return false
 	}
-	converted, err := parser.ReadColumnTypeChanges(statement, parser.WithDialect(dialect))
+	converted, err := conversions(dialect, statement)
 	if err != nil {
 		return true
 	}
 	for _, typeChange := range converted {
 		name, ok := statementName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: typeChange.Column})
-		if ok && name == change.Column && sameTable(dialect, typeChange.Table, change.Table) {
+		if ok && strings.EqualFold(name, change.Column) && sameTableFolded(dialect, typeChange.Table, change.Table) {
 			return true
 		}
 	}

@@ -960,10 +960,14 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		if planFormat == atlasschema.PlanFormatHCL {
 			plan.ValueRoundingAllowed = policy.AllowValueRounding
 		}
+		// A plan whose fingerprint cannot be recomputed still runs its own
+		// statements, so the type changes they make are read from them.
 		if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
 			if plan, err = atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, opts.runtime); err != nil {
 				return "", err
 			}
+		} else if plan, err = atlasschema.ReadPlanStatements(cmd.Context(), conn, plan, opts.runtime); err != nil {
+			return "", err
 		}
 		omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), plan.Omissions)
 

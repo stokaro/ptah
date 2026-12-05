@@ -244,6 +244,9 @@ type ApplyPlan struct {
 	// roundingRequest is how the caller asks for those changes without the
 	// scan, which a refusal names.
 	roundingRequest string
+	// roundingAllowed reports that the caller asked for those changes, so
+	// none was read.
+	roundingAllowed bool
 }
 
 // ApplyRuntimeOptions configures Atlas schema apply planning and execution.
@@ -341,6 +344,10 @@ type ApplyRuntimePlan struct {
 	// (see [rehearsedState]); the dev database simulation recreates it before
 	// rehearsing the plan.
 	current *catalog.Database
+	// placed is the schema the comparison placed a desired name written
+	// without a schema in, empty for none; an edited statement's unqualified
+	// table is read there.
+	placed string
 	// undecided is what [ApplyRuntimePlan.Undecided] returns.
 	undecided schemadiff.Diagnostics
 	// seed reads what the target holds outside current, which the dev
@@ -501,6 +508,10 @@ type applyComputation struct {
 	// roundingRequest is how the caller asks for the changes in roundings
 	// without the scan; see [DiffPolicy.ValueRoundingRequest].
 	roundingRequest string
+	// roundingAllowed reports that the caller asked for those changes
+	// ([DiffPolicy.AllowValueRounding]), so a statement edited before it runs
+	// is warned of rather than read.
+	roundingAllowed bool
 	// naming is where the comparison placed a desired name written without a
 	// schema. A saved plan records its schema.
 	naming desiredNaming
@@ -725,6 +736,7 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	computation.roundings, computation.roundingRequest = roundings, opts.Policy.ValueRoundingRequest
+	computation.roundingAllowed = opts.Policy.AllowValueRounding
 	if err := computation.planStatements(ctx, opts, info, compared, diff, desired, current); err != nil {
 		return applyComputation{}, err
 	}
@@ -1475,6 +1487,7 @@ func PrepareApply(
 		conn:      conn,
 		txMode:    opts.TxMode,
 		current:   computation.rehearsed,
+		placed:    computation.naming.schema,
 		seed:      newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), planning.Schemas, planning.Include, planning.Exclude),
 		undecided: computation.undecided,
 		rehearsal: nativeRehearsal{
@@ -1951,7 +1964,7 @@ func (c applyComputation) executionPlan() ApplyPlan {
 	plan.texts = c.executionTexts()
 	plan.changes, plan.explaining = c.executionChanges()
 	plan.effects = c.executionEffects()
-	plan.roundings, plan.roundingRequest = c.roundings, c.roundingRequest
+	plan.roundings, plan.roundingRequest, plan.roundingAllowed = c.roundings, c.roundingRequest, c.roundingAllowed
 	return plan
 }
 

@@ -1197,29 +1197,64 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 			Rows:                true,
 		}
 	}
-	plan, err = plan.withStatementRoundings(ctx, current, conn.Info())
+	return plan.readStatementRoundings(ctx, conn, current)
+}
+
+// ReadPlanStatements reads the column type changes the statements of plan
+// make against the schema conn holds, and refuses the plan while a row holds a
+// value one would change, as [VerifyPlanTarget] does once the plan's
+// fingerprint matches. It is for a plan whose fingerprint cannot be computed
+// again, as an Atlas .plan.hcl another tool wrote carries: its statements are
+// what runs, whatever comparison the plan was computed from. It returns plan
+// with the changes in [PlanFile.Roundings], which execution reads again.
+func ReadPlanStatements(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) (PlanFile, error) {
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return PlanFile{}, err
+	}
+	if conn == nil {
+		return PlanFile{}, errors.New("reading the statements of a plan requires a database connection")
+	}
+	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
 	if err != nil {
 		return PlanFile{}, err
 	}
-	// A row written after planning can hold digits the plan's type change has
-	// no room for, which the fingerprints above do not read.
-	if err := plan.refuseRoundedValues(ctx, conn); err != nil {
+	return plan.readStatementRoundings(ctx, conn, current)
+}
+
+// readStatementRoundings puts the column type changes the plan's statements
+// make in Roundings ([PlanFile.withStatementRoundings]) and reads their rows.
+// A row written after planning can hold digits the plan's type change has no
+// room for, which a fingerprint does not read.
+func (p PlanFile) readStatementRoundings(ctx context.Context, conn *dbschema.DatabaseConnection, current *catalog.Database) (PlanFile, error) {
+	p, err := p.withStatementRoundings(ctx, current, conn.Info())
+	if err != nil {
 		return PlanFile{}, err
 	}
-	return plan, nil
+	if err := p.refuseRoundedValues(ctx, conn); err != nil {
+		return PlanFile{}, err
+	}
+	return p, nil
 }
 
 // refuseRoundedValues reads the rows of the plan's Roundings again, and
 // refuses the plan while one holds a value its type change would alter. A plan
-// computed with the request to round values reads none.
+// computed with the request to round values reads none. The changes are the
+// ones the statements make ([PlanFile.withStatementRoundings]), so each is
+// held to the type grammar the scan's SQL is built from ([roundingscan.Check])
+// and not to the statements it was read from: a column converted twice, as a
+// plan that widens it and then narrows it does, is read as it is narrowed.
 func (p PlanFile) refuseRoundedValues(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 	if p.ValueRoundingAllowed {
 		return nil
 	}
-	if err := validateTargetPlanRoundings(p, conn); err != nil {
-		return err
+	changes := roundingChanges(p.Roundings)
+	for i, change := range changes {
+		if err := roundingscan.Check(conn.Info().Dialect, change); err != nil {
+			return fmt.Errorf("plan statements convert column %q of table %q in a form Ptah cannot read: %w",
+				p.Roundings[i].Column, p.Roundings[i].Table, err)
+		}
 	}
-	if err := roundingscan.Refuse(ctx, conn, roundingChanges(p.Roundings), ""); err != nil {
+	if err := roundingscan.Refuse(ctx, conn, changes, ""); err != nil {
 		return fmt.Errorf("%w. The plan found no such value when it read the table; compute it again, with the request "+
 			"to round them if they should change", err)
 	}

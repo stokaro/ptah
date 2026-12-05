@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -325,8 +326,10 @@ func VerifyAppliedPlanState(
 // while a row holds a value one would change, and warns of each instead where
 // policy asks for the changes ([DiffPolicy.AllowValueRounding]). It plans no
 // statement of its own: the comparison is read for these changes alone. It
-// returns plan with the changes in [PlanFile.Roundings], so that
-// [PlanFile.Execute] reads them again before the first statement.
+// returns plan with the changes in [PlanFile.Roundings] beside the ones
+// already there, which [VerifyPlanTarget] or [ReadPlanStatements] read from
+// the plan's statements, so that [PlanFile.Execute] reads each again before
+// the first statement.
 func ReviewPlanRoundings(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -365,14 +368,31 @@ func ReviewPlanRoundings(
 	if err != nil {
 		return PlanFile{}, fmt.Errorf("read the type changes of the plan: %w", err)
 	}
-	plan.Roundings, err = planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
+	compared, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
 	if err != nil {
 		return PlanFile{}, err
 	}
-	if err := validateTargetPlanRoundings(plan, conn); err != nil {
+	if err := validateTargetPlanRoundings(PlanFile{Dialect: plan.Dialect, Roundings: compared, Statements: plan.Statements}, conn); err != nil {
 		return PlanFile{}, err
 	}
+	plan.Roundings = mergedRoundings(plan.Roundings, compared)
 	return plan, nil
+}
+
+// mergedRoundings is read with each record of compared whose column read
+// names no record of, the column compared without regard to case as
+// [roundingscan.HeldColumn] matches it. A record read from the statements
+// holds the type the catalog holds, so it is the one kept.
+func mergedRoundings(read, compared []PlanRounding) []PlanRounding {
+	merged := slices.Clone(read)
+	for _, record := range compared {
+		if !slices.ContainsFunc(read, func(kept PlanRounding) bool {
+			return strings.EqualFold(kept.Table, record.Table) && strings.EqualFold(kept.Column, record.Column)
+		}) {
+			merged = append(merged, record)
+		}
+	}
+	return merged
 }
 
 // NewEphemeralSQLiteDev creates a throwaway SQLite dev database for plan
