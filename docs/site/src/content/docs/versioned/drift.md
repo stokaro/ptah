@@ -187,7 +187,15 @@ A transaction refuses a file in one of these ways:
   later foreign key to it holds. That includes a sequence with `CACHE` above 1,
   whose values the session hands out from memory and the server does not
   record: the replay reads the session's `currval` and assumes the session
-  still holds the rest of its block. An `ALTER SEQUENCE` on that sequence, run
+  still holds the rest of its block. That read costs one round trip per such
+  sequence that the server records as called, before each file the replay may
+  run a second time, which is each file with no transaction directive that a
+  run without a transaction accepts. It cannot be one SQL query: `currval`
+  raises an error for a sequence the session has not called, the error ends
+  the whole statement, and the server keeps no list of the sequences a session
+  called. Only a PL/pgSQL block can catch the error, and a `DO` block returns
+  no rows, so its answer would have to come back through a notice or a session
+  setting. An `ALTER SEQUENCE` on that sequence, run
   on the same session after it took the value, drops the block, and nothing the
   replay can read shows it, so the second attempt then takes a value the apply
   did not. What the attempt released or deallocated is not taken back. A pending
