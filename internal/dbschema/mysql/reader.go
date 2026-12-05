@@ -471,6 +471,9 @@ func (r *Reader) readDatabase(
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
+	if err := refuseSystemVersionedTables(ctx, account.dialect(), dbName, current, tables); err != nil {
+		return nil, err
+	}
 	schema.Tables = localColumnDefaults(tables, account.dialect(), current)
 
 	// Read enums (MySQL stores them as column types)
@@ -605,7 +608,7 @@ func (r *Reader) readTables(
 		SELECT TABLE_NAME, TABLE_TYPE, COALESCE(TABLE_COMMENT, ''), COALESCE(TABLE_COLLATION, ''), COALESCE(ROW_FORMAT, '')
 		FROM information_schema.TABLES
 		WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "?") + `
-		AND TABLE_TYPE = 'BASE TABLE'
+		AND TABLE_TYPE IN ('BASE TABLE', '` + systemVersionedTableType + `')
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY TABLE_NAME`
 

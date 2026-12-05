@@ -54,7 +54,7 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 			rows = append(rows, []driver.Value{database, "utf8mb4", "utf8mb4_0900_ai_ci"})
 		}
 		return dbtest.QueryResult{Columns: []string{"SCHEMA_NAME", "DEFAULT_CHARACTER_SET_NAME", "DEFAULT_COLLATION_NAME"}, Rows: rows}, nil
-	case strings.Contains(query, "TABLE_TYPE = 'BASE TABLE'"):
+	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		rows := make([][]driver.Value, 0, len(v.tables))
 		for _, table := range v.tables {
 			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})

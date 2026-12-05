@@ -791,6 +791,21 @@ that exists without partitions as synced, and fails to parse a MySQL HCL
 table's `partition` block. We are stricter here, deliberately: a declaration Ptah cannot
 carry out is refused rather than lost.
 
+## System-versioned tables
+
+Ptah does not model MariaDB system versioning: no declaration can state `WITH
+SYSTEM VERSIONING`, and SQL written from a read would create the table without
+its history. A read of a database that holds a system-versioned table refuses
+the table by name, so `db read`, `schema plan`, `schema apply` and
+`ptah-compat schema inspect` stop before anything is planned:
+
+```text illustration
+unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude
+```
+
+A run whose `--exclude` or `--include` leaves the table out reads the rest of
+the database. The table, its rows and its history stay as they are.
+
 ## A column default with an operator
 
 MySQL and MariaDB take an expression default only in parentheses. MySQL 26.10
