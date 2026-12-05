@@ -348,8 +348,8 @@ func TestTrustedReplayRefusesAMalformedDeclarationE2E(t *testing.T) {
 // the SQL of the repository it sits in. The file is discovered in the working
 // directory, so a repository that could set the key would lift the replay
 // guard for its own SQL on whatever dev server the caller points it at. A
-// command that does not read ptah.yaml replays under the strict default; one
-// that does refuses the file for its unknown key. Neither creates the role.
+// command that reads ptah.yaml refuses the file for its unknown key, and
+// creates no role.
 func TestProjectConfigCannotTrustReplaySQLE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -357,12 +357,12 @@ func TestProjectConfigCannotTrustReplaySQLE2E(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "migrations validate, which reads no ptah.yaml",
+			name:    "migrations validate",
 			args:    rebaseShapedValidations[1].args,
-			wantErr: `(?s).*` + regexp.QuoteMeta(rebaseShapedRefusal) + `.*`,
+			wantErr: `(?s).*failed to parse ptah config .*ptah\.yaml: line 1: unknown ptah\.yaml key "trust_replay_sql"; supported keys are .*`,
 		},
 		{
-			name: "schema inspect, which reads ptah.yaml",
+			name: "schema inspect",
 			args: func(fx serverWideReplayFixture) []string {
 				return []string{"schema", "inspect", "--migrations-dir", fx.dir, "--dev-url", fx.devURL}
 			},

@@ -39,6 +39,10 @@ type Options struct {
 	// replays the directory as applied history, which may have been applied
 	// in any mode.
 	TxMode migrator.MigrationTxMode
+	// OwnTransactions replays the directory as one written for a runner that
+	// opens no transaction around a file; see
+	// [migrationreplay.Options.OwnTransactions].
+	OwnTransactions bool
 }
 
 // Result is the validated integrity result plus optional dev-database replay
@@ -71,6 +75,7 @@ func Validate(ctx context.Context, opts Options) (Result, error) {
 		DevURL:              opts.DevURL,
 		DevServerDisposable: opts.DevServerDisposable,
 		TxMode:              opts.TxMode,
+		OwnTransactions:     opts.OwnTransactions,
 	}); err != nil {
 		return result, fmt.Errorf("error validating migration SQL on dev database: %w", err)
 	}

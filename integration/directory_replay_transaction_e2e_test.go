@@ -310,6 +310,41 @@ func TestMigrationsValidateNamesTheWayOutOfAServerRefusalE2E_FailurePath(t *test
 	c.Assert(out, qt.Contains, `unsafe use of new value "happy" of enum type mood`)
 }
 
+// TestMigrationsValidateReadsTheProjectRunSettingsE2E_HappyPath validates a
+// directory with no --tx-mode or --runner in a project whose ptah.yaml names
+// them, and applies it with migrations up the same way to a database of its
+// own. Both read the config and accept the directory: tx_mode none over CREATE
+// INDEX CONCURRENTLY beside a CREATE TABLE, and runner golang-migrate over a
+// file that opens its own transaction. Without the config both refuse the same
+// directories; see [TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath].
+func TestMigrationsValidateReadsTheProjectRunSettingsE2E_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		config string
+		files  map[string]string
+	}{
+		{name: "migration.tx_mode none", config: "migration:\n  tx_mode: none\n", files: directoryReplayConcurrently},
+		{name: "migration.runner golang-migrate", config: "migration:\n  runner: golang-migrate\n", files: directoryReplayTransactionControl},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, _ := writeDirectoryReplayProject(c, test.files, "")
+			root := filepath.Dir(dir)
+			c.Assert(os.WriteFile(filepath.Join(root, "ptah.yaml"), []byte(test.config), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
+			t.Chdir(root)
+			dev, _ := scratchReplayDatabase(c)
+
+			out, err := runPtahNativeWithError("migrations", "validate", "--dir", "migrations", "--dev-url", dev)
+			upOut, upErr := upOnAFreshDatabase(c, "migrations")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "OK: migration SQL validated on dev database")
+			c.Assert(upErr, qt.IsNil, qt.Commentf("%s", upOut))
+		})
+	}
+}
+
 // TestMigrateValidateReplaysAFileATransactionRefusesE2E_HappyPath is the
 // compatibility verb, which takes no --tx-mode: it validates each directory as
 // the community binary does, replaying the refused file without a transaction.

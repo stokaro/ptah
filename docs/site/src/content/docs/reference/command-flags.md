@@ -1435,15 +1435,19 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--dir` | `string` | `./migrations` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
 | `--tx-mode` | `string` | `file` | `PTAH_TX_MODE` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 
