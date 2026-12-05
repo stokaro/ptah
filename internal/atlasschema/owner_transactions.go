@@ -175,6 +175,8 @@ func hasOwnerTransactions(requirements [][]plangraph.Transaction) bool {
 // are not held to the statements again: a column converted twice has two
 // conversions, and a statement may spell the column in another case. Each
 // record is held to the type grammar before the read ([roundingscan.Refuse]).
+// A plan computed with the request to round values reads no row
+// ([PlanFile.rescanned]), as [PlanFile.ExecutionPlan] does.
 func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrator.MigrationTxMode) error {
 	if err := p.requireSQL(); err != nil {
 		return err
@@ -186,7 +188,7 @@ func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection
 		return nil
 	}
 	return applyStatementsRescanned(ctx, conn, mode, p.StatementSQL(), roundingscan.Rescan{
-		Changes: roundingChanges(p.Roundings),
+		Changes: p.rescanned(),
 		Since: "The plan found no such value when it read the table; compute it again, with the request " +
 			"to round them if they should change",
 	})

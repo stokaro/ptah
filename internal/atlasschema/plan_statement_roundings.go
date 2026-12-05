@@ -89,3 +89,15 @@ func heldColumns(current *catalog.Database, info catalog.ServerInfo, placed stri
 		return matches
 	}
 }
+
+// rescanned is the column type changes whose rows execution reads again right
+// before each conversion: the records, or none for a plan computed with the
+// request to round values, whose changes run unread. [PlanFile.Execute] and
+// [PlanFile.ExecutionPlan] both ask it, so a plan that holds records and the
+// request runs the same way on either path.
+func (p PlanFile) rescanned() []roundingscan.Change {
+	if p.ValueRoundingAllowed {
+		return nil
+	}
+	return roundingChanges(p.Roundings)
+}
