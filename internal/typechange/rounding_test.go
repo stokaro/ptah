@@ -126,48 +126,128 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 }
 
 // TestEngineLoses_HappyPath holds the one recognition of a change that alters a
-// stored value to both of its kinds: fewer digits after the point, and a time zone
-// removed even where the digits stay.
+// stored value to each of its kinds: fewer digits after the point, fewer
+// significant digits, the time of day, a time zone removed even where the
+// digits stay, and a float under a fixed scale. An array is read by its
+// elements, on every kind.
 func TestEngineLoses_HappyPath(t *testing.T) {
 	tests := []struct {
-		name     string
-		oldType  string
-		newType  string
-		temporal bool
+		name    string
+		engine  typechange.Engine
+		oldType string
+		newType string
+		want    typechange.Loss
 	}{
-		{"a decimal's scale", "numeric(8,3)", "numeric(8,1)", false},
-		{"a decimal under an integer", "numeric(8,3)", "integer", false},
-		{"fewer fractional-second digits", "timestamp(6)", "timestamp(0)", true},
-		{"a zone removed with the digits kept", "timestamptz(6)", "timestamp(6)", true},
-		{"an offset removed", "timetz", "time", true},
+		{"a decimal's scale", postgresEngine, "numeric(8,3)", "numeric(8,1)", typechange.Loss{Kind: typechange.LossFraction}},
+		{"a decimal under an integer", postgresEngine, "numeric(8,3)", "integer", typechange.Loss{Kind: typechange.LossFraction}},
+		{"fewer fractional-second digits", postgresEngine, "timestamp(6)", "timestamp(0)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction}},
+		{"a zone removed with the digits kept", postgresEngine, "timestamptz(6)", "timestamp(6)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}},
+		{"an offset removed", postgresEngine, "timetz", "time", typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}},
+		{"a zone and the time of day removed", postgresEngine, "timestamptz", "date",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}},
+		{"an offset and the time of day removed", sqlServerEngine, "datetimeoffset(7)", "date",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}},
+
+		{"a decimal under double precision", postgresEngine, "numeric(20,9)", "double precision",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"any number under float8", postgresEngine, "numeric", "float8", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"a decimal under real", postgresEngine, "numeric(8,3)", "real", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"bigint under double precision", postgresEngine, "bigint", "double precision",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"an integer under float4", postgresEngine, "integer", "float4", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"double precision under real", postgresEngine, "double precision", "real",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"MySQL's bare FLOAT is four bytes", mysqlEngine, "decimal(8,3)", "float", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"MySQL's bigint unsigned under double", mysqlEngine, "bigint unsigned", "double",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"SQL Server's money under float", sqlServerEngine, "money", "float", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"SQL Server's bigint under real", sqlServerEngine, "bigint", "real", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"ClickHouse's decimal under Float64", clickHouseEngine, "Decimal(20, 9)", "Float64",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"ClickHouse's Int64 under Float64", clickHouseEngine, "Int64", "Float64", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"ClickHouse's Int32 under Float32", clickHouseEngine, "Int32", "Float32", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+
+		{"a double under a decimal", postgresEngine, "double precision", "numeric(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"a double under a decimal of any size", postgresEngine, "float8", "numeric", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"real under an integer", postgresEngine, "real", "integer", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"MySQL's double under a decimal", mysqlEngine, "double", "decimal(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"MySQL's float under an unsigned integer", mysqlEngine, "float", "int unsigned",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"SQL Server's float under a decimal", sqlServerEngine, "float", "decimal(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"SQL Server's real under money", sqlServerEngine, "real", "money", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's Float64 under a decimal", clickHouseEngine, "Float64", "Decimal(20, 9)",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's Float32 under Int64", clickHouseEngine, "Float32", "Int64", typechange.Loss{Kind: typechange.LossFixedPoint}},
+		{"ClickHouse's nullable Float64 under a nullable decimal", clickHouseEngine, "Nullable(Float64)", "Nullable(Decimal(20, 9))",
+			typechange.Loss{Kind: typechange.LossFixedPoint}},
+
+		{"a timestamp under a date", postgresEngine, "timestamp(6) without time zone", "date",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+		{"MySQL's datetime under a date", mysqlEngine, "datetime(6)", "date", typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+		{"MySQL's timestamp under a date", mysqlEngine, "timestamp", "date", typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+		{"SQL Server's smalldatetime under a date", sqlServerEngine, "smalldatetime", "date",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+		{"ClickHouse's DateTime64 under Date32", clickHouseEngine, "DateTime64(6)", "Date32",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay}},
+
+		{"an array of decimals with a lower scale", postgresEngine, "numeric(8,3)[]", "numeric(8,1)[]",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true}},
+		{"an array of timestamps with fewer digits", postgresEngine, "timestamp(6) without time zone[]", "timestamp(0)[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction, Array: true}},
+		{"an array whose zone goes", postgresEngine, "timestamp with time zone[]", "timestamp[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone, Array: true}},
+		{"an array of decimals under double precision", postgresEngine, "numeric[]", "double precision[]",
+			typechange.Loss{Kind: typechange.LossSignificantDigits, Array: true}},
+		{"an array of timestamps under dates", postgresEngine, "timestamp[]", "date[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossTimeOfDay, Array: true}},
+		{"an array of doubles under decimals", postgresEngine, "double precision[]", "numeric(20,9)[]",
+			typechange.Loss{Kind: typechange.LossFixedPoint, Array: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			loss, loses := postgresEngine.Loses(test.oldType, test.newType)
+			loss, loses := test.engine.Loses(test.oldType, test.newType)
 			c.Assert(loses, qt.IsTrue)
-			c.Assert(loss.Temporal, qt.Equals, test.temporal)
+			c.Assert(loss, qt.Equals, test.want)
 		})
 	}
 }
 
 // TestEngineLoses_FailurePath leaves out each change that keeps every value it
-// holds, and the zero Loss with it.
+// holds, and the zero Loss with it. A float keeps every value of a decimal of no
+// more digits than its mantissa holds exactly, and of an integer no wider than
+// it; an array under its element, or the reverse, is no change of an element.
 func TestEngineLoses_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
+		engine  typechange.Engine
 		oldType string
 		newType string
 	}{
-		{"a wider scale", "numeric(8,1)", "numeric(8,3)"},
-		{"more fractional-second digits", "timestamp(0)", "timestamp(6)"},
-		{"a zone added", "timestamp", "timestamptz"},
-		{"an unrelated type", "text", "varchar(10)"},
+		{"a wider scale", postgresEngine, "numeric(8,1)", "numeric(8,3)"},
+		{"more fractional-second digits", postgresEngine, "timestamp(0)", "timestamp(6)"},
+		{"a zone added", postgresEngine, "timestamp", "timestamptz"},
+		{"an unrelated type", postgresEngine, "text", "varchar(10)"},
+		{"fifteen digits under double precision", postgresEngine, "numeric(15,2)", "double precision"},
+		{"six digits under real", postgresEngine, "numeric(6,3)", "real"},
+		{"an integer under double precision", postgresEngine, "integer", "double precision"},
+		{"smallint under real", postgresEngine, "smallint", "real"},
+		{"real under double precision", postgresEngine, "real", "double precision"},
+		{"MySQL's REAL is eight bytes", mysqlEngine, "int", "real"},
+		{"an integer under a decimal", postgresEngine, "integer", "numeric(12,2)"},
+		{"a float under text", postgresEngine, "double precision", "text"},
+		{"a date under a timestamp", postgresEngine, "date", "timestamp"},
+		{"a time under a date", postgresEngine, "time", "date"},
+		{"an array under its element", postgresEngine, "numeric(8,3)[]", "numeric(8,1)"},
+		{"an element under an array", postgresEngine, "timestamptz", "timestamp[]"},
+		{"an array that keeps its digits", postgresEngine, "numeric(8,1)[]", "numeric(8,3)[]"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			loss, loses := postgresEngine.Loses(test.oldType, test.newType)
+			loss, loses := test.engine.Loses(test.oldType, test.newType)
 			c.Assert(loses, qt.IsFalse)
 			c.Assert(loss, qt.Equals, typechange.Loss{})
 		})

@@ -25,7 +25,7 @@ import (
 func (p PlanFile) withStatementRoundings(ctx context.Context, current *catalog.Database, info catalog.ServerInfo) (PlanFile, error) {
 	derived, err := roundingscan.FromStatements(info.Dialect, p.StatementSQL(), heldColumns(current, info, p.PlacedSchema))
 	if p.ValueRoundingAllowed {
-		roundingscan.Warn(ctx, derived)
+		roundingscan.Warn(ctx, info.Dialect, derived)
 		return p, nil
 	}
 	if err != nil {

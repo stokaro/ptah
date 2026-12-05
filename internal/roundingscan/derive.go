@@ -78,7 +78,7 @@ func FromStatements(dialect string, statements []string, held HeldColumn) ([]Cha
 				Table: name, Column: column, HeldType: strings.TrimSpace(heldType),
 				DeclaredType: strings.TrimSpace(conversion.Type), Temporal: loss.Temporal,
 			}
-			if !loses || template(described.Rounding, change) == "" {
+			if !loses || template(described.Rounding, loss) == "" {
 				continue
 			}
 			changes = append(changes, change)

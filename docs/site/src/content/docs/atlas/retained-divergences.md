@@ -181,7 +181,7 @@ own measurement conditions.
 | [A backslash on a `NO_BACKSLASH_ESCAPES` session](#a-backslash-on-a-no_backslash_escapes-session) | writes a literal for the session that runs it, so the server stores the declared value | stores four backslashes where the declaration holds one |
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
-| [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that keeps fewer digits after the point while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
+| [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
 
 ## A `--config` selection naming more than one file
 
@@ -2479,11 +2479,15 @@ says. The strict session refuses `VARCHAR(20000)` in a `utf8mb4` table with erro
 
 **Type.** Divergence: a defect not copied
 
-**Current boundary.** A decimal with a lower scale or declared as an integer, or
-a temporal type with a lower fractional-second precision, keeps fewer digits after
-the point, and the server rounds or cuts each stored value without an error.
-`ptah-compat schema apply` and `schema plan new` count the rows whose value the
-server's `CAST` to the declared type changes, and refuse while any row would. The
+**Current boundary.** A decimal with a lower scale or declared as an integer, a
+temporal type with a lower fractional-second precision, a number declared as a
+floating-point type with fewer significant digits, a float declared as a decimal or
+an integer, a timestamp declared as a date, and on the PostgreSQL family an array
+of these, keeps less of a value, and the server rounds or cuts each stored value
+without an error. `ptah-compat schema apply` and `schema plan new` count the rows
+whose value the server's `CAST` to the declared type changes, read back in the held
+type for a change to or from a float, to a date, or of an array, and refuse while
+any row would. The
 refusal names each column, both types and the count, and the table is unchanged.
 An empty table, and values whose extra digits are zero, plan as usual.
 

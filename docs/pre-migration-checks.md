@@ -33,14 +33,20 @@ Keys:
 | `kind` | no | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check. Any other value is refused. |
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
-  direction whose column type change keeps fewer digits after the point. A run
+  direction whose column type change rounds or cuts the values it converts:
+  fewer digits after the point, including a float under a decimal or an
+  integer, fewer significant digits under a floating-point type, no time of day
+  under a date, or an array of these. Its assertion reads a value converted to
+  or from a float, a value under a date, or an array back in the type the
+  column holds. A run
   asked to round the values (`--allow-value-rounding` on `ptah migrations up` or
   `ptah migrations down`, `PTAH_ALLOW_VALUE_ROUNDING=1` on `ptah-compat migrate apply`
   or `ptah-compat migrate down`) skips this kind and `time-zone-loss`
   and warns once for each check skipped; `--skip-checks` skips it with
   every other check and warns the same way. The kind refuses `phase=after`.
 - `kind=time-zone-loss` requires a column losing its time zone or offset to
-  hold no non-NULL value, even when fractional precision stays unchanged.
+  hold no non-NULL value, or for an array no non-NULL element, even when
+  fractional precision stays unchanged.
   Generated down files carry it when their up files add a zone. The same
   explicit opt-in permits this information loss, with a warning naming it.
   This kind also refuses `phase=after`.

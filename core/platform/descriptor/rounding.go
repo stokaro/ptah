@@ -8,11 +8,14 @@ import (
 )
 
 // Rounding states how a plan asks a table whether a column type change that
-// keeps fewer digits after the point would change a value the column holds: a
-// decimal given a lower scale, a decimal under an integer, or a temporal column
-// given a lower fractional-second precision. Most servers convert such a column
-// without an error, storing each value rounded or cut to the new digits, so the
-// plan reads the rows first and refuses the change while a value would change.
+// changes a value without an error would change a value the column holds: a
+// decimal given a lower scale or put under an integer, a temporal column given
+// a lower fractional-second precision, a number put under a floating-point type
+// that keeps fewer significant digits, a floating-point number put under a
+// decimal or an integer, a timestamp put under a date, and an array of any of
+// these. Most servers convert such a column without an error,
+// storing each value rounded or cut to what the new type keeps, so the plan
+// reads the rows first and refuses the change while a value would change.
 //
 // Each template is a condition on one row of the table, true where converting
 // the value to the declared type changes it and false or NULL where it does
@@ -20,10 +23,11 @@ import (
 // as the server's ALTER does, so the count holds for any step the new type
 // keeps. A CAST that overflows raises the error the ALTER would raise. A
 // temporal condition compares the value and its conversion in the declared
-// type's own domain ({domain}), so a change that also drops a time zone or an
-// offset compares the time of day the new column keeps, not two instants. The
-// zero value states no condition: the change is planned without reading the
-// rows, as it is for an engine that refuses the conversion itself.
+// type's own domain ({domain}). A conversion that removes a time zone or an
+// offset is counted on every non-NULL value instead, since no comparison of
+// clock times can say what the offset was. The zero value states no
+// condition: the change is planned without reading the rows, as it is for an
+// engine that refuses the conversion itself.
 type Rounding struct {
 	// Decimal is the condition for a decimal under a decimal or an integer,
 	// such as `{column} <> CAST({column} AS {type})`.
@@ -32,6 +36,22 @@ type Rounding struct {
 	// kind, such as `CAST({column} AS {domain}) IS DISTINCT FROM CAST({column}
 	// AS {type})`.
 	Temporal string `json:"temporal,omitempty"`
+	// RoundTrip is the condition for a change whose loss shows when the
+	// converted value is read back in the type the column holds ({held}): a
+	// decimal, an integer or a floating-point number under a floating-point
+	// type that keeps fewer significant digits, a floating-point number under a
+	// decimal or an integer, and a timestamp under a date.
+	// Where Arrays is set, an array of any type a change converts is read
+	// with it too, element by element. Such as `{column} <> CAST(CAST({column}
+	// AS {type}) AS {held})`.
+	RoundTrip string `json:"round_trip,omitempty"`
+	// Arrays is the condition that an array value holds an element that is
+	// not NULL, such as `cardinality(array_remove({column}, NULL)) > 0`, on an
+	// engine whose array columns a plan reads. A change of an array whose
+	// elements lose a time zone or an offset counts each row where it holds,
+	// and every other change of an array is read with RoundTrip. Empty: no
+	// change of an array is read.
+	Arrays string `json:"arrays,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement
 	// declares: MySQL casts to SIGNED rather than to INT. {args} in the
@@ -40,12 +60,15 @@ type Rounding struct {
 	// its parentheses is dropped with a mapped name, and a name not listed is
 	// written as declared.
 	CastTypes map[string]string `json:"cast_types,omitempty"`
-	// Domains maps a declared type name, in lowercase, to the type {domain}
-	// stands for: the type a temporal value and its conversion are compared
-	// in. A name not listed compares in the declared type with its
-	// parentheses taken out, `timestamp` for `timestamp(0)` and `timestamp
-	// with time zone` for `timestamp(0) with time zone`. A spelling replaces
-	// what follows the name too, so `interval` stands for `interval hour`.
+	// Domains maps a type name, in lowercase, to the type a value and its
+	// conversion are compared in: {domain} for the declared type of a
+	// temporal condition, and {held} for the type the column holds in
+	// RoundTrip. A name not listed compares in the type with its parentheses
+	// taken out, `timestamp` for `timestamp(0)` and `timestamp with time zone`
+	// for `timestamp(0) with time zone`. A spelling replaces what follows the
+	// name too, so `interval` stands for `interval hour`, and {args} in it
+	// stands for what the type's parentheses hold, with them. An array
+	// compares in the array of its element's domain.
 	Domains map[string]string `json:"domains,omitempty"`
 }
 
@@ -60,27 +83,40 @@ const (
 	// RoundingDomain is the type a temporal condition compares the value and
 	// its conversion in; see [Rounding.Domains].
 	RoundingDomain = "{domain}"
-	// RoundingArguments is what a declared type's parentheses hold, with
-	// them, in a [Rounding.CastTypes] spelling.
+	// RoundingHeld is the type a [Rounding.RoundTrip] condition reads the
+	// converted value back in: the domain of the type the column holds; see
+	// [Rounding.Domains].
+	RoundingHeld = "{held}"
+	// RoundingArguments is what a type's parentheses hold, with them, in a
+	// [Rounding.CastTypes] or [Rounding.Domains] spelling.
 	RoundingArguments = "{args}"
 )
 
 func (d Dialect) validateRounding() error {
 	rounding := d.Rounding
-	conditions := []struct{ kind, condition string }{
-		{"a decimal", rounding.Decimal},
-		{"a temporal type", rounding.Temporal},
+	conditions := []struct {
+		kind, condition string
+		placeholders    []string
+	}{
+		{"a decimal", rounding.Decimal, []string{RoundingColumn, RoundingType}},
+		{"a temporal type", rounding.Temporal, []string{RoundingColumn, RoundingType}},
+		{"a round trip", rounding.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
+		{"an array", rounding.Arrays, []string{RoundingColumn}},
 	}
 	for _, stated := range conditions {
 		if stated.condition == "" {
 			continue
 		}
-		for _, placeholder := range []string{RoundingColumn, RoundingType} {
+		for _, placeholder := range stated.placeholders {
 			if !strings.Contains(stated.condition, placeholder) {
 				return fmt.Errorf("%w: dialect %q: the rounding condition %q for %s has no %s",
 					ErrInvalidDescriptor, d.Name, stated.condition, stated.kind, placeholder)
 			}
 		}
+	}
+	if rounding.Arrays != "" && rounding.RoundTrip == "" {
+		return fmt.Errorf("%w: dialect %q: the rounding condition for an array needs a round trip to read its elements",
+			ErrInvalidDescriptor, d.Name)
 	}
 	for _, spellings := range []struct {
 		what string
