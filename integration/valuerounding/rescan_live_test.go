@@ -135,7 +135,7 @@ func TestSavedPlanRefusesAnEditedRoundingTypeLive(t *testing.T) {
 	plan.Roundings[0].DeclaredType = "numeric(8,2)"
 	run(c, target, "INSERT INTO prices VALUES (2, 1234.550)")
 
-	verifyErr := atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)
+	verifyErr := targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime))
 	executeErr := plan.Execute(c.Context(), conn, migrator.MigrationTxModeFile)
 	execution, captureErr := plan.ExecutionPlan(c.Context(), conn, runtime)
 
@@ -234,4 +234,10 @@ func TestEditedApplyRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
+}
+
+// targetErr keeps the error of a plan's target verification, for a test that
+// asserts only whether the target matched the plan.
+func targetErr(_ atlasschema.PlanFile, err error) error {
+	return err
 }

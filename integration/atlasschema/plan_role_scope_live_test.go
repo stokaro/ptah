@@ -384,7 +384,7 @@ func (f *roleScopeFixture) expand(text, database string) string {
 }
 
 func (f *roleScopeFixture) verify(ctx context.Context) error {
-	return atlasschema.VerifyPlanTarget(ctx, f.conn, f.plan, must.Must(builtin.New()))
+	return targetErr(atlasschema.VerifyPlanTarget(ctx, f.conn, f.plan, must.Must(builtin.New())))
 }
 
 // wholeFingerprint fingerprints a read with every membership the server
@@ -607,7 +607,7 @@ func TestPlanRoleScopeLive_AnEditedPlanCoversTheRolesItNames(t *testing.T) {
 		return edited
 	}
 	verify := func(f *roleScopeFixture, plan atlasschema.PlanFile) error {
-		return atlasschema.VerifyPlanTarget(ctx, f.conn, plan, runtime)
+		return targetErr(atlasschema.VerifyPlanTarget(ctx, f.conn, plan, runtime))
 	}
 	var stale *atlasschema.StalePlanError
 
@@ -714,7 +714,7 @@ func TestPlanRoleScopeLive_AnotherRoleApplyingThePlan(t *testing.T) {
 
 	t.Run("a role that holds nothing the plan does not cover verifies it", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(atlasschema.VerifyPlanTarget(ctx, login(c, "app"), plan, must.Must(builtin.New())), qt.IsNil)
+		c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, login(c, "app"), plan, must.Must(builtin.New()))), qt.IsNil)
 	})
 
 	t.Run("a role holding a group of its own is refused, by name", func(t *testing.T) {
@@ -723,7 +723,7 @@ func TestPlanRoleScopeLive_AnotherRoleApplyingThePlan(t *testing.T) {
 		f.change(c, ctx, roleScopeRow{grant: []roleScopeEdge{{"ung", "apg"}}})
 
 		var stale *atlasschema.StalePlanError
-		c.Assert(atlasschema.VerifyPlanTarget(ctx, applier, plan, must.Must(builtin.New())), qt.ErrorAs, &stale)
+		c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, applier, plan, must.Must(builtin.New()))), qt.ErrorAs, &stale)
 		c.Assert(stale.ConnectedRole, qt.Equals, f.name("apg"))
 		c.Assert(stale.Error(), qt.Contains, `a role other than "`+f.name("apg")+`"`)
 	})

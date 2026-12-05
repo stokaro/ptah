@@ -162,9 +162,18 @@ type PlanFile struct {
 	// computed with the request to round values records none. That read runs
 	// before the plan is approved, so [ReadPlanFile] refuses a record the
 	// plan's comparison could not have written; see validatePlanRoundings.
-	Roundings   []PlanRounding  `json:"roundings,omitempty"`
-	Destructive bool            `json:"destructive"`
-	Statements  []PlanStatement `json:"statements"`
+	//
+	// The records are not the whole scan. [VerifyPlanTarget] also reads the
+	// plan's statements with the dialect's parser and adds each column type
+	// change they make that would alter a value the column holds, so a plan
+	// whose records were removed is read as it will run.
+	Roundings []PlanRounding `json:"roundings,omitempty"`
+	// ValueRoundingAllowed records that the plan was computed with the request
+	// to round stored values. Applying it reads no row for its column type
+	// changes, and warns of each one its statements make.
+	ValueRoundingAllowed bool            `json:"value_rounding_allowed,omitempty"`
+	Destructive          bool            `json:"destructive"`
+	Statements           []PlanStatement `json:"statements"`
 	// Annotations are ordered display notes. They are not statements and do
 	// not contribute to schema fingerprints or execution requirements.
 	Annotations []renderer.Annotation `json:"annotations,omitempty"`
@@ -476,10 +485,14 @@ func PreparePlanFileReportingUndecided(
 		ManagedRows:      computation.rowSets,
 		RowsFingerprint:  rowsFingerprint,
 		Roundings:        roundings,
-		Destructive:      destructive,
-		Statements:       statements,
-		Annotations:      computation.executionAnnotations(),
-		Omissions:        slices.Clone(computation.omissions),
+		// A plan computed with the request records no rounding, so the request
+		// itself is recorded: without it the plan reads its statements' type
+		// changes as unscanned and refuses them while a row would change.
+		ValueRoundingAllowed: opts.Policy.AllowValueRounding,
+		Destructive:          destructive,
+		Statements:           statements,
+		Annotations:          computation.executionAnnotations(),
+		Omissions:            slices.Clone(computation.omissions),
 	}, computation.undecided, nil
 }
 
@@ -1123,36 +1136,40 @@ func decodePlanJSON(contents []byte, path string) (PlanFile, error) {
 // selection leaves out is refused even when the filtered fingerprint is
 // unchanged.
 // A fingerprint mismatch returns *StalePlanError.
-func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) error {
+//
+// It returns plan with the column type changes its statements make added to
+// [PlanFile.Roundings] (see [PlanFile.withStatementRoundings]), which the
+// caller runs, so that execution reads the rows of each again.
+func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) (PlanFile, error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if conn == nil {
-		return errors.New("plan verification requires database connection")
+		return PlanFile{}, errors.New("plan verification requires database connection")
 	}
 	if err := verifyPlanProvider(plan.Provider, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	// Atlas-format plan files carry no dialect field; for those the rehearsal
 	// and desired-state verification pin the semantics instead.
 	if plan.Dialect != "" && !planDialectsCompatible(plan.Dialect, conn.Info().Dialect) {
-		return fmt.Errorf("plan file targets dialect %q, but the --url database dialect is %q",
+		return PlanFile{}, fmt.Errorf("plan file targets dialect %q, but the --url database dialect is %q",
 			plan.Dialect, conn.Info().Dialect)
 	}
 	if err := refusePlanAcrossBackslashModes(plan, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 
 	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
 	if err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if err := schemaremoval.RefuseStatements(plan.StatementSQL(), current, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	fingerprint, err := planSourceFingerprint(ctx, current, conn.Info(), plan.Statements, runtime)
 	if err != nil {
-		return fmt.Errorf("fingerprint current schema: %w", err)
+		return PlanFile{}, fmt.Errorf("fingerprint current schema: %w", err)
 	}
 	if fingerprint != plan.FromFingerprint {
 		stale := &StalePlanError{
@@ -1167,27 +1184,38 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 			stale.PlanScope = plan.Scope.describe(dialect)
 			stale.DatabaseScope = planScopeOf(conn.Info()).describe(dialect)
 		}
-		return stale
+		return PlanFile{}, stale
 	}
 	rows, err := managedRowsFingerprint(ctx, conn, plan.ManagedRows)
 	if err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if rows != plan.RowsFingerprint {
-		return &StalePlanError{
+		return PlanFile{}, &StalePlanError{
 			PlanFingerprint:     plan.RowsFingerprint,
 			DatabaseFingerprint: rows,
 			Rows:                true,
 		}
 	}
+	plan, err = plan.withStatementRoundings(ctx, current, conn.Info())
+	if err != nil {
+		return PlanFile{}, err
+	}
 	// A row written after planning can hold digits the plan's type change has
 	// no room for, which the fingerprints above do not read.
-	return plan.refuseRoundedValues(ctx, conn)
+	if err := plan.refuseRoundedValues(ctx, conn); err != nil {
+		return PlanFile{}, err
+	}
+	return plan, nil
 }
 
 // refuseRoundedValues reads the rows of the plan's Roundings again, and
-// refuses the plan while one holds a value its type change would alter.
+// refuses the plan while one holds a value its type change would alter. A plan
+// computed with the request to round values reads none.
 func (p PlanFile) refuseRoundedValues(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	if p.ValueRoundingAllowed {
+		return nil
+	}
 	if err := validateTargetPlanRoundings(p, conn); err != nil {
 		return err
 	}

@@ -130,7 +130,7 @@ func TestSavedPlanPreservesAndVerifiesProviderBinding(t *testing.T) {
 	c.Assert(decoded.Provider, qt.DeepEquals, plan.Provider)
 	runtime, err := builtin.New()
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasschema.VerifyPlanTarget(c.Context(), conn, decoded, runtime), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, decoded, runtime)), qt.IsNil)
 	_, err = atlasschema.MarshalPlanFileHCL(decoded)
 	c.Assert(err, qt.ErrorMatches, ".*cannot preserve provider identity.*")
 	c.Assert(string(encoded), qt.Not(qt.Contains), "opaque-address")
@@ -158,7 +158,7 @@ func TestSavedPlanAcceptsAnotherBuildOfTheSameRelease(t *testing.T) {
 			test.change(&rebuilt.info.Provider)
 			runtime, err := builtin.New()
 			c.Assert(err, qt.IsNil)
-			c.Assert(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, rebuilt), plan, runtime), qt.IsNil)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, rebuilt), plan, runtime)), qt.IsNil)
 		})
 	}
 }
@@ -197,7 +197,7 @@ func TestSavedPlanRefusesChangedProviderBeforeReadingTheTarget(t *testing.T) {
 			conn := connectBoundProvider(c, changed)
 			runtime, err := builtin.New()
 			c.Assert(err, qt.IsNil)
-			c.Assert(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime), qt.ErrorMatches, test.want)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)), qt.ErrorMatches, test.want)
 			c.Assert(changed.reads.Load(), qt.Equals, int64(0))
 		})
 	}
@@ -211,13 +211,13 @@ func TestSavedPlanRefusesMissingProviderAndEmbeddedSubstitution(t *testing.T) {
 	missing := plan
 	missing.Provider = nil
 	reads := provider.reads.Load()
-	c.Assert(atlasschema.VerifyPlanTarget(c.Context(), conn, missing, runtime), qt.ErrorMatches,
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, missing, runtime)), qt.ErrorMatches,
 		`plan was computed without an executable provider, but provider "example\.provider" version "experiment" serves the connection; `+newPlanAdvice)
 	c.Assert(provider.reads.Load(), qt.Equals, reads)
 	embedded, err := dbschema.ConnectToDatabase(c.Context(), provider.address)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(embedded.Close(), qt.IsNil) })
-	c.Assert(atlasschema.VerifyPlanTarget(c.Context(), embedded, plan, runtime), qt.ErrorMatches,
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), embedded, plan, runtime)), qt.ErrorMatches,
 		`plan was computed with provider "example\.provider" version "experiment", but no executable provider serves the connection; create and approve a new plan`)
 }
 
@@ -232,7 +232,7 @@ func TestProviderTargetProjectionIgnoresIdentifierFactOrder(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	changed := &boundProvider{base: c.Context(), info: provider.info, address: provider.address}
 	changed.info.IdentifierSemantics.ResolvedNames = []identifier.ResolvedName{{Name: "a", Key: "a"}, {Name: "b", Key: "b"}}
-	c.Assert(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, changed), plan, runtime), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, changed), plan, runtime)), qt.IsNil)
 }
 
 func TestProviderTargetProjectionHasVersionedGolden(t *testing.T) {
@@ -285,10 +285,10 @@ func TestSavedPlanBindsBothDatabaseInterpretationRoots(t *testing.T) {
 			conn := connectBoundProvider(c, selected)
 			plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Runtime: runtime, Desired: &schemamodel.Database{}})
 			c.Assert(err, qt.IsNil)
-			c.Assert(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime), qt.IsNil)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)), qt.IsNil)
 			changed := &boundProvider{base: c.Context(), info: selected.info, address: selected.address}
 			changed.info.DatabaseContext = test.context
-			err = atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, changed), plan, runtime)
+			err = targetErr(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, changed), plan, runtime))
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(changed.reads.Load(), qt.Equals, int64(0))
 		})

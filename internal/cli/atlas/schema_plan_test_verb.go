@@ -240,7 +240,7 @@ func atlasPlanTestPlanApplier(
 			return err
 		}
 		if atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
-			if err := atlasschema.VerifyPlanTarget(ctx, conn, plan, runtime); err != nil {
+			if plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, runtime); err != nil {
 				return err
 			}
 		}

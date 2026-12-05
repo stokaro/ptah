@@ -589,7 +589,7 @@ func columnsWithDesiredDomains(
 		colDiff.CharsetChange = columnCharsetChange(genCol, dbCol, dialect, ctx.inheritedCollation, ctx.charsetAliases, ctx.charsetDefaults)
 	}
 	if receipt, owned := ctx.receipts[schemacomparison.ColumnType]; owned {
-		applyColumnDifference(colDiff.Changes, "type", receipt.Difference)
+		applyColumnTypeReceipt(&colDiff, receipt.Difference, dialect)
 	} else if change := columnTypeChange(declared, dbCol, dbRawType, dialect, desiredDomains, ctx.rules); change != "" && !sameType &&
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
@@ -2623,6 +2623,19 @@ func gainedKeyNames(
 		names[column] = name
 	}
 	return names
+}
+
+// applyColumnTypeReceipt records the type change an owner answers, and the
+// rounding of each direction. The owner's spellings are the types its engine
+// holds and receives, so they are what a change that rounds the values is read
+// from; without the rounding a provider's type change never reached the value
+// scan, and its server rounded every value unread.
+func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacomparison.ColumnDifference, dialect string) {
+	applyColumnDifference(colDiff.Changes, "type", difference)
+	if difference.Relation == schemacomparison.ColumnChanged {
+		colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
+		colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	}
 }
 
 func applyColumnDifference(changes map[string]string, key string, difference *schemacomparison.ColumnDifference) {

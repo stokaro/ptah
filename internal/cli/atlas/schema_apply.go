@@ -953,7 +953,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// fingerprint shape is not a security boundary — the derivation is public
 		// — so it only ever adds a check, never removes one.
 		if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
-			if err := atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, opts.runtime); err != nil {
+			if plan, err = atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, opts.runtime); err != nil {
 				return "", err
 			}
 		}

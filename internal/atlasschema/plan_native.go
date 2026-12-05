@@ -261,11 +261,14 @@ func (p PlanFile) ExecutionPlan(ctx context.Context, conn *dbschema.DatabaseConn
 	for i, statement := range p.Statements {
 		transactions[i] = slices.Clone(statement.Transactions)
 	}
-	return ApplyPlan{
+	execution := ApplyPlan{
 		target: info.Dialect, capabilities: info.Capabilities, provider: p.Provider,
 		units: units, transactions: transactions, annotations: slices.Clone(p.Annotations),
-		roundings: roundingChanges(p.Roundings),
-	}, nil
+	}
+	if !p.ValueRoundingAllowed {
+		execution.roundings = roundingChanges(p.Roundings)
+	}
+	return execution, nil
 }
 
 // ExecuteUnits runs a saved plan that holds native operations, in statement

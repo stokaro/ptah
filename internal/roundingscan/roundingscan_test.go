@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/builtindialects"
+	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/roundingscan"
 )
 
@@ -157,8 +158,13 @@ var notTypes = []string{
 	`"numeric"(8,1)`,
 	"DateTime64(3, 'UTC'')",
 	"numeric(8,1",
-	"Nullable(Decimal(8, 1))",
 	"numeric(8.1)",
+	"Nullable(Decimal(8, 1)) ; DROP TABLE prices",
+	"Nullable(Decimal(8, 1)",
+	"Nullable(Decimal(8, 1) -- )",
+	"Nullable(DateTime64(3, 'UTC'')')",
+	"A(B(C(D(E(1)))))",
+	"Nullable()",
 	"",
 }
 
@@ -245,6 +251,8 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"SQL Server money", "sqlserver", roundingscan.Change{Table: "prices", Column: "cash", HeldType: "MONEY", DeclaredType: "DECIMAL(12,1)"}},
 		{"SQL Server an offset dropped", "sqlserver", roundingscan.Change{Table: "prices", Column: "local", HeldType: "DATETIMEOFFSET", DeclaredType: "DATETIME2(0)", Temporal: true}},
 		{"ClickHouse a time zone", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime64(6, 'UTC')", DeclaredType: "DateTime64(3, 'UTC')", Temporal: true}},
+		{"ClickHouse a Nullable column", "clickhouse", roundingscan.Change{Table: "prices", Column: "maybe", HeldType: "Nullable(DateTime64(3))", DeclaredType: "Nullable(DateTime64(0))", Temporal: true}},
+		{"ClickHouse a Nullable decimal", "clickhouse", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "Nullable(Decimal(8, 3))", DeclaredType: "Nullable(Decimal(8, 1))"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -406,7 +414,8 @@ func TestChanges_ListsEveryScannableRoundingInDiffOrder(t *testing.T) {
 
 // TestChanges_HoldsNoneWhereNothingIsRead holds the nil diff a plan with nothing to
 // compare has, and the engines whose descriptor states no condition: Oracle refuses the
-// conversion itself, so a plan for it reads no row and warns of nothing.
+// conversion itself, so a plan for it reads no row and warns of nothing, and SQLite does
+// not enforce the declared size.
 func TestChanges_HoldsNoneWhereNothingIsRead(t *testing.T) {
 	marked := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
 		TableName: "PRICES", ColumnsModified: []difftypes.ColumnDiff{{
@@ -421,7 +430,7 @@ func TestChanges_HoldsNoneWhereNothingIsRead(t *testing.T) {
 		{"a nil diff", nil, "postgres"},
 		{"Oracle", marked, "oracle"},
 		{"SQLite", marked, "sqlite"},
-		{"a dialect nobody registered", marked, "nosuchdialect"},
+		{"a dialect nobody registered", nil, "nosuchdialect"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -540,6 +549,72 @@ func TestPolicy_ReviewReadsNothingItNeedNot(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(read, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestChanges_ListsEveryRoundingOnAnUnregisteredDialect lists each marked change on
+// the engine of an executable provider, which no descriptor states a condition for or
+// says refuses the conversion: [roundingscan.Refuse] refuses them rather than let the
+// server round the values unread.
+func TestChanges_ListsEveryRoundingOnAnUnregisteredDialect(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+		TableName: "prices", ColumnsModified: []difftypes.ColumnDiff{
+			{ColumnName: "amount", Rounding: &difftypes.Rounding{HeldType: "Decimal(22,9)", DeclaredType: "Decimal(22,2)"}},
+			{ColumnName: "name", Changes: map[string]string{"type": "Utf8 -> String"}},
+		},
+	}}}
+
+	got := roundingscan.Changes(diff, "nosuchdialect")
+
+	c.Assert(got, qt.DeepEquals, []roundingscan.Change{
+		{Table: "prices", Column: "amount", HeldType: "Decimal(22,9)", DeclaredType: "Decimal(22,2)"},
+	})
+}
+
+// TestUnread_RefusesEveryChangeOnAnUnregisteredDialect refuses, without a connection,
+// each change on an engine whose values Ptah cannot read, names the column with both
+// types and the way to ask for the change, and marks each column unread under --json.
+func TestUnread_RefusesEveryChangeOnAnUnregisteredDialect(t *testing.T) {
+	c := qt.New(t)
+	changes := []roundingscan.Change{
+		{Table: "prices", Column: "amount", HeldType: "Decimal(22,9)", DeclaredType: "Decimal(22,2)"},
+		{Table: "events", Column: "at", HeldType: "timestamptz", DeclaredType: "timestamp", Temporal: true},
+	}
+
+	err := roundingscan.Unread("nosuchdialect", changes, "--allow-value-rounding")
+
+	var refused *planrefusal.RoundedValuesError
+	c.Assert(err, qt.ErrorAs, &refused)
+	c.Assert(refused.Columns, qt.DeepEquals, []planrefusal.RoundedValue{
+		{Table: "prices", Column: "amount", HeldType: "Decimal(22,9)", DeclaredType: "Decimal(22,2)", Unread: true},
+		{Table: "events", Column: "at", HeldType: "timestamptz", DeclaredType: "timestamp", Unread: true},
+	})
+	c.Assert(err, qt.ErrorMatches, `refusing a type change that keeps fewer digits after the point or removes a time zone `+
+		`on nosuchdialect, an engine whose values Ptah cannot read: column "amount" of table "prices" from Decimal\(22,9\) `+
+		`to Decimal\(22,2\); column "at" of table "events" from timestamptz to timestamp\. .* Nothing was changed; `+
+		`ask for the change with --allow-value-rounding`)
+}
+
+// TestUnread_LeavesTheRestToTheScan returns nil where a descriptor decides: a
+// registered engine, whose rows the scan reads, and no change at all.
+func TestUnread_LeavesTheRestToTheScan(t *testing.T) {
+	change := roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}
+	tests := []struct {
+		name    string
+		dialect string
+		changes []roundingscan.Change
+	}{
+		{"a registered engine", "postgres", []roundingscan.Change{change}},
+		{"an engine that refuses the conversion itself", "oracle", []roundingscan.Change{change}},
+		{"no change", "nosuchdialect", nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(roundingscan.Unread(test.dialect, test.changes, "--allow-value-rounding"), qt.IsNil)
 		})
 	}
 }

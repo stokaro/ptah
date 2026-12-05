@@ -115,8 +115,8 @@ func TestVerifyPlanTargetNamesTheScopeAPlanRecorded(t *testing.T) {
 	elsewhere := plan
 	elsewhere.Scope = &atlasschema.PlanScope{Kind: atlasschema.PlanScopeServer}
 
-	sameScope := atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New()))
-	otherScope := atlasschema.VerifyPlanTarget(t.Context(), conn, elsewhere, must.Must(builtin.New()))
+	sameScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New())))
+	otherScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, elsewhere, must.Must(builtin.New())))
 
 	c.Assert(plan.Scope, qt.DeepEquals, &atlasschema.PlanScope{Kind: atlasschema.PlanScopeSchema, Name: "main"})
 	c.Assert(sameScope, qt.ErrorMatches, `pre-planned migration is stale: the target database schema does not match .*`)
