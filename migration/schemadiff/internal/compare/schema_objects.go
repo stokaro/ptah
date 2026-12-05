@@ -1047,13 +1047,14 @@ func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchem
 	if bodyQualifiesRelation(desired, quoting) {
 		return false
 	}
-	return canonicalizeNormalizedSQLBody(desired, dialect) ==
-		normalizeSQLBodyStrippingQualifiers(
-			databaseBody,
-			dialect,
-			databaseSchema,
-			singlePartQualifierNames(desired, quoting),
-		)
+	// The qualifiers the declaration wrote are kept on both sides. The join
+	// fold writes a USING list as an ON condition whose columns it qualifies,
+	// and those qualifiers are taken off the declaration as the server's are
+	// taken off the readback: `SELECT id FROM t JOIN u USING (id)` names no
+	// relation, and the server stores it as t.id ... on t.id = u.id.
+	authored := singlePartQualifierNames(desired, quoting)
+	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonicalizeNormalizedSQLBody(desired, dialect), authored, quoting), dialect) ==
+		normalizeSQLBodyStrippingQualifiers(databaseBody, dialect, databaseSchema, authored)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body

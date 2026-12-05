@@ -1363,10 +1363,27 @@ one pair of parentheses after `on`. A comparison reads the two spellings
 alike: the parentheses that open a `FROM` clause of joins, the parentheses
 around a whole `ON` condition, `AS` before a table alias, and `INNER`,
 `CROSS` and `OUTER` in a join keyword. A declared join of the same query
-plans nothing. The server also writes `t RIGHT JOIN u` as `u left join t`,
-`USING (id)` as an `ON` condition and `FROM t, u` as `from t join u`. A
-comparison does not read those, so a view declared with one of them is
-replaced on every apply.
+plans nothing.
+
+The server also rewrites three join shapes, and a comparison reads each the
+way the server stores it:
+
+- `t RIGHT JOIN u ON c` is stored as `u left join t on c`. Everything the
+  right join takes on its left moves to its right, in parentheses where it
+  holds a join.
+- `t JOIN u USING (id, a)` is stored as
+  `t join u on t.id = u.id and t.a = u.a`, with each column qualified by its
+  table's alias, or by its table where it has no alias.
+- `FROM t, u` is stored as `from t join u`. A comma binds looser than
+  `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
+
+Two declarations still compare as another body, so the view is replaced on
+every apply. The first is a `USING` list after another join, as in
+`t JOIN u USING (id) JOIN w USING (id)`: the server qualifies the column
+with whichever table on the left holds it, and the view body does not say
+which one that is. The second is a `RIGHT JOIN` with a `USING` list on
+MySQL, which writes the right table's column first. MariaDB writes the left
+table's column first, and that form is read (stokaro/ptah#7042).
 
 `migrations drift` and `migrations up --check-drift` replay the applied history in a
 shadow database and compare it with the target. A view, a routine, or on MariaDB a

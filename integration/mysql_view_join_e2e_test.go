@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/sqlident"
 )
 
 // TestSchemaApplyViewWithAJoinConvergesE2E applies views that join tables,
@@ -51,6 +53,60 @@ CREATE SQL SECURITY INVOKER VIEW v8 AS SELECT t.id, a.name FROM t JOIN `+crm+`.a
 
 			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
+
+// TestSchemaApplyViewWithARewrittenJoinConvergesE2E applies views whose joins
+// the server stores rewritten, then plans the same file again: a RIGHT JOIN
+// stored as the LEFT JOIN with its sides swapped, a USING list stored as the
+// ON condition it stands for, and a comma stored as a join. The comparison
+// reads each declaration as its stored form, so the second plan is empty and
+// each view returns the row the tables hold. Read as written, each of these
+// views was replaced on every apply (stokaro/ptah#6775).
+func TestSchemaApplyViewWithARewrittenJoinConvergesE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "view_rewritten_join")
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte(`CREATE TABLE t (id int PRIMARY KEY, a int);
+CREATE TABLE u (id int PRIMARY KEY, a int, b int);
+CREATE TABLE w (id int PRIMARY KEY);
+CREATE SQL SECURITY INVOKER VIEW r1 AS SELECT t.id, u.b FROM t RIGHT JOIN u ON u.id = t.id;
+CREATE SQL SECURITY INVOKER VIEW r2 AS SELECT x.id FROM t AS x RIGHT OUTER JOIN u AS y ON y.id = x.id;
+CREATE SQL SECURITY INVOKER VIEW r3 AS SELECT t.id FROM t JOIN u ON u.id = t.id RIGHT JOIN w ON w.id = u.id;
+CREATE SQL SECURITY INVOKER VIEW r4 AS SELECT t.id FROM t RIGHT JOIN u ON u.id = t.id RIGHT JOIN w ON w.id = u.id;
+CREATE SQL SECURITY INVOKER VIEW r5 AS SELECT t.id FROM t RIGHT JOIN (u JOIN w ON w.id = u.id) ON u.id = t.id;
+CREATE SQL SECURITY INVOKER VIEW u1 AS SELECT t.id, u.b FROM t JOIN u USING (id);
+CREATE SQL SECURITY INVOKER VIEW u2 AS SELECT id, b FROM t LEFT JOIN u USING (id, a);
+CREATE SQL SECURITY INVOKER VIEW u3 AS SELECT s.id FROM (SELECT id FROM t) s JOIN u USING (id);
+CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT t.id, u.b FROM t, u WHERE t.id = u.id;
+CREATE SQL SECURITY INVOKER VIEW c2 AS SELECT t.id FROM t, u JOIN w ON w.id = u.id;
+CREATE SQL SECURITY INVOKER VIEW c3 AS SELECT t.id FROM t JOIN u ON u.id = t.id, w;
+`), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, 2)", sqlident.Quote("mysql", name)))
+			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.u VALUES (1, 2, 3)", sqlident.Quote("mysql", name)))
+			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.w VALUES (1)", sqlident.Quote("mysql", name)))
+			c.Assert(err, qt.IsNil)
+			var rows string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT CONCAT_WS(' ', "+
+				"(SELECT COUNT(*) FROM `"+name+"`.r1), (SELECT COUNT(*) FROM `"+name+"`.r2), (SELECT COUNT(*) FROM `"+name+"`.r3), "+
+				"(SELECT COUNT(*) FROM `"+name+"`.r4), (SELECT COUNT(*) FROM `"+name+"`.r5), (SELECT COUNT(*) FROM `"+name+"`.u1), "+
+				"(SELECT COUNT(*) FROM `"+name+"`.u2), (SELECT COUNT(*) FROM `"+name+"`.u3), (SELECT COUNT(*) FROM `"+name+"`.c1), "+
+				"(SELECT COUNT(*) FROM `"+name+"`.c2), (SELECT COUNT(*) FROM `"+name+"`.c3))").Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, "1 1 1 1 1 1 1 1 1 1 1")
 		})
 	}
 }
