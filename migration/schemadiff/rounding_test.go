@@ -65,8 +65,9 @@ func TestCompareColumn_RoundingAsTheEngineReadsIt(t *testing.T) {
 
 // TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt holds the changes that keep
 // their digits after the point and still change a value without an error: a number
-// under a floating-point type with fewer significant digits, and a timestamp under a
-// date. A record carries no kind; the scan reads it from the two types.
+// under a floating-point type with fewer significant digits, a timestamp under a date,
+// and on PostgreSQL an array of either kind. A record carries no kind; the scan reads
+// it from the two types.
 func TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -79,6 +80,8 @@ func TestCompareColumn_LossOfAnotherKindAsTheEngineReadsIt(t *testing.T) {
 		{"PostgreSQL a bigint under real", "postgres", "bigint", "real", false},
 		{"PostgreSQL a timestamp under a date", "postgres", "timestamp(6) without time zone", "date", true},
 		{"PostgreSQL a zoned timestamp under a date", "postgres", "timestamp with time zone", "date", true},
+		{"PostgreSQL an array's scale", "postgres", "numeric(8,3)[]", "numeric(8,1)[]", false},
+		{"PostgreSQL an array's zone", "postgres", "timestamp with time zone[]", "timestamp[]", true},
 		{"MySQL a datetime under a date", "mysql", "datetime(6)", "date", true},
 		{"MySQL a decimal under a double", "mysql", "decimal(20,9)", "double", false},
 		{"SQL Server a decimal under float", "sqlserver", "DECIMAL(20,9)", "float", false},
@@ -127,6 +130,7 @@ func TestCompareColumn_ReverseRoundingAsTheEngineReadsIt(t *testing.T) {
 		{"Oracle timestamp precision", "oracle", "TIMESTAMP(0)", "TIMESTAMP(6)", true},
 		{"PostgreSQL a date to a timestamp", "postgres", "date", "timestamp(6)", true},
 		{"PostgreSQL a double to a numeric", "postgres", "double precision", "numeric(20,9)", false},
+		{"PostgreSQL an array's scale", "postgres", "numeric(8,1)[]", "numeric(8,3)[]", false},
 		{"MySQL a date to a datetime", "mysql", "date", "datetime(6)", true},
 	}
 	for _, test := range tests {

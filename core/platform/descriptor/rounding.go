@@ -11,8 +11,8 @@ import (
 // changes a value without an error would change a value the column holds: a
 // decimal given a lower scale or put under an integer, a temporal column given
 // a lower fractional-second precision, a number put under a floating-point type
-// that keeps fewer significant digits, and a timestamp put under a date. Most
-// servers convert such a column without an error,
+// that keeps fewer significant digits, a timestamp put under a date, and an
+// array of any of these. Most servers convert such a column without an error,
 // storing each value rounded or cut to what the new type keeps, so the plan
 // reads the rows first and refuses the change while a value would change.
 //
@@ -38,9 +38,18 @@ type Rounding struct {
 	// RoundTrip is the condition for a change whose loss shows when the
 	// converted value is read back in the type the column holds ({held}): a
 	// decimal, an integer or a floating-point number under a floating-point
-	// type that keeps fewer significant digits, and a timestamp under a date,
-	// such as `{column} <> CAST(CAST({column} AS {type}) AS {held})`.
+	// type that keeps fewer significant digits, and a timestamp under a date.
+	// Where Arrays is set, an array of any type a change converts is read
+	// with it too, element by element. Such as `{column} <> CAST(CAST({column}
+	// AS {type}) AS {held})`.
 	RoundTrip string `json:"round_trip,omitempty"`
+	// Arrays is the condition that an array value holds an element that is
+	// not NULL, such as `cardinality(array_remove({column}, NULL)) > 0`, on an
+	// engine whose array columns a plan reads. A change of an array whose
+	// elements lose a time zone or an offset counts each row where it holds,
+	// and every other change of an array is read with RoundTrip. Empty: no
+	// change of an array is read.
+	Arrays string `json:"arrays,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement
 	// declares: MySQL casts to SIGNED rather than to INT. {args} in the
@@ -56,7 +65,8 @@ type Rounding struct {
 	// taken out, `timestamp` for `timestamp(0)` and `timestamp with time zone`
 	// for `timestamp(0) with time zone`. A spelling replaces what follows the
 	// name too, so `interval` stands for `interval hour`, and {args} in it
-	// stands for what the type's parentheses hold, with them.
+	// stands for what the type's parentheses hold, with them. An array
+	// compares in the array of its element's domain.
 	Domains map[string]string `json:"domains,omitempty"`
 }
 
@@ -89,6 +99,7 @@ func (d Dialect) validateRounding() error {
 		{"a decimal", rounding.Decimal, []string{RoundingColumn, RoundingType}},
 		{"a temporal type", rounding.Temporal, []string{RoundingColumn, RoundingType}},
 		{"a round trip", rounding.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
+		{"an array", rounding.Arrays, []string{RoundingColumn}},
 	}
 	for _, stated := range conditions {
 		if stated.condition == "" {
@@ -100,6 +111,10 @@ func (d Dialect) validateRounding() error {
 					ErrInvalidDescriptor, d.Name, stated.condition, stated.kind, placeholder)
 			}
 		}
+	}
+	if rounding.Arrays != "" && rounding.RoundTrip == "" {
+		return fmt.Errorf("%w: dialect %q: the rounding condition for an array needs a round trip to read its elements",
+			ErrInvalidDescriptor, d.Name)
 	}
 	for _, spellings := range []struct {
 		what string

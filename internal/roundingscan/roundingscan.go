@@ -6,7 +6,8 @@
 // given a lower fractional-second precision, a number under a floating-point
 // type that keeps fewer significant digits, and a timestamp under a date are
 // converted by most servers without an error: each value is stored rounded or
-// cut to what the new type keeps. The comparison marks such a change
+// cut to what the new type keeps. An array of such values is converted element
+// by element. The comparison marks such a change
 // ([difftypes.ColumnDiff.Rounding]) and [typechange.Engine.Loses] says which
 // kind it is; this package counts the rows whose value the server's own CAST
 // to the declared type changes, with the condition the dialect descriptor
@@ -62,7 +63,8 @@ type Change struct {
 }
 
 // DropsTimeZone reports whether this conversion removes an offset or an
-// unambiguous instant. The type pair carries that fact through saved plans; no editable classification
+// unambiguous instant, from the value or from an element of an array. The
+// type pair carries that fact through saved plans; no editable classification
 // can disagree with the types the plan applies. No engine's answer is needed:
 // a zone is in a type's spelling.
 func (c Change) DropsTimeZone() bool {
@@ -96,7 +98,8 @@ func recordedLoss(dialect string, change Change) typechange.Loss {
 // remove its time zone, and whose values the descriptor of dialect states a
 // condition for, in the order the comparison lists the tables and each table's
 // columns. A change on an engine that refuses the conversion itself, or that
-// does not enforce a declared size, is left out. A nil diff holds none.
+// does not enforce a declared size, is left out, and so is a change of an
+// array on an engine whose arrays no condition reads. A nil diff holds none.
 // A temporal change removing a zone is included regardless of its digits.
 func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 	if diff == nil {
@@ -130,18 +133,20 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 
 // ErrNotAType is the error for a type spelling outside the grammar a condition
 // takes: words, each with an optional parenthesized list of numbers or quoted
-// names, separated by spaces.
+// names and an optional pair of empty brackets, separated by spaces.
 var ErrNotAType = errors.New("not a type spelling")
 
 // typeSpelling is that grammar. Nothing it accepts can end a quoted literal, a
 // statement or a comment, so a spelling read from a plan file, which anyone can
-// edit, cannot carry SQL of its own into the scan.
+// edit, cannot carry SQL of its own into the scan. The brackets are a
+// PostgreSQL array's, `numeric(8,1)[]`; held empty, they quote no name on an
+// engine that reads brackets as quotes.
 var typeSpelling = regexp.MustCompile(`^` + typeTerm + `(?: +` + typeTerm + `)*$`)
 
 const (
 	typeWord     = `[A-Za-z_][A-Za-z0-9_]*`
 	typeArgument = `(?:[0-9]+|'[A-Za-z0-9_/+:.-]*')`
-	typeTerm     = typeWord + `(?: *\( *` + typeArgument + `(?: *, *` + typeArgument + `)* *\))?`
+	typeTerm     = typeWord + `(?: *\( *` + typeArgument + `(?: *, *` + typeArgument + `)* *\))?(?:\[\])*`
 )
 
 // typeArguments matches one parenthesized list of a spelling the grammar took.
@@ -269,6 +274,9 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 		return "", err
 	}
 	if loss.Kind == typechange.LossTimeZone {
+		if loss.Array {
+			return strings.ReplaceAll(condition, descriptor.RoundingColumn, quotedColumn), nil
+		}
 		return quotedColumn + " IS NOT NULL", nil
 	}
 	cast, err := CastType(rules, declared)
@@ -291,11 +299,17 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 }
 
 // template is the condition rules state for what a change takes from a value.
-// A removed zone counts every non-NULL value, on an engine that reads temporal
-// values at all.
+// An array is read only where rules state a condition for arrays: one that
+// removes a zone counts the rows that condition holds for, and any other is
+// read element by element through the round trip. A removed zone counts every
+// non-NULL value, on an engine that reads temporal values at all.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
-	case loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay:
+	case loss.Array && rules.Arrays == "":
+		return ""
+	case loss.Array && loss.Kind == typechange.LossTimeZone:
+		return rules.Arrays
+	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -307,11 +321,16 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 // CastType is typ as the server's CAST takes it, by [descriptor.Rounding.CastTypes]:
 // the spelling listed for the type's name, with the word unsigned where the type
 // carries it and the rules list the pair, and typ itself where nothing is listed.
+// An array is the array of its element's spelling.
 // It refuses a spelling outside the type grammar ([ErrNotAType]).
 func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	typ, err := spelling(typ)
 	if err != nil {
 		return "", err
+	}
+	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
+		cast, err := CastType(rules, element)
+		return cast + "[]", err
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
@@ -327,8 +346,11 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 // domain is the type a condition compares typ in, for a type the grammar took:
 // the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
 // standing for what its parentheses hold, or the type with its parenthesized
-// lists taken out.
+// lists taken out. An array compares in the array of its element's domain.
 func domain(rules descriptor.Rounding, typ string) string {
+	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
+		return domain(rules, strings.TrimSpace(element)) + "[]"
+	}
 	name, args, _ := splitType(typ)
 	if spelling, ok := rules.Domains[strings.ToLower(name)]; ok {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)

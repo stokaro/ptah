@@ -2178,7 +2178,7 @@ func (d *TableDiff) HasChanges() bool {
 // unchanged, and which kind it is: fewer digits after the point, fewer
 // significant digits, no time of day, or no zone.
 type Rounding struct {
-	// Temporal reports a temporal type. False reports a
+	// Temporal reports a temporal type, or an array of one. False reports a
 	// number: a decimal under a decimal, an integer or a floating-point type,
 	// or an integer or floating-point type under a floating-point type.
 	Temporal bool `json:"temporal,omitempty"`
@@ -2249,7 +2249,9 @@ type ColumnDiff struct {
 	// floating-point type whose mantissa is shorter than the number's
 	// digits), or no time of day (a zone-free timestamp under a date). A
 	// zone-free type loses an offset or the unambiguous instant a zoned type
-	// holds even when its digits fit. It is nil for other changes and arrays.
+	// holds even when its digits fit. An array whose element type changes
+	// this way is set too, on an engine whose arrays have element types. It is
+	// nil for other changes.
 	Rounding *Rounding `json:"rounding,omitempty"`
 
 	// ReverseRounding describes the same conversion in the rollback direction
