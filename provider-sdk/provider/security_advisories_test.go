@@ -33,6 +33,19 @@ func TestSecurityAdvisorySnapshotNegotiation(t *testing.T) {
 	c.Assert(proto.Equal(description, advisoryDescription()), qt.IsTrue)
 }
 
+// TestSecurityAdvisorySnapshotAcceptsAStringScore is the control for the
+// refused number: a score written as a string, and an advisory without one,
+// pass.
+func TestSecurityAdvisorySnapshotAcceptsAStringScore(t *testing.T) {
+	c := qt.New(t)
+	description := advisoryDescription()
+	description.Engines[0].AdvisorySnapshotJson = []byte(`{"schema_version":2,"product":"rows","advisories":[{"id":"CVE-1","cvss":"9.8"},{"id":"CVE-2","cvss":null},{"id":"CVE-3"}]}`)
+
+	err := provider.ValidateDescription(description, nil)
+
+	c.Assert(err, qt.IsNil)
+}
+
 func TestSecurityAdvisorySnapshotRejectsIncompleteClaims(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -48,6 +61,9 @@ func TestSecurityAdvisorySnapshotRejectsIncompleteClaims(t *testing.T) {
 		{"invalid JSON", func(d *protocol.Description) { d.Engines[0].AdvisorySnapshotJson = []byte("{") }},
 		{"oversized data", func(d *protocol.Description) {
 			d.Engines[0].AdvisorySnapshotJson = append([]byte(`{"x":"`), append(bytes.Repeat([]byte("a"), 1<<20), []byte(`"}`)...)...)
+		}},
+		{"a score written as a JSON number", func(d *protocol.Description) {
+			d.Engines[0].AdvisorySnapshotJson = []byte(`{"schema_version":2,"product":"rows","advisories":[{"id":"CVE-1","cvss":"9.8"},{"id":"CVE-2","cvss":9.8}]}`)
 		}},
 		{"data without feature", func(d *protocol.Description) {
 			d.Engines[0].Features = slices.DeleteFunc(d.Engines[0].Features, func(f string) bool { return f == provider.SecurityAdvisorySnapshotFeature })

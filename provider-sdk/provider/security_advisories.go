@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -32,5 +33,33 @@ func validateSecurityAdvisorySnapshot(description *protocol.Description, engine 
 		len(data) == 0 || len(data) > maxAdvisorySnapshotBytes || !json.Valid(data) {
 		return fmt.Errorf("%w: engine %s has an invalid advisory snapshot declaration", ErrProtocol, engine.GetId())
 	}
+	if advisory, ok := numericScore(data); ok {
+		return fmt.Errorf("%w: engine %s has an advisory snapshot whose advisory %q writes cvss as a JSON number; "+
+			"the host reads a decimal string with one digit after the point, such as \"9.8\"", ErrProtocol, engine.GetId(), advisory)
+	}
 	return nil
+}
+
+// numericScore reports the first advisory of a snapshot whose cvss is not a
+// JSON string. The host refuses such a snapshot when a scan reads it, so the
+// SDK refuses it when the provider describes itself, where its author sees the
+// error rather than a user at a scan. The rest of the snapshot is the host's to
+// validate. A snapshot this does not decode is left to the host as well.
+func numericScore(data []byte) (string, bool) {
+	var snapshot struct {
+		Advisories []struct {
+			ID   string          `json:"id"`
+			CVSS json.RawMessage `json:"cvss"`
+		} `json:"advisories"`
+	}
+	if json.Unmarshal(data, &snapshot) != nil {
+		return "", false
+	}
+	for _, advisory := range snapshot.Advisories {
+		score := bytes.TrimSpace(advisory.CVSS)
+		if len(score) > 0 && score[0] != '"' && !bytes.Equal(score, []byte("null")) {
+			return advisory.ID, true
+		}
+	}
+	return "", false
 }
