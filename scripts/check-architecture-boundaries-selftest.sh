@@ -33,14 +33,43 @@ require_refusal() {
 		echo "check-architecture-boundaries-selftest: the gate ACCEPTED $what" >&2
 		exit 1
 	fi
+	refusals=$((refusals + 1))
+}
+
+# accepted holds the git tree id of every tree the gate accepted. The gate reads
+# the tree and nothing else that changes during this script, so it accepts a
+# tree it accepted before. Most controls below repair a defect and so restore a
+# tree byte for byte, and each such control is a lookup instead of one more
+# type check of the whole module. A tree that differs from every accepted one
+# in any byte, a file a fixture left behind included, runs the gate. The ids
+# count ignored files too, so a file .gitignore names cannot hide a defect.
+accepted=" "
+refusals=0
+acceptances=0
+reused=0
+
+tree_id() {
+	git -C "$tree" add --all --force . >/dev/null
+	git -C "$tree" write-tree
 }
 
 require_acceptance() {
-	local what="$1"
+	local what="$1" id
+	id="$(tree_id)"
+	if [[ -z "$id" ]]; then
+		echo "check-architecture-boundaries-selftest: no tree id for $what" >&2
+		exit 1
+	fi
+	acceptances=$((acceptances + 1))
+	if [[ "$accepted" == *" $id "* ]]; then
+		reused=$((reused + 1))
+		return
+	fi
 	if ! run_gate; then
 		echo "check-architecture-boundaries-selftest: the gate REFUSED $what" >&2
 		exit 1
 	fi
+	accepted+="$id "
 }
 
 require_acceptance "the unmodified tree"
@@ -458,4 +487,4 @@ require_refusal "dialect debt recorded in the wrong package with the total uncha
 cp "$work_dir/baseline.orig" "$baseline"
 require_acceptance "the restored dialect-name baseline"
 
-echo "check-architecture-boundaries-selftest: OK (29 refusals, 8 false-positive controls)"
+echo "check-architecture-boundaries-selftest: OK ($refusals refusals, $acceptances acceptances, $reused of them a tree the gate had accepted)"
