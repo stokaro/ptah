@@ -265,7 +265,10 @@ such as `INT` whose width depends on the database session.
 
 The `.plan.hcl` format has no field for these records. Applying such a file reads
 the changes from the desired schema that `--to` names and checks them against the
-plan's SQL before allowing the saved statements to run.
+plan's SQL before allowing the saved statements to run. It also reads the plan's
+own statements, as the next section describes, including in a plan another tool
+wrote, so a plan whose statements narrow a column and widen it back is read as it
+narrows the column, though `--to` shows no change.
 
 `from_fingerprint` also covers the role memberships the plan depends on, and no
 others. A membership counts when it connects to one of these roles, directly or
@@ -834,12 +837,22 @@ plan, so this control is worth what review of that file is worth.
 
 ### Rounding checks
 
-A saved plan scans the conversions its `roundings` records describe, and the type
-changes its own `ALTER TABLE` statements make that no record names: each statement's
-type is compared with the type the database holds when the plan is applied. A plan
-whose records were removed is therefore scanned as if it carried them, and a plan
-whose `ALTER TABLE` changes a type in a form this build cannot read is refused. Only
-`value_rounding_allowed` skips the scan.
+A saved plan scans the type changes its own `ALTER TABLE` statements make, not the
+columns its `roundings` records name: each statement's type is compared with the type
+the database holds when the plan is applied. A plan whose records were removed or
+edited is therefore scanned as the statements run. Only `value_rounding_allowed`
+skips the scan. The statements are read under these rules:
+
+- An `ALTER TABLE` is read one operation at a time, so an operation that changes no
+  type, such as a ClickHouse TTL or codec, or a PostgreSQL identity, is not mistaken
+  for one that does.
+- An operation that changes a type in a form this build cannot read refuses the plan.
+- A conversion of a column the database does not hold refuses the plan, unless an
+  earlier statement creates the table or adds the column.
+- A name matches each column whose name differs from it only in letter case, since
+  engines fold a name written without quotes differently.
+- SQL edited with `--edit` before it runs is read the same way, since the plan's own
+  reading describes the statements before the edit.
 A provider-native operation without SQL cannot establish the target type for a
 rounding record and is refused if paired with one. For an engine an executable
 provider serves, the decision is made when the plan is computed, as the next
