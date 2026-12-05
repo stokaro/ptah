@@ -631,7 +631,7 @@ func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, c
 		Warn(ctx, dialect, changes)
 		return nil, nil
 	}
-	read, unread := partition(dialect, changes)
+	read, unread := Partition(dialect, changes)
 	WarnUnread(ctx, dialect, unread)
 	if err := Refuse(ctx, conn, read, p.Request); err != nil {
 		return nil, err
@@ -639,9 +639,10 @@ func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, c
 	return read, nil
 }
 
-// partition parts changes into those [Refuse] reads and those no condition of
-// dialect reads ([Unreadable]), each in the order changes lists them.
-func partition(dialect string, changes []Change) (read, unread []Change) {
+// Partition parts changes into those [Refuse] reads and those no condition of
+// dialect reads ([Unreadable]), each in the order changes lists them. A
+// caller warns of the second with [WarnUnread].
+func Partition(dialect string, changes []Change) (read, unread []Change) {
 	for _, change := range changes {
 		if Unreadable(dialect, change) {
 			unread = append(unread, change)
