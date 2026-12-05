@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/tableref"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrator"
 )
@@ -372,27 +373,39 @@ func ReviewPlanRoundings(
 	if err != nil {
 		return PlanFile{}, err
 	}
-	if err := validateTargetPlanRoundings(PlanFile{Dialect: plan.Dialect, Roundings: compared, Statements: plan.Statements}, conn); err != nil {
+	unread := unreadRoundings(plan.Roundings, compared)
+	if err := validateTargetPlanRoundings(PlanFile{Dialect: plan.Dialect, Roundings: unread, Statements: plan.Statements}, conn); err != nil {
 		return PlanFile{}, err
 	}
-	plan.Roundings = mergedRoundings(plan.Roundings, compared)
+	plan.Roundings = slices.Concat(plan.Roundings, unread)
 	return plan, nil
 }
 
-// mergedRoundings is read with each record of compared whose column read
-// names no record of, the column compared without regard to case as
-// [roundingscan.HeldColumn] matches it. A record read from the statements
-// holds the type the catalog holds, so it is the one kept.
-func mergedRoundings(read, compared []PlanRounding) []PlanRounding {
-	merged := slices.Clone(read)
+// unreadRoundings is each record of compared whose column no record of read
+// names, the names compared without regard to case as [roundingscan.HeldColumn]
+// matches them, and a table's schema only where both records name one. A record
+// read from the statements holds the type the catalog holds and one record for
+// each conversion that changes a value, so it is the one kept. A record left is
+// a change the comparison finds and the statements were not read to make, which
+// [validatePlanRoundings] holds to the statements.
+func unreadRoundings(read, compared []PlanRounding) []PlanRounding {
+	var unread []PlanRounding
 	for _, record := range compared {
-		if !slices.ContainsFunc(read, func(kept PlanRounding) bool {
-			return strings.EqualFold(kept.Table, record.Table) && strings.EqualFold(kept.Column, record.Column)
-		}) {
-			merged = append(merged, record)
+		if !slices.ContainsFunc(read, func(kept PlanRounding) bool { return sameRoundingColumn(kept, record) }) {
+			unread = append(unread, record)
 		}
 	}
-	return merged
+	return unread
+}
+
+// sameRoundingColumn reports whether two records name one column, as
+// [unreadRoundings] compares them.
+func sameRoundingColumn(left, right PlanRounding) bool {
+	leftTable, leftOK := tableref.Parse(left.Table)
+	rightTable, rightOK := tableref.Parse(right.Table)
+	return leftOK && rightOK && strings.EqualFold(left.Column, right.Column) &&
+		strings.EqualFold(leftTable.Name, rightTable.Name) &&
+		(!leftTable.Qualified || !rightTable.Qualified || strings.EqualFold(leftTable.Schema, rightTable.Schema))
 }
 
 // NewEphemeralSQLiteDev creates a throwaway SQLite dev database for plan

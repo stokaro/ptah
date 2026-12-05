@@ -95,6 +95,8 @@ const (
 	pricesDigits  = "INSERT INTO prices VALUES (1, 1234.567)"
 	pricesNarrow  = "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,1));\n"
 	pricesAmounts = "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"
+	pricesType    = "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'prices'::regclass " +
+		"AND attname = 'amount'"
 )
 
 // setStatements replaces the SQL of the saved plan's statements with sql, as an
@@ -115,28 +117,125 @@ func setStatements(c *qt.C, plan string, sql ...string) {
 	c.Assert(os.WriteFile(plan, edited, 0o600), qt.IsNil)
 }
 
-// TestSchemaApplyReadsAColumnNamedInAnotherCaseE2E saves a plan that narrows
-// amount, removes its records and writes its statement without quotes in
-// upper case, which PostgreSQL folds to the same column. A row with digits
-// past the new type is written, and the apply refuses, names the column, and
-// the value reads back as it was. Compared exactly, AMOUNT named no column,
-// the statement was read as one converting a column the plan creates, and the
-// server rounded the value.
-func TestSchemaApplyReadsAColumnNamedInAnotherCaseE2E(t *testing.T) {
-	c := qt.New(t)
-	target := postgresServer.scratch(c, pricesTable, pricesFits)
+// savedPlanWithStatements saves the plan that converts target to desired,
+// removes its rounding records and replaces its statements with sql.
+func savedPlanWithStatements(c *qt.C, target, desired string, sql ...string) string {
+	c.Helper()
 	plan := filepath.Join(c.TempDir(), "rounding.plan.json")
-	planned := ptah(c, "schema", "plan", "--db-url", target, "--schema-file", schemaFile(c, pricesNarrow), "--save", "--output", plan)
+	planned := ptah(c, "schema", "plan", "--db-url", target, "--schema-file", schemaFile(c, desired), "--save", "--output", plan)
 	c.Assert(planned.ExitCode, qt.Equals, 0, outcome(planned))
 	dropKey(c, plan, "roundings")
-	setStatements(c, plan, "ALTER TABLE PRICES ALTER COLUMN AMOUNT TYPE numeric(8,1);")
-	run(c, target, pricesDigits)
+	setStatements(c, plan, sql...)
+	return plan
+}
+
+// TestSchemaApplyReadsAColumnNamedInAnotherCaseE2E saves a plan that narrows
+// amount, removes its records and writes its statement without quotes in
+// upper case, which PostgreSQL folds to the same column.
+//
+// Over a row with digits past the new type, the apply refuses, names the
+// column, and the value reads back as it was. Compared exactly, AMOUNT named
+// no column, the statement was read as one converting a column the plan
+// creates, and the server rounded the value.
+//
+// Over a row the new type keeps, the apply converts the column. Held to the
+// statements again after the rows were read, the record named the column as
+// the catalog spells it, which the statement does not, and the approved plan
+// failed with nothing changed.
+func TestSchemaApplyReadsAColumnNamedInAnotherCaseE2E(t *testing.T) {
+	const statement = "ALTER TABLE PRICES ALTER COLUMN AMOUNT TYPE numeric(8,1);"
+	t.Run("a row past the new type", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+		plan := savedPlanWithStatements(c, target, pricesNarrow, statement)
+		run(c, target, pricesDigits)
+
+		applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+		c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+		c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1), where 1 row holds`)
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.567,1.500")
+	})
+	t.Run("rows the new type keeps", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+		plan := savedPlanWithStatements(c, target, pricesNarrow, statement)
+
+		applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+		c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+		c.Assert(read(c, target, pricesType), qt.Equals, "numeric(8,1)")
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1.5")
+	})
+}
+
+// TestSchemaApplyConvertsAColumnInTheCaseTheSchemaDeclaresMySQLE2E saves a plan
+// over a MySQL column the catalog spells amount, from a schema that declares
+// Amount, so the plan's statement names `Amount`. MySQL compares column names
+// without regard to case, and the row fits the new type, so the apply converts
+// the column. Held to the statements again after the rows were read, the record
+// named amount, which no statement converts, and the approved plan failed with
+// nothing changed.
+func TestSchemaApplyConvertsAColumnInTheCaseTheSchemaDeclaresMySQLE2E(t *testing.T) {
+	c := qt.New(t)
+	target := engineNamed(c, "mysql").server.scratch(c, "CREATE TABLE prices (id INT PRIMARY KEY, amount DECIMAL(8,3))",
+		"INSERT INTO prices VALUES (1, 1.5)")
+	plan := filepath.Join(c.TempDir(), "rounding.plan.json")
+	planned := ptah(c, "schema", "plan", "--db-url", target, "--schema-file",
+		schemaFile(c, "CREATE TABLE prices (id INT PRIMARY KEY, Amount DECIMAL(8,1));\n"), "--save", "--output", plan)
+	c.Assert(planned.ExitCode, qt.Equals, 0, outcome(planned))
+
+	saved, err := os.ReadFile(plan)
+	c.Assert(err, qt.IsNil)
 
 	applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
 
-	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-	c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1), where 1 row holds`)
-	c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.567,1.500")
+	c.Assert(string(saved), qt.Contains, "MODIFY COLUMN `Amount`")
+	c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+	c.Assert(read(c, target, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "+
+		"AND TABLE_NAME = 'prices' AND LOWER(COLUMN_NAME) = 'amount'"), qt.Equals, "decimal(8,1)")
+	c.Assert(read(c, target, "SELECT GROUP_CONCAT(amount ORDER BY id) FROM prices"), qt.Equals, "1.5")
+}
+
+// TestSchemaApplyReadsEachConversionOfAColumnConvertedTwiceE2E saves a plan
+// whose statements convert amount to numeric(8,1) and then to numeric(8,2).
+//
+// Over a row the first conversion changes, the apply refuses and the value
+// reads back as it was: the first conversion is read, although the last one
+// keeps the digits the first removes.
+//
+// Over a row both keep, the apply converts the column. Held to the statements
+// again after the rows were read, the two conversions named two types, and the
+// approved plan failed with nothing changed.
+func TestSchemaApplyReadsEachConversionOfAColumnConvertedTwiceE2E(t *testing.T) {
+	statements := []string{
+		"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1);",
+		"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,2);",
+	}
+	const desired = "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,2));\n"
+	t.Run("a row the first conversion changes", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+		plan := savedPlanWithStatements(c, target, desired, statements...)
+		run(c, target, "INSERT INTO prices VALUES (1, 12.34)")
+
+		applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+		c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+		c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1), where 1 row holds`)
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "12.340,1.500")
+	})
+	t.Run("rows both conversions keep", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+		plan := savedPlanWithStatements(c, target, desired, statements...)
+
+		applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+		c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+		c.Assert(read(c, target, pricesType), qt.Equals, "numeric(8,2)")
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1.50")
+	})
 }
 
 // TestSchemaApplyReadsTheTypeTheDatabaseHoldsE2E saves a plan that converts a
@@ -177,32 +276,83 @@ const atlasPlan = `plan "narrow" {
 }
 `
 
-// TestCompatSchemaApplyReadsTheStatementsOfAnAtlasPlanE2E applies an Atlas plan
-// whose statements narrow a column and widen it back, over a row with digits
-// past the narrower type. Compared with --to, the plan changes no type; read
-// from its statements, it rounds the row, so the apply refuses and the value
-// reads back as it was. With the request to round, the same plan runs and the
-// value is rounded, which is what the refusal kept from happening.
-func TestCompatSchemaApplyReadsTheStatementsOfAnAtlasPlanE2E(t *testing.T) {
-	c := qt.New(t)
-	target := postgresServer.scratch(c, pricesTable, pricesDigits)
+// atlasPlanArgs writes plan, an Atlas plan, to a file of its own and returns
+// the arguments that apply it to target with desired as --to and a dev database
+// of its own.
+func atlasPlanArgs(c *qt.C, target, plan, desired string) []string {
+	c.Helper()
 	dev := postgresServer.scratch(c)
-	to := "file://" + filepath.ToSlash(schemaFile(c, pricesTable+";\n"))
-	plan := filepath.Join(c.TempDir(), "narrow.plan.hcl")
-	c.Assert(os.WriteFile(plan, []byte(atlasPlan), 0o600), qt.IsNil)
-	args := []string{"schema", "apply", "-u", target, "--plan", "file://" + filepath.ToSlash(plan), "--to", to,
+	to := "file://" + filepath.ToSlash(schemaFile(c, desired))
+	path := filepath.Join(c.TempDir(), "narrow.plan.hcl")
+	c.Assert(os.WriteFile(path, []byte(plan), 0o600), qt.IsNil)
+	return []string{"schema", "apply", "-u", target, "--plan", "file://" + filepath.ToSlash(path), "--to", to,
 		"--dev-url", dev, "--auto-approve"}
+}
 
-	refused := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()}, args...)
-	c.Assert(refused.ExitCode, qt.Equals, 1, outcome(refused))
-	c.Assert(refused.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1)`)
-	c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.567")
+// atlasPlanToTwoDigits is an Atlas plan another tool wrote whose statements
+// narrow amount to one digit after the point and widen it to two.
+const atlasPlanToTwoDigits = `plan "narrow" {
+  from      = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+  to        = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+  migration = <<-SQL
+  ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1);
+  ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,2);
+  SQL
+}
+`
 
-	rounded := clirun.Run(c, clirun.Compat, clirun.Options{
-		Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_ALLOW_VALUE_ROUNDING=1"),
-	}, args...)
-	c.Assert(rounded.ExitCode, qt.Equals, 0, outcome(rounded))
-	c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.600")
+// TestCompatSchemaApplyReadsTheStatementsOfAnAtlasPlanE2E applies an Atlas plan
+// whose statements narrow a column and widen it back.
+//
+// Over a row with digits past the narrower type: compared with --to, the plan
+// changes no type; read from its statements, it rounds the row, so the apply
+// refuses and the value reads back as it was. With the request to round, the
+// same plan runs and the value is rounded, which is what the refusal kept from
+// happening.
+//
+// Over a row the narrower type keeps, the plan runs, and so does one that
+// widens amount to two digits after the point, which the --to schema declares.
+// Held to the statements again after the rows were read, the two conversions
+// named two types, and the approved plan failed with nothing changed.
+func TestCompatSchemaApplyReadsTheStatementsOfAnAtlasPlanE2E(t *testing.T) {
+	t.Run("a row past the narrower type", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesDigits)
+		args := atlasPlanArgs(c, target, atlasPlan, pricesTable+";\n")
+
+		refused := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()}, args...)
+		c.Assert(refused.ExitCode, qt.Equals, 1, outcome(refused))
+		c.Assert(refused.Stderr, qt.Contains, `column "amount" of table "prices" from numeric(8,3) to numeric(8,1)`)
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.567")
+
+		rounded := clirun.Run(c, clirun.Compat, clirun.Options{
+			Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_ALLOW_VALUE_ROUNDING=1"),
+		}, args...)
+		c.Assert(rounded.ExitCode, qt.Equals, 0, outcome(rounded))
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1234.600")
+	})
+	t.Run("a row the narrower type keeps", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+
+		applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+			atlasPlanArgs(c, target, atlasPlan, pricesTable+";\n")...)
+
+		c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+		c.Assert(read(c, target, pricesType), qt.Equals, "numeric(8,3)")
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1.500")
+	})
+	t.Run("a row both conversions keep, widened to another type", func(t *testing.T) {
+		c := qt.New(t)
+		target := postgresServer.scratch(c, pricesTable, pricesFits)
+
+		applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()}, atlasPlanArgs(c, target, atlasPlanToTwoDigits,
+			"CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,2));\n")...)
+
+		c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+		c.Assert(read(c, target, pricesType), qt.Equals, "numeric(8,2)")
+		c.Assert(read(c, target, pricesAmounts), qt.Equals, "1.50")
+	})
 }
 
 // TestSchemaApplyReadsSQLEditedBeforeItRunsE2E applies a schema that adds a

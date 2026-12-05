@@ -167,6 +167,14 @@ func hasOwnerTransactions(requirements [][]plangraph.Transaction) bool {
 
 // Execute runs a saved plan's exact SQL statements after checking owner transaction
 // requirements. The caller must verify the target and approve the plan first.
+//
+// The rows of each record of [PlanFile.Roundings] are read again before the
+// statement that converts its column. The records are the ones the target's
+// verification read from the statements, with the column as the catalog
+// spells it and one record for each conversion that changes a value, so they
+// are not held to the statements again: a column converted twice has two
+// conversions, and a statement may spell the column in another case. Each
+// record is held to the type grammar before the read ([roundingscan.Refuse]).
 func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrator.MigrationTxMode) error {
 	if err := p.requireSQL(); err != nil {
 		return err
@@ -176,9 +184,6 @@ func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection
 	}
 	if !p.HasChanges() {
 		return nil
-	}
-	if err := validateTargetPlanRoundings(p, conn); err != nil {
-		return err
 	}
 	return applyStatementsRescanned(ctx, conn, mode, p.StatementSQL(), roundingscan.Rescan{
 		Changes: roundingChanges(p.Roundings),
