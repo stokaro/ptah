@@ -408,6 +408,14 @@ type Database struct {
 	// Like CurrentAccount, it is never serialized.
 	CurrentDatabase string `json:"-"`
 
+	// CurrentCharset and CurrentCollate are the default character set and
+	// collation of CurrentDatabase, as the server reports them for the
+	// connection's database. A comparison changes them where a schema of that
+	// name declares others. Empty wherever CurrentDatabase is, and never
+	// serialized either.
+	CurrentCharset string `json:"-"`
+	CurrentCollate string `json:"-"`
+
 	// ConnectedRole is the role the reading connection ran as, spelled the way
 	// [RoleMembership] spells a role, which on the MySQL family leaves out the
 	// host that [Database.CurrentAccount] carries. A plan applied through the

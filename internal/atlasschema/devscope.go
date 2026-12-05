@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/databasedefaults"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlreach"
@@ -92,6 +93,31 @@ func rescopeStatementsForDevDatabase(statements []string, dialect, targetSchema,
 		rescoped[i] = rewritten
 	}
 	return rescoped, nil
+}
+
+// withoutTargetDefaults is statements without each one that changes only the
+// default character set or collation of target, the database a plan for one
+// database is for ([databasedefaults.Of]).
+//
+// The rehearsal does not run such a statement. Its only effect is the default
+// a table created later takes where it names no character set, and the dev
+// database the plan runs on keeps defaults of its own, which are not the
+// target's whether or not the statement runs. Run there, it changes the
+// defaults of a dev database the operator named past the run, which no reset
+// returns, or, unscoped, of the target itself: the statement names the
+// database by its bare name, which re-scoping does not rewrite, and the
+// replay guard refuses every ALTER DATABASE for that reason. Without the
+// exclusion a declared database character set cannot be applied with a
+// --dev-url at all.
+func withoutTargetDefaults(statements []string, dialect, target string) []string {
+	kept := make([]string, 0, len(statements))
+	for _, statement := range statements {
+		if databasedefaults.Of(statement, dialect, target) {
+			continue
+		}
+		kept = append(kept, statement)
+	}
+	return kept
 }
 
 // scopeMaterializationToDev keeps the creation of a document on the dev

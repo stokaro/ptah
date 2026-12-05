@@ -31,7 +31,8 @@ const RowFormatProperty = "row_format"
 // so a table projected from a schema file holds them too, and a comparison
 // against it sees a changed default as it does against a read. A character
 // column with the binary character set is stored as the binary type of the
-// same length, and the read reports that type, so the projection holds it.
+// same length, and an ENUM or SET type under the catalog's spelling of its
+// list; the read reports that type, so the projection holds it.
 //
 // Whether each index and the primary key keep a KEY_BLOCK_SIZE hint depends
 // on the table's row format, which a conversion of one index's value cannot
@@ -46,9 +47,9 @@ const RowFormatProperty = "row_format"
 type CreationService struct{}
 
 // ProjectTableCreations returns, for each table in order, its predicted
-// collations, the types its binary character columns are stored as, and the
-// block-size observation of each of its indexes and of its
-// primary key. Another target wraps ptaherr.ErrUnsupportedDialect; an invalid
+// collations, the types its columns are stored as where a read reports
+// another type, and the block-size observation of each of its indexes and of
+// its primary key. Another target wraps ptaherr.ErrUnsupportedDialect; an invalid
 // declared hint or owner setting wraps schemaext.ErrInvalidValue. Errors and
 // cancellation return no partial result.
 func (CreationService) ProjectTableCreations(ctx context.Context, request schemaprojection.TableCreationRequest) (schemaprojection.TableCreationResult, error) {

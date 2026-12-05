@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Language is the one routine language MySQL and MariaDB run, as their catalog
@@ -63,9 +64,10 @@ func IdentityKey(name string) string {
 }
 
 // RunsLanguage reports whether a routine declared in this language becomes real
-// DDL on a MySQL-family target.
+// DDL on a MySQL-family target whose descriptor lists external as the
+// ExternalLanguages of its [ptah.run/core/platform/descriptor.RoutineGrammar].
 //
-// MySQL and MariaDB run exactly one routine language, SQL. An empty value is
+// MySQL and MariaDB run SQL, and MySQL runs JavaScript too. An empty value is
 // a routine that declares no language, which is a routine in the target's.
 //
 // It lives here, next to the rest of the family's routine rules, because TWO
@@ -77,9 +79,80 @@ func IdentityKey(name string) string {
 // nothing in its place -- measured on MySQL 26.7.0 and MariaDB 12.3.2, zero
 // rows in information_schema.ROUTINES after an apply that reported success.
 // One predicate, two consumers, so the two halves cannot drift apart again.
-func RunsLanguage(language string) bool {
+func RunsLanguage(language string, external []string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(language))
-	return normalized == "" || normalized == Language
+	return normalized == "" || normalized == Language || slices.Contains(external, normalized)
+}
+
+// External reports whether language is a routine language other than SQL,
+// one whose body is a string the server keeps as written rather than a
+// statement it parses.
+func External(language string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(language))
+	return normalized != "" && normalized != Language
+}
+
+// LanguageFromCatalog returns the language of a routine whose
+// information_schema.ROUTINES row reports reported in EXTERNAL_LANGUAGE, in
+// lower case. MySQL reports SQL for a routine in SQL and JAVASCRIPT for one in
+// JavaScript, measured on MySQL 26.10.0; MariaDB 12.3.4 reports NULL, which
+// reads as the empty string, for every routine. Both an SQL routine and a NULL
+// are [Language]. It returns an error naming a language that external leaves
+// out, as [RunsLanguage] reads external: such a routine read as SQL is
+// written again as an SQL routine whose body is another language's source,
+// which the server refuses or runs as another program.
+func LanguageFromCatalog(reported string, external []string) (string, error) {
+	language := strings.ToLower(strings.TrimSpace(reported))
+	switch {
+	case language == "" || language == Language:
+		return Language, nil
+	case slices.Contains(external, language):
+		return language, nil
+	default:
+		return "", fmt.Errorf("it is written in language %s, which Ptah does not model on this target", strings.ToUpper(language))
+	}
+}
+
+// QuotedBody returns the source of a routine in an external language from the
+// body SHOW CREATE prints after the routine's head: AS and the source between
+// two dollar-quote delimiters, such as `AS $$return x + 1$$`. MySQL 26.10.0
+// prints `$$`, or `$JAVASCRIPT$` where the source holds `$$`, whatever
+// spelling created the routine, a string literal among them, and keeps the
+// source between them byte for byte. The source is not SQL, so nothing in it
+// is unescaped. It returns an error for a body of any other shape.
+func QuotedBody(stored string) (string, error) {
+	text := strings.TrimSpace(stored)
+	keyword, rest, ok := strings.Cut(text, "$")
+	if !ok || !strings.EqualFold(strings.TrimSpace(keyword), "AS") || strings.TrimSpace(keyword) == keyword {
+		return "", fmt.Errorf("the body %q does not start with AS and a dollar quote", headOf(text))
+	}
+	tag, _, ok := strings.Cut(rest, "$")
+	if !ok || strings.ContainsFunc(tag, notTagCharacter) {
+		return "", fmt.Errorf("the body %q opens no dollar quote", headOf(text))
+	}
+	delimiter := "$" + tag + "$"
+	quoted := "$" + rest
+	if len(quoted) < 2*len(delimiter) || !strings.HasSuffix(quoted, delimiter) {
+		return "", fmt.Errorf("the body %q does not end with %s", headOf(text), delimiter)
+	}
+	return quoted[len(delimiter) : len(quoted)-len(delimiter)], nil
+}
+
+// notTagCharacter reports whether r cannot stand in a dollar-quote tag, which
+// is ASCII letters, digits and underscores.
+func notTagCharacter(r rune) bool {
+	return r != '_' && (r > unicode.MaxASCII || !unicode.IsLetter(r) && !unicode.IsDigit(r))
+}
+
+// headOf returns the first characters of a body, enough to name it in an
+// error.
+func headOf(body string) string {
+	const length = 40
+	runes := []rune(body)
+	if len(runes) <= length {
+		return body
+	}
+	return string(runes[:length]) + "..."
 }
 
 // Characteristic returns the routine characteristic clause that encodes

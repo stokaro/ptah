@@ -5975,6 +5975,14 @@ An explicit `LANGUAGE` clause takes precedence. An empty default means that
 the parser assigns no language. PostgreSQL, CockroachDB and YugabyteDB state
 `plpgsql`.
 
+`Grammar.Routines.ExternalLanguages` lists the routine languages other than
+SQL that the compound-statement routine grammar names in a `LANGUAGE` clause,
+each one lower-case word. A registry refuses the field beside another grammar,
+an entry that is not one lower-case word, `sql`, and an entry stated twice.
+The MySQL-family renderer, planner and reader read it: a routine in a listed
+language is rendered with its source as a string literal, and a read refuses a
+language the list leaves out. MySQL states `javascript`.
+
 `Grammar.Routines.Trigger` states how CREATE TRIGGER is written.
 `descriptor.TriggerTransactSQL` is the T-SQL order, with the table before the
 timing; empty is the order the other engines share. `TriggerConditions`,

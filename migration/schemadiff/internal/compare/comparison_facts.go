@@ -52,6 +52,9 @@ var (
 	storedViewBodiesNameDatabase = descriptortable.New(func(described descriptor.Dialect) bool {
 		return described.Schemas.StoredViewBodyNamesDatabase
 	})
+	externalRoutineLanguages = descriptortable.New(func(described descriptor.Dialect) []string {
+		return described.Grammar.Routines.ExternalLanguages
+	})
 )
 
 // storedViewBodyNamesDatabase reports whether dialect's server stores a view

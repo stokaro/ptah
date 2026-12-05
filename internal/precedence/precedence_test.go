@@ -71,6 +71,8 @@ func TestCanonical_HappyPath(t *testing.T) {
 		{name: "an INTERVAL written first", declared: "INTERVAL 1 DAY + NOW()", stored: "(now() + interval 1 day)", want: "now() + INTERVAL 1 DAY"},
 		{name: "DATE_ADD", declared: "DATE_ADD(NOW(), INTERVAL 1 DAY)", stored: "(now() + interval 1 day)", want: "now() + INTERVAL 1 DAY"},
 		{name: "DATE_SUB", declared: "DATE_SUB(CURDATE(), INTERVAL 1 + 1 DAY)", stored: "(curdate() - interval (1 + 1) day)", want: "curdate() - INTERVAL (1 + 1) DAY"},
+		{name: "a qualified sequence", declared: "NEXTVAL(crm.s2)", stored: "nextval(`crm`.`s2`)", want: "nextval(`crm`.`s2`)"},
+		{name: "a qualified sequence quoted in part", declared: "NEXTVAL(`crm`.s2)", stored: "nextval(`crm`.`s2`)", want: "nextval(`crm`.`s2`)"},
 	}
 
 	for _, test := range tests {
@@ -266,7 +268,8 @@ func TestCanonical_FailurePath(t *testing.T) {
 		{name: "the INTERVAL function", expression: "INTERVAL(1, 2, 3)", scheme: precedence.MySQLOperators},
 		{name: "a niladic keyword the table does not read", expression: "CURRENT_USER", scheme: precedence.MySQLOperators},
 		{name: "a character set introducer", expression: `concat(_utf8mb4\'a\',_utf8mb4\'b\')`, scheme: precedence.MySQLOperators},
-		{name: "a qualified name", expression: "t.a + 1", scheme: precedence.MySQLOperators},
+		{name: "a qualified call", expression: "app.f(1)", scheme: precedence.MySQLOperators},
+		{name: "a dot with no name after it", expression: "app. + 1", scheme: precedence.MySQLOperators},
 		{name: "|| reads by SQL mode", expression: "1 || 2", scheme: precedence.MySQLOperators},
 		{name: "&&", expression: "1 && 2", scheme: precedence.MySQLOperators},
 		{name: "adjacent strings", expression: "'a' 'b'", scheme: precedence.MySQLOperators},

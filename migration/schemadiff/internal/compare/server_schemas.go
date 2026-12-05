@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlsystemdb"
@@ -16,7 +17,8 @@ import (
 
 // ServerSchemas records on diff the databases a comparison of a whole MySQL or
 // MariaDB server creates, drops and changes: desired is the desired state,
-// current the user databases the server holds. A database the desired state
+// current the read of the server, whose Schemas are the user databases it
+// holds. A database the desired state
 // puts a table or a sequence in is declared, whether or not a schema block
 // names it: a database dropped under the tables the plan creates in it would
 // take them with it.
@@ -37,11 +39,17 @@ import (
 // database that exists. Names are compared the way the server compares table
 // names, which is how it compares database names too.
 //
+// A character set alias names the character set the server stores, as
+// [catalog.Database.CharsetAliases] of current reports it, or the dialect's
+// descriptor where it reports none: on MySQL a declared utf8 is the utf8mb3
+// a database holds, and utf8_bin its utf8mb3_bin.
+//
 // A database the desired state records with `ptah:not-described schema`,
 // unnamed or by name, is left alone: cov does not plan its removal, so the
-// comparison neither drops it nor reports it. removalBlockers names an object
-// outside the selection for each database that holds one. Such a database is
-// not dropped either: it is recorded in [difftypes.SchemaDiff.RemovalsBlocked],
+// comparison neither drops it nor reports it.
+// [catalog.Database.SchemaRemovalBlockers] of current names an object outside
+// the selection for each database that holds one. Such a database is not
+// dropped either: it is recorded in [difftypes.SchemaDiff.RemovalsBlocked],
 // for a command that plans SQL to refuse and a command that reports to list.
 // A nil map leaves every database eligible for removal. A database in
 // heldDatabases holds a table the comparison keeps, and is recorded the same way,
@@ -49,14 +57,15 @@ import (
 func ServerSchemas(
 	diff *difftypes.SchemaDiff,
 	desired *schemamodel.Database,
-	current []catalog.Schema,
+	current *catalog.Database,
+	dialect string,
 	semantics identifier.Semantics,
 	cov Coverage,
-	removalBlockers map[string]catalog.SelectionBlocker,
 	heldDatabases HeldDatabases,
 ) {
-	held := make(map[string]catalog.Schema, len(current))
-	for _, schema := range current {
+	names := collationNamesOn(columnFactsOf(dialect).CollationNames, current.CharsetAliases)
+	held := make(map[string]catalog.Schema, len(current.Schemas))
+	for _, schema := range current.Schemas {
 		held[semantics.TableIdentityKey(schema.Name)] = schema
 	}
 	declaredSchemas := schemaprep.ServerDatabases(desired)
@@ -76,15 +85,15 @@ func ServerSchemas(
 			continue
 		}
 		diff.Matched.Schemas++
-		if change, changed := schemaAttributeChange(schema, existing); changed {
+		if change, changed := schemaAttributeChange(schema, existing, names); changed {
 			diff.SchemasModified = append(diff.SchemasModified, change)
 		}
 	}
-	for _, schema := range current {
+	for _, schema := range current.Schemas {
 		if _, kept := declared[semantics.TableIdentityKey(schema.Name)]; kept || !cov.PlansRemovalIn(schema.Name) {
 			continue
 		}
-		if blocker, blocked := removalBlockers[schema.Name]; blocked {
+		if blocker, blocked := current.SchemaRemovalBlockers[schema.Name]; blocked {
 			diff.RemovalsBlocked = append(diff.RemovalsBlocked, difftypes.BlockedRemoval{
 				Kind: difftypes.BlockedDatabase, Name: schema.Name, BlockedBy: blocker,
 			})
@@ -100,6 +109,43 @@ func ServerSchemas(
 	slices.SortFunc(diff.SchemasModified, func(a, b difftypes.SchemaChange) int { return cmp.Compare(a.Name, b.Name) })
 	slices.Sort(diff.SchemasRemoved)
 	SortRemovalsBlocked(diff)
+}
+
+// CurrentDatabase records on diff the change a declared schema asks of the
+// one database current describes, [catalog.Database.CurrentDatabase]: the
+// character set or collation the declaration gives the schema of that name
+// where the database holds another, as [ServerSchemas] records it for a
+// database of a whole server, an alias read as that function reads it. An
+// attribute the declaration leaves out is the server's to choose, and a read
+// of no one database records nothing. The server keeps every table's own
+// settings through the change.
+//
+// Without it a declaration whose only change is the database's character set
+// reads as synced over a one-database URL, and a table created later takes
+// the server's default rather than the declared one.
+func CurrentDatabase(
+	diff *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
+	current *catalog.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) {
+	if desired == nil || current == nil || current.CurrentDatabase == "" {
+		return
+	}
+	names := collationNamesOn(columnFactsOf(dialect).CollationNames, current.CharsetAliases)
+	key := semantics.TableIdentityKey(current.CurrentDatabase)
+	for _, schema := range desired.Schemas {
+		if semantics.TableIdentityKey(schema.Name) != key {
+			continue
+		}
+		existing := catalog.Schema{Name: current.CurrentDatabase, Charset: current.CurrentCharset, Collate: current.CurrentCollate}
+		if change, changed := schemaAttributeChange(schema, existing, names); changed {
+			change.Name = current.CurrentDatabase
+			diff.SchemasModified = append(diff.SchemasModified, change)
+		}
+		return
+	}
 }
 
 // SortRemovalsBlocked puts [difftypes.SchemaDiff.RemovalsBlocked] in the order
@@ -119,10 +165,16 @@ func SortRemovalsBlocked(diff *difftypes.SchemaDiff) {
 
 // schemaAttributeChange answers the change from existing to declared, and
 // false when every attribute the declaration sets already holds. The server
-// compares character set and collation names without case.
-func schemaAttributeChange(declared schemamodel.Schema, existing catalog.Schema) (difftypes.SchemaChange, bool) {
-	charsetDiffers := declared.Charset != "" && !strings.EqualFold(declared.Charset, existing.Charset)
-	collateDiffers := declared.Collate != "" && !strings.EqualFold(declared.Collate, existing.Collate)
+// compares character set and collation names without case, and stores a
+// name written with a character set alias under the name the alias stands
+// for in names.
+func schemaAttributeChange(
+	declared schemamodel.Schema,
+	existing catalog.Schema,
+	names descriptor.CollationNames,
+) (difftypes.SchemaChange, bool) {
+	charsetDiffers := declared.Charset != "" && !strings.EqualFold(storedCharset(declared.Charset, names), existing.Charset)
+	collateDiffers := declared.Collate != "" && !sameStoredCollation(declared.Collate, existing.Collate, names)
 	if !charsetDiffers && !collateDiffers {
 		return difftypes.SchemaChange{}, false
 	}
@@ -133,6 +185,15 @@ func schemaAttributeChange(declared schemamodel.Schema, existing catalog.Schema)
 		CurrentCharset: existing.Charset,
 		CurrentCollate: existing.Collate,
 	}, true
+}
+
+// storedCharset is the name the server stores charset under: an alias such
+// as utf8 takes the name it stands for in names.
+func storedCharset(charset string, names descriptor.CollationNames) string {
+	if stored, aliased := names.CharsetAliases[strings.ToLower(charset)]; aliased {
+		return stored
+	}
+	return charset
 }
 
 // RequireServerDatabases refuses a desired state for a whole MySQL or MariaDB

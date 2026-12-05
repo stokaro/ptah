@@ -228,6 +228,9 @@ func mysql() descriptor.Dialect {
 			OperatorPrecedence: "mysql-operators",
 			// A whole server compares its databases too.
 			ServerDatabases: true,
+			// A mysql:// URL may name a MariaDB server, which stores
+			// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
+			QualifiedSequenceReads: true,
 		},
 
 		// An enum column is the ENUM column type, and a serial type is the
@@ -333,6 +336,11 @@ func mysql() descriptor.Dialect {
 				// binds u there, and answers ERROR 1435 (HY000): Trigger in
 				// wrong schema to `ON q2.u`.
 				TriggerNameSchema: true,
+				// MySQL 26.10.0 stores `CREATE FUNCTION f(x INT) RETURNS INT
+				// DETERMINISTIC LANGUAGE JAVASCRIPT AS 'return x + 1'` and
+				// reports JAVASCRIPT in information_schema.ROUTINES; running
+				// the routine needs the server's JavaScript component.
+				ExternalLanguages: []string{"javascript"},
 			},
 		},
 

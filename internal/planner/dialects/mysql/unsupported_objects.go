@@ -360,8 +360,15 @@ func (p *Planner) runsRoutineLanguage(language string) bool {
 	if p.dialect == platform.Oracle {
 		return oracleroutine.RunsLanguage(language)
 	}
-	return mysqlroutine.RunsLanguage(language)
+	return mysqlroutine.RunsLanguage(language, externalRoutineLanguages.Get(p.dialect))
 }
+
+// externalRoutineLanguages is each dialect's routine languages other than
+// SQL, the ExternalLanguages of its [descriptor.RoutineGrammar]; the renderer
+// reads the same field.
+var externalRoutineLanguages = descriptortable.New(func(described descriptor.Dialect) []string {
+	return described.Grammar.Routines.ExternalLanguages
+})
 
 // inHeldSchema is fn named in the schema the read found the routine change
 // replaces in, from [difftypes.FunctionDiff.CurrentName], with the declared

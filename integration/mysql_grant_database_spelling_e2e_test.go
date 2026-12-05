@@ -193,21 +193,26 @@ func TestSchemaApplyMySQLFamilyFoldedDatabaseNameE2E_PlacesATableUnderAnotherSpe
 }
 
 // On a server that keeps names apart by case, a database whose name differs
-// only in case is another database. A revoke on a table there leaves the
-// role's grant on the table of the selected database, and the plan is empty.
-func TestSchemaApplyMySQLDatabaseNameByItsBytesE2E_KeepsTheGrantOfAnotherDatabase(t *testing.T) {
+// only in case is another database, and a revoke on a table there is outside a
+// URL naming one database. The run is refused before it plans, and the role
+// keeps its grant on the table of the selected database. Read as a revoke the
+// selected database's read can answer, it reads as satisfied whether or not
+// the role holds the privilege there, and is never planned.
+func TestSchemaApplyMySQLDatabaseNameByItsBytesE2E_RefusesARevokeInAnotherCase(t *testing.T) {
 	c := qt.New(t)
 	run := newColumnGrantRunFrom(c, dbtarget.MySQLAdmin, "CREATE TABLE t3 (id INT PRIMARY KEY);\n",
 		[]string{"GRANT SELECT ON `%[1]s`.t3 TO %[2]s"})
 	var folding int
 	c.Assert(run.scratch.admin.QueryRowContext(c.Context(), "SELECT @@lower_case_table_names").Scan(&folding), qt.IsNil)
 	c.Assert(folding, qt.Equals, 0)
-	declared := fmt.Sprintf("CREATE TABLE t3 (id INT PRIMARY KEY);\nREVOKE SELECT ON %s.t3 FROM %%[1]s;\n", strings.ToUpper(run.database))
+	upper := strings.ToUpper(run.database)
+	declared := fmt.Sprintf("CREATE TABLE t3 (id INT PRIMARY KEY);\nREVOKE SELECT ON %s.t3 FROM %%[1]s;\n", upper)
 
-	planned := run.apply(c, declared, "--dry-run")
+	planned := run.apply(c, declared, "--auto-approve")
 
-	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-	c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(planned.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", planned.Stdout))
+	c.Assert(planned.Stderr, qt.Contains, fmt.Sprintf(
+		"revoke on %q is in database %q, but the target URL is limited to database %q", upper+".t3", upper, run.database))
 	c.Assert(run.privileges(c), qt.DeepEquals, []string{"table t3 SELECT NO"})
 }
 

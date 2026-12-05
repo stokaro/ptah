@@ -497,10 +497,12 @@ func rehearseStatementsOnDev(
 	}
 	// A plan for a whole server names each table by its database and runs as
 	// written on a whole dev server. A plan for one database is re-scoped onto
-	// the dev database. Either way the guard reads what the dev server will
-	// execute, and keeps it to what the cleanup of that server removes.
+	// the dev database, without the change of the target's own defaults; see
+	// [withoutTargetDefaults]. Either way the guard reads what the dev server
+	// will execute, and keeps it to what the cleanup of that server removes.
 	if !devConn.Info().WholeServer {
 		var err error
+		statements = withoutTargetDefaults(statements, devConn.Info().Dialect, targetConn.Info().Schema)
 		statements, err = rescopeStatementsForDevDatabase(
 			statements, devConn.Info().Dialect, targetConn.Info().Schema, devConn.Info().Schema,
 		)

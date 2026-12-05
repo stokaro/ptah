@@ -2615,10 +2615,16 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// Who read it does not change either. Routine replacement checks its
 		// definer against this account, and a saved plan's fingerprint follows
 		// this role's memberships whatever the filter keeps.
-		CurrentAccount:         schema.CurrentAccount,
-		CurrentDatabase:        schema.CurrentDatabase,
-		ConnectedRole:          schema.ConnectedRole,
-		ConnectedRoleSuperuser: schema.ConnectedRoleSuperuser,
+		CurrentAccount:  schema.CurrentAccount,
+		CurrentDatabase: schema.CurrentDatabase,
+		CurrentCharset:  schema.CurrentCharset,
+		CurrentCollate:  schema.CurrentCollate,
+		// What each character set and alias names is a server fact too, and
+		// the comparison reads a declared utf8 through it.
+		CharsetDefaultCollations: maps.Clone(schema.CharsetDefaultCollations),
+		CharsetAliases:           maps.Clone(schema.CharsetAliases),
+		ConnectedRole:            schema.ConnectedRole,
+		ConnectedRoleSuperuser:   schema.ConnectedRoleSuperuser,
 		// The names a filter keeps are spelled as the read spelled them, so
 		// whether that is the stored spelling does not change either.
 		StoredNames: schema.StoredNames,

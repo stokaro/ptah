@@ -239,7 +239,9 @@ func TestServerSchemas_CountsTheDatabasesBothSidesHold(t *testing.T) {
 	desired := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app"}, {Name: "fresh"}}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.ServerSchemas(diff, desired, []catalog.Schema{{Name: "app"}, {Name: "legacy"}}, identifier.ForDialect("mysql"), compare.Coverage{}, nil, nil)
+	current := &catalog.Database{Schemas: []catalog.Schema{{Name: "app"}, {Name: "legacy"}}}
+
+	compare.ServerSchemas(diff, desired, current, "mysql", identifier.ForDialect("mysql"), compare.Coverage{}, nil)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Schemas: 1})
 	c.Assert(diff.SchemasAdded, qt.HasLen, 1)
