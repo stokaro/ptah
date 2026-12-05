@@ -149,3 +149,55 @@ func TestSchemaApplyConvergesOnAListedTypeE2E(t *testing.T) {
 		}
 	}
 }
+
+// listedCaseYAML declares the table k whose ENUM and SET columns name the
+// values of the table listedCaseDatabase builds in another case.
+const listedCaseYAML = `tables:
+  k:
+    columns:
+      id:
+        type: INTEGER
+        primary: true
+        not_null: true
+      e:
+        type: "enum('OK','x')"
+      s:
+        type: "set('A','b')"
+`
+
+// listedCaseDatabase builds the table k with the values in lower case and
+// one row holding them.
+const listedCaseDatabase = "CREATE TABLE k (id int PRIMARY KEY, e enum('ok','x'), s set('a','b'));\n" +
+	"INSERT INTO k VALUES (1, 'ok', 'a');\n"
+
+// TestSchemaApplyChangesTheCaseOfAListedValueE2E applies a declaration that
+// changes only the letter case of an ENUM value and a SET member. The server
+// keeps a value as written, so the apply modifies both columns and the row
+// then reads the declared spelling; the plan that follows is empty. Read in
+// lower case, the two types compared equal and the apply changed nothing.
+func TestSchemaApplyChangesTheCaseOfAListedValueE2E(t *testing.T) {
+	for _, engine := range mysqlServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, database := scratch.builtAs(c, "case", listedCaseDatabase)
+			file := writeDeclaredSchemaFile(c, "schema.yaml", listedCaseYAML)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "MODIFY COLUMN `e` enum('OK','x')", historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "MODIFY COLUMN `s` set('A','b')", historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+			var row string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(),
+				"SELECT CONCAT_WS(' ', e, s, (SELECT GROUP_CONCAT(COLUMN_TYPE ORDER BY COLUMN_NAME SEPARATOR ' ') "+
+					"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'k' AND COLUMN_NAME IN ('e', 's'))) "+
+					"FROM `"+name+"`.k WHERE id = 1", name,
+			).Scan(&row), qt.IsNil)
+			c.Assert(row, qt.Equals, "OK A enum('OK','x') set('A','b')")
+		})
+	}
+}

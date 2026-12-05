@@ -76,7 +76,8 @@ func TestCompareListedType_AcceptsTheCatalogSpelling(t *testing.T) {
 
 // TestCompareListedType_ReportsChangedValues is the control: a value added,
 // removed, moved or changed in case is a type change, however the list is
-// spelled.
+// spelled. The server keeps a value as written, so a value in another case is
+// another value; read in lower case, the change was never planned.
 func TestCompareListedType_ReportsChangedValues(t *testing.T) {
 	for _, test := range []struct {
 		name, declared, current string
@@ -85,6 +86,8 @@ func TestCompareListedType_ReportsChangedValues(t *testing.T) {
 		{name: "a value removed", declared: `set("a")`, current: "set('a','b')"},
 		{name: "values moved", declared: `enum("x","ok")`, current: "enum('ok','x')"},
 		{name: "a value in another case", declared: `ENUM('OK', 'x')`, current: "enum('ok','x')"},
+		{name: "a value in another case in the catalog's spelling", declared: "enum('OK','x')", current: "enum('ok','x')"},
+		{name: "a member in another case", declared: "SET('A','b')", current: "set('a','b')"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
