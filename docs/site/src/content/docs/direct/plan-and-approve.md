@@ -487,6 +487,11 @@ run, so no row the read did not see reaches the conversion:
 | MySQL, MariaDB | `LOCK TABLES ... WRITE` | From right before the statement that converts the column to right after it. Readers wait too, and the session reaches no other table meanwhile. |
 | CockroachDB, YugabyteDB, ClickHouse | None | The run warns. |
 
+`LOCK TABLES` needs the `LOCK TABLES` privilege on the table's database, beside
+`SELECT` on the table; without it the apply fails before the conversion runs.
+On a large table the lock keeps writers waiting for one full read of the table, and
+on MySQL and MariaDB readers wait for that read and the conversion as well.
+
 With `--tx-mode none`, PostgreSQL and SQL Server run each converting statement in a
 transaction of its own that takes the lock and reads the rows first. CockroachDB has no
 `LOCK TABLE` and converts a column after its transaction commits; YugabyteDB keeps
