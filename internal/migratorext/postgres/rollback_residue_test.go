@@ -33,6 +33,8 @@ type residueSession struct {
 	failRead string
 	failExec string
 	sent     []sentStatement
+	// read are the queries the session answered, in order.
+	read []string
 }
 
 // sentStatement is a statement the session was sent, with its arguments.
@@ -76,6 +78,7 @@ func (s *residueSession) QueryRowContext(_ context.Context, query string, args .
 	if s.moved {
 		answers = s.after
 	}
+	s.read = append(s.read, query)
 	if s.failRead != "" && strings.Contains(query, s.failRead) {
 		return answerRow{err: errors.New("permission denied")}
 	}
@@ -244,6 +247,21 @@ func TestPostgresRollbackResidue_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches, `set sequence public.items_id_seq back to 1: must be owner of sequence`)
 	})
+}
+
+// TestPostgresRollbackResidue_ListsWhatTheSessionMayName lists only the
+// sequences in a schema the session has USAGE on. The value of a sequence is
+// read by its name, which fails with SQLSTATE 42501 in a schema the session
+// may not use, so one such sequence would refuse every capture; the session's
+// statements cannot name it either.
+func TestPostgresRollbackResidue_ListsWhatTheSessionMayName(t *testing.T) {
+	c := qt.New(t)
+	session := &residueSession{before: residueBefore}
+
+	_, err := postgres.Postgres().RollbackResidue.Capture(c.Context(), session)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(session.read[0], qt.Contains, "pg_catalog.has_schema_privilege(n.oid, 'USAGE')")
 }
 
 // TestRollbackResidue_OnlyPostgreSQLPutsBack holds the other engines of the

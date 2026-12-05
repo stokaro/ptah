@@ -75,7 +75,9 @@ type advisoryLock struct {
 
 // sequencesQuery lists the sequences the session can both read and set, named
 // as a statement names them. Another session's temporary sequence cannot be
-// read, so it is left out.
+// read, so it is left out, and so is a sequence in a schema the session has
+// no USAGE on: reading it by name fails with SQLSTATE 42501, and the session's
+// statements cannot name it either.
 //
 // The privileges are asked with has_table_privilege, which answers for any
 // relation. The server may evaluate the condition before the relkind filter,
@@ -89,6 +91,7 @@ FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind = 'S'
   AND (c.relpersistence <> 't' OR n.oid = pg_catalog.pg_my_temp_schema())
+  AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
   AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
   AND pg_catalog.has_table_privilege(c.oid, 'UPDATE')`
 
