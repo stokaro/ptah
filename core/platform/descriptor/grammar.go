@@ -772,10 +772,13 @@ type RoutineGrammar struct {
 	// ExternalLanguages are the languages other than SQL that a routine of
 	// the [RoutineCompoundStatement] grammar may name in its LANGUAGE clause,
 	// each one lower-case word, such as javascript. The body of such a
-	// routine is a dollar-quoted string after AS, which the server keeps as
-	// written. Empty means the dialect runs routines in SQL alone. A routine
-	// in a language the list leaves out is not rendered, and a read refuses
-	// one by name.
+	// routine is a string after AS, which the server keeps as written: Ptah
+	// writes it as a string literal, and a server may print it in another
+	// quoting, as MySQL's SHOW CREATE prints dollar quotes. Empty means the
+	// dialect runs routines in SQL alone. A routine in a language the list
+	// leaves out is not rendered, and a read refuses one by name. A server
+	// may store none of them below some version; the capability
+	// external_routine_languages says which.
 	ExternalLanguages []string `json:"external_languages,omitempty"`
 }
 
