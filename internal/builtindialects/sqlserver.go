@@ -310,6 +310,13 @@ END`,
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVE TRANSACTION", Rollback: "ROLLBACK TRANSACTION"},
+		// SQL Server has no LOCK TABLE. Measured on SQL Server 2025: the hint
+		// takes a shared lock on the table, held to the end of the
+		// transaction, even where the SELECT reads no row; an INSERT waits
+		// (1222 under LOCK_TIMEOUT) and a SELECT reads. ALTER COLUMN in the
+		// same transaction runs over it. UPDLOCK with TABLOCK takes an
+		// exclusive lock instead, which keeps readers out too.
+		ScanLock: descriptor.ScanLock{Table: "SELECT TOP (1) 1 FROM {table} WITH (TABLOCK, HOLDLOCK)"},
 	}
 }
 

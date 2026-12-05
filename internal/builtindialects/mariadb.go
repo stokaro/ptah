@@ -353,6 +353,12 @@ func mariaDB() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// Measured on MySQL 26.10 and MariaDB 12.3: LOCK TABLES ... WRITE
+		// makes an INSERT and a SELECT of another session wait (1205 under
+		// lock_wait_timeout), ALTER TABLE of the locked table runs and the lock
+		// holds after it, and the session can reach no other table (1100) until
+		// UNLOCK TABLES. DDL commits implicitly, so no transaction holds a lock.
+		ScanLock: descriptor.ScanLock{Table: "LOCK TABLES {table} WRITE", Release: "UNLOCK TABLES"},
 	}
 }
 

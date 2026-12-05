@@ -12,6 +12,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/migrator"
@@ -100,10 +101,8 @@ func (p ApplyRuntimePlan) ExecuteSQL(ctx context.Context, sqlText string) error 
 	if sqlText == original {
 		return p.Execute(ctx)
 	}
-	if err := refuseRoundedSince(ctx, p.conn, p.plan.roundings, p.plan.roundingRequest); err != nil {
-		return err
-	}
-	return ApplySQL(ctx, p.conn, p.txMode, sqlText)
+	return applyStatementsRescanned(ctx, p.conn, p.txMode, SplitApplyStatements(sqlText, p.conn.Info()),
+		roundedSince(p.plan.roundings, p.plan.roundingRequest))
 }
 
 // PreflightTransaction checks the owner requirements retained by a saved plan
@@ -147,10 +146,14 @@ func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection
 	if !p.HasChanges() {
 		return nil
 	}
-	if err := p.refuseRoundedValues(ctx, conn); err != nil {
+	if err := validateTargetPlanRoundings(p, conn); err != nil {
 		return err
 	}
-	return ApplyStatements(ctx, conn, mode, p.StatementSQL())
+	return applyStatementsRescanned(ctx, conn, mode, p.StatementSQL(), roundingscan.Rescan{
+		Changes: roundingChanges(p.Roundings),
+		Since: "The plan found no such value when it read the table; compute it again, with the request " +
+			"to round them if they should change",
+	})
 }
 
 // captureRenderedUnits snapshots the same operation contract used by execution,

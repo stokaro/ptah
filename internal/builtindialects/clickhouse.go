@@ -273,6 +273,10 @@ func clickHouse() descriptor.Dialect {
 		// Migrations: the engine's reading decides a migration file's
 		// directives when its dialect is unknown.
 		Migration: descriptor.Migration{DirectivesWithoutDialect: true},
+
+		// Measured on ClickHouse 26.11: LOCK is not a statement it parses, and
+		// it has no transaction that a lock could last to the end of.
+		ScanLock: descriptor.ScanLock{Absent: "ClickHouse has no table lock"},
 	}
 }
 
