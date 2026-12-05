@@ -7,20 +7,8 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
-	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/roundingscan"
 )
-
-// rulesOf is the rounding a bundled descriptor states.
-func rulesOf(c *qt.C, dialect string) descriptor.Rounding {
-	for _, described := range builtindialects.Descriptors() {
-		if described.Name == dialect {
-			return described.Rounding
-		}
-	}
-	c.Fatalf("no bundled descriptor %q", dialect)
-	return descriptor.Rounding{}
-}
 
 // quotedColumn is the column c as each engine's scan quotes it.
 var quotedColumn = map[string]string{
@@ -110,16 +98,82 @@ func TestCondition_HappyPath(t *testing.T) {
 			roundingscan.Change{HeldType: "DateTime64(6, 'UTC')", DeclaredType: "DateTime64(3, 'Asia/Kolkata')", Temporal: true},
 			"`c` != CAST(assumeNotNull(`c`) AS DateTime64(3, 'Asia/Kolkata'))"},
 	}
+	tests = append(tests, roundTrips...)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := roundingscan.Condition(rulesOf(c, test.dialect), quotedColumn[test.dialect], test.change)
+			got, err := roundingscan.Condition(test.dialect, quotedColumn[test.dialect], test.change)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
 		})
 	}
+}
+
+// roundTrips are the changes whose loss shows when the converted value is read back
+// in the type the column holds: a number under a floating-point type and a
+// timestamp under a date. Each engine reads the value back in its own domain:
+// PostgreSQL in the held type with no size, MySQL and SQL Server an integer as a
+// decimal wide enough for the float, ClickHouse in the held type with its
+// arguments.
+var roundTrips = []struct {
+	name    string
+	dialect string
+	change  roundingscan.Change
+	want    string
+}{
+	{"PostgreSQL a decimal under double precision", "postgres",
+		roundingscan.Change{HeldType: "numeric(20,9)", DeclaredType: "double precision"},
+		`CAST("c" AS numeric) IS DISTINCT FROM CAST(CAST("c" AS double precision) AS numeric)`},
+	{"PostgreSQL bigint under double precision", "postgres",
+		roundingscan.Change{HeldType: "bigint", DeclaredType: "double precision"},
+		`CAST("c" AS bigint) IS DISTINCT FROM CAST(CAST("c" AS double precision) AS bigint)`},
+	{"PostgreSQL a timestamp under a date", "postgres",
+		roundingscan.Change{HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
+		`CAST("c" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST("c" AS date) AS timestamp without time zone)`},
+	{"CockroachDB a decimal under FLOAT8", "cockroachdb",
+		roundingscan.Change{HeldType: "DECIMAL(20,9)", DeclaredType: "FLOAT8"},
+		`CAST("c" AS DECIMAL) IS DISTINCT FROM CAST(CAST("c" AS FLOAT8) AS DECIMAL)`},
+	{"YugabyteDB a timestamp under a date", "yugabytedb",
+		roundingscan.Change{HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
+		`CAST("c" AS timestamp without time zone) IS DISTINCT FROM CAST(CAST("c" AS date) AS timestamp without time zone)`},
+	{"MySQL a decimal under DOUBLE", "mysql",
+		roundingscan.Change{HeldType: "decimal(20,9)", DeclaredType: "DOUBLE"},
+		"`c` <> CAST(CAST(`c` AS DOUBLE) AS DECIMAL(20,9))"},
+	{"MySQL an unsigned bigint under DOUBLE PRECISION", "mysql",
+		roundingscan.Change{HeldType: "bigint unsigned", DeclaredType: "DOUBLE PRECISION"},
+		"`c` <> CAST(CAST(`c` AS DOUBLE) AS DECIMAL(65,0))"},
+	{"MySQL an integer under FLOAT with a precision", "mysql",
+		roundingscan.Change{HeldType: "int", DeclaredType: "FLOAT(10)"},
+		"`c` <> CAST(CAST(`c` AS FLOAT) AS DECIMAL(65,0))"},
+	{"MySQL a datetime under a date", "mysql",
+		roundingscan.Change{HeldType: "datetime(6)", DeclaredType: "DATE", Temporal: true},
+		"`c` <> CAST(CAST(`c` AS DATE) AS DATETIME(6))"},
+	{"MariaDB a timestamp under a date", "mariadb",
+		roundingscan.Change{HeldType: "timestamp(6)", DeclaredType: "date", Temporal: true},
+		"`c` <> CAST(CAST(`c` AS date) AS DATETIME(6))"},
+	{"SQL Server bigint under real", "sqlserver",
+		roundingscan.Change{HeldType: "BIGINT", DeclaredType: "REAL"},
+		"CAST([c] AS decimal(38,0)) <> CAST(CAST([c] AS REAL) AS decimal(38,0))"},
+	{"SQL Server money under float", "sqlserver",
+		roundingscan.Change{HeldType: "MONEY", DeclaredType: "FLOAT"},
+		"CAST([c] AS decimal(19,4)) <> CAST(CAST([c] AS FLOAT) AS decimal(19,4))"},
+	{"SQL Server a decimal under float", "sqlserver",
+		roundingscan.Change{HeldType: "DECIMAL(20,9)", DeclaredType: "FLOAT"},
+		"CAST([c] AS decimal(20,9)) <> CAST(CAST([c] AS FLOAT) AS decimal(20,9))"},
+	{"SQL Server a datetime under a date", "sqlserver",
+		roundingscan.Change{HeldType: "DATETIME", DeclaredType: "DATE", Temporal: true},
+		"CAST([c] AS datetime2(7)) <> CAST(CAST([c] AS DATE) AS datetime2(7))"},
+	{"ClickHouse a decimal under Float64", "clickhouse",
+		roundingscan.Change{HeldType: "Decimal(20, 9)", DeclaredType: "Float64"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Float64) AS Decimal(20, 9))"},
+	{"ClickHouse Int64 under Float64", "clickhouse",
+		roundingscan.Change{HeldType: "Int64", DeclaredType: "Float64"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Float64) AS Int64)"},
+	{"ClickHouse a DateTime64 under a date", "clickhouse",
+		roundingscan.Change{HeldType: "DateTime64(6, 'UTC')", DeclaredType: "Date", Temporal: true},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Date) AS DateTime64(6, 'UTC'))"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the
@@ -134,12 +188,13 @@ func TestCondition_FailurePath(t *testing.T) {
 		{"Oracle fractional seconds", "oracle", roundingscan.Change{HeldType: "TIMESTAMP(6)", DeclaredType: "TIMESTAMP(0)", Temporal: true}},
 		{"SQLite a scale", "sqlite", roundingscan.Change{HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
 		{"SQLite fractional seconds", "sqlite", roundingscan.Change{HeldType: "datetime", DeclaredType: "datetime", Temporal: true}},
+		{"Oracle a number under a float", "oracle", roundingscan.Change{HeldType: "NUMBER(20,9)", DeclaredType: "BINARY_DOUBLE"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := roundingscan.Condition(rulesOf(c, test.dialect), quotedColumn[test.dialect], test.change)
+			got, err := roundingscan.Condition(test.dialect, quotedColumn[test.dialect], test.change)
 
 			c.Assert(err, qt.ErrorMatches, "no condition reads the values of such a change")
 			c.Assert(got, qt.Equals, "")
@@ -170,7 +225,7 @@ func TestCondition_RefusesASpellingOutsideTheTypeGrammar(t *testing.T) {
 			c := qt.New(t)
 			change := roundingscan.Change{HeldType: "DECIMAL(8,3)", DeclaredType: declared}
 
-			got, err := roundingscan.Condition(rulesOf(c, "sqlserver"), "[c]", change)
+			got, err := roundingscan.Condition("sqlserver", "[c]", change)
 
 			c.Assert(err, qt.ErrorIs, roundingscan.ErrNotAType)
 			c.Assert(got, qt.Equals, "")
@@ -245,6 +300,9 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"SQL Server money", "sqlserver", roundingscan.Change{Table: "prices", Column: "cash", HeldType: "MONEY", DeclaredType: "DECIMAL(12,1)"}},
 		{"SQL Server an offset dropped", "sqlserver", roundingscan.Change{Table: "prices", Column: "local", HeldType: "DATETIMEOFFSET", DeclaredType: "DATETIME2(0)", Temporal: true}},
 		{"ClickHouse a time zone", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime64(6, 'UTC')", DeclaredType: "DateTime64(3, 'UTC')", Temporal: true}},
+		{"PostgreSQL a decimal under a float", "postgres", roundingscan.Change{Table: "public.prices", Column: "amount", HeldType: "numeric(20,9)", DeclaredType: "double precision"}},
+		{"MySQL a datetime under a date", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DATE", Temporal: true}},
+		{"SQL Server an integer under real", "sqlserver", roundingscan.Change{Table: "prices", Column: "whole", HeldType: "INT", DeclaredType: "REAL"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -278,15 +336,19 @@ func TestCheck_FailurePath(t *testing.T) {
 		{"no held type", "postgres", roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "numeric(8,1)"},
 			`the held type is not a type spelling: ""`},
 		{"a scale raised", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,1)", DeclaredType: "numeric(8,3)"},
-			`numeric\(8,1\) under numeric\(8,3\) is not a change that keeps fewer digits after the point`},
+			`numeric\(8,1\) under numeric\(8,3\) is not a change that alters a stored value without an error`},
 		{"a text type", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(10)", DeclaredType: "integer"},
-			`varchar\(10\) under integer is not a change that keeps fewer digits after the point`},
+			`varchar\(10\) under integer is not a change that alters a stored value without an error`},
 		{"a decimal called temporal", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)", Temporal: true},
-			`numeric\(8,3\) under numeric\(8,1\) is not a change that keeps fewer digits after the point`},
+			`numeric\(8,3\) under numeric\(8,1\) converts a number, and the record says a temporal type`},
 		{"a temporal type called decimal", "postgres", roundingscan.Change{Table: "prices", Column: "at", HeldType: "timestamp(6)", DeclaredType: "timestamp(0)"},
-			`timestamp\(6\) under timestamp\(0\) is not a change that keeps fewer digits after the point`},
+			`timestamp\(6\) under timestamp\(0\) converts a temporal type, and the record says a number`},
 		{"an engine that reads no value", "oracle", roundingscan.Change{Table: "PRICES", Column: "AMOUNT", HeldType: "NUMBER(8,3)", DeclaredType: "NUMBER(8,1)"},
 			`dialect "oracle" reads no value of such a change`},
+		{"a float called temporal", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(20,9)", DeclaredType: "float8", Temporal: true},
+			`numeric\(20,9\) under float8 converts a number, and the record says a temporal type`},
+		{"a float that keeps every digit", "postgres", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(15,2)", DeclaredType: "float8"},
+			`numeric\(15,2\) under float8 is not a change that alters a stored value without an error`},
 		{"a dialect nobody registered", "nosuchdialect", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 			`dialect "nosuchdialect" is not registered`},
 	}
@@ -393,6 +455,8 @@ func TestChanges_ListsEveryScannableRoundingInDiffOrder(t *testing.T) {
 		{TableName: "events", ColumnsModified: []difftypes.ColumnDiff{
 			{ColumnName: "at", Changes: map[string]string{"type": "timestamp -> timestamp(3)"},
 				Rounding: &difftypes.Rounding{Temporal: true, HeldType: "timestamp(6) without time zone", DeclaredType: "timestamp(3)"}},
+			{ColumnName: "day", Changes: map[string]string{"type": "timestamp -> date"},
+				Rounding: &difftypes.Rounding{Temporal: true, HeldType: "timestamp(6) without time zone", DeclaredType: "date"}},
 		}},
 	}}
 
@@ -401,6 +465,7 @@ func TestChanges_ListsEveryScannableRoundingInDiffOrder(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []roundingscan.Change{
 		{Table: "public.prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 		{Table: "events", Column: "at", HeldType: "timestamp(6) without time zone", DeclaredType: "timestamp(3)", Temporal: true},
+		{Table: "events", Column: "day", HeldType: "timestamp(6) without time zone", DeclaredType: "date", Temporal: true},
 	})
 }
 

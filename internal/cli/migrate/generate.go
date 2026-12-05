@@ -98,8 +98,10 @@ neither creates nor drops anything else, so an object the migration history
 created and the desired schema does not own stays as it is. Selectors that
 select nothing are refused.
 
-A column type change that keeps fewer digits after the point, such as a lower
-decimal scale or fractional-second precision, is refused while a row of the
+A column type change that converts values without an error and changes them,
+such as a lower decimal scale or fractional-second precision, a decimal under a
+floating-point type with fewer significant digits, or a timestamp under a date,
+is refused while a row of the
 database the plan reads holds a value the server would round or cut. The up
 file then carries a "-- +ptah check kind=rounded-values" for each such column,
 which migrations up evaluates on the database the file runs on. Removing a

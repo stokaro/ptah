@@ -53,8 +53,10 @@ type CheckKind string
 
 // CheckKindRoundedValues is a check that no row holds a value the column type
 // change of its migration would round or cut: a decimal given a lower scale
-// or put under an integer, or a temporal column given a lower
-// fractional-second precision, which most servers convert without an error.
+// or put under an integer, a temporal column given a lower fractional-second
+// precision, a number put under a floating-point type that keeps fewer
+// significant digits, or a timestamp put under a date, which most servers
+// convert without an error.
 // `ptah migrations generate` writes one before each such change, and
 // [Migrator.WithValueRounding] waives them.
 const CheckKindRoundedValues CheckKind = "rounded-values"
@@ -300,8 +302,8 @@ func (e *CheckFailedError) Error() string {
 			how += ", or ask for the change with " + e.request
 		}
 		return fmt.Sprintf("%s %s for migration %d was not satisfied: the migration converts a column to a type that "+
-			"keeps fewer digits after the point while the table holds a value with more digits, which the server rounds "+
-			"or cuts without an error; %s (assert: %s)",
+			"keeps fewer digits or no time of day while the table holds a value the server would round or cut without "+
+			"an error; %s (assert: %s)",
 			kind, label, versionText{number: e.Version, label: e.versionLabel}, how, e.Assert)
 	}
 	return fmt.Sprintf("%s %s for migration %d was not satisfied (assert: %s)",

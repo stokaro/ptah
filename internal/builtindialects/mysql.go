@@ -649,9 +649,21 @@ func mysqlFamilyQuery() descriptor.Query {
 // so a timestamp is converted as a DATETIME of its digits and an integer as SIGNED or
 // UNSIGNED, which rounds a decimal as MODIFY COLUMN does. SERIAL is BIGINT UNSIGNED. A CAST in a SELECT cuts a value that overflows
 // the decimal with a warning where the strict ALTER fails, which counts the row too.
+//
+// A number under a floating-point type and a timestamp under a date are read back
+// in the type the column holds. Measured on MySQL 26.10 and MariaDB 12.3,
+// 1234567890.123456789 reads 1234567890.1234567 under DOUBLE, 16777217 reads
+// 16777216 under FLOAT, and a DATETIME keeps only its date under DATE, with
+// MySQL rounding the fraction first: '2024-01-01 23:59:59.5' becomes 2024-01-02.
+// An integer is read back as DECIMAL(65,0): MySQL refuses a DOUBLE above the
+// BIGINT range under SIGNED, and MariaDB cuts it to the largest BIGINT, which
+// would read the largest BIGINT as unchanged. MariaDB's CAST takes neither REAL
+// nor FLOAT(p), so REAL, which is DOUBLE without REAL_AS_FLOAT, is cast as
+// DOUBLE and FLOAT(p) as FLOAT, which counts a row FLOAT(p) above 24 keeps.
 var mysqlFamilyRounding = descriptor.Rounding{
-	Decimal:  "{column} <> CAST({column} AS {type})",
-	Temporal: "{column} <> CAST({column} AS {type})",
+	Decimal:   "{column} <> CAST({column} AS {type})",
+	Temporal:  "{column} <> CAST({column} AS {type})",
+	RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 	CastTypes: map[string]string{
 		"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
 		"bigint": "SIGNED", "serial": "UNSIGNED",
@@ -659,5 +671,13 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"int unsigned": "UNSIGNED", "integer unsigned": "UNSIGNED", "bigint unsigned": "UNSIGNED",
 		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
 		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
+		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
+	},
+	Domains: map[string]string{
+		"tinyint": "DECIMAL(65,0)", "smallint": "DECIMAL(65,0)", "mediumint": "DECIMAL(65,0)", "int": "DECIMAL(65,0)",
+		"integer": "DECIMAL(65,0)", "bigint": "DECIMAL(65,0)", "serial": "DECIMAL(65,0)",
+		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
+		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
+		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}",
 	},
 }

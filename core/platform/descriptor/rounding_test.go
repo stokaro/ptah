@@ -29,6 +29,10 @@ func TestNewRegistry_Rounding_HappyPath(t *testing.T) {
 			CastTypes: map[string]string{"int": "SIGNED", "timestamp": "DATETIME{args}"},
 			Domains:   map[string]string{"datetime": "datetime2(7)"},
 		}},
+		{name: "a round trip", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			Domains:   map[string]string{"decimal": "DECIMAL{args}"},
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,6 +69,11 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			name:     "a temporal condition with no type",
 			rounding: descriptor.Rounding{Temporal: "MICROSECOND({column}) <> 0"},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "MICROSECOND({column}) <> 0" for a temporal type has no {type}`,
+		},
+		{
+			name:     "a round trip with no held type",
+			rounding: descriptor.Rounding{RoundTrip: "{column} <> CAST({column} AS {type})"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> CAST({column} AS {type})" for a round trip has no {held}`,
 		},
 		{
 			name:     "a cast name in capitals",

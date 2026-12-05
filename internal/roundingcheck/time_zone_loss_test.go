@@ -23,5 +23,5 @@ func TestChecked_TimeZoneLossKeepsItsKindAndWarning(t *testing.T) {
 	c.Assert(checks[0].Assert, qt.Equals, `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" IS NOT NULL) THEN 0 ELSE 1 END`)
 	c.Assert(migrator.ValueRounding{}.Waives(checks[0]), qt.IsFalse)
 	c.Assert(migrator.ValueRounding{Allowed: true}.Waives(checks[0]), qt.IsTrue)
-	c.Assert(roundingcheck.Allowed([]roundingscan.Change{change}), qt.Contains, "the information loss was allowed when this file was generated, so no check reads the rows")
+	c.Assert(roundingcheck.Allowed("postgres", []roundingscan.Change{change}), qt.Contains, "the information loss was allowed when this file was generated, so no check reads the rows")
 }

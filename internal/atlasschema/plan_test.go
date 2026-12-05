@@ -378,7 +378,7 @@ func TestReadPlanFileValidatesContract(t *testing.T) {
 			name:     "rounding_that_keeps_every_digit",
 			contents: roundingPlan(`{"table":"prices","column":"amount","held_type":"DECIMAL(8,1)","declared_type":"DECIMAL(8,3)"}`),
 			want: `invalid plan file .*: plan rounding 1 is not a change the plan records: ` +
-				`DECIMAL\(8,1\) under DECIMAL\(8,3\) is not a change that keeps fewer digits after the point`,
+				`DECIMAL\(8,1\) under DECIMAL\(8,3\) is not a change that alters a stored value without an error`,
 		},
 		{
 			name:     "rounding_of_a_column_no_statement_names",

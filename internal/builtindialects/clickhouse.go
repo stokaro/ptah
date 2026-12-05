@@ -161,9 +161,22 @@ func clickHouse() descriptor.Dialect {
 		// CAST reads back what it stores. assumeNotNull lets the CAST read a NULL,
 		// which it refuses to convert to a type that is not Nullable; the comparison
 		// with the NULL is NULL, so the row is not counted.
+		//
+		// Measured on 26.11, a Decimal under Float64 and an integer under a float
+		// are stored as the nearest float, 1234567890.123456789 reading back
+		// 1234567890.123456768, and a DateTime64 under Date keeps its date, with
+		// 1969-12-31 23:59:59 stored as 2149-06-06. A round trip reads the value
+		// back in the type the column holds, with its arguments; an integer the
+		// float rounds past its range wraps there, which counts the row too.
 		Rounding: descriptor.Rounding{
-			Decimal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
-			Temporal: "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Decimal:   "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Temporal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
+			RoundTrip: "{column} != CAST(CAST(assumeNotNull({column}) AS {type}) AS {held})",
+			Domains: map[string]string{
+				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
+				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
+				"datetime": "DateTime{args}", "datetime64": "DateTime64{args}",
+			},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
