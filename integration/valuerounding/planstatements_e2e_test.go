@@ -442,6 +442,61 @@ const planTestCase = `test "plan" "narrow" {
 }
 `
 
+// TestCompatSchemaApplyReadsAConversionTheStatementsHideE2E applies an Atlas
+// plan another tool wrote that narrows amount in two schemas: in a.prices with
+// an ALTER TABLE, and in b.prices with one a DO block executes, which the
+// statements are not read for. The --to comparison finds both conversions, and
+// the one in b.prices is a column the statements' records do not name, since a
+// table's schema tells the two apart.
+//
+// Over a row the narrower type would round, the comparison's own read refuses
+// and names b.prices. Over rows it keeps, the conversion is held to the
+// statements, which make none in b.prices, so the plan is refused before it
+// runs: the conversion could not be read again before it runs. Matched without
+// the schema, or with the comparison's changes dropped, the second plan passes
+// the review unread and goes on to its rehearsal on the dev database.
+func TestCompatSchemaApplyReadsAConversionTheStatementsHideE2E(t *testing.T) {
+	desired := "CREATE SCHEMA a;\nCREATE SCHEMA b;\n" +
+		"CREATE TABLE a.prices (id int PRIMARY KEY, amount numeric(8,1));\n" +
+		"CREATE TABLE b.prices (id int PRIMARY KEY, amount numeric(8,1));\n"
+	rows := []struct {
+		name, held, refused string
+	}{
+		{"a row past the narrower type", "1234.567",
+			`column "amount" of table "b.prices" from numeric(8,3) to numeric(8,1), where 1 row holds`},
+		{"rows the narrower type keeps", "1.500",
+			`plan rounding 1 is not a change the plan records: no statement of the plan changes the type of column "amount" of table "b.prices"`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := postgresServer.scratch(c, "CREATE SCHEMA a", "CREATE SCHEMA b",
+				"CREATE TABLE a.prices (id int PRIMARY KEY, amount numeric(8,3))",
+				"CREATE TABLE b.prices (id int PRIMARY KEY, amount numeric(8,3))",
+				"INSERT INTO a.prices VALUES (1, 1.5)", "INSERT INTO b.prices VALUES (1, "+row.held+")")
+
+			applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+				atlasPlanArgs(c, target, atlasPlanHidingAConversion, desired)...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 1, outcome(applied))
+			c.Assert(applied.Stderr, qt.Contains, row.refused)
+			c.Assert(read(c, target, "SELECT amount::text FROM b.prices"), qt.Equals, row.held)
+		})
+	}
+}
+
+// atlasPlanHidingAConversion is an Atlas plan another tool wrote that narrows
+// a.prices.amount with an ALTER TABLE and b.prices.amount inside a DO block.
+const atlasPlanHidingAConversion = `plan "narrow" {
+  from      = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+  to        = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+  migration = <<-SQL
+  ALTER TABLE a.prices ALTER COLUMN amount TYPE numeric(8,1);
+  DO $$ BEGIN EXECUTE 'ALTER TABLE b.prices ALTER COLUMN amount TYPE numeric(8,1)'; END $$;
+  SQL
+}
+`
+
 // TestSchemaApplyReadsSQLEditedBeforeItRunsE2E applies a schema that adds a
 // column, with an editor that appends a statement narrowing amount, over a row
 // with digits past the narrower type. The plan converts no type, so its own
