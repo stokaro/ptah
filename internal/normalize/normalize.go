@@ -30,7 +30,9 @@ import (
 //
 //   - **MySQL/MariaDB**: TINYINT and TINYINT(1) are treated as BOOLEAN
 //   - **PostgreSQL**: SERIAL types are normalized to INTEGER for comparison
-//   - **Cross-platform**: Case-insensitive comparison with lowercase normalization
+//   - **Cross-platform**: Case-insensitive comparison with lowercase normalization,
+//     outside a string literal: a value of a MySQL ENUM or SET list keeps its
+//     case, since enum('OK') and enum('ok') hold different values
 //
 // # Example Usage
 //
@@ -57,7 +59,7 @@ import (
 // Returns a normalized type name suitable for cross-database comparison.
 func Type(typeName string) string {
 	// Convert to lowercase for case-insensitive comparison
-	typeName = strings.ToLower(typeName)
+	typeName = lowerOutsideLiterals(typeName)
 
 	// An array is not its element type, whatever the element folds to: a column
 	// that goes from `int` to `int[]` is a change. PostgreSQL keeps no dimensions
@@ -138,6 +140,37 @@ var typeFamilies = map[string]string{
 	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
 	"decimal": "decimal", "numeric": "decimal",
 	"interval": "interval",
+}
+
+// lowerOutsideLiterals is typeName in lower case, except inside a string
+// literal in single quotes, which keeps the case it is written in. A doubled
+// quote and a backslash escape inside a literal are part of it. The server
+// keeps a value of a MySQL ENUM or SET list as written: measured on MySQL
+// 26.10 and MariaDB 12.3, MODIFY COLUMN e enum('OK','x') over enum('ok','x')
+// changes the column, and a row holding ok then reads OK.
+func lowerOutsideLiterals(typeName string) string {
+	var lowered strings.Builder
+	lowered.Grow(len(typeName))
+	start, inside := 0, false
+	for i := 0; i < len(typeName); i++ {
+		switch {
+		case inside && typeName[i] == '\\':
+			i++
+		case typeName[i] != '\'':
+		case inside:
+			lowered.WriteString(typeName[start : i+1])
+			start, inside = i+1, false
+		default:
+			lowered.WriteString(strings.ToLower(typeName[start:i]))
+			start, inside = i, true
+		}
+	}
+	if inside {
+		lowered.WriteString(typeName[start:])
+	} else {
+		lowered.WriteString(strings.ToLower(typeName[start:]))
+	}
+	return lowered.String()
 }
 
 // typeFamily folds a lowercase type name onto its family, or returns it as it is.

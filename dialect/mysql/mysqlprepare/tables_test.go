@@ -163,6 +163,62 @@ func TestPrepareTables_NamesTheStoredBinaryTypes(t *testing.T) {
 	}
 }
 
+// TestPrepareTables_NamesTheCatalogSpellingOfAList names the type the catalog
+// reports for an ENUM or SET column declared in another spelling, such as the
+// one an Atlas HCL schema writes. A list declared in the catalog's spelling,
+// and one followed by an attribute the spelling does not read, are stored as
+// declared.
+func TestPrepareTables_NamesTheCatalogSpellingOfAList(t *testing.T) {
+	for _, target := range []string{"mysql", "mariadb"} {
+		t.Run(target, func(t *testing.T) {
+			c := qt.New(t)
+			fields := []schemamodel.Field{
+				{Name: "hcl", Type: `enum("ok","x")`},
+				{Name: "spaced", Type: "SET('a', 'b')"},
+				{Name: "quoted", Type: `ENUM("it's", 'e\\f')`},
+				{Name: "catalog", Type: "enum('ok','x')"},
+				{Name: "attribute", Type: "enum('ok', 'x') NOT NULL"},
+			}
+
+			table := prepared(c, target, charsetTable("utf8mb4", ""), fields, nil)
+
+			c.Assert(table.StoredTypes, qt.DeepEquals, map[string]string{
+				"hcl":    "enum('ok','x')",
+				"spaced": "set('a','b')",
+				"quoted": `enum('it''s','e\\f')`,
+			})
+		})
+	}
+}
+
+// TestPrepareTables_ResolvesTheCollationAListNames resolves the collation of
+// an ENUM or SET column from what its declared type names after the list: the
+// collation, or else the default of the character set. The type is stored as
+// the list alone. A character set the read does not report resolves nothing.
+func TestPrepareTables_ResolvesTheCollationAListNames(t *testing.T) {
+	c := qt.New(t)
+	fields := []schemamodel.Field{
+		{Name: "charset", Type: "ENUM('ok', 'x') CHARACTER SET latin1"},
+		{Name: "collation", Type: "SET('a') COLLATE utf8mb4_bin"},
+		{Name: "both", Type: "enum('a') CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci"},
+		{Name: "unreported", Type: "enum('a') CHARACTER SET ascii"},
+	}
+
+	table := prepared(c, "mysql", charsetTable("utf8mb4", "utf8mb4_0900_ai_ci"), fields, nil)
+
+	c.Assert(table.InheritedCollations, qt.DeepEquals, map[string]string{
+		"charset":   "latin1_swedish_ci",
+		"collation": "utf8mb4_bin",
+		"both":      "utf8mb4_unicode_ci",
+	})
+	c.Assert(table.StoredTypes, qt.DeepEquals, map[string]string{
+		"charset":    "enum('ok','x')",
+		"collation":  "set('a')",
+		"both":       "enum('a')",
+		"unreported": "enum('a')",
+	})
+}
+
 // TestPrepareTables_ReadsWhatTheServerAliasNames resolves utf8 through the
 // alias the read reports, and through the target descriptor's where the read
 // reports none.

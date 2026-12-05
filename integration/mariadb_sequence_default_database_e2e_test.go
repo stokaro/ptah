@@ -4,15 +4,19 @@ package integration_test
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/sqlident"
 )
 
 // sequenceDefaultMigrations are, one version each, a sequence and a table
@@ -133,4 +137,81 @@ func TestSchemaApplySequenceDefaultConvergesE2E(t *testing.T) {
 	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 	c.Assert(scratch.drawnKey(c, targetName), qt.Equals, 1)
+}
+
+// qualifiedSequenceDefaultsHCL declares, in the database {app}, the sequence
+// s and the table t3 whose column a reads s qualified with {app} and whose
+// column b reads the sequence s2 of the database {crm}.
+const qualifiedSequenceDefaultsHCL = `schema "{app}" {}
+sequence "s" {
+  schema = schema.{app}
+}
+table "t3" {
+  schema = schema.{app}
+  column "id" {
+    type = int
+  }
+  column "a" {
+    type    = bigint
+    null    = true
+    default = sql("NEXTVAL({app}.s)")
+  }
+  column "b" {
+    type    = bigint
+    null    = true
+    default = sql("NEXTVAL({crm}.s2)")
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`
+
+// TestSchemaApplyQualifiedSequenceDefaultConvergesE2E applies a table whose
+// defaults read one sequence qualified with the table's own database and one
+// of another database, then plans it again, over a URL naming the database
+// and over one naming the whole server. MariaDB stores both qualified and
+// quoted, nextval(`app`.`s`), and a read of one database takes its own name
+// off; each spelling is the declared reference, so the second plan is empty
+// and each default draws from the sequence it names. Compared as written, the
+// plan modified both columns again on every apply.
+func TestSchemaApplyQualifiedSequenceDefaultConvergesE2E(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		wholeServer bool
+	}{
+		{name: "one database"},
+		{name: "a whole server", wholeServer: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, dbtarget.MariaDBAdmin)
+			crm, _ := scratch.builtAs(c, "seq_crm", "CREATE SEQUENCE s2 START WITH 500;")
+			app, url := scratch.database(c, "seq_app")
+			server, err := atlasurl.WithDatabaseName(scratch.adminURL, "")
+			c.Assert(err, qt.IsNil)
+			target := map[bool]string{false: url, true: server}[test.wholeServer]
+			file := writeDeclaredSchemaFile(c, "schema.hcl", strings.NewReplacer("{app}", app, "{crm}", crm).Replace(qualifiedSequenceDefaultsHCL))
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			apply := []string{"schema", "apply", "-u", target, "-s", app, "--to", "file://" + filepath.ToSlash(file)}
+
+			applied := clirun.Run(c, clirun.Compat, options, append(apply, "--auto-approve")...)
+			planned := clirun.Run(c, clirun.Compat, options, append(apply, "--dry-run")...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made", historyComment(planned))
+			var drawn string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(),
+				"SELECT (SELECT GROUP_CONCAT(COLUMN_DEFAULT ORDER BY COLUMN_NAME SEPARATOR ' ') FROM information_schema.COLUMNS "+
+					"WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 't3' AND COLUMN_NAME IN ('a', 'b'))", app,
+			).Scan(&drawn), qt.IsNil)
+			c.Assert(drawn, qt.Equals, "nextval(`"+app+"`.`s`) nextval(`"+crm+"`.`s2`)")
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t3 (id) VALUES (1)", sqlident.Quote("mariadb", app)))
+			c.Assert(err, qt.IsNil)
+			c.Assert(scratch.admin.QueryRowContext(c.Context(),
+				"SELECT CONCAT(a, ' ', b) FROM `"+app+"`.t3 WHERE id = 1").Scan(&drawn), qt.IsNil)
+			c.Assert(drawn, qt.Equals, "1 500")
+		})
+	}
 }

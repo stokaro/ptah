@@ -1038,8 +1038,8 @@ func materializedViewDefinitions(
 // schema, and reading it as one made an unchanged declaration report drift.
 func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchema string) bool {
 	desired := normalizeSQLBody(generatedBody, dialect)
-	if canonicalizeNormalizedSQLBody(desired, dialect) ==
-		normalizeSQLBodyPreservingQualifiers(databaseBody, dialect) {
+	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
+	if canonical == normalizeSQLBodyPreservingQualifiers(databaseBody, dialect) {
 		return true
 	}
 
@@ -1047,13 +1047,15 @@ func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchem
 	if bodyQualifiesRelation(desired, quoting) {
 		return false
 	}
-	return canonicalizeNormalizedSQLBody(desired, dialect) ==
-		normalizeSQLBodyStrippingQualifiers(
-			databaseBody,
-			dialect,
-			databaseSchema,
-			singlePartQualifierNames(desired, quoting),
-		)
+	// The qualifiers the declaration wrote are kept on both sides, and so are
+	// those of the columns a folded USING list joins. The fold writes such a
+	// column with the relation the server reads it from, `SELECT id FROM t
+	// LEFT JOIN u USING (id)` as select t.id ... on t.id = u.id, and the
+	// relation is the query: a readback of select u.id over the same join
+	// returns NULL where u has no row.
+	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
+	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, quoting), dialect) ==
+		normalizeSQLBodyStrippingQualifiers(databaseBody, dialect, databaseSchema, kept)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body
@@ -1132,11 +1134,11 @@ func normalizeSQLBodyPreservingQualifiers(body, dialect string) string {
 
 func normalizeSQLBodyStrippingQualifiers(
 	body, dialect, schema string,
-	authored map[string]struct{},
+	kept keptQualifiers,
 ) string {
 	quoting := normalize.QuotingOf(dialect)
 	return canonicalizeNormalizedSQLBody(
-		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, authored, quoting),
+		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, kept, quoting),
 		dialect,
 	)
 }
@@ -1159,17 +1161,25 @@ func normalizeSQLBody(body, dialect string) string {
 }
 
 func canonicalizeNormalizedSQLBody(body, dialect string) string {
+	canonical, _ := canonicalizeNormalizedSQLBodyReading(body, dialect)
+	return canonical
+}
+
+// canonicalizeNormalizedSQLBodyReading is [canonicalizeNormalizedSQLBody], and
+// the [joinedColumns] of the USING lists its join fold reads.
+func canonicalizeNormalizedSQLBodyReading(body, dialect string) (string, joinedColumns) {
 	quoting := normalize.QuotingOf(dialect)
 	body = stripDefaultColumnAliases(body, quoting)
 	// The joins are folded before a comparison loses its parentheses, which
 	// would leave on(a = b) as ona = b.
-	body = collapseWhitespaceOutsideQuotedSQL(foldViewJoins(body, dialect), quoting)
+	folded, joined := foldViewJoins(body, dialect)
+	body = collapseWhitespaceOutsideQuotedSQL(folded, quoting)
 	body = stripSimpleComparisonParentheses(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	if comparisonOf(dialect).ViewPredicatesAsIntegers {
 		body = normalizeMySQLBooleanViewPredicates(body, quoting)
 	}
-	return strings.TrimSpace(body)
+	return strings.TrimSpace(body), joined
 }
 
 func normalizeMySQLBooleanViewPredicates(body string, quoting normalize.Quoting) string {

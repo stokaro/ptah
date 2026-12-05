@@ -213,6 +213,12 @@ type table struct {
 	// De Morgan's laws, and NOT over NOT over a truth value as that value. The
 	// key writes NOT that way too, and ! as NOT.
 	pushesNot bool
+	// qualifiedNames reports that a name may be qualified, db.s or
+	// `db`.`s`, each part a name whether it is quoted or not: the key writes
+	// every part quoted. MariaDB 12.3 stores DEFAULT NEXTVAL(db.s) as
+	// nextval(`db`.`s`). A qualified name followed by a parenthesis, a call of
+	// a routine in another database, is not read.
+	qualifiedNames bool
 	// associative holds the binary operators the key writes without
 	// parentheses around a right operand of the same operator: a AND (b AND
 	// c) is a AND b AND c.
@@ -286,7 +292,8 @@ var schemes = map[string]*table{
 		// and NOT NOT (a = 1) as a = 1. MySQL stores NOT (c LIKE 'x') as
 		// not((c like 'x')) where MariaDB stores c NOT LIKE 'x', and both
 		// store NOT (a <=> 1) with the NOT.
-		pushesNot: true,
+		pushesNot:      true,
+		qualifiedNames: true,
 		// Both store a AND b AND c, with AND, OR and XOR each joining all its
 		// operands at one level.
 		associative: wordSet("AND", "OR", "XOR"),
@@ -503,6 +510,7 @@ const (
 	kindComma
 	kindOpenBracket
 	kindCloseBracket
+	kindDot
 )
 
 type token struct {
@@ -596,6 +604,10 @@ func (r *tokens) add(tok lexer.Token) bool {
 		r.wordEnd = tok.End
 		return ok
 	case lexer.TokenOperator:
+		if tok.Value == "." && r.table.qualifiedNames {
+			r.list = append(r.list, token{kind: kindDot})
+			return true
+		}
 		next, ok := punctuation(tok.Value)
 		r.list = append(r.list, next)
 		return ok
@@ -1853,11 +1865,17 @@ func (r *reader) primary() (operation, bool) {
 	case kindLiteral:
 		return atomOperation(tok.text), true
 	case kindName:
+		if next, more := r.peek(); more && next.kind == kindDot {
+			return r.qualifiedName(tok.text)
+		}
 		if next, more := r.peek(); more && next.kind == kindOpen {
 			return operation{}, false
 		}
 		return atomOperation(quoteName(tok.text)), true
 	case kindWord:
+		if next, more := r.peek(); more && next.kind == kindDot {
+			return r.qualifiedName(tok.text)
+		}
 		return r.word(tok.text)
 	case kindOpen:
 		return r.group()
@@ -1873,6 +1891,26 @@ func (r *reader) primary() (operation, bool) {
 	default:
 		return operation{}, false
 	}
+}
+
+// qualifiedName reads the parts of a name qualified with a dot after its first
+// part, first, which the reader has consumed, on a table that reads
+// [table.qualifiedNames]. Each part is a name, quoted or not. A qualified name
+// followed by a parenthesis is not read.
+func (r *reader) qualifiedName(first string) (operation, bool) {
+	parts := []string{quoteName(first)}
+	for r.consume(kindDot) {
+		part, more := r.peek()
+		if !more || (part.kind != kindName && part.kind != kindWord) {
+			return operation{}, false
+		}
+		r.pos++
+		parts = append(parts, quoteName(part.text))
+	}
+	if next, more := r.peek(); more && next.kind == kindOpen {
+		return operation{}, false
+	}
+	return atomOperation(strings.Join(parts, ".")), true
 }
 
 // group reads what follows an opening parenthesis the reader has consumed: a

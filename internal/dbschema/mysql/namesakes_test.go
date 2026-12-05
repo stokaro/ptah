@@ -39,7 +39,7 @@ func (s namesakeServer) answer(query string, args []driver.NamedValue) (dbtest.Q
 			result.Rows = append(result.Rows, []driver.Value{database, "utf8mb4", "utf8mb4_0900_ai_ci"})
 		}
 		return result, nil
-	case strings.Contains(query, "TABLE_TYPE = 'BASE TABLE'"):
+	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		result := dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"}}
 		for _, table := range s.tables[args[0].Value.(string)] {
 			result.Rows = append(result.Rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})

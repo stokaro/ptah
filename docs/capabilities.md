@@ -150,6 +150,7 @@ so typos fail fast. Current registry:
 | `external_data_source_secret_paths` | an external data source names a credential by a YDB secret's path, PASSWORD_SECRET_PATH (YDB 25.4 and later) |
 | `external_data_sources` | Ptah declares, reads and plans YDB external data sources and external tables (behind a flag on every YDB line) |
 | `external_object_replace` | CREATE OR REPLACE replaces an external data source or table in one statement (behind a flag on every YDB line) |
+| `external_routine_languages` | a routine may be written in a language other than SQL, JavaScript on MySQL (8.4+) |
 | `foreign_key_delete_column_list` | a column list on ON DELETE SET NULL or SET DEFAULT, limiting the action to those columns (PostgreSQL 15+ and YugabyteDB 2025+ only) |
 | `foreign_key_match_full` | MATCH FULL on a foreign key, recorded by the server (the PostgreSQL family and MySQL; MariaDB and SQLite drop it) |
 | `foreign_key_match_partial` | MATCH PARTIAL on a foreign key, recorded by the server (MySQL, which does not enforce it) |
@@ -387,6 +388,7 @@ set that names no mode at all, which only a hand-built set produces and
 | `external_data_source_secret_paths` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `external_data_sources` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `external_object_replace` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `external_routine_languages` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `foreign_key_delete_column_list` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `foreign_key_match_full` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `foreign_key_match_partial` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -1239,9 +1241,12 @@ file, exactly as any other command reaching the same URL would.
   plan replaces a routine by DROP and CREATE, not the dialect.
 
   What is generated also depends on the declared `language`, not on the target
-  alone. MySQL and MariaDB run exactly one routine language, SQL, so a function
-  declared `language="plpgsql"` is PostgreSQL procedural code that no envelope
-  makes runnable there — `RETURNS VOID ... BEGIN PERFORM set_config(...); END;`
+  alone. MariaDB runs one routine language, SQL, and MySQL runs SQL and
+  JavaScript, as the `ExternalLanguages` of its descriptor's routine grammar
+  state. A server older than MySQL 8.4 refuses the `LANGUAGE` clause, and
+  `external_routine_languages` refuses such a routine there before the plan
+  runs. A function declared `language="plpgsql"` is PostgreSQL procedural code
+  that no envelope makes runnable on either — `RETURNS VOID ... BEGIN PERFORM set_config(...); END;`
   is Error 1064 on MySQL 26.7.0 at the return type, before the body is parsed.
   Such a declaration gets a named skip comment. A function whose body the target
   can run still gets real DDL. That distinction is the point: skipping every

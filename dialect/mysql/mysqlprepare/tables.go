@@ -28,13 +28,17 @@ type Service struct{}
 // [schemapreparation.Table.DefaultCollation] set where the declaration leaves
 // the collation to the server and the server's defaults decide it, and
 // [schemapreparation.Table.StoredTypes] set for each character column of the
-// binary character set, which the server stores as a binary type.
+// binary character set, which the server stores as a binary type, and for each
+// ENUM or SET column whose type the catalog spells another way, such as
+// enum('a','b') for a declared ENUM("a", "b").
 //
 // A table's default collation is the one it names, or the default collation of
 // the character set it names. A column of a type that holds a collation, which
 // names none, takes the default collation of the character set it names, the
-// national character set for NCHAR, or else the table's default collation. A
-// table that names neither leaves its columns and itself unresolved: the
+// national character set for NCHAR, or else the table's default collation; an
+// ENUM or SET type takes the collation or the character set it names after its
+// list first, such as utf8mb4_bin for SET('a') COLLATE utf8mb4_bin. A table
+// that names neither leaves its columns and itself unresolved: the
 // database's default decides them, and the comparison does not compare them.
 // Only MySQL and MariaDB are accepted; cancellation returns no result.
 func (Service) PrepareTables(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {

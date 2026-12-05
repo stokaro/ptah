@@ -145,6 +145,11 @@ type TableContext struct {
 	// database compared, which [TablesAndColumnsWithTableContext] sets. Its
 	// keys are the character sets a change of collation can name.
 	charsetDefaults map[string]string
+	// currentDatabase is [catalog.Database.CurrentDatabase] of the database
+	// compared, which [TablesAndColumnsWithTableContext] sets: the database a
+	// read of one MySQL or MariaDB database names its tables in, with no
+	// schema of their own.
+	currentDatabase string
 }
 
 // TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
@@ -174,6 +179,7 @@ func TablesAndColumnsWithTableContext(
 	}
 	uniqueness := readColumnUniqueness(desired, database, dialect, semantics)
 	spellings.charsetAliases = database.CharsetAliases
+	spellings.currentDatabase = database.CurrentDatabase
 	spellings.charsetDefaults = database.CharsetDefaultCollations
 
 	// Find added and removed tables.
