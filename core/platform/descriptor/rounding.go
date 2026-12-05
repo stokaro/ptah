@@ -50,7 +50,8 @@ type Rounding struct {
 	// engine whose array columns a plan reads. A change of an array whose
 	// elements lose a time zone or an offset counts each row where it holds,
 	// and every other change of an array is read with RoundTrip. Empty: no
-	// change of an array is read.
+	// change of an array is read, and a run that converts one warns that it
+	// converts the values unread.
 	Arrays string `json:"arrays,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement
