@@ -158,3 +158,43 @@ CREATE SQL SECURITY INVOKER VIEW v AS SELECT t.a FROM t LEFT JOIN u USING (id) W
 		})
 	}
 }
+
+// TestSchemaApplyViewReadsAnAliasNamedForAUsingColumnE2E applies a view that
+// groups by the left relation's column of a USING list, then a file whose
+// select list names another expression after that column and groups by the
+// name. Both servers read such a GROUP BY as the alias, so the second file
+// asks other rows and the apply replaces the view. Qualified as the column,
+// the two read alike, the apply reports the schema synced and the view keeps
+// one row per row of t.
+func TestSchemaApplyViewReadsAnAliasNamedForAUsingColumnE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "view_using_alias")
+			const tables = "CREATE TABLE t (id int PRIMARY KEY, a int);\nCREATE TABLE u (id int PRIMARY KEY, b int);\n"
+			dir := c.TempDir()
+			column := filepath.Join(dir, "column.sql")
+			c.Assert(os.WriteFile(column, []byte(tables+
+				"CREATE SQL SECURITY INVOKER VIEW v AS SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY t.id, u.b;\n"), 0o600), qt.IsNil)
+			alias := filepath.Join(dir, "alias.sql")
+			c.Assert(os.WriteFile(alias, []byte(tables+
+				"CREATE SQL SECURITY INVOKER VIEW v AS SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b;\n"), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", column, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", alias, "--auto-approve")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			database := sqlident.Quote("mysql", name)
+			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, 0), (2, 0), (3, 0)", database))
+			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.u VALUES (1, 4)", database))
+			c.Assert(err, qt.IsNil)
+			var rows int
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT COUNT(*) FROM %s.v", database)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, 2)
+		})
+	}
+}

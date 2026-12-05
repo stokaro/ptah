@@ -42,6 +42,9 @@ import (
 //     of r in a RIGHT JOIN, and is written so wherever the query block reads
 //     it: `SELECT id FROM t LEFT JOIN u USING (id) WHERE id IS NULL` is
 //     select t.id from t left join u on t.id = u.id where t.id is null.
+//     Where the select list names another expression after a column of the
+//     list, a GROUP BY, HAVING or ORDER BY that reads the name may read the
+//     alias instead, and the list is not read; see [aliasShadowsColumn].
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
@@ -391,10 +394,11 @@ func usingConditions(columns []string, left, right string) string {
 // relation: in its select list, its conditions, its GROUP BY, HAVING and
 // ORDER BY, and the functions it calls. A subquery is a block of its own and
 // is left as it is, and so is the list of any USING. It reports false where a
-// parenthesis is left open, as no server stores.
+// parenthesis is left open, as no server stores, and where
+// [aliasShadowsColumn] says a name may read an alias.
 func columnReferences(body string, tokens []lexer.Token, index int, columns []string, relation string) ([]bodyEdit, bool) {
 	low, high := queryBlock(tokens, index)
-	if low < 0 {
+	if low < 0 || aliasShadowsColumn(body, tokens, low, high, columns) {
 		return nil, false
 	}
 	var edits []bodyEdit
@@ -452,6 +456,98 @@ func queryBlock(tokens []lexer.Token, index int) (low, high int) {
 		}
 	}
 	return low, high
+}
+
+// aliasShadowsColumn reports whether the query block from low to before high
+// gives an expression of its select list the name of one of columns, and reads
+// that name without a relation in or after its first GROUP BY, HAVING or ORDER
+// BY. There the name may read the alias rather than the column: measured on
+// MySQL 26.10 and MariaDB 12.3, `SELECT u.b AS id FROM t LEFT JOIN u USING
+// (id) GROUP BY id, u.b` is stored as group by id on MySQL and group by u.b on
+// MariaDB, `ORDER BY id` as order by u.b on both, and `SUM(t.a) AS id ...
+// HAVING id > 1` as having id > 1 on both. Qualified as the column, each would
+// read as a view that groups, filters or orders by t.id, which returns other
+// rows, so the USING list is left as written and the view is planned again.
+// An alias of the column itself, `t.id AS id`, is gone before the fold reads
+// the body (stripDefaultColumnAliases), so it counts as no alias.
+func aliasShadowsColumn(body string, tokens []lexer.Token, low, high int, columns []string) bool {
+	items, end := selectItems(tokens, low, high)
+	var aliases []string
+	for _, item := range items {
+		alias, ok := itemAlias(tokens, item)
+		if !ok {
+			continue
+		}
+		name := body[tokens[alias].Start:tokens[alias].End]
+		for _, column := range columns {
+			if strings.EqualFold(name, column) {
+				aliases = append(aliases, column)
+			}
+		}
+	}
+	if len(aliases) == 0 {
+		return false
+	}
+	for i := end; i < high; i++ {
+		if isWord(tokens, i, "group", "order") && isWord(tokens, i+1, "by") || isWord(tokens, i, "having") {
+			for j := i; j < high; j++ {
+				if unqualifiedColumn(body, tokens, j, aliases) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// tokenRange is the tokens from start to before end.
+type tokenRange struct{ start, end int }
+
+// selectItems answers the expressions of the select list of the query block
+// from low to before high, each with its alias, and the index of the FROM
+// that ends the list, or high where none does. The words that may open a
+// select list, such as DISTINCT, belong to no expression.
+func selectItems(tokens []lexer.Token, low, high int) ([]tokenRange, int) {
+	start := low
+	for start < high && !isWord(tokens, start, "select") {
+		start++
+	}
+	start++
+	for start < high && isWord(tokens, start, "all", "distinct", "distinctrow", "high_priority", "straight_join",
+		"sql_small_result", "sql_big_result", "sql_buffer_result", "sql_no_cache", "sql_calc_found_rows") {
+		start++
+	}
+	var items []tokenRange
+	depth := 0
+	i := start
+	for ; i < high; i++ {
+		switch {
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			depth--
+		case depth == 0 && isOperator(tokens, i, ","):
+			items = append(items, tokenRange{start: start, end: i})
+			start = i + 1
+		}
+		if depth == 0 && isWord(tokens, i, "from") {
+			break
+		}
+	}
+	return append(items, tokenRange{start: start, end: i}), i
+}
+
+// itemAlias answers the alias that ends the select-list expression item, with
+// or without AS, and reports whether item has one: it holds an expression in
+// front of a name no dot touches.
+func itemAlias(tokens []lexer.Token, item tokenRange) (int, bool) {
+	alias := item.end - 1
+	expression := alias - item.start
+	if isWord(tokens, alias-1, "as") {
+		expression--
+	}
+	return alias, expression > 0 && isName(tokens, alias) && !isOperator(tokens, alias-1, ".")
 }
 
 // unqualifiedColumn reports whether the token at index reads one of columns

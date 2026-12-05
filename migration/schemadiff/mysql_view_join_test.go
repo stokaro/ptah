@@ -207,6 +207,56 @@ func TestMySQLViewJoin_KeepsDifferentQueries(t *testing.T) {
 			held: "select `t`.`id` AS `id` from ((`t` join `u` on((`t`.`id` = `u`.`id`))) " +
 				"join `w` on((`t`.`id` = `w`.`id`)))",
 		},
+		{
+			name: "a GROUP BY of an alias named for the USING column against one of the column", dialect: "mysql",
+			declared: "SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b",
+			held: "select `u`.`b` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) " +
+				"group by `t`.`id`,`u`.`b`",
+		},
+		{
+			name: "a GROUP BY of an alias named for the USING column against one of the column", dialect: "mariadb",
+			declared: "SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b",
+			held: "select `u`.`b` AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) " +
+				"group by `t`.`id`,`u`.`b`",
+		},
+		{
+			name: "an ORDER BY of an alias named for the USING column against one of the column", dialect: "mysql",
+			declared: "SELECT u.b AS id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			held:     "select `u`.`b` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) order by `t`.`id`",
+		},
+		{
+			name: "an ORDER BY of a bare alias of a call named for the USING column against one of the column", dialect: "mariadb",
+			declared: "SELECT IFNULL(u.b, 0) id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			held:     "select ifnull(`u`.`b`,0) AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) order by `t`.`id`",
+		},
+		{
+			name: "a HAVING of an alias named for the USING column against one of the column", dialect: "mysql",
+			declared: "SELECT sum(t.a) AS id FROM t LEFT JOIN u USING (id) GROUP BY t.id HAVING id > 1",
+			held: "select sum(`t`.`a`) AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) " +
+				"group by `t`.`id` having (`t`.`id` > 1)",
+		},
+		{
+			name: "an ORDER BY of the USING column under an alias of the left column against the right one", dialect: "mysql",
+			declared: "SELECT t.id AS id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			held:     "select `u`.`id` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) order by `u`.`id`",
+		},
+		{
+			name: "an ORDER BY of the USING column under an alias of the left column against the right one", dialect: "mariadb",
+			declared: "SELECT t.id AS id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			held:     "select `u`.`id` AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) order by `u`.`id`",
+		},
+		{
+			name: "a HAVING alone of an alias named for the USING column against one of the column", dialect: "mysql",
+			declared: "SELECT t.a AS id, id AS k FROM t LEFT JOIN u USING (id) HAVING id > 1",
+			held: "select `t`.`a` AS `id`,`t`.`id` AS `k` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) " +
+				"having (`t`.`id` > 1)",
+		},
+		{
+			name: "a HAVING of an alias after DISTINCT named for the USING column against one of the column", dialect: "mariadb",
+			declared: "SELECT DISTINCT sum(t.a) AS id FROM t LEFT JOIN u USING (id) GROUP BY t.id HAVING id > 1",
+			held: "select distinct sum(`t`.`a`) AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) " +
+				"group by `t`.`id` having `t`.`id` > 1",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -335,6 +385,36 @@ func TestMySQLViewJoin_MatchesARewrittenJoin(t *testing.T) {
 			declared: "SELECT id FROM t JOIN u USING (id) HAVING id > 0",
 			mysql:    "select `t`.`id` AS `id` from (`t` join `u` on((`t`.`id` = `u`.`id`))) having (`t`.`id` > 0)",
 			mariadb:  "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id`)) having `t`.`id` > 0",
+		},
+		{
+			name:     "an ORDER BY of the USING column under an alias of the column itself",
+			declared: "SELECT t.id AS id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			mysql:    "select `t`.`id` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) order by `t`.`id`",
+			mariadb:  "select `t`.`id` AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) order by `t`.`id`",
+		},
+		{
+			name:     "an ORDER BY of the USING column under an alias of the column itself, beside another column",
+			declared: "SELECT t.id AS id, u.b AS b FROM t LEFT JOIN u USING (id) ORDER BY id",
+			mysql:    "select `t`.`id` AS `id`,`u`.`b` AS `b` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) order by `t`.`id`",
+			mariadb:  "select `t`.`id` AS `id`,`u`.`b` AS `b` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) order by `t`.`id`",
+		},
+		{
+			name:     "an ORDER BY of the USING column after DISTINCT",
+			declared: "SELECT DISTINCT id FROM t LEFT JOIN u USING (id) ORDER BY id",
+			mysql:    "select distinct `t`.`id` AS `id` from (`t` left join `u` on((`t`.`id` = `u`.`id`))) order by `t`.`id`",
+			mariadb:  "select distinct `t`.`id` AS `id` from (`t` left join `u` on(`t`.`id` = `u`.`id`)) order by `t`.`id`",
+		},
+		{
+			name:     "a USING column a later union branch reads from another relation",
+			declared: "SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM w",
+			mysql:    "select `t`.`id` AS `id` from (`t` join `u` on((`t`.`id` = `u`.`id`))) union all select `w`.`id` AS `id` from `w`",
+			mariadb:  "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id`)) union all select `w`.`id` AS `id` from `w`",
+		},
+		{
+			name:     "a call named for the USING column",
+			declared: "SELECT YEAR(t.d) AS y FROM t JOIN u USING (year)",
+			mysql:    "select year(`t`.`d`) AS `y` from (`t` join `u` on((`t`.`year` = `u`.`year`)))",
+			mariadb:  "select year(`t`.`d`) AS `y` from (`t` join `u` on(`t`.`year` = `u`.`year`))",
 		},
 		{
 			name:     "a USING column after a subquery, named without its relation",

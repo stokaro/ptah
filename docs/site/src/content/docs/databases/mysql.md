@@ -1407,13 +1407,18 @@ way the server stores it:
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
-Two declarations still compare as another body, so the view is replaced on
-every apply. The first is a `USING` list after another join, as in
+Some declarations still compare as another body, so the view is replaced on
+every apply. One is a `USING` list after another join, as in
 `t JOIN u USING (id) JOIN w USING (id)`: the server qualifies the column
 with whichever table on the left holds it, and the view body does not say
-which one that is. The second is a `RIGHT JOIN` with a `USING` list on
+which one that is. Another is a `RIGHT JOIN` with a `USING` list on
 MySQL, which writes the right table's column first. MariaDB writes the left
-table's column first, and that form is read (stokaro/ptah#7042).
+table's column first, and that form is read (stokaro/ptah#7042). A third is a
+select list that names another expression after a column of the `USING` list
+and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
+`SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There the
+name may stand for the alias, and the two servers store it differently, so
+the list is not read.
 
 `migrations drift` and `migrations up --check-drift` replay the applied history in a
 shadow database and compare it with the target. A view, a routine, or on MariaDB a
