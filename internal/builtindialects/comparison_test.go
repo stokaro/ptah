@@ -36,6 +36,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		AutoIncrementFlag:              true,
 		DefaultGeneratedKind:           "VIRTUAL",
 		ServerDatabases:                true,
+		QualifiedSequenceReads:         true,
 	}
 	mariaDB := mysqlFamily
 	mariaDB.ColumnCheckDropByModify = true

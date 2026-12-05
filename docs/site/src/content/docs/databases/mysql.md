@@ -1329,7 +1329,12 @@ MariaDB stores a column default that reads a sequence with the database, as
 database off there too: the rollback creates the table drawing from the
 sequence of the database it runs in, and `ptah schema apply` of
 `DEFAULT NEXTVAL(s)` finds nothing to change on the next run. A default that
-reads another database's sequence keeps that database.
+reads another database's sequence keeps that database. A declared default
+compares by the sequence it reads, so `NEXTVAL(app.s)` and
+``NEXTVAL(`app`.`s`)`` are the stored reference too, through a URL that names
+the database and through one that names none. Through a URL that names none,
+a default that leaves its sequence unqualified fails to apply, because the
+statement runs with no database selected (stokaro/ptah#7037).
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the

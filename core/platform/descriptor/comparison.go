@@ -296,6 +296,12 @@ type Comparison struct {
 	// changed. Such a comparison requires the declaration to state its
 	// databases.
 	ServerDatabases bool `json:"server_databases,omitempty"`
+	// QualifiedSequenceReads reports that the catalog stores a column default
+	// that reads a sequence qualified by the sequence's schema,
+	// nextval(`app`.`s`), whichever way the declaration spelled it. A
+	// reference qualified by the schema that holds the column's table
+	// compares equal to the same reference unqualified.
+	QualifiedSequenceReads bool `json:"qualified_sequence_reads,omitempty"`
 	// NoTableComments reports that the server stores no comment on a table or
 	// on a column, as SQLite's CREATE TABLE has no place for one. A declared
 	// comment is lost when the table is created and the catalog reports none,
