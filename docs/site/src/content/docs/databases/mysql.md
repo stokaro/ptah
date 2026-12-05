@@ -840,6 +840,10 @@ unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING)
 A run whose `--exclude` or `--include` leaves the table out reads the rest of
 the database. The table, its rows and its history stay as they are.
 
+The community binary leaves such a table out of what it reads without a word,
+so `ptah-compat` is stricter here, deliberately. The measurement is under
+[A MariaDB system-versioned table](../../atlas/retained-divergences/#a-mariadb-system-versioned-table).
+
 ## A column default with an operator
 
 MySQL and MariaDB take an expression default only in parentheses. MySQL 26.10

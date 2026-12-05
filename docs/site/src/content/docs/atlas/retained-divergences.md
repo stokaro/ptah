@@ -2572,6 +2572,39 @@ to keep; exclude the whole table or database instead.
 **Evidence.** `integration/excludedschema/blocked_removal_e2e_test.go` and
 `integration/excludedschema/mysql_e2e_test.go`
 
+## A MariaDB system-versioned table
+
+**Type.** Deliberate divergence
+
+**Current boundary.** Ptah does not model MariaDB system versioning. A read of
+a database that holds a table created `WITH SYSTEM VERSIONING` refuses that
+table by name, so `schema inspect`, `schema diff` and `schema apply` exit `1`
+before anything is planned. `PTAH_ATLAS_STRICT_COMPAT=1` does not change this.
+A run that leaves the table out with `--exclude` reads the rest of the database,
+and the table keeps its rows and its history.
+
+Measured on 2026-12-05 against MariaDB 12.3.4, with the URL naming `app`, which
+holds the system-versioned table `sv` with one row and the base table `plain`.
+The file declares `plain` and `sv` as `CREATE TABLE` statements:
+
+| Command | Pinned community binary v1.4.0 | `ptah-compat` |
+| --- | --- | --- |
+| `schema inspect` | exit `0`, describes `plain` alone | exit `1`, `table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude` |
+| `schema apply --dry-run` with the file | exit `0`, plans `CREATE TABLE sv` | exit `1`, the same refusal |
+| `schema apply --auto-approve` with the file | exit `1`, `Error 1050 (42S01): Table 'sv' already exists` | exit `1`, the same refusal |
+| `schema inspect --exclude sv` | not run | exit `0`, describes `plain` |
+
+The binary leaves the table out of what it reads without a word. A description
+it writes lacks the table, so a database built from that description lacks the
+table and its history, and a plan for a file that declares the table creates
+it again and fails at apply. Refusing by name costs the run that keeps the
+table; `--exclude` restores the rest of it. No variable restores the silent
+omission, because the omission loses a table the database holds.
+
+**Evidence.** `integration/mariadb_system_versioned_table_e2e_test.go`
+
+**Tracking.** [`stokaro/ptah#6680`](https://github.com/stokaro/ptah/issues/6680)
+
 ## Not on this page
 
 `--to file://../schema.sql` and `--dir file://../dir` used to be refused as
