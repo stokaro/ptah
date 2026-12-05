@@ -234,6 +234,16 @@ var roundTrips = []struct {
 	{"ClickHouse a LowCardinality DateTime under a date", "clickhouse",
 		roundingscan.Change{HeldType: "LowCardinality(Nullable(DateTime))", DeclaredType: "LowCardinality(Nullable(Date))", Temporal: true},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS LowCardinality(Nullable(Date))) AS DateTime)"},
+	{"ClickHouse the values of a map", "clickhouse",
+		roundingscan.Change{HeldType: "Map(String, Decimal(8, 3))", DeclaredType: "Map(String, Decimal(8, 1))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Map(String, Decimal(8, 1))) AS Map(String, Decimal(8, 3)))"},
+	{"ClickHouse a named tuple, compared in the type it holds", "clickhouse",
+		roundingscan.Change{HeldType: "Tuple(a Nullable(Decimal(8, 3)), b FixedString(4))", DeclaredType: "Tuple(a Nullable(Decimal(8, 1)), b FixedString(4))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Tuple(a Nullable(Decimal(8, 1)), b FixedString(4))) AS " +
+			"Tuple(a Nullable(Decimal(8, 3)), b FixedString(4)))"},
+	{"ClickHouse an array of maps", "clickhouse",
+		roundingscan.Change{HeldType: "Array(Map(String, Decimal(8, 3)))", DeclaredType: "Array(Map(String, Decimal(8, 1)))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Array(Map(String, Decimal(8, 1)))) AS Array(Map(String, Decimal(8, 3))))"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the
@@ -250,6 +260,8 @@ func TestCondition_FailurePath(t *testing.T) {
 		{"SQLite fractional seconds", "sqlite", roundingscan.Change{HeldType: "datetime", DeclaredType: "datetime", Temporal: true}},
 		{"Oracle a number under a float", "oracle", roundingscan.Change{HeldType: "NUMBER(20,9)", DeclaredType: "BINARY_DOUBLE"}},
 		{"SQL Server an array spelling", "sqlserver", roundingscan.Change{HeldType: "decimal(8,3)[]", DeclaredType: "decimal(8,1)[]"}},
+		{"ClickHouse a type of a variant", "clickhouse",
+			roundingscan.Change{HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -377,6 +389,8 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"MySQL a datetime under a date", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DATE", Temporal: true}},
 		{"CockroachDB an array whose zone goes", "cockroachdb", roundingscan.Change{Table: "public.events", Column: "at", HeldType: "TIMESTAMPTZ[]", DeclaredType: "TIMESTAMP[]", Temporal: true}},
 		{"SQL Server an integer under real", "sqlserver", roundingscan.Change{Table: "prices", Column: "whole", HeldType: "INT", DeclaredType: "REAL"}},
+		{"ClickHouse the values of a map", "clickhouse", roundingscan.Change{Table: "prices", Column: "amounts", HeldType: "Map(String, Decimal(8, 3))", DeclaredType: "Map(String, Decimal(8, 1))"}},
+		{"ClickHouse an element of a tuple", "clickhouse", roundingscan.Change{Table: "prices", Column: "pair", HeldType: "Tuple(Decimal(8, 3), String)", DeclaredType: "Tuple(Decimal(8, 1), String)"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -427,6 +441,8 @@ func TestCheck_FailurePath(t *testing.T) {
 			`dialect "sqlserver" reads no value of such a change`},
 		{"a dialect nobody registered", "nosuchdialect", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 			`dialect "nosuchdialect" is not registered`},
+		{"a ClickHouse variant", "clickhouse", roundingscan.Change{Table: "prices", Column: "either", HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"},
+			`dialect "clickhouse" reads no value of such a change`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

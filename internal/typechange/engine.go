@@ -143,10 +143,13 @@ func (e Engine) resolvedInterval(clean string) (string, bool) {
 
 // floatBits is the mantissa of a floating-point type, as the engine reads a name it
 // spells its own way. MySQL's FLOAT(10,2) declares digits rather than bits and has no
-// answer here.
+// answer here. ClickHouse's BFloat16 keeps a Float32's range in eight bits of
+// mantissa: measured on 26.11, 1.2345 reads 1.234375 under it.
 func (e Engine) floatBits(s spec) (int, bool) {
-	const singleBits, doubleBits = 24, 53
+	const brainBits, singleBits, doubleBits = 8, 24, 53
 	switch s.name {
+	case "bfloat16":
+		return brainBits, true
 	case "float4", "float32", "binary_float":
 		return singleBits, true
 	case "float8", "float64", "binary_double", "double":

@@ -114,6 +114,11 @@ type Loss struct {
 	// arrays: an array under its element type, or the reverse, is not a
 	// change of this sort.
 	Array bool
+	// Composite is the name, in lower case, of the outermost Map, Tuple or
+	// Variant the changed values sit in, and empty where they sit in none.
+	// Both types are that composite, with as many elements, and an element of
+	// one changes by Kind under the element of the other at its position.
+	Composite string
 }
 
 // Loses reports whether converting a column of oldType to newType changes a value
@@ -124,7 +129,10 @@ type Loss struct {
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
 // types are arrays to the same depth: Array(Array(Decimal(8, 3))) under
-// Array(Array(Decimal(8, 1))) loses what its innermost elements lose.
+// Array(Array(Decimal(8, 1))) loses what its innermost elements lose. A
+// ClickHouse Map, Tuple or Variant is read element by element too, where both
+// types are the same composite with as many elements: Map(String, Decimal(8,
+// 3)) under Map(String, Decimal(8, 1)) loses what its values lose.
 //
 // It is the one recognition of such a change. The comparison records what it
 // answers, a saved plan's record is held to it, and a saved plan's statements
@@ -144,12 +152,37 @@ func (e Engine) Loses(oldType, newType string) (Loss, bool) {
 		array = true
 		oldType, newType = oldElement, newElement
 	}
-	loss, loses := e.losesElement(oldType, newType)
+	loss, loses, composite := e.losesComposite(oldType, newType)
+	if !composite {
+		loss, loses = e.losesElement(oldType, newType)
+	}
 	if !loses {
 		return Loss{}, false
 	}
-	loss.Array = array
+	loss.Array = loss.Array || array
 	return loss, true
+}
+
+// losesComposite reads two types as a ClickHouse composite, element by
+// element, and reports whether oldType is one. Two composites of different
+// names or element counts change no value by a kind this package reads: the
+// server converts neither to the other, or converts by a rule of its own.
+func (e Engine) losesComposite(oldType, newType string) (loss Loss, loses, composite bool) {
+	name, oldElements, ok := compositeOf(oldType)
+	if !ok {
+		return Loss{}, false, false
+	}
+	newName, newElements, newOK := compositeOf(newType)
+	if !newOK || newName != name || len(newElements) != len(oldElements) {
+		return Loss{}, false, true
+	}
+	for i := range oldElements {
+		if loss, loses := e.Loses(oldElements[i], newElements[i]); loses {
+			loss.Composite = name
+			return loss, true, true
+		}
+	}
+	return Loss{}, false, true
 }
 
 func (e Engine) losesElement(oldType, newType string) (Loss, bool) {

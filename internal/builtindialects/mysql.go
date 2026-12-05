@@ -690,4 +690,14 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
 		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}",
 	},
+	// Measured on MySQL 26.10 and MariaDB 12.3 under the default sql_mode, each
+	// of these names stores the type it maps to: DEC(8,1) and FIXED(8,1) as
+	// decimal(8,1), MIDDLEINT as mediumint, BOOL as tinyint(1), REAL as double.
+	Synonyms: map[string]string{
+		"dec": "decimal", "fixed": "decimal", "numeric": "decimal",
+		"int1": "tinyint", "bool": "tinyint", "boolean": "tinyint", "int2": "smallint",
+		"int3": "mediumint", "middleint": "mediumint", "int4": "int", "integer": "int", "int8": "bigint",
+		"serial": "bigint unsigned", "float4": "float", "float8": "double", "real": "double",
+		"double precision": "double", "long": "mediumtext",
+	},
 }

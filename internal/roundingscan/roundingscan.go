@@ -432,9 +432,16 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 // An array is read only where rules state a condition for arrays: one that
 // removes a zone counts the rows that condition holds for, and any other is
 // read element by element through the round trip. A removed zone counts every
-// non-NULL value, on an engine that reads temporal values at all.
+// non-NULL value, on an engine that reads temporal values at all. A change
+// inside a composite is read through the round trip where rules list the
+// composite ([descriptor.Rounding.Composites]), and not at all where they do
+// not.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
+	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
+		return ""
+	case loss.Composite != "":
+		return rules.RoundTrip
 	case loss.Array && rules.Arrays == "":
 		return ""
 	case loss.Array && loss.Kind == typechange.LossTimeZone:
@@ -452,7 +459,8 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 // CastType is typ as the server's CAST takes it, by [descriptor.Rounding.CastTypes]:
 // the spelling listed for the type's name, with the word unsigned where the type
 // carries it and the rules list the pair, and typ itself where nothing is listed.
-// An array is the array of its element's spelling.
+// An array is the array of its element's spelling, and a composite the rules
+// list the composite of its elements' spellings, each element keeping its name.
 // It refuses a spelling outside the type grammar ([ErrNotAType]).
 func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	typ, err := spelling(typ)
@@ -466,6 +474,17 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	if name, element, isArray := arrayOf(typ); isArray {
 		cast, err := CastType(rules, element)
 		return name + "(" + cast + ")", err
+	}
+	if name, elements, listed := compositeOf(rules, typ); listed {
+		var casts []string
+		for _, element := range elements {
+			cast, err := CastType(rules, element.Type)
+			if err != nil {
+				return "", err
+			}
+			casts = append(casts, strings.TrimSpace(element.Name+" "+cast))
+		}
+		return name + "(" + strings.Join(casts, ", ") + ")", nil
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
@@ -483,13 +502,18 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 // the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
 // standing for what its parentheses hold, or the type with its parenthesized
 // lists taken out. An array compares in the array of its element's domain
-// ([elementDomain]).
+// ([elementDomain]). A composite the rules list compares in itself: the server
+// compares it element by element in the type it holds, and the domain of an
+// element such as FixedString(8) would lose the length the element needs.
 func domain(rules descriptor.Rounding, typ string) string {
 	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
 		return elementDomain(rules, strings.TrimSpace(element)) + "[]"
 	}
 	if name, element, isArray := arrayOf(typ); isArray {
 		return name + "(" + elementDomain(rules, element) + ")"
+	}
+	if _, _, listed := compositeOf(rules, typ); listed {
+		return typ
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
@@ -515,6 +539,18 @@ func elementDomain(rules descriptor.Rounding, typ string) string {
 		return name + "(" + elementDomain(rules, strings.TrimSpace(args[1:len(args)-1])) + ")"
 	}
 	return domain(rules, typ)
+}
+
+// compositeOf reads typ as a composite the rules list
+// ([descriptor.Rounding.Composites]), with nothing wrapping it: its name as
+// written and its elements.
+func compositeOf(rules descriptor.Rounding, typ string) (string, []typechange.Element, bool) {
+	name, args, rest := splitType(typ)
+	if !slices.Contains(rules.Composites, strings.ToLower(name)) || args == "" || strings.TrimSpace(rest) != "" {
+		return "", nil, false
+	}
+	_, elements, ok := typechange.Composite(typ)
+	return name, elements, ok
 }
 
 // arrayOf reads typ as ClickHouse spells an array, Array(Decimal(8, 3)): it

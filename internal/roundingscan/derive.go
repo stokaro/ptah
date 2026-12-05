@@ -1,13 +1,16 @@
 package roundingscan
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -42,13 +45,22 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // It is how a saved plan's statements are read as they will run, whatever
 // records the plan file carries. Each ALTER TABLE is read for the types it
 // converts ([conversions]); a statement that holds several is divided at its
-// semicolons first. A conversion of a column in a table an earlier statement
-// creates, or of a column an earlier statement adds, holds no value the plan
-// did not write, and is left out. It returns an error, and no changes, for an
-// ALTER TABLE that converts a type in a form this build cannot read, for a
-// table name it cannot place, and for a converted column the database does
-// not hold and no earlier statement creates: what such a statement converts,
-// or which values it holds, cannot be told.
+// semicolons first. An executable comment of the MySQL family is read as the
+// SQL it holds, whatever version it names
+// ([sqlsafety.SQLForAssessment]): the plan may run on a server that runs it.
+// A type is read as the server stores it ([declaredType]), so a synonym or a
+// quoted name converts the column it names. A conversion of a column in a
+// table an earlier statement creates, or of a column an earlier statement
+// adds, holds no value the plan did not write, and is left out; one created
+// only IF NOT EXISTS is left out only where the database does not hold the
+// column already.
+//
+// It returns an error, and no changes, for an ALTER TABLE that converts a type
+// in a form this build cannot read, for a table name it cannot place, for a
+// converted column the database does not hold and no earlier statement
+// creates, and for a conversion from or to a type this build reads no values
+// of, where either type holds digits ([typechange.Engine.Reads]): what such a
+// statement converts, or which values it holds, cannot be told.
 func FromStatements(dialect string, statements []string, held HeldColumn) ([]Change, error) {
 	described, found := platform.Lookup(dialect)
 	if !found || !states(described.Rounding) {
@@ -56,10 +68,10 @@ func FromStatements(dialect string, statements []string, held HeldColumn) ([]Cha
 	}
 	derivation := derivation{
 		dialect: dialect, rules: described.Rounding, engine: typechange.EngineOf(described.Comparison), held: held,
-		created: make(map[string]bool), converted: make(map[Held]string),
+		created: make(map[string]creation), converted: make(map[Held]string),
 	}
 	for i, statement := range statements {
-		for _, part := range splitStatements(dialect, statement) {
+		for _, part := range splitStatements(dialect, sqlsafety.SQLForAssessment(statement, dialect)) {
 			if err := derivation.read(part); err != nil {
 				return nil, fmt.Errorf("statement %d of the plan %w", i+1, err)
 			}
@@ -77,19 +89,33 @@ type derivation struct {
 	held    HeldColumn
 	// created holds the tables earlier statements create and the columns
 	// they add, by [createdKey].
-	created map[string]bool
+	created map[string]creation
 	// converted holds the type the last statement read converted each column
 	// to.
 	converted map[Held]string
 	changes   []Change
 }
 
+// creation is how a statement creates a table or adds a column.
+type creation int
+
+const (
+	// notCreated is a statement that creates nothing.
+	notCreated creation = iota
+	// createdIfMissing is CREATE TABLE IF NOT EXISTS or ADD COLUMN IF NOT
+	// EXISTS, which leave an object the database holds as it is.
+	createdIfMissing
+	// createdAlways is a creation that fails where the object exists, so a
+	// later statement meets the object it made.
+	createdAlways
+)
+
 // read reads one statement of the plan.
 func (d *derivation) read(statement string) error {
-	if table, ok := createdTable(d.dialect, statement); ok {
+	if table, how := createdTable(d.dialect, statement); how != notCreated {
 		ref, placed := writtenTable(d.dialect, table)
 		if placed {
-			d.created[createdKey(ref, "")] = true
+			d.create(createdKey(ref, ""), how)
 		}
 		return nil
 	}
@@ -107,8 +133,8 @@ func (d *derivation) read(statement string) error {
 			"which values a column type change rounds", altered.table)
 	}
 	for _, operation := range altered.operations {
-		if column, added := addedColumn(d.dialect, operation); added {
-			d.created[createdKey(ref, column)] = true
+		if column, how := addedColumn(d.dialect, operation); how != notCreated {
+			d.create(createdKey(ref, column), how)
 		}
 	}
 	read, err := conversions(d.dialect, statement)
@@ -124,6 +150,12 @@ func (d *derivation) read(statement string) error {
 	return nil
 }
 
+// create records a creation under key, keeping the stronger of two: a table
+// created always and then again IF NOT EXISTS is still one the plan made.
+func (d *derivation) create(key string, how creation) {
+	d.created[key] = max(d.created[key], how)
+}
+
 // convert lists the change conversion makes to each column it can mean that
 // would change a value the column holds.
 func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
@@ -133,31 +165,165 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		return fmt.Errorf("converts column %s of table %s, names this build cannot read, so it cannot tell "+
 			"which values the conversion rounds", conversion.Column, conversion.Table)
 	}
-	if d.created[createdKey(ref, "")] || d.created[createdKey(ref, column)] {
+	created := max(d.created[createdKey(ref, "")], d.created[createdKey(ref, column)])
+	if created == createdAlways {
 		return nil
 	}
 	matches := d.held(ref, column)
-	if len(matches) == 0 {
+	switch {
+	case len(matches) == 0 && created == createdIfMissing:
+		return nil
+	case len(matches) == 0:
 		return fmt.Errorf("converts column %s of table %s, which the database does not hold under that name and "+
 			"no earlier statement creates, so Ptah cannot read the values it would convert",
 			conversion.Column, conversion.Table)
 	}
+	declared := declaredType(d.dialect, d.rules, conversion.Type)
 	for _, match := range matches {
-		heldType := match.Type
+		heldType := strings.TrimSpace(match.Type)
 		if earlier, ok := d.converted[match]; ok {
 			heldType = earlier
 		}
-		d.converted[match] = conversion.Type
-		loss, loses := d.engine.Loses(heldType, conversion.Type)
+		d.converted[match] = declared
+		loss, loses := d.engine.Loses(heldType, declared)
+		if !loses && unread(d.engine, heldType, declared) {
+			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
+				"so it cannot tell whether the conversion rounds stored values", conversion.Column, conversion.Table,
+				heldType, declared)
+		}
 		if !loses {
 			continue
 		}
 		d.changes = append(d.changes, Change{
-			Table: match.Table, Column: match.Column, HeldType: strings.TrimSpace(heldType),
-			DeclaredType: strings.TrimSpace(conversion.Type), Temporal: loss.Temporal,
+			Table: match.Table, Column: match.Column, HeldType: heldType, DeclaredType: declared, Temporal: loss.Temporal,
 		})
 	}
 	return nil
+}
+
+// unread reports a conversion between two types that are not one spelling,
+// from or to a type engine reads no values of, where either type holds
+// digits: [typechange.Engine.Loses] answers no loss for it because it cannot
+// read it, not because the values keep their digits. A conversion between two
+// types that hold no digits, such as text under a JSON type, rounds nothing.
+func unread(engine typechange.Engine, held, declared string) bool {
+	if typeKey(held) == typeKey(declared) {
+		return false
+	}
+	digits := engine.HoldsDigits(held) || engine.HoldsDigits(declared)
+	return digits && (!engine.Reads(held) || !engine.Reads(declared))
+}
+
+// typeKey is a type spelling in lower case with its spaces taken out, so two
+// spellings of one type that differ in nothing else compare equal.
+func typeKey(typ string) string {
+	return strings.Join(strings.Fields(strings.ToLower(typ)), "")
+}
+
+// declaredType is typ, a type a statement converts a column to, as the server
+// stores it. A name the dialect quotes at its start is read back,
+// `[decimal](8, 1)` as decimal(8, 1), and each name the rules list as a
+// synonym of another ([descriptor.Rounding.Synonyms]) where a type's name
+// stands is replaced by that other, DEC(8,1) as decimal(8,1). A type's name
+// stands at the start, and after an opening parenthesis or a comma, except
+// that inside parentheses a word followed by another word, which is not one
+// synonym with it, names a ClickHouse tuple element, and the type follows it.
+func declaredType(dialect string, rules descriptor.Rounding, typ string) string {
+	var pieces []typePiece
+	lex := lexer.NewLexerWithOptions(strings.TrimSpace(typ), dialectlexer.Options(dialect))
+	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
+		switch {
+		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
+			pieces = append(pieces, typePiece{text: " ", space: true})
+		case len(pieces) == 0:
+			name, ok := statementName(dialect, token)
+			pieces = append(pieces, typePiece{text: cmp.Or(name, token.Value), word: ok})
+		default:
+			_, quoted := statementName(dialect, token)
+			word := keyword([]lexer.Token{token}, 0) != ""
+			pieces = append(pieces, typePiece{text: token.Value, word: word, name: quoted && !word})
+		}
+	}
+	var b strings.Builder
+	nameStands, depth := true, 0
+	for i := 0; i < len(pieces); i++ {
+		piece := pieces[i]
+		switch {
+		case piece.space:
+			b.WriteString(piece.text)
+			continue
+		case nameStands && piece.word:
+			// Inside parentheses a run of words followed by another word
+			// begins with a tuple element's name, not with a type.
+			if synonym, last, ok := synonymAt(rules.Synonyms, pieces, i); ok && (depth == 0 || !nextIsWord(pieces, last)) {
+				b.WriteString(synonym)
+				i, nameStands = last, false
+				continue
+			}
+			b.WriteString(piece.text)
+			nameStands = depth > 0 && nextIsWord(pieces, i)
+			continue
+		case nameStands && piece.name && depth > 0:
+			b.WriteString(piece.text)
+			continue
+		}
+		b.WriteString(piece.text)
+		switch piece.text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		nameStands = piece.text == "(" || piece.text == ","
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// typePiece is one token of a type spelling: a space, an unquoted word, a
+// quoted name, or anything else.
+type typePiece struct {
+	text              string
+	space, word, name bool
+}
+
+// synonymAt reads the longest run of words from pieces[i] on that synonyms
+// lists, and returns the type it names and the index of its last word.
+func synonymAt(synonyms map[string]string, pieces []typePiece, i int) (string, int, bool) {
+	var words []int
+	for j := i; j < len(pieces) && len(words) < maxSynonymWords; j++ {
+		if pieces[j].space {
+			continue
+		}
+		if !pieces[j].word {
+			break
+		}
+		words = append(words, j)
+	}
+	for k := len(words); k > 0; k-- {
+		var key []string
+		for _, j := range words[:k] {
+			key = append(key, strings.ToLower(pieces[j].text))
+		}
+		if synonym, ok := synonyms[strings.Join(key, " ")]; ok {
+			return synonym, words[k-1], true
+		}
+	}
+	return "", i, false
+}
+
+// maxSynonymWords is the most words a synonym spans, as ClickHouse's NATIONAL
+// CHARACTER LARGE OBJECT does.
+const maxSynonymWords = 4
+
+// nextIsWord reports whether the piece after pieces[i], past spaces, is a word
+// or a quoted name.
+func nextIsWord(pieces []typePiece, i int) bool {
+	for j := i + 1; j < len(pieces); j++ {
+		if !pieces[j].space {
+			return pieces[j].word || pieces[j].name
+		}
+	}
+	return false
 }
 
 // createdKey is the key under which [derivation] records a table, or a column

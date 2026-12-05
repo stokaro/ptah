@@ -211,6 +211,27 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 		{"a ClickHouse array of arrays of Nullable DateTime64", clickHouseEngine,
 			"Array(Array(Nullable(DateTime64(6))))", "Array(Array(Nullable(DateTime64(3))))",
 			typechange.Loss{Temporal: true, Kind: typechange.LossFraction, Array: true}},
+		{"ClickHouse's Float32 under BFloat16", clickHouseEngine, "Float32", "BFloat16",
+			typechange.Loss{Kind: typechange.LossSignificantDigits}},
+
+		{"the values of a ClickHouse map", clickHouseEngine, "Map(String, Decimal(8, 3))", "Map(String, Decimal(8, 1))",
+			typechange.Loss{Kind: typechange.LossFraction, Composite: "map"}},
+		{"the Nullable values of a ClickHouse map", clickHouseEngine, "Map(String, Nullable(Decimal(8, 3)))",
+			"Map(String, Nullable(Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Composite: "map"}},
+		{"the keys of a ClickHouse map", clickHouseEngine, "Map(DateTime64(6), String)", "Map(DateTime64(3), String)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction, Composite: "map"}},
+		{"an element of a ClickHouse tuple", clickHouseEngine, "Tuple(Decimal(8, 3), String)", "Tuple(Decimal(8, 1), String)",
+			typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
+		{"a named element of a ClickHouse tuple", clickHouseEngine, "Tuple(a String, b Decimal(20, 9))",
+			"Tuple(a String, b Float64)", typechange.Loss{Kind: typechange.LossSignificantDigits, Composite: "tuple"}},
+		{"an array in a ClickHouse tuple", clickHouseEngine, "Tuple(Array(Decimal(8, 3)))", "Tuple(Array(Decimal(8, 1)))",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true, Composite: "tuple"}},
+		{"a map in a ClickHouse array", clickHouseEngine, "Array(Map(String, Decimal(8, 3)))",
+			"Array(Map(String, Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Array: true, Composite: "map"}},
+		{"a map in a ClickHouse tuple is named by the tuple", clickHouseEngine, "Tuple(Map(String, Decimal(8, 3)))",
+			"Tuple(Map(String, Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
+		{"a type of a ClickHouse variant", clickHouseEngine, "Variant(Decimal(8, 3), String)", "Variant(Decimal(8, 1), String)",
+			typechange.Loss{Kind: typechange.LossFraction, Composite: "variant"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -251,6 +272,13 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"an array under its element", postgresEngine, "numeric(8,3)[]", "numeric(8,1)"},
 		{"an element under an array", postgresEngine, "timestamptz", "timestamp[]"},
 		{"an array that keeps its digits", postgresEngine, "numeric(8,1)[]", "numeric(8,3)[]"},
+		{"BFloat16 under Float32", clickHouseEngine, "BFloat16", "Float32"},
+		{"a ClickHouse map whose values keep their digits", clickHouseEngine, "Map(String, Decimal(8, 1))",
+			"Map(String, Decimal(8, 3))"},
+		{"a ClickHouse tuple of more elements", clickHouseEngine, "Tuple(Decimal(8, 3))", "Tuple(Decimal(8, 1), String)"},
+		{"a ClickHouse tuple under a map", clickHouseEngine, "Tuple(String, Decimal(8, 3))", "Map(String, Decimal(8, 1))"},
+		{"a ClickHouse variant extended", clickHouseEngine, "Variant(Decimal(8, 3), String)",
+			"Variant(Decimal(8, 3), String, Int64)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -258,6 +286,78 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 			loss, loses := test.engine.Loses(test.oldType, test.newType)
 			c.Assert(loses, qt.IsFalse)
 			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
+}
+
+// TestEngineReads_HappyPath places each type this package reads the values of,
+// and says whether it holds digits a type change can round or cut.
+func TestEngineReads_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine typechange.Engine
+		typ    string
+		digits bool
+	}{
+		{"a decimal", postgresEngine, "numeric(8,3)", true},
+		{"an unsized decimal", postgresEngine, "numeric", true},
+		{"an integer", postgresEngine, "integer", true},
+		{"double precision", postgresEngine, "double precision", true},
+		{"a timestamp with a zone", postgresEngine, "timestamp(3) with time zone", true},
+		{"an interval", postgresEngine, "interval hour", true},
+		{"a date", postgresEngine, "date", true},
+		{"an array of decimals", postgresEngine, "numeric(8,1)[]", true},
+		{"text", postgresEngine, "text", false},
+		{"a sized string", postgresEngine, "varchar(10)", false},
+		{"bytes", postgresEngine, "bytea", false},
+		{"bits", postgresEngine, "bit(8)", false},
+		{"MySQL's unsigned integer", mysqlEngine, "int unsigned", true},
+		{"MySQL's bare FLOAT", mysqlEngine, "float", true},
+		{"MySQL's enum", mysqlEngine, "enum('a','b')", false},
+		{"SQL Server's money", sqlServerEngine, "money", true},
+		{"SQL Server's datetimeoffset", sqlServerEngine, "datetimeoffset(7)", true},
+		{"ClickHouse's Nullable decimal", clickHouseEngine, "Nullable(Decimal(8, 3))", true},
+		{"ClickHouse's LowCardinality string", clickHouseEngine, "LowCardinality(String)", false},
+		{"ClickHouse's BFloat16", clickHouseEngine, "BFloat16", true},
+		{"ClickHouse's UInt64", clickHouseEngine, "UInt64", true},
+		{"ClickHouse's DateTime64 with a zone", clickHouseEngine, "DateTime64(3, 'UTC')", true},
+		{"ClickHouse's map of decimals", clickHouseEngine, "Map(String, Decimal(8, 3))", true},
+		{"ClickHouse's tuple of strings", clickHouseEngine, "Tuple(a String, b FixedString(8))", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.engine.Reads(test.typ), qt.IsTrue)
+			c.Assert(test.engine.HoldsDigits(test.typ), qt.Equals, test.digits)
+		})
+	}
+}
+
+// TestEngineReads_FailurePath reads no values of a type this package has no
+// rule for, so a change from or to one is not taken for a change that keeps
+// every value: a boolean, a float of a size the engine does not state, a type
+// ClickHouse holds values of any type in, and a composite with such an element,
+// which still holds digits where another element does.
+func TestEngineReads_FailurePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine typechange.Engine
+		typ    string
+		digits bool
+	}{
+		{"a boolean", postgresEngine, "boolean", false},
+		{"a JSON type", postgresEngine, "jsonb", false},
+		{"a domain", postgresEngine, "price", false},
+		{"a float whose size the engine does not state", typechange.Engine{}, "float", false},
+		{"ClickHouse's Dynamic", clickHouseEngine, "Dynamic", false},
+		{"ClickHouse's Bool", clickHouseEngine, "Bool", false},
+		{"a ClickHouse tuple with a Dynamic element", clickHouseEngine, "Tuple(Decimal(8, 3), Dynamic)", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.engine.Reads(test.typ), qt.IsFalse)
+			c.Assert(test.engine.HoldsDigits(test.typ), qt.Equals, test.digits)
 		})
 	}
 }

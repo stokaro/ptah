@@ -459,4 +459,6 @@ var postgresFamilyRounding = descriptor.Rounding{
 		"smallserial": "smallint", "serial2": "smallint",
 	},
 	Domains: map[string]string{"interval": "interval"},
+	// Measured on PostgreSQL 19, dec(8,1) stores numeric(8,1).
+	Synonyms: map[string]string{"dec": "numeric"},
 }

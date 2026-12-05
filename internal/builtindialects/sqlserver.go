@@ -200,6 +200,9 @@ END`,
 				"decimal": "decimal{args}", "numeric": "numeric{args}", "money": "decimal(19,4)", "smallmoney": "decimal(10,4)",
 				"tinyint": "decimal(38,0)", "smallint": "decimal(38,0)", "int": "decimal(38,0)", "bigint": "decimal(38,0)",
 			},
+			// Measured on SQL Server 2025, dec(8,1) stores decimal(8,1), double
+			// precision float(53) and integer int.
+			Synonyms: map[string]string{"dec": "decimal", "double precision": "float", "integer": "int"},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so

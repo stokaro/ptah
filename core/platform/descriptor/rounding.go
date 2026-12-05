@@ -77,6 +77,19 @@ type Rounding struct {
 	// wraps: Nullable(Decimal(20, 10)) in Decimal(20, 10). A wrapper not listed
 	// is read as any other name, and its domain loses the type it wraps.
 	Wrappers []string `json:"wrappers,omitempty"`
+	// Composites lists, in lowercase, the names of types that hold values of
+	// other types side by side and that the server compares value by value,
+	// such as ClickHouse's Map and Tuple. A change of a type inside one is read
+	// with RoundTrip, the composite compared in the composite of its elements'
+	// domains. A change inside a composite not listed, such as ClickHouse's
+	// Variant, is refused unless the request to round was made.
+	Composites []string `json:"composites,omitempty"`
+	// Synonyms maps a type name, in lowercase, that a statement may write for
+	// another type to that type's name, such as MySQL's FIXED for DECIMAL. A
+	// saved plan's statements are read with the name that begins a type they
+	// convert a column to replaced, so the change is read, and the rows
+	// scanned, as the type the server stores.
+	Synonyms map[string]string `json:"synonyms,omitempty"`
 }
 
 // RoundingColumn and the placeholders after it are what the Rounding
@@ -125,10 +138,14 @@ func (d Dialect) validateRounding() error {
 		return fmt.Errorf("%w: dialect %q: the rounding condition for an array needs a round trip to read its elements",
 			ErrInvalidDescriptor, d.Name)
 	}
+	if len(rounding.Composites) > 0 && rounding.RoundTrip == "" {
+		return fmt.Errorf("%w: dialect %q: the rounding condition for a composite needs a round trip to read its elements",
+			ErrInvalidDescriptor, d.Name)
+	}
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
-	}{{"cast type", rounding.CastTypes}, {"domain", rounding.Domains}} {
+	}{{"cast type", rounding.CastTypes}, {"domain", rounding.Domains}, {"synonym", rounding.Synonyms}} {
 		for _, name := range slices.Sorted(maps.Keys(spellings.of)) {
 			spelling := spellings.of[name]
 			if name == "" || name != strings.ToLower(name) || strings.TrimSpace(spelling) == "" {
@@ -137,9 +154,15 @@ func (d Dialect) validateRounding() error {
 			}
 		}
 	}
-	for _, wrapper := range rounding.Wrappers {
-		if strings.TrimSpace(wrapper) == "" || wrapper != strings.ToLower(wrapper) {
-			return fmt.Errorf("%w: dialect %q: the rounding wrapper %q needs a lowercase name", ErrInvalidDescriptor, d.Name, wrapper)
+	for _, names := range []struct {
+		what string
+		of   []string
+	}{{"wrapper", rounding.Wrappers}, {"composite", rounding.Composites}} {
+		for _, name := range names.of {
+			if strings.TrimSpace(name) == "" || name != strings.ToLower(name) {
+				return fmt.Errorf("%w: dialect %q: the rounding %s %q needs a lowercase name", ErrInvalidDescriptor, d.Name,
+					names.what, name)
+			}
 		}
 	}
 	return nil

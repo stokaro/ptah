@@ -186,6 +186,9 @@ func TestConverts(t *testing.T) {
 		{name: "a default on the column", dialect: "postgres", statement: `ALTER TABLE "orders" ALTER COLUMN "amount" SET DEFAULT 0`},
 		{name: "a MODIFY", dialect: "mysql", statement: "ALTER TABLE `orders` MODIFY COLUMN `amount` decimal(10,1) NOT NULL", want: true},
 		{name: "a statement the parser cannot read that names both", dialect: "postgres", statement: `ALTER TABLE "orders" ALTER COLUMN "amount" TYPE numeric(10,1) USING round("amount", 1) ~~~`, want: true},
+		{name: "a MySQL executable comment", dialect: "mysql", statement: "/*!80000 ALTER TABLE `orders` MODIFY COLUMN `amount` decimal(10,1) */", want: true},
+		{name: "a MariaDB executable comment on MariaDB", dialect: "mariadb", statement: "/*M!100500 ALTER TABLE orders MODIFY amount decimal(10,1) */", want: true},
+		{name: "a MariaDB executable comment on MySQL, which skips it", dialect: "mysql", statement: "/*M!100500 ALTER TABLE orders MODIFY amount decimal(10,1) */"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

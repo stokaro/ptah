@@ -56,8 +56,10 @@ type alteration struct {
 }
 
 // readAlteration divides an ALTER [ONLINE | IGNORE] TABLE [IF EXISTS] [ONLY]
-// name [ON CLUSTER cluster] statement into its operations. It reports false
-// for any other statement, and for one whose table name it cannot read.
+// name [ON CLUSTER cluster] [WAIT n | NOWAIT] statement into its operations.
+// It reports false for any other statement, and for one whose table name it
+// cannot read. WAIT and NOWAIT are MariaDB's lock timeout, which no other
+// engine's operation begins with.
 func readAlteration(dialect, statement string) (alteration, bool) {
 	tokens := words(dialect, statement)
 	i := 1
@@ -87,6 +89,12 @@ func readAlteration(dialect, statement string) (alteration, bool) {
 	}
 	if keyword(tokens, i) == "on" && keyword(tokens, i+1) == "cluster" {
 		i += 3
+	}
+	switch {
+	case keyword(tokens, i) == "nowait":
+		i++
+	case keyword(tokens, i) == "wait" && isNumber(tokens, i+1):
+		i += 2
 	}
 	return alteration{table: table, operations: splitOperations(tokens[min(i, len(tokens)):])}, true
 }
@@ -119,24 +127,35 @@ func splitOperations(tokens []lexer.Token) [][]lexer.Token {
 }
 
 // addedColumn is the column an ADD [COLUMN] [IF NOT EXISTS] name operation
-// adds, read by the dialect's quoting, and false for any other operation,
-// such as ADD CONSTRAINT or ADD INDEX.
-func addedColumn(dialect string, operation []lexer.Token) (string, bool) {
+// adds, read by the dialect's quoting, and how: only if missing where IF NOT
+// EXISTS is written, which leaves a column the table holds as it is. It is
+// [notCreated] for any other operation, such as ADD CONSTRAINT or ADD INDEX.
+func addedColumn(dialect string, operation []lexer.Token) (string, creation) {
 	if keyword(operation, 0) != "add" {
-		return "", false
+		return "", notCreated
 	}
 	i := 1
 	written := keyword(operation, i) == "column"
 	if written {
 		i++
 	}
-	if keyword(operation, i) == "if" && keyword(operation, i+1) == "not" && keyword(operation, i+2) == "exists" {
-		i += 3
+	how := createdAlways
+	if ifNotExists(operation, i) {
+		how, i = createdIfMissing, i+3
 	}
 	if !written && slices.Contains(addedObjects, keyword(operation, i)) || !isName(dialect, operation, i) {
-		return "", false
+		return "", notCreated
 	}
-	return statementName(dialect, operation[i])
+	column, named := statementName(dialect, operation[i])
+	if !named {
+		return "", notCreated
+	}
+	return column, how
+}
+
+// ifNotExists reports whether IF NOT EXISTS begins at i.
+func ifNotExists(tokens []lexer.Token, i int) bool {
+	return keyword(tokens, i) == "if" && keyword(tokens, i+1) == "not" && keyword(tokens, i+2) == "exists"
 }
 
 // addedObjects are the words that follow ADD where the operation adds
@@ -147,28 +166,31 @@ var addedObjects = []string{
 }
 
 // createdTable is the table a CREATE [modifiers] TABLE [IF NOT EXISTS] name
-// statement creates, as written, and false for any other statement.
-func createdTable(dialect, statement string) (string, bool) {
+// statement creates, as written, and how: only if missing where IF NOT EXISTS
+// is written, which leaves a table the database holds as it is. It is
+// [notCreated] for any other statement.
+func createdTable(dialect, statement string) (string, creation) {
 	tokens := words(dialect, statement)
 	if keyword(tokens, 0) != "create" {
-		return "", false
+		return "", notCreated
 	}
 	i := 1
 	for slices.Contains(tableModifiers, keyword(tokens, i)) {
 		i++
 	}
 	if keyword(tokens, i) != "table" {
-		return "", false
+		return "", notCreated
 	}
 	i++
-	if keyword(tokens, i) == "if" && keyword(tokens, i+1) == "not" && keyword(tokens, i+2) == "exists" {
-		i += 3
+	how := createdAlways
+	if ifNotExists(tokens, i) {
+		how, i = createdIfMissing, i+3
 	}
 	start := i
 	if i = nameEnd(dialect, tokens, i); i == start {
-		return "", false
+		return "", notCreated
 	}
-	return statement[tokens[start].Start:tokens[i-1].End], true
+	return statement[tokens[start].Start:tokens[i-1].End], how
 }
 
 // tableModifiers are the words that may stand between CREATE and TABLE.
@@ -282,19 +304,24 @@ func modifyTypeClause(dialect string, grammar descriptor.AlterTableGrammar, oper
 }
 
 // keptTypeWords are the words that follow the column of a ClickHouse MODIFY
-// COLUMN that changes something other than its type.
+// COLUMN that changes something other than its type, such as its place with
+// FIRST or AFTER.
 var keptTypeWords = []string{
 	"remove", "default", "materialized", "alias", "ephemeral", "codec", "ttl", "comment", "settings", "reset", "modify",
+	"first", "after",
 }
 
 // read reads the type the clause converts its column to, as the dialect's
 // parser reads it from the clause restated on table alone: the longest run of
 // the clause's tokens, from the first of its type, that the parser reads and
 // that the operation ends after or continues with a word that only follows a
-// type ([typeEnds]). A column definition can carry clauses the parser has no
-// form for, such as ClickHouse's TTL or MySQL's CHARACTER SET; none of them
-// is part of the type. Where no such run reads, it returns the parser's error
-// for the whole clause.
+// type ([endsType]). A column definition can carry clauses the parser has no
+// form for, such as ClickHouse's TTL, MySQL's CHARACTER SET or SQL Server's
+// WITH (ONLINE = ON); none of them is part of the type. A PostgreSQL array
+// written with ARRAY or with a size, numeric(8,1) ARRAY or numeric(8,1)[3],
+// is given to the parser as numeric(8,1)[], which the server stores for each
+// ([typeText]). Where no such run reads, it returns the parser's error for the
+// whole clause.
 func (c typeClause) read(dialect, statement, table string) (parser.ColumnTypeChange, error) {
 	head := "ALTER TABLE " + table + " MODIFY COLUMN " + c.column.Value + " "
 	switch c.form {
@@ -305,10 +332,10 @@ func (c typeClause) read(dialect, statement, table string) (parser.ColumnTypeCha
 	}
 	var whole error
 	for end := len(c.typ); end > 0; end-- {
-		if end < len(c.typ) && !slices.Contains(typeEnds, keyword(c.typ, end)) {
+		if end < len(c.typ) && !endsType(c.typ, end) {
 			continue
 		}
-		read, err := parser.ReadColumnTypeChanges(head+statement[c.typ[0].Start:c.typ[end-1].End], parser.WithDialect(dialect))
+		read, err := parser.ReadColumnTypeChanges(head+typeText(statement, c.typ[:end]), parser.WithDialect(dialect))
 		if err == nil && len(read) == 1 {
 			return read[0], nil
 		}
@@ -317,6 +344,54 @@ func (c typeClause) read(dialect, statement, table string) (parser.ColumnTypeCha
 		}
 	}
 	return parser.ColumnTypeChange{}, whole
+}
+
+// endsType reports whether the token at i begins what follows a type rather
+// than continuing it: a word of [typeEnds], or WITH before an opening
+// parenthesis, which begins SQL Server's index options where the WITH of
+// timestamp with time zone continues a type.
+func endsType(tokens []lexer.Token, i int) bool {
+	return slices.Contains(typeEnds, keyword(tokens, i)) || keyword(tokens, i) == "with" && operator(tokens, i+1, "(")
+}
+
+// typeText is the text of tokens, a type as statement writes it, with each
+// PostgreSQL array spelling read as the server stores it: ARRAY, where no
+// parenthesis follows it, and a bracket pair holding a size, each as empty
+// brackets. Measured on PostgreSQL 19, numeric(8,1) ARRAY, numeric(8,1)
+// ARRAY[3] and numeric(8,1)[3] are each stored as numeric(8,1)[]. On an
+// engine whose lexer reads brackets as a quoted name, a bracket is no
+// operator, and the text is left as written.
+func typeText(statement string, tokens []lexer.Token) string {
+	var b strings.Builder
+	for i := 0; i < len(tokens); i++ {
+		switch {
+		case keyword(tokens, i) == "array" && !operator(tokens, i+1, "("):
+			b.WriteString("[]")
+			if sized(tokens, i+1) {
+				i += 3
+			}
+			continue
+		case sized(tokens, i):
+			b.WriteString("[]")
+			i += 2
+			continue
+		}
+		if i > 0 {
+			b.WriteString(statement[tokens[i-1].End:tokens[i].Start])
+		}
+		b.WriteString(tokens[i].Value)
+	}
+	return b.String()
+}
+
+// sized reports whether a bracket pair holding a number begins at i.
+func sized(tokens []lexer.Token, i int) bool {
+	return operator(tokens, i, "[") && isNumber(tokens, i+1) && operator(tokens, i+2, "]")
+}
+
+// isNumber reports whether the token at i is an unsigned integer.
+func isNumber(tokens []lexer.Token, i int) bool {
+	return i < len(tokens) && tokens[i].Value != "" && strings.Trim(tokens[i].Value, "0123456789") == ""
 }
 
 // typeEnds are the words that can follow a column's type in a definition and

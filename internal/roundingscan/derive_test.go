@@ -139,6 +139,194 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			},
 			held: map[string]string{"prices.amount": "numeric(8,3)", "prices.id": "bigint"},
 			want: []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		}, {
+			name:       "a column narrowed and widened back",
+			dialect:    "postgres",
+			statements: []string{`ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1)`, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,3)`},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "a MySQL synonym of DECIMAL",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` DEC(8,1) NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "MySQL FIXED",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount FIXED(8,1)"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "MySQL MIDDLEINT",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount MIDDLEINT"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "mediumint"}},
+		},
+		{
+			name:       "a MySQL synonym before UNSIGNED",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount INT4 UNSIGNED"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "int UNSIGNED"}},
+		},
+		{
+			name:       "a MySQL executable comment, read whatever version it names",
+			dialect:    "mysql",
+			statements: []string{"/*!80000 ALTER TABLE prices MODIFY COLUMN amount decimal(8,1) */"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "a MariaDB executable comment",
+			dialect:    "mariadb",
+			statements: []string{"/*M!100500 ALTER TABLE prices MODIFY COLUMN amount decimal(8,1) */"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "MariaDB NOWAIT",
+			dialect:    "mariadb",
+			statements: []string{"ALTER TABLE prices NOWAIT MODIFY amount DECIMAL(8,1)"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "DECIMAL(8,1)"}},
+		},
+		{
+			name:       "MariaDB WAIT with a timeout",
+			dialect:    "mariadb",
+			statements: []string{"ALTER TABLE prices WAIT 5 MODIFY amount DECIMAL(8,1)"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "DECIMAL(8,1)"}},
+		},
+		{
+			name:       "a PostgreSQL synonym of numeric",
+			dialect:    "postgres",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE dec(8,1)"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "a PostgreSQL type name in quotes",
+			dialect:    "postgres",
+			statements: []string{`ALTER TABLE prices ALTER COLUMN amount TYPE "numeric"(8,1)`},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "a PostgreSQL array written with ARRAY",
+			dialect:    "postgres",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1) ARRAY"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)[]"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"}},
+		},
+		{
+			name:       "a PostgreSQL array written with ARRAY and a size",
+			dialect:    "postgres",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1) ARRAY[3]"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)[]"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"}},
+		},
+		{
+			name:       "a PostgreSQL array written with a size",
+			dialect:    "postgres",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)[3]"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)[]"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"}},
+		},
+		{
+			name:       "a SQL Server type name in brackets",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE [prices] ALTER COLUMN [amount] [decimal](8, 1) NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8, 1)"}},
+		},
+		{
+			name:       "a SQL Server synonym of decimal",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount dec(8,1)"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "a SQL Server float in brackets",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount [float]"},
+			held:       map[string]string{"prices.amount": "decimal(18,9)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(18,9)", DeclaredType: "float"}},
+		},
+		{
+			name:       "a SQL Server datetime2 in brackets",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount [datetime2](0)"},
+			held:       map[string]string{"prices.amount": "datetime2(7)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "datetime2(7)", DeclaredType: "datetime2(0)", Temporal: true}},
+		},
+		{
+			name:       "SQL Server index options after the type",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount decimal(8,1) WITH (ONLINE = ON)"},
+			held:       map[string]string{"prices.amount": "decimal(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
+		},
+		{
+			name:       "ClickHouse BFloat16",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount BFloat16"},
+			held:       map[string]string{"prices.amount": "Float32"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Float32", DeclaredType: "BFloat16"}},
+		},
+		{
+			name:       "a ClickHouse alias of Decimal",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount DEC(8, 1)"},
+			held:       map[string]string{"prices.amount": "Decimal(8, 3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Decimal(8, 3)", DeclaredType: "Decimal(8, 1)"}},
+		},
+		{
+			name:       "a ClickHouse alias of two words",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount DOUBLE PRECISION"},
+			held:       map[string]string{"prices.amount": "Decimal(18, 9)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Decimal(18, 9)", DeclaredType: "Float64"}},
+		},
+		{
+			name:       "a ClickHouse tuple element named like an alias",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount Tuple(text DEC(8, 1))"},
+			held:       map[string]string{"prices.amount": "Tuple(text Decimal(8, 3))"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Tuple(text Decimal(8, 3))", DeclaredType: "Tuple(text Decimal(8, 1))"}},
+		},
+		{
+			name:       "the values of a ClickHouse map",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount Map(String, Decimal(8, 1))"},
+			held:       map[string]string{"prices.amount": "Map(String, Decimal(8, 3))"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Map(String, Decimal(8, 3))", DeclaredType: "Map(String, Decimal(8, 1))"}},
+		},
+		{
+			name:       "a ClickHouse variant, which the scan refuses",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount Variant(Decimal(8, 1), String)"},
+			held:       map[string]string{"prices.amount": "Variant(Decimal(8, 3), String)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"}},
+		},
+		{
+			name:       "a table created only if missing, which the database holds",
+			dialect:    "postgres",
+			statements: []string{"CREATE TABLE IF NOT EXISTS prices (id int, amount numeric(8,3))", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "a column added only if missing, which the table holds",
+			dialect:    "postgres",
+			statements: []string{"ALTER TABLE prices ADD COLUMN IF NOT EXISTS amount numeric(8,3), ALTER COLUMN amount TYPE numeric(8,1)"},
+			held:       map[string]string{"prices.amount": "numeric(8,3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
 		},
 	}
 	for _, row := range rows {
@@ -197,6 +385,20 @@ func TestFromStatements_NoChange(t *testing.T) {
 		{"a generation expression set", "postgres", []string{`ALTER TABLE "prices" ALTER COLUMN "net" SET EXPRESSION AS (amount * 2)`}, map[string]string{"prices.net": "numeric(8,3)"}},
 		{"an identity made ALWAYS", "postgres", []string{`ALTER TABLE "prices" ALTER COLUMN "id" SET GENERATED ALWAYS`}, map[string]string{"prices.id": "bigint"}},
 		{"a MySQL character set on an unchanged type", "mysql", []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` decimal(8,3) NULL COMMENT 'x' FIRST"}, map[string]string{"prices.amount": "decimal(8,3)"}},
+		{"a ClickHouse column moved after another", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount AFTER id"}, map[string]string{"prices.amount": "Decimal(8, 3)"}},
+		{"a ClickHouse column moved first", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount FIRST"}, map[string]string{"prices.amount": "Decimal(8, 3)"}},
+		{"a MariaDB executable comment, which MySQL skips", "mysql", []string{"/*M!100500 ALTER TABLE prices MODIFY COLUMN amount decimal(8,1) */"}, map[string]string{"prices.amount": "decimal(8,3)"}},
+		{"a table created only if missing, which the database does not hold", "postgres", []string{
+			"CREATE TABLE IF NOT EXISTS drafts (amount numeric(8,3))",
+			"ALTER TABLE drafts ALTER COLUMN amount TYPE numeric(8,1)",
+		}, map[string]string{"prices.amount": "numeric(8,3)"}},
+		{"a table created, then created again only if missing", "postgres", []string{
+			"CREATE TABLE prices (amount numeric(8,3))",
+			"CREATE TABLE IF NOT EXISTS prices (amount numeric(8,3))",
+			"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)",
+		}, map[string]string{"prices.amount": "numeric(8,3)"}},
+		{"a type that holds no digits under another", "postgres", []string{"ALTER TABLE prices ALTER COLUMN note TYPE jsonb USING to_jsonb(note)"}, map[string]string{"prices.note": "varchar(10)"}},
+		{"a ClickHouse variant extended", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Variant(Decimal(8, 3), String, Int64)"}, map[string]string{"prices.amount": "Variant(Decimal(8, 3), String)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -259,6 +461,39 @@ func TestFromStatements_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(map[string]string{"prices.amount": "numeric(8,3)"}))
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(changes, qt.IsNil)
+		})
+	}
+}
+
+// TestFromStatements_RefusesAConversionItCannotRead refuses a conversion from
+// or to a type this build reads no values of, where either type holds digits:
+// that the engine answers no loss for it says only that it cannot read it.
+func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
+	rows := []struct {
+		name      string
+		dialect   string
+		statement string
+		held      string
+		wantErr   string
+	}{
+		{"a decimal under a boolean", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE boolean USING amount <> 0", "numeric(8,3)",
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, so it cannot tell whether the conversion rounds stored values`},
+		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price",
+			`statement 1 of the plan converts column amount of table prices from price to numeric\(8,1\), a type this build reads no values of, .*`},
+		{"a ClickHouse decimal under Dynamic", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Dynamic", "Decimal(8, 3)",
+			`statement 1 of the plan converts column amount of table prices from Decimal\(8, 3\) to Dynamic, a type this build reads no values of, .*`},
+		{"a SQL Server type this build does not know", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount sql_variant", "decimal(8,3)",
+			`statement 1 of the plan converts column amount of table prices from decimal\(8,3\) to sql_variant, .*`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			changes, err := roundingscan.FromStatements(row.dialect, []string{row.statement},
+				heldIn(map[string]string{"prices.amount": row.held}))
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(changes, qt.IsNil)
