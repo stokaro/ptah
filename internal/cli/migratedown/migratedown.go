@@ -1622,7 +1622,7 @@ type dynamicRollback struct {
 	// nothing into a warning.
 	allowUnmatchedExclude bool
 	// valueRounding is how the run treats a derived column type change that
-	// keeps fewer digits after the point or removes a time zone, as it treats
+	// rounds or cuts a value or removes a time zone, as it treats
 	// the checks of those kinds in a down file.
 	valueRounding migrator.ValueRounding
 	// derivedPlan is the plan deriveRollback derived before the prompt: the

@@ -1,16 +1,21 @@
 // Package roundingscan reads, before a plan runs, whether a column type change
-// that keeps fewer digits after the point would change a value the table holds.
+// that rounds or cuts values without an error would change a value the table
+// holds.
 //
-// A decimal given a lower scale, a decimal under an integer, or a temporal
-// column given a lower fractional-second precision is converted by most
-// servers without an error: each value is stored rounded or cut to the new
-// digits. The comparison marks such a change ([difftypes.ColumnDiff.Rounding]);
-// this package counts the rows whose value the server's own CAST to the
-// declared type changes, with the condition the dialect descriptor states
-// ([descriptor.Rounding]), and refuses the plan while any row would change. A
-// value whose extra digits are all zero is not counted, and an empty table is
-// never refused. A value the declared type cannot hold at all is refused too,
-// with the server's error.
+// A decimal given a lower scale, a decimal under an integer, a temporal column
+// given a lower fractional-second precision, a number under a floating-point
+// type that keeps fewer significant digits, a floating-point number under a
+// decimal or an integer, and a timestamp under a date are converted by most
+// servers without an error: each value is stored rounded or cut to what the new
+// type keeps. An array of such values is converted element by element. The
+// comparison marks such a change
+// ([difftypes.ColumnDiff.Rounding]) and [typechange.Engine.Loses] says which
+// kind it is; this package counts the rows whose value the server's own CAST
+// to the declared type changes, with the condition the dialect descriptor
+// states ([descriptor.Rounding]), and refuses the plan while any row would
+// change. A value whose extra digits are all zero, and a timestamp at
+// midnight, are not counted, and an empty table is never refused. A value the
+// declared type cannot hold at all is refused too, with the server's error.
 //
 // A temporal conversion that removes a time zone or offset is also checked.
 // It counts every non-NULL value rather than comparing casts: retaining the
@@ -41,8 +46,10 @@ import (
 	"ptah.run/internal/typechange"
 )
 
-// Change is one column conversion that loses fractional digits or a time zone,
-// on an engine whose descriptor supports reading the values it would change.
+// Change is one column conversion that rounds or cuts the values it converts,
+// or removes their time zone, on an engine whose descriptor supports reading
+// the values it would change. What it takes from a value is read from its two
+// types ([Loss]), so no record can say one kind and convert by another.
 type Change struct {
 	// Table is the column's table, as the comparison names it.
 	Table string
@@ -52,22 +59,48 @@ type Change struct {
 	// DeclaredType the type the plan converts the column to, as the plan's
 	// statement spells it.
 	HeldType, DeclaredType string
-	// Temporal reports a temporal type; false reports a decimal.
+	// Temporal reports a temporal type; false reports a number.
 	Temporal bool
 }
 
 // DropsTimeZone reports whether this conversion removes an offset or an
-// unambiguous instant. The type pair carries that fact through saved plans;
-// no editable classification can disagree with the types the plan applies.
+// unambiguous instant, from the value or from an element of an array. The
+// type pair carries that fact through saved plans; no editable classification
+// can disagree with the types the plan applies. No engine's answer is needed:
+// a zone is in a type's spelling.
 func (c Change) DropsTimeZone() bool {
-	return typechange.DropsTimeZone(c.HeldType, c.DeclaredType)
+	loss, loses := typechange.Engine{}.Loses(c.HeldType, c.DeclaredType)
+	return loses && loss.Kind == typechange.LossTimeZone
 }
 
-// Changes lists the column type changes of diff that keep fewer digits after
-// the point and whose values the descriptor of dialect states a condition
-// for, in the order the comparison lists the tables and each table's columns.
-// A change on an engine that refuses the conversion itself, or that does not
-// enforce a declared size, is left out. A nil diff holds none.
+// Loss is what change takes from the values it converts on dialect, as
+// [typechange.Engine.Loses] reads its two types with the engine's descriptor,
+// and false where it takes nothing or dialect is not registered.
+func Loss(dialect string, change Change) (typechange.Loss, bool) {
+	described, found := platform.Lookup(dialect)
+	if !found {
+		return typechange.Loss{}, false
+	}
+	return typechange.EngineOf(described.Comparison).Loses(change.HeldType, change.DeclaredType)
+}
+
+// recordedLoss is what change takes from a value on dialect, or, where the two
+// types take nothing, the fewer digits after the point its record claims, so a
+// record the engine does not read as a loss still finds the condition its kind
+// of type names and [Check] refuses it by what it is.
+func recordedLoss(dialect string, change Change) typechange.Loss {
+	if loss, loses := Loss(dialect, change); loses {
+		return loss
+	}
+	return typechange.Loss{Temporal: change.Temporal, Kind: typechange.LossFraction}
+}
+
+// Changes lists the column type changes of diff that round or cut a value, or
+// remove its time zone, and whose values the descriptor of dialect states a
+// condition for, in the order the comparison lists the tables and each table's
+// columns. A change on an engine that refuses the conversion itself, or that
+// does not enforce a declared size, is left out, and so is a change of an
+// array on an engine whose arrays no condition reads. A nil diff holds none.
 // A temporal change removing a zone is included regardless of its digits.
 //
 // On a dialect the registry does not know, the engine of an executable
@@ -92,7 +125,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				DeclaredType: column.Rounding.DeclaredType,
 				Temporal:     column.Rounding.Temporal,
 			}
-			if found && template(described.Rounding, change) == "" {
+			if found && template(described.Rounding, recordedLoss(dialect, change)) == "" {
 				continue
 			}
 			changes = append(changes, change)
@@ -105,7 +138,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 // takes: words separated by spaces, each with an optional parenthesized list
 // whose items are numbers, quoted names, or types of the same grammar, nested
 // at most [maxTypeDepth] lists deep, as ClickHouse's Nullable(DateTime64(3))
-// is.
+// is, and then any number of empty bracket pairs.
 var ErrNotAType = errors.New("not a type spelling")
 
 // maxTypeDepth is how deep the lists of a type spelling may nest.
@@ -113,7 +146,9 @@ const maxTypeDepth = 4
 
 // isTypeSpelling reports whether typ fits that grammar. Nothing it accepts can
 // end a quoted literal, a statement or a comment, so a spelling read from a plan
-// file, which anyone can edit, cannot carry SQL of its own into the scan.
+// file, which anyone can edit, cannot carry SQL of its own into the scan. The
+// brackets are a PostgreSQL array's, `numeric(8,1)[]`; held empty, they quote
+// no name on an engine that reads brackets as quotes.
 func isTypeSpelling(typ string) bool {
 	scan := typeScanner{text: typ}
 	return scan.typ(0) && scan.at == len(typ)
@@ -143,7 +178,8 @@ func (s *typeScanner) typ(depth int) bool {
 	}
 }
 
-// term reads a word and the parenthesized list that may follow it.
+// term reads a word, the parenthesized list that may follow it, and the empty
+// bracket pairs that may follow both.
 func (s *typeScanner) term(depth int) bool {
 	if !s.wordStarts() {
 		return false
@@ -155,7 +191,7 @@ func (s *typeScanner) term(depth int) bool {
 	s.spaces()
 	if !s.next('(') {
 		s.at = mark
-		return true
+		return s.brackets()
 	}
 	if depth >= maxTypeDepth {
 		return false
@@ -167,12 +203,23 @@ func (s *typeScanner) term(depth int) bool {
 		}
 		s.spaces()
 		if s.next(')') {
-			return true
+			return s.brackets()
 		}
 		if !s.next(',') {
 			return false
 		}
 	}
+}
+
+// brackets reads the empty bracket pairs of an array type, and refuses a
+// bracket that holds anything.
+func (s *typeScanner) brackets() bool {
+	for s.next('[') {
+		if !s.next(']') {
+			return false
+		}
+	}
+	return true
 }
 
 // argument reads a number, a quoted name, or a type of its own.
@@ -238,10 +285,11 @@ func spelling(typ string) (string, error) {
 // Check reports whether change is one the comparison could have recorded for
 // dialect, and an error saying why where it is not: the change names a table, a
 // column and both types, each type fits the type grammar, the dialect's
-// descriptor states a condition for the kind of type, and the held type under the
-// declared one keeps fewer digits after the point, of the kind change says. A
-// plan file's records are read through it before anything reaches a database.
-// Removing a time zone also qualifies, with Temporal set, regardless of digits.
+// descriptor states a condition for the kind of change, and the held type under
+// the declared one changes a value without an error ([typechange.Engine.Loses]),
+// of the kind of type change says. A plan file's records are read through it
+// before anything reaches a database. Removing a time zone also qualifies, with
+// Temporal set, regardless of digits.
 func Check(dialect string, change Change) error {
 	if strings.TrimSpace(change.Table) == "" || strings.TrimSpace(change.Column) == "" {
 		return errors.New("it names no table or column")
@@ -258,15 +306,22 @@ func Check(dialect string, change Change) error {
 	if !found {
 		return fmt.Errorf("dialect %q is not registered", dialect)
 	}
-	if template(described.Rounding, change) == "" {
+	if template(described.Rounding, recordedLoss(dialect, change)) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
 	}
 	loss, loses := typechange.EngineOf(described.Comparison).Loses(held, declared)
-	if !loses || loss.Temporal != change.Temporal {
-		return fmt.Errorf("%s under %s is not a change that keeps fewer digits after the point", held, declared)
+	if !loses {
+		return fmt.Errorf("%s under %s is not a change that alters a stored value without an error", held, declared)
+	}
+	if loss.Temporal != change.Temporal {
+		return fmt.Errorf("%s under %s converts %s, and the record says %s", held, declared, typeKinds[loss.Temporal],
+			typeKinds[change.Temporal])
 	}
 	return nil
 }
+
+// typeKinds names the kind of type a record's Temporal says.
+var typeKinds = map[bool]string{true: "a temporal type", false: "a number"}
 
 // Names reports whether the statement sqlText, written for dialect, names the
 // column and the table of change, the table by the last part of its name, each
@@ -321,11 +376,18 @@ func statementName(dialect string, token lexer.Token) (string, bool) {
 }
 
 // Condition is the condition, on one row, that converting the value of
-// quotedColumn to the declared type of change would change it, as rules state
-// it. It refuses a declared type outside the type grammar ([ErrNotAType]), and a
-// kind of type rules state no condition for.
-func Condition(rules descriptor.Rounding, quotedColumn string, change Change) (string, error) {
-	condition := template(rules, change)
+// quotedColumn to the declared type of change would change it, as the
+// descriptor of dialect states it for what the change takes from a value
+// ([Loss]). It refuses a type outside the type grammar ([ErrNotAType]), and a
+// change the descriptor states no condition for.
+func Condition(dialect, quotedColumn string, change Change) (string, error) {
+	described, found := platform.Lookup(dialect)
+	if !found {
+		return "", fmt.Errorf("dialect %q is not registered", dialect)
+	}
+	rules := described.Rounding
+	loss := recordedLoss(dialect, change)
+	condition := template(rules, loss)
 	if condition == "" {
 		return "", errors.New("no condition reads the values of such a change")
 	}
@@ -333,35 +395,65 @@ func Condition(rules descriptor.Rounding, quotedColumn string, change Change) (s
 	if err != nil {
 		return "", err
 	}
-	if change.DropsTimeZone() {
+	if loss.Kind == typechange.LossTimeZone {
+		if loss.Array {
+			return strings.ReplaceAll(condition, descriptor.RoundingColumn, quotedColumn), nil
+		}
 		return quotedColumn + " IS NOT NULL", nil
 	}
 	cast, err := CastType(rules, declared)
 	if err != nil {
 		return "", err
 	}
-	return strings.NewReplacer(
+	replacements := []string{
 		descriptor.RoundingColumn, quotedColumn,
 		descriptor.RoundingType, cast,
 		descriptor.RoundingDomain, domain(rules, declared),
-	).Replace(condition), nil
+	}
+	if strings.Contains(condition, descriptor.RoundingHeld) {
+		held, err := spelling(change.HeldType)
+		if err != nil {
+			return "", err
+		}
+		replacements = append(replacements, descriptor.RoundingHeld, domain(rules, held))
+	}
+	return strings.NewReplacer(replacements...).Replace(condition), nil
 }
 
-func template(rules descriptor.Rounding, change Change) string {
-	if change.Temporal {
+// template is the condition rules state for what a change takes from a value.
+// An array is read only where rules state a condition for arrays: one that
+// removes a zone counts the rows that condition holds for, and any other is
+// read element by element through the round trip. A removed zone counts every
+// non-NULL value, on an engine that reads temporal values at all.
+func template(rules descriptor.Rounding, loss typechange.Loss) string {
+	switch {
+	case loss.Array && rules.Arrays == "":
+		return ""
+	case loss.Array && loss.Kind == typechange.LossTimeZone:
+		return rules.Arrays
+	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
+		loss.Kind == typechange.LossFixedPoint:
+		return rules.RoundTrip
+	case loss.Temporal:
 		return rules.Temporal
+	default:
+		return rules.Decimal
 	}
-	return rules.Decimal
 }
 
 // CastType is typ as the server's CAST takes it, by [descriptor.Rounding.CastTypes]:
 // the spelling listed for the type's name, with the word unsigned where the type
 // carries it and the rules list the pair, and typ itself where nothing is listed.
+// An array is the array of its element's spelling.
 // It refuses a spelling outside the type grammar ([ErrNotAType]).
 func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	typ, err := spelling(typ)
 	if err != nil {
 		return "", err
+	}
+	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
+		cast, err := CastType(rules, element)
+		return cast + "[]", err
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
@@ -374,15 +466,19 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	return typ, nil
 }
 
-// domain is the type a temporal condition compares in, for a declared type the
-// grammar took: the spelling [descriptor.Rounding.Domains] lists for its name, or
-// the type with its parenthesized lists taken out.
-func domain(rules descriptor.Rounding, declared string) string {
-	name, _, _ := splitType(declared)
-	if spelling, ok := rules.Domains[strings.ToLower(name)]; ok {
-		return spelling
+// domain is the type a condition compares typ in, for a type the grammar took:
+// the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
+// standing for what its parentheses hold, or the type with its parenthesized
+// lists taken out. An array compares in the array of its element's domain.
+func domain(rules descriptor.Rounding, typ string) string {
+	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
+		return domain(rules, strings.TrimSpace(element)) + "[]"
 	}
-	return typeArguments.ReplaceAllString(declared, "")
+	name, args, _ := splitType(typ)
+	if spelling, ok := rules.Domains[strings.ToLower(name)]; ok {
+		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
+	}
+	return typeArguments.ReplaceAllString(typ, "")
 }
 
 // splitType parts typ into its name, what its parentheses hold with them, and
@@ -430,8 +526,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 		return nil
 	}
 	dialect := conn.Info().Dialect
-	described, found := platform.Lookup(dialect)
-	if !found {
+	if _, found := platform.Lookup(dialect); !found {
 		return Unread(dialect, changes, request)
 	}
 	for _, change := range changes {
@@ -441,7 +536,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	}
 	var refused []planrefusal.RoundedValue
 	for _, table := range byTable(changes) {
-		values, err := scanTable(ctx, conn, dialect, described.Rounding, table)
+		values, err := scanTable(ctx, conn, dialect, table)
 		if err != nil {
 			return err
 		}
@@ -450,7 +545,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	if len(refused) == 0 {
 		return nil
 	}
-	return &planrefusal.RoundedValuesError{Columns: refused, Err: refusal(refused, request)}
+	return &planrefusal.RoundedValuesError{Columns: refused, Err: refusal(dialect, refused, request)}
 }
 
 // Unread is the refusal of changes on dialect when the registry does not know
@@ -481,7 +576,7 @@ func Unread(dialect string, changes []Change, request string) error {
 		how += "; ask for the change with " + request
 	}
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
-		"refusing a type change that keeps fewer digits after the point or removes a time zone on %s, "+
+		"refusing a type change that can round or cut a value or remove a time zone on %s, "+
 			"an engine whose values Ptah cannot read: %s. No condition reads them, so Ptah cannot tell "+
 			"whether a row holds a value the server would round or cut without an error. %s",
 		dialect, strings.Join(described, "; "), how)}
@@ -503,7 +598,11 @@ type Policy struct {
 // every command that plans such a change makes, whichever surface asks.
 func (p Policy) Review(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change) ([]Change, error) {
 	if p.Allowed {
-		Warn(ctx, changes)
+		dialect := ""
+		if conn != nil {
+			dialect = conn.Info().Dialect
+		}
+		Warn(ctx, dialect, changes)
 		return nil, nil
 	}
 	if err := Refuse(ctx, conn, changes, p.Request); err != nil {
@@ -529,8 +628,7 @@ func Assertion(dialect string, change Change) (string, error) {
 	if !parsed {
 		return "", fmt.Errorf("read the values of %s: the table name %q does not parse", column(change), change.Table)
 	}
-	described, _ := platform.Lookup(dialect)
-	condition, err := Condition(described.Rounding, sqlident.Ident(dialect, change.Column), change)
+	condition, err := Condition(dialect, sqlident.Ident(dialect, change.Column), change)
 	if err != nil {
 		return "", fmt.Errorf("read the values of %s: %w", column(change), err)
 	}
@@ -562,7 +660,6 @@ func scanTable(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	dialect string,
-	rules descriptor.Rounding,
 	changes []Change,
 ) ([]planrefusal.RoundedValue, error) {
 	ref, parsed := tableref.Parse(changes[0].Table)
@@ -573,7 +670,7 @@ func scanTable(
 	counts := make([]string, 0, len(changes))
 	scanned := make([]Change, 0, len(changes))
 	for _, change := range changes {
-		condition, err := Condition(rules, sqlident.Ident(dialect, change.Column), change)
+		condition, err := Condition(dialect, sqlident.Ident(dialect, change.Column), change)
 		if err != nil {
 			return nil, fmt.Errorf("read the values of %s: %w", column(change), err)
 		}
@@ -634,12 +731,16 @@ func refusedValue(change Change, rows int64, unconvertible string) planrefusal.R
 	}
 }
 
-func refusal(refused []planrefusal.RoundedValue, request string) error {
+func refusal(dialect string, refused []planrefusal.RoundedValue, request string) error {
 	described := make([]string, len(refused))
 	rounding := false
 	dropsZone := false
+	losses := make(map[string]bool)
 	for i, value := range refused {
-		name := column(Change{Table: value.Table, Column: value.Column})
+		change := Change{Table: value.Table, Column: value.Column, HeldType: value.HeldType, DeclaredType: value.DeclaredType}
+		words := WordingOf(dialect, change)
+		losses[words.Loss] = true
+		name := column(change)
 		if value.Unconvertible != "" {
 			described[i] = fmt.Sprintf("%s from %s to %s, where the server cannot convert a stored value to the new type: %s",
 				name, value.HeldType, value.DeclaredType, value.Unconvertible)
@@ -650,46 +751,95 @@ func refusal(refused []planrefusal.RoundedValue, request string) error {
 		if value.Rows == 1 {
 			noun = "row holds a value"
 		}
-		if typechange.DropsTimeZone(value.HeldType, value.DeclaredType) {
-			dropsZone = true
-			described[i] = fmt.Sprintf("%s from %s to %s, where %d %s whose time zone or offset the new type removes",
-				name, value.HeldType, value.DeclaredType, value.Rows, noun)
-			continue
-		}
-		described[i] = fmt.Sprintf("%s from %s to %s, where %d %s with more digits, which the server rounds or cuts "+
-			"without an error", name, value.HeldType, value.DeclaredType, value.Rows, noun)
+		dropsZone = dropsZone || words.Zone
+		described[i] = fmt.Sprintf("%s from %s to %s, where %d %s %s", name, value.HeldType, value.DeclaredType, value.Rows, noun, words.Values)
 	}
 	how := "store values the new type keeps"
 	if rounding && request != "" {
 		how += ", or ask for the change with " + request
 	}
-	loss := "keeps fewer digits after the point"
 	if dropsZone {
-		loss = "removes a time zone or offset"
 		how = "keep a zoned type or explicitly convert the values in a reviewed migration"
 		if request != "" {
 			how += ", or ask for the change with " + request
+		}
+	}
+	loss := "rounds, cuts or removes part of a value"
+	if len(losses) == 1 {
+		for only := range losses {
+			loss = only
 		}
 	}
 	return errors.New("refusing a type change that " + loss + " while the table holds values it " +
 		"would change: " + strings.Join(described, "; ") + ". Nothing was changed; " + how)
 }
 
+// Wording is how a message names what a change takes from a value, so the
+// refusal, the warning and a migration file's comment name it alike.
+type Wording struct {
+	// Loss completes "a type change that".
+	Loss string
+	// Values completes "where 3 rows hold values".
+	Values string
+	// Result completes "the server", for a change made without a scan.
+	Result string
+	// Refused completes "the check refuses the migration while".
+	Refused string
+	// Zone reports a removed time zone or offset.
+	Zone bool
+}
+
+// WordingOf is how a message names what change takes from a value on dialect
+// ([Loss]). A float under a decimal or an integer is named by its digits after
+// the point, which is what the declared type keeps fewer of. A change the
+// engine does not read as a loss, or one on a dialect nobody registered, is
+// named by its zone where it removes one, and by its digits after the point
+// otherwise.
+func WordingOf(dialect string, change Change) Wording {
+	loss, loses := Loss(dialect, change)
+	if !loses && change.DropsTimeZone() {
+		loss = typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}
+	}
+	switch loss.Kind {
+	case typechange.LossTimeZone:
+		return Wording{
+			Loss: "removes a time zone or offset", Values: "whose time zone or offset the new type removes",
+			Result: "removes the zone or offset from every non-NULL value", Refused: "the column holds a non-NULL value",
+			Zone: true,
+		}
+	case typechange.LossSignificantDigits:
+		return Wording{
+			Loss:    "keeps fewer significant digits",
+			Values:  "with more significant digits than the new type keeps, which the server rounds without an error",
+			Result:  "rounds each value to the significant digits the new type keeps",
+			Refused: "a row holds a value the server would round",
+		}
+	case typechange.LossTimeOfDay:
+		return Wording{
+			Loss:    "removes the time of day",
+			Values:  "with a time of day other than midnight, which the server removes without an error",
+			Result:  "removes the time of day from each value",
+			Refused: "a row holds a time of day other than midnight",
+		}
+	default:
+		return Wording{
+			Loss: "keeps fewer digits after the point", Values: "with more digits, which the server rounds or cuts without an error",
+			Result: "rounds or cuts each value to the new digits", Refused: "a row holds a value the server would round or cut",
+		}
+	}
+}
+
 // Warn raises the run warning for each change planned without reading the
-// rows, and writes the warning before the plan is shown.
-func Warn(ctx context.Context, changes []Change) {
+// rows, and writes the warning before the plan is shown. dialect names what
+// each change takes from a value; an empty one names it by its types alone.
+func Warn(ctx context.Context, dialect string, changes []Change) {
 	for _, change := range changes {
 		name := column(change)
-		loss := "keeps fewer digits after the point"
-		result := "rounds or cuts each value to the new digits"
-		if change.DropsTimeZone() {
-			loss = "removes a time zone or offset"
-			result = "removes the zone or offset from every non-NULL value"
-		}
+		words := WordingOf(dialect, change)
 		_ = rundiag.Warn(ctx, rundiag.Stream(ctx), rundiag.UnscannedRoundings, rundiag.Record{
 			Key: name,
 			Line: fmt.Sprintf("%s changes from %s to %s, which %s, without a scan of the values "+
-				"the table holds: the server %s", name, change.HeldType, change.DeclaredType, loss, result),
+				"the table holds: the server %s", name, change.HeldType, change.DeclaredType, words.Loss, words.Result),
 			Attrs: []slog.Attr{slog.String("column", name)},
 		})
 	}

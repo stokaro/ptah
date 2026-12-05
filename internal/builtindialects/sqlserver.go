@@ -182,12 +182,23 @@ END`,
 		// family, datetime2 for datetime and smalldatetime. A conversion removing
 		// an offset is checked separately by counting non-NULL values, since
 		// retaining the clock time does not retain its source offset.
+		//
+		// Measured on SQL Server 2025, a decimal under float or real and an
+		// integer under real are stored as the nearest float, 1234567890.123456789
+		// reading back 1234567890.123456717 under float, and a datetime2 under
+		// date keeps its date. A round trip reads the value back in the type the
+		// column holds; an integer and money are read back as a decimal wide
+		// enough for the float, since a BIGINT or money cast from a float above
+		// its range fails with an overflow.
 		Rounding: descriptor.Rounding{
-			Decimal:  "{column} <> CAST({column} AS {type})",
-			Temporal: "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			Decimal:   "{column} <> CAST({column} AS {type})",
+			Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			RoundTrip: "CAST({column} AS {held}) <> CAST(CAST({column} AS {type}) AS {held})",
 			Domains: map[string]string{
 				"datetime2": "datetime2(7)", "datetimeoffset": "datetimeoffset(7)", "time": "time(7)",
 				"datetime": "datetime2(7)", "smalldatetime": "datetime2(7)",
+				"decimal": "decimal{args}", "numeric": "numeric{args}", "money": "decimal(19,4)", "smallmoney": "decimal(10,4)",
+				"tinyint": "decimal(38,0)", "smallint": "decimal(38,0)", "int": "decimal(38,0)", "bigint": "decimal(38,0)",
 			},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
