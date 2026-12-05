@@ -115,15 +115,19 @@ choice.
 A check of kind `rounded-values` or `time-zone-loss` is evaluated a second time
 where the body converts the column it names, under a table lock that keeps
 writers out until the conversion has run, so a row written after the first
-evaluation cannot reach the conversion unread. PostgreSQL and SQL Server take
-the lock at the start of the migration's transaction, or in a transaction of
-the converting statement's own when the file runs without one. MySQL and
-MariaDB take `LOCK TABLES ... WRITE` around the converting statement alone, on
-every table it converts in one statement, since a second `LOCK TABLES` releases
-the locks of the first.
-CockroachDB, YugabyteDB and ClickHouse have no such lock: the check is
-evaluated again right before the statement without one, and the run warns,
-naming each table and the reason.
+evaluation cannot reach the conversion unread. Each engine holds it its own way:
+
+- PostgreSQL and SQL Server take the lock at the start of the migration's
+  transaction, or in a transaction of the converting statement's own when the
+  file runs without one. On SQL Server an exclusive application lock comes
+  first, so a second run that converts a column in the same database waits for
+  the first.
+- MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
+  statement alone, on every table it converts in one statement, since a second
+  `LOCK TABLES` releases the locks of the first.
+- CockroachDB, YugabyteDB and ClickHouse have no such lock: the check is
+  evaluated again right before the statement without one, and the run warns,
+  naming each table and the reason.
 
 A failed precondition writes **no revision row**, unless it fails only at the
 second evaluation above, which runs with the body and is recorded as a failed

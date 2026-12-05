@@ -483,7 +483,7 @@ run, so no row the read did not see reaches the conversion:
 | Engine | Lock | Held |
 | --- | --- | --- |
 | PostgreSQL | `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` | From the start of the apply transaction to its end. Readers are not blocked. |
-| SQL Server | `SELECT TOP (1) 1 FROM ... WITH (TABLOCK, HOLDLOCK)` | From the start of the apply transaction to its end. Readers are not blocked. |
+| SQL Server | An exclusive application lock (`sp_getapplock`), then `SELECT TOP (1) 1 FROM ... WITH (TABLOCK, HOLDLOCK)` | From the start of the apply transaction to its end. Readers are not blocked. Another run that converts a column in the same database waits for the first to commit. |
 | MySQL, MariaDB | `LOCK TABLES ... WRITE`, one statement for every table, since a second one releases the first | From right before the statement that converts the column to right after it. Readers wait too, and the session reaches no other table meanwhile. |
 | CockroachDB, YugabyteDB, ClickHouse | None | The run warns. |
 

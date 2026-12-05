@@ -321,13 +321,25 @@ END`,
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVE TRANSACTION", Rollback: "ROLLBACK TRANSACTION"},
-		// SQL Server has no LOCK TABLE. Measured on SQL Server 2025: the hint
-		// takes a shared lock on the table, held to the end of the
-		// transaction, even where the SELECT reads no row; an INSERT waits
-		// (1222 under LOCK_TIMEOUT) and a SELECT reads. ALTER COLUMN in the
-		// same transaction runs over it. UPDLOCK with TABLOCK takes an
-		// exclusive lock instead, which keeps readers out too.
-		ScanLock: descriptor.ScanLock{Table: "SELECT TOP (1) 1 FROM {table} WITH (TABLOCK, HOLDLOCK)"},
+		// SQL Server has no LOCK TABLE. Measured on SQL Server 2025 with
+		// READ_COMMITTED_SNAPSHOT off: TABLOCK with HOLDLOCK takes a shared
+		// lock on the table, held to the end of the transaction, even where
+		// the SELECT reads no row; an INSERT waits (1222 under LOCK_TIMEOUT),
+		// a SELECT reads, and ALTER COLUMN in the same transaction runs over
+		// it. A second run takes the same shared lock, so two runs that
+		// convert a column of one table each wait for the other's lock, and
+		// the server ends one as a deadlock victim (1205). No table hint keeps
+		// a second holder out and lets readers in: UPDLOCK or TABLOCKX with
+		// TABLOCK takes an exclusive lock that keeps readers out too, and
+		// UPDLOCK alone locks rows and lets an INSERT in. So the lock first
+		// takes an exclusive application lock the transaction owns, which only
+		// another run asks for: a second run waits there, before its shared
+		// lock, until the first commits. The resource names the database, not
+		// the table, so a table name needs no quoting inside a string literal.
+		ScanLock: descriptor.ScanLock{Table: "DECLARE @granted int; " +
+			"EXEC @granted = sys.sp_getapplock @Resource = N'ptah value scan', @LockMode = N'Exclusive', @LockOwner = N'Transaction'; " +
+			"IF @granted < 0 THROW 51000, N'the value scan lock was not granted', 1; " +
+			"SELECT TOP (1) 1 FROM {table} WITH (TABLOCK, HOLDLOCK)"},
 	}
 }
 
