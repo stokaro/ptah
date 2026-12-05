@@ -146,6 +146,11 @@ func TestSchemaApplyReadsEditedSQLAsTheEngineSpellsItE2E(t *testing.T) {
 			amounts:   sqlServerAmounts, held: "1234.567", refused: "to decimal(8,1), where 1 row holds",
 		},
 		{
+			name: "MariaDB WAIT with a fraction", engine: "mariadb", table: decimalPrices, digits: decimalPricesDigits,
+			desired: mysqlPricesNote, statement: "ALTER TABLE prices WAIT 1.5 MODIFY amount DECIMAL(8,1);",
+			amounts: mysqlPricesAmounts, held: "1234.567", refused: "from decimal(8,3) to DECIMAL(8,1), where 1 row holds",
+		},
+		{
 			name: "MariaDB NOWAIT", engine: "mariadb", table: decimalPrices, digits: decimalPricesDigits,
 			desired: mysqlPricesNote, statement: "ALTER TABLE prices NOWAIT MODIFY amount DECIMAL(8,1);",
 			amounts: mysqlPricesAmounts, held: "1234.567", refused: "from decimal(8,3) to DECIMAL(8,1), where 1 row holds",
