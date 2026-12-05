@@ -655,9 +655,9 @@ var Cells = []Cell{
 	{
 		Dialect: platform.CockroachDB, Line: capabilityline.CockroachDB264,
 		Preset: capability.CockroachDB263, PresetName: "CockroachDB263",
-		Refinement: RefinedByVersion, Support: capability.Certified, Image: "cockroachdb/cockroach:v26.4.1",
-		Note: "measured live on CockroachDB CCL v26.4.1 in capability-matrix run 44388640417: " +
-			"129 decidable rows agree with CockroachDB263, with 22 rows undecidable and no disagreements",
+		Refinement: RefinedByVersion, Support: capability.Certified, Image: "cockroachdb/cockroach:v26.4.2",
+		Note: "measured live on CockroachDB CCL v26.4.2 in capability-matrix run 47360276527: " +
+			"132 decidable rows agree with CockroachDB263, with 27 rows undecidable and no disagreements",
 	},
 	{
 		Dialect: platform.CockroachDB, Line: capabilityline.CockroachDB263,

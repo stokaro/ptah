@@ -1,6 +1,7 @@
 package mcpserver_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -95,13 +96,17 @@ func TestServer_AnswersWhatTheDirectCallAnswers(t *testing.T) {
 }
 
 // asJSON reads a value the way the far side of the transport reads it, so the
-// two answers are compared in one form rather than across two.
+// two answers are compared in one form rather than across two. The SDK client
+// decodes a number in structured content as a json.Number, which keeps it
+// exact, so this decodes numbers the same way.
 func asJSON(c *qt.C, value any) any {
 	c.Helper()
 	encoded, err := json.Marshal(value)
 	c.Assert(err, qt.IsNil)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
 	var decoded any
-	c.Assert(json.Unmarshal(encoded, &decoded), qt.IsNil)
+	c.Assert(decoder.Decode(&decoded), qt.IsNil)
 	return decoded
 }
 
