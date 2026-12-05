@@ -69,9 +69,9 @@ type DiffPolicy struct {
 	// native commands set it from --skip-check-scan, and the compatibility
 	// surface from PTAH_SKIP_CHECK_SCAN.
 	SkipCheckScan bool
-	// AllowValueRounding plans a column type change that keeps fewer digits
-	// after the point without reading the values the table holds, so the
-	// server rounds or cuts each one to the new digits. Without it such a
+	// AllowValueRounding plans a column type change that rounds or cuts the
+	// values it converts without reading the values the table holds, so the
+	// server keeps of each one what the new type keeps. Without it such a
 	// plan is refused while a row holds a value the change would alter; see
 	// [ptah.run/internal/roundingscan]. The native commands set it from
 	// --allow-value-rounding, and the compatibility surface from

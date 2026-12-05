@@ -161,9 +161,33 @@ func clickHouse() descriptor.Dialect {
 		// CAST reads back what it stores. assumeNotNull lets the CAST read a NULL,
 		// which it refuses to convert to a type that is not Nullable; the comparison
 		// with the NULL is NULL, so the row is not counted.
+		//
+		// Measured on 26.11, a Decimal under Float64 and an integer under a float
+		// are stored as the nearest float, 1234567890.123456789 reading back
+		// 1234567890.123456768, and a DateTime64 under Date keeps its date, with
+		// 1969-12-31 23:59:59 stored as 2149-06-06. A round trip reads the value
+		// back in the type the column holds, with its arguments; an integer the
+		// float rounds past its range wraps there, which counts the row too.
+		//
+		// A Nullable or LowCardinality column is read back in the type it wraps.
+		// Measured on 24.10 and 26.11, Nullable(Decimal) is Decimal(10, 0), so
+		// reading 1.5 back in it counts a row the change keeps, and a bare
+		// Nullable is no type at all.
 		Rounding: descriptor.Rounding{
-			Decimal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
-			Temporal: "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Decimal:   "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Temporal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
+			RoundTrip: "{column} != CAST(CAST(assumeNotNull({column}) AS {type}) AS {held})",
+			// An array compares element by element, and a NULL element equals
+			// a NULL element, so RoundTrip reads an array as it stands: measured
+			// on 26.11, [1234.567, 1.5] under Array(Decimal(8, 1)) compares
+			// unequal, and [1.5, NULL] equal.
+			Arrays: "arrayExists(x -> isNotNull(x), {column})",
+			Domains: map[string]string{
+				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
+				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
+				"datetime": "DateTime{args}", "datetime64": "DateTime64{args}",
+			},
+			Wrappers: []string{"nullable", "lowcardinality"},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
@@ -273,6 +297,10 @@ func clickHouse() descriptor.Dialect {
 		// Migrations: the engine's reading decides a migration file's
 		// directives when its dialect is unknown.
 		Migration: descriptor.Migration{DirectivesWithoutDialect: true},
+
+		// Measured on ClickHouse 26.11: LOCK is not a statement it parses, and
+		// it has no transaction that a lock could last to the end of.
+		ScanLock: descriptor.ScanLock{Absent: "ClickHouse has no table lock"},
 	}
 }
 

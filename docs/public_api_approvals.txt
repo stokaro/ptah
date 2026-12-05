@@ -1078,6 +1078,7 @@ v0.37.1 ptah.run/core/difftypes
 # rows written since, and the list carried no record of that conversion, so a
 # caller could not read those rows again right before the statements ran and
 # the server rounded them (stokaro/ptah#6672). The plan carries the
-# conversions and reads their rows through RefuseRoundedValues. Pre-v1, so no
+# conversions and runs the statements through Apply, which reads those rows
+# again under a table lock right before each conversion. Pre-v1, so no
 # compatibility is owed.
 v0.37.1 ptah.run/migration/shadow

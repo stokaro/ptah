@@ -239,9 +239,10 @@ func sqlUnitText(units []renderer.Fragment) []string {
 	return text
 }
 
-// Execute applies the captured units after repeating preflight and reading
-// again the rows of each column type change that keeps fewer digits after the
-// point. Callers own approval, target-state verification, and workflow lock
+// Execute applies the captured units after repeating preflight, and reads
+// again, where the units run and under the engine's scan lock, the rows of each
+// column type change that would round, cut or strip a value; see [applyUnits].
+// Callers own approval, target-state verification, and workflow lock
 // acquisition.
 func (p ApplyPlan) Execute(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrator.MigrationTxMode) error {
 	if err := p.Preflight(ctx, conn, mode); err != nil {
@@ -250,20 +251,17 @@ func (p ApplyPlan) Execute(ctx context.Context, conn *dbschema.DatabaseConnectio
 	if !p.HasChanges() {
 		return nil
 	}
-	if err := refuseRoundedSince(ctx, conn, p.roundings, p.roundingRequest); err != nil {
-		return err
-	}
-	return applyUnits(ctx, conn, mode, p.units)
+	return applyUnits(ctx, conn, mode, p.units, roundedSince(p.roundings, p.roundingRequest))
 }
 
-// refuseRoundedSince reads the rows of changes again right before the first
-// statement runs: the planning found no value they would change, and a row
-// written since can hold one.
-func refuseRoundedSince(ctx context.Context, conn *dbschema.DatabaseConnection, changes []roundingscan.Change, request string) error {
-	if err := roundingscan.Refuse(ctx, conn, changes, request); err != nil {
-		return fmt.Errorf("%w. The plan found no such value when it read the table; a row written since holds one", err)
+// roundedSince is the last read of the rows of changes: the planning found no
+// value they would change, and a row written since can hold one.
+func roundedSince(changes []roundingscan.Change, request string) roundingscan.Rescan {
+	return roundingscan.Rescan{
+		Changes: changes,
+		Request: request,
+		Since:   "The plan found no such value when it read the table; a row written since holds one",
 	}
-	return nil
 }
 
 // nativeTextForm renders a plan that holds a native operation again in

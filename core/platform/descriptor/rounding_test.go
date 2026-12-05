@@ -29,6 +29,15 @@ func TestNewRegistry_Rounding_HappyPath(t *testing.T) {
 			CastTypes: map[string]string{"int": "SIGNED", "timestamp": "DATETIME{args}"},
 			Domains:   map[string]string{"datetime": "datetime2(7)"},
 		}},
+		{name: "a round trip and an array condition", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			Arrays:    "cardinality(array_remove({column}, NULL)) > 0",
+			Domains:   map[string]string{"decimal": "DECIMAL{args}"},
+		}},
+		{name: "a round trip through wrappers", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			Wrappers:  []string{"nullable", "lowcardinality"},
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -67,6 +76,21 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "MICROSECOND({column}) <> 0" for a temporal type has no {type}`,
 		},
 		{
+			name:     "a round trip with no held type",
+			rounding: descriptor.Rounding{RoundTrip: "{column} <> CAST({column} AS {type})"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> CAST({column} AS {type})" for a round trip has no {held}`,
+		},
+		{
+			name:     "an array condition with no column",
+			rounding: descriptor.Rounding{RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})", Arrays: "true"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "true" for an array has no {column}`,
+		},
+		{
+			name:     "an array condition with no round trip",
+			rounding: descriptor.Rounding{Arrays: "cardinality({column}) > 0"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition for an array needs a round trip to read its elements`,
+		},
+		{
 			name:     "a cast name in capitals",
 			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", CastTypes: map[string]string{"INT": "SIGNED"}},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding cast type "INT" -> "SIGNED" needs a lowercase name and a spelling`,
@@ -80,6 +104,16 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			name:     "a domain name in capitals",
 			rounding: descriptor.Rounding{Temporal: "{column} <> CAST({column} AS {type})", Domains: map[string]string{"Interval": "interval"}},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding domain "Interval" -> "interval" needs a lowercase name and a spelling`,
+		},
+		{
+			name:     "a wrapper in capitals",
+			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", Wrappers: []string{"Nullable"}},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding wrapper "Nullable" needs a lowercase name`,
+		},
+		{
+			name:     "a blank wrapper",
+			rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})", Wrappers: []string{" "}},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding wrapper " " needs a lowercase name`,
 		},
 	}
 	for _, test := range tests {

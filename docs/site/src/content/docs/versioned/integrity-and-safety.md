@@ -706,7 +706,7 @@ than a silent narrowing:
 | `assert` | exactly one read-only top-level `SELECT` returning one column and one row |
 | `on_fail` | `abort` only — there is no `warn`, `skip` or `continue` |
 | `phase` | `before` (the default) or `after` the migration body |
-| `kind` | `rounded-values` only, or no `kind` for an ordinary check |
+| `kind` | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check |
 
 An assertion of any other shape fails closed before the migration runs, and so
 does a write-shaped one. On SQL Server, `NEXT VALUE FOR` is refused statically
@@ -737,14 +737,16 @@ scope.
 
 ### A check a generated file carries
 
-A column type change that keeps fewer digits after the point, such as a decimal
-with a lower scale or a timestamp with a lower fractional-second precision, is
-converted by most servers without an error: each stored value is rounded or cut.
+A column type change that keeps less of a value, such as a decimal with a lower
+scale, a timestamp with a lower fractional-second precision, a decimal under a
+floating-point type with fewer significant digits, a float under a decimal or an
+integer, a timestamp under a date, or on the PostgreSQL family an array of these,
+is converted by most servers without an error: each stored value is rounded or cut.
 `ptah migrations generate` reads the rows of the database it compares with and
 refuses while a row would change; see
 [a change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 The file runs later, often on another database, so each direction whose conversion
-keeps fewer digits carries one check for each such column, above the statements:
+rounds or cuts values carries one check for each such column, above the statements:
 
 ```sql
 -- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server would round or cut
@@ -752,7 +754,10 @@ keeps fewer digits carries one check for each such column, above the statements:
 ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1);
 ```
 
-The assertion compares the server's own `CAST` with the stored value. With
+The assertion compares the server's own `CAST` with the stored value. For a change
+to or from a float, to a date, or of an array, it reads the converted value back in
+the type the column holds, and the comment names what the change takes: fewer
+digits after the point, fewer significant digits or the time of day. With
 `--replay`, generation scans forward conversions on the dev database the directory
 was replayed on, which holds only the rows the migrations insert. Each direction's
 check reads the database the file runs on.
@@ -761,15 +766,16 @@ written after the file was generated stops the migration with nothing applied:
 
 ```text
 error: pre-migration check prices.amount for migration 1795620874 was not satisfied:
-the migration converts a column to a type that keeps fewer digits after the point
-while the table holds a value with more digits, which the server rounds or cuts
-without an error; store values the new type keeps, or ask for the change with
---allow-value-rounding (assert: SELECT CASE WHEN EXISTS ...)
+the migration converts a column to a type that keeps fewer digits or no time of day
+while the table holds a value the server would round or cut without an error; store
+values the new type keeps, or ask for the change with --allow-value-rounding
+(assert: SELECT CASE WHEN EXISTS ...)
 ```
 
 To execute the file and round the values, pass `--allow-value-rounding` to
 `ptah migrations up` or `ptah migrations down`, or set `PTAH_ALLOW_VALUE_ROUNDING=1`
-for `ptah-compat migrate apply` or `ptah-compat migrate down`.
+for `ptah-compat migrate apply` or `ptah-compat migrate down`, with or without
+`--format`.
 Either skips checks of kind `rounded-values` and `time-zone-loss`,
 warns once for each one skipped, and evaluates every other check; `--skip-checks` and
 `PTAH_SKIP_CHECKS=1` skip them all, and warn the same way for each check of this kind.
@@ -794,9 +800,9 @@ checks before narrowing back, so a value such as `1.567` written after the up fi
 ran stops the rollback. The value stays `1.567`; with the rollback opt-in it becomes
 `1.6`. Shadow rollback verification uses the target's rounding policy too.
 
-A scalar conversion that removes a time zone or offset carries
-`kind=time-zone-loss`. Its assertion requires every value in the column to be
-NULL, since keeping a clock time does not keep the source offset or an
+A conversion that removes a time zone or offset carries `kind=time-zone-loss`.
+Its assertion requires every value in the column to be NULL, and for an array
+every element, since keeping a clock time does not keep the source offset or an
 unambiguous instant. It runs in each affected direction: adding a zone needs
 no forward check, but its rollback checks values inserted after that addition.
 The explicit `--allow-value-rounding` or `PTAH_ALLOW_VALUE_ROUNDING=1` request
@@ -807,8 +813,36 @@ protect information the conversion discarded.
 A check of kind `rounded-values` reads the rows before the body and refuses
 `phase=after`. A file that carries no check is not scanned at execution. A
 rollback derived with `--plan` runs no down file and reads the rows itself: for
-each column it narrows, before it shows the plan and again right before the
-statements, refusing while a row would change, under the same request. Under
+each column it narrows, before it shows the plan and again, holding the
+migration lock, right before the statement that converts it and under the table
+lock the engine has, refusing while a row would change, under the same request.
+
+The run evaluates a `rounded-values` or `time-zone-loss` check a second time
+where the body converts the column, under a table lock that keeps writers out
+until the conversion has run. A row written after the first evaluation then
+cannot reach the conversion unread. Where the lock is held depends on the
+engine:
+
+- PostgreSQL and SQL Server take it at the start of the migration's
+  transaction, before its first statement, and hold it to the end. A file that
+  runs without a transaction (`--tx-mode none`, `-- atlas:txmode none`) runs
+  the converting statement in a transaction of its own that takes the lock. On
+  SQL Server the lock is an exclusive application lock and a shared table lock:
+  readers read, and another run that converts a column in the same database
+  waits for the first to commit.
+- MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
+  statement alone, because a session that holds it reaches no other table. One
+  statement locks every table it converts, since a second `LOCK TABLES`
+  releases the locks of the first.
+- CockroachDB, YugabyteDB and ClickHouse have no such lock. The check is
+  evaluated again right before the statement without one, and the run warns
+  for each table and says why.
+
+The same warning covers a check whose name does not read as `table.column`, a
+body in which no statement reads as the conversion, a statement an interceptor
+runs, and a body that opens its own transaction. A failure of the second
+evaluation stops the migration as a failed statement does, so the revision
+table records it as failed. Under
 `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so `ptah-compat migrate apply`
 refuses the file, as it refuses every other check; `migrate hash`,
 `migrate status` and `migrate validate` without `--dev-url` read the bytes and keep

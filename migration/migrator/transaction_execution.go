@@ -48,7 +48,15 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	if err != nil {
 		return rollback(err, fmt.Sprintf("failed to apply timeouts for migration %d", m.versionText(migration.Version)), bodyNotStarted)
 	}
-	executionCtx := scoped.withTransactionalProgressRecorder(ctx, txConn, migration, startedAt, run.direction)
+	// The lock that lasts until this transaction ends is taken before the
+	// body's first statement, and the value-loss checks read the rows again
+	// under it; see [holdInTransaction].
+	held, err := holdInTransaction(ctx, tx, txConn)
+	if err != nil {
+		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
+		return rollback(err, "", bodyNotStarted)
+	}
+	executionCtx := scoped.withTransactionalProgressRecorder(held, txConn, migration, startedAt, run.direction)
 	executionCtx = scoped.withPostgresIndexObservation(executionCtx, txConn)
 	executionCtx = withStatementBound(executionCtx, txConn, run.timeouts)
 	if err := run.execute(executionCtx, txConn, migrationExecutionTransactional); err != nil {

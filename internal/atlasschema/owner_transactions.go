@@ -12,6 +12,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/migrator"
@@ -100,10 +101,39 @@ func (p ApplyRuntimePlan) ExecuteSQL(ctx context.Context, sqlText string) error 
 	if sqlText == original {
 		return p.Execute(ctx)
 	}
-	if err := refuseRoundedSince(ctx, p.conn, p.plan.roundings, p.plan.roundingRequest); err != nil {
+	statements := SplitApplyStatements(sqlText, p.conn.Info())
+	rescan, err := p.editedRoundings(ctx, statements)
+	if err != nil {
 		return err
 	}
-	return ApplySQL(ctx, p.conn, p.txMode, sqlText)
+	return applyStatementsRescanned(ctx, p.conn, p.txMode, statements, rescan)
+}
+
+// editedRoundings reads the column type changes edited statements make, from
+// the statements themselves ([roundingscan.FromStatements]) against the schema
+// the plan was computed on: the plan's own changes describe the statements
+// before the edit, and an edit can add a conversion or change the type one
+// converts to. It refuses the edit while a row holds a value one would change,
+// and returns the changes for execution to read again. Where the caller asked
+// for the changes, each is warned of instead and none is read.
+func (p ApplyRuntimePlan) editedRoundings(ctx context.Context, statements []string) (roundingscan.Rescan, error) {
+	info := p.conn.Info()
+	derived, err := roundingscan.FromStatements(info.Dialect, statements, heldColumns(p.current, info, p.placed))
+	if p.plan.roundingAllowed {
+		roundingscan.Warn(ctx, info.Dialect, derived)
+		return roundingscan.Rescan{Request: p.plan.roundingRequest}, nil
+	}
+	if err != nil {
+		return roundingscan.Rescan{}, fmt.Errorf("read the edited SQL: %w", err)
+	}
+	if err := roundingscan.Refuse(ctx, p.conn, derived, p.plan.roundingRequest); err != nil {
+		return roundingscan.Rescan{}, err
+	}
+	return roundingscan.Rescan{
+		Changes: derived,
+		Request: p.plan.roundingRequest,
+		Since:   "The edited SQL found no such value when it was read; a row written since holds one",
+	}, nil
 }
 
 // PreflightTransaction checks the owner requirements retained by a saved plan
@@ -147,10 +177,14 @@ func (p PlanFile) Execute(ctx context.Context, conn *dbschema.DatabaseConnection
 	if !p.HasChanges() {
 		return nil
 	}
-	if err := p.refuseRoundedValues(ctx, conn); err != nil {
+	if err := validateTargetPlanRoundings(p, conn); err != nil {
 		return err
 	}
-	return ApplyStatements(ctx, conn, mode, p.StatementSQL())
+	return applyStatementsRescanned(ctx, conn, mode, p.StatementSQL(), roundingscan.Rescan{
+		Changes: roundingChanges(p.Roundings),
+		Since: "The plan found no such value when it read the table; compute it again, with the request " +
+			"to round them if they should change",
+	})
 }
 
 // captureRenderedUnits snapshots the same operation contract used by execution,

@@ -81,3 +81,18 @@ func TestPackage_ImportsOnlyTheContract(t *testing.T) {
 	c.Assert(pkg.Imports, qt.DeepEquals, []string{"ptah.run/core/platform/descriptor", "ptah.run/internal/capabilityline"})
 	c.Assert(lines.Imports, qt.HasLen, 0)
 }
+
+// TestBuiltinDialects_ScanLockStatedWhereRowsAreRead holds every built-in
+// dialect that reads the rows of a rounding change to a lock or to the reason
+// it has none: a run on it otherwise warns with no reason of the engine's.
+func TestBuiltinDialects_ScanLockStatedWhereRowsAreRead(t *testing.T) {
+	for _, described := range builtindialects.Descriptors() {
+		t.Run(described.Name, func(t *testing.T) {
+			c := qt.New(t)
+			readsRows := described.Rounding.Decimal != "" || described.Rounding.Temporal != ""
+			stated := described.ScanLock.Table != "" || described.ScanLock.Absent != ""
+
+			c.Assert(stated || !readsRows, qt.IsTrue, qt.Commentf("%s reads rows and states no scan lock", described.Name))
+		})
+	}
+}

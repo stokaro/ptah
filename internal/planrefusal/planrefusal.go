@@ -149,15 +149,21 @@ type RoundedValue struct {
 	// column holds to the declared type at all, and empty otherwise; Rows is
 	// then zero, as the server counts no row.
 	Unconvertible string `json:"unconvertible,omitempty"`
+	// Unread is true where Ptah cannot read the column's values at all, on the
+	// engine of an executable provider, which no descriptor states a condition
+	// for; Rows is then zero, as nothing counted them.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // RoundedValuesError is the refusal of a plan that would convert a column to a
-// type that keeps fewer digits after the point, a decimal with a lower scale or
-// under an integer, or a temporal type with a lower fractional-second
-// precision, while the table holds a value with digits the new type has no
-// room for. The server rounds or cuts each such value without an error, so
-// the refusal is raised before any statement runs. A value the new type
-// cannot hold at all is refused the same way, with the server's error.
+// type that keeps less of a value: a decimal with a lower scale or under an
+// integer, a temporal type with a lower fractional-second precision, a number
+// under a floating-point type with fewer significant digits, a floating-point
+// number under a decimal or an integer, a timestamp under a date, or an array
+// of any of these, while the table holds a value the new
+// type has no room for. The server rounds or cuts each such value without an
+// error, so the refusal is raised before any statement runs. A value the new
+// type cannot hold at all is refused the same way, with the server's error.
 // It also refuses a temporal conversion that removes a time zone or offset
 // while the column holds any non-NULL value, with that loss named explicitly.
 type RoundedValuesError struct {

@@ -116,9 +116,11 @@ func TestSavedPlanRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
 }
 
-// A caller can hold and edit a plan without decoding it from a file. Both
-// execution entry points must compare the recorded type with the ALTER before
-// a scan can incorrectly report that the newly written row fits.
+// A caller can hold and edit a plan without decoding it from a file. Verifying
+// the target reads the plan's own statements, so the edited record changes
+// nothing and the newly written row is found. Both execution entry points,
+// called without that verification, compare the recorded type with the ALTER
+// before a scan can incorrectly report that the row fits.
 func TestSavedPlanRefusesAnEditedRoundingTypeLive(t *testing.T) {
 	c := qt.New(t)
 	target := postgresServer.scratch(c, "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,3))",
@@ -135,11 +137,12 @@ func TestSavedPlanRefusesAnEditedRoundingTypeLive(t *testing.T) {
 	plan.Roundings[0].DeclaredType = "numeric(8,2)"
 	run(c, target, "INSERT INTO prices VALUES (2, 1234.550)")
 
-	verifyErr := atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)
+	verifyErr := targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime))
 	executeErr := plan.Execute(c.Context(), conn, migrator.MigrationTxModeFile)
 	execution, captureErr := plan.ExecutionPlan(c.Context(), conn, runtime)
 
-	c.Assert(verifyErr, qt.ErrorMatches, `plan rounding 1 is not a change the plan records: .*declared type .* differs from the statement's type .*`)
+	c.Assert(verifyErr, qt.ErrorAs, new(*planrefusal.RoundedValuesError))
+	c.Assert(verifyErr, qt.ErrorMatches, `(?s)refusing a type change .*column "amount" of table "public.prices" from numeric\(8,3\) to numeric\(8,1\), where 1 row holds a value .*`)
 	c.Assert(executeErr, qt.ErrorMatches, `plan rounding 1 is not a change the plan records: .*declared type .* differs from the statement's type .*`)
 	c.Assert(captureErr, qt.ErrorMatches, `plan rounding 1 is not a change the plan records: .*declared type .* differs from the statement's type .*`)
 	c.Assert(execution.HasChanges(), qt.IsFalse)
@@ -191,8 +194,8 @@ func editedSQL(c *qt.C, plan atlasschema.ApplyRuntimePlan) string {
 // TestEditedApplyReadsTheValuesAgainBeforeItRunsLive plans the lower scale over
 // a row that fits, edits the SQL as a reviewer can before approving it, and
 // inserts a row with digits before the edited SQL runs. The edited SQL runs
-// apart from the plan's own statements, and it reads the rows again before it
-// runs too, refuses, and the value stays.
+// apart from the plan's own statements; its statements are read before it runs,
+// the row is found, the run refuses, and the value stays.
 func TestEditedApplyReadsTheValuesAgainBeforeItRunsLive(t *testing.T) {
 	c := qt.New(t)
 	target := postgresServer.scratch(c, "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,3))",
@@ -210,7 +213,7 @@ func TestEditedApplyReadsTheValuesAgainBeforeItRunsLive(t *testing.T) {
 	err = plan.ExecuteSQL(c.Context(), edited)
 
 	c.Assert(err, qt.ErrorAs, new(*planrefusal.RoundedValuesError))
-	c.Assert(err, qt.ErrorMatches, `(?s)refusing a type change .*column "amount" of table "public.prices" from numeric\(8,3\) to numeric\(8,1\), where 1 row holds a value .*a row written since holds one`)
+	c.Assert(err, qt.ErrorMatches, `(?s)refusing a type change .*column "amount" of table "public.prices" from numeric\(8,3\) to NUMERIC\(8,1\), where 1 row holds a value .*`)
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.543,1.500")
 }
 
@@ -234,4 +237,10 @@ func TestEditedApplyRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
+}
+
+// targetErr keeps the error of a plan's target verification, for a test that
+// asserts only whether the target matched the plan.
+func targetErr(_ atlasschema.PlanFile, err error) error {
+	return err
 }

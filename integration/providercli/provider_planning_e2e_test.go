@@ -378,7 +378,7 @@ func TestProviderSavedApplyPreservesTransactionRequirements(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	decoded, _, err := atlasschema.DecodePlanFile(encoded, "provider.plan.json")
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasschema.VerifyPlanTarget(c.Context(), connection, decoded, runtime), qt.IsNil)
+	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), connection, decoded, runtime)), qt.IsNil)
 	c.Assert(decoded.Execute(c.Context(), connection, migrator.MigrationTxModeFile), qt.ErrorMatches, ".*requires execution outside a transaction.*")
 	observed, err := connection.Reader().ReadSchema()
 	c.Assert(err, qt.IsNil)
@@ -387,4 +387,10 @@ func TestProviderSavedApplyPreservesTransactionRequirements(t *testing.T) {
 	observed, err = connection.Reader().ReadSchema()
 	c.Assert(err, qt.IsNil)
 	c.Assert(observed.Tables[0].Columns, qt.HasLen, 2)
+}
+
+// targetErr keeps the error of a plan's target verification, for a test that
+// asserts only whether the target matched the plan.
+func targetErr(_ atlasschema.PlanFile, err error) error {
+	return err
 }
