@@ -782,7 +782,7 @@ func (p *Parser) parseGrantObject(statement, objectType string) (grantTarget, er
 			"%s ... ON ROUTINE: %s names a routine as FUNCTION or PROCEDURE: write ON FUNCTION or ON PROCEDURE",
 			statement, p.dialect))
 	}
-	objectName, err := p.parseQualifiedIdentifier(statement + " object name")
+	objectName, err := p.parseGrantObjectName(statement, objectType)
 	if err != nil {
 		return grantTarget{}, err
 	}

@@ -59,6 +59,19 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m mood);\n",
 		},
 		{
+			name: "grants on a table, a sequence and a routine, and on the schema",
+			document: "CREATE TABLE t (id int);\nCREATE SCHEMA a;\nSET search_path TO a;\n" +
+				"CREATE TABLE t (id int);\nCREATE SEQUENCE s;\n" +
+				"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n" +
+				"GRANT SELECT ON t TO r;\nGRANT USAGE ON SEQUENCE s TO r;\n" +
+				"GRANT EXECUTE ON FUNCTION f() TO r;\nGRANT USAGE ON SCHEMA a TO r;\n",
+			qualified: "CREATE TABLE t (id int);\nCREATE SCHEMA a;\n" +
+				"CREATE TABLE a.t (id int);\nCREATE SEQUENCE a.s;\n" +
+				"CREATE FUNCTION a.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n" +
+				"GRANT SELECT ON a.t TO r;\nGRANT USAGE ON SEQUENCE a.s TO r;\n" +
+				"GRANT EXECUTE ON FUNCTION a.f() TO r;\nGRANT USAGE ON SCHEMA a TO r;\n",
+		},
+		{
 			name:      "SESSION and a string constant",
 			document:  "SET SESSION search_path = 'a';\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE a.t (id int);\n",
@@ -193,6 +206,11 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 			name:     "a set_config that computes its value",
 			document: "SELECT set_config('search_path', 'a' || ',b', false);\nCREATE TABLE t (id int);\n",
 			wantErr:  `(?s).*sets the search path in a form the reader does not read.*`,
+		},
+		{
+			name:     "the table a grant names",
+			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nGRANT SELECT ON t TO r;\n",
+			wantErr:  `(?s).*names more than one schema.*`,
 		},
 		{
 			name:     "the table a key references",

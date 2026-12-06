@@ -108,6 +108,19 @@ func (p *Parser) parseCreatedTypeName() (string, error) {
 	return p.parseTableName("type name")
 }
 
+// parseGrantObjectName reads the object a GRANT or REVOKE names. After a SET
+// search_path the server finds a table, a sequence or a routine of one name
+// part along the path, as it finds the table a key references, so the name
+// takes the path's schema. A schema's name is in no schema and stays as
+// written. Measured on PostgreSQL 19: with public.t and srb_b_g.t declared,
+// `SET search_path TO srb_b_g; GRANT SELECT ON t TO r` grants on srb_b_g.t.
+func (p *Parser) parseGrantObjectName(statement, objectType string) (string, error) {
+	if !p.searchPath || objectType == "SCHEMA" {
+		return p.parseQualifiedIdentifier(statement + " object name")
+	}
+	return p.parseTableName(statement + " object name")
+}
+
 // parseSearchPathStatement reads a statement that sets the search path, on a
 // dialect whose SET search_path selects a schema: SET [SESSION | LOCAL]
 // search_path, RESET search_path, RESET ALL, and SELECT [pg_catalog.]
