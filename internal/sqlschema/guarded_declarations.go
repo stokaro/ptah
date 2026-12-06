@@ -2,6 +2,7 @@ package sqlschema
 
 import (
 	"cmp"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
@@ -9,6 +10,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/triggerorder"
 )
 
 // A CREATE statement with a guard may name an object that already exists, and
@@ -78,11 +80,23 @@ func appendFunction(database *schemamodel.Database, document *Document, node *as
 
 // appendTrigger records the trigger node declares, in the place of the one it
 // replaces.
+//
+// A trigger order clause, FOLLOWS or PRECEDES, places the trigger among the
+// ones this read declared before it, as the server places it
+// ([triggerorder.Placed]).
 func appendTrigger(database *schemamodel.Database, document *Document, node *ast.CreateTriggerNode, sourcePlatform string) {
 	trigger := toTrigger(node, sourcePlatform)
-	if !node.Replace || !replaceTrigger(declaredIn(database, document), trigger, sourcePlatform) {
-		database.Triggers = append(database.Triggers, trigger)
+	if node.Replace && replaceTrigger(declaredIn(database, document), trigger, sourcePlatform) {
+		return
 	}
+	clause, other := "", ""
+	switch {
+	case strings.TrimSpace(node.Follows) != "":
+		clause, other = "FOLLOWS", normalizeSQLIdentifier(sourcePlatform, node.Follows)
+	case strings.TrimSpace(node.Precedes) != "":
+		clause, other = "PRECEDES", normalizeSQLIdentifier(sourcePlatform, node.Precedes)
+	}
+	database.Triggers = triggerorder.Placed(database.Triggers, trigger, clause, other, strings.ToLower)
 }
 
 // appendCreateView records the view node declares, in the place of the one it

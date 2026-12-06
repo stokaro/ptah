@@ -1639,7 +1639,7 @@ func (s *exclusionState) filterMatViews(views []catalog.MaterializedView) []cata
 }
 
 func (s *exclusionState) filterTriggers(triggers []catalog.Trigger) []catalog.Trigger {
-	return keep(triggers, func(trigger catalog.Trigger) bool {
+	return keepDatabaseTriggers(triggers, func(trigger catalog.Trigger) bool {
 		named := s.matches("trigger", s.childNameCandidates(trigger.Schema, trigger.Table, trigger.Name)...)
 		if s.tableExcluded(trigger.Schema, trigger.Table) {
 			return false
@@ -2209,7 +2209,7 @@ func (s *exclusionState) filterGeneratedTriggers(
 	tables map[string]schemamodel.Table,
 	triggers []schemamodel.Trigger,
 ) []schemamodel.Trigger {
-	return keep(triggers, func(trigger schemamodel.Trigger) bool {
+	return keepGeneratedTriggers(triggers, func(trigger schemamodel.Trigger) bool {
 		table, ok := generatedObjectTable(tables, trigger.StructName, trigger.Table)
 		if !ok {
 			s.noteGeneratedChild("trigger", trigger.StructName, trigger.Table, trigger.Name)

@@ -855,8 +855,18 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if node.Replace && r.caps.Has(capability.CreateOrReplaceTrigger) {
 		create = "CREATE OR REPLACE TRIGGER"
 	}
-	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s",
-		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), terminateStatement(node.Body))
+	// The order clause places the trigger after the one it follows. Without
+	// it the server runs a trigger created again after every other trigger
+	// of its table, timing and event, so a plan that recreates one changes
+	// the order the others run in.
+	order := ""
+	if follows := strings.TrimSpace(node.Follows); follows != "" {
+		order = "FOLLOWS " + escapeIdentifier(follows) + " "
+	} else if precedes := strings.TrimSpace(node.Precedes); precedes != "" {
+		order = "PRECEDES " + escapeIdentifier(precedes) + " "
+	}
+	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
+		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))
 	return nil
 }
 
@@ -1622,7 +1632,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	// DROP for a replacement in front of this node, and a CREATE that is
 	// refused after that drop has already been rendered would leave a
 	// migration whose only effect is to delete the operator's function.
-	characteristic, err := mysqlroutine.Characteristic(node.Volatility)
+	characteristic, err := mysqlroutine.Characteristics(node.Kind, node.Volatility, node.DataAccess)
 	if err != nil {
 		return &ptaherr.RenderError{
 			Dialect: r.dialect,

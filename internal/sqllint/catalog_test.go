@@ -278,6 +278,13 @@ func TestCatalogRowsMatchTheEmittedFindings(t *testing.T) {
 			},
 			code: "coverage/dynamic-sql",
 		},
+		{
+			name: "a guard RETURN with statements after its own",
+			source: sqllint.Source{Name: "guard.sql", SQL: "IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;\n" +
+				"ALTER TABLE dbo.t ADD c int;\n"},
+			options: sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.SQLServer},
+			code:    "side-effect/batch-control-flow",
+		},
 	}
 
 	driven := make([]string, 0, len(rows))

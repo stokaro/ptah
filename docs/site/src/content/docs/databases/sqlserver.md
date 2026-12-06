@@ -396,6 +396,15 @@ their names as one. Under a case-sensitive collation a synonym in `[B]` and one
 in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
 `[b].[t]`.
 
+A selection keeps an extended property with the table it is on, and reads
+that table's name under the same snapshot. On a case-insensitive database
+that holds `[b].[t]`, `--schemas b` or `--include b.t` keeps a property the
+document declares with `table = "T"`, and the plan pairs it with the property
+on `[t]`. Under a case-sensitive collation `[T]` is another table. A selection
+that would keep a table of that name keeps the property, so the plan adds it
+on `[T]` as a run without a selection does, and the server refuses a property
+on a table that does not exist (`Msg 15135`).
+
 A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
 [APP]` would fail with error 15023. On a
@@ -973,7 +982,30 @@ END;
 
 A `RETURN`, a `GOTO` and a label act on the piece they are in, not on the
 batch the script writes (stokaro/ptah#7066). A `RETURN` ends its own piece,
-and the statements after its semicolon still run.
+and the statements after its semicolon still run. A `GOTO` whose label is in
+another piece fails with `Msg 133`. A procedure, function or trigger body is
+one piece, so a `RETURN` or a `GOTO` in it keeps its effect.
+
+`ptah migrations lint` and `ptah sql lint` report both cases as
+`side-effect/batch-control-flow`: a `RETURN` that skips nothing in its own
+piece while more pieces follow in the batch, and a `GOTO` whose label is not in
+its piece. Put the `RETURN` and the statements it guards in one `BEGIN ... END`
+block, and a `GOTO` with its label. A `RETURN` followed by statements in its
+block is read as guarding them and is not reported; the pieces after the block
+still run. The server compiles the block as one batch, so a statement that
+reads a column the block adds fails with `Msg 207`. Run such a statement
+through `EXEC`:
+
+```sql
+BEGIN
+  IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;
+  ALTER TABLE dbo.t ADD c int;
+  EXEC(N'UPDATE dbo.t SET c = 0');
+END;
+```
+
+`ptah-compat migrate lint` does not report the rule, since the community binary
+has no such check.
 
 The safety rating of `ptah schema plan` and `ptah schema apply` reads every
 statement written in a piece. `CREATE TABLE dbo.a (id int) TRUNCATE TABLE

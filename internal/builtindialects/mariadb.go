@@ -365,6 +365,7 @@ func mariaDBComparison() descriptor.Comparison {
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
 		RoutineCommentCharacteristic:   true,
+		TriggerOrder:                   true,
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewSQLSecurity:                true,

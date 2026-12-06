@@ -11,8 +11,11 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/mysqlsystemdb"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlqualifier"
+	"ptah.run/internal/tableref"
 )
 
 // ServerSchemas records on diff the databases a comparison of a whole MySQL or
@@ -194,6 +197,60 @@ func storedCharset(charset string, names descriptor.CollationNames) string {
 		return stored
 	}
 	return charset
+}
+
+// ServerRoutineCalls writes, in each view body diff creates or replaces, the
+// view's database in front of each call that names by a bare name a function
+// desired declares in that database. desired is the state the comparison
+// read, dialect the target's and semantics its rule for database names; a
+// function's name is compared as the server compares routine names, without
+// case ([mysqlroutine.IdentityKey]).
+//
+// A comparison of a whole MySQL or MariaDB server plans statements for a
+// session that selects no database, and the server resolves a stored
+// function a view calls when it creates the view: `CREATE VIEW app.v AS
+// SELECT f(1)` is refused with Error 1046 on MySQL 26.10 and Error 1305 on
+// MariaDB 12.3, and `SELECT app.f(1)` is accepted. The renderer writes the
+// database in front of the tables a body reads; which bare names are stored
+// functions only the desired state says, so the calls are qualified here, in
+// the view the plan creates, and the declaration the next comparison reads is
+// left as written. The server stores the call as `app`.`f`(1), and the
+// comparison takes the view's own database off a stored body.
+//
+// A name a built-in function has keeps its bare call, which reaches the
+// built-in on the server ([mysqlroutine.NativeFunction]). A function the
+// desired state does not declare, and a procedure, which a view cannot call,
+// are not qualified.
+func ServerRoutineCalls(diff *difftypes.SchemaDiff, desired *schemamodel.Database, dialect string, semantics identifier.Semantics) {
+	if diff == nil || desired == nil {
+		return
+	}
+	declared := make(map[[2]string]bool, len(desired.Functions))
+	for _, function := range desired.Functions {
+		ref, ok := tableref.Parse(function.Name)
+		if ok && ref.Qualified && !function.IsProcedure() {
+			declared[[2]string{semantics.TableIdentityKey(ref.Schema), mysqlroutine.IdentityKey(ref.Name)}] = true
+		}
+	}
+	if len(declared) == 0 {
+		return
+	}
+	qualify := func(view *schemamodel.View) {
+		ref, ok := tableref.Parse(view.Name)
+		if !ok || !ref.Qualified {
+			return
+		}
+		database := semantics.TableIdentityKey(ref.Schema)
+		view.Body = sqlqualifier.QualifiedRoutineCalls(view.Body, dialect, ref.Schema, func(name string) bool {
+			return declared[[2]string{database, mysqlroutine.IdentityKey(name)}] && !mysqlroutine.NativeFunction(name)
+		})
+	}
+	for i := range diff.ViewsAdded {
+		qualify(&diff.ViewsAdded[i])
+	}
+	for i := range diff.ViewsModified {
+		qualify(&diff.ViewsModified[i].Desired)
+	}
 }
 
 // RequireServerDatabases refuses a desired state for a whole MySQL or MariaDB

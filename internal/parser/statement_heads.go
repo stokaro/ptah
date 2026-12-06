@@ -30,12 +30,29 @@ func (p *Parser) refuseHead(start int, head, word, written string) error {
 	refusal := fmt.Sprintf(written, word)
 	known := slices.Contains(objectKinds, word)
 	if head == "" {
-		known = slices.Contains(statementKeywords, word)
+		known = slices.Contains(statementKeywords, word) || p.opensLabel()
 	}
 	if known || p.midStatement {
 		return ptaherr.At(start, errors.New(refusal))
 	}
 	return ptaherr.At(start, &UnknownStatementError{Head: strings.TrimSpace(head + " " + word), text: refusal})
+}
+
+// opensLabel reports whether the current word is a label: on a dialect whose
+// text is T-SQL, a word with one colon after it at the start of a statement,
+// which a GOTO jumps to. Its word is a name the author chose, so no list of
+// opening words can hold it, and the parser, which reads no label, refuses it
+// as a statement it does not read rather than as one no engine has. Two
+// colons are a scope qualifier, which opens no statement.
+func (p *Parser) opensLabel() bool {
+	if !p.target.labels {
+		return false
+	}
+	scan := *p.lexer
+	if nextSignificantToken(&scan).Value != ":" {
+		return false
+	}
+	return scan.NextToken().Value != ":"
 }
 
 // statementKeywords are the words a statement opens with on any engine Ptah reads. A

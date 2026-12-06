@@ -871,6 +871,12 @@ type Function struct {
 	Language   string // Function language (e.g., "plpgsql", "sql")
 	Security   string // Security context (e.g., "DEFINER", "INVOKER")
 	Volatility string // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
+	// DataAccess is the SQL data access the routine states where its
+	// volatility does not imply it: NO SQL, CONTAINS SQL, READS SQL DATA or
+	// MODIFIES SQL DATA, as MySQL and MariaDB report it. Empty means the one
+	// the target writes for the volatility. Only the MySQL family has the
+	// characteristic.
+	DataAccess string `json:",omitempty"`
 	// Settings are the routine's own configuration settings, each as
 	// `name=value` with the value in SQL, as a `SET name = value` clause
 	// writes it: `work_mem='8MB'`, `search_path=pg_catalog`.
@@ -1165,6 +1171,12 @@ type Trigger struct {
 	FunctionReference string `json:",omitempty"`
 	// FunctionArguments are the text values passed to the trigger function.
 	FunctionArguments []string `json:",omitempty"`
+	// Follows names the trigger of the same table, timing and event that runs
+	// just before this one, on an engine that runs such triggers in an order
+	// a CREATE TRIGGER states with FOLLOWS or PRECEDES, as MySQL and MariaDB
+	// do. Empty means the trigger runs first, or, where no trigger of the
+	// group names one, that the declaration states no order.
+	Follows string `json:",omitempty"`
 
 	// Dialects scopes this declaration to the named target dialects. See
 	// [ScopeToTarget].
@@ -1181,6 +1193,7 @@ func (t *Trigger) Canonicalize() {
 	t.When = strings.TrimSpace(t.When)
 	t.OldTable = strings.TrimSpace(t.OldTable)
 	t.NewTable = strings.TrimSpace(t.NewTable)
+	t.Follows = strings.TrimSpace(t.Follows)
 	if t.ForEach == "" {
 		t.ForEach = "ROW"
 	}
@@ -1397,6 +1410,8 @@ func (f Function) IsProcedure() bool {
 //     target's, read through the target's rules as the language is.
 //   - Volatility: empty → "VOLATILE"; otherwise uppercased. pg_proc surfaces
 //     this as "IMMUTABLE", "STABLE", or "VOLATILE".
+//   - DataAccess: uppercased, with one space between its words, and never
+//     defaulted: empty means the one the volatility implies.
 //   - Kind: trimmed and lowercased but never defaulted. Empty already means
 //     function everywhere that reads it, and filling it in would rewrite every
 //     declaration written before procedures existed into a form its author did
@@ -1425,6 +1440,7 @@ func (f *Function) Canonicalize() {
 	if f.Volatility == "" {
 		f.Volatility = "VOLATILE"
 	}
+	f.DataAccess = strings.Join(strings.Fields(strings.ToUpper(f.DataAccess)), " ")
 	// Returns and Parameters: PostgreSQL stores types in canonical lowercase
 	// (`pg_get_function_result`, `pg_get_function_arguments`) and lowercases
 	// unquoted parameter names too. Mirror that on the Go side so an

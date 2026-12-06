@@ -28,9 +28,12 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 		return true
 	})
 	var err error
-	out.FeatureObjects, out.FeatureCoverage, err = s.bindings.Select(db.FeatureObjects, db.FeatureCoverage, func(schema, table string) bool {
-		return s.tableKept(keptTables, schema, table)
-	}, s.vocabulary.independentKinds()...)
+	held := make([]heldTable, 0, len(db.Tables))
+	for _, table := range db.Tables {
+		held = append(held, heldTable{schema: s.effectiveSchema(table.Schema), name: table.Name})
+	}
+	out.FeatureObjects, out.FeatureCoverage, err = s.bindings.Select(db.FeatureObjects, db.FeatureCoverage,
+		s.featureTableKept(keptTables, newFeatureTables(s.bindings, held)), s.vocabulary.independentKinds()...)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +51,7 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	out.Constraints = keep(db.Constraints, func(constraint catalog.Constraint) bool {
 		return s.tableKept(keptTables, constraint.Schema, constraint.TableName)
 	})
-	out.Triggers = keep(db.Triggers, func(trigger catalog.Trigger) bool {
+	out.Triggers = keepDatabaseTriggers(db.Triggers, func(trigger catalog.Trigger) bool {
 		return s.tableKept(keptTables, trigger.Schema, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {

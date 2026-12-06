@@ -25,9 +25,12 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 		keptTables[s.tableIdentity(table.Schema, table.Name)] = struct{}{}
 	}
 	var err error
-	out.FeatureObjects, out.FeatureCoverage, err = s.bindings.Select(db.FeatureObjects, db.FeatureCoverage, func(schema, table string) bool {
-		return s.tableKept(keptTables, schema, table)
-	}, s.vocabulary.independentKinds()...)
+	held := make([]heldTable, 0, len(db.Tables))
+	for _, table := range db.Tables {
+		held = append(held, heldTable{schema: s.effectiveSchema(table.Schema), name: table.Name})
+	}
+	out.FeatureObjects, out.FeatureCoverage, err = s.bindings.Select(db.FeatureObjects, db.FeatureCoverage,
+		s.featureTableKept(keptTables, newFeatureTables(s.bindings, held)), s.vocabulary.independentKinds()...)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +58,7 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 		_, ok := generatedConstraintTable(keptByStruct, constraint)
 		return ok
 	})
-	out.Triggers = keep(db.Triggers, func(trigger schemamodel.Trigger) bool {
+	out.Triggers = keepGeneratedTriggers(db.Triggers, func(trigger schemamodel.Trigger) bool {
 		_, ok := generatedObjectTable(keptByStruct, trigger.StructName, trigger.Table)
 		return ok
 	})

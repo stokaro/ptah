@@ -492,6 +492,7 @@ func convertFunctions(database *schemamodel.Database, dbFunctions []catalog.Func
 			Language:   dbFunction.Language,
 			Security:   dbFunction.Security,
 			Volatility: dbFunction.Volatility,
+			DataAccess: dbFunction.DataAccess,
 			Settings:   dbFunction.Settings,
 			Body:       dbFunction.Body,
 			Comment:    dbFunction.Comment,
@@ -578,6 +579,7 @@ func convertTriggers(database *schemamodel.Database, dbTriggers []catalog.Trigge
 			OldTable:          dbTrigger.OldTable,
 			NewTable:          dbTrigger.NewTable,
 			FunctionArguments: dbTrigger.FunctionArguments,
+			Follows:           dbTrigger.Follows,
 		}
 		trigger.Canonicalize()
 		// A trigger running a function Ptah did NOT generate for it keeps that

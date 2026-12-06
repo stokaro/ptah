@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
@@ -657,7 +658,7 @@ func excludeCurrentWithBindings(ctx context.Context, current *catalog.Database, 
 		Dialect: info.Dialect, NameFolding: info.NameFolding,
 	}
 	var err error
-	scope.Bindings, err = scopeBindings(ctx, runtime, info.Dialect, scope, databaseSide(current))
+	scope.Bindings, err = scopeBindings(ctx, runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, databaseSide(current))
 	if err != nil {
 		return nil, err
 	}

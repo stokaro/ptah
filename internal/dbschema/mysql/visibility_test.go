@@ -63,9 +63,9 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 	case strings.Contains(query, "FROM information_schema.VIEWS"):
 		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "VIEW_DEFINITION", "CHECK_OPTION", "SECURITY_TYPE", "DEFINER", "CURRENT_USER()"}, Rows: v.views}, nil
 	case strings.Contains(query, "FROM information_schema.TRIGGERS"):
-		return v.withModes(query, dbtest.QueryResult{Columns: []string{
+		return withActionOrder(query, v.withModes(query, dbtest.QueryResult{Columns: []string{
 			"TRIGGER_NAME", "EVENT_OBJECT_TABLE", "ACTION_TIMING", "EVENT_MANIPULATION", "ACTION_ORIENTATION", "ACTION_STATEMENT",
-		}, Rows: v.triggers}), nil
+		}, Rows: v.triggers})), nil
 	case strings.Contains(query, "FROM information_schema.ROUTINES"):
 		return withCharsets(query, withLanguage(query, v.withModes(query, dbtest.QueryResult{Columns: []string{
 			"ROUTINE_NAME", "DTD_IDENTIFIER", "IS_DETERMINISTIC", "SQL_DATA_ACCESS", "SECURITY_TYPE",
@@ -95,6 +95,21 @@ func (v visibleCatalog) withModes(query string, result dbtest.QueryResult) dbtes
 	for _, row := range result.Rows {
 		values := slices.Clone(row)
 		rows = append(rows, append(values, v.storedMode, v.sessionMode))
+	}
+	result.Rows = rows
+	return result
+}
+
+// withActionOrder projects each trigger's ACTION_ORDER, its position among
+// the rows, only when the reader asks for it, as withModes projects the modes.
+func withActionOrder(query string, result dbtest.QueryResult) dbtest.QueryResult {
+	if !strings.Contains(query, "ACTION_ORDER") {
+		return result
+	}
+	result.Columns = append(result.Columns, "ACTION_ORDER")
+	rows := make([][]driver.Value, 0, len(result.Rows))
+	for index, row := range result.Rows {
+		rows = append(rows, append(slices.Clone(row), int64(index+1)))
 	}
 	result.Rows = rows
 	return result

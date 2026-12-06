@@ -191,6 +191,12 @@ type Comparison struct {
 	// a change of the routine's definition, which a plan carries out by
 	// creating the routine again.
 	RoutineCommentCharacteristic bool `json:"routine_comment_characteristic,omitempty"`
+	// TriggerOrder reports that triggers of one table, timing and event run in
+	// an order the catalog reports and a CREATE TRIGGER states with FOLLOWS or
+	// PRECEDES, as on MySQL and MariaDB. A trigger whose predecessor differs is
+	// then a change, and a plan that creates one trigger of such a group
+	// again creates the ones after it again too, in order.
+	TriggerOrder bool `json:"trigger_order,omitempty"`
 	// ArgumentModeAfterName reports that a routine argument's mode follows
 	// its name, as PL/SQL writes `p IN NUMBER`.
 	ArgumentModeAfterName bool `json:"argument_mode_after_name,omitempty"`

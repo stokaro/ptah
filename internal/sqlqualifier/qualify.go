@@ -22,7 +22,8 @@ import (
 // with Error 1046 (No database selected), measured on MySQL 26.10 and MariaDB
 // 12.3. Written as app.t, the body reads the table it reads when app is
 // selected. A routine the body calls by a bare name is not recognized, since
-// nothing in the text tells it from a built-in function.
+// nothing in the text tells it from a built-in function; see
+// [QualifiedRoutineCalls].
 func QualifiedViewBody(body, dialect, database string) string {
 	if database == "" {
 		return body
@@ -71,6 +72,54 @@ func QualifiedSequences(expression, dialect, database string) string {
 		}
 	}
 	return qualify(expression, tokens, bare, sqlident.Quote(dialect, database)+".")
+}
+
+// QualifiedRoutineCalls writes database, quoted for dialect, in front of each
+// call a view body makes by a bare name for which routine reports true, and
+// keeps every other byte. A call written with a database, a name inside a
+// string or a comment, a name the body binds with WITH, and a derived table's
+// alias are kept as written. An empty database keeps the whole body.
+//
+// It is the call half of [QualifiedViewBody], for the same statement: MySQL
+// and MariaDB resolve a stored function a view body calls when the view is
+// created, against the database the session selected, and a session over a
+// whole server selects none. CREATE VIEW app.v AS SELECT f(1) is refused
+// there, with Error 1046 (No database selected) on MySQL 26.10 and Error 1305
+// (FUNCTION f does not exist) on MariaDB 12.3. Nothing in the text tells a
+// stored function from a built-in one, so the caller says which names are
+// routines of database.
+func QualifiedRoutineCalls(body, dialect, database string, routine func(name string) bool) string {
+	if database == "" || routine == nil {
+		return body
+	}
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	bound := commonTableNames(tokens, len(head))
+	var calls []int
+	for position, token := range tokens {
+		if token.Start < len(head) || !isSchemaNameToken(token) || !followedBy(tokens, position, "(") {
+			continue
+		}
+		if position > 0 && namesNoCall(tokens[position-1]) {
+			continue
+		}
+		name := Name(token)
+		if !bound[strings.ToLower(name)] && routine(name) {
+			calls = append(calls, position)
+		}
+	}
+	return strings.TrimPrefix(qualify(statement, tokens, calls, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// namesNoCall reports whether a name followed by a parenthesis is something
+// other than a call when before is the token in front of it: a name after a
+// dot is qualified already, and a name after AS or after the parenthesis that
+// closes a derived table is the table's alias, whose parenthesis lists its
+// columns. `FROM (SELECT 1) AS d (c)` written as `AS app.d (c)` is refused
+// with Error 1064 on MySQL 26.10.
+func namesNoCall(before lexer.Token) bool {
+	return before.MatchOperatorValue(".") || before.MatchOperatorValue(")") || before.MatchIdentifierValue("AS")
 }
 
 // qualify writes prefix in front of the token at each of positions, which
