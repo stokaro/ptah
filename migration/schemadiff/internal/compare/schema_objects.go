@@ -1097,7 +1097,9 @@ type declaredBodies struct {
 // question with each `*` of a single-relation declaration replaced by the
 // relation's declared columns; see expandSelectStar. The text as written is
 // asked first, so a server that keeps the star, as SQL Server does, never
-// reaches the expansion.
+// reaches the expansion. Next both bodies are asked with each column written
+// without a relation qualified by the declared relation that holds it, where
+// the server stores every column qualified; see [qualifyViewColumns].
 //
 // The server's spelling of the declaration is asked last, and only ever to
 // match: a body the text comparison finds equal stays equal whatever the
@@ -1132,6 +1134,11 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 	}
 	expanded, ok := expandSelectStar(normalizeSQLBody(local, dialect), bodies.columns)
 	if ok && schemaObjectBodiesEqual(expanded, held, dialect, databaseSchema) {
+		return true
+	}
+	qualified := qualifyViewColumns(normalizeSQLBody(local, dialect), dialect, bodies.columns)
+	if schemaObjectBodiesEqual(qualified, qualifyViewColumns(normalizeSQLBody(held, dialect), dialect, bodies.columns),
+		dialect, databaseSchema) {
 		return true
 	}
 	spelled := bodies.spelled[exprkey.ViewBody(generatedBody)]

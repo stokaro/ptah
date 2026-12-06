@@ -1,0 +1,402 @@
+package compare
+
+import (
+	"slices"
+	"strings"
+
+	"ptah.run/internal/lexer"
+)
+
+// qualifyViewColumns is body, a normalized view body, with each column it
+// names without a relation written with the relation that holds it, as a
+// server that rewrites view expressions stores it, where dialect's descriptor
+// states [descriptor.Comparison.ViewExpressionsRewritten]. Any other dialect,
+// and a comparison that knows no declared columns, gets body unchanged.
+//
+// MySQL 26.10 and MariaDB 12.3 store `WITH c AS (SELECT id FROM t) SELECT
+// c.id FROM c JOIN t ON t.id = c.id` as with c as (select t.id AS id from t)
+// select c.id ..., every column with its relation. The comparison keeps a
+// qualifier the declaration writes anywhere in the body ([keptQualifiers]), so
+// a declaration that writes t.id in one query block and id in another reads as
+// another query than the stored body. Qualified here on both sides, the two
+// read alike.
+//
+// A column is qualified as the server resolves it: by the one relation of its
+// own query block that holds it, and where none does, by one of the block that
+// holds the block, outward. It is left as written where that cannot be read
+// for certain: two relations of a block hold it, as the two sides of a USING
+// list do; a relation's columns are not declared, as those of a common table
+// expression, a derived table without a column list or a table of another
+// database without an alias are not; or the select list of the block gives an
+// expression the same name, which GROUP BY, HAVING or ORDER BY may read
+// instead.
+func qualifyViewColumns(body, dialect string, columns relationColumns) string {
+	if columns == nil || !comparisonOf(dialect).ViewExpressionsRewritten {
+		return body
+	}
+	tokens := viewTokens(body, dialect)
+	blocks := readQueryBlocks(body, tokens, columns)
+	var edits []bodyEdit
+	for i := range tokens {
+		if !blocks.bareColumn(tokens, i) {
+			continue
+		}
+		if qualifier, ok := blocks.resolve(blocks.of[i], strings.ToLower(tokens[i].Value)); ok {
+			edits = append(edits, bodyEdit{start: tokens[i].Start, end: tokens[i].Start, text: qualifier + "."})
+		}
+	}
+	return applyEdits(body, edits)
+}
+
+// viewQueryBlock is one query block of a view body: the block that holds it,
+// the relations of its FROM clause, and the names its select list gives.
+type viewQueryBlock struct {
+	parent    int
+	relations []blockRelation
+	aliases   []string
+}
+
+// blockRelation is one relation of a FROM clause: the name a column of it is
+// qualified with, and its declared columns in lower case, with known false
+// where they are not declared.
+type blockRelation struct {
+	qualifier string
+	columns   []string
+	known     bool
+}
+
+// queryBlocks are the query blocks of a body. For each token it records the
+// block that holds it, how many parentheses of that block are open around it,
+// and whether it names something other than a column: a relation, an alias, a
+// common table expression, a window, or a name of a USING list or of a
+// derived table's column list.
+type queryBlocks struct {
+	blocks []viewQueryBlock
+	of     []int
+	depth  []int
+	named  []bool
+}
+
+// readQueryBlocks reads the query blocks of body. The top of the body is
+// block 0. A subquery is a block of its own, and so is each branch a UNION,
+// EXCEPT or INTERSECT adds at a block's own level. The parentheses of a
+// subquery belong to the block that holds it.
+func readQueryBlocks(body string, tokens []lexer.Token, columns relationColumns) queryBlocks {
+	q := queryBlocks{
+		blocks: []viewQueryBlock{{parent: -1}},
+		of:     make([]int, len(tokens)),
+		depth:  make([]int, len(tokens)),
+		named:  make([]bool, len(tokens)),
+	}
+	type frame struct{ block, depth int }
+	stack := []frame{{}}
+	for i := range tokens {
+		top := stack[len(stack)-1]
+		q.of[i], q.depth[i] = top.block, top.depth
+		switch {
+		case isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with"):
+			q.blocks = append(q.blocks, viewQueryBlock{parent: top.block})
+			stack = append(stack, frame{block: len(q.blocks) - 1})
+		case isOperator(tokens, i, "("):
+			stack = append(stack, frame{block: top.block, depth: top.depth + 1})
+		case isOperator(tokens, i, ")") && len(stack) > 1:
+			stack = stack[:len(stack)-1]
+			q.of[i], q.depth[i] = stack[len(stack)-1].block, stack[len(stack)-1].depth
+		case top.depth == 0 && isWord(tokens, i, "union", "except", "intersect"):
+			q.blocks = append(q.blocks, viewQueryBlock{parent: q.blocks[top.block].parent})
+			stack[len(stack)-1].block = len(q.blocks) - 1
+		}
+	}
+	ctes := q.readCommonTableExpressions(tokens)
+	for block := range q.blocks {
+		q.readBlock(body, tokens, block, columns, ctes)
+	}
+	return q
+}
+
+// readCommonTableExpressions marks the names and column lists of the common
+// table expressions each WITH clause defines, and answers their names in
+// lower case.
+func (q *queryBlocks) readCommonTableExpressions(tokens []lexer.Token) []string {
+	var names []string
+	for i := range tokens {
+		if !isWord(tokens, i, "with") {
+			continue
+		}
+		next := i + 1
+		if isWord(tokens, next, "recursive") {
+			next++
+		}
+		for isName(tokens, next) {
+			q.named[next] = true
+			names = append(names, strings.ToLower(tokens[next].Value))
+			after := q.markList(tokens, next+1)
+			if !isWord(tokens, after, "as") || !isOperator(tokens, after+1, "(") {
+				break
+			}
+			closing := matchingParenthesis(tokens, after+1)
+			if closing < 0 || !isOperator(tokens, closing+1, ",") {
+				break
+			}
+			next = closing + 2
+		}
+	}
+	return names
+}
+
+// markList marks the names of a list in parentheses at index, and answers the
+// index after it: index itself where no list opens there.
+func (q *queryBlocks) markList(tokens []lexer.Token, index int) int {
+	if !isOperator(tokens, index, "(") {
+		return index
+	}
+	closing := matchingParenthesis(tokens, index)
+	if closing < 0 {
+		return index
+	}
+	for j := index; j <= closing; j++ {
+		q.named[j] = true
+	}
+	return closing + 1
+}
+
+// readBlock reads the select list, the FROM clause and the windows of block.
+func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, columns relationColumns, ctes []string) {
+	low, high := -1, -1
+	for i := range tokens {
+		if q.of[i] == block {
+			high = i + 1
+			if low < 0 {
+				low = i
+			}
+		}
+	}
+	if low < 0 {
+		return
+	}
+	selectAt, fromAt := -1, -1
+	for i := low; i < high; i++ {
+		switch {
+		case q.of[i] != block:
+		case isWord(tokens, i, "over"):
+			q.markWindowRead(tokens, i)
+		case q.depth[i] != 0:
+		case selectAt < 0 && isWord(tokens, i, "select"):
+			selectAt = i
+		case selectAt >= 0 && fromAt < 0 && isWord(tokens, i, "from"):
+			fromAt = i
+		case isWord(tokens, i, "window"):
+			q.markWindows(tokens, i+1)
+		}
+	}
+	if selectAt < 0 {
+		return
+	}
+	end := fromAt
+	if end < 0 {
+		end = high
+	}
+	items, _ := selectItems(tokens, selectAt, end)
+	for _, item := range items {
+		if name, ok := aliasOf(body, tokens, item); ok {
+			q.blocks[block].aliases = append(q.blocks[block].aliases, strings.ToLower(name.value))
+			q.named[name.to-1] = true
+		}
+	}
+	if fromAt >= 0 {
+		q.readFrom(tokens, block, fromAt+1, high, columns, ctes)
+	}
+}
+
+// markWindows marks the names a WINDOW clause from index defines.
+func (q *queryBlocks) markWindows(tokens []lexer.Token, index int) {
+	for isName(tokens, index) && isWord(tokens, index+1, "as") && isOperator(tokens, index+2, "(") {
+		q.named[index] = true
+		closing := matchingParenthesis(tokens, index+2)
+		if closing < 0 || !isOperator(tokens, closing+1, ",") {
+			return
+		}
+		index = closing + 2
+	}
+}
+
+// markWindowRead marks the window an OVER at index reads by name, bare or
+// first in its parentheses.
+func (q *queryBlocks) markWindowRead(tokens []lexer.Token, index int) {
+	name := index + 1
+	if isOperator(tokens, name, "(") {
+		name++
+		if isWord(tokens, name, "partition", "order", "rows", "range", "groups") {
+			return
+		}
+	}
+	if isName(tokens, name) {
+		q.named[name] = true
+	}
+}
+
+// readFrom reads the relations of the FROM clause of block from index, up to
+// high or a word that starts another clause at the block's own level. A
+// relation follows FROM, a join keyword, or a comma outside an ON condition.
+func (q *queryBlocks) readFrom(tokens []lexer.Token, block, index, high int, columns relationColumns, ctes []string) {
+	expectRelation, onDepth := true, -1
+	for i := index; i < high; i++ {
+		if q.of[i] != block {
+			continue
+		}
+		switch {
+		case q.depth[i] == 0 && isWord(tokens, i, "where", "group", "having", "order", "limit", "window", "union",
+			"except", "intersect", "for", "lock", "into"):
+			return
+		case isWord(tokens, i, "using"):
+			i = q.markList(tokens, i+1) - 1
+		case isWord(tokens, i, "on"):
+			expectRelation, onDepth = false, q.depth[i]
+		case isWord(tokens, i, "join", "straight_join"):
+			expectRelation, onDepth = true, -1
+		case isOperator(tokens, i, ","):
+			if onDepth < 0 || q.depth[i] <= onDepth {
+				expectRelation, onDepth = true, -1
+			}
+		case isOperator(tokens, i, ")"):
+			if q.depth[i] < onDepth {
+				onDepth = -1
+			}
+		case expectRelation && isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with"):
+			i = q.readDerived(tokens, block, i)
+			expectRelation = false
+		case expectRelation && isName(tokens, i) && !isWord(tokens, i, "lateral"):
+			i = q.readRelation(tokens, block, i, columns, ctes)
+			expectRelation = false
+		}
+	}
+}
+
+// readDerived reads the derived table whose query opens at index, and answers
+// the index of its last token: its alias, or its column list. Its columns are
+// those of the list, and not declared without one.
+func (q *queryBlocks) readDerived(tokens []lexer.Token, block, index int) int {
+	closing := matchingParenthesis(tokens, index)
+	if closing < 0 {
+		return index
+	}
+	alias := closing + 1
+	if isWord(tokens, alias, "as") {
+		alias++
+	}
+	if !isName(tokens, alias) || relationFollows(tokens, alias) {
+		q.blocks[block].relations = append(q.blocks[block].relations, blockRelation{})
+		return closing
+	}
+	q.named[alias] = true
+	relation := blockRelation{qualifier: strings.ToLower(tokens[alias].Value)}
+	end := q.markList(tokens, alias+1)
+	if end > alias+1 {
+		for j := alias + 2; j < end-1; j++ {
+			if isName(tokens, j) {
+				relation.columns = append(relation.columns, strings.ToLower(tokens[j].Value))
+			}
+		}
+		relation.known = true
+	}
+	q.blocks[block].relations = append(q.blocks[block].relations, relation)
+	return end - 1
+}
+
+// readRelation reads the relation named at index and its alias, and answers
+// the index of its last token. The columns of a common table expression, and
+// of a relation another database qualifies without an alias, are not
+// declared here.
+func (q *queryBlocks) readRelation(tokens []lexer.Token, block, index int, columns relationColumns, ctes []string) int {
+	end := index + 1
+	for isOperator(tokens, end, ".") && isName(tokens, end+1) {
+		end += 2
+	}
+	var name strings.Builder
+	for j := index; j < end; j++ {
+		q.named[j] = true
+		name.WriteString(strings.ToLower(tokens[j].Value))
+	}
+	relation := blockRelation{qualifier: strings.ToLower(tokens[end-1].Value)}
+	if !slices.Contains(ctes, name.String()) {
+		relation.columns, relation.known = columns(name.String())
+	}
+	alias := end
+	if isWord(tokens, alias, "as") {
+		alias++
+	}
+	last := end - 1
+	switch {
+	case isName(tokens, alias) && !relationFollows(tokens, alias):
+		q.named[alias] = true
+		relation.qualifier = strings.ToLower(tokens[alias].Value)
+		last = alias
+	case end-index > 1:
+		relation.known = false
+	}
+	q.blocks[block].relations = append(q.blocks[block].relations, relation)
+	return last
+}
+
+// relationFollows reports whether the word at index, in the place of a
+// relation's alias, starts what follows the relation instead.
+func relationFollows(tokens []lexer.Token, index int) bool {
+	return isWord(tokens, index, "natural", "straight_join", "group", "order", "having", "limit", "union", "except",
+		"intersect", "window", "for", "lock", "into", "use", "force", "ignore", "partition", "full", "outer", "join")
+}
+
+// columnKeywords are words a normalized body writes without quotes that are
+// never read as a column here: a column named like one of them is left as
+// written.
+var columnKeywords = []string{
+	"and", "or", "xor", "not", "is", "null", "true", "false", "unknown", "in", "between", "like", "regexp", "rlike",
+	"escape", "case", "when", "then", "else", "end", "distinct", "all", "any", "some", "exists", "by", "asc", "desc",
+	"interval", "with", "recursive", "over", "rows", "range", "groups", "preceding", "following", "current", "row",
+	"unbounded", "div", "mod", "binary", "collate", "charset", "char", "character", "set", "separator", "lateral",
+	"natural", "outer", "full", "year", "quarter", "month", "week", "day", "hour", "minute", "second", "microsecond",
+	"both", "leading", "trailing", "date", "time", "timestamp", "default", "offset", "share", "update", "of",
+	"nowait", "skip", "locked", "dual", "signed", "unsigned", "decimal", "json", "nchar", "values",
+}
+
+// bareColumn reports whether the token at index may name a column without a
+// relation: a name no dot touches, that calls nothing, that no AS makes an
+// alias, that is no number and no keyword, and that names no relation,
+// alias, window or list.
+func (q queryBlocks) bareColumn(tokens []lexer.Token, index int) bool {
+	if q.named[index] || !isName(tokens, index) || isOperator(tokens, index-1, ".") || isOperator(tokens, index+1, ".") ||
+		isOperator(tokens, index+1, "(") || isWord(tokens, index-1, "as") || isWord(tokens, index, columnKeywords...) {
+		return false
+	}
+	value := tokens[index].Value
+	return value != "" && (value[0] < '0' || value[0] > '9')
+}
+
+// resolve answers the qualifier of the relation that holds the column named
+// name for a reference in block: the one relation of the block that holds
+// it, or failing that of the block that holds the block, outward. It answers
+// false where a block reached holds a relation whose columns are not declared,
+// where two relations of a block hold the column, and where the select list
+// of the reference's own block gives an expression the name.
+func (q queryBlocks) resolve(block int, name string) (string, bool) {
+	if slices.Contains(q.blocks[block].aliases, name) {
+		return "", false
+	}
+	for current := block; current >= 0; current = q.blocks[current].parent {
+		var holders []string
+		for _, relation := range q.blocks[current].relations {
+			if !relation.known {
+				return "", false
+			}
+			if slices.Contains(relation.columns, name) {
+				holders = append(holders, relation.qualifier)
+			}
+		}
+		if len(holders) > 1 {
+			return "", false
+		}
+		if len(holders) == 1 {
+			return holders[0], true
+		}
+	}
+	return "", false
+}
