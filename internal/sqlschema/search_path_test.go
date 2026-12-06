@@ -127,6 +127,11 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 			qualified: "CREATE TABLE public.t (id int);\n",
 		},
 		{
+			name:      "pg_dump's empty path before a schema's owner",
+			document:  "SELECT pg_catalog.set_config('search_path', '', false);\nCREATE SCHEMA app;\nALTER SCHEMA app OWNER TO postgres;\nCREATE TABLE app.t (id int);\n",
+			qualified: "CREATE SCHEMA app;\nALTER SCHEMA app OWNER TO postgres;\nCREATE TABLE app.t (id int);\n",
+		},
+		{
 			name:      "a path of two schemas before qualified names",
 			document:  "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCREATE TABLE b.u (id int);\n",
 			qualified: "CREATE TABLE a.t (id int);\nCREATE TABLE b.u (id int);\n",

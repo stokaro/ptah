@@ -62,7 +62,16 @@ func (p *Parser) parseAlterOwnerTo(target string) (ast.Node, error) {
 	}
 	p.skipWhitespace()
 
-	name, err := p.parseTableName("name")
+	// A schema is not in a schema, so a SET search_path does not qualify its
+	// name, and a path the parser cannot follow does not make the name
+	// ambiguous. pg_dump writes `ALTER SCHEMA app OWNER TO ...` after `SELECT
+	// pg_catalog.set_config('search_path', '', false)`; read through the
+	// path, the dump is refused.
+	readName := p.parseTableName
+	if kind == descriptor.OwnerKindSchema {
+		readName = p.parseQualifiedIdentifier
+	}
+	name, err := readName("name")
 	if err != nil {
 		return nil, p.refuseHead(start, "ALTER", target, "unsupported ALTER target: %s")
 	}
