@@ -426,62 +426,60 @@ func scopeTestAuthoredSchema(
 	if len(selection) == 0 || database == nil {
 		return database, nil
 	}
-	owners, err := unqualifiedSchemas(ctx, opts.dbURL)
+	scope, err := newTestScopeURL(ctx, "--"+testDBURLFlag, opts.dbURL)
 	if err != nil {
 		return nil, err
 	}
-	return scopeTestDesiredSchema(ctx, opts.runtime.Selections(), database, selection, testScopeURL{
-		flag: "--" + testDBURLFlag, url: opts.dbURL, owners: owners,
-	})
-}
-
-// unqualifiedSchemas names the schemas an object left unqualified can belong
-// to on the database rawURL names.
-//
-// A URL that limits a run to one schema answers alone: `main` on SQLite, the
-// search_path schema on the PostgreSQL family and the database on the MySQL
-// family, which is the pairing [schemafile.ScopeFromURLs] makes for the
-// compatibility verbs. A PostgreSQL-family search_path that lists several
-// schemas answers with every one of them, because the server creates an
-// unqualified object in the first of them that exists, and only the server
-// knows which exist. Otherwise the dialect's default schema answers: `public`,
-// `dbo`, or none on a MySQL-family URL that names no database. An empty URL is
-// the ephemeral SQLite default.
-func unqualifiedSchemas(ctx context.Context, rawURL string) ([]string, error) {
-	if strings.TrimSpace(rawURL) == "" {
-		return []string{identifier.ForDialect(platform.SQLite).DefaultSchema}, nil
-	}
-	if scope, limited := schemaselection.URLScope(rawURL); limited {
-		return []string{scope}, nil
-	}
-	if path := searchPathSchemas(rawURL); len(path) > 1 {
-		return path, nil
-	}
-	dialect, err := providerurl.Dialect(ctx, rawURL)
-	if err != nil {
-		return nil, err
-	}
-	return []string{identifier.ForDialect(dialect).DefaultSchema}, nil
-}
-
-// searchPathSchemas lists the schemas a PostgreSQL-family URL's search_path
-// names, in order, without the double quotes that may wrap one.
-func searchPathSchemas(rawURL string) []string {
-	var schemas []string
-	for entry := range strings.SplitSeq(schemaselection.FromURL(rawURL).Raw, ",") {
-		if name := strings.Trim(strings.TrimSpace(entry), `"`); name != "" {
-			schemas = append(schemas, name)
-		}
-	}
-	return schemas
+	return scopeTestDesiredSchema(ctx, opts.runtime.Selections(), database, selection, scope)
 }
 
 // testScopeURL is the URL that decides which schema owns an object the desired
-// schema leaves unqualified, the flag it came from, and the schemas it allows.
+// schema leaves unqualified, the flag it came from, the schemas it allows, and
+// the search_path it sets.
 type testScopeURL struct {
-	flag   string
-	url    string
-	owners []string
+	flag       string
+	owners     []string
+	searchPath string
+}
+
+// newTestScopeURL names the schemas an object left unqualified can belong to
+// on the database rawURL names.
+//
+// On the PostgreSQL family the search_path the session starts with answers, as
+// [schemaselection.SessionSearchPath] reads it from the `search_path`
+// parameter or from `options`, with a name written without quotes folded as
+// the server folds it. A search_path that lists several schemas answers with
+// every one of them, because the server creates an unqualified object in the
+// first of them that exists, and only the server knows which exist. Otherwise
+// a URL that limits a run to one schema answers alone: `main` on SQLite and the
+// database on the MySQL family, the pairing [schemafile.ScopeFromURLs] makes
+// for the compatibility verbs. Otherwise the dialect's default schema answers:
+// `public`, `dbo`, or none on a MySQL-family URL that names no database. An
+// empty URL is the ephemeral SQLite default.
+func newTestScopeURL(ctx context.Context, flag, rawURL string) (testScopeURL, error) {
+	scope := testScopeURL{flag: flag}
+	if strings.TrimSpace(rawURL) == "" {
+		scope.owners = []string{identifier.ForDialect(platform.SQLite).DefaultSchema}
+		return scope, nil
+	}
+	path, err := schemaselection.SessionSearchPath(rawURL)
+	if err != nil {
+		return testScopeURL{}, fmt.Errorf("%s: %w", flag, err)
+	}
+	if len(path.Schemas) > 0 {
+		scope.owners, scope.searchPath = path.Schemas, path.Raw
+		return scope, nil
+	}
+	if limited, ok := schemaselection.URLScope(rawURL); ok {
+		scope.owners = []string{limited}
+		return scope, nil
+	}
+	dialect, err := providerurl.Dialect(ctx, rawURL)
+	if err != nil {
+		return testScopeURL{}, err
+	}
+	scope.owners = []string{identifier.ForDialect(dialect).DefaultSchema}
+	return scope, nil
 }
 
 // scopeTestDesiredSchema restricts database to the selected schemas through the
@@ -525,7 +523,7 @@ func scopeTestDesiredSchema(
 				"--%s %s: %s sets search_path %q, which lists more than one schema,"+
 					" so the selection cannot tell which of them owns an object the desired schema leaves unqualified;"+
 					" name one schema in search_path",
-				testSchemaFlag, strings.Join(selection, ","), scope.flag, schemaselection.FromURL(scope.url).Raw)
+				testSchemaFlag, strings.Join(selection, ","), scope.flag, scope.searchPath)
 		}
 		scoped = candidate
 	}
@@ -545,7 +543,7 @@ func scopeTestDesiredSchema(
 // this branch holds the introspection, and it is checked against a MySQL-family
 // source's database before the dialect gate. sourceURL is the source as typed: the
 // introspection leaves the objects of the schema it names unqualified, so that
-// schema owns them for the selection, as [unqualifiedSchemas] reads it.
+// schema owns them for the selection, as [newTestScopeURL] reads it.
 func resolveTestDesiredDatabase(
 	ctx context.Context,
 	diag io.Writer,
@@ -579,13 +577,11 @@ func resolveTestDesiredDatabase(
 	if len(selection) == 0 {
 		return state.Schema, nil
 	}
-	owners, err := unqualifiedSchemas(ctx, sourceURL)
+	scope, err := newTestScopeURL(ctx, opts.sourceFlag(), sourceURL)
 	if err != nil {
 		return nil, err
 	}
-	return scopeTestDesiredSchema(ctx, opts.runtime.Selections(), state.Schema, selection, testScopeURL{
-		flag: opts.sourceFlag(), url: sourceURL, owners: owners,
-	})
+	return scopeTestDesiredSchema(ctx, opts.runtime.Selections(), state.Schema, selection, scope)
 }
 
 // ensureTestDevDialect refuses a database desired-state source whose dialect

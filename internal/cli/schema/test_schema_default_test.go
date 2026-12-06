@@ -92,7 +92,9 @@ func TestSchemaTestSchemaSelectionUnqualifiedObject_FailurePath(t *testing.T) {
 // TestSchemaTestSchemaSelectionURLScope_FailurePath pins that the throwaway
 // database's URL decides which schema owns an unqualified object, before any
 // connection is opened. A PostgreSQL search_path naming one schema puts the
-// object there, so `--schema public` keeps nothing; a MySQL URL's database is
+// object there, so `--schema public` keeps nothing, whether the URL sets it
+// through the `search_path` parameter or through `options`, and a name written
+// without quotes is folded as the server folds it; a MySQL URL's database is
 // its schema, so `--schema other` keeps nothing; and a search_path listing two
 // schemas leaves the owner to whichever exists first, which only the server
 // knows, so the selection is refused. Nothing listens on port 1, so a run that
@@ -124,6 +126,56 @@ func TestSchemaTestSchemaSelectionURLScope_FailurePath(t *testing.T) {
 				` so the selection cannot tell which of them owns an object the desired schema leaves unqualified;` +
 				` name one schema in search_path`,
 		},
+		{
+			name:    "options sets search_path with an attached -c",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?options=-csearch_path%3Dother",
+			schema:  "public",
+			wantErr: `--schema public selects no tables out of the desired schema`,
+		},
+		{
+			name:    "options sets search_path with a separate -c",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?options=-c%20search_path%3Dother",
+			schema:  "public",
+			wantErr: `--schema public selects no tables out of the desired schema`,
+		},
+		{
+			name:    "options sets search_path with a long switch",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?options=--search-path%3Dother",
+			schema:  "public",
+			wantErr: `--schema public selects no tables out of the desired schema`,
+		},
+		{
+			name:    "the search_path parameter wins over options",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?options=-csearch_path%3Dpublic&search_path=other",
+			schema:  "public",
+			wantErr: `--schema public selects no tables out of the desired schema`,
+		},
+		{
+			name:   "options lists two schemas",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?options=-csearch_path%3Dother%5C,%5C%20public",
+			schema: "other",
+			wantErr: `--schema other: --db-url sets search_path "other, public", which lists more than one schema,` +
+				` so the selection cannot tell which of them owns an object the desired schema leaves unqualified;` +
+				` name one schema in search_path`,
+		},
+		{
+			name:    "an unquoted search_path folds to lower case",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?search_path=Other",
+			schema:  "Other",
+			wantErr: `--schema Other selects no tables out of the desired schema`,
+		},
+		{
+			name:    "a quoted search_path keeps its case",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?search_path=%22Other%22",
+			schema:  "other",
+			wantErr: `--schema other selects no tables out of the desired schema`,
+		},
+		{
+			name:    "a search_path the server refuses as a list",
+			devURL:  "postgres://ptah@127.0.0.1:1/dev?search_path=%22other",
+			schema:  "other",
+			wantErr: `--db-url: the database URL sets search_path "\"other", which is not a list of schema names the server accepts`,
+		},
 	}
 
 	for _, test := range tests {
@@ -134,6 +186,55 @@ func TestSchemaTestSchemaSelectionURLScope_FailurePath(t *testing.T) {
 			out, err := runSchemaTestCommand("--dir", "tests", "--schema-file", "schema.sql", "--schema", test.schema, "--db-url", test.devURL)
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.wantErr))
+			c.Assert(out, qt.Not(qt.Contains), "PASS")
+		})
+	}
+}
+
+// TestSchemaTestSchemaSelectionURLScope_KeepsTheTable is the control for the
+// failure rows above: the same URLs with the schema they set get past the
+// selection and fail on the connection, because nothing listens on port 1.
+func TestSchemaTestSchemaSelectionURLScope_KeepsTheTable(t *testing.T) {
+	tests := []struct {
+		name   string
+		devURL string
+		schema string
+	}{
+		{
+			name:   "options sets search_path with an attached -c",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?options=-csearch_path%3Dother",
+			schema: "other",
+		},
+		{
+			name:   "options sets search_path inside a switch cluster",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?options=-ec%20search_path%3Dother",
+			schema: "other",
+		},
+		{
+			name:   "the search_path parameter wins over options",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?options=-csearch_path%3Dpublic&search_path=other",
+			schema: "other",
+		},
+		{
+			name:   "an unquoted search_path folds to lower case",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?search_path=Other",
+			schema: "other",
+		},
+		{
+			name:   "a quoted search_path keeps its case",
+			devURL: "postgres://ptah@127.0.0.1:1/dev?search_path=%22Other%22",
+			schema: "Other",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			writeUnqualifiedSchemaFixture(c)
+
+			out, err := runSchemaTestCommand("--dir", "tests", "--schema-file", "schema.sql", "--schema", test.schema, "--db-url", test.devURL)
+
+			c.Assert(err, qt.ErrorMatches, `(?s)connect to test database: .*`)
 			c.Assert(out, qt.Not(qt.Contains), "PASS")
 		})
 	}

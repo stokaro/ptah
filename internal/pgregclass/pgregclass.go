@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pgidentlist"
 )
 
 // Constants returns the text of each regclass constant in expression, in the
@@ -120,7 +121,7 @@ func isConstant(token lexer.Token) bool {
 func word(token lexer.Token) string {
 	switch {
 	case token.Type == lexer.TokenIdentifier:
-		return foldASCII(token.Value)
+		return pgidentlist.FoldUnquoted(token.Value)
 	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`) && len(token.Value) >= 2:
 		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`)
 	default:
@@ -197,7 +198,7 @@ func relationName(text string) (Relation, bool) {
 	if text == "-" || isDigits(text) {
 		return Relation{}, false
 	}
-	parts, ok := nameParts(text)
+	parts, ok := pgidentlist.Split(text, '.')
 	if !ok {
 		return Relation{}, false
 	}
@@ -211,88 +212,6 @@ func relationName(text string) (Relation, bool) {
 	default:
 		return Relation{}, false
 	}
-}
-
-// nameParts splits text into the parts of a qualified name as PostgreSQL's
-// SplitIdentifierString does: white space around each part is skipped, a
-// part in double quotes keeps its case with each doubled quote read as one,
-// an unquoted part runs to the next dot or white space and folds to lower
-// case, and parts are separated by dots. Text with an empty part, an
-// unterminated quote or anything else between parts is no name; the server
-// refuses all but an empty quoted part, which names no relation either.
-func nameParts(text string) ([]string, bool) {
-	var parts []string
-	rest := strings.TrimLeft(text, nameSpace)
-	if rest == "" {
-		return nil, false
-	}
-	for {
-		read := unquotedPart
-		if strings.HasPrefix(rest, `"`) {
-			read = quotedPart
-		}
-		part, after, ok := read(rest)
-		if !ok {
-			return nil, false
-		}
-		parts = append(parts, part)
-		rest = strings.TrimLeft(after, nameSpace)
-		switch {
-		case rest == "":
-			return parts, true
-		case rest[0] == '.':
-			rest = strings.TrimLeft(rest[1:], nameSpace)
-		default:
-			return nil, false
-		}
-	}
-}
-
-// quotedPart reads the double-quoted part rest starts with and returns it with
-// each doubled quote read as one, and the text after its closing quote. An
-// unterminated quote and an empty part are no part.
-func quotedPart(rest string) (part, after string, ok bool) {
-	var b strings.Builder
-	rest = rest[1:]
-	for {
-		end := strings.IndexByte(rest, '"')
-		if end < 0 {
-			return "", "", false
-		}
-		b.WriteString(rest[:end])
-		rest = rest[end+1:]
-		if !strings.HasPrefix(rest, `"`) {
-			return b.String(), rest, b.Len() > 0
-		}
-		b.WriteByte('"')
-		rest = rest[1:]
-	}
-}
-
-// unquotedPart reads the unquoted part rest starts with, up to the next dot or
-// white space, and returns it folded to lower case with the text after it.
-// Text that starts with a dot is no part.
-func unquotedPart(rest string) (part, after string, ok bool) {
-	end := strings.IndexAny(rest, "."+nameSpace)
-	if end < 0 {
-		end = len(rest)
-	}
-	return foldASCII(rest[:end]), rest[end:], end > 0
-}
-
-// nameSpace are the bytes PostgreSQL's scanner_isspace reads as white space.
-const nameSpace = " \t\n\r\f\v"
-
-// foldASCII folds the ASCII letters of name to lower case and leaves every
-// other byte as it is, as the server folds an unquoted name in a UTF-8
-// database.
-func foldASCII(name string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, name)
 }
 
 func isDigits(text string) bool {

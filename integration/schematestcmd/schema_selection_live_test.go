@@ -29,24 +29,30 @@ import (
 // throwaway PostgreSQL database. The desired schema is `CREATE TABLE users`
 // with no schema, and the case reads back from the catalog where the server
 // created it: in `public` on a URL that pins no search_path, in `other` on one
-// whose search_path is `other`. A selection that took `public` whatever the
-// URL said keeps nothing on the second row and is refused before the case runs.
+// whose search_path is `other`, whether the URL sets it through the parameter
+// or through `options`, and whether it spells the name `other` or `Other`, and
+// in `Other` on one that quotes the name. A selection that took `public`
+// whatever the URL said, or the name as written, keeps nothing on those rows
+// and is refused before the case runs.
 func TestSchemaTestSchemaSelectionPostgresScope_HappyPath(t *testing.T) {
 	tests := []struct {
-		name       string
-		searchPath string
-		schema     string
-		desired    string
+		name    string
+		query   string
+		schema  string
+		desired string
 	}{
 		{name: "no search_path", schema: "public", desired: "CREATE TABLE users (id integer);\n"},
-		{name: "search_path other", searchPath: "other", schema: "other", desired: "CREATE TABLE users (id integer);\n"},
-		{name: "two search_path schemas, a qualified table", searchPath: "other,public", schema: "other", desired: "CREATE TABLE other.users (id integer);\n"},
+		{name: "search_path other", query: "search_path=other", schema: "other", desired: "CREATE TABLE users (id integer);\n"},
+		{name: "options sets search_path other", query: "options=-csearch_path%3Dother", schema: "other", desired: "CREATE TABLE users (id integer);\n"},
+		{name: "search_path Other without quotes", query: "search_path=Other", schema: "other", desired: "CREATE TABLE users (id integer);\n"},
+		{name: "search_path Other in quotes", query: "search_path=%22Other%22", schema: "Other", desired: "CREATE TABLE users (id integer);\n"},
+		{name: "two search_path schemas, a qualified table", query: "search_path=other,public", schema: "other", desired: "CREATE TABLE other.users (id integer);\n"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			devURL := createPostgresDatabase(c, test.searchPath)
+			devURL := createPostgresDatabase(c, test.query)
 			root := writeSelectionFixture(c, test.desired, test.schema)
 
 			out, err := runSchemaTest(c, root, "--schema", test.schema, "--db-url", devURL)
@@ -58,19 +64,32 @@ func TestSchemaTestSchemaSelectionPostgresScope_HappyPath(t *testing.T) {
 }
 
 // TestSchemaTestSchemaSelectionPostgresScope_FailurePath is the inverse: on a
-// URL whose search_path is `other`, the server creates the unqualified table in
-// `other`, so `--schema public` keeps nothing and is refused. Taking the
-// dialect's default whatever the URL said, the selection kept the table, the
-// run passed, and the table landed in `other`.
+// URL whose search_path is `other`, through the parameter or through
+// `options`, the server creates the unqualified table in `other`, so
+// `--schema public` keeps nothing and is refused. Taking the dialect's default
+// whatever the URL said, the selection kept the table, the run passed, and the
+// table landed in `other`.
 func TestSchemaTestSchemaSelectionPostgresScope_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	devURL := createPostgresDatabase(c, "other")
-	root := writeSelectionFixture(c, "CREATE TABLE users (id integer);\n", "public")
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{name: "search_path other", query: "search_path=other"},
+		{name: "options sets search_path other", query: "options=-c%20search_path%3Dother"},
+	}
 
-	out, err := runSchemaTest(c, root, "--schema", "public", "--db-url", devURL)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			devURL := createPostgresDatabase(c, test.query)
+			root := writeSelectionFixture(c, "CREATE TABLE users (id integer);\n", "public")
 
-	c.Assert(err, qt.ErrorMatches, `--schema public selects no tables out of the desired schema`)
-	c.Assert(out, qt.Not(qt.Contains), "PASS")
+			out, err := runSchemaTest(c, root, "--schema", "public", "--db-url", devURL)
+
+			c.Assert(err, qt.ErrorMatches, `--schema public selects no tables out of the desired schema`)
+			c.Assert(out, qt.Not(qt.Contains), "PASS")
+		})
+	}
 }
 
 // TestSchemaTestSchemaSelectionMySQLScope_HappyPath pins that on a MySQL
@@ -90,21 +109,33 @@ func TestSchemaTestSchemaSelectionMySQLScope_HappyPath(t *testing.T) {
 }
 
 // TestSchemaTestSchemaSelectionPostgresSource_HappyPath pins the database
-// source: introspected through a search_path naming `other`, the source's
-// tables come back unqualified, and the session's schema, `other`, owns them.
-// So `--schema other` keeps the table, and the case finds it on the throwaway
-// database. Taking the dialect's default instead, the selection kept nothing
-// and the run was refused.
+// source: introspected through a search_path naming `other`, set through the
+// parameter or through `options`, the source's tables come back unqualified,
+// and the session's schema, `other`, owns them. So `--schema other` keeps the
+// table, and the case finds it on the throwaway database. Taking the dialect's
+// default instead, the selection kept nothing and the run was refused.
 func TestSchemaTestSchemaSelectionPostgresSource_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	sourceURL := createPostgresDatabase(c, "other", "CREATE TABLE other.audit (id integer)", "CREATE TABLE public.users (id integer)")
-	devURL := createPostgresDatabase(c, "")
-	root := writeSourceFixture(c, "SELECT count(*) FROM audit", "0")
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{name: "search_path other", query: "search_path=other"},
+		{name: "options sets search_path other", query: "options=--search_path%3Dother"},
+	}
 
-	out, err := runSchemaTestCommand(c, "--dir", root, "--source-db-url", sourceURL, "--db-url", devURL, "--schema", "other")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sourceURL := createPostgresDatabase(c, test.query, "CREATE TABLE other.audit (id integer)", "CREATE TABLE public.users (id integer)")
+			devURL := createPostgresDatabase(c, "")
+			root := writeSourceFixture(c, "SELECT count(*) FROM audit", "0")
 
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(out, qt.Contains, `PASS  case "the source table is provisioned"`)
+			out, err := runSchemaTestCommand(c, "--dir", root, "--source-db-url", sourceURL, "--db-url", devURL, "--schema", "other")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, `PASS  case "the source table is provisioned"`)
+		})
+	}
 }
 
 // TestSchemaTestSchemaSelectionPostgresSource_FailurePath pins the refusals on
@@ -114,21 +145,21 @@ func TestSchemaTestSchemaSelectionPostgresSource_HappyPath(t *testing.T) {
 // of both unqualified, so no selection can separate them and it is refused.
 func TestSchemaTestSchemaSelectionPostgresSource_FailurePath(t *testing.T) {
 	tests := []struct {
-		name       string
-		searchPath string
-		schema     string
-		wantErr    string
+		name    string
+		query   string
+		schema  string
+		wantErr string
 	}{
 		{
-			name:       "search_path other",
-			searchPath: "other",
-			schema:     "public",
-			wantErr:    `--schema public selects no tables out of the desired schema`,
+			name:    "search_path other",
+			query:   "search_path=other",
+			schema:  "public",
+			wantErr: `--schema public selects no tables out of the desired schema`,
 		},
 		{
-			name:       "two search_path schemas",
-			searchPath: "other,public",
-			schema:     "other",
+			name:   "two search_path schemas",
+			query:  "search_path=other,public",
+			schema: "other",
 			wantErr: `--schema other: --source-db-url sets search_path "other,public", which lists more than one schema,` +
 				` so the selection cannot tell which of them owns an object the desired schema leaves unqualified;` +
 				` name one schema in search_path`,
@@ -138,7 +169,7 @@ func TestSchemaTestSchemaSelectionPostgresSource_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			sourceURL := createPostgresDatabase(c, test.searchPath, "CREATE TABLE other.audit (id integer)", "CREATE TABLE public.users (id integer)")
+			sourceURL := createPostgresDatabase(c, test.query, "CREATE TABLE other.audit (id integer)", "CREATE TABLE public.users (id integer)")
 			devURL := createPostgresDatabase(c, "")
 			root := writeSourceFixture(c, "SELECT count(*) FROM audit", "0")
 
@@ -204,10 +235,11 @@ func runSchemaTestCommand(c *qt.C, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// createPostgresDatabase creates a database holding a schema `other` on the
-// PostgreSQL test server, runs statements in it, drops it on cleanup, and
-// returns its URL with searchPath as its search_path when one is given.
-func createPostgresDatabase(c *qt.C, searchPath string, statements ...string) string {
+// createPostgresDatabase creates a database holding the schemas `other` and
+// `"Other"` on the PostgreSQL test server, runs statements in it, drops it on
+// cleanup, and returns its URL with query appended to its query as written,
+// so an `options` value reaches the driver with its escapes.
+func createPostgresDatabase(c *qt.C, query string, statements ...string) string {
 	c.Helper()
 	serverURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	name := fmt.Sprintf("ptah_schema_test_scope_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000_000)
@@ -226,16 +258,14 @@ func createPostgresDatabase(c *qt.C, searchPath string, statements ...string) st
 	created, err := dbschema.ConnectToDatabase(context.Background(), parsed.String())
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(created)
-	for _, statement := range append([]string{`CREATE SCHEMA other`}, statements...) {
+	for _, statement := range append([]string{`CREATE SCHEMA other`, `CREATE SCHEMA "Other"`}, statements...) {
 		_, err = created.ExecContext(context.Background(), statement)
 		c.Assert(err, qt.IsNil)
 	}
 
-	query := parsed.Query()
-	if searchPath != "" {
-		query.Set("search_path", searchPath)
+	if query != "" {
+		parsed.RawQuery = strings.TrimPrefix(parsed.RawQuery+"&"+query, "&")
 	}
-	parsed.RawQuery = query.Encode()
 	return parsed.String()
 }
 

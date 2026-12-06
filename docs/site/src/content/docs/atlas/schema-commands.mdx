@@ -216,7 +216,9 @@ SQLite URL, a PostgreSQL-family URL carrying `search_path=<one name>`, or a
 MySQL-family URL naming a database. `--dev-url` is checked first and the target
 `--url` second, so the message names the flag that limited the run. A
 PostgreSQL-family URL with no `search_path` limits nothing, and the same
-document loads there with both schemas described.
+document loads there with both schemas described. A `search_path` set only
+through `options` limits nothing either, which is how the community binary
+reads it.
 
 The refusal covers `schema inspect`, `schema apply`, `schema diff`,
 `schema plan validate` and `migrate diff`, because a desired state the run
@@ -315,8 +317,9 @@ match; see
 
 On `schema test`, an object the desired schema leaves unqualified belongs to
 the schema the dev database creates it in, which the `--dev-url` names: `main`
-on SQLite, the one `search_path` schema or `public` on the PostgreSQL family,
-`dbo` on SQL Server, and the database on MySQL and MariaDB. So `-s main` keeps
+on SQLite, the one schema the `search_path` parameter or `options` sets or
+`public` on the PostgreSQL family, `dbo` on SQL Server, and the database on
+MySQL and MariaDB. So `-s main` keeps
 `CREATE TABLE t` on SQLite, and `-s other` keeps nothing and is refused:
 `--schema other selects no tables out of the desired schema`. A `search_path`
 that lists more than one schema is refused when the selection depends on it.
