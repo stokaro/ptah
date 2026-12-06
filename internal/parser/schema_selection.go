@@ -38,8 +38,8 @@ func (p *Parser) unfollow(reason string) {
 // creates the view there, beside the table in srb_b_main.
 //
 // The statement ends with its name: a T-SQL batch needs no semicolon, and a
-// USE read to the next semicolon stepped over every statement of the batches
-// after it.
+// USE read to the next semicolon takes every statement of the batches after it
+// with it.
 func (p *Parser) parseSwitchingUse() error {
 	start := p.current.Start
 	p.advance()
@@ -167,7 +167,7 @@ func (p *Parser) parseSetSearchPath() (bool, error) {
 	}
 	statement := p.rawStatementFragment(start, p.previous.End)
 	if local {
-		p.unfollow(statement+" lasts until its transaction ends, which the reader does not follow; "+
+		p.unfollow(statement + " lasts until its transaction ends, which the reader does not follow; " +
 			"qualify the name, or use SET search_path")
 		return true, p.endStatement("SET")
 	}
@@ -210,7 +210,7 @@ func (p *Parser) readSetValues(start int) ([]pathElement, error) {
 		p.advance()
 		return nil, nil
 	}
-	values := []pathElement{}
+	values := make([]pathElement, 0, 1)
 	for {
 		element, err := p.readPathElement(start)
 		if err != nil {
@@ -291,12 +291,12 @@ func (p *Parser) parseSetConfigSearchPath() (bool, error) {
 		(call[8].Type == lexer.TokenSemicolon || call[8].Type == lexer.TokenEOF)
 	switch {
 	case !readable:
-		p.unfollow(statement+" sets the search path in a form the reader does not read; "+
+		p.unfollow(statement + " sets the search path in a form the reader does not read; " +
 			"qualify the name, or use SET search_path")
 	case strings.EqualFold(call[6].Value, "false"):
 		p.applySearchPath(start, statement, splitPathValue(call[4].Value[1:len(call[4].Value)-1]))
 	default:
-		p.unfollow(statement+" lasts until its transaction ends, which the reader does not follow; "+
+		p.unfollow(statement + " lasts until its transaction ends, which the reader does not follow; " +
 			"qualify the name, or use SET search_path")
 	}
 	return true, nil
@@ -335,7 +335,7 @@ func splitPathValue(value string) []pathElement {
 	}
 	flush()
 	if elements == nil {
-		return []pathElement{}
+		return make([]pathElement, 0)
 	}
 	return elements
 }
@@ -394,7 +394,7 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 	}
 	switch {
 	case first == nil:
-		p.unfollow(statement+" selects no schema, and the server refuses to create an object of one name "+
+		p.unfollow(statement + " selects no schema, and the server refuses to create an object of one name " +
 			"part after it: no schema has been selected to create in")
 	case first.name == "pg_catalog" || isTemporarySchema(first.name):
 		p.unfollow(fmt.Sprintf("%s creates an object of one name part in %s, which the server refuses "+
@@ -403,10 +403,10 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 		p.selectSchema("", false)
 		p.searchPath = true
 	case user:
-		p.unfollow(statement+` names "$user", the schema named after the role that runs the file when one `+
+		p.unfollow(statement + ` names "$user", the schema named after the role that runs the file when one ` +
 			"exists, which the reader does not know; qualify the name, or set a path of one schema")
 	case len(schemas) > 1:
-		p.unfollow(statement+" names more than one schema, so a name of one part after it may be created "+
+		p.unfollow(statement + " names more than one schema, so a name of one part after it may be created " +
 			"in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema")
 	default:
 		p.selectSchema(schemas[0].written, true)
