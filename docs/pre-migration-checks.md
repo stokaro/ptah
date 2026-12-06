@@ -104,7 +104,10 @@ exits non-zero.
 A generated widening can need a check only in its down file. For example,
 `numeric(8,1)` to `numeric(8,3)` accepts a later value of `1.567`; rolling back
 would round that value to `1.6`. The down check reads the rows at rollback time
-and refuses before changing the column. Shadow rollback verification uses the
+and refuses before changing the column. Where Ptah cannot read the values of
+the rollback's change on the engine, as on a provider's engine, the down file
+carries a comment that says no check reads the rows, and the up file is still
+written: the up file changes no value. Shadow rollback verification uses the
 same rounding choice as the target, including on both compatibility output
 paths. A down file with no check gains none at execution. A rollback derived
 with `--plan` executes no down file; it reads the rows of each column it
