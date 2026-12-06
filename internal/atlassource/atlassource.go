@@ -202,6 +202,9 @@ type Set struct {
 	// held is the connection the caller holds that the database source is
 	// read on; see [Set.ReadOn]. Nil opens the source from its URL.
 	held *dbschema.DatabaseConnection
+	// built says the caller built the database source from another source;
+	// see [Set.BuiltByCaller].
+	built bool
 }
 
 // ReadOn returns the set with its database read on conn, a connection the
@@ -224,6 +227,15 @@ func (s Set) ReadOn(conn *dbschema.DatabaseConnection) Set {
 		return s
 	}
 	s.held = conn
+	return s
+}
+
+// BuiltByCaller returns the set with its database read as one the caller
+// built from another source, as a derived rollback replays a migration
+// directory on its dev database before it compares it ([readscope.Built]).
+// It changes nothing for a set that is not a database.
+func (s Set) BuiltByCaller() Set {
+	s.built = s.Kind == KindDatabase
 	return s
 }
 

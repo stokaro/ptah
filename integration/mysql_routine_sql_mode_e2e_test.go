@@ -239,6 +239,56 @@ func TestMigrationsDownPlanRecreatesUnderTheHeldModeE2E(t *testing.T) {
 	}
 }
 
+// sessionModeMigrations are a directory whose version 1 creates t, f_kept
+// and t_bi under the mode of the session that runs it, and whose version 2
+// creates table u.
+var sessionModeMigrations = map[string]string{
+	"0000000000001_init.up.sql": "-- +ptah no_transaction\n" +
+		"CREATE TABLE t (id int PRIMARY KEY, v tinyint);\n" +
+		"CREATE FUNCTION f_kept() RETURNS tinyint DETERMINISTIC RETURN 200;\n" +
+		"CREATE TRIGGER t_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 300;\n",
+	"0000000000001_init.down.sql": "DROP TRIGGER t_bi;\nDROP FUNCTION f_kept;\nDROP TABLE t;\n",
+	"0000000000002_more.up.sql":   "CREATE TABLE u (id int PRIMARY KEY);\n",
+	"0000000000002_more.down.sql": "DROP TABLE u;\n",
+}
+
+// TestMigrationsDownPlanLeavesTheModeOfTheSessionAloneE2E applies
+// [sessionModeMigrations] on a loose session and rolls version 2 back with a
+// plan derived on a shadow database whose session has the server's strict
+// default. The replay creates f_kept and t_bi under the shadow session's
+// mode, which no file states, so the plan reads them with none: it drops u
+// and leaves the routine and the trigger as the target holds them. Read with
+// the shadow session's mode, both would differ from the target's and the plan
+// would create them again under the strict mode. The shadow database is on a
+// second server: on the target's, the replay refuses to empty it while the
+// target holds a function.
+func TestMigrationsDownPlanLeavesTheModeOfTheSessionAloneE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			targetName, target := scratch.database(c, "modekeep")
+			_, shadow := newMySQLFamilyScratch(c, engine.dev).database(c, "modekeepshadow")
+			dir := filepath.Join(c.TempDir(), "migrations")
+			c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
+			for name, body := range sessionModeMigrations {
+				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+			}
+			loose := withSQLMode(c, target, looseSQLMode)
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", loose, "--migrations-dir", dir, "--tx-mode", "none")
+			down := runPtahIn(c, "migrations", "down", "--db-url", loose, "--migrations-dir", dir,
+				"--target", "1", "--plan", "--shadow-db", shadow, "--trust-replay-sql", "--confirm")
+
+			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+			c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
+			c.Assert(down.Stdout, qt.Contains, "Derived rollback plan: 1 statements")
+			c.Assert(scratch.objectModes(c, targetName), qt.DeepEquals,
+				[]string{"f_kept=NO_ENGINE_SUBSTITUTION", "t_bi=NO_ENGINE_SUBSTITUTION"})
+		})
+	}
+}
+
 // builtOnOneSession creates a database and sends it each statement on one
 // session, so a SET SESSION reaches the statements after it.
 func (s mysqlScratch) builtOnOneSession(c *qt.C, prefix string, statements ...string) (name, url string) {

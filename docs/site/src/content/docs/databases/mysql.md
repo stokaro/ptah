@@ -2618,6 +2618,16 @@ mode. A schema read from a database, as `--to` takes it, states the mode of
 each object. A SQL schema file states none: the `SET sql_mode` a dump writes
 before an object is not read as the object's mode.
 
+A dev or shadow database that Ptah builds from a migration directory or a
+schema file is read the same way, except for an object that holds the mode
+of the session that built it. That mode belongs to the dev session, not to
+the source, so the object states no mode. A derived rollback, a checkpoint or
+a migration generated from a replay then creates it under the mode of the
+session that runs the result, as running the directory would. An object that
+a file creates under another mode, after a `SET SESSION sql_mode`, keeps
+that mode. A file that sets the dev session's own mode cannot be told apart
+from one that sets none.
+
 ## How trigger and routine bodies are read
 
 `information_schema` reports a trigger's or a routine's body rewritten. MySQL
