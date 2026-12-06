@@ -125,7 +125,7 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 		{
 			name: "mysql a right join with a USING list of two columns", dialect: "mysql",
 			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id, b)",
-			held: "select `t`.`id` AS `id` from (`u` left join `t` on(((`u`.`id` = `t`.`id`) and (`u`.`b` = `t`.`b`))))",
+			held:     "select `t`.`id` AS `id` from (`u` left join `t` on(((`u`.`id` = `t`.`id`) and (`u`.`b` = `t`.`b`))))",
 		},
 		{
 			name: "a subquery that joins", dialect: "mysql",
