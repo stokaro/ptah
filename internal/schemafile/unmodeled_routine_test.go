@@ -26,13 +26,13 @@ func TestLoadPath_ReportsARoutineNothingModeled(t *testing.T) {
 	path := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(path, []byte(
 		"CREATE TABLE counters (id INT);\n"+
-			"CREATE PROCEDURE bump() SET @counter = @counter + 1;\n"), 0o600), qt.IsNil)
+			"CREATE FUNCTION bump() RETURNS int DETERMINISTIC SET @counter = @counter + 1;\n"), 0o600), qt.IsNil)
 
 	_, err := schemafile.LoadPath(t.Context(), path, schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(), Dialect: "mysql"})
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "schema.sql")
-	c.Assert(err.Error(), qt.Contains, "a mysql procedure whose body was kept as text")
+	c.Assert(err.Error(), qt.Contains, "a mysql function whose body was kept as text")
 }
 
 // TestLoadPath_ReadsTheSameFileWithoutIt is the control. The refusal has to be

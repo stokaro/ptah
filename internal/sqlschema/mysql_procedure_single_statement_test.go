@@ -72,3 +72,68 @@ func TestRead_MySQLSingleStatementProcedure_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestRead_MySQLFlowControlRoutineBody_HappyPath keeps a function whose
+// RETURN calls IF, and a procedure whose single statement does, read as
+// before: an IF that is a call opens no flow-control statement.
+func TestRead_MySQLFlowControlRoutineBody_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		sql      string
+		wantBody string
+	}{
+		{name: "function", sql: "CREATE FUNCTION f(x int) RETURNS int DETERMINISTIC RETURN IF(x > 0, 1, 0);",
+			wantBody: "RETURN IF(x > 0, 1, 0)"},
+		{name: "procedure", sql: "CREATE PROCEDURE p(x int) SELECT IF(x > 0, 1, 0);", wantBody: "SELECT IF(x > 0, 1, 0)"},
+	}
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+" "+test.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				database, _, err := sqlschema.Read([]byte(test.sql), dialect)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(database.Functions, qt.HasLen, 1)
+				c.Assert(database.Functions[0].Body, qt.Equals, test.wantBody)
+			})
+		}
+	}
+}
+
+// TestRead_MySQLFlowControlRoutineBody_FailurePath refuses a routine whose
+// body is one flow-control statement rather than a BEGIN ... END block. MySQL
+// 26.10 stores `IF x > 0 THEN RETURN 1; ELSE RETURN 0; END IF` as the body of
+// such a function, and a plan that creates it is cut into statements at the
+// semicolons inside it. Read from its first RETURN to the first semicolon, the
+// body was `RETURN 1`, and a plan created the function with that body.
+func TestRead_MySQLFlowControlRoutineBody_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		head string
+		body string
+		want string
+	}{
+		{name: "function IF", head: "FUNCTION f(x int) RETURNS int DETERMINISTIC",
+			body: "IF x > 0 THEN RETURN 1; ELSE RETURN 0; END IF", want: "function"},
+		{name: "function CASE", head: "FUNCTION f(x int) RETURNS int DETERMINISTIC",
+			body: "CASE WHEN x > 0 THEN RETURN 1; ELSE RETURN 0; END CASE", want: "function"},
+		{name: "function labeled LOOP", head: "FUNCTION f(x int) RETURNS int DETERMINISTIC",
+			body: "l: LOOP RETURN x; END LOOP l", want: "function"},
+		{name: "procedure IF", head: "PROCEDURE p(x int)", body: "IF x > 0 THEN SELECT 1; END IF", want: "procedure"},
+	}
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+" "+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				sql := "DELIMITER //\nCREATE " + test.head + "\n" + test.body + "//\nDELIMITER ;\n"
+
+				database, _, err := sqlschema.Read([]byte(sql), dialect)
+
+				c.Assert(err, qt.ErrorIs, sqlschema.ErrUnmodeledStatement)
+				c.Assert(err, qt.ErrorMatches, `(?s).*a `+dialect+` `+test.want+` whose body was kept as text.*`)
+				c.Assert(database.Functions, qt.HasLen, 0)
+			})
+		}
+	}
+}

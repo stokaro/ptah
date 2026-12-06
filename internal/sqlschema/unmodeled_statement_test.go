@@ -24,7 +24,7 @@ func TestToDatabase_RefusesARoutineWhoseBodyNothingParsed(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := parser.NewParser(
-		"CREATE PROCEDURE bump() SET @counter = @counter + 1;",
+		"CREATE FUNCTION bump() RETURNS int DETERMINISTIC SET @counter = @counter + 1;",
 		parser.WithDialect("mysql")).Parse()
 	c.Assert(err, qt.IsNil)
 
@@ -34,8 +34,8 @@ func TestToDatabase_RefusesARoutineWhoseBodyNothingParsed(t *testing.T) {
 	// Named in the author's terms, and quoting the statement, because "*ast.
 	// OpaqueRoutineNode" sends a reader to this repository rather than to their
 	// own file.
-	c.Assert(err.Error(), qt.Contains, "a mysql procedure whose body was kept as text")
-	c.Assert(err.Error(), qt.Contains, "CREATE PROCEDURE bump()")
+	c.Assert(err.Error(), qt.Contains, "a mysql function whose body was kept as text")
+	c.Assert(err.Error(), qt.Contains, "CREATE FUNCTION bump()")
 }
 
 // TestToDatabase_AModeledRoutineStillReachesTheModel is the control.
@@ -105,7 +105,7 @@ func TestToDatabase_TheRefusalCarriesNothingHalfBuilt(t *testing.T) {
 
 	statements, err := parser.NewParser(
 		"CREATE TABLE counters (id INT);\n"+
-			"CREATE PROCEDURE bump() SET @counter = @counter + 1;",
+			"CREATE FUNCTION bump() RETURNS int DETERMINISTIC SET @counter = @counter + 1;",
 		parser.WithDialect("mysql")).Parse()
 	c.Assert(err, qt.IsNil)
 
