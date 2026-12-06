@@ -967,8 +967,10 @@ or an object of a listed kind, declared twice under one name without `IF NOT
 EXISTS` is refused the same way. A kind not in the list keeps a namespace of
 its own, so an Oracle index may take a table's name. A `CREATE OR REPLACE
 VIEW` replaces a view of its name and is refused over a table or a sequence,
-as these servers refuse it. ClickHouse is the exception: it replaces a table
-with the view, so the file is not refused there.
+as these servers refuse it. ClickHouse replaces a table with the view, so the
+reader does not refuse such a file there. The plan does not model the
+replacement yet: it keeps the table and creates the view, and the server
+refuses the view (stokaro/ptah#7088).
 
 A `CREATE EXTENSION IF NOT EXISTS` of an extension a statement before it
 declared is skipped whole, as PostgreSQL skips it with a notice, in one file
