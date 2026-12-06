@@ -710,10 +710,11 @@ func orderByGivenNames(body, dialect string) string {
 }
 
 // orderNames is what an ORDER BY item of one query block reads among the
-// names its select list gives, each spelled as the select list writes it: by
-// each given name, and by the spelling of each expression given a name, the
-// first name given to it. It is read once for a block, so a body of n select
-// items and n ORDER BY items spells each expression once rather than n times.
+// names its select list gives: for each given name, and for the spelling of
+// each expression given a name, the first name given to that expression,
+// spelled as the select list writes it. It is read once for a block, so a
+// body of n select items and n ORDER BY items spells each expression once
+// rather than n times.
 type orderNames struct {
 	names       map[string]string
 	expressions map[string]string
@@ -722,26 +723,30 @@ type orderNames struct {
 // orderNames reads the [orderNames] of block.
 func (q queryBlocks) orderNames(tokens []lexer.Token, block int) orderNames {
 	given := q.blocks[block].given
+	spelled := make([]string, len(given))
 	names := orderNames{names: make(map[string]string, len(given)), expressions: make(map[string]string, len(given))}
-	for _, name := range given {
-		written := tokens[name.at].Value
-		if _, ok := names.names[name.name]; !ok {
-			names.names[name.name] = written
+	for i, name := range given {
+		spelled[i] = spelling(tokens, name.expression)
+		if _, ok := names.expressions[spelled[i]]; !ok {
+			names.expressions[spelled[i]] = tokens[name.at].Value
 		}
-		spelled := spelling(tokens, name.expression)
-		if _, ok := names.expressions[spelled]; !ok {
-			names.expressions[spelled] = written
+	}
+	for i, name := range given {
+		if _, ok := names.names[name.name]; !ok {
+			names.names[name.name] = names.expressions[spelled[i]]
 		}
 	}
 	return names
 }
 
-// of answers the name an ORDER BY item that spells written reads: the name
-// itself where the select list gives it, in parentheses or not, and otherwise
-// the first name the select list gives the expression the item spells. Both
-// servers read ORDER BY (k) beside a AS k as the name. A name given to
-// another expression than one the item spells is what the item reads, so `a`
-// beside `a AS id, s AS a` reads the name given to s.
+// of answers the name an ORDER BY item that spells written reads: the first
+// name given to the expression a given name names, where the item is one, in
+// parentheses or not, and otherwise the first name given to the expression
+// the item spells. Both servers read ORDER BY (k) beside a AS k as the name.
+// A given name reads its own expression before a column, so `a` beside
+// `a AS id, s AS a` reads s. Two names given one expression order alike, and
+// both servers store `SELECT a AS k, a AS m FROM t ORDER BY m` with order by
+// `t`.`a`, so m, k and a all read k there.
 func (n orderNames) of(written string) (string, bool) {
 	if name, ok := n.names[written]; ok {
 		return name, true

@@ -17,14 +17,14 @@ import (
 // order by `id`. Each held body is the one MySQL 26.10 and MariaDB 12.3 store
 // for the declared one on a whole server, and each plans nothing: a name
 // given to a column, a subquery or a sum, the name in parentheses, a
-// descending item, a name the
-// select list gives a column that another name is given to as well, a second
+// descending item, a name the select list gives a column that another name
+// is given to as well, the second of two names given one column, a second
 // item, a name beside GROUP BY, a derived table's ORDER BY, and a window's,
-// which MySQL reads as the column and MariaDB as the given name. So do a name the select list gives
-// the column it names, a given name standing inside an expression of the
-// ORDER BY, which reads the column, a column in an aggregate of HAVING, which
-// reads the column too, and a given name in HAVING, which both servers keep
-// as written.
+// which MySQL reads as the column and MariaDB as the given name. So do a
+// name the select list gives the column it names, a given name standing
+// inside an expression of the ORDER BY, which reads the column, a column in
+// an aggregate of HAVING, which reads the column too, and a given name in
+// HAVING, which both servers keep as written.
 func TestMySQLViewSelectAlias_HappyPath(t *testing.T) {
 	for _, test := range []struct{ name, declared, mysql, mariadb string }{
 		{
@@ -64,6 +64,12 @@ func TestMySQLViewSelectAlias_HappyPath(t *testing.T) {
 			declared: "SELECT a AS id, s AS a FROM t ORDER BY a",
 			mysql:    "select `app2`.`t`.`a` AS `id`,`app2`.`t`.`s` AS `a` from `app2`.`t` order by `app2`.`t`.`s`",
 			mariadb:  "select `app2`.`t`.`a` AS `id`,`app2`.`t`.`s` AS `a` from `app2`.`t` order by `app2`.`t`.`s`",
+		},
+		{
+			name:     "an order by the second of two names given one column",
+			declared: "SELECT a AS k, a AS m FROM t ORDER BY m",
+			mysql:    "select `app2`.`t`.`a` AS `k`,`app2`.`t`.`a` AS `m` from `app2`.`t` order by `app2`.`t`.`a`",
+			mariadb:  "select `app2`.`t`.`a` AS `k`,`app2`.`t`.`a` AS `m` from `app2`.`t` order by `app2`.`t`.`a`",
 		},
 		{
 			name:     "a second order by item naming a column's given name",
