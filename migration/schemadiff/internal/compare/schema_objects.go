@@ -803,6 +803,19 @@ func functionDefinitions(
 		functionDiff.Changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
 	}
 
+	// The data access a volatility does not imply is part of the CREATE
+	// statement on MySQL and MariaDB. A routine that differs only in it is
+	// created again; compared nowhere, a procedure declared MODIFIES SQL DATA
+	// stayed READS SQL DATA, and one created again for another change lost
+	// what the server held.
+	// A function that keeps none on the server, because it is not
+	// DETERMINISTIC, compares none on either side ([mysqlroutine.KeptDataAccess]).
+	genAccess := mysqlroutine.KeptDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess)
+	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Kind, dbFunction.Volatility, dbFunction.DataAccess)
+	if genAccess != dbAccess {
+		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
+	}
+
 	// Compare the routine's own configuration settings, each read down to what
 	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's
 	// 8MB and a bare `search_path = pg_catalog` the catalog's quoted one. A
@@ -1303,6 +1316,7 @@ func reportedRoutine(reported catalog.Function) difftypes.RoutineChange {
 			Language:   reported.Language,
 			Security:   reported.Security,
 			Volatility: reported.Volatility,
+			DataAccess: reported.DataAccess,
 			Body:       reported.Body,
 			Comment:    reported.Comment,
 		},

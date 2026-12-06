@@ -119,10 +119,6 @@ const (
 	exemptYugabyteIndexStorage = "YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor " +
 		"and deduplicate_items are unrecognized, ybgin does not support fastupdate, and BRIN, which pages_per_range " +
 		"belongs to, is not supported"
-	exemptForeignDefiner = "a routine that states no security mode is a definer routine here, a definer routine is " +
-		"replaced only beside a recorded definer and connected account, and neither a catalog converted from a " +
-		"declaration nor a description converted from a catalog records them, so the comparison refuses the " +
-		"replacement and names the routine"
 )
 
 // RoundTripUnmeasured is every compared field the round trip cannot ask
@@ -257,10 +253,11 @@ var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Field.Overrides", Dialects: []string{"mysql"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "oracle", "sqlite"}, Directions: nil, Reason: gapToCatalog},
+	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapToCatalog},
+	{Field: "schemamodel.Function.Dialects", Dialects: []string{"oracle"}, Directions: []Direction{ToCatalog}, Reason: gapToCatalog},
 	{
 		Field:      "schemamodel.Function.Dialects",
-		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "sqlserver", "yugabytedb"},
+		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "postgres", "sqlserver", "yugabytedb"},
 		Directions: []Direction{ToCatalog},
 		Reason:     gapComparison,
 	},
@@ -362,7 +359,7 @@ var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Trigger.Dialects", Dialects: []string{"clickhouse"}, Directions: nil, Reason: gapToCatalog},
 	{
 		Field:      "schemamodel.Trigger.Dialects",
-		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "sqlite", "sqlserver", "yugabytedb"},
+		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "yugabytedb"},
 		Directions: []Direction{ToCatalog},
 		Reason:     gapComparison,
 	},
@@ -426,7 +423,6 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemamodel.Database.FeatureCoverage", Dialects: nil, Directions: nil, Reason: exemptFeatureCoverage},
 	{Field: "schemamodel.Database.NotDescribed", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},
 	{Field: "schemamodel.Field.Primary", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptClickHouseKey},
-	{Field: "schemamodel.Function.Body", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: exemptForeignDefiner},
 	{Field: "schemamodel.MaterializedView.Owner", Dialects: viewOwnerDialects, Directions: []Direction{FromCatalog}, Reason: exemptObservedOwner},
 	{Field: "schemamodel.View.Owner", Dialects: viewOwnerDialects, Directions: []Direction{FromCatalog}, Reason: exemptObservedOwner},
 	{Field: "pgpublication.DesiredPublication.Owner", Dialects: []string{"postgres"}, Directions: []Direction{FromCatalog}, Reason: exemptObservedOwner},

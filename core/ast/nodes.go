@@ -2109,6 +2109,14 @@ type CreateTriggerNode struct {
 	// none. A target without transition tables refuses them.
 	OldTable string
 	NewTable string
+	// Follows names the trigger of the same table, timing and event this one
+	// runs after, written FOLLOWS on a target that orders such triggers.
+	// Empty writes no order clause.
+	Follows string
+	// Precedes names the trigger of the same table, timing and event this one
+	// runs before, written PRECEDES where Follows is empty, on a target that
+	// orders such triggers. Empty writes no order clause.
+	Precedes string
 	// Comment is an optional comment emitted as a SQL comment above the
 	// statement.
 	Comment string
@@ -2150,6 +2158,20 @@ func (n *CreateTriggerNode) SetForEach(forEach string) *CreateTriggerNode {
 // returns the node for chaining.
 func (n *CreateTriggerNode) SetWhen(condition string) *CreateTriggerNode {
 	n.When = condition
+	return n
+}
+
+// SetFollows names the trigger this one runs after and returns the node for
+// chaining. An empty name writes no order clause.
+func (n *CreateTriggerNode) SetFollows(trigger string) *CreateTriggerNode {
+	n.Follows = trigger
+	return n
+}
+
+// SetPrecedes names the trigger this one runs before and returns the node for
+// chaining. It is written only where [CreateTriggerNode.Follows] is empty.
+func (n *CreateTriggerNode) SetPrecedes(trigger string) *CreateTriggerNode {
+	n.Precedes = trigger
 	return n
 }
 
@@ -2308,6 +2330,10 @@ type CreateFunctionNode struct {
 	Security string
 	// Volatility specifies function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
 	Volatility string
+	// DataAccess is the SQL data access the routine states where its
+	// volatility does not imply it, such as MODIFIES SQL DATA. Empty means the
+	// one the renderer writes for the volatility.
+	DataAccess string
 	// Settings are the routine's own configuration settings, each as
 	// `name=value` with the value in SQL, as a `SET name = value` clause writes
 	// it: `work_mem='8MB'`, `search_path=pg_catalog`.
@@ -2482,6 +2508,13 @@ func (n *CreateFunctionNode) SetSettings(settings []string) *CreateFunctionNode 
 //	createFunc.SetVolatility("STABLE")
 func (n *CreateFunctionNode) SetVolatility(volatility string) *CreateFunctionNode {
 	n.Volatility = volatility
+	return n
+}
+
+// SetDataAccess sets the SQL data access the routine states, such as
+// MODIFIES SQL DATA. An empty value leaves the one the volatility implies.
+func (n *CreateFunctionNode) SetDataAccess(dataAccess string) *CreateFunctionNode {
+	n.DataAccess = dataAccess
 	return n
 }
 

@@ -350,6 +350,7 @@ func compareReportingUndecidedAdditions(
 	})
 
 	restoreAuthored(diff, authored)
+	serverRoutineCalls(diff, desired, opts, identifierSemantics)
 
 	if err := refuseCreatesBesideKeptNamesakes(diff, database, opts.Dialect, identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
@@ -715,6 +716,16 @@ func ValidateDesiredSchema(ctx context.Context, service schemavalidation.Runtime
 // dialect compares the server's databases, as the dialect's descriptor states.
 func comparesServerDatabases(dialect string) bool {
 	return comparisons.Get(dialect).ServerDatabases
+}
+
+// serverRoutineCalls qualifies the routine calls of the views diff creates or
+// replaces where the comparison is of a whole server, whose plan runs with no
+// database selected; see [compare.ServerRoutineCalls]. It runs after
+// [restoreAuthored], which puts back the body as declared.
+func serverRoutineCalls(diff *difftypes.SchemaDiff, desired *schemamodel.Database, opts *config.CompareOptions, semantics identifier.Semantics) {
+	if opts.ServerSchemas && comparesServerDatabases(opts.Dialect) {
+		compare.ServerRoutineCalls(diff, desired, opts.Dialect, semantics)
+	}
 }
 
 // compareSchemaContainers compares whole-server databases, or the attributes

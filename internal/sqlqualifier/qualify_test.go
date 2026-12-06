@@ -80,3 +80,61 @@ func TestQualifiedSequences_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// routinesOfApp reports the routines the tests below declare in database app,
+// f and g, in any letter case.
+func routinesOfApp(name string) bool {
+	return name == "f" || name == "F" || name == "g"
+}
+
+// TestQualifiedRoutineCalls_HappyPath pins the calls a view body makes to a
+// routine of its database by a bare name, which a session with no database
+// selected refuses, and the names that stay as written: a call that names a
+// database, a function the predicate does not name, a name inside a string or
+// a comment, and a name the body binds with WITH.
+func TestQualifiedRoutineCalls_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "a bare call", body: "SELECT f(1) AS a", want: "SELECT `app`.f(1) AS a"},
+		{name: "a quoted call", body: "SELECT `g`(1) AS a", want: "SELECT `app`.`g`(1) AS a"},
+		{name: "another letter case", body: "SELECT F(1) AS a", want: "SELECT `app`.F(1) AS a"},
+		{name: "a space before the parenthesis", body: "SELECT f (1) AS a", want: "SELECT `app`.f (1) AS a"},
+		{name: "a nested call", body: "SELECT f(g(1)) AS a FROM t", want: "SELECT `app`.f(`app`.g(1)) AS a FROM t"},
+		{name: "a call that names a database", body: "SELECT other.f(1) AS a", want: "SELECT other.f(1) AS a"},
+		{name: "a built-in function", body: "SELECT ABS(f(1)) AS a", want: "SELECT ABS(`app`.f(1)) AS a"},
+		{name: "a string naming a call", body: "SELECT 'f(1)' AS a", want: "SELECT 'f(1)' AS a"},
+		{name: "a comment naming a call", body: "SELECT 1 /* f(1) */ AS a", want: "SELECT 1 /* f(1) */ AS a"},
+		{name: "a column named like a routine", body: "SELECT f FROM t", want: "SELECT f FROM t"},
+		{
+			name: "a common table expression named like a routine",
+			body: "WITH f (x) AS (SELECT 1) SELECT x FROM f", want: "WITH f (x) AS (SELECT 1) SELECT x FROM f",
+		},
+		{
+			name: "a derived table alias with a column list after AS",
+			body: "SELECT f.c FROM (SELECT 1) AS f (c)", want: "SELECT f.c FROM (SELECT 1) AS f (c)",
+		},
+		{
+			name: "a derived table alias with a column list after the parenthesis",
+			body: "SELECT f.c FROM (SELECT 1) f (c)", want: "SELECT f.c FROM (SELECT 1) f (c)",
+		},
+		{name: "a call after a parenthesized operand", body: "SELECT (1) + f(1) AS a", want: "SELECT (1) + `app`.f(1) AS a"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlqualifier.QualifiedRoutineCalls(test.body, "mysql", "app", routinesOfApp), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestQualifiedRoutineCalls_KeepsABodyWithNoDatabase pins that a statement for
+// one database, whose session selects it, keeps its body as declared, and so
+// does a body read with no routine predicate.
+func TestQualifiedRoutineCalls_KeepsABodyWithNoDatabase(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(sqlqualifier.QualifiedRoutineCalls("SELECT f(1) AS a", "mysql", "", routinesOfApp), qt.Equals, "SELECT f(1) AS a")
+	c.Assert(sqlqualifier.QualifiedRoutineCalls("SELECT f(1) AS a", "mysql", "app", nil), qt.Equals, "SELECT f(1) AS a")
+}

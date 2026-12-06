@@ -321,6 +321,10 @@ func reverseSchemaDiffWithPrior(
 	}
 	reversed.IndexesRenamed = reverseIndexRenames(diff.IndexesRenamed)
 	reversed.IndexCommentsChanged = reverseIndexComments(diff.IndexCommentsChanged)
+	if descriptor, ok := platform.Lookup(dialect); ok && descriptor.Comparison.TriggerOrder {
+		reversed.TriggersModified = append(reversed.TriggersModified,
+			priorTriggerOrder(reversed, prior, semantics)...)
+	}
 	for _, restored := range constraintRestorations {
 		reversed.ConstraintsAdded = append(reversed.ConstraintsAdded, restored)
 	}

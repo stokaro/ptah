@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/triggerorder"
 )
 
 // escapeSQLStringLiteral properly escapes a string value for use in SQL string literals.
@@ -1196,6 +1197,7 @@ func FromFunction(function schemamodel.Function) *ast.CreateFunctionNode {
 		SetLanguage(function.Language).
 		SetSecurity(function.Security).
 		SetVolatility(function.Volatility).
+		SetDataAccess(function.DataAccess).
 		SetSettings(function.Settings).
 		SetBody(function.Body).
 		SetComment(function.Comment).
@@ -1423,6 +1425,7 @@ func FromTrigger(trigger schemamodel.Trigger) *ast.CreateTriggerNode {
 		SetEvent(trigger.Event).
 		SetForEach(trigger.ForEach).
 		SetReferencing(trigger.OldTable, trigger.NewTable).
+		SetFollows(trigger.Follows).
 		SetWhen(trigger.When).
 		SetBody(trigger.Body).
 		SetFunctionName(functionName).
@@ -2250,7 +2253,8 @@ func appendPostTableObjectStatements(
 	if err := appendPrivilegeStatements(visit, database, targetPlatform, lowering); err != nil {
 		return err
 	}
-	for _, trigger := range database.Triggers {
+	// Each trigger after the one it follows, which FOLLOWS needs to exist.
+	for _, trigger := range triggerorder.Sorted(database.Triggers, strings.ToLower) {
 		if err := visit(FromTrigger(trigger)); err != nil {
 			return err
 		}

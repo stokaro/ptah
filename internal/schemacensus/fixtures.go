@@ -154,6 +154,7 @@ func corpus() []Fixture {
 		{Name: "table-row-policy-all-except", Schema: tableRowPolicyAllExceptFixture()},
 		{Name: "function", Schema: functionFixture()},
 		{Name: "function-planner-properties", Schema: functionPlannerPropertiesFixture()},
+		{Name: "function-data-access", Schema: functionDataAccessFixture()},
 		{Name: "trigger", Schema: triggerFixture()},
 		{Name: "hypertable", Schema: hypertableFixture()},
 		{Name: "continuous-aggregate", Schema: continuousAggregateFixture()},
@@ -223,6 +224,7 @@ func corpus() []Fixture {
 		{Name: "trigger-function-arguments", Schema: triggerFunctionArgumentsFixture()},
 		{Name: "trigger-generated-function-reference", Schema: triggerGeneratedFunctionReferenceFixture()},
 		{Name: "trigger-transition-tables", Schema: triggerTransitionTablesFixture()},
+		{Name: "trigger-order", Schema: triggerOrderFixture()},
 		{Name: "function-procedure", Schema: functionProcedureFixture()},
 		{Name: "partition-expression", Schema: partitionExpressionFixture()},
 		{Name: "partition-modifiers", Schema: partitionModifiersFixture()},
@@ -1394,6 +1396,39 @@ func functionPlannerPropertiesFixture() schemamodel.Database {
 		Facets: must.Must(pgroutine.WithProperties(schemaext.Facets{}, pgroutine.Properties{Leakproof: true, Parallel: "SAFE", Strict: true})), Kind: "function",
 		Dialects: []string{"postgres", "cockroachdb", "yugabytedb"},
 	}}
+	return db
+}
+
+// functionDataAccessFixture declares a MySQL-family procedure whose data
+// access its volatility does not imply. Only that family writes the
+// characteristic, so it needs its own fixture. The procedure runs as its
+// invoker, because a definer routine is replaced only beside a recorded
+// definer, which no converted catalog records.
+func functionDataAccessFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Functions = []schemamodel.Function{{
+		StructName: "F", Name: "touch", Kind: "procedure", Volatility: "VOLATILE",
+		DataAccess: "MODIFIES SQL DATA", Security: "INVOKER", Body: "UPDATE t SET id = id",
+		Dialects: []string{"mysql", "mariadb"},
+	}}
+	return db
+}
+
+// triggerOrderFixture declares two MySQL-family triggers of one table, timing
+// and event, the second running after the first. Only that family writes the
+// order, so it needs its own fixture.
+func triggerOrderFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Triggers = []schemamodel.Trigger{
+		{
+			StructName: "TR", Name: "t_first", Table: "t", Timing: "BEFORE", Event: "INSERT",
+			ForEach: "ROW", Body: "SET @n = 1", Dialects: []string{"mysql", "mariadb"},
+		},
+		{
+			StructName: "TR", Name: "t_second", Table: "t", Timing: "BEFORE", Event: "INSERT",
+			ForEach: "ROW", Body: "SET @n = 2", Follows: "t_first", Dialects: []string{"mysql", "mariadb"},
+		},
+	}
 	return db
 }
 
