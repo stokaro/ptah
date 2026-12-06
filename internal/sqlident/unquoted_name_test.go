@@ -2,8 +2,8 @@ package sqlident_test
 
 import (
 	"bufio"
+	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +87,9 @@ func foldMeasurement(c *qt.C) map[string]string {
 // codePoint is the character a hex code point of the measurement names.
 func codePoint(c *qt.C, hex string) string {
 	c.Helper()
-	value, err := strconv.ParseUint(hex, 16, 32)
+	var value rune
+	read, err := fmt.Sscanf(hex, "%x", &value)
 	c.Assert(err, qt.IsNil)
-	return string(rune(value))
+	c.Assert(read, qt.Equals, 1)
+	return string(value)
 }
