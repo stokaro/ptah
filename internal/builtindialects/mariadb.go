@@ -201,6 +201,7 @@ func mariaDB() descriptor.Dialect {
 			ConstraintComments:             true,
 			RoutineNamesFold:               true,
 			RoutineTypeAliases:             "mysqlroutine",
+			RoutineCommentCharacteristic:   true,
 			ViewPredicatesAsIntegers:       true,
 			ViewJoinsParenthesized:         true,
 			ViewSQLSecurity:                true,

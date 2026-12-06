@@ -2137,14 +2137,16 @@ the migration.
 
 The down file `ptah migrations generate` writes for a body change replaces the
 routine back the same way. It drops the routine the up file created, creates it
-again with the body, the `SQL SECURITY` mode and the volatility the database it
-was planned against held, under the name the schema gives it, and grants the
-same rows of `mysql.procs_priv` again. Some of what the routine held does not
-come back:
+again with the body, the `SQL SECURITY` mode, the volatility and the `COMMENT`
+the database it was planned against held, under the name the schema gives it,
+and grants the same rows of `mysql.procs_priv` again. A parameter or a result
+in another character set or collation than the database's is written with its
+`CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
+reserved word, is written between backquotes. Some of what the routine held
+does not come back:
 
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
-- The routine's `COMMENT` is lost (stokaro/ptah#6686).
 - The down file writes no `sql_mode`, so the routine runs under the mode of
   the session that runs the down file. A function created without a strict
   mode returns 127 for a `TINYINT` value it cannot hold. Created again under

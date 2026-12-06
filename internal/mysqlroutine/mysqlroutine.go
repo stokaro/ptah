@@ -541,7 +541,9 @@ func normalizeTypeSuffix(suffix string) string {
 		return ""
 	}
 	if !strings.Contains(lowered, "zerofill") {
-		return strings.Join(strings.Fields(lowered), " ")
+		// CHARACTER SET and CHARSET are one clause, and [CharacterSetClause]
+		// writes the second.
+		return strings.ReplaceAll(strings.Join(strings.Fields(lowered), " "), "character set ", "charset ")
 	}
 	return "unsigned zerofill"
 }
@@ -655,12 +657,15 @@ func splitTypeBase(dataType string) (base, rest string) {
 }
 
 // NormalizeParameterList applies [NormalizeType] to every declaration in a
-// comma-separated routine parameter list, leaving the parameter names alone.
+// comma-separated routine parameter list, and writes each parameter's name as
+// [ParameterName] does.
 //
 // The list is the same shape on both sides -- the reader builds `name type`
 // pairs from information_schema.PARAMETERS and the desired side carries the
 // operator's `params="a INTEGER"` -- so normalizing it here is what makes
-// `a integer` and `a int` one signature.
+// `a integer` and `a int` one signature, and a name written bare or between
+// backquotes one name. A procedure parameter's mode, IN, OUT or INOUT, stays
+// in front of its name.
 func NormalizeParameterList(parameters string) string {
 	trimmed := strings.TrimSpace(parameters)
 	if trimmed == "" {
@@ -677,9 +682,24 @@ func NormalizeParameterList(parameters string) string {
 			normalized = append(normalized, NormalizeType(dataType))
 			continue
 		}
-		normalized = append(normalized, name+" "+NormalizeType(dataType))
+		mode := ""
+		if parameterMode(name) {
+			if moded, rest := splitParameterDeclaration(dataType); moded != "" {
+				mode, name, dataType = name+" ", moded, rest
+			}
+		}
+		normalized = append(normalized, mode+ParameterName(unquoteName(name))+" "+NormalizeType(dataType))
 	}
 	return strings.Join(normalized, ", ")
+}
+
+// parameterMode reports whether word is a procedure parameter's mode.
+func parameterMode(word string) bool {
+	switch strings.ToUpper(word) {
+	case "IN", "OUT", "INOUT":
+		return true
+	}
+	return false
 }
 
 // splitParameterDeclaration separates `name type` at the first space that is

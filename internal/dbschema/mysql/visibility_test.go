@@ -67,10 +67,10 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 			"TRIGGER_NAME", "EVENT_OBJECT_TABLE", "ACTION_TIMING", "EVENT_MANIPULATION", "ACTION_ORIENTATION", "ACTION_STATEMENT",
 		}, Rows: v.triggers}), nil
 	case strings.Contains(query, "FROM information_schema.ROUTINES"):
-		return withLanguage(query, v.withModes(query, dbtest.QueryResult{Columns: []string{
+		return withCharsets(query, withLanguage(query, v.withModes(query, dbtest.QueryResult{Columns: []string{
 			"ROUTINE_NAME", "DTD_IDENTIFIER", "IS_DETERMINISTIC", "SQL_DATA_ACCESS", "SECURITY_TYPE",
 			"DEFINER", "CURRENT_USER()", "ROUTINE_DEFINITION", "ROUTINE_COMMENT", "ROUTINE_TYPE",
-		}, Rows: v.routines})), nil
+		}, Rows: v.routines}))), nil
 	case query == sessionStateQuery:
 		return dbtest.QueryResult{
 			Columns: []string{"@@SESSION.sql_mode", "@@SESSION.character_set_results"},
@@ -110,6 +110,21 @@ func withLanguage(query string, result dbtest.QueryResult) dbtest.QueryResult {
 	rows := make([][]driver.Value, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		rows = append(rows, append(slices.Clone(row), "SQL"))
+	}
+	result.Rows = rows
+	return result
+}
+
+// withCharsets projects each routine's character set and collation, none,
+// only when the reader asks for them, as withModes projects the modes.
+func withCharsets(query string, result dbtest.QueryResult) dbtest.QueryResult {
+	if !strings.Contains(query, "CHARACTER_SET_NAME") {
+		return result
+	}
+	result.Columns = append(result.Columns, "CHARACTER_SET_NAME", "COLLATION_NAME")
+	rows := make([][]driver.Value, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		rows = append(rows, append(slices.Clone(row), "", ""))
 	}
 	result.Rows = rows
 	return result

@@ -1650,6 +1650,11 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	if security != "" {
 		parts = append(parts, security)
 	}
+	// The routine's own comment is a characteristic, and the server keeps it
+	// with the routine: a routine created again without the clause loses it.
+	if description := strings.TrimSpace(node.Description); description != "" {
+		parts = append(parts, "COMMENT "+r.escapeValue(description))
+	}
 	if mysqlroutine.External(node.Language) {
 		// The source of a routine in another language is a string the server
 		// keeps as written. It is written as a string literal rather than in

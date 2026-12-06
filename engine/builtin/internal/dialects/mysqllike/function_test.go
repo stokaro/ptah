@@ -370,6 +370,54 @@ func TestVisitNode_CreateFunctionWritesTheSecurityModeItStates(t *testing.T) {
 	}
 }
 
+// TestVisitNode_CreateFunctionWritesTheRoutineComment pins that a routine's
+// own comment is written as the COMMENT characteristic, where the server
+// keeps it with the routine, and that the note a planner writes above the
+// statement is not. A routine created again without the clause loses its
+// comment, which is what a plan, a rollback and a down file did.
+func TestVisitNode_CreateFunctionWritesTheRoutineComment(t *testing.T) {
+	tests := []struct {
+		name string
+		node *ast.CreateFunctionNode
+		want string
+	}{
+		{
+			name: "a function",
+			node: &ast.CreateFunctionNode{
+				Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1",
+				Comment: "Modify function fn: comment", Description: "it's the count",
+			},
+			want: "-- Modify function fn: comment\nCREATE FUNCTION `fn`() RETURNS int DETERMINISTIC COMMENT 'it''s the count' RETURN 1;\n",
+		},
+		{
+			name: "a procedure",
+			node: &ast.CreateFunctionNode{
+				Name: "p", Kind: "procedure", Security: "INVOKER", Volatility: "IMMUTABLE", Body: "SELECT 1", Description: "counts",
+			},
+			want: "CREATE PROCEDURE `p`() DETERMINISTIC SQL SECURITY INVOKER COMMENT 'counts' SELECT 1;\n",
+		},
+		{
+			name: "no comment",
+			node: &ast.CreateFunctionNode{Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1"},
+			want: "CREATE FUNCTION `fn`() RETURNS int DETERMINISTIC RETURN 1;\n",
+		},
+	}
+
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				r := newRenderer(dialect)
+
+				err := r.VisitNode(test.node)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(r.Output(), qt.Equals, test.want)
+			})
+		}
+	}
+}
+
 // TestVisitNode_CreateFunctionRefusesValuesItCannotRepresent holds the refusal seam.
 //
 // Dropping either silently produces the same permanent drift: an unknown

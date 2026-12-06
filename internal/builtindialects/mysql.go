@@ -207,31 +207,7 @@ func mysql() descriptor.Dialect {
 		// MySQL creates an index for every foreign key unasked, and a
 		// database is the schema, so a key into another database is accepted
 		// and read back with that database's name (stokaro/ptah#3891).
-		Comparison: descriptor.Comparison{
-			TimePrecision:                  descriptor.TimePrecision{Compared: true},
-			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
-			ColumnPrimaryKeyIsTheTablesKey: true,
-			ForeignKeysOutside:             true,
-			ForeignKeyBackingIndex:         true,
-			DefaultGeneratedKind:           "VIRTUAL",
-			DoubleQuotedStrings:            true,
-			RestrictIsNoAction:             true,
-			PrimaryKeyName:                 "PRIMARY",
-			ConstraintComments:             true,
-			RoutineNamesFold:               true,
-			RoutineTypeAliases:             "mysqlroutine",
-			ViewPredicatesAsIntegers:       true,
-			ViewJoinsParenthesized:         true,
-			ViewSQLSecurity:                true,
-			AutoIncrementFlag:              true,
-			// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
-			OperatorPrecedence: "mysql-operators",
-			// A whole server compares its databases too.
-			ServerDatabases: true,
-			// A mysql:// URL may name a MariaDB server, which stores
-			// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
-			QualifiedSequenceReads: true,
-		},
+		Comparison: mysqlComparison(),
 
 		// An enum column is the ENUM column type, and a serial type is the
 		// integer with AUTO_INCREMENT: written as INT alone, a SERIAL key took
@@ -668,4 +644,35 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
 		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
 	},
+}
+
+// mysqlComparison is what comparing a declaration with a MySQL catalog reads;
+// see [descriptor.Comparison].
+func mysqlComparison() descriptor.Comparison {
+	return descriptor.Comparison{
+		TimePrecision:                  descriptor.TimePrecision{Compared: true},
+		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ColumnPrimaryKeyIsTheTablesKey: true,
+		ForeignKeysOutside:             true,
+		ForeignKeyBackingIndex:         true,
+		DefaultGeneratedKind:           "VIRTUAL",
+		DoubleQuotedStrings:            true,
+		RestrictIsNoAction:             true,
+		PrimaryKeyName:                 "PRIMARY",
+		ConstraintComments:             true,
+		RoutineNamesFold:               true,
+		RoutineTypeAliases:             "mysqlroutine",
+		RoutineCommentCharacteristic:   true,
+		ViewPredicatesAsIntegers:       true,
+		ViewJoinsParenthesized:         true,
+		ViewSQLSecurity:                true,
+		AutoIncrementFlag:              true,
+		// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
+		OperatorPrecedence: "mysql-operators",
+		// A whole server compares its databases too.
+		ServerDatabases: true,
+		// A mysql:// URL may name a MariaDB server, which stores
+		// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
+		QualifiedSequenceReads: true,
+	}
 }
