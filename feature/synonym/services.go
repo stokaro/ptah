@@ -199,14 +199,16 @@ type PlanService struct{}
 // finds no result type and every plan replaces the routine; measured on
 // 21.3.0.0.0 and 23.26.3.0.0 (stokaro/ptah#6892). A change there joins the type
 // window: created and retargeted before the routines and tables, and dropped
-// after them.
+// after them. A synonym it creates or retargets is compiled again once they
+// exist, see [compileStep].
 //
 // A SQL Server synonym names a table, a view or a routine and never a type, and
 // the change joins the dependent window: after the tables, views and routines
 // a target may name are created, and before any of them is dropped.
 func changePhase(target string) (featureplan.Phase, string) {
 	if platform.NormalizeDialect(target) == platform.Oracle {
-		return featureplan.PhaseType, "create or retarget the synonym before the routines and tables that may name it, and drop it after them"
+		return featureplan.PhaseType, "create or retarget the synonym before the routines and tables that may name it, " +
+			"compile it once they exist, and drop it after them"
 	}
 	return featureplan.PhaseDependent, "create, drop or retarget the synonym once the objects it may name exist, and before any of them is dropped"
 }
@@ -236,8 +238,14 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 		phase, strategy := changePhase(request.Target)
 		step := planStep(index, value, phase)
 		contribution.Steps = append(contribution.Steps, step)
+		steps := []plangraph.StepID{step.ID}
+		if compile, ok := compileStep(request.Target, index, value); ok {
+			contribution.Steps = append(contribution.Steps, compile)
+			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: step.ID, After: compile.ID})
+			steps = append(steps, compile.ID)
+		}
 		result.Changes = append(result.Changes, featureplan.ChangePlan{Subject: change.Subject, Kind: ChangeKind,
-			Strategy: strategy, Steps: []plangraph.StepID{step.ID}})
+			Strategy: strategy, Steps: steps})
 	}
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
@@ -297,6 +305,35 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
 	return result, ctx.Err()
+}
+
+// compileStep is the step that compiles a synonym a change creates or
+// retargets on Oracle, in the dependent window: after the tables, views and
+// routines the synonym may name are created. It reports false on SQL Server
+// and for a drop.
+//
+// The synonym is created ahead of them, see [changePhase], and Oracle marks a
+// synonym INVALID when the object it names is created after it. Measured on
+// 23.26.3: CREATE SYNONYM s FOR t, then CREATE TABLE t, leaves s INVALID in
+// USER_OBJECTS until a statement resolves a name through it, and monitoring
+// reads an INVALID object as a failed deployment (stokaro/ptah#6911).
+// ALTER SYNONYM s COMPILE makes it VALID, and on a synonym whose target does
+// not exist it succeeds and leaves the synonym as it was.
+//
+// A whole-schema render has no such step: what it writes describes a schema,
+// and the SQL schema reader reads no ALTER SYNONYM back.
+func compileStep(target string, index int, change *Change) (plangraph.Step[featureplan.Operation], bool) {
+	if platform.NormalizeDialect(target) != platform.Oracle || change.After == nil {
+		return plangraph.Step[featureplan.Operation]{}, false
+	}
+	operation := &Operation{Action: Compile, Synonym: *change.After}
+	return plangraph.Step[featureplan.Operation]{
+		ID:          plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("synonym/%06d/%s", index, Compile)},
+		Payload:     featureplan.Operation{Role: ast.StatementExtension, Payload: operation, Phase: featureplan.PhaseDependent},
+		Effects:     []plangraph.Effect{{Subject: operation.Synonym.Ref(), Action: plangraph.Alter}},
+		Transaction: plangraph.TransactionAllowed,
+		Impact:      operation.Effect(),
+	}, true
 }
 
 // planStep is the one step a valid change takes.

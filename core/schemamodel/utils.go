@@ -1269,6 +1269,8 @@ func mergePlatformOverrides(
 //   - Looks for function names followed by parentheses in function bodies
 //   - Only considers functions that are defined in the current schema
 //   - Handles both simple calls and calls within expressions
+//   - Reads only the body's code: a name inside a string literal, a
+//     dollar-quoted string or a comment is not a call (see [bodyCode])
 //
 // Example:
 //
@@ -1293,7 +1295,7 @@ func buildFunctionDependencies(r *Database) {
 
 	// Analyze each function's body for calls to other functions
 	for _, function := range r.Functions {
-		body := function.Body
+		readings := bodyCode(function.Body)
 		depMap := make(map[string]bool)
 
 		// Look for function calls in the body using cached regexes
@@ -1302,11 +1304,11 @@ func buildFunctionDependencies(r *Database) {
 				continue // Skip self-references
 			}
 
-			// Use cached regex to match function calls: function_name(
-			// This matches the function name as a word, optional whitespace, then '('
-			// This avoids false positives in comments or string literals
+			// The cached regex matches the function name as a word, optional
+			// whitespace, then '('. It runs over the code alone, so a name in
+			// a string or a comment is not taken for a call.
 			re := getCachedRegex(otherFunctionName)
-			if re.FindStringIndex(body) != nil {
+			if slices.ContainsFunc(readings, func(code string) bool { return re.FindStringIndex(code) != nil }) {
 				// Add dependency: current function depends on the called function
 				depMap[otherFunctionName] = true
 			}

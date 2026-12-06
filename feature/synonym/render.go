@@ -25,6 +25,10 @@ func validate(ctx renderer.ExtensionContext, value *Operation) error {
 	if err := value.Validate(); err != nil {
 		return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff, Message: err.Error()}
 	}
+	if value.Action == Compile && platform.NormalizeDialect(ctx.Target) != platform.Oracle {
+		return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff,
+			Message: "compiling a synonym is Oracle's ALTER SYNONYM ... COMPILE, and " + ctx.Target + " has no such statement"}
+	}
 	return nil
 }
 
@@ -33,8 +37,8 @@ func validate(ctx renderer.ExtensionContext, value *Operation) error {
 // The target is a name, not a body, so it is quoted part by part like the
 // alias: written verbatim, it would break on the first reserved word or space.
 // An empty middle part stays empty, which is how SQL Server spells a linked
-// server name without a database. Neither engine has ALTER SYNONYM, so a
-// retarget drops the alias and creates it again.
+// server name without a database. Neither engine can change a synonym's target
+// in place, so a retarget drops the alias and creates it again.
 func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	synonym := value.Synonym
 	quote := quoter(ctx.Target)
@@ -49,6 +53,8 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	create := "CREATE SYNONYM " + alias + " FOR " + target + ";"
 	var statements []string
 	switch value.Action {
+	case Compile:
+		return []string{compileIfInvalid(synonym.Synonym, alias)}, nil
 	case Drop:
 		return []string{drop}, nil
 	case Retarget:
@@ -58,6 +64,41 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 		statements = append(statements, sqlutil.LineComment(synonym.Comment))
 	}
 	return append(statements, create), nil
+}
+
+// compileIfInvalid is the Oracle block that compiles the synonym written as
+// alias when the catalog holds it INVALID, and does nothing otherwise.
+//
+// The condition is not caution. Measured on 23.26.3, ALTER SYNONYM ... COMPILE
+// on a VALID synonym marks every routine that names it INVALID, so a compile
+// that ran whatever the status would break the routines the plan has just
+// created through the synonym. A routine that names the synonym validates it
+// when it compiles, so the synonym the block finds INVALID is one nothing in
+// the plan reads.
+func compileIfInvalid(synonym Synonym, alias string) string {
+	owner := "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
+	if synonym.Schema != "" {
+		owner = oracleLiteral(storedName(synonym.Schema))
+	}
+	return "BEGIN\n" +
+		"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = " + owner +
+		" AND object_name = " + oracleLiteral(storedName(synonym.Name)) + " AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+		"    EXECUTE IMMEDIATE " + oracleLiteral("ALTER SYNONYM "+alias+" COMPILE") + ";\n" +
+		"  END LOOP;\n" +
+		"END;"
+}
+
+// storedName is an Oracle name as the catalog stores it: a name the renderer
+// quotes as written, and a bare one folded to upper case, as Oracle folds it.
+func storedName(name string) string {
+	if strings.HasPrefix(sqlident.Ident(platform.Oracle, name), `"`) {
+		return name
+	}
+	return strings.ToUpper(name)
+}
+
+func oracleLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 // dropGuard is the IF EXISTS a drop carries where the target has one: every

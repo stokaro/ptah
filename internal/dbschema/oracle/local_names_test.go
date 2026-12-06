@@ -295,8 +295,9 @@ func TestReader_NamesNoSchemaOnTheAccountsObjects(t *testing.T) {
 // another account, `DROP TABLE APP.T2 PURGE` answers ORA-00942 or drops APP's
 // table, and `REFERENCES APP.T1` creates a key into it. The foreign key into
 // CRM's table and the synonym for it name CRM. The synonyms are created before
-// the tables and routines and dropped last, so no owner operation comes before
-// a drop the plan settles, and the drops carry no IF EXISTS they do not need.
+// the tables and routines, compiled after them where Oracle holds them INVALID,
+// and dropped last, so no owner operation comes before a drop the plan
+// settles, and the drops carry no IF EXISTS they do not need.
 func TestGeneratedMigration_NamesNoAccountOnTheAccountsObjects(t *testing.T) {
 	c := qt.New(t)
 	read := readAccountTables(c)
@@ -333,6 +334,12 @@ func TestGeneratedMigration_NamesNoAccountOnTheAccountsObjects(t *testing.T) {
 		"CREATE MATERIALIZED VIEW MV1 AS\nSELECT id FROM t1",
 		"CREATE OR REPLACE FUNCTION RT(x in number) RETURN number AUTHID DEFINER IS\nBEGIN\n  RETURN x * 2;\nEND;",
 		"CREATE OR REPLACE PROCEDURE RP AUTHID DEFINER IS\nBEGIN\n  NULL;\nEND;",
+		"BEGIN\n  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +
+			"AND object_name = 'SYN_CRM' AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+			"    EXECUTE IMMEDIATE 'ALTER SYNONYM SYN_CRM COMPILE';\n  END LOOP;\nEND;",
+		"BEGIN\n  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +
+			"AND object_name = 'SYN_T1' AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+			"    EXECUTE IMMEDIATE 'ALTER SYNONYM SYN_T1 COMPILE';\n  END LOOP;\nEND;",
 		"CREATE INDEX T2_NOTE ON T2 (T1_ID)",
 		"ALTER TABLE T2 ADD CONSTRAINT T2_T1_FK FOREIGN KEY (T1_ID) REFERENCES T1 (ID)",
 		"ALTER TABLE T2 ADD CONSTRAINT T2_CRM_FK FOREIGN KEY (CRM_ID) REFERENCES CRM.ACCOUNTS (ID)",

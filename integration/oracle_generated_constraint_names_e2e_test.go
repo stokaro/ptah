@@ -90,9 +90,11 @@ func TestMigrationsGenerateFindsOracleGeneratedConstraintNamesE2E(t *testing.T) 
 	down := clirun.Run(c, clirun.Ptah, options, "migrations", "down", "--db-url", appliedURL, "--migrations-dir", dir,
 		"--target", "1", "--confirm")
 	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
-	// The rollback sets ID NOT NULL before it adds the key back, which leaves
-	// a NOT NULL of its own on ID that the key alone did not need.
-	c.Assert(accountConstraintsOfT1(c, ctx, admin, applied), qt.DeepEquals,
-		append([]string{"C \"ID\" IS NOT NULL"}, held...))
+	// ID was NOT NULL through its key alone, so the rollback adds the key back
+	// and writes no NOT NULL of its own for ID: a MODIFY (ID NOT NULL) ahead of
+	// the key leaves a server-named "ID" IS NOT NULL check the table did not
+	// hold before up ran (stokaro/ptah#6920).
+	c.Assert(accountConstraintsOfT1(c, ctx, admin, applied), qt.DeepEquals, held)
 	c.Assert(accountConstraintsOfT1(c, ctx, admin, read), qt.DeepEquals, held)
+	c.Assert(files, qt.Not(qt.Contains), "MODIFY (ID")
 }

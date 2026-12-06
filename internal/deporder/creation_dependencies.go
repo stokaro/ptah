@@ -65,7 +65,14 @@ func CreationDependenciesIn(objects []ViewLike, dialect string, semantics identi
 // statements name relations beyond a SELECT, such as INSERT INTO and UPDATE.
 // The query reader supplies reads without aliases or common table expressions;
 // the extra statement positions supply write targets and row types.
+//
+// Where the dialect writes a call with no arguments without parentheses, as
+// PL/SQL does, every name in the code that is not written to may be a call, so
+// a routine that returns b_callee depends on a routine named b_callee. Read
+// otherwise, the caller is created first, and Oracle stores it INVALID until
+// its first call.
 func creationNameReads(body, dialect string) (relations, calls relationReads) {
+	bareCalls := maskFacts.Get(dialect).bareCalls
 	body = strings.ToLower(body)
 	relations.positions = make([]bool, len(body))
 	calls.positions = make([]bool, len(body))
@@ -83,7 +90,7 @@ func creationNameReads(body, dialect string) (relations, calls relationReads) {
 		}
 		use := codeNameUse(body, masks, span)
 		write := creationWriteOperand(body, masks, span)
-		if use.Call && !write {
+		if (use.Call || bareCalls) && !write {
 			addCreationRead(&calls, span)
 		}
 		if write && !reader.hidden(span) {
