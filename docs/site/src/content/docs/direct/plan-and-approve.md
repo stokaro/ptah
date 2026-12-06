@@ -939,11 +939,10 @@ Two ClickHouse `Tuple` types that both name their elements and share a name are 
 by name, as the server converts them, so reordered elements are paired by their names.
 Any other two are read by position, as the server converts them. Two read by name whose
 names differ, or two of another number of elements, are refused unread where either
-holds numbers or times. MySQL's
-`FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no condition. A conversion out of one
-is read as one of the float the server stores it as, and a conversion to one is refused
-unread, except to one stored the same way with no fewer digits on either side of the
-point. A change an engine states no condition for is refused rather than
+holds numbers or times. MySQL's `FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no
+condition. A conversion out of one is read as a conversion of the float the server
+stores it as, and a conversion to one is refused unread, except to one stored the same
+way with no fewer digits on either side of the point. A change an engine states no condition for is refused rather than
 converted unread, such as a change of a type a ClickHouse `Variant` holds, which the
 server refuses to convert.
 
