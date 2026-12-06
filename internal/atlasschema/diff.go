@@ -785,7 +785,7 @@ func diffResolvedStates(
 		NameFolding:   diffNameFolding(fromState, toState),
 	}
 	scope.RealmRelativePatterns = realmRelative
-	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),
+	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, prepared.identifiers, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),
 		generatedSide(toState.Schema), databaseSide(toState.DB))
 	if err != nil {
 		return comparedDiff{}, err
@@ -1858,6 +1858,9 @@ func restoreDiffSchemas(state atlassource.State, side scopedDiffState, other []s
 type diffSides struct {
 	from, to atlassource.State
 	schemas  []string
+	// identifiers are the rules the pairing compared names under, which the
+	// scope's bindings are captured under; see [schemascope.Pairing.Identifiers].
+	identifiers identifier.Semantics
 }
 
 // preparedDiffSides scopes the two sides, see [scopedDiffSides], and then
@@ -1902,7 +1905,7 @@ func pairedDiffSides(
 	dialect string,
 	opts DiffOptions,
 ) (diffSides, error) {
-	unpaired := diffSides{from: from, to: to, schemas: opts.Schemas}
+	unpaired := diffSides{from: from, to: to, schemas: opts.Schemas, identifiers: identifier.ForDialect(dialect)}
 	if len(opts.Schemas) == 0 && len(opts.Include) == 0 && len(opts.Exclude) == 0 ||
 		from.DB != nil && to.DB != nil {
 		return unpaired, nil
@@ -1922,6 +1925,7 @@ func pairedDiffSides(
 		return diffSides{}, fmt.Errorf("apply the selection: %w", err)
 	}
 	if pairing.Exact() {
+		unpaired.identifiers = pairing.Identifiers()
 		return unpaired, nil
 	}
 	var schemas []string
@@ -1935,7 +1939,7 @@ func pairedDiffSides(
 		return diffSides{}, fmt.Errorf("apply the selection: %w", err)
 	}
 	document.Schema = respelled
-	return diffSides{from: from, to: to, schemas: schemas}, nil
+	return diffSides{from: from, to: to, schemas: schemas, identifiers: pairing.Identifiers()}, nil
 }
 
 // withLiveKeys returns scope naming a declared key of side by the key the

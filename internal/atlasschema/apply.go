@@ -1000,12 +1000,13 @@ func projectLiveStates(
 	desired *schemamodel.Database,
 	scope atlasfilter.Scope,
 ) (scopedApplyStates, error) {
-	scope, desired, err := pairedSelection(ctx, target, scope, current, desired)
+	selection, err := pairedSelection(ctx, target, scope, current, desired)
 	if err != nil {
 		return scopedApplyStates{}, err
 	}
+	scope, desired = selection.scope, selection.desired
 	scope.LiveKeys = atlasfilter.KeysOf(current)
-	scope.Bindings, err = scopeBindings(ctx, runtime, dialect, scope, databaseSide(current), generatedSide(desired))
+	scope.Bindings, err = scopeBindings(ctx, runtime, dialect, selection.identifiers, scope, databaseSide(current), generatedSide(desired))
 	if err != nil {
 		return scopedApplyStates{}, err
 	}

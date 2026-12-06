@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -511,7 +512,7 @@ func scopeInspectSchema(
 		scope.Selections = opts.Runtime.Selections()
 	}
 	var err error
-	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, info.Dialect, scope, databaseSide(schema))
+	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, databaseSide(schema))
 	if err != nil {
 		return nil, atlasfilter.ExcludeReport{}, err
 	}

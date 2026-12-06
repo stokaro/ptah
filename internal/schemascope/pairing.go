@@ -8,6 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/offlinenames"
@@ -54,9 +55,10 @@ import (
 // another only without regard to case is refused, rather than selected apart:
 // whether the two are one name decides what the plan drops.
 type Pairing struct {
-	rule    schemaprep.NameRule
-	session string
-	dialect string
+	rule      schemaprep.NameRule
+	session   string
+	dialect   string
+	semantics identifier.Semantics
 }
 
 // PairingOf is the pairing of a comparison with the server info describes. On
@@ -68,7 +70,7 @@ type Pairing struct {
 // name that differs from another only in case. Any other target compares the
 // names as bytes, and its pairing changes nothing.
 func PairingOf(info catalog.ServerInfo, resolved *identifier.Semantics) Pairing {
-	pairing := Pairing{session: info.Schema, dialect: info.Dialect}
+	pairing := Pairing{session: info.Schema, dialect: info.Dialect, semantics: identifier.ForDialect(info.Dialect)}
 	switch {
 	case platform.NamesFoldBySetting(info.Dialect):
 		pairing.rule = schemaprep.FoldingRule(info.NameFolding)
@@ -84,8 +86,19 @@ func PairingOf(info catalog.ServerInfo, resolved *identifier.Semantics) Pairing 
 			break
 		}
 		pairing.rule = schemaprep.CatalogRule(semantics.TableIdentityKey)
+		pairing.semantics = semantics
 	}
 	return pairing
+}
+
+// Identifiers returns the identifier rules the pairing compares names under:
+// on a target whose catalog compares names, the semantics a connection
+// resolved, and the dialect's offline rules everywhere else and where none
+// was resolved. A scope asks under them whether the table a feature object
+// names is a table of a side; see
+// [ptah.run/internal/featureselect.Bindings.Identifiers].
+func (p Pairing) Identifiers() identifier.Semantics {
+	return p.semantics
 }
 
 // Exact reports whether the pairing compares names as bytes, so that it
@@ -111,14 +124,40 @@ type Target struct {
 
 // Pairing is [PairingOf] for the target: on a target whose catalog compares
 // names, it asks t.Names about every name [PairingNames] lists for
-// requested, desired and current, and pairs by the answer.
+// requested, desired and current, and every name their feature objects carry,
+// and pairs by the answer. A feature object's names join the question because
+// the scope asks under the answer which table an object hangs off: an
+// extended property declared on [T] names the table [t] only where the server
+// said the two are one.
 func (t Target) Pairing(
 	ctx context.Context,
 	requested []string,
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) (Pairing, error) {
-	return t.pairingOf(ctx, PairingNames(requested, desired, current))
+	names := PairingNames(requested, desired, current)
+	if t.Names == nil || !offlinenames.Unanswered(identifier.ForDialect(t.Info.Dialect)) {
+		return t.pairingOf(ctx, names)
+	}
+	var sides []schemaext.Objects
+	if desired != nil {
+		sides = append(sides, desired.FeatureObjects)
+	}
+	if current != nil {
+		sides = append(sides, current.FeatureObjects)
+	}
+	for _, side := range sides {
+		objects, err := side.All()
+		if err != nil {
+			return Pairing{}, fmt.Errorf("compare schema names under the database collation: %w", err)
+		}
+		for _, object := range objects {
+			if source, ok := object.Value.(schemaext.IdentifierValue); ok {
+				names = append(names, source.IdentifierNames()...)
+			}
+		}
+	}
+	return t.pairingOf(ctx, UniqueNames(names))
 }
 
 // pairingOf is the pairing of the target for names.
