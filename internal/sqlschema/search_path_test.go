@@ -137,6 +137,26 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 			qualified: "CREATE TABLE a.t (id int);\n",
 		},
 		{
+			name: "comments on objects found along the path",
+			document: "CREATE TABLE t (id int, body text);\nCREATE SCHEMA a;\nSET search_path TO a;\n" +
+				"CREATE TABLE t (id int, body text);\nCREATE INDEX i ON t (id);\nCREATE VIEW v AS SELECT 1 AS x;\n" +
+				"ALTER TABLE t ADD CONSTRAINT k CHECK (id > 0);\n" +
+				"COMMENT ON TABLE t IS 'on a';\nCOMMENT ON COLUMN t.body IS 'column of a';\n" +
+				"COMMENT ON INDEX i IS 'index of a';\nCOMMENT ON VIEW v IS 'view of a';\n" +
+				"COMMENT ON CONSTRAINT k ON t IS 'check of a';\nCOMMENT ON SCHEMA a IS 'schema';\n",
+			qualified: "CREATE TABLE t (id int, body text);\nCREATE SCHEMA a;\n" +
+				"CREATE TABLE a.t (id int, body text);\nCREATE INDEX i ON a.t (id);\nCREATE VIEW a.v AS SELECT 1 AS x;\n" +
+				"ALTER TABLE a.t ADD CONSTRAINT k CHECK (id > 0);\n" +
+				"COMMENT ON TABLE a.t IS 'on a';\nCOMMENT ON COLUMN a.t.body IS 'column of a';\n" +
+				"COMMENT ON INDEX a.i IS 'index of a';\nCOMMENT ON VIEW a.v IS 'view of a';\n" +
+				"COMMENT ON CONSTRAINT k ON a.t IS 'check of a';\nCOMMENT ON SCHEMA a IS 'schema';\n",
+		},
+		{
+			name:      "a qualified comment target stays as written",
+			document:  "CREATE TABLE t (id int);\nSET search_path TO a;\nCOMMENT ON TABLE public.t IS 'x';\n",
+			qualified: "CREATE TABLE t (id int);\nCOMMENT ON TABLE public.t IS 'x';\n",
+		},
+		{
 			name:      "another setting changes nothing",
 			document:  "SET client_encoding = 'UTF8';\nSELECT pg_catalog.set_config('lock_timeout', '0', false);\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE t (id int);\n",
@@ -221,6 +241,16 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 		{
 			name:     "the table a grant names",
 			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nGRANT SELECT ON t TO r;\n",
+			wantErr:  `(?s).*names more than one schema.*`,
+		},
+		{
+			name:     "the table a comment names",
+			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCOMMENT ON TABLE t IS 'x';\n",
+			wantErr:  `(?s).*names more than one schema.*`,
+		},
+		{
+			name:     "the table a column comment names",
+			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCOMMENT ON COLUMN t.id IS 'x';\n",
 			wantErr:  `(?s).*names more than one schema.*`,
 		},
 		{

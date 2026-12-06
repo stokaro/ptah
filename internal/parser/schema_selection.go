@@ -121,6 +121,86 @@ func (p *Parser) parseGrantObjectName(statement, objectType string) (string, err
 	return p.parseTableName(statement + " object name")
 }
 
+// commentTargetOnPath is the object a COMMENT ON names, target as written,
+// with the schema a SET search_path selected in front of a name the server
+// finds along the path. That is the name of a table, view, materialized view,
+// sequence, index, type, domain, function or procedure written with one part,
+// the table of a column written with two, and the table a trigger, constraint,
+// policy or rule is named ON. Any other target stays as written. After a path
+// the parser cannot follow, such a name is refused, as every other name of one
+// part is; start is where target begins.
+//
+// Measured on PostgreSQL 19, with srb_ct declared in public and in srb_c:
+// after `SET search_path TO srb_c`, `COMMENT ON TABLE srb_ct`, `COMMENT ON
+// COLUMN srb_ct.body` and `COMMENT ON INDEX srb_ci` comment on the objects of
+// srb_c, and public.srb_ct keeps no comment.
+func (p *Parser) commentTargetOnPath(start int, target string) (string, error) {
+	if !p.searchPath || (p.usedDatabase == "" && p.unfollowed == nil) {
+		return target, nil
+	}
+	sub := NewParser(target)
+	parts := 1
+	switch sub.commentObjectKind() {
+	case "TABLE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "INDEX", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE":
+	case "COLUMN":
+		parts = 2
+	case "TRIGGER", "CONSTRAINT", "POLICY", "RULE":
+		if !sub.skipToCommentTable() {
+			return target, nil
+		}
+	default:
+		return target, nil
+	}
+	at := sub.current.Start
+	name, err := sub.parseIdentifierParts("object name")
+	if err != nil || len(name) != parts {
+		return target, nil
+	}
+	if p.unfollowed != nil {
+		return "", ptaherr.At(start+at, p.unfollowed)
+	}
+	return target[:at] + p.usedDatabase + "." + target[at:], nil
+}
+
+// commentObjectKind reads the words that open a COMMENT ON target and answers
+// them in upper case, MATERIALIZED VIEW as two words, and "" where the target
+// opens with no word.
+func (p *Parser) commentObjectKind() string {
+	p.skipWhitespace()
+	if p.current.Type != lexer.TokenIdentifier {
+		return ""
+	}
+	kind := strings.ToUpper(p.current.Value)
+	p.advance()
+	p.skipWhitespace()
+	if kind == "MATERIALIZED" && p.current.MatchIdentifierValue("VIEW") {
+		kind = "MATERIALIZED VIEW"
+		p.advance()
+		p.skipWhitespace()
+	}
+	return kind
+}
+
+// skipToCommentTable steps over the name of a trigger, constraint, policy or
+// rule and the ON after it, and the DOMAIN a domain's constraint is named ON,
+// and reports whether the target goes on with the name of what holds it.
+func (p *Parser) skipToCommentTable() bool {
+	if _, err := p.expectIdentifier(); err != nil {
+		return false
+	}
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("ON") {
+		return false
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("DOMAIN") {
+		p.advance()
+		p.skipWhitespace()
+	}
+	return !p.isAtEnd()
+}
+
 // parseSearchPathStatement reads a statement that sets the search path, on a
 // dialect whose SET search_path selects a schema: SET [SESSION | LOCAL]
 // search_path, RESET search_path, RESET ALL, and SELECT [pg_catalog.]

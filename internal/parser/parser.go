@@ -8827,16 +8827,19 @@ func (p *Parser) parseCommentStatement() (ast.Node, error) {
 			isAt := p.current.Start
 			p.advance()
 			p.skipWhitespace()
+			target, err := p.commentTargetOnPath(start, strings.TrimSpace(p.input[start:isAt]))
+			if err != nil {
+				return nil, err
+			}
 			if p.current.MatchIdentifierValue("NULL") {
 				p.advance()
-				node, err := constraintCommentNode(strings.TrimSpace(p.input[start:isAt]), "", "NULL")
+				node, err := constraintCommentNode(target, "", "NULL")
 				return node, sourcepos.Shift(err, start)
 			}
 			text, err := p.stringConstant("the comment text")
 			if err != nil {
 				return nil, err
 			}
-			target := strings.TrimSpace(p.input[start:isAt])
 			node, err := constraintCommentNode(target, text, quotedStringConstant(text))
 			return node, sourcepos.Shift(err, start)
 		}
