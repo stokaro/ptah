@@ -18,16 +18,16 @@ type schemaAttributes struct {
 
 // parseSchemaAttributes reads the options after the name of a CREATE SCHEMA or
 // CREATE DATABASE on a dialect whose descriptor gives a schema a default
-// character set and collation, MySQL's and MariaDB's. Every other dialect's
-// statement ends at its name, as before.
+// character set and collation, MySQL's and MariaDB's. On every other dialect
+// the statement ends at its name.
 //
 // The grammar is the one both servers take, measured on MySQL 26.10 and
 // MariaDB 12.3: each option is `[DEFAULT] {CHARACTER SET | CHARSET} [=] name`
 // or `[DEFAULT] COLLATE [=] name`, in any order and with no comma between
 // them, and a name is bare, backquoted or a string constant. `schema inspect
 // --format sql` writes `CREATE SCHEMA IF NOT EXISTS app DEFAULT CHARACTER SET
-// latin1 COLLATE latin1_swedish_ci` for a whole server, so without this the
-// reader refused what inspect wrote.
+// latin1 COLLATE latin1_swedish_ci` for a whole server, and without this read
+// the reader refuses the file inspect writes.
 //
 // A second CHARACTER SET with another name is refused, as both servers refuse
 // it with Error 1302. A second COLLATE with another name is refused too:

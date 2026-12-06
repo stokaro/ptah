@@ -36,8 +36,8 @@ func writeInspected(c *qt.C, inspected string) string {
 // TestSchemaInspectSQLReadsBackADatabaseCharacterSetE2E inspects one database
 // of a MySQL-family server as SQL and compares the file with the server: no
 // change. The inspect writes the database as `CREATE SCHEMA IF NOT EXISTS ...
-// DEFAULT CHARACTER SET latin1 COLLATE latin1_bin`, which the SQL reader
-// refused as `unsupported SQL statement: DEFAULT`.
+// DEFAULT CHARACTER SET latin1 COLLATE latin1_bin`; without the option read,
+// the SQL reader refuses it as `unsupported SQL statement: DEFAULT`.
 //
 // The control changes the collation in the file, and the comparison plans an
 // ALTER DATABASE: the read kept the character set and the collation rather
@@ -86,9 +86,10 @@ func TestSchemaInspectSQLReadsBackADatabaseCharacterSetE2E(t *testing.T) {
 // TestSchemaInspectSQLReadsBackAGuardedIndexOnSQLServerE2E inspects a SQL
 // Server database as SQL and compares the file with it: no change. SQL Server
 // has no CREATE INDEX IF NOT EXISTS, so the inspect writes each index behind
-// `IF NOT EXISTS (SELECT 1 FROM sys.indexes ...)`, which the SQL reader
-// refused as `unsupported SQL statement: IF`. A filtered unique index with a
-// payload is among them, so the guarded statement carries every clause.
+// `IF NOT EXISTS (SELECT 1 FROM sys.indexes ...)`; without the guard read, the
+// SQL reader refuses it as `unsupported SQL statement: IF`. A filtered unique
+// index with a payload is among them, so the guarded statement carries every
+// clause.
 func TestSchemaInspectSQLReadsBackAGuardedIndexOnSQLServerE2E(t *testing.T) {
 	c := qt.New(t)
 	target, db := declaredSQLServerDatabase(c)

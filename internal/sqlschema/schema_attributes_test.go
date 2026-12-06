@@ -14,8 +14,8 @@ import (
 // collation a MySQL-family CREATE SCHEMA or CREATE DATABASE states into the
 // schema it declares. Each spelling was measured on MySQL 26.10 and MariaDB
 // 12.3, which both accept it. The first row is what `schema inspect --format
-// sql` writes for a whole server, which the reader refused with `unsupported
-// SQL statement: DEFAULT`.
+// sql` writes for a whole server; without the option read, the reader refuses
+// it with `unsupported SQL statement: DEFAULT`.
 func TestRead_SchemaAttributes_HappyPath(t *testing.T) {
 	rows := []struct {
 		name    string
