@@ -200,7 +200,7 @@ func TestIndependentProviderProcess(t *testing.T) {
 		c := qt.New(t)
 		wrong := options
 		wrong.SHA256 = strings.Repeat("0", 64)
-		client, err := transport.Start(c.Context(), wrong)
+		client, err := startProvider(c.Context(), wrong)
 		c.Assert(err, qt.ErrorIs, transport.ErrStartup)
 		c.Assert(client, qt.IsNil)
 	})
@@ -209,7 +209,7 @@ func TestIndependentProviderProcess(t *testing.T) {
 		c := qt.New(t)
 		wrong := options
 		wrong.ProviderID = "example.org/another-provider"
-		client, err := transport.Start(c.Context(), wrong)
+		client, err := startProvider(c.Context(), wrong)
 		c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 		c.Assert(client, qt.IsNil)
 	})
@@ -272,10 +272,29 @@ func buildFixtureModule(c *qt.C, program, dir, target, sdk string) string {
 	return binary
 }
 
+// fixtureStartupTimeout bounds each start of a fixture provider in this
+// package, in place of the runtime's default of ten seconds. Each test builds
+// its fixture into a new executable, and on windows-latest runners that
+// restored no Go cache, starts of such executables ran past ten seconds while
+// the same starts take about two seconds on a runner that restored one
+// (stokaro/ptah#7029). A host starts an installed provider, so the runtime
+// keeps its default.
+const fixtureStartupTimeout = time.Minute
+
+// startProvider starts a fixture provider within fixtureStartupTimeout.
+func startProvider(ctx context.Context, options transport.Options) (*transport.Client, error) {
+	options.StartupTimeout = fixtureStartupTimeout
+	return transport.Start(ctx, options)
+}
+
+// start starts a fixture provider that must start, and closes it when the test
+// ends. A failure says how long the start ran, which tells a slow start from
+// a refusal.
 func start(c *qt.C, options transport.Options) *transport.Client {
 	c.Helper()
-	client, err := transport.Start(c.Context(), options)
-	c.Assert(err, qt.IsNil)
+	begun := time.Now()
+	client, err := startProvider(c.Context(), options)
+	c.Assert(err, qt.IsNil, qt.Commentf("the start ran for %s", time.Since(begun)))
 	c.Cleanup(client.Close)
 	return client
 }
