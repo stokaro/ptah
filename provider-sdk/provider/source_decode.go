@@ -113,34 +113,42 @@ func ValidateDecodedSourceReply(description *protocol.Description, request *prot
 		return sourceError("incomplete decoded batch")
 	}
 	for i, document := range request.GetDocuments() {
-		output := result.GetDocuments()[i]
-		if output.GetId() != document.GetId() || len(output.GetFragments()) != len(document.GetFragments()) {
-			return sourceError("decoded document changed identity or fragment count")
-		}
-		if err := validateSourceCoverage(description, request.GetEngine(), document, output.GetCoverage()); err != nil {
+		if err := validateDecodedSourceDocument(description, request, document, result.GetDocuments()[i]); err != nil {
 			return err
 		}
-		if err := validateDistinctSourceValues(output); err != nil {
-			return err
+	}
+	return nil
+}
+
+func validateDecodedSourceDocument(description *protocol.Description, request *protocol.DecodeSourceRequest,
+	document *protocol.SourceDocument, output *protocol.DecodedSourceDocument,
+) error {
+	if output.GetId() != document.GetId() || len(output.GetFragments()) != len(document.GetFragments()) {
+		return sourceError("decoded document changed identity or fragment count")
+	}
+	if err := validateSourceCoverage(description, request.GetEngine(), document, output.GetCoverage()); err != nil {
+		return err
+	}
+	if err := validateDistinctSourceValues(output); err != nil {
+		return err
+	}
+	ids := make(map[string]bool)
+	for i, fragment := range document.GetFragments() {
+		decoded := output.GetFragments()[i]
+		if decoded.GetId() != fragment.GetId() {
+			return sourceError("decoded fragment changed identity or order")
 		}
-		ids := make(map[string]bool)
-		for j, fragment := range document.GetFragments() {
-			decoded := output.GetFragments()[j]
-			if decoded.GetId() != fragment.GetId() {
-				return sourceError("decoded fragment changed identity or order")
+		if fragment.GetSqlStatement() != nil && len(decoded.GetValues()) == 0 {
+			return sourceError("a decoded SQL statement has no object")
+		}
+		for _, value := range decoded.GetValues() {
+			id := value.GetValue().GetId()
+			if id == "" || ids[id] {
+				return sourceError("missing or duplicate decoded value ID")
 			}
-			if fragment.GetSqlStatement() != nil && len(decoded.GetValues()) == 0 {
-				return sourceError("a decoded SQL statement has no object")
-			}
-			for _, value := range decoded.GetValues() {
-				id := value.GetValue().GetId()
-				if id == "" || ids[id] {
-					return sourceError("missing or duplicate decoded value ID")
-				}
-				ids[id] = true
-				if err := validateSourceModelValue(description, request, document, fragment, output.GetCoverage(), value); err != nil {
-					return err
-				}
+			ids[id] = true
+			if err := validateSourceModelValue(description, request, document, fragment, output.GetCoverage(), value); err != nil {
+				return err
 			}
 		}
 	}
@@ -180,29 +188,8 @@ func validateSourceModelValue(
 ) error {
 	normalized := value.GetValue()
 	envelope := normalized.GetValue()
-	switch {
-	case fragment.GetIndexKind() != nil:
-		if !slices.Contains(fragment.GetIndexKind().GetModels(), envelope.GetKind()) {
-			return sourceError("decoded value is outside its index-kind claim")
-		}
-		if err := validateIndexKindValue(document, fragment, value); err != nil {
-			return err
-		}
-	case fragment.GetSqlTableClause() != nil:
-		if err := validateSQLTableClauseValue(document, fragment, value); err != nil {
-			return err
-		}
-	case fragment.GetSqlStatement() != nil:
-		if value.GetPlacement() != protocol.SourceModelValue_NATIVE_OBJECT ||
-			!slices.Contains(fragment.GetSqlStatement().GetModels(), envelope.GetKind()) {
-			return sourceError("SQL statement value must be a standalone object of a claimed model")
-		}
-	case document.GetFormat() == protocol.SourceDocument_YAML && !slices.Contains(fragment.GetYamlKey().GetModels(), envelope.GetKind()):
-		return sourceError("decoded YAML value is outside its key claim")
-	case fragment.GetGoDirective() != nil && !slices.Contains(fragment.GetGoDirective().GetModels(), envelope.GetKind()):
-		return sourceError("decoded Go value is outside its directive claim")
-	case fragment.GetHclBlock() != nil && !slices.Contains(fragment.GetHclBlock().GetModels(), envelope.GetKind()):
-		return sourceError("decoded HCL value is outside its block claim")
+	if err := validateSourceValueClaim(document, fragment, value); err != nil {
+		return err
 	}
 	switch value.GetPlacement() {
 	case protocol.SourceModelValue_NATIVE_OBJECT:
@@ -227,6 +214,31 @@ func validateSourceModelValue(
 	}
 	if _, err := resolveFragmentTrace(fragment, trace); err != nil {
 		return fmt.Errorf("%w: decoded provenance does not resolve", err)
+	}
+	return nil
+}
+
+func validateSourceValueClaim(document *protocol.SourceDocument, fragment *protocol.SourceFragment, value *protocol.SourceModelValue) error {
+	kind := value.GetValue().GetValue().GetKind()
+	switch {
+	case fragment.GetIndexKind() != nil:
+		if !slices.Contains(fragment.GetIndexKind().GetModels(), kind) {
+			return sourceError("decoded value is outside its index-kind claim")
+		}
+		return validateIndexKindValue(document, fragment, value)
+	case fragment.GetSqlTableClause() != nil:
+		return validateSQLTableClauseValue(document, fragment, value)
+	case fragment.GetSqlStatement() != nil:
+		if value.GetPlacement() != protocol.SourceModelValue_NATIVE_OBJECT ||
+			!slices.Contains(fragment.GetSqlStatement().GetModels(), kind) {
+			return sourceError("SQL statement value must be a standalone object of a claimed model")
+		}
+	case document.GetFormat() == protocol.SourceDocument_YAML && !slices.Contains(fragment.GetYamlKey().GetModels(), kind):
+		return sourceError("decoded YAML value is outside its key claim")
+	case fragment.GetGoDirective() != nil && !slices.Contains(fragment.GetGoDirective().GetModels(), kind):
+		return sourceError("decoded Go value is outside its directive claim")
+	case fragment.GetHclBlock() != nil && !slices.Contains(fragment.GetHclBlock().GetModels(), kind):
+		return sourceError("decoded HCL value is outside its block claim")
 	}
 	return nil
 }
