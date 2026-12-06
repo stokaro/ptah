@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -25,10 +26,13 @@ import (
 const addPattern = "add-extended-property"
 
 // SQL reads `EXEC sp_addextendedproperty` in a SQL Server document into the
-// extended property it declares. A document claims to describe every extended
-// property of the database, as an HCL document and a Go declaration do, so a
-// property the database holds and the document leaves out is one the plan
-// drops.
+// extended property it declares. A document that declares at least one
+// property claims to describe every extended property of the database, as an
+// HCL document and a Go declaration do, so a property the database holds and
+// the document leaves out is one the plan drops. A document that declares
+// none, or only comments, claims nothing about them, so the plan leaves the
+// database's properties alone: a schema written before the document carried
+// properties, or by a tool that writes none, does not drop them.
 //
 // A call that names MS_Description is the comment of a schema, a table or a
 // column, which the shared grammar reads as that object's comment, so this
@@ -46,11 +50,21 @@ func SQL() sqlext.Extension {
 		Patterns: []sqlext.Pattern{
 			{Name: addPattern, Site: sqlext.Statement, Words: []string{"EXEC", "sp_addextendedproperty"}, Targeted: true},
 		},
-		Parser: sqlParser{},
-		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) {
-			return mssqlproperty.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
-		},
+		Parser:   sqlParser{},
+		Coverage: coverage,
 	}
+}
+
+// coverage claims every extended property of the database when the document
+// declares at least one, and nothing otherwise; see [SQL].
+func coverage(request sqlext.CoverageRequest) (schemaext.Coverage, error) {
+	properties := request.Declared.Select(func(ref objectidentity.ID) bool {
+		return ref.Kind == objectidentity.Kind(mssqlproperty.Kind)
+	})
+	if properties.IsZero() {
+		return schemaext.Coverage{}, nil
+	}
+	return mssqlproperty.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
 }
 
 type sqlParser struct{}

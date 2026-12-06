@@ -85,17 +85,42 @@ func TestSQL_HandsTheCommentToTheSharedGrammar(t *testing.T) {
 }
 
 // TestSQL_ClaimsThePropertiesOfTheDatabase pins that a SQL Server document
-// claims to describe every extended property, so the plan drops a property
-// the database holds and the document leaves out, as it does for an HCL
-// document.
+// that declares an extended property claims to describe every one, so the
+// plan drops a property the database holds and the document leaves out, as
+// it does for an HCL document.
 func TestSQL_ClaimsThePropertiesOfTheDatabase(t *testing.T) {
 	c := qt.New(t)
 
-	db, err := readSQL(c, "CREATE TABLE dbo.t (id INT);")
+	db, err := readSQL(c, "CREATE TABLE dbo.t (id INT);\nEXEC sp_addextendedproperty @name = N'owner', @value = N'team', "+
+		"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';")
 
 	c.Assert(err, qt.IsNil)
 	absent := mssqlproperty.Property{Schema: "dbo", Table: "t", Name: "absent"}.Ref()
 	c.Assert(db.FeatureCoverage.Lookup(mssqlproperty.Kind, absent).State, qt.Equals, schemaext.Complete)
+}
+
+// TestSQL_ClaimsNothingWithoutAProperty pins that a SQL Server document that
+// declares no extended property, or only comments, claims nothing about
+// them, so the plan leaves the properties the database holds alone.
+func TestSQL_ClaimsNothingWithoutAProperty(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		statements string
+	}{
+		{name: "no call", statements: "CREATE TABLE dbo.t (id INT);"},
+		{name: "a comment only", statements: "CREATE TABLE dbo.t (id INT);\nEXEC sp_addextendedproperty @name = N'MS_Description', @value = N'the table', " +
+			"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := readSQL(c, test.statements)
+
+			c.Assert(err, qt.IsNil)
+			absent := mssqlproperty.Property{Schema: "dbo", Table: "t", Name: "absent"}.Ref()
+			c.Assert(db.FeatureCoverage.Lookup(mssqlproperty.Kind, absent).State, qt.Equals, schemaext.Uninspected)
+		})
+	}
 }
 
 // TestSQL_FailurePath refuses a call the owner cannot hold or the server

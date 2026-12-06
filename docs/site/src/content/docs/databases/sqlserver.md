@@ -309,9 +309,14 @@ database-scoped property, the address that passes no level at all.
 object, so a YAML file could not have declared one, and a plan from it leaves
 the synonyms and the extended properties of the database alone.
 
-HCL, a Go schema — `//ptah:schema:synonym` and
-`//ptah:schema:extendedproperty` — and a `.sql` document can each declare the
-two objects and claim them, so silence in any of them is a request to remove.
+HCL and a Go schema — `//ptah:schema:synonym` and
+`//ptah:schema:extendedproperty` — can both declare the two objects and claim
+them, so silence in either is a request to remove. A `.sql` document claims
+synonyms the same way: one it leaves out is dropped. It claims extended
+properties only when it declares at least one. A `.sql` document with no
+`sp_addextendedproperty` call, or with calls that only set comments, leaves
+the extended properties of the database alone. One that declares a property
+drops each property it leaves out.
 
 A `.sql` document declares an extended property with `EXEC
 sp_addextendedproperty`, the statement `schema inspect --format sql` writes, so
