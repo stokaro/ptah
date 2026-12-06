@@ -290,25 +290,50 @@ func NamesIndexesTake(diff *difftypes.SchemaDiff, dialect string) Releases {
 // statement runs and the column stays NOT NULL, so the next comparison plans it again.
 // A primary key the plan adds back is one of these too: its drop only moves ahead of
 // the column changes.
+//
+// A column the removed key lists that allows NULL again holds the key back too,
+// whether or not its change names the key. The rollback of a table-level key has
+// that shape: the comparison lays the key's NOT NULL over its columns without a
+// primary_key change, so the reversed column change carries none either. Without
+// this test the key's drop follows a DROP NOT NULL that PostgreSQL refuses under
+// it, and on MySQL a MODIFY COLUMN that leaves the column NOT NULL
+// (stokaro/ptah#7136).
 func PrimaryKeysUnderColumnChanges(diff *difftypes.SchemaDiff, dialect string) Releases {
 	if diff == nil {
 		return Releases{}
 	}
 	semantics := diff.EffectiveIdentifierSemantics(dialect)
 	held := make(map[string]bool)
+	modified := make(map[string][]difftypes.ColumnDiff)
 	for _, table := range diff.TablesModified {
+		key := semantics.QualifiedTableIdentityKey(table.TableName)
 		if columnChangesRequireNoPrimaryKey(table) {
-			held[semantics.QualifiedTableIdentityKey(table.TableName)] = true
+			held[key] = true
 		}
+		modified[key] = append(modified[key], table.ColumnsModified...)
 	}
 	var released Releases
 	for _, info := range diff.ConstraintsRemoved {
-		if strings.EqualFold(info.Type, "PRIMARY KEY") && held[semantics.QualifiedTableIdentityKey(info.TableName)] {
+		table := semantics.QualifiedTableIdentityKey(info.TableName)
+		if strings.EqualFold(info.Type, "PRIMARY KEY") && (held[table] || relaxesAColumnOf(info, modified[table], semantics)) {
 			info.Identity = constraintscope.Identity(semantics, info.TableName, info.Name)
 			released.Constraints = append(released.Constraints, info)
 		}
 	}
 	return released
+}
+
+// relaxesAColumnOf reports whether one of columns allows NULL again and is a
+// column the removed key lists. A column that also gives up AUTO_INCREMENT stays
+// behind its own change, as in [columnChangesRequireNoPrimaryKey].
+func relaxesAColumnOf(key difftypes.ConstraintRemovalInfo, columns []difftypes.ColumnDiff, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(columns, func(column difftypes.ColumnDiff) bool {
+		_, autoIncrement := column.Changes["auto_increment"]
+		return !autoIncrement && strings.HasPrefix(column.Changes["nullable"], "false ->") &&
+			slices.ContainsFunc(key.Columns, func(listed string) bool {
+				return semantics.ColumnIdentityKey(listed) == semantics.ColumnIdentityKey(column.ColumnName)
+			})
+	})
 }
 
 // PrimaryKeysBehindAutoIncrement answers the removed primary keys of diff whose column
