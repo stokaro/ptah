@@ -133,8 +133,8 @@ func SplitSQLStatements(sql string) []string {
 // requires. Statements with no semicolon between them, such as `DECLARE @n int
 // = 1 SELECT @n`, stay in one piece, so a variable stays in scope. A
 // statement that needs the rest of its batch keeps it in its piece, semicolons
-// included: a DECLARE, a label, a GOTO and a RETURN, alone or inside a block,
-// an IF or a WHILE. CREATE
+// included: a DECLARE whose variable a later statement reads, a label, a GOTO
+// and a RETURN, alone or inside a block, an IF or a WHILE. CREATE
 // PROCEDURE, FUNCTION, TRIGGER and VIEW, and CREATE SCHEMA, start a piece, since
 // each must open its batch. The body of a procedure, function or trigger ends
 // at the first semicolon after the END that closes its BEGIN ... END body; a

@@ -922,12 +922,13 @@ where the server refuses it (`Msg 156`) or stores it in the body.
 Each piece runs as a batch of its own, and a variable lives only in its batch.
 Statements written with no semicolon between them run as one batch, as they do
 in `sqlcmd`. A statement that needs the rest of its batch keeps it in its
-piece, semicolons included, up to the next `GO` line: a `DECLARE`, whose
+piece, semicolons included, up to the next `GO` line: a `DECLARE` whose
 variable, table variable or cursor a later statement reads, a label and a
 `GOTO`, which jump within the batch, and a `RETURN`, which ends it. Such a
 statement inside a `BEGIN ... END` block, after an `IF` or in a `WHILE` counts
-too, since T-SQL scopes a variable to its batch. So this migration inserts the
-declared value, as `sqlcmd` does:
+too, since T-SQL scopes a variable to its batch. A block that declares a
+variable and reads it only inside stays a piece of its own. So this migration
+inserts the declared value, as `sqlcmd` does:
 
 ```sql
 CREATE TABLE dbo.regions (code nvarchar(20));

@@ -140,8 +140,11 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 
 // TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope
 // pins the pieces a batch is sent as from a statement that needs the rest of
-// its batch: a DECLARE, whose variable a later statement reads, a label and a
-// GOTO, which jump within the batch, and a RETURN, which skips the rest of it.
+// its batch: a DECLARE whose variable, table variable or cursor a later
+// statement reads, a label and a GOTO, which jump within the batch, and a
+// RETURN, which skips the rest of it. A DECLARE nothing later reads cuts
+// nothing, so a block that declares and reads its own variable stays a piece of
+// its own and a failure after it resumes after it.
 // sqlcmd runs each row as one batch on SQL Server 2022 and 2025; cut at the
 // semicolon after the DECLARE, the INSERT fails with Msg 137, and cut after
 // the RETURN, the statements after it run. The statements before the first
@@ -190,8 +193,40 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 		},
 		{
 			name:   "a procedure after a DECLARE still opens a piece",
-			script: "DECLARE @n int = 1;;\nCREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END;\nSELECT 2;\n",
-			want:   []string{"DECLARE @n int = 1", "CREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END", "SELECT 2"},
+			script: "DECLARE @n int = 1;;\nSET @n = 2;\nCREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END;\nSELECT 2;\n",
+			want:   []string{"DECLARE @n int = 1;;\nSET @n = 2", "CREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END", "SELECT 2"},
+		},
+		{
+			name:   "a DECLARE nothing after it reads ends at its semicolon",
+			script: "DECLARE @n int = 1;\nSELECT 2;\n",
+			want:   []string{"DECLARE @n int = 1", "SELECT 2"},
+		},
+		{
+			name: "a block that reads its own variable is a piece of its own",
+			script: "CREATE TABLE dbo.log (msg nvarchar(100));\nBEGIN\n  DECLARE @m nvarchar(100) = N'one';\n  INSERT INTO dbo.log VALUES (@m);\nEND;\n" +
+				"INSERT INTO dbo.missing VALUES (1);\n",
+			want: []string{"CREATE TABLE dbo.log (msg nvarchar(100))",
+				"BEGIN\n  DECLARE @m nvarchar(100) = N'one';\n  INSERT INTO dbo.log VALUES (@m);\nEND", "INSERT INTO dbo.missing VALUES (1)"},
+		},
+		{
+			name:   "a table variable keeps the statements that read it",
+			script: "DECLARE @t TABLE (id int);\nINSERT INTO @t VALUES (1);\nSELECT id FROM @t;\n",
+			want:   []string{"DECLARE @t TABLE (id int);\nINSERT INTO @t VALUES (1);\nSELECT id FROM @t"},
+		},
+		{
+			name:   "a cursor keeps the statements that use it",
+			script: "DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nCLOSE c;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nCLOSE c"},
+		},
+		{
+			name:   "a variable read in another case",
+			script: "DECLARE @N int = 1;\nSELECT @n;\n",
+			want:   []string{"DECLARE @N int = 1;\nSELECT @n"},
+		},
+		{
+			name:   "a variable named in a string is not read",
+			script: "DECLARE @n int = 1;\nSELECT N'@n';\n",
+			want:   []string{"DECLARE @n int = 1", "SELECT N'@n'"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
