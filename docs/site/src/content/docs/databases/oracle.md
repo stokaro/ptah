@@ -561,9 +561,15 @@ and drops them after; `schema render` writes them before the routines too.
 Oracle does not need the target to exist, while a routine whose signature names
 a synonym does. Created without it, the routine is
 `INVALID`, the server reports no error, and `ALL_ARGUMENTS` lists none of its
-arguments, so every later plan would replace it. A synonym created before the
-table it names reads `INVALID` in `USER_OBJECTS` once the table exists, and
-Oracle validates it again on its first use.
+arguments, so every later plan would replace it.
+
+A synonym created before the table it names reads `INVALID` in `USER_OBJECTS`
+once the table exists. So the plan compiles each synonym it creates or
+retargets after the tables, views and routines, with a block that runs `ALTER
+SYNONYM ... COMPILE` only where `ALL_OBJECTS` holds the synonym `INVALID`:
+compiling a valid synonym marks the routines that name it `INVALID`. `schema
+render` writes no such block, so a synonym its output creates before its table
+stays `INVALID` until its first use, when Oracle validates it again.
 
 Go export preserves synonym names, schemas, targets, and declaration comments,
 binds the alias to Oracle and SQL Server, and refuses incomplete coverage and a

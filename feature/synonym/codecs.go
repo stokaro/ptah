@@ -168,16 +168,20 @@ func changeCodec() schemaext.Codec {
 // Action is what an [Operation] does.
 type Action string
 
-// The statements that create, drop and retarget a synonym. Neither engine has
-// an ALTER SYNONYM, so a retarget drops the alias and creates it again.
+// The statements that create, drop, retarget and compile a synonym. Neither
+// engine can change a synonym's target in place, so a retarget drops the alias
+// and creates it again. Compile is Oracle's ALTER SYNONYM ... COMPILE, which
+// resolves the synonym against its target again; SQL Server has no such
+// statement and refuses it at render.
 const (
 	Create   Action = "create"
 	Drop     Action = "drop"
 	Retarget Action = "retarget"
+	Compile  Action = "compile"
 )
 
-// Operation creates, drops or retargets Synonym. A drop names the synonym if
-// it exists, and so does the drop a retarget starts with.
+// Operation creates, drops, retargets or compiles Synonym. A drop names the
+// synonym if it exists, and so does the drop a retarget starts with.
 type Operation struct {
 	Action  Action         `json:"action"`
 	Synonym DesiredSynonym `json:"synonym"`
@@ -221,6 +225,8 @@ func (v *Operation) Effect() schemaext.Effect {
 	case v != nil && v.Action == Retarget:
 		return schemaext.Effect{Impact: schemaext.Behavioral,
 			Reason: "a retargeted synonym resolves to another object, and the name is missing between the drop and the create"}
+	case v != nil && v.Action == Compile:
+		return schemaext.Effect{Impact: schemaext.Additive, Reason: "compiling a synonym resolves it against its target again and touches no row"}
 	default:
 		return schemaext.Effect{Impact: schemaext.Additive, Reason: "creating a synonym adds a name and touches no row"}
 	}
@@ -231,7 +237,7 @@ func (v *Operation) Validate() error {
 	if v == nil {
 		return fmt.Errorf("%w: synonym operation is nil", schemaext.ErrInvalidValue)
 	}
-	if v.Action != Create && v.Action != Drop && v.Action != Retarget {
+	if v.Action != Create && v.Action != Drop && v.Action != Retarget && v.Action != Compile {
 		return fmt.Errorf("%w: synonym operation has action %q", schemaext.ErrInvalidValue, v.Action)
 	}
 	return ValidateDesired(&v.Synonym)
@@ -241,7 +247,7 @@ func operationCodec() schemaext.Codec {
 	shape := schemaext.ObjectShape{Name: "synonym operation", Allowed: []string{"action", "synonym"}, Required: []string{"action", "synonym"}}
 	return schemaext.ModelCodec[*Operation]{
 		Prototype: &Operation{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(`{"action":"create, drop or retarget","synonym":"the declared synonym the statements name"}`),
+		Definition: json.RawMessage(`{"action":"create, drop, retarget or compile","synonym":"the declared synonym the statements name"}`),
 		Shape: func(data json.RawMessage) error {
 			fields, err := schemaext.DecodeObject(data, shape)
 			if err != nil {

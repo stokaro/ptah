@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/sqlutil"
 	"ptah.run/engine"
 	"ptah.run/feature/synonym"
 )
@@ -139,9 +140,11 @@ func operation(action synonym.Action, comment string, s synonym.Synonym) *synony
 }
 
 // TestOperation_WritesTheStatements pins the statements each action writes.
-// Neither engine has ALTER SYNONYM and CREATE SYNONYM refuses a name that
-// exists, so a retarget is the drop and then the create, and the declaration's
-// comment stays above the create it documents.
+// Neither engine can change a synonym's target in place and CREATE SYNONYM
+// refuses a name that exists, so a retarget is the drop and then the create,
+// and the declaration's comment stays above the create it documents. An
+// Oracle compile is a block that compiles the synonym only where the catalog
+// holds it INVALID, and the comment stays with the create.
 func TestOperation_WritesTheStatements(t *testing.T) {
 	orders := synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.orders"}
 	tests := []struct {
@@ -166,6 +169,20 @@ func TestOperation_WritesTheStatements(t *testing.T) {
 			operation: operation(synonym.Drop, "", orders), want: []string{"DROP SYNONYM IF EXISTS app.orders;"}},
 		{name: "an Oracle drop where the release has no guard", target: platform.Oracle,
 			operation: operation(synonym.Drop, "", orders), want: []string{"DROP SYNONYM app.orders;"}},
+		{name: "an Oracle compile", target: platform.Oracle, caps: capability.ForDialect(platform.Oracle),
+			operation: operation(synonym.Compile, "why", orders), want: []string{"BEGIN\n" +
+				"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = 'APP' AND object_name = 'ORDERS' " +
+				"AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+				"    EXECUTE IMMEDIATE 'ALTER SYNONYM app.orders COMPILE';\n" +
+				"  END LOOP;\n" +
+				"END;"}},
+		{name: "an Oracle compile in the current schema of a name kept as written", target: platform.Oracle,
+			operation: operation(synonym.Compile, "", synonym.Synonym{Name: "Big's", Target: "t"}), want: []string{"BEGIN\n" +
+				"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +
+				"AND object_name = 'Big''s' AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+				"    EXECUTE IMMEDIATE 'ALTER SYNONYM \"Big''s\" COMPILE';\n" +
+				"  END LOOP;\n" +
+				"END;"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -185,6 +202,33 @@ func TestOperation_RefusesAnotherTarget(t *testing.T) {
 		ast.StatementExtension, operation(synonym.Create, "", synonym.Synonym{Name: "s", Target: "t"}))
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*postgres.*`)
+	c.Assert(got, qt.IsNil)
+}
+
+// TestOperation_CompileIsOneStatementOfAnOracleMigrationFile splits a
+// migration file holding the compile block between two statements as
+// `migrations up` splits it: the semicolons inside the block, the one after
+// END LOOP among them, do not end a statement.
+func TestOperation_CompileIsOneStatementOfAnOracleMigrationFile(t *testing.T) {
+	c := qt.New(t)
+	block := render(c, platform.Oracle, capability.ForDialect(platform.Oracle),
+		operation(synonym.Compile, "", synonym.Synonym{Name: "s", Target: "t"}))[0]
+
+	statements := sqlutil.SplitSQLStatementsForDialect("CREATE SYNONYM s FOR t;\n"+block+"\nCREATE TABLE t2 (id NUMBER);\n", platform.Oracle)
+
+	c.Assert(statements, qt.DeepEquals, []string{"CREATE SYNONYM s FOR t", block, "CREATE TABLE t2 (id NUMBER)"})
+}
+
+// TestOperation_RefusesACompileOnSQLServer refuses the Oracle compile on SQL
+// Server, which has no ALTER SYNONYM.
+func TestOperation_RefusesACompileOnSQLServer(t *testing.T) {
+	c := qt.New(t)
+	registry := must.Must(renderer.NewExtensions(synonym.Handlers()...))
+
+	got, err := registry.Render(renderer.ExtensionContext{Target: platform.SQLServer, Capabilities: capability.ForDialect(platform.SQLServer)},
+		ast.StatementExtension, operation(synonym.Compile, "", synonym.Synonym{Name: "s", Target: "dbo.t"}))
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*compiling a synonym is Oracle's ALTER SYNONYM \.\.\. COMPILE, and sqlserver has no such statement.*`)
 	c.Assert(got, qt.IsNil)
 }
 
@@ -377,6 +421,7 @@ func TestPlanService_PlansEachChangeInTheDependentWindow(t *testing.T) {
 			})
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Contributions, qt.HasLen, 1)
+			c.Assert(result.Contributions[0].Steps, qt.HasLen, 1)
 			step := result.Contributions[0].Steps[0]
 			c.Assert(step.Payload.Phase, qt.Equals, featureplan.PhaseDependent)
 			c.Assert(step.Payload.Payload.(*synonym.Operation).Action, qt.Equals, test.action)
@@ -411,9 +456,61 @@ func TestPlanService_PlansEachOracleChangeInTheTypeWindow(t *testing.T) {
 			c.Assert(result.Contributions, qt.HasLen, 1)
 			c.Assert(result.Contributions[0].Steps[0].Payload.Phase, qt.Equals, featureplan.PhaseType)
 			c.Assert(result.Changes[0].Strategy, qt.Equals,
-				"create or retarget the synonym before the routines and tables that may name it, and drop it after them")
+				"create or retarget the synonym before the routines and tables that may name it, compile it once they exist, and drop it after them")
 		})
 	}
+}
+
+// TestPlanService_CompilesAnOracleSynonymOnceItsTargetsExist plans, for an
+// Oracle synonym a change creates or retargets, a compile in the dependent
+// window after the step that creates it: the type window runs before the
+// tables, and Oracle leaves a synonym INVALID when the table it names is
+// created after it (stokaro/ptah#6911).
+func TestPlanService_CompilesAnOracleSynonymOnceItsTargetsExist(t *testing.T) {
+	before := &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "APP", Name: "S", Target: "APP.T1"}}
+	after := &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: "APP", Name: "S", Target: "APP.T2"}}
+	tests := []struct {
+		name   string
+		change *synonym.Change
+	}{
+		{name: "create", change: &synonym.Change{After: after}},
+		{name: "retarget", change: &synonym.Change{Before: before, After: after}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result, err := synonym.PlanService{}.PlanFeatures(c.Context(), featureplan.Request{
+				Target: platform.Oracle, Identifiers: identifier.ForDialect(platform.Oracle),
+				Changes: []schemaext.ChangeRecord{{Subject: before.Ref(), Value: test.change}},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			steps := result.Contributions[0].Steps
+			c.Assert(steps, qt.HasLen, 2)
+			c.Assert(steps[1].Payload.Phase, qt.Equals, featureplan.PhaseDependent)
+			c.Assert(steps[1].Payload.Payload, qt.DeepEquals, &synonym.Operation{Action: synonym.Compile, Synonym: *after})
+			c.Assert(steps[1].Effects, qt.DeepEquals, []plangraph.Effect{{Subject: before.Ref(), Action: plangraph.Alter}})
+			c.Assert(result.Contributions[0].Dependencies, qt.DeepEquals, []plangraph.Dependency{{Before: steps[0].ID, After: steps[1].ID}})
+			c.Assert(result.Changes[0].Steps, qt.DeepEquals, []plangraph.StepID{steps[0].ID, steps[1].ID})
+		})
+	}
+}
+
+// TestPlanService_DropsAnOracleSynonymWithNoCompile plans a drop alone: there
+// is no synonym left to compile.
+func TestPlanService_DropsAnOracleSynonymWithNoCompile(t *testing.T) {
+	c := qt.New(t)
+	before := &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "APP", Name: "S", Target: "APP.T1"}}
+
+	result, err := synonym.PlanService{}.PlanFeatures(c.Context(), featureplan.Request{
+		Target: platform.Oracle, Identifiers: identifier.ForDialect(platform.Oracle),
+		Changes: []schemaext.ChangeRecord{{Subject: before.Ref(), Value: &synonym.Change{Before: before}}},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Contributions, qt.HasLen, 1)
+	c.Assert(result.Contributions[0].Steps, qt.HasLen, 1)
+	c.Assert(result.Contributions[0].Dependencies, qt.HasLen, 0)
 }
 
 // TestReverseService_PointsARetargetBack reverses a retarget to the target the
