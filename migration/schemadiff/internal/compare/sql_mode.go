@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/sqlmode"
@@ -61,4 +62,37 @@ func withHeldRoutineState(declared schemamodel.Function, held catalog.Function) 
 		declared.DataAccess = mysqlroutine.KeptDataAccess(declared.Volatility, held.DataAccess)
 	}
 	return declared
+}
+
+// compareMySQLRoutineState records in changes how the data access and the
+// sql_mode a routine declares differ from the ones the server holds, on a
+// target with caps. Both are part of the CREATE statement on MySQL and
+// MariaDB and kept by no other engine, so a routine that differs only in one
+// is created again.
+//
+// The data access a volatility does not imply is compared; compared nowhere,
+// a procedure declared MODIFIES SQL DATA stays READS SQL DATA. A declaration
+// that states no data access leaves the server's alone: a bare CREATE
+// PROCEDURE is stored CONTAINS SQL, and an HCL or Go declaration carries
+// none, so comparing it would create every such routine again and refuse one
+// a different account defined. A NOT DETERMINISTIC function with CONTAINS SQL
+// or MODIFIES SQL DATA is written READS SQL DATA on a target not known to
+// accept the cell ([mysqlroutine.WrittenDataAccess]). There the server holds
+// what was declared when it holds either: READS SQL DATA is all a CREATE can
+// write, so planning it on every run would never converge, and the declared
+// cell, created where it was accepted, would only be lost.
+//
+// The sql_mode is compared as [sqlModeChange] reads it.
+func compareMySQLRoutineState(changes map[string]string, declared schemamodel.Function, held catalog.Function,
+	caps capability.Capabilities,
+) {
+	declaredAccess := mysqlroutine.KeptDataAccess(declared.Volatility, declared.DataAccess)
+	written, _ := mysqlroutine.WrittenDataAccess(declared.Kind, declared.Volatility, declared.DataAccess, caps)
+	heldAccess := mysqlroutine.KeptDataAccess(held.Volatility, held.DataAccess)
+	if declaredAccess != "" && heldAccess != written && heldAccess != declaredAccess {
+		changes["data_access"] = fmt.Sprintf("%s -> %s", heldAccess, written)
+	}
+	if change, differs := sqlModeChange(declared.SQLMode, held.SQLMode); differs {
+		changes["sql_mode"] = change
+	}
 }

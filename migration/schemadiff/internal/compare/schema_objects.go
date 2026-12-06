@@ -811,31 +811,7 @@ func functionDefinitions(
 		functionDiff.Changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
 	}
 
-	// The data access a volatility does not imply is part of the CREATE
-	// statement on MySQL and MariaDB. A routine that differs only in it is
-	// created again; compared nowhere, a procedure declared MODIFIES SQL DATA
-	// stayed READS SQL DATA, and one created again for another change lost
-	// what the server held.
-	// A declaration that states no data access leaves the server's alone.
-	// A NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA is
-	// written READS SQL DATA on a target not known to accept the cell
-	// ([mysqlroutine.WrittenDataAccess]). There the server holds what was
-	// declared when it holds either: READS SQL DATA is all a CREATE can
-	// write, so planning it on every run would never converge, and the
-	// declared cell, created where it was accepted, would only be lost.
-	declaredAccess := mysqlroutine.KeptDataAccess(genFunction.Volatility, genFunction.DataAccess)
-	genAccess, _ := mysqlroutine.WrittenDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess, caps)
-	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Volatility, dbFunction.DataAccess)
-	if declaredAccess != "" && dbAccess != genAccess && dbAccess != declaredAccess {
-		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
-	}
-
-	// MySQL and MariaDB run a routine's body under the sql_mode it was created
-	// with. A declaration that states one compares it with the mode the server
-	// holds, and one that states none leaves the held mode alone.
-	if change, differs := sqlModeChange(genFunction.SQLMode, dbFunction.SQLMode); differs {
-		functionDiff.Changes["sql_mode"] = change
-	}
+	compareMySQLRoutineState(functionDiff.Changes, genFunction, dbFunction, caps)
 
 	// Compare the routine's own configuration settings, each read down to what
 	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's
