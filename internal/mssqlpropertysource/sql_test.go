@@ -130,7 +130,8 @@ func TestSQL_ClaimsNothingWithoutAProperty(t *testing.T) {
 // than a table. A call naming MS_Description in another case is handed to the
 // shared grammar, which reads only the exact spelling, so it stays refused
 // rather than read as a property the comment owns. Two calls adding one
-// property are refused too.
+// property with the same spelling are refused too. Names that differ only by
+// case may be distinct under a case-sensitive database collation.
 func TestSQL_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, statements, want string
@@ -163,7 +164,7 @@ func TestSQL_FailurePath(t *testing.T) {
 			"@value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';",
 			want: `(?s).*unsupported SQL statement: EXEC.*`},
 		{name: "one property added twice", statements: "EXEC sp_addextendedproperty @name = N'a', @value = N'x';\n" +
-			"EXEC sp_addextendedproperty @name = N'A', @value = N'y';",
+			"EXEC sp_addextendedproperty @name = N'a', @value = N'y';",
 			want: `(?s).*duplicate.*`},
 	}
 	for _, test := range tests {
