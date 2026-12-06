@@ -2,7 +2,11 @@ package compare
 
 import (
 	"fmt"
+	"strings"
 
+	"ptah.run/catalog"
+	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/sqlmode"
 )
 
@@ -25,4 +29,35 @@ func describeSQLMode(mode string) string {
 		return held
 	}
 	return "(none)"
+}
+
+// keptSQLMode is the sql_mode a routine or a trigger created again for a
+// change is created under: the declared one, or the one the server holds
+// where the declaration states none. A declaration that states no mode
+// leaves the held one alone, so the comparison ignores it, and the object
+// created again for another change keeps it; created under the session's
+// mode instead, it would run its body by other rules.
+func keptSQLMode(declared, held *string) *string {
+	if declared != nil || held == nil {
+		return declared
+	}
+	return new(*held)
+}
+
+// withHeldRoutineState is the routine a change renders: the declaration as
+// written, with what the server holds where the declaration states nothing.
+// The sql_mode is [keptSQLMode]'s. A declaration that states no data access
+// leaves the server's, as the comparison does, so a routine of the same
+// kind and volatility created again for another change keeps a held CONTAINS
+// SQL or MODIFIES SQL DATA rather than the access its volatility implies.
+// Another volatility or kind changes the cells the data access can take, so
+// the routine then takes the one its volatility implies.
+func withHeldRoutineState(declared schemamodel.Function, held catalog.Function) schemamodel.Function {
+	declared.SQLMode = keptSQLMode(declared.SQLMode, held.SQLMode)
+	if strings.TrimSpace(declared.DataAccess) == "" &&
+		strings.EqualFold(strings.TrimSpace(declared.Volatility), strings.TrimSpace(held.Volatility)) &&
+		strings.EqualFold(strings.TrimSpace(declared.Kind), strings.TrimSpace(held.Kind)) {
+		declared.DataAccess = mysqlroutine.KeptDataAccess(declared.Kind, declared.Volatility, held.DataAccess)
+	}
+	return declared
 }

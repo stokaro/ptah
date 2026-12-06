@@ -139,6 +139,55 @@ func TestMigrationsCarryTheRoutineSQLModeE2E(t *testing.T) {
 	}
 }
 
+// changedBodies declares the objects of [heldStateObjects] with other bodies
+// and with no sql_mode or data access.
+const changedBodies = "CREATE TABLE t (id int PRIMARY KEY, v tinyint);\n" +
+	"CREATE FUNCTION f_loose() RETURNS tinyint DETERMINISTIC RETURN 201;\n" +
+	"CREATE TRIGGER t_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 301;\n" +
+	"CREATE PROCEDURE p_bare() BEGIN SELECT 2; END;\n"
+
+// heldStateObjects creates a function, a trigger and a procedure under a
+// loose mode. The procedure states no data access, which the server holds as
+// CONTAINS SQL.
+var heldStateObjects = []string{
+	"CREATE TABLE t (id int PRIMARY KEY, v tinyint)",
+	"SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'",
+	"CREATE FUNCTION f_loose() RETURNS tinyint DETERMINISTIC RETURN 200",
+	"CREATE TRIGGER t_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 300",
+	"CREATE PROCEDURE p_bare() BEGIN SELECT 1; END",
+}
+
+// TestSchemaApplyKeepsTheHeldRoutineStateE2E changes the bodies of objects
+// created under a loose mode from a declaration that states no mode and no
+// data access, and plans again. Each object is created again under the mode
+// the server held, the procedure keeps CONTAINS SQL, and the next plan is
+// empty. Without the carry, the objects are created under the session's
+// strict mode and the procedure as READS SQL DATA, the access its volatility
+// implies.
+func TestSchemaApplyKeepsTheHeldRoutineStateE2E(t *testing.T) {
+	for _, engine := range storedValueEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			targetName, target := scratch.builtOnOneSession(c, "modeheld", heldStateObjects...)
+			schema := quotedTextSchemaFile(c, changedBodies)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "BEGIN SELECT 2; END", historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+			c.Assert(scratch.objectModes(c, targetName), qt.DeepEquals, []string{
+				"f_loose=NO_ENGINE_SUBSTITUTION", "p_bare=NO_ENGINE_SUBSTITUTION", "t_bi=NO_ENGINE_SUBSTITUTION",
+			})
+			c.Assert(scratch.routineDataAccess(c, targetName, "p_bare"), qt.Equals, "CONTAINS SQL")
+			c.Assert(scratch.loosenedValues(c, targetName), qt.DeepEquals, []int{127, 127})
+		})
+	}
+}
+
 // builtOnOneSession creates a database and sends it each statement on one
 // session, so a SET SESSION reaches the statements after it.
 func (s mysqlScratch) builtOnOneSession(c *qt.C, prefix string, statements ...string) (name, url string) {

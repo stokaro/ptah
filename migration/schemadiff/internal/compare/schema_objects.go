@@ -678,7 +678,7 @@ func functionDefinitions(
 		// Captured BEFORE the folding below. The planner renders CREATE OR
 		// REPLACE from this, and the folding exists to make two spellings
 		// compare equal, not to decide what gets written (stokaro/ptah#2315).
-		Desired: genFunction,
+		Desired: withHeldRoutineState(genFunction, dbFunction),
 		// Also captured before the folding, for the same reason: a planner that
 		// has to drop this routine addresses it by what the catalog holds, not
 		// by the spelling the comparison converges on (stokaro/ptah#3288).
@@ -812,7 +812,7 @@ func functionDefinitions(
 	// DETERMINISTIC, compares none on either side ([mysqlroutine.KeptDataAccess]).
 	genAccess := mysqlroutine.KeptDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess)
 	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Kind, dbFunction.Volatility, dbFunction.DataAccess)
-	if genAccess != dbAccess {
+	if genAccess != "" && genAccess != dbAccess {
 		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
 	}
 

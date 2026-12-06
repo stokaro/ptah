@@ -513,11 +513,13 @@ func sameExecuteFunction(declared, observed string) bool {
 // one. A replacement then rewrites that function rather than creating another
 // where a bare FunctionName resolves and leaving the one the database held
 // behind: the database's may sit in another schema, or carry the name the
-// table's spelling gave it when it was created.
+// table's spelling gave it when it was created. A declaration that states no
+// sql_mode takes the one the database holds ([keptSQLMode]).
 func inPlace(declared schemamodel.Trigger, current catalog.Trigger) schemamodel.Trigger {
 	if declared.ExecuteFunction == "" && declared.FunctionReference == "" {
 		declared.FunctionReference = declared.GeneratedFunctionReference(current.ExecuteFunction)
 	}
+	declared.SQLMode = keptSQLMode(declared.SQLMode, current.SQLMode)
 	return declared
 }
 

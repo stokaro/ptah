@@ -113,7 +113,7 @@ func TestFunctionDefinitions_MySQLComparesTheDataAccess(t *testing.T) {
 	}{
 		{name: "the same", kind: "procedure", volatility: "VOLATILE", declared: "modifies  sql data", read: "MODIFIES SQL DATA", want: make(map[string]string)},
 		{name: "declared", kind: "procedure", volatility: "VOLATILE", declared: "MODIFIES SQL DATA", read: "", want: map[string]string{"data_access": " -> MODIFIES SQL DATA"}},
-		{name: "read", kind: "procedure", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: map[string]string{"data_access": "CONTAINS SQL -> "}},
+		{name: "stated nowhere in the declaration", kind: "procedure", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: make(map[string]string)},
 		{name: "a deterministic function", kind: "function", volatility: "IMMUTABLE", declared: "NO SQL", read: "", want: map[string]string{"data_access": " -> NO SQL"}},
 		{name: "a function in an Error 1418 cell", kind: "function", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: make(map[string]string)},
 		{name: "a function the implied way", kind: "function", volatility: "VOLATILE", declared: "READS SQL DATA", read: "", want: make(map[string]string)},
