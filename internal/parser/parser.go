@@ -4013,7 +4013,8 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 	}
 
 	// Parse array literal
-	arrayLiteral := value + "["
+	var arrayLiteral strings.Builder
+	arrayLiteral.WriteString(value + "[")
 	p.advance()
 
 	// Collect array elements
@@ -4022,7 +4023,7 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 			return result, ptaherr.At(p.current.Start, fmt.Errorf("unexpected end of input while parsing array"))
 		}
 		if p.current.MatchOperatorValue("]") {
-			arrayLiteral += "]"
+			arrayLiteral.WriteString("]")
 			p.advance()
 			break
 		}
@@ -4030,7 +4031,7 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 			return result, ptaherr.At(p.current.Start, fmt.Errorf("nested arrays are not supported"))
 		}
 
-		arrayLiteral += p.current.Value
+		arrayLiteral.WriteString(p.current.Value)
 		p.advance()
 	}
 
@@ -4038,7 +4039,7 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return new(arrayLiteral + casts), nil
+	return new(arrayLiteral.String() + casts), nil
 }
 
 func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
