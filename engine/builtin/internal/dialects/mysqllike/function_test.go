@@ -213,7 +213,7 @@ func TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer(t *testing.T) {
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, "(?s).*declares language javascript, which the target server does not store: "+
-				"MySQL stores a routine in a language other than SQL from 8.4.*")
+				"MySQL stores a routine in a language other than SQL from 8.2.*")
 			c.Assert(older.Output(), qt.Equals, "")
 			c.Assert(current.VisitNode(&node), qt.IsNil)
 			c.Assert(current.Output(), qt.Contains, "LANGUAGE JAVASCRIPT AS")

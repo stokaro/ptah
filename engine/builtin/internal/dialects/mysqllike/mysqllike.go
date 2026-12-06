@@ -1628,7 +1628,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			Feature: string(capability.ExternalRoutineLanguages),
 			Err:     ptaherr.ErrUnsupportedFeature,
 			Message: fmt.Sprintf("%s %s declares language %s, which the target server does not store: "+
-				"MySQL stores a routine in a language other than SQL from 8.4",
+				"MySQL stores a routine in a language other than SQL from 8.2",
 				routineStatement(node), escapeIdentifier(node.Name), strings.ToLower(strings.TrimSpace(node.Language))),
 		}
 	}

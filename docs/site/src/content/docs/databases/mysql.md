@@ -72,10 +72,11 @@ SQL:
   than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
   into statements by a reader that takes `$` for a name character, so a `;`
   inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
-  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.4 and
-  later store such a routine; 8.0 refuses the `LANGUAGE` clause with Error 1064,
-  so a plan for an 8.0 server that holds one is refused before any statement
-  runs (`external_routine_languages`). A routine in a language Ptah does not
+  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.2 and
+  later store such a routine; 8.1 refuses it with Error 6001 and 8.0 refuses
+  the `LANGUAGE` clause with Error 1064, so a plan for an older server that
+  holds one is refused before any statement runs
+  (`external_routine_languages`). A routine in a language Ptah does not
   model is refused by name when it is read. A community MySQL server stores a
   JavaScript routine and refuses to call one with Error 6001, as its JavaScript
   component is not installed.

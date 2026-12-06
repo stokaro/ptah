@@ -46,6 +46,7 @@ func mysql() descriptor.Dialect {
 					{Min: "8.0.19", Preset: "MySQL8019"},
 					{Min: "8.0.20", Preset: "MySQL8020"},
 					{Min: "8.0.29", Preset: "MySQL8029"},
+					{Min: "8.2", Preset: "MySQL82"},
 					{Min: "8.4", Preset: "MySQL84"},
 				},
 				Attribution: "measured-lines",
