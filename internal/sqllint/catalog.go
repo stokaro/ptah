@@ -35,6 +35,7 @@ var catalogRules = []CatalogRule{
 	{ID: RuleUnsupportedCapability, Title: "Statement requires unsupported capability", Severity: SeverityError},
 	{ID: RuleDynamicSQL, Title: "Dynamic SQL limits static analysis", Severity: SeverityInfo},
 	{ID: RuleStatementsNotAnalyzed, Title: "Statements no rule analyzed", Severity: SeverityInfo},
+	{ID: RuleBatchControlFlow, Title: batchControlFlowTitle, Severity: SeverityWarning},
 }
 
 // ownerCatalogIDs are the identifiers a source an owner splits can draw, in

@@ -54,54 +54,15 @@ func splitTransactSQL(sql, dialect string, caps capability.Capabilities) ([]stri
 	options := dialectlexer.ForSession(dialect, caps)
 	sent := make([]string, 0)
 	var sources []SourceStatement
-	for _, batch := range transactSQLBatches(text, options, batchSeparator(dialect)) {
+	for _, batch := range sqlbatch.Batches(text, options, batchSeparator(dialect)) {
 		pieces := transactSQLPieces{sql: sql, text: text, origins: origins, options: options}
 		pieces.cut(batch, transactSQLCuts(text, batch, dialect, options))
-		for range batch.count {
+		for range batch.Count {
 			sent = append(sent, pieces.sent...)
 			sources = append(sources, pieces.sources...)
 		}
 	}
 	return sent, sources
-}
-
-// transactSQLBatch is text[start:end], one batch of a script, which runs count
-// times: a GO line with a count repeats the batch, and GO 0 discards it.
-type transactSQLBatch struct {
-	start, end, count int
-}
-
-// transactSQLBatches returns the batches of text, which the separator ends
-// where it stands alone on its line (see [sqlbatch.SeparatorAt]). The rest of
-// the separator's line belongs to no batch.
-func transactSQLBatches(text string, options lexer.Options, separator string) []transactSQLBatch {
-	var batches []transactSQLBatch
-	start := 0
-	skipping := false
-	lexr := lexer.NewLexerWithOptions(text, options)
-	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
-		if skipping {
-			if (token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment) && strings.ContainsAny(token.Value, "\r\n") {
-				skipping = false
-				start = token.End
-			}
-			continue
-		}
-		if separator == "" || !token.MatchIdentifierValue(separator) {
-			continue
-		}
-		count, ok := sqlbatch.SeparatorAt(text, token.Start, token.End)
-		if !ok {
-			continue
-		}
-		batches = append(batches, transactSQLBatch{start: start, end: token.Start, count: count})
-		skipping = true
-		start = len(text)
-	}
-	if start < len(text) {
-		batches = append(batches, transactSQLBatch{start: start, end: len(text), count: 1})
-	}
-	return batches
 }
 
 // transactSQLCut is where a piece of a batch ends: end is the offset after
@@ -119,15 +80,15 @@ type transactSQLCut struct {
 // Only a statement that must open its batch cuts the text before it, at the
 // end of the statement before it, so the comments between them go with the
 // statement that opens the batch.
-func transactSQLCuts(text string, batch transactSQLBatch, dialect string, options lexer.Options) []transactSQLCut {
+func transactSQLCuts(text string, batch sqlbatch.Batch, dialect string, options lexer.Options) []transactSQLCut {
 	var cuts []transactSQLCut
-	for start := batch.start; start < batch.end; {
-		statements, err := sqlserverbatch.Read(text[start:batch.end])
+	for start := batch.Start; start < batch.End; {
+		statements, err := sqlserverbatch.Read(text[start:batch.End])
 		if err != nil {
-			return append(cuts, compoundCuts(text, start, batch.end, dialect, options, 0)...)
+			return append(cuts, compoundCuts(text, start, batch.End, dialect, options, 0)...)
 		}
 		segment := transactSQLSegment{
-			text: text, start: start, end: batch.end, dialect: dialect, options: options,
+			text: text, start: start, end: batch.End, dialect: dialect, options: options,
 			gap: start, pending: -1, holds: -1,
 		}
 		var read []transactSQLCut
@@ -269,8 +230,8 @@ type transactSQLPieces struct {
 // the semicolon that ends it, unless the cut keeps it; a piece with nothing in
 // it is not sent. Its source runs from the end of the piece before it through
 // its semicolon.
-func (p *transactSQLPieces) cut(batch transactSQLBatch, cuts []transactSQLCut) {
-	previous := batch.start
+func (p *transactSQLPieces) cut(batch sqlbatch.Batch, cuts []transactSQLCut) {
+	previous := batch.Start
 	for _, cut := range cuts {
 		body := p.text[previous:cut.end]
 		if cut.semicolon >= 0 && !cut.keep {
@@ -283,7 +244,7 @@ func (p *transactSQLPieces) cut(batch transactSQLBatch, cuts []transactSQLCut) {
 		})
 		previous = cut.end
 	}
-	p.add(p.text[previous:batch.end], SourceStatement{Text: p.text[previous:batch.end]})
+	p.add(p.text[previous:batch.End], SourceStatement{Text: p.text[previous:batch.End]})
 }
 
 func (p *transactSQLPieces) add(body string, source SourceStatement) {

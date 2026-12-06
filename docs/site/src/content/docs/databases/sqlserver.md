@@ -982,7 +982,30 @@ END;
 
 A `RETURN`, a `GOTO` and a label act on the piece they are in, not on the
 batch the script writes (stokaro/ptah#7066). A `RETURN` ends its own piece,
-and the statements after its semicolon still run.
+and the statements after its semicolon still run. A `GOTO` whose label is in
+another piece fails with `Msg 133`. A procedure, function or trigger body is
+one piece, so a `RETURN` or a `GOTO` in it keeps its effect.
+
+`ptah migrations lint` and `ptah sql lint` report both cases as
+`side-effect/batch-control-flow`: a `RETURN` that skips nothing in its own
+piece while more pieces follow in the batch, and a `GOTO` whose label is not in
+its piece. Put the `RETURN` and the statements it guards in one `BEGIN ... END`
+block, and a `GOTO` with its label. A `RETURN` followed by statements in its
+block is read as guarding them and is not reported; the pieces after the block
+still run. The server compiles the block as one batch, so a statement that
+reads a column the block adds fails with `Msg 207`. Run such a statement
+through `EXEC`:
+
+```sql
+BEGIN
+  IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;
+  ALTER TABLE dbo.t ADD c int;
+  EXEC(N'UPDATE dbo.t SET c = 0');
+END;
+```
+
+`ptah-compat migrate lint` does not report the rule, since the community binary
+has no such check.
 
 The safety rating of `ptah schema plan` and `ptah schema apply` reads every
 statement written in a piece. `CREATE TABLE dbo.a (id int) TRUNCATE TABLE

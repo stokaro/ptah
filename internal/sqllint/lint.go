@@ -240,6 +240,7 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	if len(unanalyzedKinds) > 0 {
 		findings = append(findings, statementsNotAnalyzedFinding(source, opts, unanalyzedKinds))
 	}
+	findings = append(findings, batchFlowFindings(source, opts)...)
 	return finish(findings, opts), nil
 }
 

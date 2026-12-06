@@ -384,13 +384,13 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `rewrite` | 24 | the statement rewrites or copies every row of the table; an info rule here reports that the rewrite was checked for and is absent |
 | `rollout` | 4 | the change breaks a client or a consumer deployed against the current schema |
 | `security` | 8 | the statement weakens access control, writes a secret or an unquoted value into SQL, or installs an extension a published advisory affects |
-| `side-effect` | 14 | the statement resets, ignores or leaves behind something its text does not show; silenced, a migration can succeed and leave the database different from what it says |
+| `side-effect` | 16 | the statement resets, ignores or leaves behind something its text does not show; silenced, a migration can succeed and leave the database different from what it says |
 | `transaction` | 6 | the statement cannot run, or runs differently, inside the migration's transaction or query |
 | `ydb` | 1 | a statement form only YDB refuses |
 
 ## Migration lint rules
 
-120 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename` and `security/vulnerable-extension`, which only native `ptah` emits.
+121 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -589,6 +589,16 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 </div>
 
+### sqlserver
+
+<div class="ptah-wide-table">
+
+| Rule | Meaning | Surface | Atlas check |
+| --- | --- | --- | --- |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
+
+</div>
+
 ### ydb
 
 <div class="ptah-wide-table">
@@ -667,7 +677,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 
 ## SQL lint rules
 
-9 rules, reported by `ptah sql lint` over standalone SQL files, on every dialect. The compatibility surface has no verb that reaches them. A file of an executable provider's engine, such as YDB, is read from the statement facts of the provider's split and can report `coverage/unsupported-statement`, `design/no-primary-key`, `capability/missing` and `coverage/unanalyzed-statements` only.
+10 rules, reported by `ptah sql lint` over standalone SQL files, on every dialect. The compatibility surface has no verb that reaches them. A file of an executable provider's engine, such as YDB, is read from the statement facts of the provider's split and can report `coverage/unsupported-statement`, `design/no-primary-key`, `capability/missing` and `coverage/unanalyzed-statements` only.
 
 <div class="ptah-wide-table">
 
@@ -682,6 +692,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 | `design/no-primary-key` | the created table declares no primary key | native only | — |
 | `naming/identifier-collision` | a name the server cuts to a name already in use where it refuses the second declaration | native only | — |
 | `naming/identifier-too-long` | a name longer than the identifier limit of a server that cuts long names, which stores the object under its first bytes | native only | — |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
 
 </div>
 
@@ -729,7 +740,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 90 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision` and `naming/identifier-too-long`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 92 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 

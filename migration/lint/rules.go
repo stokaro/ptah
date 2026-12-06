@@ -106,6 +106,7 @@ func builtinRules() []Rule {
 	rules = append(rules, transactionControlRules()...)
 	rules = append(rules, atlasGapRules()...)
 	rules = append(rules, extensionRules()...)
+	rules = append(rules, batchFlowRules()...)
 	return rules
 }
 
