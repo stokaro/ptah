@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-520 fields are reachable from the desired schema, and each one carries
+521 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 415 | reaches rendered SQL on at least one target |
+| `ddl` | 416 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -107,7 +107,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-58 known gaps: a conversion or the comparison drops each one on the dialects named.
+59 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -135,8 +135,9 @@ migration nobody asked for.
 | `schemamodel.Field.Overrides` | `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Field.TypeRawSQL` | `clickhouse`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Function.Dialects` | `clickhouse`, `oracle`, `sqlite` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
+| `schemamodel.Function.Dialects` | `clickhouse`, `sqlite` | both | goschematodb drops it: the catalog is the same with and without it |
+| `schemamodel.Function.Dialects` | `oracle` | to-catalog | goschematodb drops it: the catalog is the same with and without it |
+| `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Grant.Dialects` | `cockroachdb`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Index.Facets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Index.Fields` | `oracle` | both | both conversions carry it, and the comparison plans nothing when it changes |
@@ -162,7 +163,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyName` | `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
+| `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Trigger.ExecuteFunction` | `cockroachdb`, `postgres`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.FunctionReference` | `postgres` | both | it says where and under which name a read found the function Ptah generates for a trigger, not what the function should be: the comparison plans no move or rename, and a replacement or removal reads it from the database side |
 | `schemamodel.View.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
@@ -172,7 +173,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-57 exemptions, each with the reason it is right.
+56 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -212,7 +213,6 @@ migration nobody asked for.
 | `schemamodel.Database.FeatureCoverage` | any | both | it is what a feature comparison may conclude from: without it the comparison refuses the objects as not inspected, which is the comparison reading it |
 | `schemamodel.Database.NotDescribed` | any | both | records what a description does not describe, which turns an absence on one side into no conclusion. A schema compared with its own conversion holds the same objects on both sides, so no change of it can plan something; migration/schemadiff's coverage tests compare it with a read that disagrees |
 | `schemamodel.Field.Primary` | `clickhouse` | both | every fixture's only key column is its primary one, and a ClickHouse MergeTree table without a sorting key is refused |
-| `schemamodel.Function.Body` | `mariadb`, `mysql` | both | a routine that states no security mode is a definer routine here, a definer routine is replaced only beside a recorded definer and connected account, and neither a catalog converted from a declaration nor a description converted from a catalog records them, so the comparison refuses the replacement and names the routine |
 | `schemamodel.MaterializedView.Owner` | `cockroachdb`, `postgres`, `yugabytedb` | from-catalog | the owner a read reports is an observation, never a declaration, so the converted-back declaration leaves the owner unmanaged and a change of it plans nothing |
 | `schemamodel.View.Owner` | `cockroachdb`, `postgres`, `yugabytedb` | from-catalog | the owner a read reports is an observation, never a declaration, so the converted-back declaration leaves the owner unmanaged and a change of it plans nothing |
 | `pgpublication.DesiredPublication.Owner` | `postgres` | from-catalog | the owner a read reports is an observation, never a declaration, so the converted-back declaration leaves the owner unmanaged and a change of it plans nothing |
@@ -748,6 +748,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.Event` | `ddl` | — |
 | `schemamodel.Trigger.ExecuteFunction` | `ddl` | — |
 | `schemamodel.Trigger.Facets` | `ddl` | — |
+| `schemamodel.Trigger.Follows` | `ddl` | — |
 | `schemamodel.Trigger.ForEach` | `ddl` | — |
 | `schemamodel.Trigger.FunctionArguments` | `ddl` | — |
 | `schemamodel.Trigger.FunctionReference` | `ddl` | — |

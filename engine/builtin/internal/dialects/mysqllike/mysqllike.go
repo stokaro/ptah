@@ -855,8 +855,16 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if node.Replace && r.caps.Has(capability.CreateOrReplaceTrigger) {
 		create = "CREATE OR REPLACE TRIGGER"
 	}
-	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s",
-		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), terminateStatement(node.Body))
+	// The order clause places the trigger after the one it follows. Without
+	// it the server runs a trigger created again after every other trigger
+	// of its table, timing and event, so a plan that recreates one changes
+	// the order the others run in.
+	order := ""
+	if follows := strings.TrimSpace(node.Follows); follows != "" {
+		order = "FOLLOWS " + escapeIdentifier(follows) + " "
+	}
+	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
+		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))
 	return nil
 }
 

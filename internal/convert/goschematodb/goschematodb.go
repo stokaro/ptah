@@ -956,6 +956,7 @@ func toDBTriggers(triggers []schemamodel.Trigger, tables map[string]schemamodel.
 			OldTable:          trigger.OldTable,
 			NewTable:          trigger.NewTable,
 			FunctionArguments: slices.Clone(trigger.FunctionArguments),
+			Follows:           trigger.Follows,
 		})
 	}
 	return out

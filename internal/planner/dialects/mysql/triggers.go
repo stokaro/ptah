@@ -101,6 +101,7 @@ func (p *Planner) planTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []
 		})
 	}
 
+	created, replaced = inOrder(created, replaced)
 	block := slices.Concat(created, replaced, dropped, moved)
 	if len(block) == 0 {
 		return result
@@ -119,6 +120,77 @@ func (p *Planner) planTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []
 		result = append(result, ast.NewRawSQL("UNLOCK TABLES"))
 	}
 	return result
+}
+
+// inOrder puts each trigger after the one it follows. A created trigger of a
+// table, timing and event that also has a trigger created again joins the
+// replacements, since the order the server runs them in is the order they are
+// created in; see [triggerorder.Recreated]. Within each list a trigger waits
+// for the trigger it follows, and the rest keep their places.
+func inOrder(created, replaced []triggerStatement) (keptCreated, ordered []triggerStatement) {
+	replacedGroups := make(map[triggerGroup]bool, len(replaced))
+	for _, statement := range replaced {
+		replacedGroups[groupOf(statement)] = true
+	}
+	for _, statement := range created {
+		if replacedGroups[groupOf(statement)] {
+			replaced = append(replaced, statement)
+			continue
+		}
+		keptCreated = append(keptCreated, statement)
+	}
+	return followed(keptCreated), followed(replaced)
+}
+
+// triggerGroup is the table, timing and event a trigger runs in, as the
+// server orders triggers.
+type triggerGroup struct{ table, timing, event string }
+
+// groupOf is the group a statement's trigger runs in.
+func groupOf(statement triggerStatement) triggerGroup {
+	node, ok := statement.node.(*ast.CreateTriggerNode)
+	if !ok {
+		return triggerGroup{}
+	}
+	return triggerGroup{
+		table:  strings.ToLower(statement.table),
+		timing: strings.ToUpper(strings.TrimSpace(node.Timing)),
+		event:  strings.ToUpper(strings.TrimSpace(node.Event)),
+	}
+}
+
+// followed returns statements with each trigger after the trigger of its
+// group it follows, where that one is among them, and in their own order
+// otherwise.
+func followed(statements []triggerStatement) []triggerStatement {
+	pending := slices.Clone(statements)
+	ordered := make([]triggerStatement, 0, len(statements))
+	for len(pending) > 0 {
+		next := 0
+		for index, statement := range pending {
+			if !waits(statement, pending) {
+				next = index
+				break
+			}
+		}
+		ordered = append(ordered, pending[next])
+		pending = slices.Delete(pending, next, next+1)
+	}
+	return ordered
+}
+
+// waits reports whether statement creates a trigger that follows one pending
+// creates.
+func waits(statement triggerStatement, pending []triggerStatement) bool {
+	node, ok := statement.node.(*ast.CreateTriggerNode)
+	if !ok || strings.TrimSpace(node.Follows) == "" {
+		return false
+	}
+	return slices.ContainsFunc(pending, func(other triggerStatement) bool {
+		created, ok := other.node.(*ast.CreateTriggerNode)
+		return ok && created != node && groupOf(other) == groupOf(statement) &&
+			triggerNameKey(created.Name) == triggerNameKey(node.Follows)
+	})
 }
 
 // triggerSwapLock returns the LOCK TABLES statement the trigger block runs

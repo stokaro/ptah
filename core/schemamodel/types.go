@@ -1171,6 +1171,12 @@ type Trigger struct {
 	FunctionReference string `json:",omitempty"`
 	// FunctionArguments are the text values passed to the trigger function.
 	FunctionArguments []string `json:",omitempty"`
+	// Follows names the trigger of the same table, timing and event that runs
+	// just before this one, on an engine that runs such triggers in an order
+	// a CREATE TRIGGER states with FOLLOWS or PRECEDES, as MySQL and MariaDB
+	// do. Empty means the trigger runs first, or, where no trigger of the
+	// group names one, that the declaration states no order.
+	Follows string `json:",omitempty"`
 
 	// Dialects scopes this declaration to the named target dialects. See
 	// [ScopeToTarget].
@@ -1187,6 +1193,7 @@ func (t *Trigger) Canonicalize() {
 	t.When = strings.TrimSpace(t.When)
 	t.OldTable = strings.TrimSpace(t.OldTable)
 	t.NewTable = strings.TrimSpace(t.NewTable)
+	t.Follows = strings.TrimSpace(t.Follows)
 	if t.ForEach == "" {
 		t.ForEach = "ROW"
 	}

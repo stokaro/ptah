@@ -2109,6 +2109,10 @@ type CreateTriggerNode struct {
 	// none. A target without transition tables refuses them.
 	OldTable string
 	NewTable string
+	// Follows names the trigger of the same table, timing and event this one
+	// runs after, written FOLLOWS on a target that orders such triggers.
+	// Empty writes no order clause.
+	Follows string
 	// Comment is an optional comment emitted as a SQL comment above the
 	// statement.
 	Comment string
@@ -2150,6 +2154,13 @@ func (n *CreateTriggerNode) SetForEach(forEach string) *CreateTriggerNode {
 // returns the node for chaining.
 func (n *CreateTriggerNode) SetWhen(condition string) *CreateTriggerNode {
 	n.When = condition
+	return n
+}
+
+// SetFollows names the trigger this one runs after and returns the node for
+// chaining. An empty name writes no order clause.
+func (n *CreateTriggerNode) SetFollows(trigger string) *CreateTriggerNode {
+	n.Follows = trigger
 	return n
 }
 

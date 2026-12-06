@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
+	"ptah.run/internal/triggerorder"
 )
 
 // Triggers compares trigger definitions between generated and database schemas.
@@ -84,6 +85,9 @@ func TriggersWithSemanticsAndConditions(
 	// Views never had it: they resolve through objectlookup, which applies the
 	// three tiers. This applies the same ones.
 	matched, paired := pairTriggers(desired, database, semantics)
+	ordered := comparisonOf(dialect).TriggerOrder
+	modifiedAt := make(map[int]int)
+	created := make(map[int]bool)
 
 	for position, declared := range desired.Triggers {
 		canonical := declared
@@ -91,6 +95,7 @@ func TriggersWithSemanticsAndConditions(
 
 		index := matched[position]
 		if index < 0 {
+			created[position] = true
 			diff.TriggersAdded = append(diff.TriggersAdded, difftypes.TriggerRef{
 				TriggerName: canonical.Name,
 				TableName:   canonical.Table,
@@ -106,10 +111,19 @@ func TriggersWithSemanticsAndConditions(
 		if !readsConditions {
 			delete(triggerDiff.Changes, "when")
 		}
+		if ordered && canonical.Follows != "" && semantics.TableIdentityKey(canonical.Follows) !=
+			semantics.TableIdentityKey(strings.TrimSpace(database.Triggers[index].Follows)) {
+			triggerDiff.Changes["follows"] = fmt.Sprintf("%s -> %s",
+				strings.TrimSpace(database.Triggers[index].Follows), canonical.Follows)
+		}
 		if len(triggerDiff.Changes) > 0 {
 			triggerDiff.Desired = inPlace(declared, database.Triggers[index])
+			modifiedAt[position] = len(diff.TriggersModified)
 			diff.TriggersModified = append(diff.TriggersModified, triggerDiff)
 		}
+	}
+	if ordered {
+		recreateAfter(desired, database, matched, created, modifiedAt, diff, semantics)
 	}
 	cov := removalCoverage(desired, semantics)
 	for index, trigger := range database.Triggers {
@@ -139,6 +153,42 @@ func TriggersWithSemanticsAndConditions(
 		}
 		return diff.TriggersModified[i].TableName < diff.TriggersModified[j].TableName
 	})
+}
+
+// recreateAfter adds to diff every declared trigger that runs after one the
+// plan creates or creates again in its group, on a target that orders
+// triggers ([descriptor.Comparison.TriggerOrder]). A trigger created again runs
+// after every trigger of its group that is in place, so the ones after it
+// are created again too, each after the one before it; see
+// [triggerorder.Recreated].
+func recreateAfter(
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	matched []int,
+	created map[int]bool,
+	modifiedAt map[int]int,
+	diff *difftypes.SchemaDiff,
+	semantics identifier.Semantics,
+) {
+	changed := func(position int) bool {
+		_, modified := modifiedAt[position]
+		return created[position] || modified
+	}
+	for _, position := range triggerorder.Recreated(desired.Triggers, semantics.TableIdentityKey, changed) {
+		index := matched[position]
+		if index < 0 {
+			continue
+		}
+		declared := desired.Triggers[position]
+		canonical := declared
+		canonical.Canonicalize()
+		diff.TriggersModified = append(diff.TriggersModified, difftypes.TriggerDiff{
+			TriggerName: canonical.Name,
+			TableName:   canonical.Table,
+			Changes:     map[string]string{"order": "runs after " + canonical.Follows + ", which the plan creates again"},
+			Desired:     inPlace(declared, database.Triggers[index]),
+		})
+	}
 }
 
 // matchingDatabaseTrigger returns the index of the database trigger that is the

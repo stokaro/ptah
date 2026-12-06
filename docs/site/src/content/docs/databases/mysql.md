@@ -2643,6 +2643,33 @@ MariaDB replaces a trigger that keeps its name with one
 `CREATE OR REPLACE TRIGGER`, which keeps the old trigger when the server
 refuses the new body and takes no lock. A rename takes the lock there too.
 
+Triggers of one table, timing and event run in an order the server keeps,
+which `information_schema.TRIGGERS` reports as `ACTION_ORDER`. A trigger
+created without `FOLLOWS` or `PRECEDES` runs after the others. Ptah reads the
+order as the trigger each one follows, and a trigger that follows another one
+than the schema states is a change. A plan writes `FOLLOWS` with the trigger
+it runs after, and every trigger after one it creates, or creates again, in
+its group is created again too, in order, because the first trigger of a
+group has none to follow. On MySQL, a changed body of `tr_b`, which runs
+before `tr_c`, plans:
+
+```sql
+-- Writes to these tables wait until their triggers are replaced
+LOCK TABLES `t` WRITE;
+DROP TRIGGER IF EXISTS `tr_b`;
+CREATE TRIGGER `tr_b` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.n = 20;
+DROP TRIGGER IF EXISTS `tr_c`;
+CREATE TRIGGER `tr_c` BEFORE INSERT ON `t` FOR EACH ROW FOLLOWS `tr_b` SET NEW.n = 3;
+UNLOCK TABLES;
+```
+
+The rollback of a migration restores the order the database had the same
+way. A schema read from a database states the order. A trigger declared with
+a Go annotation or in YAML states no order: a plan that creates it again puts
+it after the other triggers of its group. An SQL schema file read without a
+dev database does not read `FOLLOWS` or `PRECEDES` as an order: the clause
+stays in the body, which then differs from the body the server reports.
+
 The plan check rates the `DROP TRIGGER` of a trigger the block creates again as
 the change it is, a warning, so `--check-destructive` passes a changed
 trigger. The `DROP TRIGGER` of a renamed trigger's old name removes that

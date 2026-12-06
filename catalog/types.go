@@ -1847,6 +1847,10 @@ type Trigger struct {
 	ExecuteFunction string `json:"execute_function,omitempty"`
 	// FunctionArguments are the text values stored in pg_trigger.tgargs.
 	FunctionArguments []string `json:"function_arguments,omitempty"`
+	// Follows names the trigger of the same table, timing and event that runs
+	// just before this one, as the MySQL family's ACTION_ORDER reports it.
+	// Empty for the first trigger of its group and on every other engine.
+	Follows string `json:"follows,omitempty"`
 }
 
 // QualifiedTable returns schema.table when Schema is set, or Table otherwise.

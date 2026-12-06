@@ -1496,6 +1496,10 @@ func routineKind(routineType string) string {
 	return "function"
 }
 
+// readTriggers reads the triggers of dbName. Each trigger names the one it
+// follows: triggers of one table, timing and event run in the order
+// ACTION_ORDER reports, and a trigger created again without FOLLOWS runs
+// after all of them, so the order is part of what a plan creates again.
 func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Trigger, error) {
 	query := `
 		SELECT
@@ -1506,7 +1510,8 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			ACTION_ORIENTATION,
 			ACTION_STATEMENT,
 			SQL_MODE,
-			@@SESSION.sql_mode
+			@@SESSION.sql_mode,
+			ACTION_ORDER
 		FROM information_schema.TRIGGERS
 		WHERE ` + mysqlname.SameDatabase("TRIGGER_SCHEMA", "?") + `
 		ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME`
@@ -1518,10 +1523,12 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 	defer rows.Close()
 
 	var triggers []catalog.Trigger
+	var orders []int64
 	for rows.Next() {
 		var trigger catalog.Trigger
 		var body sql.NullString
 		var storedMode, sessionMode string
+		var order int64
 		err := rows.Scan(
 			&trigger.Name,
 			&trigger.Table,
@@ -1531,6 +1538,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			&body,
 			&storedMode,
 			&sessionMode,
+			&order,
 		)
 		if err != nil {
 			return nil, err
@@ -1542,11 +1550,33 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 		}
 		trigger.Body = body.String
 		triggers = append(triggers, trigger)
+		orders = append(orders, order)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	followTriggers(triggers, orders)
 	return triggers, nil
+}
+
+// followTriggers sets each trigger's Follows to the trigger of its table,
+// timing and event whose position, in orders, comes just before its own.
+func followTriggers(triggers []catalog.Trigger, orders []int64) {
+	type group struct{ table, timing, event string }
+	previous := make(map[group]int)
+	positions := make([]int, len(triggers))
+	for index := range positions {
+		positions[index] = index
+	}
+	slices.SortStableFunc(positions, func(a, b int) int { return cmp.Compare(orders[a], orders[b]) })
+	for _, index := range positions {
+		trigger := &triggers[index]
+		key := group{trigger.Table, strings.ToUpper(trigger.Timing), strings.ToUpper(trigger.Event)}
+		if before, ok := previous[key]; ok {
+			trigger.Follows = triggers[before].Name
+		}
+		previous[key] = index
+	}
 }
 
 // readEnums reads the enums MySQL stores, which is to say the enum-typed

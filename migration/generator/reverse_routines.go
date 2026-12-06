@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/triggerorder"
 )
 
 // reverseProceduresRemoved names which of the added routines are procedures, so
@@ -391,6 +392,47 @@ func reverseTriggerDiffs(
 		}
 	}
 	return reversed
+}
+
+// priorTriggerOrder returns the triggers the rollback creates again so that
+// each group of triggers runs in the order the pre-change database held: every
+// trigger after one the rollback creates, or creates again, in its group
+// ([triggerorder.Recreated]). The forward plan creates such triggers again in
+// the order it declares, which the rollback has to undo too.
+func priorTriggerOrder(
+	reversed *difftypes.SchemaDiff,
+	prior *schemamodel.Database,
+	semantics identifier.Semantics,
+) []difftypes.TriggerDiff {
+	if prior == nil {
+		return nil
+	}
+	created := make(map[int]bool)
+	mark := func(tableName, triggerName string) {
+		for index := range prior.Triggers {
+			if objectlookup.Trigger(prior.Triggers[index:index+1], tableName, triggerName, semantics) != nil {
+				created[index] = true
+			}
+		}
+	}
+	for _, ref := range reversed.TriggersAdded {
+		mark(ref.TableName, ref.TriggerName)
+	}
+	for _, change := range reversed.TriggersModified {
+		mark(change.TableName, change.TriggerName)
+	}
+	recreated := triggerorder.Recreated(prior.Triggers, semantics.TableIdentityKey, func(index int) bool { return created[index] })
+	changes := make([]difftypes.TriggerDiff, 0, len(recreated))
+	for _, index := range recreated {
+		trigger := prior.Triggers[index]
+		changes = append(changes, difftypes.TriggerDiff{
+			TriggerName: trigger.Name,
+			TableName:   trigger.Table,
+			Changes:     map[string]string{"order": "runs after " + trigger.Follows + ", which the rollback creates again"},
+			Desired:     trigger,
+		})
+	}
+	return changes
 }
 
 // triggerAdditionsFromRemovals turns the forward direction's removals into the

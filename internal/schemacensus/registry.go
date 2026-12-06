@@ -525,6 +525,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Trigger.Dialects", Disposition: DDL},
 	{Field: "schemamodel.Trigger.Event", Disposition: DDL},
 	{Field: "schemamodel.Trigger.ExecuteFunction", Disposition: DDL},
+	{Field: "schemamodel.Trigger.Follows", Disposition: DDL},
 	{Field: "schemamodel.Trigger.FunctionArguments", Disposition: DDL},
 	{Field: "schemamodel.Trigger.FunctionReference", Disposition: DDL},
 	{Field: "schemamodel.Trigger.ForEach", Disposition: DDL},
