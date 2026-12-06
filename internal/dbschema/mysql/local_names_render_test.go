@@ -3,6 +3,7 @@ package mysql_test
 import (
 	"context"
 	"database/sql/driver"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -63,6 +64,15 @@ func renderedCatalog() visibleCatalog {
 	}
 }
 
+// underNoMode is statement between the statements that create it under the
+// mode the catalog rows hold, which names no mode.
+func underNoMode(statement string) []string {
+	return []string{
+		"SET @ptah_sql_mode = @@SESSION.sql_mode", "SET SESSION sql_mode = ''", statement,
+		"SET SESSION sql_mode = @ptah_sql_mode",
+	}
+}
+
 // TestGeneratedMigration_NamesNoDatabaseOfTheRead plans, from a read of
 // database fx, the migration that removes its view, function, procedure and
 // trigger, and the rollback that creates them again. No statement names fx:
@@ -88,12 +98,12 @@ func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 				"DROP TRIGGER `trg_child`",
 				"DROP VIEW `v_child`",
 			},
-			wantDown: []string{
-				"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`",
-				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2",
-				"CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1",
-				"CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1",
-			},
+			wantDown: slices.Concat(
+				[]string{"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`"},
+				underNoMode("CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2"),
+				underNoMode("CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1"),
+				underNoMode("CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1"),
+			),
 		},
 		{
 			name:    "MariaDB",
@@ -105,12 +115,12 @@ func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 				"DROP TRIGGER `trg_child`",
 				"DROP VIEW `v_child`",
 			},
-			wantDown: []string{
-				"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`",
-				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2",
-				"CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1",
-				"CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1",
-			},
+			wantDown: slices.Concat(
+				[]string{"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`"},
+				underNoMode("CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2"),
+				underNoMode("CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1"),
+				underNoMode("CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1"),
+			),
 		},
 	}
 	for _, test := range tests {
