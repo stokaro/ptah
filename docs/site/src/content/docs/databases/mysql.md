@@ -811,6 +811,16 @@ refuses those with `Error 1302`, and MySQL keeps the last one and drops the
 other. MariaDB's `COMMENT` and MySQL's `ENCRYPTION` are refused, because Ptah
 does not model them.
 
+`mysqldump --databases` and `mariadb-dump --databases` write the options in
+version guards, and each guard the server runs is read:
+
+```sql
+CREATE DATABASE /*!32312 IF NOT EXISTS*/ `app` /*!40100 DEFAULT CHARACTER SET latin1 */ /*!80016 DEFAULT ENCRYPTION='N' */;
+```
+
+A guard on a version after 50700, such as the `ENCRYPTION` one, is stepped
+over as any such guard is, because its effect depends on the server's version.
+
 ## Table partitioning
 
 Ptah does not model MySQL or MariaDB partitioning

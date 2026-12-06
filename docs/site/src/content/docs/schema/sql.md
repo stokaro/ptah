@@ -882,7 +882,7 @@ reads it. The same holds for a migration body, which `migrations up` splits into
 statements by these rules. Every other dialect ends a comment at the first `*/`.
 
 **A version-guarded span is stepped over, except where it holds a key's
-options, a trigger, a view or a `SET`.** `mysqldump` writes
+options, a database's defaults, a trigger, a view or a `SET`.** `mysqldump` writes
 ``KEY `k` (`a`) /*!80000 INVISIBLE */`` and ``FULLTEXT KEY `ft` (`bio`) /*!50100 WITH PARSER `ngram` */``, and
 both reach the schema. Other guards hold version-conditional fragments Ptah
 does not model, and `mariadb-dump` opens every file with `/*M!999999\- enable
@@ -908,8 +908,10 @@ this kind whose effect cannot be told, such as one on a version after 50700,
 is refused rather than stepped over. A `SET sql_mode` in a guard sets the mode
 of the routines and triggers after it; see
 [stored program SQL modes](../../databases/mysql/#stored-program-sql-modes).
-The character set in a dump's `CREATE DATABASE` is not read
-(stokaro/ptah#7145).
+The guards inside a `CREATE DATABASE` or `CREATE SCHEMA` are read where the
+server runs them, so ``CREATE DATABASE /*!32312 IF NOT EXISTS*/ `dv` /*!40100
+DEFAULT CHARACTER SET latin1 */`` states the database's character set; see
+[a database's character set](../../databases/mysql/#a-databases-character-set).
 
 **An unquoted name folds the way the engine folds it.** PostgreSQL and
 YugabyteDB lower the ASCII letters of an unquoted name, so `CREATE TABLE Docs

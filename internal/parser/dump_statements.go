@@ -45,6 +45,12 @@ var dumpStatement = regexp.MustCompile("(?is)^\\s*(CREATE\\s+(ALGORITHM\\s*=\\s*
 // executable comments alone, whose text the server runs reads as one of those
 // statements, is unwrapped, and one holding a comment whose effect cannot be
 // told is left as written: [Parser.refuseGatedDumpStatement] refuses it.
+//
+// The comments inside a CREATE DATABASE or CREATE SCHEMA are unwrapped too,
+// each where the server runs it, since `mysqldump --databases` writes the
+// database's defaults in one: `CREATE DATABASE /*!32312 IF NOT EXISTS*/ `dv`
+// /*!40100 DEFAULT CHARACTER SET latin1 */`. One whose effect cannot be told
+// is left as written.
 func unwrapDumpStatements(input, dialect string) string {
 	if lexerOptions(dialect).ExecutableComments == lexer.ExecutableCommentsNone {
 		return input
@@ -52,19 +58,23 @@ func unwrapDumpStatements(input, dialect string) string {
 	server := mysqlstored.Server{Dialect: dialect}
 	lex := lexer.NewLexerWithOptions(input, lexerOptions(dialect))
 	var out []byte
-	var gates []lexer.Token
-	atStart := true
+	var leading, inner []lexer.Token
+	var words []string
 	for {
 		token := lex.NextToken()
 		switch {
 		case token.Type == lexer.TokenEOF || token.Type == lexer.TokenSemicolon:
-			out = unwrapGates(out, input, server, gates)
-			gates, atStart = nil, true
+			out = unwrapLeadingGates(out, input, server, leading)
+			out = unwrapInnerGates(out, input, server, inner)
+			leading, inner, words = nil, nil, nil
 		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
-		case atStart && isVersionGate(token):
-			gates = append(gates, token)
-		default:
-			gates, atStart = nil, false
+		case isVersionGate(token) && len(words) == 0:
+			leading = append(leading, token)
+		case isVersionGate(token) && createsNamespace(words):
+			inner = append(inner, token)
+		case !isVersionGate(token):
+			leading = nil
+			words = append(words, strings.ToUpper(token.Value))
 		}
 		if token.Type == lexer.TokenEOF {
 			break
@@ -76,34 +86,69 @@ func unwrapDumpStatements(input, dialect string) string {
 	return string(out)
 }
 
-// unwrapGates blanks the markers of gates in out, a copy of input made on
-// first use, where what the server runs of them reads as a dump's statement.
-func unwrapGates(out []byte, input string, server mysqlstored.Server, gates []lexer.Token) []byte {
-	type span struct{ start, end int }
+// createsNamespace reports whether the words a statement opens with are
+// CREATE DATABASE or CREATE SCHEMA.
+func createsNamespace(words []string) bool {
+	return len(words) >= 2 && words[0] == "CREATE" && (words[1] == "DATABASE" || words[1] == "SCHEMA")
+}
+
+// gateSpans answers the spans of gate to blank, the whole comment where the
+// server does not run it and its markers where it does, the text the server
+// runs, and whether its effect can be told.
+func gateSpans(server mysqlstored.Server, gate lexer.Token) (spans [][2]int, run string, ok bool) {
+	tokens, err := mysqlstored.Tokens(server, gate.Value)
+	if err != nil {
+		return nil, "", false
+	}
+	if len(tokens) == 0 {
+		return [][2]int{{gate.Start, gate.End}}, "", true
+	}
+	start, end, _ := executableCommentBody(gate.Value)
+	return [][2]int{{gate.Start, gate.Start + start}, {gate.Start + end, gate.End}}, gate.Value[start:end], true
+}
+
+// unwrapLeadingGates blanks the markers of gates, a statement made of them
+// alone, in out, where what the server runs of them reads as a dump's
+// statement and the effect of each can be told.
+func unwrapLeadingGates(out []byte, input string, server mysqlstored.Server, gates []lexer.Token) []byte {
 	var run strings.Builder
-	var blanks []span
+	var blanks [][2]int
 	for _, gate := range gates {
-		tokens, err := mysqlstored.Tokens(server, gate.Value)
-		if err != nil {
+		spans, text, ok := gateSpans(server, gate)
+		if !ok {
 			return out
 		}
-		if len(tokens) == 0 {
-			blanks = append(blanks, span{gate.Start, gate.End})
-			continue
-		}
-		start, end, _ := executableCommentBody(gate.Value)
-		run.WriteString(gate.Value[start:end])
-		run.WriteString(" ")
-		blanks = append(blanks, span{gate.Start, gate.Start + start}, span{gate.Start + end, gate.End})
+		run.WriteString(text + " ")
+		blanks = append(blanks, spans...)
 	}
 	if !dumpStatement.MatchString(run.String()) {
+		return out
+	}
+	return blank(out, input, blanks)
+}
+
+// unwrapInnerGates blanks the markers of each of gates in out whose effect
+// can be told.
+func unwrapInnerGates(out []byte, input string, server mysqlstored.Server, gates []lexer.Token) []byte {
+	var blanks [][2]int
+	for _, gate := range gates {
+		if spans, _, ok := gateSpans(server, gate); ok {
+			blanks = append(blanks, spans...)
+		}
+	}
+	return blank(out, input, blanks)
+}
+
+// blank writes spaces over spans in out, a copy of input made on first use.
+func blank(out []byte, input string, spans [][2]int) []byte {
+	if len(spans) == 0 {
 		return out
 	}
 	if out == nil {
 		out = []byte(input)
 	}
-	for _, blank := range blanks {
-		for i := blank.start; i < blank.end; i++ {
+	for _, span := range spans {
+		for i := span[0]; i < span[1]; i++ {
 			out[i] = ' '
 		}
 	}
