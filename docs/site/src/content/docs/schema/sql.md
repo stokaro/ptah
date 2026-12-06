@@ -975,11 +975,12 @@ Two names are one name where the server compares them as one:
   and tables `ä` and `Ä` are two tables.
 - Oracle compares the name it stores, an unquoted name in upper case, so a
   view `"T"` is refused beside a table `t`, and `"t"` beside `t` is accepted.
-- SQL Server is read under its default collation, which folds every letter
-  and ignores trailing spaces, so `T` and `Ä` are refused beside `t` and `ä`.
-  A database with a case-sensitive collation keeps `t` and `T` apart, but the
-  reader does not read the collation, so it refuses such a file as well
-  (stokaro/ptah#7107).
+- SQL Server ignores trailing spaces under every collation, so `[t ]` is
+  refused beside `t`. Whether `T` and `t` are one name depends on the
+  database's collation, which the reader does not read, so it keeps them
+  apart, as a case-sensitive collation does. Under the default
+  case-insensitive collation the server refuses the second one when the
+  file is applied (stokaro/ptah#7107).
 - MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
   `lower_case_table_names` of 1 or 2, and then they are one name.
 - ClickHouse and CockroachDB keep `t` and `T` apart.

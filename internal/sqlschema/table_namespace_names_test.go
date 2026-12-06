@@ -47,8 +47,9 @@ func relationNames(database schemamodel.Database) []string {
 // a name of its tables' namespace already in use, though the file writes them
 // in another case: measured on SQLite 3.54 ("there is already a table named
 // T", "already exists"), Oracle Free 23.26 (ORA-00955), SQL Server 2025 under
-// SQL_Latin1_General_CP1_CI_AS (Msg 2714) and MySQL 26.10 under
-// lower_case_table_names 1 (Error 1050).
+// SQL_Latin1_General_CP1_CI_AS and Latin1_General_CS_AS alike (Msg 2714 for
+// a trailing space) and MySQL 26.10 under lower_case_table_names 1 (Error
+// 1050).
 func TestReadTableNamespaceCase_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -76,34 +77,10 @@ func TestReadTableNamespaceCase_FailurePath(t *testing.T) {
 			want:    `.*view "T" in the default schema takes the name of table "t".*`,
 		},
 		{
-			name:    "sqlserver: a view named like a table in another case",
-			dialect: platform.SQLServer,
-			sql:     "CREATE TABLE t (id INT);\nCREATE VIEW T AS SELECT 1 AS x;",
-			want:    `.*view "T" in schema "dbo" takes the name of table "t".*`,
-		},
-		{
-			name:    "sqlserver: a sequence named like a table in another case",
-			dialect: platform.SQLServer,
-			sql:     "CREATE TABLE t (id INT);\nCREATE SEQUENCE T;",
-			want:    `.*sequence "T" in schema "dbo" takes the name of table "t".*`,
-		},
-		{
-			name:    "sqlserver: a non-ASCII letter in another case",
-			dialect: platform.SQLServer,
-			sql:     "CREATE TABLE ä (id INT);\nCREATE VIEW Ä AS SELECT 1 AS x;",
-			want:    `.*view "Ä" in schema "dbo" takes the name of table "ä".*`,
-		},
-		{
 			name:    "sqlserver: a name with a trailing space",
 			dialect: platform.SQLServer,
 			sql:     "CREATE TABLE [t ] (id INT);\nCREATE VIEW t AS SELECT 1 AS x;",
 			want:    `.*view "t" in schema "dbo" takes the name of table "t ".*`,
-		},
-		{
-			name:    "sqlserver: a schema written in another case",
-			dialect: platform.SQLServer,
-			sql:     "CREATE TABLE dbo.t (id INT);\nCREATE VIEW DBO.t AS SELECT 1 AS x;",
-			want:    `.*view "t" in schema "dbo" takes the name of table "t".*`,
 		},
 		{
 			name:    "mysql on a folding server: a view named like a table in another case",
@@ -129,7 +106,9 @@ func TestReadTableNamespaceCase_FailurePath(t *testing.T) {
 // TestReadTableNamespaceCase_HappyPath holds the names the same servers keep
 // apart, and the read keeps both objects; each measured: SQLite folds ASCII letters only, Oracle compares the
 // name it stores, an unquoted one in upper case, SQL Server's default collation
-// keeps accents, and MySQL under lower_case_table_names 0, MariaDB and
+// keeps accents, and with no collation read SQL Server keeps two cases apart,
+// as Latin1_General_CS_AS does (stokaro/ptah#7107), and MySQL under
+// lower_case_table_names 0, MariaDB and
 // ClickHouse compare names exactly. A table and an index of one name in two
 // cases are accepted on MySQL, whose index names are per table.
 func TestReadTableNamespaceCase_HappyPath(t *testing.T) {
@@ -168,6 +147,30 @@ func TestReadTableNamespaceCase_HappyPath(t *testing.T) {
 			name:    "sqlserver: a name with an accent beside one without",
 			dialect: platform.SQLServer,
 			sql:     "CREATE TABLE cafe (id INT);\nCREATE VIEW café AS SELECT 1 AS x;",
+			want:    2,
+		},
+		{
+			name:    "sqlserver with the collation unknown: a view named like a table in another case",
+			dialect: platform.SQLServer,
+			sql:     "CREATE TABLE t (id INT);\nCREATE VIEW T AS SELECT 1 AS x;",
+			want:    2,
+		},
+		{
+			name:    "sqlserver with the collation unknown: a sequence named like a table in another case",
+			dialect: platform.SQLServer,
+			sql:     "CREATE TABLE t (id INT);\nCREATE SEQUENCE T;",
+			want:    2,
+		},
+		{
+			name:    "sqlserver with the collation unknown: a non-ASCII letter in another case",
+			dialect: platform.SQLServer,
+			sql:     "CREATE TABLE ä (id INT);\nCREATE VIEW Ä AS SELECT 1 AS x;",
+			want:    2,
+		},
+		{
+			name:    "sqlserver with the collation unknown: a schema written in another case",
+			dialect: platform.SQLServer,
+			sql:     "CREATE TABLE dbo.t (id INT);\nCREATE VIEW DBO.t AS SELECT 1 AS x;",
 			want:    2,
 		},
 		{
