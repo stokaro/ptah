@@ -796,6 +796,21 @@ stores it under, as for a [column collation](#column-collations): on MySQL,
 the rehearsal leaves the `ALTER DATABASE` out; see
 [dev databases](../../concepts/database-urls-and-dev-databases/).
 
+A SQL schema file states them as options of `CREATE DATABASE` or `CREATE
+SCHEMA`, which `ptah schema inspect --format sql` writes for each database of a
+whole server, so the file it writes reads back:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS `app` DEFAULT CHARACTER SET latin1 COLLATE latin1_swedish_ci;
+```
+
+Each option is `[DEFAULT] CHARACTER SET [=] name` (or `CHARSET`) or `[DEFAULT]
+COLLATE [=] name`, in any order. The reader refuses two different character
+sets, as both engines do (`Error 1302`), and two different collations: MariaDB
+refuses those with `Error 1302`, and MySQL keeps the last one and drops the
+other. MariaDB's `COMMENT` and MySQL's `ENCRYPTION` are refused, because Ptah
+does not model them.
+
 ## Table partitioning
 
 Ptah does not model MySQL or MariaDB partitioning

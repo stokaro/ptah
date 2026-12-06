@@ -619,6 +619,22 @@ The check runs in these commands:
 connection to the target, so they cannot compare, and the generated migration
 is planned under the dev database's collation.
 
+## Indexes created once
+
+SQL Server has no `CREATE INDEX IF NOT EXISTS`. Where an index is to be created
+only when its table holds none of that name, Ptah writes a guard in front of it,
+and `ptah schema inspect --format sql` writes every index this way:
+
+```sql
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'child_note' AND object_id = OBJECT_ID('app.child'))
+CREATE INDEX [child_note] ON [app].[child] ([note]);
+```
+
+A SQL schema file reads this statement as the index, so the file inspect writes
+reads back. The guard must ask about the index the statement creates and about
+its table, written with the same parts: `OBJECT_ID('child')` in front of an index
+on `app.child` is refused, as is any other `IF`.
+
 ## Filtered indexes
 
 Declare a filtered index with the index annotation's `condition` (or `where`)
