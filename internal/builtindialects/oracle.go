@@ -36,6 +36,10 @@ func oracle() descriptor.Dialect {
 		Aliases: []string{"oracledb"},
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
+			// Measured on Oracle Free 23.26: a table, a view, a materialized
+			// view or a sequence under a name another of them holds answers
+			// ORA-00955. An index keeps a namespace of its own.
+			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, Sequences: true},
 			IndexNames:     "ascii_case_insensitive",
 			TableNames:     "ascii_case_insensitive",
 			ColumnNames:    "ascii_case_insensitive",

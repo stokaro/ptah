@@ -113,9 +113,10 @@ func (d *Document) skips(stmt ast.Node) bool {
 }
 
 // followsNames reports whether the stored-name pass decides what the server
-// skips for this document.
+// skips for this document. On a server that cuts no names the pass follows only
+// the tables' namespace and decides no skip ([storedNames.followShared]).
 func (d *Document) followsNames(sourcePlatform string) bool {
-	return d != nil && d.names != nil && d.names.sourcePlatform == sourcePlatform
+	return d != nil && d.names != nil && d.names.sourcePlatform == sourcePlatform && !d.names.sharedOnly
 }
 
 // skipsCreateTable reports whether the server skips node: a CREATE TABLE IF NOT

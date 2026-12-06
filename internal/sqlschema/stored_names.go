@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgnamespace"
@@ -117,6 +118,10 @@ type storedNames struct {
 	// own turn instead, so a later key written under that name is refused by
 	// the server, and by the conversion for one CREATE TABLE.
 	derived []func()
+	// sharedOnly follows only the names of the kinds that share the tables'
+	// namespace, on a server that cuts no names; see
+	// [storedNames.followShared].
+	sharedOnly bool
 }
 
 type storedEntry struct {
@@ -162,6 +167,7 @@ func newStoredNames(sourcePlatform string) *storedNames {
 		defaultSchema:  factsOf(sourcePlatform).defaultSchema,
 		spaces:         make(map[string]map[string]storedEntry),
 		skipped:        make(map[ast.Node]bool),
+		sharedOnly:     !cutsNames(sourcePlatform),
 	}
 }
 
@@ -170,6 +176,13 @@ func newStoredNames(sourcePlatform string) *storedNames {
 func cutsNames(sourcePlatform string) bool {
 	limit := factsOf(sourcePlatform).identifierLimit
 	return limit.Truncates && limit.Max > 0
+}
+
+// sharesTableNames reports whether the source dialect's descriptor names a
+// kind of object that takes its name from the tables' namespace
+// ([descriptor.Identifiers.TableNamespace]).
+func sharesTableNames(sourcePlatform string) bool {
+	return factsOf(sourcePlatform).tableNamespace != descriptor.TableNamespace{}
 }
 
 // relation names a table-like object: its schema, as the server stores it with
@@ -200,6 +213,9 @@ func spaceKey(space, owner string) string { return space + ":" + owner }
 func scopeLabel(space, owner string) string {
 	switch space {
 	case relationSpace:
+		if owner == "" {
+			return "the default schema"
+		}
 		return fmt.Sprintf("schema %q", owner)
 	case routineSpace:
 		schema, arguments, _ := strings.Cut(owner, "\x00")
@@ -218,11 +234,35 @@ const (
 	// skipExisting is a statement guarded by IF NOT EXISTS, or a CREATE OR
 	// REPLACE, which the server skips or applies to the object it finds.
 	skipExisting
+	// replaceOwnKind is a CREATE OR REPLACE that the server applies to an
+	// object of its own kind and refuses over an object of another kind.
+	replaceOwnKind
 )
 
 // existingRule is the rule of a statement whose IF NOT EXISTS, or OR REPLACE,
 // is the key.
 var existingRule = map[bool]onExisting{false: refuseExisting, true: skipExisting}
+
+// replaceRule is the rule of a CREATE VIEW whose OR REPLACE is the key:
+// measured on PostgreSQL, CockroachDB, Oracle, MySQL, MariaDB and SQL Server,
+// the server refuses CREATE OR REPLACE VIEW over a table or a sequence, which
+// [descriptor.TableNamespace.ReplaceTakesOtherKinds] says otherwise.
+var replaceRule = map[bool]onExisting{false: refuseExisting, true: replaceOwnKind}
+
+// refuses reports whether the server refuses a statement of kind under the
+// rule where an object of previousKind holds its name.
+func (rule onExisting) refuses(previousKind, kind string) bool {
+	switch rule {
+	case skipExisting:
+		return false
+	case replaceOwnKind:
+		// A name an earlier file holds is seeded without its kind, and the
+		// conversion decides what replacing it does.
+		return previousKind != kind && previousKind != seededKind
+	default:
+		return true
+	}
+}
 
 // declare records one name. existed reports that the namespace already held
 // a name stored the same way.
@@ -283,7 +323,7 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 				Kind: kind, Scope: scopeLabel(space, owner), Written: written, Stored: stored,
 				Limit: factsOf(s.sourcePlatform).identifierLimit.Max,
 			},
-			HeldBy: previous.kind, HeldAs: previous.written, Refused: rule == refuseExisting,
+			HeldBy: previous.kind, HeldAs: previous.written, Refused: rule.refuses(previous.kind, kind),
 		})
 	}
 	// A name written as the bytes the server keeps is the object stored under
@@ -292,7 +332,7 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 	if previous.written != written && written != stored && previous.written != stored {
 		return true, storedNameCollision(previous, kind, written, scopeLabel(space, owner), stored, rule)
 	}
-	if rule == skipExisting {
+	if !rule.refuses(previous.kind, kind) {
 		return true, nil
 	}
 	// A schema directory refuses an object of one kind that a later file
@@ -401,7 +441,7 @@ func (s *storedNames) claimDerivedNames() {
 // statement depends on its guard, and the refusal says which.
 func storedNameCollision(previous storedEntry, kind, written, scope, stored string, rule onExisting) error {
 	outcome := "the server refuses the second"
-	if rule == skipExisting {
+	if !rule.refuses(previous.kind, kind) {
 		outcome = "the server keeps only one of them"
 	}
 	return fmt.Errorf("%w: %s %q and %s %q in %s are both stored as %q, and %s",
@@ -505,6 +545,9 @@ func (s *storedNames) follow(statement ast.Node) (declares bool, err error) {
 // statement of a kind that writes names of its own: a drop, and an ALTER
 // INDEX that renames nothing, only forget names.
 func (s *storedNames) followWritten(statement ast.Node) (declares bool, err error) {
+	if s.sharedOnly {
+		return s.followShared(statement)
+	}
 	switch node := statement.(type) {
 	case *ast.CreateTableNode:
 		return true, s.createTable(node)
@@ -513,7 +556,7 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 	case *ast.AlterTableNode:
 		return true, s.alterTable(node)
 	case *ast.CreateViewNode:
-		_, err := s.declareRelation("view", node.Name, existingRule[node.Replace])
+		_, err := s.declareRelation("view", node.Name, replaceRule[node.Replace])
 		return true, err
 	case *ast.CreateMaterializedViewNode:
 		rule := existingRule[node.IfNotExists]
@@ -550,6 +593,67 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 	case *ast.DropSequenceNode:
 		s.dropRelation(schemaQualified(node.Schema, node.Name))
 	}
+	return false, nil
+}
+
+// followShared is [storedNames.followWritten] on a server that cuts no names.
+// It follows only tables and the kinds that take their names from the tables'
+// namespace ([descriptor.Identifiers.TableNamespace]), so a declaration that
+// takes a name one of these objects holds is refused, as the server refuses
+// it, whether the object is of its own kind or of another. A kind with a
+// namespace of its own declares nothing here.
+func (s *storedNames) followShared(statement ast.Node) (declares bool, err error) {
+	shared := factsOf(s.sourcePlatform).tableNamespace
+	switch node := statement.(type) {
+	case *ast.CreateTableNode:
+		_, err := s.declareRelation("table", node.Name, existingRule[node.IfNotExists])
+		return true, err
+	case *ast.CreateViewNode:
+		if !shared.Views {
+			return true, nil
+		}
+		rule := replaceRule[node.Replace]
+		if node.Replace && shared.ReplaceTakesOtherKinds {
+			rule = skipExisting
+		}
+		_, err := s.declareRelation("view", node.Name, rule)
+		return true, err
+	case *ast.CreateMaterializedViewNode:
+		if !shared.MaterializedViews {
+			return true, nil
+		}
+		_, err := s.declareRelation("materialized view", node.Name, existingRule[node.IfNotExists])
+		return true, err
+	case *ast.CreateSequenceNode:
+		if !shared.Sequences {
+			return true, nil
+		}
+		_, err := s.declareRelation("sequence", schemaQualified(node.Schema, node.Name), existingRule[node.IfNotExists])
+		return true, err
+	case *ast.IndexNode:
+		if !shared.Indexes || strings.TrimSpace(node.Name) == "" {
+			return true, nil
+		}
+		table := s.relation(node.Table)
+		_, err := s.declareOwned(relationSpace, table.schema, "index", node.Name, existingRule[node.IfNotExists], ownership{table: table.tableKey()})
+		return true, err
+	case *ast.DropTableNode:
+		for _, name := range append([]string{node.Name}, node.Names...) {
+			if strings.TrimSpace(name) != "" {
+				s.dropTable(s.relation(name))
+			}
+		}
+	case *ast.DropIndexNode:
+		s.dropRelation(node.Name)
+	case *ast.DropViewNode:
+		s.dropRelation(node.Name)
+	case *ast.DropMaterializedViewNode:
+		s.dropRelation(node.Name)
+	case *ast.DropSequenceNode:
+		s.dropRelation(schemaQualified(node.Schema, node.Name))
+	}
+	// A rename is not followed: the conversion refuses ALTER TABLE ... RENAME
+	// TO, since every other declaration names the table by its old name.
 	return false, nil
 }
 
@@ -1074,6 +1178,10 @@ func (s *storedNames) renameOwnedColumn(table, from, to string) {
 	}
 }
 
+// seededKind is the kind of a name [storedNames.seed] enters, which the model of
+// an earlier document names without saying which kind of relation holds it.
+const seededKind = "relation"
+
 // seed enters the relation names of base, the earlier documents a document
 // was handed rather than read itself, so a statement of this document finds
 // them in use as the server would: its relations, the indexes of its named
@@ -1094,7 +1202,7 @@ func (s *storedNames) seed(base *schemamodel.Database) {
 	for schema := range schemas {
 		owner := cmp.Or(schema, s.defaultSchema)
 		for name := range pgnamespace.RelationNames([]*schemamodel.Database{base}, schema) {
-			s.claimDerived(relationSpace, owner, "relation", name, ownership{})
+			s.claimDerived(relationSpace, owner, seededKind, name, ownership{})
 		}
 		s.seedKeys(base, schema, owner)
 	}
@@ -1151,18 +1259,22 @@ func tableNameOf(base *schemamodel.Database, structName string) string {
 // causes there. A name the file declares again is returned as pending, for
 // the caller to refuse once the conversion has run.
 //
-// The namespaces are PostgreSQL's catalog, measured on 15.19. The check runs
-// for the dialects whose descriptor says their server cuts long names the way
+// The namespaces are PostgreSQL's catalog, measured on 15.19, for the
+// dialects whose descriptor says their server cuts long names the way
 // PostgreSQL's lexer does, PostgreSQL and YugabyteDB, which keep that catalog.
-// CockroachDB keeps a long name whole and names an index per table, so it is
-// not one of them.
+// On a dialect whose server cuts no names, the check follows only the tables'
+// namespace the descriptor states ([descriptor.Identifiers.TableNamespace]),
+// starts from nothing an earlier document declared, and refuses a name a
+// statement takes there; it skips nothing ([storedNames.followShared]).
 func (d *Document) followStoredNames(statements *ast.StatementList, dialect string, notice func(StoredName)) (pending, err error) {
-	if statements == nil || !cutsNames(dialect) {
+	if statements == nil || (!cutsNames(dialect) && !sharesTableNames(dialect)) {
 		return nil, nil
 	}
 	if d.names == nil || d.names.sourcePlatform != dialect {
 		d.names = newStoredNames(dialect)
-		d.names.seed(d.base)
+		if !d.names.sharedOnly {
+			d.names.seed(d.base)
+		}
 	}
 	d.names.duplicate = nil
 	d.names.file++

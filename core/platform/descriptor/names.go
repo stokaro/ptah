@@ -327,11 +327,11 @@ type Statements struct {
 	// when another kind of object holds the name. Without it the server refuses the
 	// statement, as it refuses one with no IF EXISTS.
 	DropViewIfExistsSkipsOtherKinds bool `json:"drop_view_if_exists_skips_other_kinds,omitempty"`
-	// RelationsShareNames reports that tables, views, materialized views and
-	// sequences take their names from one namespace per schema, and that a
-	// CREATE TABLE IF NOT EXISTS or a CREATE SEQUENCE IF NOT EXISTS is skipped
-	// when the schema holds a relation of any of those kinds under its name,
-	// not only one of its own kind.
+	// RelationsShareNames reports that a CREATE TABLE IF NOT EXISTS or a
+	// CREATE SEQUENCE IF NOT EXISTS is skipped when the schema holds a table,
+	// a view, a materialized view or a sequence under its name, not only one
+	// of its own kind. Which kinds share the tables' namespace is
+	// [Identifiers.TableNamespace].
 	RelationsShareNames bool `json:"relations_share_names,omitempty"`
 	// DoBlocks is the procedural language an anonymous DO block of a schema
 	// file is written in where the file declares roles in one, one of
