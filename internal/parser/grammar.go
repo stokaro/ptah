@@ -33,6 +33,9 @@ type targetGrammar struct {
 	// batches reports the descriptor's Scripts.BatchSeparator: a client sends a
 	// batch of statements, and a statement needs no semicolon after it.
 	batches bool
+	// labels reports a descriptor whose Scripts.Bodies are T-SQL, where a word
+	// and one colon at the start of a statement are a label a GOTO jumps to.
+	labels bool
 	// ownedSequences is the descriptor's Conversion.OwnedSequences: a column
 	// owns a sequence, so ALTER SEQUENCE ... OWNED BY names one.
 	ownedSequences bool
@@ -73,6 +76,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		family:              described.Family,
 		defaultSchema:       described.DefaultSchema,
 		batches:             described.Scripts.BatchSeparator != "",
+		labels:              described.Scripts.Bodies == descriptor.BodiesTransactSQL,
 		ownedSequences:      described.Conversion.OwnedSequences,
 		identityColumns:     described.Comparison.IdentityColumns,
 		collations:          described.Columns.Collations,
