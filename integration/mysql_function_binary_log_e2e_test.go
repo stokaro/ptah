@@ -127,6 +127,57 @@ func TestMigrationsGenerateWritesADataAccessEveryServerAcceptsE2E(t *testing.T) 
 	c.Assert(scratch.functionDataAccess(c, database), qt.DeepEquals, volatilityDataAccess)
 }
 
+// TestComparisonsReadTheDataAccessTheServerAcceptsE2E compares functions that
+// a target holds as READS SQL DATA with [binaryLogFunctions], which states
+// CONTAINS SQL and MODIFIES SQL DATA, through `schema apply --dry-run`,
+// `schema compare` and `schema drift`. The three answer for the connected
+// server, so they agree: where the server accepts the stated data access, each
+// finds the functions changed, and where it refuses it, each finds them in
+// sync. Compared as for a server nobody knows, compare and drift reported a
+// server that accepts it as in sync while apply altered the functions. Each
+// row first asserts the binary-log setting it measures.
+func TestComparisonsReadTheDataAccessTheServerAcceptsE2E(t *testing.T) {
+	tests := []struct {
+		name        string
+		engine      dbtarget.Engine
+		logBin      int
+		trusted     int
+		wantApply   string
+		wantCompare string
+		wantDrift   string
+	}{
+		{name: "mysql, creators not trusted", engine: dbtarget.MySQLAdmin, logBin: 1,
+			wantApply: "Schema is synced, no changes to be made.", wantCompare: "No schema differences detected.",
+			wantDrift: "No schema drift detected."},
+		{name: "mysql, creators trusted", engine: dbtarget.MySQLAdmin, logBin: 1, trusted: 1,
+			wantApply: alteredDataAccess, wantCompare: "functions_modified (3): f_bare, f_contains, f_modifies",
+			wantDrift: "- functions_modified: 3 "},
+		{name: "mariadb, no binary log", engine: dbtarget.MariaDBAdmin,
+			wantApply: alteredDataAccess, wantCompare: "functions_modified (3): f_bare, f_contains, f_modifies",
+			wantDrift: "- functions_modified: 3 "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, test.engine)
+			c.Assert(scratch.binaryLog(c), qt.Equals, test.logBin)
+			scratch.trustFunctionCreators(c, test.trusted)
+			_, target := scratch.builtOneByOne(c, "binlog_compare", volatilityEncodedFunctions...)
+			schema := quotedTextSchemaFile(c, binaryLogFunctions)
+
+			planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+			compared := runPtahIn(c, "schema", "compare", "--db-url", target, "--schema-file", schema)
+			drift := runPtahIn(c, "schema", "drift", "--db-url", target, "--schema-file", schema)
+
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, test.wantApply, historyComment(planned))
+			c.Assert(compared.ExitCode, qt.Equals, 0, historyComment(compared))
+			c.Assert(compared.Stdout, qt.Contains, test.wantCompare, historyComment(compared))
+			c.Assert(drift.Stdout, qt.Contains, test.wantDrift, historyComment(drift))
+		})
+	}
+}
+
 // binaryLog answers @@GLOBAL.log_bin.
 func (s mysqlScratch) binaryLog(c *qt.C) int {
 	c.Helper()

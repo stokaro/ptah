@@ -2300,7 +2300,11 @@ server with binary logging off or `log_bin_trust_function_creators` on. Ptah
 reads both settings when it connects. Every other plan, migration file and
 saved plan creates or alters the function `READS SQL DATA`, which every server
 accepts, with a `-- WARNING:` comment above the statement and a warning on
-stderr. A
+stderr. `ptah schema compare` and `ptah schema drift` find the differences
+`ptah schema apply` finds on the same server, so a function the server holds
+as `READS SQL DATA` is a difference where the server accepts the stated pair;
+the SQL `ptah schema compare` prints is written for later, so it alters the
+function `READS SQL DATA` with the warning. A
 server with binary logging on and the variable off, the defaults of MySQL,
 refuses the stated pair with error 1418, for an account with `SUPER` too, and
 a plan that dropped the function to create it again would lose it. For a

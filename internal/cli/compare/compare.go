@@ -281,6 +281,11 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	compareOpts = dbcli.CompareOptionsIgnoringExtensions(cmd, opts.ignoreExtensions, projectCfg, compareOpts)
+	// The differences are the connected server's, as `schema apply` finds
+	// them; see [config.CompareOptions.PlansForConnectedServer]. The SQL
+	// printed below is written for later, and says where it cannot keep a
+	// difference.
+	compareOpts.PlansForConnectedServer = true
 	if err := secretrotation.Apply(cmd, compareOpts); err != nil {
 		return err
 	}
