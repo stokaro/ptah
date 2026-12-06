@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-521 fields are reachable from the desired schema, and each one carries
+523 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 416 | reaches rendered SQL on at least one target |
+| `ddl` | 418 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -588,6 +588,7 @@ migration nobody asked for.
 | `schemamodel.Function.Name` | `ddl` | — |
 | `schemamodel.Function.Parameters` | `ddl` | — |
 | `schemamodel.Function.Returns` | `ddl` | — |
+| `schemamodel.Function.SQLMode` | `ddl` | — |
 | `schemamodel.Function.Security` | `ddl` | — |
 | `schemamodel.Function.Settings` | `ddl` | — |
 | `schemamodel.Function.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
@@ -755,6 +756,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.Name` | `ddl` | — |
 | `schemamodel.Trigger.NewTable` | `ddl` | — |
 | `schemamodel.Trigger.OldTable` | `ddl` | — |
+| `schemamodel.Trigger.SQLMode` | `ddl` | — |
 | `schemamodel.Trigger.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.Trigger.Table` | `ddl` | — |
 | `schemamodel.Trigger.Timing` | `ddl` | — |

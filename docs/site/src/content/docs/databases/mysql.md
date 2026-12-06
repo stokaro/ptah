@@ -2176,9 +2176,9 @@ the migration.
 The down file `ptah migrations generate` writes for a body change replaces the
 routine back the same way. It drops the routine the up file created, creates it
 again with the body, the `SQL SECURITY` mode, the deterministic flag, the data
-access (`NO SQL`, `CONTAINS SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`) and
-the `COMMENT` the database it was planned against held, under the name the
-schema gives it, and grants the same rows of `mysql.procs_priv` again. A parameter or a result
+access (`NO SQL`, `CONTAINS SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`), the
+`COMMENT` and the `sql_mode` the database it was planned against held, under
+the name the schema gives it, and grants the same rows of `mysql.procs_priv` again. A parameter or a result
 in another character set or collation than the database's is written with its
 `CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
 reserved word, is written between backquotes. Some of what the routine held
@@ -2192,10 +2192,6 @@ does not come back:
   refuses the stored pair with error 1418, and the function would be lost
   (stokaro/ptah#7083). A plan does not create such a function again for its
   data access alone.
-- The down file writes no `sql_mode`, so the routine runs under the mode of
-  the session that runs the down file. A function created without a strict
-  mode returns 127 for a `TINYINT` value it cannot hold. Created again under
-  the server's strict default, the same body fails with error 1264.
 
 When the up migration also drops a table the old body reads, the down file
 restores the table before the routine. Creation order includes the tables,
@@ -2581,6 +2577,36 @@ Ordinary strict modes remain accepted. The modes `ANSI_QUOTES` and
 `NO_BACKSLASH_ESCAPES` change how tokens are spelled and are outside this
 parsing-mode refusal; see [Session SQL modes](#a-session-without-a-strict-sql-mode).
 
+Every other mode is part of the routine or trigger. A function created
+without a strict mode returns 127 for a `TINYINT` value it cannot hold, and
+the same body created under the server's strict default fails with error
+1264. Ptah reads the mode each object holds, without `ANSI_QUOTES` and
+`NO_BACKSLASH_ESCAPES`, which decide only how the server reads the text. It
+compares the modes as sets, so `TRADITIONAL` and the modes it stands for, in
+any order or case, are one mode. A plan creates the object between the
+statements mysqldump writes around it:
+
+```sql
+SET @ptah_sql_mode = @@SESSION.sql_mode;
+SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION';
+CREATE FUNCTION `f_loose`() RETURNS tinyint DETERMINISTIC RETURN 200;
+SET SESSION sql_mode = @ptah_sql_mode;
+```
+
+A generated migration carries the same statements, so `ptah migrations up`
+creates the object under its mode, on any session. The down file creates a
+replaced or removed object under the mode the database held. An empty mode
+is written as `''`: the object then runs with no mode at all.
+
+A Go declaration states the mode with `sql_mode=` on `ptah:schema:function`,
+`ptah:schema:procedure` or `ptah:schema:trigger`; `sql_mode=""` is the empty
+mode. A declaration without `sql_mode` leaves the mode the server holds
+alone: the comparison ignores it, and an object created again for another
+change keeps it. A new object without one is created under the session's
+mode. A schema read from a database, as `--to` takes it, states the mode of
+each object. A SQL schema file states none: the `SET sql_mode` a dump writes
+before an object is not read as the object's mode.
+
 ## How trigger and routine bodies are read
 
 `information_schema` reports a trigger's or a routine's body rewritten. MySQL
@@ -2829,9 +2855,11 @@ stores the session's mode with the event too. An `ALTER PROCEDURE`, an `ALTER
 FUNCTION` and an `ALTER EVENT` without `DO` keep the mode the object has. A
 statement of the plan that stores the mode runs under the session's own mode,
 as mysqldump writes each body, and the strict mode is set again after it,
-whether the statement succeeds or fails. So a trigger keeps the mode the
-session had, and a later insert from the application's loose session runs the
-trigger as it would without the strict session.
+whether the statement succeeds or fails. So an object that states no mode
+keeps the mode the session had, and a later insert from the application's
+loose session runs such a trigger as it would without the strict session. An
+object that carries a mode is created under it; see
+[Stored program SQL modes](#stored-program-sql-modes).
 
 The window reads each statement by the rules of the session that sends it.
 The session's `sql_mode` decides whether a backslash escapes the next
