@@ -7,10 +7,12 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
+	"ptah.run/core/sqlext"
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mssql/mssqlrender"
 	"ptah.run/engine"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlpropertysource"
 )
 
 // mssqlPropertyProvider assembles the SQL Server extended property owner on
@@ -25,6 +27,7 @@ func mssqlPropertyProvider() engine.Provider {
 		ID:          mssqlproperty.Owner,
 		Annotations: []annotation.Extension{mssqlproperty.Annotations()},
 		HCL:         []hclext.Extension{mssqlproperty.HCL()},
+		SQL:         []sqlext.Extension{mssqlpropertysource.SQL()},
 		Selections:  []selectext.Extension{mssqlproperty.Selections()},
 		Codecs:      mssqlproperty.Codecs(),
 		Conversions: []engine.Conversion{{Target: target, Kinds: models, Service: mssqlproperty.ConvertService{}}},

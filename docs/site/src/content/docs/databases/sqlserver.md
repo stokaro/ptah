@@ -309,22 +309,18 @@ database-scoped property, the address that passes no level at all.
 object, so a YAML file could not have declared one, and a plan from it leaves
 the synonyms and the extended properties of the database alone.
 
-HCL and a Go schema — `//ptah:schema:synonym` and
-`//ptah:schema:extendedproperty` — can both declare the two objects and claim
-them, so silence in either is a request to remove. A `.sql` document claims
-synonyms the same way: one it leaves out is dropped.
+HCL, a Go schema — `//ptah:schema:synonym` and
+`//ptah:schema:extendedproperty` — and a `.sql` document can each declare the
+two objects and claim them, so silence in any of them is a request to remove.
 
-A `.sql` document cannot declare an extended property other than a comment.
-The reader takes `sp_addextendedproperty` with `@name = N'MS_Description'` on
-a schema, a table or a column as that object's comment, and refuses any other
-call, so the file `schema inspect --format sql` writes for a database with such
-a property does not read back:
-
-```text
-line 3, column 1: unsupported SQL statement: EXEC
-```
-
-Use `--format hcl` for that database; the HCL document carries both objects.
+A `.sql` document declares an extended property with `EXEC
+sp_addextendedproperty`, the statement `schema inspect --format sql` writes, so
+the file it writes for a database with such properties reads back. A call that
+names `MS_Description` on a schema, a table or a column is that object's
+comment. The reader takes the arguments by name, each a string literal, and
+refuses a call it cannot hold: an argument passed by position, a value that is
+not a string or is absent, and a property on an object other than the
+database, a schema, a table or a column of a table.
 
 ## Schemas
 
