@@ -162,7 +162,7 @@ func TestMySQLViewExpression_HappyPath(t *testing.T) {
 // minus does not reach alone, another count, a group an OR needs, a derived
 // table whose query reads the name the server gave a column, the last operand
 // of a derived table's expression, which is not a name the server gave it,
-// another window, another character set, and a number the qualifier walk must
+// the outer table's column in a correlated subquery, another window, another character set, and a number the qualifier walk must
 // not read as a name in front of a dot.
 func TestMySQLViewExpression_FailurePath(t *testing.T) {
 	for _, test := range []struct{ name, dialect, declared, held string }{
@@ -236,6 +236,11 @@ func TestMySQLViewExpression_FailurePath(t *testing.T) {
 			declared: "SELECT q.c FROM (SELECT a + 5 FROM t UNION ALL SELECT b FROM u) AS q (c)",
 			held: "select `q`.`c` AS `c` from (select `t`.`a` + 1 AS `a + 1` from `t` union all " +
 				"select `u`.`b` AS `b` from `u`) `q`(`c`)",
+		},
+		{
+			name: "a correlated count of the subquery's own column against the outer one", dialect: "mysql",
+			declared: "SELECT (SELECT COUNT(*) FROM u WHERE u.k = b) AS n FROM t",
+			held:     "select (select count(0) from `u` where (`u`.`k` = `t`.`b`)) AS `n` from `t`",
 		},
 		{
 			name: "a window of another order", dialect: "mariadb",

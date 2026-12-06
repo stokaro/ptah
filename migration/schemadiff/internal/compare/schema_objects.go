@@ -1078,7 +1078,7 @@ func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchem
 	// relation is the query: a readback of select u.id over the same join
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
-	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, quoting), dialect) ==
+	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect) ==
 		normalizeSQLBodyStrippingQualifiers(databaseBody, dialect, databaseSchema, kept)
 }
 
@@ -1167,9 +1167,8 @@ func normalizeSQLBodyStrippingQualifiers(
 	body, dialect, schema string,
 	kept keptQualifiers,
 ) string {
-	quoting := normalize.QuotingOf(dialect)
 	return canonicalizeNormalizedSQLBody(
-		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, kept, quoting),
+		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, kept, dialect),
 		dialect,
 	)
 }

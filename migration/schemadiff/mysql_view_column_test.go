@@ -82,6 +82,12 @@ func TestMySQLViewColumn_HappyPath(t *testing.T) {
 			mariadb:  "select `app2`.`t`.`id` AS `id` from `app2`.`t` where `app2`.`t`.`a` in (select `app2`.`u`.`b` from `app2`.`u`)",
 		},
 		{
+			name:     "a correlated subquery reading the outer table's column without its table",
+			declared: "SELECT (SELECT COUNT(*) FROM u WHERE u.b = d) AS n FROM t",
+			mysql:    "select (select count(0) from `app2`.`u` where (`app2`.`u`.`b` = `app2`.`t`.`d`)) AS `n` from `app2`.`t`",
+			mariadb:  "select (select count(0) from `app2`.`u` where `app2`.`u`.`b` = `app2`.`t`.`d`) AS `n` from `app2`.`t`",
+		},
+		{
 			name:     "a column of a derived table's column list without the table",
 			declared: "SELECT d.c, t.a FROM (SELECT 4) AS d (c) JOIN t ON t.id = c",
 			mysql: "select `d`.`c` AS `c`,`app2`.`t`.`a` AS `a` from ((select 4 AS `4`) `d` (`c`) " +
@@ -109,8 +115,10 @@ func TestMySQLViewColumn_HappyPath(t *testing.T) {
 // another declaration: the outer table's column in a subquery that has a
 // table holding the name, the column where the select list gives the name to
 // an expression, the right table's column of a USING list under a LEFT JOIN,
-// and the outer table's column where a derived table without a column list
-// holds the name.
+// the outer table's column where a derived table without a column list holds
+// the name, and a bare column a correlated subquery reads from its own table
+// against the outer table's column of the same name, which the stored body
+// keeps qualified.
 func TestMySQLViewColumn_FailurePath(t *testing.T) {
 	for _, test := range []struct{ name, dialect, declared, held string }{
 		{
@@ -133,6 +141,27 @@ func TestMySQLViewColumn_FailurePath(t *testing.T) {
 			name: "a derived table's column against the outer one", dialect: "mariadb",
 			declared: "SELECT t.a, (SELECT id FROM (SELECT 1 AS id) AS d) AS x FROM t",
 			held:     "select `app2`.`t`.`a` AS `a`,(select `app2`.`t`.`id` from (select 1 AS `id`) `d`) AS `x` from `app2`.`t`",
+		},
+		{
+			name: "a correlated count of the subquery's own column against the outer one", dialect: "mysql",
+			declared: "SELECT (SELECT COUNT(*) FROM u WHERE u.b = id) AS n FROM t",
+			held:     "select (select count(0) from `app2`.`u` where (`app2`.`u`.`b` = `app2`.`t`.`id`)) AS `n` from `app2`.`t`",
+		},
+		{
+			name: "a correlated count of a column both tables hold", dialect: "mariadb",
+			declared: "SELECT (SELECT COUNT(*) FROM u WHERE u.a = a) AS n FROM t",
+			held:     "select (select count(0) from `app2`.`u` where `app2`.`u`.`a` = `app2`.`t`.`a`) AS `n` from `app2`.`t`",
+		},
+		{
+			name: "a correlated count over a common table expression", dialect: "mysql",
+			declared: "WITH c AS (SELECT id, a FROM u) SELECT (SELECT COUNT(*) FROM c WHERE c.id = a) AS n FROM t",
+			held: "with `c` as (select `app2`.`u`.`id` AS `id`,`app2`.`u`.`a` AS `a` from `app2`.`u`) " +
+				"select (select count(0) from `c` where (`c`.`id` = `app2`.`t`.`a`)) AS `n` from `app2`.`t`",
+		},
+		{
+			name: "a correlated maximum of the subquery's own column against the outer one", dialect: "mariadb",
+			declared: "SELECT (SELECT MAX(u.id) FROM u WHERE u.b = id) AS n FROM t",
+			held:     "select (select max(`app2`.`u`.`id`) from `app2`.`u` where `app2`.`u`.`b` = `app2`.`t`.`id`) AS `n` from `app2`.`t`",
 		},
 	} {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {

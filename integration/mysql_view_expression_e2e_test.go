@@ -27,7 +27,8 @@ CREATE TABLE u (id int PRIMARY KEY, b int);
 // file again: a unary minus over its operand in parentheses
 // (stokaro/ptah#7082), a derived table's columns named by the server
 // (stokaro/ptah#7085), and COUNT(*), conditions in parentheses, EXTRACT,
-// SUBSTRING, CAST and a named window (stokaro/ptah#7059). The comparison
+// SUBSTRING, CAST and a named window (stokaro/ptah#7059), and a correlated
+// subquery that reads a column only the outer table holds. The comparison
 // reads each declaration as its stored form, so the second plan is empty, and
 // the views return what the declarations ask. Read as written, each of these
 // views is replaced on every apply.
@@ -50,6 +51,7 @@ CREATE SQL SECURITY INVOKER VIEW c4 AS SELECT id FROM t WHERE id IN (SELECT id F
 CREATE SQL SECURITY INVOKER VIEW f1 AS SELECT EXTRACT(YEAR FROM d) AS y, TRIM(LEADING 'x' FROM s) AS tr, POSITION('a' IN s) AS po, MID(s, 2, 3) AS m FROM t;
 CREATE SQL SECURITY INVOKER VIEW w1 AS SELECT id, ROW_NUMBER() OVER w AS rn FROM t WINDOW w AS (ORDER BY id);
 CREATE SQL SECURITY INVOKER VIEW w2 AS SELECT id, RANK() OVER (w ORDER BY id) AS r FROM t WINDOW w AS (PARTITION BY a);
+CREATE SQL SECURITY INVOKER VIEW k1 AS SELECT (SELECT COUNT(*) FROM u WHERE u.b = a) AS n FROM t;
 `), 0o600), qt.IsNil)
 			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 
@@ -69,8 +71,8 @@ CREATE SQL SECURITY INVOKER VIEW w2 AS SELECT id, RANK() OVER (w ORDER BY id) AS
 				"(SELECT CONCAT(c, e) FROM %[1]s.d2), (SELECT SUM(c) FROM %[1]s.d3), (SELECT SUM(n) FROM %[1]s.c1), "+
 				"(SELECT COUNT(*) FROM %[1]s.c2), (SELECT COUNT(*) FROM %[1]s.c3), (SELECT COUNT(*) FROM %[1]s.c4), "+
 				"(SELECT CONCAT(y, tr, po, m) FROM %[1]s.f1 WHERE y IS NOT NULL), (SELECT MAX(rn) FROM %[1]s.w1), "+
-				"(SELECT MAX(r) FROM %[1]s.w2))", database)).Scan(&rows), qt.IsNil)
-			c.Assert(rows, qt.Equals, "10 2 4 3x 3 2 2 2 0 2026abc2abc 2 2")
+				"(SELECT MAX(r) FROM %[1]s.w2), (SELECT SUM(n) FROM %[1]s.k1))", database)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, "10 2 4 3x 3 2 2 2 0 2026abc2abc 2 2 0")
 		})
 	}
 }
@@ -79,9 +81,11 @@ CREATE SQL SECURITY INVOKER VIEW w2 AS SELECT id, RANK() OVER (w ORDER BY id) AS
 // whose expressions the server rewrites, then a file that asks other values
 // in the same shapes: another negative number, a derived table of another
 // number, an AND under an OR against an OR grouped under an AND, a CAST to
-// another character set, and a derived table with a column list that adds
+// another character set, a derived table with a column list that adds
 // another number, whose last operand is not a name the server gave the
-// column. Each is another query, so the apply replaces the
+// column, and a correlated subquery that reads its own table's column where
+// the first file reads the outer table's. Each is another query, so the
+// apply replaces the
 // views and they return the values of the second file. Read alike, the apply
 // would report the schema synced and the views keep the values of the first.
 func TestSchemaApplyViewReplacesAnotherRewrittenExpressionE2E(t *testing.T) {
@@ -97,6 +101,7 @@ CREATE SQL SECURITY INVOKER VIEW d1 AS SELECT d.c FROM (SELECT 4) AS d (c);
 CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT id FROM t WHERE a > 1 OR a < 0 AND id < 5;
 CREATE SQL SECURITY INVOKER VIEW s1 AS SELECT CHARSET(CAST(s AS CHAR)) AS cs FROM t;
 CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT q.c FROM (SELECT a + 1 FROM t) AS q (c);
+CREATE SQL SECURITY INVOKER VIEW k1 AS SELECT (SELECT COUNT(*) FROM u WHERE u.b = t.id) AS n FROM t;
 `), 0o600), qt.IsNil)
 			after := filepath.Join(dir, "after.sql")
 			c.Assert(os.WriteFile(after, []byte(mysqlViewExpressionTables+`CREATE SQL SECURITY INVOKER VIEW n1 AS SELECT ABS(-4) AS b;
@@ -104,6 +109,7 @@ CREATE SQL SECURITY INVOKER VIEW d1 AS SELECT d.c FROM (SELECT 5) AS d (c);
 CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT id FROM t WHERE (a > 1 OR a < 0) AND id < 5;
 CREATE SQL SECURITY INVOKER VIEW s1 AS SELECT CHARSET(CAST(s AS CHAR CHARACTER SET latin1)) AS cs FROM t;
 CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT q.c FROM (SELECT a + 2 FROM t) AS q (c);
+CREATE SQL SECURITY INVOKER VIEW k1 AS SELECT (SELECT COUNT(*) FROM u WHERE u.b = id) AS n FROM t;
 `), 0o600), qt.IsNil)
 			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 
@@ -115,12 +121,14 @@ CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT q.c FROM (SELECT a + 2 FROM t) AS 
 			database := sqlident.Quote("mysql", name)
 			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, -1, NULL, 'x'), (9, 6, NULL, 'y')", database))
 			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.u VALUES (1, 9), (2, 9), (9, 1)", database))
+			c.Assert(err, qt.IsNil)
 			var rows string
 			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT CONCAT_WS(' ', "+
 				"(SELECT b FROM %[1]s.n1), (SELECT c FROM %[1]s.d1), (SELECT COUNT(*) FROM %[1]s.c1), (SELECT MAX(cs) FROM %[1]s.s1), "+
-				"(SELECT SUM(c) FROM %[1]s.d2))",
+				"(SELECT SUM(c) FROM %[1]s.d2), (SELECT SUM(n) FROM %[1]s.k1))",
 				database)).Scan(&rows), qt.IsNil)
-			c.Assert(rows, qt.Equals, "4 5 1 latin1 9")
+			c.Assert(rows, qt.Equals, "4 5 1 latin1 9 0")
 		})
 	}
 }

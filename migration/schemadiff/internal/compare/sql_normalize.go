@@ -97,11 +97,11 @@ func normalizeSQLCaseAndIdentifierQuotes(value string, quoting normalize.Quoting
 // object in " a" would lose a qualifier naming the other schema, and two
 // different bodies would compare equal. A schema of white space alone names
 // none.
-func stripSQLQualifiers(value, schema string, kept keptQualifiers, quoting normalize.Quoting) string {
+func stripSQLQualifiers(value, schema string, kept keptQualifiers, dialect string) string {
 	if strings.TrimSpace(schema) != "" {
-		value = stripMatchingSchemaQualifiers(value, schema, quoting)
+		value = stripMatchingSchemaQualifiers(value, schema, normalize.QuotingOf(dialect))
 	}
-	return stripSinglePartQualifiers(value, kept, quoting)
+	return stripSinglePartQualifiers(value, kept, dialect)
 }
 
 // stripMatchingSchemaQualifiers removes the object's own schema from the places
@@ -201,13 +201,17 @@ func walkSQLQualifiers(value string, quoting normalize.Quoting, keep func(start,
 //
 // A qualifier of a column a folded USING list joins is kept too, wherever it
 // stands: it says which relation's column a reference reads, and the two may
-// hold different values ([joinedColumns]).
-func stripSinglePartQualifiers(value string, kept keptQualifiers, quoting normalize.Quoting) string {
-	return walkSQLQualifiers(value, quoting, func(start, dot int, name string) bool {
+// hold different values ([joinedColumns]). So is a qualifier that reads a
+// relation of a query around the one it stands in, where the server qualifies
+// every column ([outerQualifiers]): without it, the column reads as one of
+// the query's own relations.
+func stripSinglePartQualifiers(value string, kept keptQualifiers, dialect string) string {
+	outer := outerQualifiers(value, dialect)
+	return walkSQLQualifiers(value, normalize.QuotingOf(dialect), func(start, dot int, name string) bool {
 		if !canStripSinglePartQualifier(value, start, dot) {
 			return true
 		}
-		if _, used := kept.authored[name]; used {
+		if _, used := kept.authored[name]; used || outer[start] {
 			return true
 		}
 		return kept.joined.keeps(name, identifierAt(value, dot+1))

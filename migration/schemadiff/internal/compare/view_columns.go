@@ -561,3 +561,53 @@ func (q queryBlocks) resolve(block int, name string) (string, bool) {
 	}
 	return "", false
 }
+
+// outerQualifiers answers the start of each qualifier of body, a normalized
+// view body, that names no relation of the query block it stands in and a
+// relation of a block that holds that block: an outer reference, as a
+// correlated subquery reads a column of the row around it. Where dialect's
+// descriptor does not state [descriptor.Comparison.ViewExpressionsRewritten],
+// it answers none.
+//
+// The qualifier is the query. MySQL 26.10 and MariaDB 12.3 store `SELECT
+// (SELECT COUNT(*) FROM u WHERE u.k = t.b) FROM t` with `t`.`b`, and `...
+// WHERE u.k = b` with `u`.`b`, as a bare column is read from the block's own
+// relations first. Taken off the stored body, t.b reads as the declared b,
+// and two views that count other rows compare equal; kept, a declared bare b
+// is read by [qualifyViewColumns], which qualifies it as the server does.
+func outerQualifiers(body, dialect string) map[int]bool {
+	if !comparisonOf(dialect).ViewExpressionsRewritten {
+		return nil
+	}
+	tokens := viewTokens(body, dialect)
+	blocks := readQueryBlocks(body, tokens, func(string) ([]string, bool) { return nil, false })
+	outer := make(map[int]bool)
+	for i := range tokens {
+		if blocks.named[i] || !isName(tokens, i) || !isOperator(tokens, i+1, ".") || isOperator(tokens, i-1, ".") {
+			continue
+		}
+		if blocks.readsOuter(blocks.of[i], strings.ToLower(unquotedName(tokens[i].Value))) {
+			outer[tokens[i].Start] = true
+		}
+	}
+	return outer
+}
+
+// readsOuter reports whether qualifier names no relation of block and a
+// relation of a block that holds it.
+func (q queryBlocks) readsOuter(block int, qualifier string) bool {
+	names := func(block int) bool {
+		return slices.ContainsFunc(q.blocks[block].relations, func(relation blockRelation) bool {
+			return relation.qualifier == qualifier
+		})
+	}
+	if names(block) {
+		return false
+	}
+	for current := q.blocks[block].parent; current >= 0; current = q.blocks[current].parent {
+		if names(current) {
+			return true
+		}
+	}
+	return false
+}
