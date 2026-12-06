@@ -124,56 +124,88 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 		if err != nil {
 			return append(cuts, compoundCuts(text, start, batch.end, dialect, options, 0)...)
 		}
-		next := batch.end
-		gap := start
-		pending := -1
-		// Once a statement needs the rest of the batch, scoped holds the
-		// cuts back, and held is the cut after the last statement, made where
-		// the piece ends.
-		scoped, held := false, transactSQLCut{end: -1}
-		for _, statement := range statements {
-			opens := statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema
-			if opens && held.end >= 0 {
-				cuts = append(cuts, held)
-				held.end = -1
-			}
-			if !scoped || opens {
-				cuts = append(cuts, semicolonCuts(text, gap, start+statement.Start, options)...)
-			}
-			if opens {
-				if pending >= 0 {
-					cuts = append(cuts, transactSQLCut{end: pending, semicolon: -1})
-				}
-				first := compoundCuts(text, start+statement.Start, batch.end, dialect, options, 1)
-				cuts = append(cuts, first...)
-				if len(first) > 0 {
-					next = first[0].end
-				}
-				gap = next
-				break
-			}
-			gap = start + statement.End
-			scoped = scoped || batchScoped(statement)
-			terminated := strings.HasSuffix(statement.SQL, ";")
-			switch {
-			case scoped && terminated:
-				held, pending = transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon}, -1
-			case !terminated:
-				held.end, pending = -1, gap
-			default:
-				cuts = append(cuts, transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon})
-				pending = -1
-			}
+		segment := transactSQLSegment{
+			text: text, start: start, end: batch.end, dialect: dialect, options: options,
+			gap: start, pending: -1, held: transactSQLCut{end: -1},
 		}
-		if held.end >= 0 {
-			cuts = append(cuts, held)
-		}
-		if gap < next {
-			cuts = append(cuts, semicolonCuts(text, gap, next, options)...)
-		}
-		start = next
+		var read []transactSQLCut
+		read, start = segment.cut(statements)
+		cuts = append(cuts, read...)
 	}
 	return cuts
+}
+
+// transactSQLSegment collects the cuts of the statements one read of
+// text[start:end] returns. gap is where the last statement ended, and pending
+// the end of a statement with no semicolon after it, which a statement that
+// opens its batch cuts after. Once a statement needs the rest of the batch,
+// scoped holds the cuts back, and held is the cut after the last statement,
+// made where the piece ends.
+type transactSQLSegment struct {
+	text       string
+	start, end int
+	dialect    string
+	options    lexer.Options
+	cuts       []transactSQLCut
+	gap        int
+	pending    int
+	scoped     bool
+	held       transactSQLCut
+}
+
+// cut returns the cuts of statements and where the segment ends: after the
+// first piece of a statement that must open its batch, or at the end of the
+// batch.
+func (s *transactSQLSegment) cut(statements []sqlserverbatch.Statement) ([]transactSQLCut, int) {
+	for _, statement := range statements {
+		if statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema {
+			return s.open(statement)
+		}
+		s.add(statement)
+	}
+	if s.held.end >= 0 {
+		s.cuts = append(s.cuts, s.held)
+	}
+	return append(s.cuts, semicolonCuts(s.text, s.gap, s.end, s.options)...), s.end
+}
+
+// add cuts before and after a statement that needs no batch of its own.
+func (s *transactSQLSegment) add(statement sqlserverbatch.Statement) {
+	if !s.scoped {
+		s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, s.start+statement.Start, s.options)...)
+	}
+	s.gap = s.start + statement.End
+	s.scoped = s.scoped || batchScoped(statement)
+	terminated := strings.HasSuffix(statement.SQL, ";")
+	after := transactSQLCut{end: s.gap, semicolon: s.gap - 1, keep: statement.KeepsSemicolon}
+	switch {
+	case s.scoped && terminated:
+		s.held, s.pending = after, -1
+	case !terminated:
+		s.held.end, s.pending = -1, s.gap
+	default:
+		s.cuts, s.pending = append(s.cuts, after), -1
+	}
+}
+
+// open cuts before a statement that must open its batch and after its first
+// piece, and returns the cuts and where that piece ends. The piece a scoped
+// statement holds ends here too.
+func (s *transactSQLSegment) open(statement sqlserverbatch.Statement) ([]transactSQLCut, int) {
+	at := s.start + statement.Start
+	if s.held.end >= 0 {
+		s.cuts = append(s.cuts, s.held)
+	}
+	s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, at, s.options)...)
+	if s.pending >= 0 {
+		s.cuts = append(s.cuts, transactSQLCut{end: s.pending, semicolon: -1})
+	}
+	first := compoundCuts(s.text, at, s.end, s.dialect, s.options, 1)
+	next := s.end
+	if len(first) > 0 {
+		next = first[0].end
+	}
+	return append(s.cuts, first...), next
 }
 
 // batchScoped reports whether statement needs the rest of its batch: it is a

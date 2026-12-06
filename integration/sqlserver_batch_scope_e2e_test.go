@@ -39,7 +39,7 @@ func TestSQLServerMigrationsUpKeepsABatchScopeE2E(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(sqlServerColumnTexts(c, target, "SELECT msg FROM dbo.log ORDER BY msg"), qt.DeepEquals, []string{"after-go", "declared"})
-	c.Assert(sqlServerColumnTexts(c, target, "SELECT msg FROM dbo.skipped"), qt.DeepEquals, []string{})
+	c.Assert(sqlServerColumnTexts(c, target, "SELECT msg FROM dbo.skipped"), qt.HasLen, 0)
 }
 
 // TestSQLServerMigrationsUpNamesAFailureInABatchScopeE2E runs a migration
@@ -61,7 +61,7 @@ func TestSQLServerMigrationsUpNamesAFailureInABatchScopeE2E(t *testing.T) {
 	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "Violation of PRIMARY KEY constraint")
 	c.Assert(applied.Stdout+applied.Stderr, qt.Contains,
 		"SQL: DECLARE @id int = 1;\nINSERT INTO dbo.log VALUES (@id);\nINSERT INTO dbo.log VALUES (@id)\n")
-	c.Assert(sqlServerColumnTexts(c, target, "SELECT name FROM sys.tables WHERE name = N'log'"), qt.DeepEquals, []string{})
+	c.Assert(sqlServerColumnTexts(c, target, "SELECT name FROM sys.tables WHERE name = N'log'"), qt.HasLen, 0)
 }
 
 // sqlServerColumnTexts runs query on the database rawURL names and returns
