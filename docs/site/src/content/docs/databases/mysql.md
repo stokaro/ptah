@@ -1452,6 +1452,16 @@ does, a comparison writes each column without a table with the declared table
 that holds it, read the way the server reads it: a table of the column's own
 query block, or failing that of the block around it.
 
+A table of a query block around the column's own is kept wherever the server
+stores it, as a correlated subquery that reads the outer row does. The server
+reads a column without a table from the subquery's own tables first, so
+`SELECT (SELECT COUNT(*) FROM u WHERE u.k = b) FROM t` is stored with
+`u.k = u.b` where `u` holds `b`, and `u.k = t.b` is another query. A view
+whose subquery's table gains a column of the name it reads without a table is
+replaced too: the server bound the column to the outer table when it created
+the view, and the same declaration created again reads the subquery's own
+column.
+
 The server stores some expressions in a spelling of its own too, and a
 comparison reads each the way the server stores it:
 
@@ -1470,7 +1480,9 @@ comparison reads each the way the server stores it:
 - A derived table with a column list, `FROM (SELECT 4) AS d (c)`, is stored
   with a name for each column of its query, ``(select 4 AS `4`) `d` (`c`)``.
   The list renames the columns, so those names are not compared, unless the
-  query reads one itself, as an `ORDER BY k` inside it does.
+  query reads one itself, as an `ORDER BY k` inside it does. Only a name
+  written after `AS` is left out: without `AS`, the last name of an
+  expression cannot be told apart from an operand, as the `1` of `a + 1`.
 - MariaDB writes a named window where `OVER` reads it and leaves the
   `WINDOW` clause out, while MySQL keeps the clause. A comparison reads both
   with the window written where `OVER` reads it.
@@ -1480,9 +1492,15 @@ every apply:
 
 - A `USING` list after another join, or a column written without its table
   next to one written with it, where a table the view reads is not declared
-  in the schema, or the column belongs to a common table expression or to a
-  derived table without a column list. Then the comparison cannot say which
-  table holds the column.
+  in the schema, two declared databases hold a table of its name, or the
+  column belongs to a common table expression or to a derived table without a
+  column list. Then the comparison cannot say which table holds the column.
+- A name given without `AS` to an expression of a derived table with a column
+  list, as in `FROM (SELECT a k FROM t) AS d (c)`.
+- An operand MySQL writes in parentheses outside a condition or a whole
+  select-list expression: each subtraction of a chain, `a - b - c` as
+  `((a - b) - c)`, and the operands of a `CASE`, as in
+  `sum((case when (a > 1) then (b - x) else 0 end))`.
 - A select list that names another expression after a column of the `USING`
   list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
   `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There
