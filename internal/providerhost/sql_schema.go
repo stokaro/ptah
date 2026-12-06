@@ -28,6 +28,9 @@ func (h *Host) sqlExtensions() []sqlext.Extension {
 	for _, engine := range h.description.GetEngines() {
 		declaration := engine.GetSqlSchema()
 		if declaration.GetMode() != protocol.SQLSchemaDeclaration_DOCUMENT {
+			if extension, claims := h.sqlStatementExtension(engine); claims {
+				result = append(result, extension)
+			}
 			extension, claims := h.tableClauseExtension(engine)
 			facts := statementFacts(engine)
 			if !claims && facts == (sqlext.StatementFacts{}) {
@@ -224,13 +227,15 @@ func schemaPosition(position *protocol.SourcePosition) providerdiagnostic.Schema
 // negotiated contract a plan binds: who reads the text, and which header kinds
 // reach the provider as limits on its claim.
 type sqlSchemaIdentity struct {
-	Mode        string   `json:"mode"`
-	HeaderKinds []string `json:"header_kinds,omitempty"`
+	Mode        string                        `json:"mode"`
+	HeaderKinds []string                      `json:"header_kinds,omitempty"`
+	Statements  []*protocol.SQLStatementClaim `json:"statements,omitempty"`
 }
 
 func sqlSchemaIdentityOf(declaration *protocol.SQLSchemaDeclaration) *sqlSchemaIdentity {
 	if declaration == nil {
 		return nil
 	}
-	return &sqlSchemaIdentity{Mode: declaration.GetMode().String(), HeaderKinds: featureSet(declaration.GetHeaderKinds())}
+	return &sqlSchemaIdentity{Mode: declaration.GetMode().String(), HeaderKinds: featureSet(declaration.GetHeaderKinds()),
+		Statements: declaration.GetStatements()}
 }

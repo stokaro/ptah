@@ -20,6 +20,25 @@ type UnknownStatementError struct {
 	text string
 }
 
+// MayClaimSQLDeclaration reports opening words available to an external
+// provider's standalone declaration. CREATE may name an object outside the
+// shared grammar's object kinds. A PRAGMA claim must name one specific pragma.
+func MayClaimSQLDeclaration(words []string) bool {
+	if len(words) < 2 {
+		return false
+	}
+	switch words[0] {
+	case "PRAGMA":
+		return len(words) == 2
+	case "CREATE":
+		if len(words) >= 4 && words[1] == "OR" && words[2] == "REPLACE" {
+			return !slices.Contains(objectKinds, words[3])
+		}
+		return !slices.Contains(objectKinds, words[1])
+	}
+	return false
+}
+
 func (e *UnknownStatementError) Error() string { return e.text }
 
 // refuseHead is the refusal of a statement whose opening words this reading does not
