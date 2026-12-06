@@ -420,6 +420,23 @@ func TestReadClickHouseReplacedTable_HappyPath(t *testing.T) {
 	}
 }
 
+// TestReadClickHouseReplacedTable_FailurePath holds a table created under the
+// name of the view that replaced a table. ClickHouse 26.11 answers
+// TABLE_ALREADY_EXISTS: the name is the view's.
+func TestReadClickHouseReplacedTable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	database, err := readFolded(c, platform.ClickHouse,
+		"CREATE TABLE r1 (id Int32) ENGINE = MergeTree ORDER BY id;\n"+
+			"CREATE OR REPLACE VIEW r1 AS SELECT 1 AS x;\n"+
+			"CREATE TABLE r1 (id Int32) ENGINE = MergeTree ORDER BY id;",
+		catalog.NameFoldingUnknown)
+
+	c.Assert(err, qt.ErrorIs, sqlschema.ErrNameInUse)
+	c.Assert(err, qt.ErrorMatches, `.*table "r1" in the default schema takes the name of view "r1".*`)
+	c.Assert(database.Views, qt.HasLen, 0)
+}
+
 // TestReadClickHouseReplacedTable_AcrossFiles replaces, in the second file of
 // a schema directory, the table the first file creates.
 func TestReadClickHouseReplacedTable_AcrossFiles(t *testing.T) {
