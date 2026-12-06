@@ -676,7 +676,7 @@ func spelling(tokens []lexer.Token, span tokenRange) string {
 // a block, and that of a window where the descriptor states
 // [descriptor.Comparison.WindowOrderReadsSelectAliases], the places a bare
 // name reads a given name before a column ([aliasReading.readsSelectAlias]); see
-// [queryBlocks.orderName] for the name an item reads. The ORDER BY of a whole
+// [orderNames.of] for the name an item reads. The ORDER BY of a whole
 // UNION reads the names of its result and is left as written.
 //
 // Both servers store an ORDER BY item that names an expression of the select
@@ -691,37 +691,63 @@ func orderByGivenNames(body, dialect string) string {
 	tokens := viewTokens(body, dialect)
 	blocks := readQueryBlocks(body, tokens, func(string) ([]string, bool) { return nil, false })
 	reading := aliasReading{contexts: aliasContexts(tokens), windowOrder: comparison.WindowOrderReadsSelectAliases}
+	names := make(map[int]orderNames)
 	var edits []bodyEdit
 	for i := 1; i < len(tokens); i++ {
 		if blocks.named[i] || !isWord(tokens, i-1, "by") && !isOperator(tokens, i-1, ",") || !reading.orders(i-1) {
 			continue
 		}
+		block := blocks.of[i]
+		if _, read := names[block]; !read {
+			names[block] = blocks.orderNames(tokens, block)
+		}
 		item := tokenRange{start: i, end: orderItemEnd(tokens, i)}
-		if name, ok := blocks.orderName(tokens, blocks.of[i], spelling(tokens, item)); ok {
+		if name, ok := names[block].of(spelling(tokens, item)); ok {
 			edits = append(edits, bodyEdit{start: tokens[item.start].Start, end: tokens[item.end-1].End, text: name})
 		}
 	}
 	return applyEdits(body, edits)
 }
 
-// orderName answers the name an ORDER BY item of block reads, spelled as the
-// select list writes it, where the item spells written: the name itself where
-// the select list gives it, in parentheses or not, and otherwise the first
-// name the select list gives the expression the item spells. Both servers
-// read ORDER BY (k) beside a AS k as the name. A name given to another
-// expression than one the item spells is what the item reads, so `a` beside
-// `a AS id, s AS a` reads the name given to s.
-func (q queryBlocks) orderName(tokens []lexer.Token, block int, written string) (string, bool) {
+// orderNames is what an ORDER BY item of one query block reads among the
+// names its select list gives, each spelled as the select list writes it: by
+// each given name, and by the spelling of each expression given a name, the
+// first name given to it. It is read once for a block, so a body of n select
+// items and n ORDER BY items spells each expression once rather than n times.
+type orderNames struct {
+	names       map[string]string
+	expressions map[string]string
+}
+
+// orderNames reads the [orderNames] of block.
+func (q queryBlocks) orderNames(tokens []lexer.Token, block int) orderNames {
 	given := q.blocks[block].given
-	if at := slices.IndexFunc(given, func(given givenName) bool { return given.name == written }); at >= 0 {
-		return tokens[given[at].at].Value, true
-	}
+	names := orderNames{names: make(map[string]string, len(given)), expressions: make(map[string]string, len(given))}
 	for _, name := range given {
-		if spelling(tokens, name.expression) == written {
-			return tokens[name.at].Value, true
+		written := tokens[name.at].Value
+		if _, ok := names.names[name.name]; !ok {
+			names.names[name.name] = written
+		}
+		spelled := spelling(tokens, name.expression)
+		if _, ok := names.expressions[spelled]; !ok {
+			names.expressions[spelled] = written
 		}
 	}
-	return "", false
+	return names
+}
+
+// of answers the name an ORDER BY item that spells written reads: the name
+// itself where the select list gives it, in parentheses or not, and otherwise
+// the first name the select list gives the expression the item spells. Both
+// servers read ORDER BY (k) beside a AS k as the name. A name given to
+// another expression than one the item spells is what the item reads, so `a`
+// beside `a AS id, s AS a` reads the name given to s.
+func (n orderNames) of(written string) (string, bool) {
+	if name, ok := n.names[written]; ok {
+		return name, true
+	}
+	name, ok := n.expressions[written]
+	return name, ok
 }
 
 // orderItemEnd answers the index after the ORDER BY item that starts at

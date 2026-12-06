@@ -21,7 +21,10 @@ import (
 // 1000 SUBSTRING calls and 1000 select items in parentheses. The folds read
 // a body in passes, each one reading of the body, and a body takes as many
 // passes as its rewrites nest deep, so the cost grows with the size of the
-// body rather than with its square.
+// body rather than with its square. A view of 1000 differences ordered by
+// the name of each, held as MariaDB 12.3 stores it with each difference in
+// the ORDER BY, measures the reading of an ORDER BY item as the name the
+// select list gives its expression, which spells each expression once.
 //
 // Each held body is the spelling MySQL 26.10 or MariaDB 12.3 stores for one
 // item of the shape, repeated. modified is the number of views the comparison
@@ -30,6 +33,7 @@ import (
 func BenchmarkMySQLViewComparison(b *testing.B) {
 	for _, shape := range []struct {
 		name, dialect, declared, held string
+		declaredOrder, heldOrder      string
 		count, modified               int
 	}{
 		{
@@ -52,12 +56,19 @@ func BenchmarkMySQLViewComparison(b *testing.B) {
 			declared: "(a) AS c%[1]d",
 			held:     "`t`.`a` AS `c%[1]d`",
 		},
+		{
+			name: "ordered by given names", dialect: "mariadb", count: 1000,
+			declared:      "a - %[1]d AS c%[1]d",
+			held:          "`t`.`a` - %[1]d AS `c%[1]d`",
+			declaredOrder: " ORDER BY " + repeatedItems("c%[1]d", 1000, ", "),
+			heldOrder:     " order by " + repeatedItems("`t`.`a` - %[1]d", 1000, ","),
+		},
 	} {
 		b.Run(shape.name, func(b *testing.B) {
 			c := qt.New(b)
 			desired, held := mysqlBenchmarkViewBodies(
-				"SELECT "+repeatedItems(shape.declared, shape.count, ", ")+" FROM t",
-				"select "+repeatedItems(shape.held, shape.count, ",")+" from `t`",
+				"SELECT "+repeatedItems(shape.declared, shape.count, ", ")+" FROM t"+shape.declaredOrder,
+				"select "+repeatedItems(shape.held, shape.count, ",")+" from `t`"+shape.heldOrder,
 			)
 			options := mysqlLocalOptions(shape.dialect)
 			engine := must.Must(builtin.New())
