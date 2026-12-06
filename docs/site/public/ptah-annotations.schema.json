@@ -1216,7 +1216,7 @@
               "type": "string"
             },
             "data_access": {
-              "description": "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA, on an IMMUTABLE function; a server with binary logging refuses it beside NOT DETERMINISTIC. Omitted means the one the volatility implies.",
+              "description": "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA; on a function, only when IMMUTABLE. Omitted means the one the volatility implies.",
               "type": "string"
             },
             "dialects": {

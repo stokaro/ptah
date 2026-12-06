@@ -746,7 +746,7 @@ Declares a database function.
 | --- | --- | --- |
 | `body` | No | Function body SQL. |
 | `comment` | No | Function comment. |
-| `data_access` | No | SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA, on an IMMUTABLE function; a server with binary logging refuses it beside NOT DETERMINISTIC. Omitted means the one the volatility implies. |
+| `data_access` | No | SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA; on a function, only when IMMUTABLE. Omitted means the one the volatility implies. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
 | `language` | No | Function language. Omitted means the target's own: plpgsql on PostgreSQL, SQL on MySQL, MariaDB and SQL Server, PL/SQL on Oracle. |
 | `leakproof` | No | Marks the function `LEAKPROOF`. Exactly `true` or `false`; bare form allowed. |
