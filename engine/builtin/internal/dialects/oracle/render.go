@@ -69,12 +69,13 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	// NOT NULL follows DEFAULT in Oracle's column grammar, unlike the
 	// PostgreSQL ordering the other renderers here write.
 	//
-	// A primary-key column is written NOT NULL whatever its flag says. Oracle
-	// derives the constraint either way, so this changes no schema; what it
-	// changes is the statement a key column produces when the declaration
-	// leaves Nullable set, which every renderer here is required to keep
-	// non-nullable.
-	if !column.Nullable || column.Primary {
+	// A primary-key column is left to its key, whatever its flag says. The key
+	// makes the column NOT NULL by itself, and an inline NOT NULL beside it is
+	// a constraint of its own: measured on 23.26, `id NUMBER NOT NULL PRIMARY
+	// KEY` holds the key and a check named by the server, where `id NUMBER
+	// PRIMARY KEY` holds the key alone. The model does not tell the two
+	// declarations apart, so both are written as the second.
+	if !column.Nullable && !column.Primary {
 		parts = append(parts, "NOT NULL")
 	}
 	if column.Primary {

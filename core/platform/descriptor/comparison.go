@@ -243,6 +243,14 @@ type Comparison struct {
 	// unless the table's shape says otherwise, so a key does not imply NOT
 	// NULL.
 	PrimaryKeyNullable bool `json:"primary_key_nullable,omitempty"`
+	// KeyOwnsNotNull reports that a primary key makes its columns NOT NULL
+	// without a constraint of their own, and that a NOT NULL a key column
+	// states is a second constraint, which dropping the key leaves in place.
+	// A plan that makes a nullable column the key then leaves the NOT NULL to
+	// the key, and the rollback of that plan leaves the column's nullability
+	// to the key's removal. Without it a plan states the NOT NULL before the
+	// key is added.
+	KeyOwnsNotNull bool `json:"key_owns_not_null,omitempty"`
 	// RowidTables reports that a table has a rowid, whose alias and whose
 	// STRICT and WITHOUT ROWID shapes decide a key column's nullability as
 	// internal/sqlitekey measures it.

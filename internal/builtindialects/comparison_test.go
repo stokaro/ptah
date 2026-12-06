@@ -153,6 +153,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			// read carries the key the server named only on the column.
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			GeneratedKeyIsColumnFlag:       true,
+			KeyOwnsNotNull:                 true,
 			RoutineNamesFold:               true,
 			ArgumentModeAfterName:          true,
 			MapsDeclaredTypes:              true,
