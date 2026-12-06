@@ -507,7 +507,7 @@ func TestVisitNode_CreateFunctionKeepsTheDataAccessTheTargetAccepts(t *testing.T
 			want: "CREATE FUNCTION `app`.`fn`() RETURNS int NOT DETERMINISTIC CONTAINS SQL RETURN 1;\n"},
 		{name: "not known to be accepted",
 			want: "-- WARNING: function `app`.`fn` is created READS SQL DATA, not NOT DETERMINISTIC CONTAINS SQL: " +
-				"CREATE FUNCTION refuses that data access with Error 1418 unless log_bin is off or " +
+				"CREATE FUNCTION and ALTER FUNCTION refuse that data access with Error 1418 unless log_bin is off or " +
 				"log_bin_trust_function_creators is on, and this target is not known to allow it.\n" +
 				"CREATE FUNCTION `app`.`fn`() RETURNS int READS SQL DATA RETURN 1;\n",
 			wantOmissions: []renderdiag.Omission{{
@@ -534,6 +534,125 @@ func TestVisitNode_CreateFunctionKeepsTheDataAccessTheTargetAccepts(t *testing.T
 				c.Assert(err, qt.IsNil)
 				c.Check(r.Output(), qt.Equals, test.want)
 				c.Check(sink.Omissions(), qt.DeepEquals, test.wantOmissions)
+			})
+		}
+	}
+}
+
+// TestVisitNode_AlterCharacteristicsHappyPath writes a routine that differs
+// only in characteristics as ALTER FUNCTION or ALTER PROCEDURE, with its data
+// access, its security and its comment, and with no body, no deterministic
+// flag and no sql_mode around it. A NOT DETERMINISTIC function not known to
+// be accepted with CONTAINS SQL is altered READS SQL DATA, with the warning
+// CREATE FUNCTION gets: ALTER FUNCTION refuses the cell with Error 1418 too,
+// measured on MySQL 26.10 and MariaDB 12.3.
+func TestVisitNode_AlterCharacteristicsHappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		unchecked bool
+		node      *ast.CreateFunctionNode
+		want      string
+	}{
+		{
+			name: "a procedure's data access and comment",
+			node: &ast.CreateFunctionNode{
+				Name: "p", Kind: "procedure", Volatility: "VOLATILE", DataAccess: "MODIFIES SQL DATA",
+				Security: "DEFINER", Description: "writes it's rows", SQLMode: new("NO_ENGINE_SUBSTITUTION"),
+				Body: "BEGIN UPDATE t SET n = 1; END", AlterCharacteristics: true,
+			},
+			want: "ALTER PROCEDURE `p` MODIFIES SQL DATA SQL SECURITY DEFINER COMMENT 'writes it''s rows';\n",
+		},
+		{
+			name: "a function that states no security or comment",
+			node: &ast.CreateFunctionNode{
+				Name: "app.f", Kind: "function", Returns: "int", Volatility: "IMMUTABLE", DataAccess: "NO SQL",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			want: "ALTER FUNCTION `app`.`f` NO SQL COMMENT '';\n",
+		},
+		{
+			name: "the data access a volatility implies",
+			node: &ast.CreateFunctionNode{
+				Name: "f", Kind: "function", Returns: "int", Volatility: "VOLATILE", Security: "INVOKER",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			want: "ALTER FUNCTION `f` READS SQL DATA SQL SECURITY INVOKER COMMENT '';\n",
+		},
+		{
+			name: "a data access the target accepts",
+			node: &ast.CreateFunctionNode{
+				Name: "f", Kind: "function", Returns: "int", Volatility: "VOLATILE", DataAccess: "CONTAINS SQL",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			unchecked: true,
+			want:      "ALTER FUNCTION `f` CONTAINS SQL COMMENT '';\n",
+		},
+		{
+			name: "a data access the target is not known to accept",
+			node: &ast.CreateFunctionNode{
+				Name: "f", Kind: "function", Returns: "int", Volatility: "VOLATILE", DataAccess: "CONTAINS SQL",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			want: "-- WARNING: function `f` is altered READS SQL DATA, not NOT DETERMINISTIC CONTAINS SQL: " +
+				"CREATE FUNCTION and ALTER FUNCTION refuse that data access with Error 1418 unless log_bin is off or " +
+				"log_bin_trust_function_creators is on, and this target is not known to allow it.\n" +
+				"ALTER FUNCTION `f` READS SQL DATA COMMENT '';\n",
+		},
+	}
+
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				caps := capability.ForDialect(dialect).With(capability.UncheckedFunctionDataAccess, test.unchecked)
+				r := mysqllike.NewWithCapabilities(dialect, &bufwriter.Writer{}, caps)
+
+				err := r.VisitNode(test.node)
+
+				c.Assert(err, qt.IsNil)
+				c.Check(r.Output(), qt.Equals, test.want)
+			})
+		}
+	}
+}
+
+// TestVisitNode_AlterCharacteristicsFailurePath refuses, before anything is
+// written, a characteristic the ALTER cannot write, as the CREATE refuses it.
+func TestVisitNode_AlterCharacteristicsFailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		node *ast.CreateFunctionNode
+		want string
+	}{
+		{
+			name: "a STABLE routine with another data access",
+			node: &ast.CreateFunctionNode{
+				Name: "f", Kind: "function", Returns: "int", Volatility: "STABLE", DataAccess: "READS SQL DATA",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			want: "cannot state READS SQL DATA",
+		},
+		{
+			name: "an unknown security mode",
+			node: &ast.CreateFunctionNode{
+				Name: "f", Kind: "function", Returns: "int", Volatility: "IMMUTABLE", Security: "OWNER",
+				Body: "RETURN 1", AlterCharacteristics: true,
+			},
+			want: "unknown function security mode",
+		},
+	}
+
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				r := newRenderer(dialect)
+
+				err := r.VisitNode(test.node)
+
+				c.Assert(err, qt.IsNotNil)
+				c.Check(err.Error(), qt.Contains, test.want)
+				c.Check(r.Output(), qt.Equals, "")
 			})
 		}
 	}

@@ -313,6 +313,67 @@ func WrittenDataAccess(kind, volatility, access string, caps capability.Capabili
 	return "", kept
 }
 
+// Characteristic changes a routine comparison reports that ALTER FUNCTION and
+// ALTER PROCEDURE make in place on MySQL and MariaDB.
+const (
+	DataAccessChange = "data_access"
+	SecurityChange   = "security"
+	CommentChange    = "comment"
+)
+
+// AltersInPlace reports whether a routine whose comparison reports changes,
+// declared with security, is changed by ALTER FUNCTION or ALTER PROCEDURE
+// rather than dropped and created again: every change is its data access, its
+// SQL SECURITY or its COMMENT, and a changed security names DEFINER or
+// INVOKER. Any other change, such as the body, the parameters, the return
+// type, the deterministic flag or the sql_mode, needs a CREATE.
+//
+// The ALTER keeps what a CREATE would reset: the definer, the grants on the
+// routine and the sql_mode it was created under. The MySQL-family planner
+// writes the ALTER exactly where this answers true, and the comparison's
+// definer guard lets the change through for the same answer, so the two
+// cannot disagree about a routine.
+func AltersInPlace(changes map[string]string, security string) bool {
+	if len(changes) == 0 {
+		return false
+	}
+	for change := range changes {
+		switch change {
+		case DataAccessChange, CommentChange:
+		case SecurityChange:
+			if clause, err := SecurityClause(security); err != nil || clause == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// AlteredDataAccess is the data access characteristic an ALTER FUNCTION or
+// ALTER PROCEDURE writes for a routine of kind and volatility whose data
+// access is dataAccess, on a target with caps: the one [Characteristics]
+// writes into the routine's CREATE, and the one the volatility implies where
+// that writes none. ALTER FUNCTION refuses NOT DETERMINISTIC CONTAINS SQL and
+// NOT DETERMINISTIC MODIFIES SQL DATA with Error 1418 as CREATE FUNCTION
+// does, measured on MySQL 26.10 and MariaDB 12.3 with binary logging on, so
+// [WrittenDataAccess] decides both. A pair [Characteristics] refuses is
+// refused here too.
+func AlteredDataAccess(kind, volatility, dataAccess string, caps capability.Capabilities) (string, error) {
+	if _, err := Characteristics(kind, volatility, dataAccess, caps); err != nil {
+		return "", err
+	}
+	if written, _ := WrittenDataAccess(kind, volatility, dataAccess, caps); written != "" {
+		return written, nil
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(volatility))
+	if normalized == "" {
+		normalized = Volatile
+	}
+	return impliedDataAccess[normalized], nil
+}
+
 // Characteristics returns the characteristic clause for a routine of kind
 // ("function" or "procedure") and volatility whose data access is dataAccess,
 // as [KeptDataAccess] reads it, on a target with caps. An empty data access,

@@ -263,6 +263,18 @@ func (p *Planner) planFunctions(result []ast.Node, diff *difftypes.SchemaDiff) [
 		if moved {
 			node = modelast.FromFunction(replacement)
 		}
+		// A change confined to the characteristics an ALTER sets is made in
+		// place. Dropped and created again, the routine takes the connected
+		// account as its definer and loses its grants, and the definer guard
+		// refuses a DEFINER routine another account owns.
+		if p.altersRoutine(fnDiff) {
+			node.AlterCharacteristics = true
+			if p.describes() {
+				node.SetComment(fmt.Sprintf("Alter %s %s: %s", routineWord(fn), fn.Name, changes))
+			}
+			result = append(result, node)
+			continue
+		}
 		if p.describes() {
 			node.SetComment(fmt.Sprintf("Modify %s %s: %s", routineWord(fn), fn.Name, changes))
 		}
@@ -337,8 +349,29 @@ func (p *Planner) replacesRoutine(change difftypes.FunctionDiff) bool {
 	return p.capabilities().Has(capability.Functions) &&
 		change.Desired.Name != "" &&
 		p.runsRoutineLanguage(change.Desired.Language) &&
-		!replaceRoutineWithoutDrop.Get(p.targetDialect())
+		!replaceRoutineWithoutDrop.Get(p.targetDialect()) &&
+		!p.altersRoutine(change)
 }
+
+// altersRoutine reports whether the plan changes a changed routine in place,
+// by ALTER FUNCTION or ALTER PROCEDURE: the target's routine grammar is the
+// MySQL family's, and every change is a characteristic such a statement sets
+// ([mysqlroutine.AltersInPlace]). [Planner.planFunctions] writes the ALTER
+// then, and [Planner.replacesRoutine] answers false for it.
+func (p *Planner) altersRoutine(change difftypes.FunctionDiff) bool {
+	return p.capabilities().Has(capability.Functions) &&
+		change.Desired.Name != "" &&
+		p.runsRoutineLanguage(change.Desired.Language) &&
+		altersRoutineCharacteristics.Get(p.targetDialect()) &&
+		mysqlroutine.AltersInPlace(change.Changes, change.Desired.Security)
+}
+
+// altersRoutineCharacteristics is whether the dialect writes routines in the
+// MySQL family's compound-statement grammar, whose ALTER FUNCTION and ALTER
+// PROCEDURE set the data access, SQL SECURITY and COMMENT in place.
+var altersRoutineCharacteristics = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Grammar.Routines.Body == descriptor.RoutineCompoundStatement
+})
 
 // replaceRoutineWithoutDrop keeps the statement choice and the grant
 // preservation choice on the same descriptor fact.
