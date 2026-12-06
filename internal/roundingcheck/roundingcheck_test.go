@@ -211,65 +211,6 @@ func TestChecked_FailurePath(t *testing.T) {
 	}
 }
 
-// TestRollback_HappyPath writes the comment and the check [roundingcheck.Checked]
-// writes for a change this build can read, and a note in place of the check for
-// one it cannot: a change the comparison marked unread, and a change on an engine
-// with no descriptor, which a provider's engine is. The note names the loss the
-// comparison read, so a widening's rollback on a provider says that it holds
-// fewer values rather than that it keeps fewer digits.
-func TestRollback_HappyPath(t *testing.T) {
-	tests := []struct {
-		name    string
-		dialect string
-		change  roundingscan.Change
-		want    string
-	}{
-		{"a change the build reads", "postgres", prices,
-			`-- column "amount" of table "public.prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer ` +
-				`digits after the point; the check refuses the migration while a row holds a value the server would round or cut
--- +ptah check kind=rounded-values name="public.prices.amount" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ` +
-				`""public"".""prices"" WHERE CAST(""amount"" AS numeric) IS DISTINCT FROM CAST(""amount"" AS numeric(8,1))) ` +
-				`THEN 0 ELSE 1 END"
-`},
-		{"a change the comparison marked unread", "postgres",
-			roundingscan.Change{Table: "public.prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)", Unread: true},
-			`-- column "amount" of table "public.prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer ` +
-				`digits after the point; this build cannot read the values of such a change on postgres, so no check reads ` +
-				`the rows and the server rounds or cuts each value to the new digits
-`},
-		{"a narrower integer on a provider's engine", "example-provider",
-			roundingscan.Change{Table: "prices", Column: "id", HeldType: "Int64", DeclaredType: "Int32"},
-			`-- column "id" of table "prices" goes from Int64 to Int32, which holds fewer values than the type the column ` +
-				`holds; this build cannot read the values of such a change on example-provider, so no check reads the rows ` +
-				`and the server stores each value outside the range of the new type as another value
-`},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			block, err := roundingcheck.Rollback(test.dialect, []roundingscan.Change{test.change})
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(block, qt.Equals, test.want)
-		})
-	}
-}
-
-// TestRollback_FailurePath refuses a change whose check cannot be written as one
-// directive line, as [roundingcheck.Checked] does: a note is only for a change
-// the build cannot read.
-func TestRollback_FailurePath(t *testing.T) {
-	c := qt.New(t)
-
-	block, err := roundingcheck.Rollback("postgres", []roundingscan.Change{
-		{Table: "prices", Column: "amount\nDROP TABLE prices;", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
-	})
-
-	c.Assert(err, qt.ErrorMatches, `write the check of column "amount\\nDROP TABLE prices;" of table "prices": a \+ptah check directive is one line, .*`)
-	c.Assert(block, qt.Equals, "")
-}
-
 // TestAllowed_HappyPath writes the note a file generated with the rounding allowed
 // carries in place of each check, and no directive.
 func TestAllowed_HappyPath(t *testing.T) {

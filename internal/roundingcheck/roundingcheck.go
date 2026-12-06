@@ -39,65 +39,29 @@ import (
 func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 	var block strings.Builder
 	for _, change := range changes {
-		if err := writeCheck(&block, dialect, change); err != nil {
+		assertion, err := roundingscan.Assertion(dialect, change)
+		if err != nil {
 			return "", err
 		}
+		words := roundingscan.WordingOf(dialect, change)
+		kind := migrator.CheckKindRoundedValues
+		if words.Zone {
+			kind = migrator.CheckKindTimeZoneLoss
+		}
+		directive, err := migrator.Check{
+			Kind:   kind,
+			Name:   Name(change),
+			Assert: assertion,
+		}.Directive()
+		if err != nil {
+			return "", fmt.Errorf("write the check of %s: %w", column(change), err)
+		}
+		writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which %s; the check refuses the migration while %s",
+			column(change), change.HeldType, change.DeclaredType, words.Loss, words.Refused))
+		block.WriteString(directive)
+		block.WriteByte('\n')
 	}
 	return block.String(), nil
-}
-
-// Rollback is the text a down file for dialect carries before its statements
-// for changes: the comment and the check [Checked] writes for each change whose
-// values this build can read on dialect ([roundingscan.Check]), and for any
-// other change a comment saying that no check reads the rows. It never refuses
-// a change. A down file returns a column to the type it held before the up file
-// ran, so a rollback this build cannot guard must not stop the up file from
-// being written: a widening on an engine whose values the build cannot read,
-// which a provider's engine is, would otherwise need --allow-value-rounding
-// although the up file changes no value. The comment names what the rollback
-// takes from a value, so the file says what running it risks.
-func Rollback(dialect string, changes []roundingscan.Change) (string, error) {
-	var block strings.Builder
-	for _, change := range changes {
-		if roundingscan.Check(dialect, change) != nil {
-			words := roundingscan.WordingOf(dialect, change)
-			writeLine(&block, fmt.Sprintf("%s goes from %s to %s, which %s; this build cannot read the values of "+
-				"such a change on %s, so no check reads the rows and the server %s",
-				column(change), change.HeldType, change.DeclaredType, words.Loss, dialect, words.Result))
-			continue
-		}
-		if err := writeCheck(&block, dialect, change); err != nil {
-			return "", err
-		}
-	}
-	return block.String(), nil
-}
-
-// writeCheck writes to block the comment and the check [Checked] writes for
-// change, and refuses a change [roundingscan.Assertion] refuses.
-func writeCheck(block *strings.Builder, dialect string, change roundingscan.Change) error {
-	assertion, err := roundingscan.Assertion(dialect, change)
-	if err != nil {
-		return err
-	}
-	words := roundingscan.WordingOf(dialect, change)
-	kind := migrator.CheckKindRoundedValues
-	if words.Zone {
-		kind = migrator.CheckKindTimeZoneLoss
-	}
-	directive, err := migrator.Check{
-		Kind:   kind,
-		Name:   Name(change),
-		Assert: assertion,
-	}.Directive()
-	if err != nil {
-		return fmt.Errorf("write the check of %s: %w", column(change), err)
-	}
-	writeLine(block, fmt.Sprintf("%s goes from %s to %s, which %s; the check refuses the migration while %s",
-		column(change), change.HeldType, change.DeclaredType, words.Loss, words.Refused))
-	block.WriteString(directive)
-	block.WriteByte('\n')
-	return nil
 }
 
 // Allowed is the text a migration file for dialect carries before its

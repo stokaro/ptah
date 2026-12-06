@@ -216,38 +216,48 @@ func TestPlanGeneratedMigrationSpecs_AllowedRollbackRoundingWritesANote(t *testi
 	c.Assert(spec.DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE`)
 }
 
-// TestPlanGeneratedMigrationSpecs_UnreadRollbackWritesANote is a widening whose
-// rollback this build cannot read the values of, which a type change on a
-// provider's engine is, since the engine has no descriptor to write the check
-// from. The up file changes no value, so it is written without the opt-in, and
-// the down file says that no check reads the rows in place of the check.
-func TestPlanGeneratedMigrationSpecs_UnreadRollbackWritesANote(t *testing.T) {
+// TestPlanGeneratedMigrationSpecs_UnreadRollbackRefusesTheMigration is a widening
+// whose rollback this build cannot read the values of, as on a provider's engine,
+// which has no descriptor to write the check from. The down file would narrow the
+// column back without a check, so the migration is refused, naming the down file
+// and the request for a note in place of the check.
+func TestPlanGeneratedMigrationSpecs_UnreadRollbackRefusesTheMigration(t *testing.T) {
 	c := qt.New(t)
-	desired, current, diff := wideningDiff(c)
-	c.Assert(diff.TablesModified, qt.HasLen, 1)
-	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
-	c.Assert(diff.TablesModified[0].ColumnsModified[0].ReverseRounding, qt.IsNotNil)
-	diff.TablesModified[0].ColumnsModified[0].ReverseRounding.Unread = true
+	desired, current, diff := unreadWideningDiff(c)
 
-	spec := planSpecsOf(c, diff, desired, current, DiffPolicy{}, atlasmigrate.Qualifier{})
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
+		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, atlasmigrate.Qualifier{},
+	)
 
-	c.Assert(spec.UpSQL, qt.Not(qt.Contains), "+ptah check")
-	c.Assert(spec.DownSQL, qt.Not(qt.Contains), "+ptah check")
-	c.Assert(spec.DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), `+
-		`which keeps fewer digits after the point; this build cannot read the values of such a change on postgres, `+
-		`so no check reads the rows and the server rounds or cuts each value to the new digits`)
-	c.Assert(spec.DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1)`)
+	c.Assert(err, qt.ErrorMatches, `the down file: read the values of column "amount" of table "prices": `+
+		`numeric\(8,3\) under numeric\(8,1\) is a conversion whose values this build cannot read; ask for the change `+
+		`with --allow-value-rounding to write the file with a note that no check reads the rows`)
+	c.Assert(specs, qt.HasLen, 0)
 }
 
-func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualifier) generatedMigrationSpec {
-	c.Helper()
-	desired, current, diff := wideningDiff(c)
-	return planSpecsOf(c, diff, desired, current, policy, qualifier)
+// TestPlanGeneratedMigrationSpecs_AllowedUnreadRollbackWritesANote is the same
+// widening with the rounding allowed: the down file carries the note in place of
+// the check, so whoever runs it reads that no check reads the rows.
+func TestPlanGeneratedMigrationSpecs_AllowedUnreadRollbackWritesANote(t *testing.T) {
+	c := qt.New(t)
+	desired, current, diff := unreadWideningDiff(c)
+
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
+		DiffPolicy{AllowValueRounding: true}, atlasmigrate.Qualifier{},
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(specs, qt.HasLen, 1)
+	c.Assert(specs[0].DownSQL, qt.Not(qt.Contains), "+ptah check")
+	c.Assert(specs[0].DownSQL, qt.Contains, "the rounding was allowed when this file was generated, so no check reads the rows")
+	c.Assert(specs[0].DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1)`)
 }
 
-// wideningDiff declares prices.amount as numeric(8,3) over a read holding
-// numeric(8,1), and compares them: a change whose rollback keeps fewer digits.
-func wideningDiff(c *qt.C) (*schemamodel.Database, *catalog.Database, *difftypes.SchemaDiff) {
+// unreadWideningDiff is the widening [planWideningSpecs] plans, with the rounding
+// of its rollback marked as one whose values this build cannot read.
+func unreadWideningDiff(c *qt.C) (*schemamodel.Database, *catalog.Database, *difftypes.SchemaDiff) {
 	c.Helper()
 	desired := roundingDeclaration()
 	desired.Fields[0].Type = "numeric(8,3)"
@@ -256,14 +266,22 @@ func wideningDiff(c *qt.C) (*schemamodel.Database, *catalog.Database, *difftypes
 	current.Tables[0].Columns[0].ColumnType = "numeric(8,1)"
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified[0].ReverseRounding, qt.IsNotNil)
+	diff.TablesModified[0].ColumnsModified[0].ReverseRounding.Unread = true
 	return desired, current, diff
 }
 
-func planSpecsOf(
-	c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database,
-	policy DiffPolicy, qualifier atlasmigrate.Qualifier,
-) generatedMigrationSpec {
+func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualifier) generatedMigrationSpec {
 	c.Helper()
+	desired := roundingDeclaration()
+	desired.Fields[0].Type = "numeric(8,3)"
+	current := roundingRead()
+	current.Tables[0].Columns[0].DataType = "numeric(8,1)"
+	current.Tables[0].Columns[0].ColumnType = "numeric(8,1)"
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
+	c.Assert(err, qt.IsNil)
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", policy, qualifier,
 	)

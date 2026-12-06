@@ -322,7 +322,8 @@ func Check(dialect string, change Change) error {
 	}
 	described, found := platform.Lookup(dialect)
 	if !found {
-		return fmt.Errorf("dialect %q is not registered", dialect)
+		return fmt.Errorf("dialect %q has no descriptor, as a provider's engine has none, so this build reads no "+
+			"value of such a change on it", dialect)
 	}
 	if template(described.Rounding, recordedLoss(dialect, change)) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
