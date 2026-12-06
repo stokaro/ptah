@@ -267,9 +267,7 @@ func buildFixtureModule(c *qt.C, program, dir, target, sdk string) string {
 	command := exec.CommandContext(c.Context(), "go", "build", "-o", binary, target)
 	command.Dir = dir
 	command.Env = append(os.Environ(), "GOWORK="+workspace)
-	built := time.Now()
 	output, err = command.CombinedOutput()
-	c.Logf("TEMP-7029 build of %s ran for %s", program, time.Since(built)) // TEMPORARY measurement, reverted before review
 	c.Assert(err, qt.IsNil, qt.Commentf("fixture build: %s", output))
 	return binary
 }
@@ -297,7 +295,6 @@ func start(c *qt.C, options transport.Options) *transport.Client {
 	begun := time.Now()
 	client, err := startProvider(c.Context(), options)
 	c.Assert(err, qt.IsNil, qt.Commentf("the start ran for %s", time.Since(begun)))
-	c.Logf("TEMP-7029 start ran for %s", time.Since(begun)) // TEMPORARY measurement, reverted before review
 	c.Cleanup(client.Close)
 	return client
 }
