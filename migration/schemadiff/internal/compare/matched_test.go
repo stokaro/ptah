@@ -147,7 +147,7 @@ func TestFunctions_CountsTheRoutinesBothSidesHold(t *testing.T) {
 			}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.FunctionsWithSemantics(desired, database, diff, "postgres", test.semantics, nil, nil)
+			compare.FunctionsWithSemantics(desired, database, diff, "postgres", test.semantics, nil, nil, capability.Capabilities{})
 
 			c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Functions: 1})
 			c.Assert(diff.FunctionsAdded, qt.HasLen, 1)

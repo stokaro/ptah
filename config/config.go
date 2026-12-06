@@ -92,6 +92,24 @@ type CompareOptions struct {
 	// refuses no change of definer. Leave it false for a read of the target.
 	ReplayedCurrent bool
 
+	// PlansForConnectedServer says the plan this comparison feeds runs now, on
+	// the server the database-aware comparison reads, rather than from a
+	// migration file or a saved plan on a server nobody knows yet. Only then
+	// does the comparison read what that server accepts as well as what it
+	// holds.
+	//
+	// It decides one comparison: a MySQL-family NOT DETERMINISTIC function
+	// with CONTAINS SQL or MODIFIES SQL DATA, which a server with binary
+	// logging on and log_bin_trust_function_creators off refuses with Error
+	// 1418. Where it is set and the connection's capabilities hold
+	// [ptah.run/core/platform/capability.UncheckedFunctionDataAccess], the
+	// function is compared with that data access, and a plan creates it again
+	// with it. Otherwise each side is compared as READS SQL DATA, the data
+	// access a CREATE writes for a server not known to accept the cell, so a
+	// file and the comparison that planned it agree and the next comparison
+	// plans nothing. Leave it false for text written for later.
+	PlansForConnectedServer bool
+
 	// DesiredGrantsComplete says the desired state was read from a server, so
 	// it holds every grant on what it describes. A grant only the database
 	// holds is then a removal, whoever holds it. A declaration says nothing

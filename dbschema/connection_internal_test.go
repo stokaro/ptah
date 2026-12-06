@@ -389,10 +389,10 @@ func TestReportCapabilityResolution(t *testing.T) {
 	}
 }
 
-// The pinned session answers both variables the refinement reads: the
-// foreign-key policy, relaxed, and a sql_mode that names
-// NO_BACKSLASH_ESCAPES. Each refinement shows on the session's capabilities
-// and not on the connection's.
+// The pinned session answers every variable the refinement reads: the
+// foreign-key policy, relaxed, a sql_mode that names NO_BACKSLASH_ESCAPES,
+// and binary-log settings that trust function creators. Each refinement
+// shows on the session's capabilities and not on the connection's.
 func TestDatabaseConnectionWithSession_MySQLRelaxationIsCallbackScoped(t *testing.T) {
 	c := qt.New(t)
 	answers := map[string]dbtest.QueryResult{
@@ -403,6 +403,10 @@ func TestDatabaseConnectionWithSession_MySQLRelaxationIsCallbackScoped(t *testin
 		"SELECT @@SESSION.sql_mode": {
 			Columns: []string{"sql_mode"},
 			Rows:    [][]driver.Value{{"STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES"}},
+		},
+		"SELECT @@GLOBAL.log_bin, @@GLOBAL.log_bin_trust_function_creators": {
+			Columns: []string{"log_bin", "log_bin_trust_function_creators"},
+			Rows:    [][]driver.Value{{int64(1), int64(1)}},
 		},
 	}
 	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -438,12 +442,13 @@ func TestDatabaseConnectionWithSession_MySQLRelaxationIsCallbackScoped(t *testin
 		c.Assert(scoped.Info().Capabilities.Has(capability.ForeignKeysRequireUniqueReference), qt.IsFalse)
 		c.Assert(scoped.Info().Capabilities.Has(capability.ForeignKeysRequireIndexedReference), qt.IsTrue)
 		c.Assert(scoped.Info().Capabilities.Has(capability.NoBackslashEscapes), qt.IsTrue)
+		c.Assert(scoped.Info().Capabilities.Has(capability.UncheckedFunctionDataAccess), qt.IsTrue)
 		c.Assert(conn.Info().Capabilities, qt.DeepEquals, baseline)
 		return nil
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(db.QueryCount(), qt.Equals, 2)
+	c.Assert(db.QueryCount(), qt.Equals, 3)
 	c.Assert(conn.Info().Capabilities, qt.DeepEquals, baseline)
 }
 

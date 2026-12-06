@@ -481,7 +481,10 @@ func planGeneratedMigrationByReplay(
 					// The replayed directory is read with the schema of every
 					// object on a realm-scoped dev URL, so a drop names its
 					// schema as a placed creation does; see [readscope.Qualified].
-					plan, planErr = generator.PlanMigration(readscope.Qualified(lockedCtx), replayOpts)
+					// It is a database the run built, so a MySQL routine holding
+					// the replay session's sql_mode states none; see
+					// [readscope.Built].
+					plan, planErr = generator.PlanMigration(readscope.Built(readscope.Qualified(lockedCtx)), replayOpts)
 					return planErr
 				},
 			)

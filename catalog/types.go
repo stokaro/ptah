@@ -1669,6 +1669,11 @@ type Function struct {
 	// MODIFIES SQL DATA. Only the MySQL family reader sets it; empty means the
 	// data access the volatility implies.
 	DataAccess string `json:"data_access,omitempty"`
+	// SQLMode is the sql_mode the routine runs with, as the MySQL family
+	// reader reads it: in upper case, without ANSI_QUOTES and
+	// NO_BACKSLASH_ESCAPES, which decide only how the server reads the text
+	// of a statement. Nil on every other engine.
+	SQLMode *string `json:"sql_mode,omitempty"`
 	// Settings are the routine's own configuration settings, each `name=value`
 	// with the value in SQL, quoted as pg_get_functiondef prints it:
 	// `work_mem='8MB'`, `search_path='public', 'pg_catalog'`. PostgreSQL keeps
@@ -1851,6 +1856,9 @@ type Trigger struct {
 	// just before this one, as the MySQL family's ACTION_ORDER reports it.
 	// Empty for the first trigger of its group and on every other engine.
 	Follows string `json:"follows,omitempty"`
+	// SQLMode is the sql_mode the trigger runs with, as the MySQL family
+	// reader reads it. Nil on every other engine.
+	SQLMode *string `json:"sql_mode,omitempty"`
 }
 
 // QualifiedTable returns schema.table when Schema is set, or Table otherwise.

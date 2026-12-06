@@ -42,10 +42,14 @@ func (e Enum) Clone() Enum {
 	return e
 }
 
-// Clone returns a trigger with independent argument and target lists.
+// Clone returns a trigger with independent argument and target lists and
+// sql_mode.
 func (t Trigger) Clone() Trigger {
 	t.FunctionArguments = slices.Clone(t.FunctionArguments)
 	t.Dialects = slices.Clone(t.Dialects)
+	if t.SQLMode != nil {
+		t.SQLMode = new(*t.SQLMode)
+	}
 	return t
 }
 

@@ -85,6 +85,28 @@ func IsAuthored(ctx context.Context) bool {
 	return authored
 }
 
+type builtKey struct{}
+
+// Built returns ctx saying that the read covers a database this run built
+// from a source: a migration directory it replayed there, or a schema it
+// created there. What the session that built it gave each object is the
+// session's, not the source's; MySQL and MariaDB keep the session's sql_mode
+// with each routine and trigger. A read [Authored] marks covers such a
+// database too, and [IsBuilt] answers true for it.
+//
+// Unlike [Authored], Built changes nothing about which objects the read
+// covers or what it has to prove, so it fits a read that has to describe
+// everything the database holds.
+func Built(ctx context.Context) context.Context {
+	return context.WithValue(ctx, builtKey{}, true)
+}
+
+// IsBuilt reports whether ctx carries [Built] or [Authored].
+func IsBuilt(ctx context.Context) bool {
+	built, _ := ctx.Value(builtKey{}).(bool)
+	return built || IsAuthored(ctx)
+}
+
 type qualifiedKey struct{}
 
 // Qualified returns ctx saying that the statements the run plans from a read

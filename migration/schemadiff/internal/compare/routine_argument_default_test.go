@@ -9,6 +9,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
@@ -95,6 +96,7 @@ func routineWithArguments(
 		}}},
 		diff, platform.Postgres, identifier.ForDialect(platform.Postgres), spellings,
 		schemacomparison.RoutineDefaults{Language: "plpgsql", Security: "INVOKER"},
+		capability.Capabilities{},
 	)
 	return diff
 }

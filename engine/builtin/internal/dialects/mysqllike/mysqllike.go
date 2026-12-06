@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/sqlutil"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlrender"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
@@ -26,6 +27,7 @@ import (
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlmode"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
@@ -845,6 +847,9 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if reason := unsupportedTriggerClause(node); reason != "" {
 		return fmt.Errorf("%w: %s: trigger %q %s", ptaherr.ErrUnsupportedFeature, r.dialect, node.Name, reason)
 	}
+	if err := checkSQLMode(node.SQLMode); err != nil {
+		return &ptaherr.RenderError{Dialect: r.dialect, Err: err, Message: fmt.Sprintf("trigger %s: %s", node.Name, err.Error())}
+	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
@@ -865,9 +870,38 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	} else if precedes := strings.TrimSpace(node.Precedes); precedes != "" {
 		order = "PRECEDES " + escapeIdentifier(precedes) + " "
 	}
-	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
-		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))
+	r.underSQLMode(node.SQLMode, func() {
+		r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
+			create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))
+	})
 	return nil
+}
+
+// checkSQLMode refuses a sql_mode the object cannot be created under
+// ([sqlmode.Check]), before anything of the object is written.
+func checkSQLMode(mode *string) error {
+	if mode == nil {
+		return nil
+	}
+	return sqlmode.Check(*mode)
+}
+
+// underSQLMode writes the statement write writes, under mode where the
+// object carries one. The server keeps the sql_mode of the session that
+// creates a routine or a trigger and runs its body under it, so the statement
+// runs between [sqlmode.SaveStatement] and [sqlmode.CarriedStatement] in
+// front of it and [sqlmode.RestoreStatement] after it, as mysqldump writes
+// them, in a plan, a migration file and a rollback alike. Nil writes the
+// statement alone, and the object takes the session's mode.
+func (r *Renderer) underSQLMode(mode *string, write func()) {
+	if mode == nil {
+		write()
+		return
+	}
+	r.w.WriteLinef("%s;", sqlmode.SaveStatement)
+	r.w.WriteLinef("%s;", sqlmode.CarriedStatement(r.escapeValue(sqlmode.Held(*mode))))
+	write()
+	r.w.WriteLinef("%s;", sqlmode.RestoreStatement)
 }
 
 // unsupportedTriggerClause names the first part of a trigger this family
@@ -1632,7 +1666,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	// DROP for a replacement in front of this node, and a CREATE that is
 	// refused after that drop has already been rendered would leave a
 	// migration whose only effect is to delete the operator's function.
-	characteristic, err := mysqlroutine.Characteristics(node.Kind, node.Volatility, node.DataAccess)
+	characteristic, err := mysqlroutine.Characteristics(node.Kind, node.Volatility, node.DataAccess, r.caps)
 	if err != nil {
 		return &ptaherr.RenderError{
 			Dialect: r.dialect,
@@ -1642,6 +1676,13 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	}
 	security, err := mysqlroutine.SecurityClause(node.Security)
 	if err != nil {
+		return &ptaherr.RenderError{
+			Dialect: r.dialect,
+			Err:     err,
+			Message: fmt.Sprintf("function %s: %s", node.Name, err.Error()),
+		}
+	}
+	if err := checkSQLMode(node.SQLMode); err != nil {
 		return &ptaherr.RenderError{
 			Dialect: r.dialect,
 			Err:     err,
@@ -1674,6 +1715,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
+	r.warnLostDataAccess(node)
 
 	// A procedure has no RETURNS clause. `CREATE PROCEDURE p(...) RETURNS int`
 	// is a syntax error on MySQL 26.7, and the catalog agrees: a procedure's
@@ -1706,8 +1748,32 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	} else {
 		parts = append(parts, terminateStatement(node.Body))
 	}
-	r.w.WriteLinef("%s", strings.Join(parts, " "))
+	r.underSQLMode(node.SQLMode, func() { r.w.WriteLinef("%s", strings.Join(parts, " ")) })
 	return nil
+}
+
+// warnLostDataAccess writes a warning before a function whose data access
+// the CREATE cannot keep on this target, and records the loss. With binary
+// logging on and log_bin_trust_function_creators off, CREATE FUNCTION refuses
+// NOT DETERMINISTIC CONTAINS SQL and NOT DETERMINISTIC MODIFIES SQL DATA with
+// Error 1418, so on a target not known to accept them the function is created
+// READS SQL DATA ([mysqlroutine.WrittenDataAccess]). A plan that dropped the
+// function to create it again would otherwise lose it, so the loss is the
+// smaller one, and it is said where the statement is.
+func (r *Renderer) warnLostDataAccess(node *ast.CreateFunctionNode) {
+	_, lost := mysqlroutine.WrittenDataAccess(node.Kind, node.Volatility, node.DataAccess, r.caps)
+	if lost == "" {
+		return
+	}
+	r.w.WriteLinef("%s", sqlutil.LineComment(fmt.Sprintf("WARNING: function %s is created READS SQL DATA, "+
+		"not NOT DETERMINISTIC %s: CREATE FUNCTION refuses that data access with Error 1418 unless log_bin "+
+		"is off or log_bin_trust_function_creators is on, and this target is not known to allow it.",
+		escapeQualifiedIdentifier(node.Name), lost)))
+	omission := renderdiag.PropertyOmission("function", node.Name, "data access", "NOT DETERMINISTIC "+lost)
+	omission.Remedy = "apply to a server with log_bin off or log_bin_trust_function_creators on, " +
+		"or declare the function IMMUTABLE"
+	omission.Commented = true
+	r.sink.Record(omission)
 }
 
 // routineStatement is the statement that creates node, CREATE FUNCTION or

@@ -202,7 +202,9 @@ type DiffOptions struct {
 	// database holds is removed only from a role the replay manages. Read as
 	// a whole answer, every grant of the --from database the replay does not
 	// make reads as a removal, such as the grants a YDB database root gives
-	// its built-in groups, which no dev realm holds.
+	// its built-in groups, which no dev realm holds. It is read as a database
+	// the caller built ([atlassource.Set.BuiltByCaller]), so a MySQL routine
+	// holding the replay session's sql_mode states none.
 	ToReplaysMigrations bool
 }
 
@@ -1699,6 +1701,9 @@ func prepareDiffSources(ctx context.Context, opts DiffOptions) (preparedDiffSour
 		return preparedDiffSources{}, err
 	}
 	fromSet, toSet = fromSet.ReadOn(opts.FromHeld), toSet.ReadOn(opts.ToHeld)
+	if opts.ToReplaysMigrations {
+		toSet = toSet.BuiltByCaller()
+	}
 	if err := fromSet.EnsureDevDatabase(opts.DevURL); err != nil {
 		return preparedDiffSources{}, err
 	}

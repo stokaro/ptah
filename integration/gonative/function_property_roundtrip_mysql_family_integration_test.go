@@ -734,14 +734,15 @@ func TestFunctionCaseCollidingDeclarationsAreRefused_Integration(t *testing.T) {
 	}
 }
 
-// TestFunctionReplacementIsTwoStatements_Integration pins that the drop a
-// replacement needs is still planned, now as its own statement.
+// TestFunctionReplacementDropsInAStatementOfItsOwn_Integration pins that the
+// drop a replacement needs is planned, as its own statement.
 //
-// Splitting the pair out of the renderer could have lost the replacement
-// altogether, which would be a worse defect than the one it fixes: the CREATE
-// alone is Error 1304 "FUNCTION ... already exists" on both engines. This runs
-// a real modification against a live server and requires both halves.
-func TestFunctionReplacementIsTwoStatements_Integration(t *testing.T) {
+// Without the drop the CREATE alone is Error 1304 "FUNCTION ... already
+// exists" on both engines. This runs a real modification against a live
+// server and requires both halves. The function created again keeps the
+// sql_mode the server holds for it, so its CREATE runs between the statements
+// that set that mode and restore the session's.
+func TestFunctionReplacementDropsInAStatementOfItsOwn_Integration(t *testing.T) {
 	for _, target := range mysqlFamilyTargets {
 		t.Run(target.name, func(t *testing.T) {
 			dsn := target.dsn(t)
@@ -763,9 +764,12 @@ func TestFunctionReplacementIsTwoStatements_Integration(t *testing.T) {
 				Language: "sql", Volatility: "IMMUTABLE", Security: "INVOKER", Body: "RETURN a + 2",
 			})
 			replaced := applyPropertySQL(c, db, target.dialect, second)
-			c.Assert(replaced, qt.HasLen, 2)
+			c.Assert(replaced, qt.HasLen, 5)
 			c.Check(replaced[0], qt.Contains, "DROP FUNCTION IF EXISTS")
-			c.Check(replaced[1], qt.Contains, "CREATE FUNCTION")
+			c.Check(replaced[1], qt.Contains, "SET @ptah_sql_mode = @@SESSION.sql_mode")
+			c.Check(replaced[2], qt.Matches, `SET SESSION sql_mode = '[A-Z_,]+'`)
+			c.Check(replaced[3], qt.Contains, "CREATE FUNCTION")
+			c.Check(replaced[4], qt.Equals, "SET SESSION sql_mode = @ptah_sql_mode")
 			// Each statement stands alone: no element carries a second one.
 			for i, statement := range replaced {
 				c.Check(strings.Count(statement, ";"), qt.Equals, 0,

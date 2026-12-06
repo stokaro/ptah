@@ -350,6 +350,11 @@ func TriggerDefinitions(
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
 		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
 	}
+	// MySQL and MariaDB run a trigger's body under the sql_mode it was created
+	// with, as they run a routine's.
+	if change, differs := sqlModeChange(genTrigger.SQLMode, dbTrigger.SQLMode); differs {
+		triggerDiff.Changes["sql_mode"] = change
+	}
 
 	// A trigger either carries a body Ptah owns or names a function somebody
 	// else wrote, and the two are compared differently: the body is a copy of
@@ -508,11 +513,13 @@ func sameExecuteFunction(declared, observed string) bool {
 // one. A replacement then rewrites that function rather than creating another
 // where a bare FunctionName resolves and leaving the one the database held
 // behind: the database's may sit in another schema, or carry the name the
-// table's spelling gave it when it was created.
+// table's spelling gave it when it was created. A declaration that states no
+// sql_mode takes the one the database holds ([keptSQLMode]).
 func inPlace(declared schemamodel.Trigger, current catalog.Trigger) schemamodel.Trigger {
 	if declared.ExecuteFunction == "" && declared.FunctionReference == "" {
 		declared.FunctionReference = declared.GeneratedFunctionReference(current.ExecuteFunction)
 	}
+	declared.SQLMode = keptSQLMode(declared.SQLMode, current.SQLMode)
 	return declared
 }
 

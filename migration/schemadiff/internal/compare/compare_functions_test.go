@@ -8,6 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
@@ -113,6 +114,7 @@ func TestFunctionsWithSemantics_EmptyAnnotationDefaultsMatchPostgresDefaults(t *
 		}}},
 		diff, platform.Postgres, identifier.ForDialect(platform.Postgres), nil,
 		schemacomparison.RoutineDefaults{Language: "plpgsql", Security: "INVOKER"},
+		capability.Capabilities{},
 	)
 
 	c.Assert(diff.FunctionsModified, qt.HasLen, 0)
@@ -326,6 +328,7 @@ func TestFunctionsWithSemantics_ABeginAtomicBodyNamingNoLanguageIsSQL(t *testing
 					Security: "INVOKER", Volatility: "VOLATILE", Body: test.body}}},
 				diff, platform.Postgres, identifier.ForDialect(platform.Postgres), nil,
 				schemacomparison.RoutineDefaults{Language: "plpgsql", Security: "INVOKER"},
+				capability.Capabilities{},
 			)
 
 			c.Assert(diff.FunctionsModified, qt.HasLen, test.modified, qt.Commentf("%v", diff.FunctionsModified))

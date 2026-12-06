@@ -2117,6 +2117,10 @@ type CreateTriggerNode struct {
 	// runs before, written PRECEDES where Follows is empty, on a target that
 	// orders such triggers. Empty writes no order clause.
 	Precedes string
+	// SQLMode is the sql_mode the trigger is created under and runs with,
+	// on a target that keeps one with the trigger, as MySQL and MariaDB do.
+	// Nil creates it under the session's mode.
+	SQLMode *string
 	// Comment is an optional comment emitted as a SQL comment above the
 	// statement.
 	Comment string
@@ -2172,6 +2176,13 @@ func (n *CreateTriggerNode) SetFollows(trigger string) *CreateTriggerNode {
 // chaining. It is written only where [CreateTriggerNode.Follows] is empty.
 func (n *CreateTriggerNode) SetPrecedes(trigger string) *CreateTriggerNode {
 	n.Precedes = trigger
+	return n
+}
+
+// SetSQLMode sets the sql_mode the trigger is created under and returns the
+// node for chaining. Nil creates it under the session's mode.
+func (n *CreateTriggerNode) SetSQLMode(sqlMode *string) *CreateTriggerNode {
+	n.SQLMode = sqlMode
 	return n
 }
 
@@ -2334,6 +2345,10 @@ type CreateFunctionNode struct {
 	// volatility does not imply it, such as MODIFIES SQL DATA. Empty means the
 	// one the renderer writes for the volatility.
 	DataAccess string
+	// SQLMode is the sql_mode the routine is created under and runs with, on
+	// a target that keeps one with the routine, as MySQL and MariaDB do. Nil
+	// creates it under the session's mode.
+	SQLMode *string
 	// Settings are the routine's own configuration settings, each as
 	// `name=value` with the value in SQL, as a `SET name = value` clause writes
 	// it: `work_mem='8MB'`, `search_path=pg_catalog`.
@@ -2515,6 +2530,13 @@ func (n *CreateFunctionNode) SetVolatility(volatility string) *CreateFunctionNod
 // MODIFIES SQL DATA. An empty value leaves the one the volatility implies.
 func (n *CreateFunctionNode) SetDataAccess(dataAccess string) *CreateFunctionNode {
 	n.DataAccess = dataAccess
+	return n
+}
+
+// SetSQLMode sets the sql_mode the routine is created under and returns the
+// node for chaining. Nil creates it under the session's mode.
+func (n *CreateFunctionNode) SetSQLMode(sqlMode *string) *CreateFunctionNode {
+	n.SQLMode = sqlMode
 	return n
 }
 

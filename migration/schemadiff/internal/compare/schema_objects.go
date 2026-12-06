@@ -10,6 +10,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
@@ -175,12 +176,13 @@ func FunctionsWithDialect(
 	diff *difftypes.SchemaDiff,
 	dialect string,
 ) {
-	functionsWithDialect(desired, database, diff, dialect, nil, nil)
+	functionsWithDialect(desired, database, diff, dialect, nil, nil, capability.Capabilities{})
 }
 
 // functionsWithDialect is [FunctionsWithDialect] with the argument lists a
-// server spelled, nil when none did, and the target's routine rules, nil for a
-// target with none.
+// server spelled, nil when none did, the target's routine rules, nil for a
+// target with none, and the capabilities of the target the plan is written
+// for.
 func functionsWithDialect(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -188,6 +190,7 @@ func functionsWithDialect(
 	dialect string,
 	arguments map[string]config.RoutineArguments,
 	routines schemacomparison.Routines,
+	caps capability.Capabilities,
 ) {
 	// Build lookup maps for function comparison
 	generatedFunctionMap := make(map[string]schemamodel.Function)
@@ -235,7 +238,7 @@ func functionsWithDialect(
 		// matched and silently keep it (stokaro/ptah#1722).
 		matchedDatabaseFunctions[routineKeyWithKind(databaseFunction.Kind, databaseFunction.QualifiedName())] = struct{}{}
 		diff.Matched.Functions++
-		functionComparison := functionDefinitions(generatedFunction, databaseFunction, dialect, arguments, routines)
+		functionComparison := functionDefinitions(generatedFunction, databaseFunction, dialect, arguments, routines, caps)
 		if len(functionComparison.Changes) > 0 {
 			diff.FunctionsModified = append(diff.FunctionsModified, functionComparison)
 			continue
@@ -275,7 +278,9 @@ func functionsWithDialect(
 //
 // arguments is [config.CompareOptions.RoutineArguments], nil when no server
 // spelled the declared argument lists. routines are the target's routine
-// rules, nil for a target with none.
+// rules, nil for a target with none. caps are the capabilities of the target
+// the plan is written for, which decide the data access a MySQL-family
+// function is created with ([mysqlroutine.WrittenDataAccess]).
 func FunctionsWithSemantics(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -284,10 +289,11 @@ func FunctionsWithSemantics(
 	semantics identifier.Semantics,
 	arguments map[string]config.RoutineArguments,
 	routines schemacomparison.Routines,
+	caps capability.Capabilities,
 ) {
 	semantics = semantics.Normalize("")
 	if semantics.DefaultSchema == "" {
-		functionsWithDialect(desired, database, diff, dialect, arguments, routines)
+		functionsWithDialect(desired, database, diff, dialect, arguments, routines, caps)
 		return
 	}
 
@@ -308,7 +314,7 @@ func FunctionsWithSemantics(
 		}
 		diff.Matched.Functions += len(pairs)
 		for _, pair := range pairs {
-			functionComparison := functionDefinitions(pair.declared, pair.recorded, dialect, arguments, routines)
+			functionComparison := functionDefinitions(pair.declared, pair.recorded, dialect, arguments, routines, caps)
 			if len(functionComparison.Changes) > 0 {
 				diff.FunctionsModified = append(diff.FunctionsModified, functionComparison)
 				continue
@@ -656,18 +662,20 @@ func FunctionDefinitionsWithDialect(
 	dbFunction catalog.Function,
 	dialect string,
 ) difftypes.FunctionDiff {
-	return functionDefinitions(genFunction, dbFunction, dialect, nil, nil)
+	return functionDefinitions(genFunction, dbFunction, dialect, nil, nil, capability.Capabilities{})
 }
 
 // functionDefinitions is [FunctionDefinitionsWithDialect] with the argument
-// lists a server spelled, nil when none did, and the target's routine rules,
-// nil for a target with none.
+// lists a server spelled, nil when none did, the target's routine rules, nil
+// for a target with none, and the capabilities of the target the plan is
+// written for.
 func functionDefinitions(
 	genFunction schemamodel.Function,
 	dbFunction catalog.Function,
 	dialect string,
 	arguments map[string]config.RoutineArguments,
 	routines schemacomparison.Routines,
+	caps capability.Capabilities,
 ) difftypes.FunctionDiff {
 	// The key is the declaration as the caller holds it, before the folding
 	// below, because that is the text the resolver was given.
@@ -678,7 +686,7 @@ func functionDefinitions(
 		// Captured BEFORE the folding below. The planner renders CREATE OR
 		// REPLACE from this, and the folding exists to make two spellings
 		// compare equal, not to decide what gets written (stokaro/ptah#2315).
-		Desired: genFunction,
+		Desired: withHeldRoutineState(genFunction, dbFunction),
 		// Also captured before the folding, for the same reason: a planner that
 		// has to drop this routine addresses it by what the catalog holds, not
 		// by the spelling the comparison converges on (stokaro/ptah#3288).
@@ -803,22 +811,7 @@ func functionDefinitions(
 		functionDiff.Changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
 	}
 
-	// The data access a volatility does not imply is part of the CREATE
-	// statement on MySQL and MariaDB. A routine that differs only in it is
-	// created again; compared nowhere, a procedure declared MODIFIES SQL DATA
-	// stayed READS SQL DATA, and one created again for another change lost
-	// what the server held.
-	// A function that keeps none on the server, because it is not
-	// DETERMINISTIC, compares none on either side ([mysqlroutine.KeptDataAccess]).
-	// A declaration that states none leaves the server's: a bare CREATE
-	// PROCEDURE is stored CONTAINS SQL, and an HCL or Go declaration carries
-	// no data access, so comparing it would create every such routine again,
-	// and refuse one a different account defined.
-	genAccess := mysqlroutine.KeptDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess)
-	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Kind, dbFunction.Volatility, dbFunction.DataAccess)
-	if genAccess != "" && genAccess != dbAccess {
-		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
-	}
+	compareMySQLRoutineState(functionDiff.Changes, genFunction, dbFunction, caps)
 
 	// Compare the routine's own configuration settings, each read down to what
 	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's

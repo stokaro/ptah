@@ -757,6 +757,7 @@ Declares a database function.
 | `schema` | No | Target schema/namespace. |
 | `security` | No | Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle. |
 | `settings` | No | Routine configuration settings, `name=value`, separated by `;`. |
+| `sql_mode` | No | The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `strict` | No | Marks the function `STRICT`. Exactly `true` or `false`; bare form allowed. |
 | `volatility` | No | Volatility class. |
 
@@ -811,6 +812,7 @@ type ArchiveTenant struct{}
 | `params` | No | Procedure parameter list. |
 | `schema` | No | Target schema/namespace. |
 | `security` | No | Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle. |
+| `sql_mode` | No | The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `volatility` | No | Volatility class. |
 
 ### `//ptah:schema:trigger`
@@ -827,6 +829,7 @@ Declares a database trigger.
 | `name` | Yes | Trigger name. |
 | `new_table` | No | Transition table holding the rows after the change (REFERENCING NEW TABLE). PostgreSQL family. |
 | `old_table` | No | Transition table holding the rows before the change (REFERENCING OLD TABLE). PostgreSQL family. |
+| `sql_mode` | No | The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `table` | Yes | Target table. |
 | `timing` | Yes | Trigger timing, such as BEFORE or AFTER. |
 | `when` | No | WHEN condition; the trigger fires only where it is true. PostgreSQL family. |

@@ -196,6 +196,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on PostgreSQL 18: ALTER TABLE iap ADD COLUMN m int FIRST, " +
 					"ALGORITHM=INSTANT is refused with a syntax error at FIRST, and the key is false for " +
@@ -404,6 +405,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on MySQL 26.7.0 and MariaDB 12.3.3: ALTER TABLE ... ADD COLUMN " +
 					"FIRST and ADD COLUMN ... AFTER id are both accepted with ALGORITHM=INSTANT, as they " +
@@ -612,6 +614,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on MySQL 26.7.0 and MariaDB 12.3.3: ALTER TABLE ... ADD COLUMN " +
 					"FIRST and ADD COLUMN ... AFTER id are both accepted with ALGORITHM=INSTANT, as they " +
@@ -829,8 +832,9 @@ const routineReplacementCarried = "no statement decides it: the key states how P
 // connector reads them off the server when it connects: the session sql_mode
 // and Oracle's MAX_STRING_SIZE. The probe's servers run the defaults, which
 // every preset already describes.
-const sessionModeCarried = "no statement decides it: the connector sets the key from the session's sql_mode " +
-	"or the database's MAX_STRING_SIZE, and the probe's servers run the defaults, which no preset marks"
+const sessionModeCarried = "no statement decides it: the connector sets the key from the session's sql_mode, " +
+	"the server's binary-log settings or the database's MAX_STRING_SIZE, and the probe's servers run the defaults, " +
+	"which no preset marks"
 
 const enforcementAndMatchCarried = "this run predates the key and sent no NOT ENFORCED or MATCH clause. " +
 	"It was measured on 2026-09-27 against PostgreSQL 17.11 and 18.6, MySQL 8.4.11 and 9.7.2, " +

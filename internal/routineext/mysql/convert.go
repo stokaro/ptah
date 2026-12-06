@@ -42,7 +42,7 @@ func (converter) Convert(request routineext.Request) (schemamodel.Function, erro
 	for _, option := range node.Options {
 		characteristics = append(characteristics, option.Text)
 	}
-	stated := mysqlroutine.FromCharacteristics(string(node.Kind), characteristics)
+	stated := mysqlroutine.FromCharacteristics(characteristics)
 	language, err := mysqlroutine.LanguageFromCharacteristics(characteristics, externalLanguages.Get(node.Dialect))
 	if err != nil {
 		return schemamodel.Function{}, err
