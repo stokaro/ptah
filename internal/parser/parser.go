@@ -548,14 +548,14 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 
 func (p *Parser) parseCreateRoutine(target string, statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return syntax.Create(routineCursor{p}, target, statementStart)
+		return p.routineInUsedDatabase(syntax.Create(routineCursor{p}, target, statementStart))
 	}
 	return p.parseRoutineBestEffort(target, statementStart)
 }
 
 func (p *Parser) parseCreateDefinerRoutine(statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return syntax.Definer(routineCursor{p}, statementStart)
+		return p.routineInUsedDatabase(syntax.Definer(routineCursor{p}, statementStart))
 	}
 	return p.parseCreateDefinerRoutineBestEffort(statementStart)
 }
@@ -860,9 +860,9 @@ func isDoubleQuotedIdentifierToken(tok lexer.Token) bool {
 }
 
 // parseUse reads a USE statement. On a dialect whose USE selects a database,
-// as the MySQL family's does, it selects the database the tables that follow
-// are in, so a later unqualified table name reads as qualified by it; see
-// parseTableName. Every other dialect's USE, and a dialect-neutral document's,
+// as the MySQL family's does, it selects the database the objects that follow
+// are in, so a later unqualified name reads as qualified by it; see
+// [Parser.inUsedDatabase]. Every other dialect's USE, and a dialect-neutral document's,
 // changes nothing the schema holds.
 //
 // Measured on MySQL 8.4.11 with the pinned community binary v1.3.0, a schema
@@ -887,8 +887,8 @@ func (p *Parser) parseUse() error {
 	return nil
 }
 
-// parseTableName reads a table's name, qualified or not, and qualifies an
-// unqualified one with the database a MySQL-family USE selected.
+// parseTableName reads the name of a table or a view, qualified or not, and
+// qualifies an unqualified one with the database a MySQL-family USE selected.
 //
 // It is not used for the table a REFERENCES clause names. Measured on MySQL
 // 8.4.11 and MariaDB 11.8.9, after `USE rb`, `CREATE TABLE ra.y (...
@@ -896,14 +896,41 @@ func (p *Parser) parseUse() error {
 // referenced table in the database of the table that holds the key, not in
 // the one USE selected, and the SQL reader resolves it the same way.
 func (p *Parser) parseTableName(label string) (string, error) {
-	name, err := p.parseQualifiedIdentifier(label)
+	parts, err := p.parseIdentifierParts(label)
 	if err != nil {
 		return "", err
 	}
-	if p.usedDatabase == "" || strings.Contains(name, ".") {
-		return name, nil
+	return p.inUsedDatabase(parts), nil
+}
+
+// inUsedDatabase joins the parts of a name, and puts the database a
+// MySQL-family USE selected in front of a name of one part. Every object a
+// statement after USE creates without a database is in that database: a
+// table, a view, a sequence, a routine and a trigger's table. Measured on
+// MySQL 26.10 and MariaDB 12.3 with the mysql client, `USE app; CREATE VIEW v
+// AS SELECT id FROM t` creates app.v; read without it, the view named no
+// database, and a whole-server plan created it where the session selected
+// none, which the server refuses with Error 1046.
+func (p *Parser) inUsedDatabase(parts []string) string {
+	if p.usedDatabase != "" && len(parts) == 1 {
+		parts = []string{p.usedDatabase, parts[0]}
 	}
-	return p.usedDatabase + "." + name, nil
+	return strings.Join(parts, ".")
+}
+
+// routineInUsedDatabase puts the database a MySQL-family USE selected in
+// front of the name of a routine node written without one; see
+// [Parser.inUsedDatabase]. A routine grammar keeps the name as written, so the
+// name is split as a table reference is.
+func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, error) {
+	routine, isRoutine := node.(*ast.RoutineNode)
+	if err != nil || !isRoutine || p.usedDatabase == "" {
+		return node, err
+	}
+	if ref, ok := tableref.Parse(routine.Name); ok && !ref.Qualified {
+		routine.Name = p.inUsedDatabase([]string{strings.TrimSpace(routine.Name)})
+	}
+	return routine, nil
 }
 
 func (p *Parser) parseQualifiedIdentifier(label string) (string, error) {
@@ -2026,7 +2053,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 	p.skipWhitespace()
 
-	viewName, err := p.parseQualifiedIdentifier("view name")
+	viewName, err := p.parseTableName("view name")
 	if err != nil {
 		return nil, err
 	}

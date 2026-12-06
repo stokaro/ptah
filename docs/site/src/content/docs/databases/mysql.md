@@ -671,9 +671,11 @@ SQL:
   `--dialect mariadb` a schema file drops a table-level check with
   `DROP CONSTRAINT`. A column-level check is changed with `MODIFY COLUMN`:
   MariaDB refuses `DROP CONSTRAINT` for that check.
-- A schema file's `USE app` selects the database the table names after it are
-  in, as the server reads it, so a file for a whole server can write
-  `USE app;` and then unqualified tables. The table a `REFERENCES` clause
+- A schema file's `USE app` selects the database of every object a statement
+  after it creates without a database, as the server reads it: a table, a
+  view, a sequence, a function, a procedure and a trigger's table. So a file
+  for a whole server can write `USE app;` and then unqualified names. The
+  table a `REFERENCES` clause
   names without a database is looked up in the database of the table holding
   the key, which is where the server looks, whatever `USE` selected.
 - A column carrying both a primary key and a `UNIQUE` is written back the way
