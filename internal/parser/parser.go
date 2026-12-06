@@ -3843,29 +3843,25 @@ func (p *Parser) handleMySQLLikeTypeModifiers(typeName string) string {
 	return typeName
 }
 
-func (p *Parser) handlePostgresArrayNotation(typeName string) string {
+func (p *Parser) appendArrayDimensions(typeName string) (string, error) {
 	p.skipWhitespace()
-	if !p.current.MatchOperatorValue("[") {
-		return typeName
-	}
-
-	typeName += "["
-	p.advance()
-
-	// Handle multi-dimensional arrays like INT[][] or NUMERIC(5,2)[]
-	for p.current.MatchOperatorValue("]") {
-		typeName += "]"
+	for p.current.MatchOperatorValue("[") {
 		p.advance()
-
-		if !p.current.MatchOperatorValue("[") {
-			break
+		p.skipWhitespace()
+		var size string
+		if isBareNumberToken(p.current) {
+			size = p.current.Value
+			p.advance()
+			p.skipWhitespace()
 		}
-
-		typeName += "["
+		if !p.current.MatchOperatorValue("]") {
+			return "", ptaherr.At(p.current.Start, errors.New("expected an array dimension of the form [] or [size]"))
+		}
+		typeName += "[" + size + "]"
 		p.advance()
+		p.skipWhitespace()
 	}
-
-	return typeName
+	return typeName, nil
 }
 
 // parseColumnType parses a column data type (e.g., INTEGER, VARCHAR(255), DECIMAL(10,2), DOUBLE PRECISION).
@@ -3894,10 +3890,7 @@ func (p *Parser) parseColumnType() (string, error) {
 	// Check for MySQL/MariaDB type modifiers (UNSIGNED, ZEROFILL, etc.)
 	typeName = p.handleMySQLLikeTypeModifiers(typeName)
 
-	// Check for array notation (PostgreSQL) - must come after type parameters
-	typeName = p.handlePostgresArrayNotation(typeName)
-
-	return typeName, nil
+	return p.appendArrayDimensions(typeName)
 }
 
 // collectTypeParameters appends a parenthesized type modifier list, such as
@@ -3967,7 +3960,7 @@ func (p *Parser) parseCastType() (string, error) {
 		typeName = p.handleMultiWordType(typeName)
 	}
 	typeName = p.collectTypeParameters(typeName)
-	return p.handlePostgresArrayNotation(typeName), nil
+	return p.appendArrayDimensions(typeName)
 }
 
 func isBareWord(value string) bool {
@@ -4041,36 +4034,11 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 		p.advance()
 	}
 
-	// Handle type cast like ::TEXT[]
-	if !p.current.MatchOperatorValue(":") {
-		// No type cast, return array literal
-		return new(arrayLiteral), nil
+	casts, err := p.parsePostgresCasts()
+	if err != nil {
+		return nil, err
 	}
-	p.advance()
-	if !p.current.MatchOperatorValue(":") {
-		return result, ptaherr.At(p.current.Start, fmt.Errorf("expected '::' for type cast, got %s", p.current.Type))
-	}
-	p.advance()
-	// Get the cast type
-	if p.current.Type != lexer.TokenIdentifier {
-		return new(arrayLiteral), nil
-	}
-
-	arrayLiteral += "::" + p.current.Value
-	p.advance()
-	// Handle array brackets in cast
-	if !p.current.MatchOperatorValue("[") {
-		return new(arrayLiteral), nil
-	}
-	arrayLiteral += "["
-	p.advance()
-	if !p.current.MatchOperatorValue("]") {
-		return result, ptaherr.At(p.current.Start, fmt.Errorf("expected ']' for array cast, got %s", p.current.Type))
-	}
-	arrayLiteral += "]"
-	p.advance()
-
-	return new(arrayLiteral), nil
+	return new(arrayLiteral + casts), nil
 }
 
 func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
