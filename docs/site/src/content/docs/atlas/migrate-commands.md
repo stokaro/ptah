@@ -2145,18 +2145,26 @@ constraint prints nothing, as the community binary prints nothing for it. A
 constraint the dev database cannot type stays an error under the Ptah rule
 name, so the run fails rather than passing a drop it could not judge.
 
-Two data-dependent checks also follow the community binary under
-`PTAH_ATLAS_STRICT_COMPAT=1`. On PostgreSQL, `ALTER COLUMN c SET NOT NULL`
-prints as an `MF104` warning in the community binary's wording, because the
-community binary has no `PG303`. The default surface keeps `PG303` and Ptah's
-message, which names the table scan and the lock. A unique index prints
-`MF101` in the community binary's wording, which names the index, its table and
-its key columns; the default surface keeps Ptah's message, which names the
-query that finds the duplicates. Both are warnings, and `data_depend { error =
-true }` and `-- atlas:nolint data_depend` reach both on either surface. An
-index built without `CONCURRENTLY` and the lock an added unique constraint
-takes print nothing under the strict policy, because the community binary
-prints no `PG101` or `PG105`; the default surface reports both.
+Under `PTAH_ATLAS_STRICT_COMPAT=1`, these data-dependent and locking findings
+also follow the community binary's report:
+
+- On PostgreSQL, `ALTER COLUMN c SET NOT NULL` prints as an `MF104` warning in the community
+  binary's wording, because the community binary has no `PG303`. The default
+  surface keeps `PG303` and Ptah's message, which names the table scan and the
+  lock.
+- A unique index prints `MF101` in the community binary's wording, which names
+  the index, its table and its key columns. The default surface keeps Ptah's
+  message, which names the query that finds the duplicates.
+- On PostgreSQL, an index built without `CONCURRENTLY`, and the lock an added
+  unique constraint takes, print nothing, because the community binary prints no
+  `PG101` or `PG105`. The default surface reports both.
+
+Two shapes keep Ptah's message under the strict code: one statement that sets
+several columns `NOT NULL`, which the community binary reports once per column,
+and a unique constraint added without a name, which the community binary names
+as the server does (`t_d_key`). `MF101` and `MF104` are warnings on both
+surfaces, and `data_depend { error = true }` and `-- atlas:nolint data_depend`
+reach both.
 
 Both flags in that example are required, and they are **two separate
 requirements** with two separate refusals, each matching the pinned Atlas
