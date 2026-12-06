@@ -5,7 +5,10 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/pgname"
 )
 
 // pairGeneratedNameChecks lets a CHECK the server named answer for the CHECK
@@ -22,10 +25,12 @@ import (
 // t1_v_check ([schemamodel.Constraint.NameDerived]), which the server never
 // gives the constraint a script created without it, so it is unnamed here too.
 //
-// So a database CHECK the reader marks [catalog.Constraint.GeneratedName]
-// takes the key of an unnamed declared CHECK of the same table whose condition
-// is the same ([checkExpressionsAlike]) and whose enforcement and deferral are
-// the same, where neither has a counterpart of its own. One the server keeps
+// So a database CHECK the reader marks [catalog.Constraint.GeneratedName], or
+// whose name is the one the server gives an unnamed CHECK of its condition
+// ([serverShapedCheckName]), takes the key of an unnamed declared CHECK of the
+// same table whose condition is the same ([checkExpressionsAlike]) and whose
+// enforcement and deferral are the same, where neither has a counterpart of
+// its own. One the server keeps
 // disabled pairs too, and the comparison plans it enabled. A declared
 // condition that differs keeps its own key, so the new CHECK is added and the
 // old one dropped after it. A CHECK the author named is never paired this
@@ -33,13 +38,15 @@ import (
 func pairGeneratedNameChecks(
 	genConstraints map[tableMemberKey]schemamodel.Constraint,
 	dbConstraints map[tableMemberKey]catalog.Constraint,
+	database *catalog.Database,
 	dialect string,
 ) {
 	declared := unmatchedChecks(genConstraints, dbConstraints, func(constraint schemamodel.Constraint) bool {
 		return (strings.TrimSpace(constraint.Name) == "" || constraint.NameDerived) && strings.TrimSpace(constraint.CheckExpression) != ""
 	})
 	generated := unmatchedChecks(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
-		return constraint.GeneratedName && strings.TrimSpace(getStringValue(constraint.CheckClause)) != ""
+		return strings.TrimSpace(getStringValue(constraint.CheckClause)) != "" &&
+			(constraint.GeneratedName || serverShapedCheckName(constraint, heldColumns(database, constraint), dialect))
 	})
 	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
 		return wanted.NotEnforced == held.NotEnforced &&
@@ -83,6 +90,84 @@ func pairGeneratedNames(
 			}
 		}
 	}
+}
+
+// serverShapedCheckName reports whether held, a CHECK the database holds, has
+// the name dialect's server gives an unnamed CHECK of its condition, on a
+// dialect whose catalog does not record who chose a name. PostgreSQL and MySQL
+// keep no such fact, so the name is the only evidence:
+//
+//   - MySQL: `<table>_chk_<n>` ([mysqlname.IsCheckName]);
+//   - MariaDB: `CONSTRAINT_<n>` ([mysqlname.IsMariaDBCheckName]);
+//   - CockroachDB: [pgname.CockroachCheck] of the condition over the table's
+//     columns, with any number the server adds past a name the table holds;
+//   - PostgreSQL: [pgname.Check] of the condition over the table's columns,
+//     numbered the same way.
+//
+// Measured on PostgreSQL 18 and MySQL 8.4, a table declared with two unnamed
+// table CHECKs holds `t_v_check` and `t_v_check1`, or `t_chk_1` and
+// `t_chk_2`. Without this, each declaration plans its CHECK again on every
+// run, and on PostgreSQL the table gains two more CHECKs each time.
+//
+// An author may write such a name, and the server records no difference. It
+// pairs only with a declaration that names no CHECK and asks for the same
+// condition, which the CHECK satisfies whoever named it.
+func serverShapedCheckName(held catalog.Constraint, columns []string, dialect string) bool {
+	table, name := held.TableName, held.Name
+	condition := getStringValue(held.CheckClause)
+	switch checkNamingOf(dialect) {
+	case descriptor.CheckNamingTableNumbered:
+		return mysqlname.IsCheckName(table, name)
+	case descriptor.CheckNamingColumnOrConstraint:
+		return mysqlname.IsMariaDBCheckName(name)
+	case descriptor.CheckNamingReferencedColumns:
+		return derivesName(name, func(taken func(string) bool) string {
+			return pgname.CockroachCheck(table, condition, columns, taken)
+		})
+	case descriptor.CheckNamingRequired:
+		return false
+	}
+	if constraintNamingOf(dialect) != descriptor.ConstraintNamingTableColumnsSuffix {
+		return false
+	}
+	return derivesName(name, func(taken func(string) bool) string {
+		return pgname.Check(table, condition, columns, taken)
+	})
+}
+
+// heldColumns answers the names of the columns of the table database holds
+// held on, and the columns held names when the read has no such table.
+func heldColumns(database *catalog.Database, held catalog.Constraint) []string {
+	if database != nil {
+		for _, table := range database.Tables {
+			if table.Name != held.TableName || table.Schema != held.Schema {
+				continue
+			}
+			columns := make([]string, len(table.Columns))
+			for i, column := range table.Columns {
+				columns[i] = column.Name
+			}
+			return columns
+		}
+	}
+	return held.ColumnNamesOrDefault()
+}
+
+// maxServerCheckNumber bounds the numbers [derivesName] tries. A server adds
+// one number per CHECK of the table that already holds the name, so a table
+// would need more CHECKs of one condition than this to pass it.
+const maxServerCheckNumber = 1000
+
+// derivesName reports whether derive gives name: derive answers the first
+// candidate its taken callback declines, and the callback declines every
+// candidate before name, so derive reaches name if the server could have
+// given it.
+func derivesName(name string, derive func(taken func(string) bool) string) bool {
+	tries := 0
+	return derive(func(candidate string) bool {
+		tries++
+		return candidate != name && tries <= maxServerCheckNumber
+	}) == name
 }
 
 // unmatchedChecks answers the keys of side's CHECK constraints that other has

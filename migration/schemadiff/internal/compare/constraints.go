@@ -223,7 +223,7 @@ func pairedConstraints(
 	)
 	pairNumberedForeignKeys(genConstraints, dbConstraints, dialect, semantics)
 	pairGeneratedNameForeignKeys(genConstraints, dbConstraints, semantics)
-	pairGeneratedNameChecks(genConstraints, dbConstraints, dialect)
+	pairGeneratedNameChecks(genConstraints, dbConstraints, database, dialect)
 	pairGeneratedNameUniques(genConstraints, dbConstraints, semantics)
 
 	return genConstraints, dbConstraints

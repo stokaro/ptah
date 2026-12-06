@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/rolepassword"
@@ -325,12 +326,19 @@ func (p *Parser) applyRolePassword(role *ast.CreateRoleNode) error {
 
 // parseGrantStatement parses GRANT priv[, ...] ON [objtype] name[, ...] TO role[, ...]
 // [WITH GRANT OPTION], where a routine target carries its argument types:
-// ON FUNCTION name(argtypes).
+// ON FUNCTION name(argtypes). On a target that plans role memberships, a
+// GRANT that names no object grants a role; see
+// [Parser.parseGrantRoleMembership]. Another target reads every GRANT as a
+// grant of privileges, so `GRANT CONNECT TO app` on SQL Server is refused
+// where ON belongs rather than read as a role.
 func (p *Parser) parseGrantStatement() (ast.Node, error) {
 	if err := p.expect(lexer.TokenIdentifier, "GRANT"); err != nil {
 		return nil, err
 	}
 	p.skipWhitespace()
+	if p.targetHas(capability.RoleMembership) && p.grantsRoleMembership() {
+		return p.parseGrantRoleMembership()
+	}
 	privileges, columns, err := p.parseObjectPrivileges("GRANT")
 	if err != nil {
 		return nil, err

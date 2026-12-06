@@ -2261,7 +2261,7 @@ and `schema compare` write one line for each membership they keep this way, a
 membership in another declared role of a role that states no `member_of`:
 
 ```text
-UNMANAGED: role "app" is a member of the declared role "readers", and its declaration states no member_of, so the plan keeps the membership; state member_of on "app" to manage its memberships, or an empty list to revoke them all
+UNMANAGED: role "app" is a member of the declared role "readers", and its declaration states no membership, so the plan keeps the membership; to manage its memberships, state member_of on "app", or in a SQL schema file GRANT readers TO app; an empty member_of list revokes them all, which a SQL schema file cannot state
 ```
 
 The line is written on every run until the role states `member_of`. To keep a

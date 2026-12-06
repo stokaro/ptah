@@ -605,6 +605,11 @@ OK: migrations directory matches ptah.sum
 OK: migration SQL validated on dev database
 ```
 
+In a project whose config names them, `--dir`, `--dir-format` and `--dev-url`
+default to `migration.dir`, `migration.format` and `dev`. So a bare
+`ptah migrations validate` checks the directory a bare `ptah migrations up`
+applies, and replays it on that dev database.
+
 Replay runs the directory as `migrations up` runs it on an empty database.
 It reads the same `--tx-mode` and `--runner`, with the same defaults, and
 `migration.tx_mode` and `migration.runner` from the project config when no flag
