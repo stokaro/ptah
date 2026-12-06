@@ -162,7 +162,8 @@ type AtlasReplacement struct {
 // The shape is that analyzer's, not [Rebuilds]': it keys on the `new_` prefix
 // as spelled, which [Rebuilds] does not, and it does not read the statement
 // between the CREATE and the DROP, where [Rebuilds] requires a full copy. A
-// match says what the summary counts, never whether a row was lost.
+// match says what the summary counts and which drop the analyzer folds into
+// a table change, never whether a row was lost.
 func AtlasReplacements(statements []lintext.Statement, baseline State) []AtlasReplacement {
 	var replacements []AtlasReplacement
 	for create := range statements {

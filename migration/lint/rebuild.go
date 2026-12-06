@@ -12,9 +12,9 @@ import (
 // table's columns come from.
 
 // fileRebuilds finds the table rebuilds of an up migration. SQLite's Atlas
-// profile recognizes a replacement only when the old columns are known: a
-// copy that leaves a column out, or fills it from anything but the old column
-// of its name, is reported as a column loss by columnDroppedRule.
+// profile recognizes a replacement only in the shape [atlasRebuildChanges]
+// reads: a copy that leaves a column out, or fills it from anything but the
+// old column of its name, is reported as a column loss by columnDroppedRule.
 //
 // Where the run's split judged the rebuild facts, the owner's effects are the
 // answer. Whether a copy keeps every column depends on what the old table
@@ -31,7 +31,7 @@ func fileRebuilds(file *File) lintkit.RebuildSteps {
 		if !lintOf(file.dialect).AtlasRebuildColumnDiff {
 			return steps
 		}
-		for index, change := range lintkit.RebuildChanges(file.contract, baselineColumns(file)) {
+		for index, change := range atlasRebuildChanges(file) {
 			steps.Drops[index] = true
 			for _, rename := range change.Renames {
 				steps.Renames[rename] = true
@@ -51,6 +51,31 @@ func fileRebuilds(file *File) lintkit.RebuildSteps {
 		}
 	}
 	return steps
+}
+
+// atlasRebuildChanges are the table replacements SQLite's Atlas profile folds
+// into one change of the replaced table, keyed by the DROP TABLE statement:
+// those [lintkit.RebuildChanges] reads whose steps are also the shape
+// [lintkit.AtlasReplacements] matches, a copy named `new_` and the table's
+// name. The community binary folds no other copy: measured on v1.4.0, the
+// same full copy under the name tmp_t reports `Dropping table "t"` (DS102)
+// and exits 1, and one that leaves a column out reports the table drop too,
+// not the column. Without this filter a copy under any name hid its drop, a
+// destructive change the binary reports.
+//
+// The filter narrows and never widens: a `new_` copy that leaves rows behind,
+// through a WHERE, a join or a LIMIT, is no rebuild to
+// [lintkit.RebuildChanges], and its drop stays reported where the binary,
+// which compares schemas and not rows, folds it.
+func atlasRebuildChanges(file *File) map[int]lintkit.RebuildChange {
+	changes := lintkit.RebuildChanges(file.contract, baselineColumns(file))
+	folded := make(map[int]lintkit.RebuildChange, len(changes))
+	for _, replacement := range lintkit.AtlasReplacements(file.contract, file.baseline) {
+		if change, ok := changes[replacement.Drop]; ok && change.Create == replacement.Create {
+			folded[replacement.Drop] = change
+		}
+	}
+	return folded
 }
 
 // rebuildsJudged reports whether the run's split judged the rebuild facts. A

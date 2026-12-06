@@ -559,14 +559,15 @@ func columnDroppedRule() Rule {
 }
 
 // rebuildColumnLossFindings reports columns a SQLite table copy omits. Atlas
-// compares the resulting schema, so the DROP TABLE in a replacement stands
-// for a column drop when the dev database supplies the old column list.
+// compares the resulting schema, so the DROP TABLE in a replacement it folds
+// ([atlasRebuildChanges]) stands for a column drop when the dev database
+// supplies the old column list. The drop of any other copy is a table drop.
 func rebuildColumnLossFindings(file *File) []Finding {
 	if file.compatibility != CompatibilityProfileAtlas || !lintOf(file.dialect).AtlasRebuildColumnDiff {
 		return nil
 	}
 	var findings []Finding
-	losses := lintkit.RebuildChanges(file.contract, baselineColumns(file))
+	losses := atlasRebuildChanges(file)
 	for index := range file.Statements {
 		loss, ok := losses[index]
 		if !ok {

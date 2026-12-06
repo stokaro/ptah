@@ -290,3 +290,76 @@ func TestTableRebuild_AtlasSQLiteReportsOnlyLostColumns(t *testing.T) {
 		})
 	}
 }
+
+// The community binary folds a copy into one table change only when the copy
+// is named new_ and the table's name. Measured on v1.4.0, a full copy named
+// tmp_items reports `Dropping table "items"` (DS102) at the DROP TABLE and
+// exits 1, and a copy under that name that leaves label out reports the same
+// table drop and no column drop. The new_ rows are the control: the same
+// steps under the folded name report nothing, or the lost column alone.
+func TestTableRebuild_AtlasSQLiteFoldsOnlyANewPrefixCopy(t *testing.T) {
+	tmpRebuild := strings.ReplaceAll(sqliteRebuild, `"new_items"`, `"tmp_items"`)
+	tests := []struct {
+		name   string
+		second string
+		want   []string
+	}{
+		{name: "full copy named new_items", second: sqliteRebuild},
+		{
+			name: "copy named new_items that leaves label out",
+			second: strings.Replace(sqliteRebuild,
+				`("id", "n", "label") SELECT "id", "n", "label"`, `("id", "n") SELECT "id", "n"`, 1),
+			want: []string{"0000000002_change.up.sql:3:destructive/drop-column"},
+		},
+		{
+			name: "full copy named tmp_items", second: tmpRebuild,
+			want: []string{"0000000002_change.up.sql:9:destructive/drop-table"},
+		},
+		{
+			name: "copy named tmp_items that leaves label out",
+			second: strings.Replace(tmpRebuild,
+				`("id", "n", "label") SELECT "id", "n", "label"`, `("id", "n") SELECT "id", "n"`, 1),
+			want: []string{"0000000002_change.up.sql:9:destructive/drop-table"},
+		},
+		{
+			name:   "full copy named items_new",
+			second: strings.ReplaceAll(sqliteRebuild, `"new_items"`, `"items_new"`),
+			want:   []string{"0000000002_change.up.sql:9:destructive/drop-table"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"0000000001_items.up.sql":  sqliteItems,
+				"0000000002_change.up.sql": test.second,
+			}), lint.Options{
+				Dialect: "sqlite", Compatibility: lint.CompatibilityProfileAtlas,
+				Baseline: []lintext.BaselineColumn{
+					{Version: 2, Table: "items", Name: "id"},
+					{Version: 2, Table: "items", Name: "n"},
+					{Version: 2, Table: "items", Name: "label"},
+				},
+			})
+			c.Assert(err, qt.IsNil)
+			got := slices.DeleteFunc(findingSites(analysis.Findings()), func(site string) bool {
+				return !strings.HasPrefix(site, "0000000002_change.up.sql:") ||
+					(!strings.HasSuffix(site, ":destructive/drop-table") && !strings.HasSuffix(site, ":destructive/drop-column") &&
+						!strings.HasSuffix(site, ":rollout/rename"))
+			})
+			c.Assert(got, qt.CmpEquals(cmpopts.EquateEmpty()), test.want)
+		})
+	}
+}
+
+// Native lint keeps its own rebuild recognition: a full copy under any name
+// keeps every row under the old name, and its drop is no drop there.
+func TestTableRebuild_NativeFoldsACopyUnderAnyName(t *testing.T) {
+	c := qt.New(t)
+	sites := destructiveSites(c, rebuildCase{
+		dialect: "sqlite", first: sqliteItems,
+		second:   strings.ReplaceAll(sqliteRebuild, `"new_items"`, `"tmp_items"`),
+		baseline: []string{"id", "n", "label"},
+	})
+	c.Assert(sites, qt.HasLen, 0)
+}
