@@ -62,16 +62,20 @@ func TestSchemaApplyRecreatesAJavaScriptRoutineE2E(t *testing.T) {
 	c.Assert(scratch.routineSources(c, targetName), qt.Equals, want)
 }
 
-// javaScriptMigrations are a table, then a function in JavaScript written as a
-// string literal, then its removal. The source is a string literal because a
-// migration file is split into statements before it runs, and the splitter
-// reads a dollar sign as a name character.
+// javaScriptMigrations are a table, then a function in JavaScript, then its
+// removal. The function's source stands between dollar quotes and holds
+// semicolons, which belong to the source: the file is split into statements
+// before it runs, and a semicolon read as a statement boundary sends MySQL the
+// head of the routine alone, which it refuses with Error 1064. The source of
+// the function the rollback creates is a string literal, the other spelling
+// MySQL takes.
 var javaScriptMigrations = map[string]string{
 	"0000000001_base.up.sql":   "CREATE TABLE t (id int PRIMARY KEY);\n",
 	"0000000001_base.down.sql": "DROP TABLE t;\n",
 	"0000000002_js.up.sql": "-- atlas:txmode none\n\n" +
-		"CREATE FUNCTION f_js(x INT) RETURNS INT DETERMINISTIC LANGUAGE JAVASCRIPT AS 'let y = x; return y + 1;';\n",
-	"0000000002_js.down.sql": "DROP FUNCTION f_js;\n",
+		"CREATE FUNCTION f_js(x INT) RETURNS INT DETERMINISTIC LANGUAGE JAVASCRIPT AS $$let y = x; return y + 1;$$;\n" +
+		"CREATE TABLE t_after (id int PRIMARY KEY);\n",
+	"0000000002_js.down.sql": "DROP TABLE t_after;\nDROP FUNCTION f_js;\n",
 	"0000000003_drop.up.sql": "DROP FUNCTION f_js;\n",
 	"0000000003_drop.down.sql": "-- atlas:txmode none\n\n" +
 		"CREATE FUNCTION f_js(x INT) RETURNS INT DETERMINISTIC LANGUAGE JAVASCRIPT AS 'let y = x; return y + 1;';\n",
@@ -82,7 +86,9 @@ var javaScriptMigrations = map[string]string{
 // another server. Version 3 dropped a function written in JavaScript, so the
 // rollback creates it from the shadow's read, in JavaScript and with its
 // source as stored. Read as an SQL routine, the rollback wrote the source as
-// an SQL body and MySQL refused it.
+// an SQL body and MySQL refused it. The up run and the shadow's replay both
+// split version 2, whose source is dollar-quoted, so each runs the function
+// whole and the table after it.
 func TestMigrationsDownPlanRecreatesAJavaScriptRoutineE2E(t *testing.T) {
 	c := qt.New(t)
 	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)

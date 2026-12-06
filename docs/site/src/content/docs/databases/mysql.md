@@ -69,9 +69,11 @@ SQL:
   JavaScript as well as SQL: a routine declared or read with
   `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
   and MySQL keeps the source as written. The source is a string literal rather
-  than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
-  into statements by a reader that takes `$` for a name character, so a `;`
-  inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
+  than the `$$` quotes `SHOW CREATE` prints, because MySQL 8.4 takes `$` for a
+  name character and refuses the quotes. A migration file may hold either
+  spelling: a dollar-quoted string right after `LANGUAGE <name> AS`, where the
+  name is not `SQL`, is read as the source, and its `;` ends no statement.
+  MariaDB
   runs no JavaScript, so such a routine gets a named skip there. MySQL 8.2 and
   later store such a routine; 8.1 refuses it with Error 6001 and 8.0 refuses
   the `LANGUAGE` clause with Error 1064, so a plan for an older server that
@@ -2783,7 +2785,9 @@ which needs no window. The rules:
 - a `#` or `-- ` comment ends at a line feed, never at a carriage return
   alone;
 - a backslash in a backtick-quoted name is a character;
-- `$` is a name character, and no string is dollar-quoted;
+- `$` is a name character. On MySQL the one dollar-quoted string is the
+  source of a routine in another language, right after `LANGUAGE <name> AS`
+  where the name is not `SQL`, which MySQL 26.10 reads and MySQL 8.4 refuses;
 - a name may begin with digits, as `1other` does;
 - a character outside ASCII is a name character, so `--` followed by a
   no-break space opens no comment;

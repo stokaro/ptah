@@ -232,6 +232,17 @@ type Options struct {
 	// opens a dollar-quoted string where [Options.DollarTags] reads a tag.
 	DollarNames bool
 
+	// RoutineSourceDollarQuotes reads a dollar-quoted string where
+	// [Options.DollarNames] reads a name, right after LANGUAGE, a word other
+	// than SQL, and AS: the source of a routine in another language, as in
+	// CREATE FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$.
+	// MySQL 26.10 stores such a routine with the source between the dollar
+	// signs, and MySQL 8.4, which reads a dollar sign as a name character
+	// everywhere, refuses the statement. Read as names, the dollar signs
+	// leave each semicolon of the source a statement boundary. Anywhere else
+	// a dollar sign stays a name character, which it is on both servers.
+	RoutineSourceDollarQuotes bool
+
 	// DigitLeadingNames reads a run of digits followed by a name character
 	// as one name, as MySQL and MariaDB do: `1other` names a database there.
 	// A digit run followed by an exponent, such as 1e5 or 1E-5, stays one
@@ -292,6 +303,9 @@ type Lexer struct {
 	// quotes reads the dollar-quoted strings of the input under
 	// opts.DollarTags.
 	quotes DollarQuotes
+	// recent holds the last three tokens other than whitespace and comments,
+	// the oldest first, where opts.RoutineSourceDollarQuotes is set.
+	recent [3]Token
 }
 
 type stringBackslashMode uint8
@@ -419,7 +433,11 @@ func (l *Lexer) NextToken() Token {
 	if l.own != nil {
 		return l.own.NextToken()
 	}
-	return l.nextSQLToken()
+	token := l.nextSQLToken()
+	if l.opts.RoutineSourceDollarQuotes && token.Type != TokenWhitespace && token.Type != TokenComment {
+		l.recent = [3]Token{l.recent[1], l.recent[2], token}
+	}
+	return token
 }
 
 // nextSQLToken is NextToken by the shared rules, for every lexer without an
@@ -884,6 +902,9 @@ func (l *Lexer) scanIdentifier() Token {
 // continues after the sign, or the sign as an operator.
 func (l *Lexer) scanDollar() Token {
 	if l.opts.DollarNames {
+		if l.opts.RoutineSourceDollarQuotes && l.afterRoutineLanguage() && l.isDollarQuotedString() {
+			return l.scanDollarQuotedString()
+		}
 		return l.scanIdentifier()
 	}
 	if l.opts.DollarParameters && isASCIIDigit(l.peekNext()) {
@@ -896,6 +917,15 @@ func (l *Lexer) scanDollar() Token {
 		return l.scanIdentifier()
 	}
 	return l.scanOperator()
+}
+
+// afterRoutineLanguage reports whether the last three tokens are LANGUAGE, a
+// word other than SQL, and AS; see [Options.RoutineSourceDollarQuotes].
+func (l *Lexer) afterRoutineLanguage() bool {
+	language, name, as := l.recent[0], l.recent[1], l.recent[2]
+	return language.Type == TokenIdentifier && strings.EqualFold(language.Value, "LANGUAGE") &&
+		name.Type == TokenIdentifier && !strings.EqualFold(name.Value, "SQL") &&
+		as.Type == TokenIdentifier && strings.EqualFold(as.Value, "AS")
 }
 
 // scanParameter scans `$` and the digits after it, a positional parameter
