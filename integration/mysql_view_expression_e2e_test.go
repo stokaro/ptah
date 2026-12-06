@@ -180,6 +180,57 @@ CREATE TABLE u (id int PRIMARY KEY, k int, x int);
 	}
 }
 
+// TestSchemaApplyViewOrderedByASelectListNameE2E applies views that order by
+// a column whose name the select list gives another expression, with the
+// column's table written, then a file that writes the name alone: a whole
+// ORDER BY item, and a window's. The name alone reads the expression in
+// ORDER BY on both servers, so the apply replaces that view. In a window's
+// ORDER BY MariaDB reads the name too and MySQL reads the column, so only
+// MariaDB replaces the window view. The views then return what the second
+// file asks, and the plan after the apply is empty, though both servers store
+// an ORDER BY item that names a select-list expression as the expression.
+// Read alike, the views keep the first file's order. HAVING has no such pair
+// on MariaDB, which refuses HAVING k where GROUP BY names the column k and
+// HAVING t.k where it does not.
+func TestSchemaApplyViewOrderedByASelectListNameE2E(t *testing.T) {
+	const tables = "CREATE TABLE t (id int PRIMARY KEY, a int, k int);\n"
+	want := map[string]string{"MySQL": "0 1", "MariaDB": "0 3"}
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "view_select_name")
+			dir := c.TempDir()
+			before := filepath.Join(dir, "before.sql")
+			c.Assert(os.WriteFile(before, []byte(tables+`CREATE SQL SECURITY INVOKER VIEW o1 AS SELECT a AS k FROM t ORDER BY t.k LIMIT 1;
+CREATE SQL SECURITY INVOKER VIEW w1 AS SELECT id, a AS k, ROW_NUMBER() OVER (ORDER BY t.k) AS r FROM t;
+`), 0o600), qt.IsNil)
+			after := filepath.Join(dir, "after.sql")
+			c.Assert(os.WriteFile(after, []byte(tables+`CREATE SQL SECURITY INVOKER VIEW o1 AS SELECT a AS k FROM t ORDER BY k LIMIT 1;
+CREATE SQL SECURITY INVOKER VIEW w1 AS SELECT id, a AS k, ROW_NUMBER() OVER (ORDER BY k) AS r FROM t;
+`), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", before, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", after, "--auto-approve")
+			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", after, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			database := sqlident.Quote("mysql", name)
+			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, 10, 2), (2, 20, 1), (3, 0, 5)", database))
+			c.Assert(err, qt.IsNil)
+			var rows string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT CONCAT_WS(' ', "+
+				"(SELECT k FROM %[1]s.o1), (SELECT r FROM %[1]s.w1 WHERE id = 2))",
+				database)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, want[engine.name])
+		})
+	}
+}
+
 // TestSchemaApplyViewOfMixedQualifiersOnAWholeServerConvergesE2E applies, to
 // a whole server, views that write a column with its table in one query block
 // and without it in another: a correlated subquery beside EXTRACT, a common

@@ -369,8 +369,11 @@ func mariaDBComparison() descriptor.Comparison {
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewExpressionsRewritten:       true,
-		ViewSQLSecurity:                true,
-		AutoIncrementFlag:              true,
+		// MariaDB 12.3 stores ROW_NUMBER() OVER (ORDER BY k) beside a AS k
+		// as over ( order by `t`.`a`), the column the name k is given to.
+		WindowOrderReadsSelectAliases: true,
+		ViewSQLSecurity:               true,
+		AutoIncrementFlag:             true,
 		// MariaDB 12.3 stores the default (7 % 4 * 2) as (7 MOD 4 * 2)
 		// and a column a as `a`.
 		OperatorPrecedence: "mysql-operators",

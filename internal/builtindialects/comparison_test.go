@@ -43,6 +43,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	}
 	mariaDB := mysqlFamily
 	mariaDB.ColumnCheckDropByModify = true
+	mariaDB.WindowOrderReadsSelectAliases = true
 	postgresFloats := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24}
 	postgresMoney := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2}
 	want := map[string]descriptor.Comparison{
