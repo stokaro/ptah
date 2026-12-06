@@ -1883,19 +1883,25 @@ func ReportUnmanagedOwnerPrivileges(diagnostics io.Writer, deviations []difftype
 }
 
 // ReportUnmanagedRoleMemberships writes one line for each membership between
-// two declared roles whose member states no member_of. Ptah plans nothing for
+// two declared roles whose member states no membership. Ptah plans nothing for
 // them, so a role whose member_of was deleted keeps every membership it held,
 // and the line says so beside a result that would otherwise read as synced.
+//
+// The line names both ways to state a membership, member_of and a SQL schema
+// file's `GRANT role TO member`, because the comparison does not know which
+// source declared the role. Only member_of can state that a role belongs to
+// no role, and the line says that a SQL schema file has no statement for it.
 func ReportUnmanagedRoleMemberships(diagnostics io.Writer, memberships []difftypes.RoleMembershipRef) {
 	if diagnostics == nil {
 		return
 	}
 	for _, membership := range memberships {
 		_, _ = fmt.Fprintf(diagnostics,
-			"UNMANAGED: role %q is a member of the declared role %q, and its declaration states no member_of, "+
-				"so the plan keeps the membership; state member_of on %q to manage its memberships, "+
-				"or an empty list to revoke them all\n",
-			membership.Member, membership.Role, membership.Member)
+			"UNMANAGED: role %q is a member of the declared role %q, and its declaration states no membership, "+
+				"so the plan keeps the membership; to manage its memberships, state member_of on %q, "+
+				"or in a SQL schema file GRANT %s TO %s; an empty member_of list revokes them all, "+
+				"which a SQL schema file cannot state\n",
+			membership.Member, membership.Role, membership.Member, membership.Role, membership.Member)
 	}
 }
 
