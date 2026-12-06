@@ -168,8 +168,7 @@ func NameEnd(text string, pos int) int {
 // none. It is the rule [Options.DollarParameters] states, and a reader that
 // walks a text byte by byte follows it by skipping the parameter whole: the
 // digits end at the first byte that is not one, so PostgreSQL 19 reads
-// `$1$b$;$b$` as the parameter $1 and the string $b$;$b$, and `$1abc` as $1
-// and the name abc.
+// `$1$b$;$b$` as the parameter $1 and the string $b$;$b$.
 func ParameterEnd(text string, pos int) int {
 	if pos+1 >= len(text) || text[pos] != '$' || text[pos+1] < '0' || text[pos+1] > '9' {
 		return pos
