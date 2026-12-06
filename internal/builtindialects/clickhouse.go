@@ -187,9 +187,10 @@ func clickHouse() descriptor.Dialect {
 			// MODIFY COLUMN stores -5 as 18446744073709551611 under UInt64, and
 			// read back as an Int32 that value is -5 again, which would read
 			// the change as one that keeps it. A UInt256 at or above 2^255
-			// reads back negative, which counts the row it does not fit. An
-			// Int256 under UInt256 is the one change this cannot read: each
-			// value maps to one of the other type and back.
+			// reads back negative, which counts the row it does not fit. A
+			// signed integer under UInt256 is the one change this cannot read,
+			// since a negative value reads back as itself, so it is refused
+			// unread.
 			Domains: map[string]string{
 				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
 				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",

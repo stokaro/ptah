@@ -148,3 +148,22 @@ func TestSchemaApplyChangesWholeValuesEveryTypeKeepsE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaApplyRefusesASignedIntegerUnderUInt256UnreadE2E converts a
+// ClickHouse Int256 holding -1 to UInt256. MODIFY COLUMN stores -1 as
+// 2^256 - 1 without an error, and the round trip reads it back as -1, so no
+// condition can count the row: the apply refuses the change unread, and the
+// value stays.
+func TestSchemaApplyRefusesASignedIntegerUnderUInt256UnreadE2E(t *testing.T) {
+	c := qt.New(t)
+	target := clickHouseServer.scratch(c, "CREATE TABLE prices (id Int32, big Int256) ENGINE = MergeTree ORDER BY id",
+		"INSERT INTO prices VALUES (1, -1)")
+	desired := "CREATE TABLE prices (id Int32, big UInt256) ENGINE = MergeTree ORDER BY id;\n"
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+	c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+	c.Assert(applied.Stderr, qt.Contains, `column "big" of table "prices" from Int256 to UInt256`)
+	c.Assert(read(c, target, "SELECT toString(big) || '|' || toTypeName(big) FROM prices"), qt.Equals, "-1|Int256")
+}

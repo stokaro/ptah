@@ -462,8 +462,9 @@ For a change to or from a floating-point type, to a date, to an integer of fewer
 values, or of an array, the value is converted to the declared type and read back in
 the type the column holds, and the row counts when that differs from the stored value.
 ClickHouse reads an integer back as an `Int256`, which holds every value of the others,
-so a wrapped value does not read as unchanged. The one change this cannot read is
-`Int256` under `UInt256`, since the cast of one to the other is reversible.
+so a wrapped value does not read as unchanged. The one change this cannot read is a
+signed integer under `UInt256`, since a negative value reads back as itself, so that
+change is refused unread.
 
 So the count is the server's answer. PostgreSQL reads a `double precision` back as 15
 significant digits and SQL Server at the scale the column held, so
@@ -930,9 +931,11 @@ date, the date under a time of day, time-zone removal, and a value outside the r
 of the new type, and on the PostgreSQL family and ClickHouse each of them in an
 array, and on ClickHouse in a `Map`, a `Tuple` or a `Nested`.
 
-A named ClickHouse `Tuple` is read by element name, as the server converts it, so
-reordered elements are paired by their names. A `Tuple` of other names or another
-number of elements is refused unread where either holds numbers or times. MySQL's
+Two ClickHouse `Tuple` types that both name their elements and share a name are read
+by name, as the server converts them, so reordered elements are paired by their names.
+Any other two are read by position, as the server converts them. Two read by name whose
+names differ, or two of another number of elements, are refused unread where either
+holds numbers or times. MySQL's
 `FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no condition, so a conversion to or
 from one is refused unread. A change an engine states no condition for is refused rather than
 converted unread, such as a change of a type a ClickHouse `Variant` holds, which the

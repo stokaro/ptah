@@ -78,3 +78,41 @@ func TestSchemaApplyRefusesATupleOfOtherNamesClickHouseE2E(t *testing.T) {
 	c.Assert(applied.Stderr, qt.Contains, `column "pair" of table "prices" from Tuple(a Decimal(8, 3)) to Tuple(a Decimal(8, 1), b String)`)
 	c.Assert(read(c, target, pairRead), qt.Equals, "(1.2)")
 }
+
+// TestSchemaApplyConvertsATupleOfOtherNamesByPositionClickHouseE2E declares a
+// Tuple whose names the column's Tuple shares none of. ClickHouse converts such
+// Tuples by position, so (7, 'x') stays (7, 'x'): the apply reads the change
+// as one that keeps the values, and applies it.
+func TestSchemaApplyConvertsATupleOfOtherNamesByPositionClickHouseE2E(t *testing.T) {
+	c := qt.New(t)
+	target := clickHouseServer.scratch(c,
+		"CREATE TABLE prices (id Int32, pair Tuple(a Int32, b String)) ENGINE = MergeTree ORDER BY id",
+		"INSERT INTO prices VALUES (1, (7, 'x'))")
+	desired := "CREATE TABLE prices (id Int32, pair Tuple(x Int32, y String)) ENGINE = MergeTree ORDER BY id;\n"
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+	c.Assert(read(c, target, `SELECT toString(pair) || '|' || replaceRegexpAll(toTypeName(pair), '\\s', '') FROM prices`), qt.Equals,
+		"(7,'x')|Tuple(xInt32,yString)")
+}
+
+// TestSchemaApplyReadsATupleOfOtherNamesByPositionClickHouseE2E declares a
+// Tuple of other names whose element keeps one digit after the point, over a
+// row with three. Paired by position, as the server converts it, the change
+// rounds the element: the apply refuses after reading the row, and the value
+// stays.
+func TestSchemaApplyReadsATupleOfOtherNamesByPositionClickHouseE2E(t *testing.T) {
+	c := qt.New(t)
+	target := clickHouseServer.scratch(c,
+		"CREATE TABLE prices (id Int32, pair Tuple(a Decimal(8, 3))) ENGINE = MergeTree ORDER BY id",
+		"INSERT INTO prices VALUES (1, tuple(1.234))")
+	desired := "CREATE TABLE prices (id Int32, pair Tuple(x Decimal(8, 1))) ENGINE = MergeTree ORDER BY id;\n"
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+	c.Assert(applied.Stderr, qt.Contains, `column "pair" of table "prices" from Tuple(a Decimal(8, 3)) to Tuple(x Decimal(8, 1)), `+
+		`where 1 row holds a value `+fewerDigits)
+	c.Assert(read(c, target, pairRead), qt.Equals, "(1.234)")
+}

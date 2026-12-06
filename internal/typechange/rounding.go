@@ -214,17 +214,21 @@ type pairing struct {
 }
 
 // compositePairs reads oldType as a ClickHouse composite and pairs its
-// elements with those of newType as the server converts them. A Tuple whose elements all carry names pairs them by name, since
-// ClickHouse converts a named Tuple by name: measured on 26.11, MODIFY COLUMN
-// and CAST both store (1.234, 5.6) of Tuple(a Decimal(8, 3), b Decimal(8, 1))
-// as (5.6, 1.2) under Tuple(b Decimal(8, 3), a Decimal(8, 1)). Any other
-// composite pairs them by position. paired is false where the server converts
-// by a rule this package does not read: a composite of another name or none,
-// a different number of elements, or Tuples whose names differ, where the
-// server drops an element the new type does not name and gives one the old
-// type lacks its default, so Tuple(a Decimal(8, 3)) under Tuple(a Decimal(8,
-// 1), b String) stores (1.234) as 1.2 and an empty string. The second result
-// is false where oldType is no composite.
+// elements with those of newType as the server converts them. Two Tuples that
+// both name their elements and share a name pair them by name, since
+// ClickHouse converts such Tuples by name: measured on 26.11, MODIFY COLUMN and
+// CAST both store (1.234, 5.6) of Tuple(a Decimal(8, 3), b Decimal(8, 1)) as
+// (5.6, 1.2) under Tuple(b Decimal(8, 3), a Decimal(8, 1)). Any other two
+// composites pair them by position, as the server converts Tuples where either
+// names none or the two share no name: measured on 26.11, (7, 'x') of
+// Tuple(a Int32, b String) stays (7, 'x') under Tuple(x Int32, y String), and
+// under Tuple(Int64, String). paired is false where the server converts by a
+// rule this package does not read: a composite of another name or none, a
+// different number of elements, or Tuples paired by name whose names differ,
+// where the server drops an element the new type does not name and gives one
+// the old type lacks its default, so Tuple(a Decimal(8, 3)) under
+// Tuple(a Decimal(8, 1), b String) stores (1.234) as 1.2 and an empty string.
+// The second result is false where oldType is no composite.
 func compositePairs(oldType, newType string) (pairing, bool) {
 	oldName, oldElements, ok := Composite(oldType)
 	if !ok {
@@ -235,17 +239,17 @@ func compositePairs(oldType, newType string) (pairing, bool) {
 	if !newOK || !strings.EqualFold(newName, oldName) || len(newElements) != len(oldElements) {
 		return unpaired, true
 	}
-	if unpaired.name != "tuple" || !allNamed(oldElements) && !allNamed(newElements) {
-		positional := pairing{name: unpaired.name, paired: unpaired.name != "tuple" || !anyNamed(oldElements) && !anyNamed(newElements)}
+	if unpaired.name != "tuple" || !allNamed(oldElements) || !allNamed(newElements) || !sharesName(oldElements, newElements) {
+		positional := pairing{name: unpaired.name, paired: true}
 		for i := range oldElements {
 			positional.pairs = append(positional.pairs, memberPair{old: oldElements[i].Type, updated: newElements[i].Type})
 		}
 		return positional, true
 	}
-	named := pairing{name: unpaired.name, paired: allNamed(newElements)}
+	named := pairing{name: unpaired.name, paired: true}
 	for _, element := range oldElements {
 		i := slices.IndexFunc(newElements, func(updated Element) bool { return updated.Name == element.Name })
-		if element.Name == "" || i < 0 {
+		if i < 0 {
 			return unpaired, true
 		}
 		named.pairs = append(named.pairs, memberPair{old: element.Type, updated: newElements[i].Type})
@@ -253,21 +257,26 @@ func compositePairs(oldType, newType string) (pairing, bool) {
 	return named, true
 }
 
+// sharesName reports whether an element of old carries the name of an element
+// of updated.
+func sharesName(old, updated []Element) bool {
+	return slices.ContainsFunc(old, func(element Element) bool {
+		return slices.ContainsFunc(updated, func(other Element) bool { return other.Name == element.Name })
+	})
+}
+
 // allNamed reports whether every element carries a name.
 func allNamed(elements []Element) bool {
 	return !slices.ContainsFunc(elements, func(element Element) bool { return element.Name == "" })
 }
 
-// anyNamed reports whether an element carries a name.
-func anyNamed(elements []Element) bool {
-	return slices.ContainsFunc(elements, func(element Element) bool { return element.Name != "" })
-}
-
 // convertsUnread reports two types whose values the server converts by a rule
-// this package does not read: two composites, at one depth of arrays, the old
-// one a Tuple whose elements do not pair ([compositePairs]), or whose paired
-// elements are such types in turn. A Variant of other members is not one: the
-// server keeps each value under the member of its type, or refuses it.
+// this package does not read, or that no condition can read: two composites,
+// at one depth of arrays, the old one a Tuple whose elements do not pair
+// ([compositePairs]), or whose paired elements are such types in turn; and a
+// signed integer under UInt256 ([signedUnderUInt256]). A Variant of other
+// members is not one: the server keeps each value under the member of its
+// type, or refuses it.
 func convertsUnread(oldType, newType string) bool {
 	for {
 		oldElement, oldArray := arrayElementOf(oldType)
@@ -280,6 +289,9 @@ func convertsUnread(oldType, newType string) bool {
 		}
 		oldType, newType = oldElement, newElement
 	}
+	if signedUnderUInt256(oldType, newType) {
+		return true
+	}
 	if _, _, newComposite := Composite(newType); !newComposite {
 		return false
 	}
@@ -290,6 +302,16 @@ func convertsUnread(oldType, newType string) bool {
 	return slices.ContainsFunc(paired.pairs, func(pair memberPair) bool {
 		return convertsUnread(pair.old, pair.updated)
 	})
+}
+
+// signedUnderUInt256 reports a signed ClickHouse integer under UInt256, which
+// the round trip cannot read: the integer is read back as an Int256, and a
+// negative value stored as a UInt256 reads back as the same negative value.
+// Measured on 26.11, MODIFY COLUMN stores -1 of an Int256 as 2^256 - 1 under
+// UInt256 without an error, and CAST(CAST(-1 AS UInt256) AS Int256) is -1.
+func signedUnderUInt256(oldType, newType string) bool {
+	oldInt, newInt, ok := fixedWidthIntegers(oldType, newType)
+	return ok && !oldInt.unsigned && newInt.unsigned && newInt.bits == 256
 }
 
 func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
