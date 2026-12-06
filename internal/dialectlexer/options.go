@@ -78,9 +78,9 @@ var optionsByDialect = descriptortable.New(FromDescriptor)
 // after it, as the lexer reads it with no dialect.
 //
 // A dialect whose dollar signs are name characters and whose routine grammar
-// lists languages other than SQL reads a dollar-quoted string right after
-// LANGUAGE, such a word and AS, as MySQL reads the source of a JavaScript
-// routine ([lexer.Options.RoutineSourceDollarQuotes]).
+// lists languages other than SQL reads a dollar-quoted string after the AS of
+// a routine that names such a language, as MySQL reads the source of a
+// JavaScript routine ([lexer.Options.RoutineSourceDollarQuotes]).
 //
 // The shared lexer reads PostgreSQL's continued and U&'...' strings as one
 // rule, so a descriptor that states one of the two has neither read as one

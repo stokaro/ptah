@@ -71,8 +71,9 @@ SQL:
   and MySQL keeps the source as written. The source is a string literal rather
   than the `$$` quotes `SHOW CREATE` prints, because MySQL 8.4 takes `$` for a
   name character and refuses the quotes. A migration file may hold either
-  spelling: a dollar-quoted string right after `LANGUAGE <name> AS`, where the
-  name is not `SQL`, is read as the source, and its `;` ends no statement.
+  spelling: in a `CREATE FUNCTION` or `CREATE PROCEDURE` that names a
+  `LANGUAGE` other than `SQL`, a dollar-quoted string right after `AS` is read
+  as the source, and its `;` ends no statement.
   MariaDB
   runs no JavaScript, so such a routine gets a named skip there. MySQL 8.2 and
   later store such a routine; 8.1 refuses it with Error 6001 and 8.0 refuses
@@ -2786,8 +2787,8 @@ which needs no window. The rules:
   alone;
 - a backslash in a backtick-quoted name is a character;
 - `$` is a name character. On MySQL the one dollar-quoted string is the
-  source of a routine in another language, right after `LANGUAGE <name> AS`
-  where the name is not `SQL`, which MySQL 26.10 reads and MySQL 8.4 refuses;
+  source of a routine that names a `LANGUAGE` other than `SQL`, right after
+  its `AS`, which MySQL 26.10 reads and MySQL 8.4 refuses;
 - a name may begin with digits, as `1other` does;
 - a character outside ASCII is a name character, so `--` followed by a
   no-break space opens no comment;

@@ -12,10 +12,11 @@ import (
 // MySQL script ends a statement around a dollar sign. MySQL 26.10 stores a
 // routine in JavaScript whose source stands between dollar quotes, and runs
 // the file through the mysql client, so the semicolons of the source are the
-// routine's. Anywhere else the dollar sign is a name character, as MySQL 8.4
-// reads it everywhere: `$$` names a column, and the semicolon after it ends
-// the statement. MariaDB runs no routine in another language, and reads the
-// dollar signs as names there too.
+// routine's. MySQL takes the routine's characteristics in any order, so the
+// language need not stand right before AS. Anywhere else the dollar sign is a
+// name character, as MySQL 8.4 reads it everywhere: `$$` names a column, and
+// the semicolon after it ends the statement. MariaDB runs no routine in
+// another language, and reads the dollar signs as names there too.
 func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -42,6 +43,16 @@ func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) 
 			},
 		},
 		{
+			name:    "a characteristic after the language, and a definer",
+			dialect: "mysql",
+			script: "CREATE DEFINER = CURRENT_USER() FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT DETERMINISTIC AS $$ a; b $$;\n" +
+				"SELECT 1;\n",
+			want: []string{
+				"CREATE DEFINER = CURRENT_USER() FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT DETERMINISTIC AS $$ a; b $$",
+				"SELECT 1",
+			},
+		},
+		{
 			name:    "a name made of dollar signs",
 			dialect: "mysql",
 			script:  "SELECT 1 AS $$;\nSELECT 2 AS $$;\n",
@@ -52,6 +63,18 @@ func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) 
 			dialect: "mysql",
 			script:  "CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS $$;\nSELECT 2 AS $$;\n",
 			want:    []string{"CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS $$", "SELECT 2 AS $$"},
+		},
+		{
+			name:    "a query naming a function and a language",
+			dialect: "mysql",
+			script:  "SELECT function, language javascript, 1 AS $$ FROM t;\nSELECT 2 AS $$;\n",
+			want:    []string{"SELECT function, language javascript, 1 AS $$ FROM t", "SELECT 2 AS $$"},
+		},
+		{
+			name:    "an SQL routine whose body declares a language variable",
+			dialect: "mysql",
+			script:  "CREATE PROCEDURE p() BEGIN DECLARE language TEXT; SELECT 1 AS $$; END;\nSELECT 2 AS $$;\n",
+			want:    []string{"CREATE PROCEDURE p() BEGIN DECLARE language TEXT; SELECT 1 AS $$; END", "SELECT 2 AS $$"},
 		},
 		{
 			name:    "MariaDB",
