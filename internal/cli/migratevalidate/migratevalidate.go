@@ -80,6 +80,14 @@ func NewMigrateValidateCommand() *cobra.Command {
 // spells it, so that one value answers for both.
 const txModeFlag = "tx-mode"
 
+// The flags both verbs register. The native verb reads each from the project
+// config when the flag is not set.
+const (
+	dirFlag       = "dir"
+	dirFormatFlag = "dir-format"
+	devURLFlag    = "dev-url"
+)
+
 // NewAtlasMigrateValidateCommand returns migration validation with Atlas CE
 // checksum-mismatch output semantics.
 //
@@ -133,8 +141,8 @@ type source struct {
 	runnerFlag      string
 	ownTransactions bool
 	// configPath and envName are the native verb's --config and --env, which
-	// select the project config the run settings above are read from, as they
-	// select it for `migrations up`.
+	// select the project config the run settings above, and dir, dirFormat
+	// and devURL, are read from, as they select it for `migrations up`.
 	configPath string
 	envName    string
 }
@@ -206,9 +214,9 @@ Run it in CI to guarantee already-committed migrations are never changed.`,
 			return run(cmd, src)
 		},
 	}
-	cmd.Flags().StringVar(&src.dir, "dir", "./migrations", dirUsage)
-	cmd.Flags().StringVar(&src.dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	cmd.Flags().StringVar(&src.devURL, "dev-url", "", "Dev database URL used to clean and replay migrations for SQL validation")
+	cmd.Flags().StringVar(&src.dir, dirFlag, "./migrations", dirUsage)
+	cmd.Flags().StringVar(&src.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
+	cmd.Flags().StringVar(&src.devURL, devURLFlag, "", "Dev database URL used to clean and replay migrations for SQL validation")
 	cmd.SetFlagErrorFunc(cmdutil.FlagErrorFunc)
 	return cmd
 }
@@ -237,13 +245,19 @@ func runNativeValidate(cmd *cobra.Command, src *source) error {
 // resolveRunSettings resolves the settings of the `migrations up` run the
 // native verb's replay answers for, as that command resolves them: a flag set
 // on the command line or through its PTAH_* variable, then the project config
-// --config and --env select, then the flag's default. A value that names no
-// mode or runner is refused, wherever it came from.
+// --config and --env select, then the flag's default. The directory, its
+// format and the dev database come from migration.dir, migration.format and
+// dev, the keys `migrations up` reads for its directory, its format and its
+// shadow database, so a bare validate checks the directory a bare up applies.
+// A value that names no mode or runner is refused, wherever it came from.
 func resolveRunSettings(cmd *cobra.Command, src *source) error {
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, src.configPath)
 	if err != nil {
 		return err
 	}
+	src.dir = dbcli.EffectiveString(cmd, dirFlag, src.dir, projectCfg.StringValue(projectconfig.StringMigrationDir))
+	src.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, src.dirFormat, projectCfg.StringValue(projectconfig.StringMigrationFormat))
+	src.devURL = dbcli.EffectiveString(cmd, devURLFlag, src.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
 	txMode, err := migrateflags.ParseMigrationTxMode(dbcli.EffectiveString(
 		cmd, txModeFlag, src.txModeFlag, projectCfg.StringValue(projectconfig.StringMigrationTxMode)))
 	if err != nil {

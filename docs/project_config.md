@@ -99,7 +99,7 @@ env:
 | Key | Meaning |
 | --- | --- |
 | `url` | Default target database URL for migration commands |
-| `dev` | Disposable dev/shadow database URL for `migrations generate` and rollback verification in `migrations down`; replay resets this database, and rollback verification requires a different live database/catalog realm from `url` |
+| `dev` | Disposable dev/shadow database URL for `migrations generate`, rollback verification in `migrations down` and the `migrations validate` replay; replay resets this database, and rollback verification requires a different live database/catalog realm from `url` |
 | `schemas` | Default schemas to introspect when the command supports schema scoping |
 | `exclude` | Selectors of objects the comparison verbs leave out; `--exclude` adds to the list (see [Excluded objects](#excluded-objects)) |
 | `external_schema.program` | External schema command as an explicit argument list; the first item is the executable |
