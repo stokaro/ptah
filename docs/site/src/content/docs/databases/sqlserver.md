@@ -393,7 +393,9 @@ of their targets, and of extended properties and the objects they are on. A
 declared object pairs with the object the database holds when the server reads
 their names as one. Under a case-sensitive collation a synonym in `[B]` and one
 in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
-`[b].[t]`. A role is no exception: on a case-insensitive database that holds the
+`[b].[t]`.
+
+A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
 [APP]` would fail with error 15023. On a
 case-insensitive database that holds the procedure `MixedCase`, a schema that

@@ -1396,10 +1396,10 @@ file, exactly as any other command reaching the same URL would.
   The key is the same key PostgreSQL carries, and it promises a round trip
   rather than a vocabulary. ClickHouse's spelling is its own: `ALTER ROLE` is
   refused, since `system.roles` is `(name, id, storage)` and a role has no
-  attribute to alter. Ptah manages ClickHouse **roles and grants only**. Users
-  and therefore all credentials, role membership (`GRANT role TO role`), quotas,
-  row policies, settings profiles, column-scoped grants, and wildcard and global
-  (`*.*`) scopes are outside it. `system.users` is never queried, so no
+  attribute to alter. Ptah manages ClickHouse **roles, grants, row policies and
+  the memberships of a role in a role only**. Users and therefore all
+  credentials, a role granted to a user, quotas, settings profiles,
+  column-scoped grants, and wildcard and global (`*.*`) scopes are outside it. `system.users` is never queried, so no
   credential reaches a description, a plan, or a log.
 
   Five refusals are the surprising part, and `internal/clickhouserbac` states

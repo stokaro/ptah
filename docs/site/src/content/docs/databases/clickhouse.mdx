@@ -1835,9 +1835,11 @@ role to a role, and a grant of a role to a user is not read.
 
 A plan revokes a membership on ClickHouse by the same rule as on PostgreSQL: a
 role that states `member_of`, even empty, owns its memberships, and a role
-without the key keeps all of them. See
-[Role memberships](../postgresql/#role-memberships) for the rule and for the
-`UNMANAGED` line `schema apply` and `schema compare` write for a membership
+without the key keeps all of them. It also orders the statements the same way,
+granting before it revokes, so a refused `GRANT` leaves the member with the
+roles it held although ClickHouse commits each statement as it runs. See
+[Role memberships](../postgresql/#role-memberships) for the rule, the order and
+the `UNMANAGED` line `schema apply` and `schema compare` write for a membership
 they keep.
 
 ## Row policies
