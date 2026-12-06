@@ -37,8 +37,8 @@ func lowerOutsideQuotes(text string) string {
 }
 
 // postgresQuoting is how lowerOutsideQuotes reads quotes: PostgreSQL's
-// standard strings, E-strings, dollar quotes, string constants and nested
-// comments, which is the lexer mode internal/dialectlexer gives PostgreSQL. A
+// standard strings, E-strings, dollar quotes, positional parameters, string
+// constants and nested comments, which is the lexer mode internal/dialectlexer gives PostgreSQL. A
 // test pins the two together.
 var postgresQuoting = lexer.Options{
 	StandardStrings:           true,
@@ -46,4 +46,5 @@ var postgresQuoting = lexer.Options{
 	PostgreSQLStringConstants: true,
 	NestedBlockComments:       true,
 	LineCommentsDeclared:      true,
+	DollarParameters:          true,
 }
