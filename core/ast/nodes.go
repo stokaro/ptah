@@ -203,6 +203,13 @@ type CreateDatabaseNode struct {
 	Name string
 	// IfNotExists preserves an IF NOT EXISTS guard when the dialect supports it.
 	IfNotExists bool
+	// Charset is an optional default character set, on a dialect where a
+	// database is what the model calls a schema and carries one, as MySQL and
+	// MariaDB do. Empty states none.
+	Charset string
+	// Collate is an optional default collation, on the same dialects as
+	// Charset. Empty states none.
+	Collate string
 }
 
 // NewCreateDatabase creates a new CREATE DATABASE node.

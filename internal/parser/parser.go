@@ -592,7 +592,11 @@ func (p *Parser) parseCreateSchema() (*ast.CreateSchemaNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.CreateSchemaNode{Name: name, IfNotExists: ifNotExists}, nil
+	attributes, err := p.parseSchemaAttributes("CREATE SCHEMA")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CreateSchemaNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}, nil
 }
 
 func (p *Parser) parseCreateDatabase() (*ast.CreateDatabaseNode, error) {
@@ -603,7 +607,11 @@ func (p *Parser) parseCreateDatabase() (*ast.CreateDatabaseNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists}, nil
+	attributes, err := p.parseSchemaAttributes("CREATE DATABASE")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}, nil
 }
 
 // refuseCreateExtension refuses CREATE EXTENSION. The statement reaches the

@@ -57,6 +57,10 @@ type targetGrammar struct {
 	// character set. Only the MySQL family declares double-quoted strings,
 	// and its grammar holds the other two rules beside it.
 	mysqlStrings bool
+	// schemaAttributes reports a descriptor whose SchemaAttributesQuery gives
+	// a schema a default character set and collation, so CREATE SCHEMA and
+	// CREATE DATABASE take them; see [Parser.parseSchemaAttributes].
+	schemaAttributes bool
 	// operatorPrecedence is the descriptor's Comparison.OperatorPrecedence,
 	// whose words tell a call from a group where the grammar refuses a tuple
 	// in a group of its own.
@@ -83,6 +87,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		qualifiedCollations: described.Grammar.Columns.QualifiedCollations,
 		mysqlStrings:        described.Comparison.DoubleQuotedStrings,
 		operatorPrecedence:  described.Comparison.OperatorPrecedence,
+		schemaAttributes:    described.SchemaAttributesQuery != "",
 	}
 })
 
