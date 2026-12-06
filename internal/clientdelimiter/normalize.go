@@ -49,6 +49,11 @@ type Rules struct {
 	// shared lexer reads, so the rewrite and the statement splitter agree on
 	// where a body opens. The zero value is the PostgreSQL family's.
 	DollarTags lexer.DollarTagRule
+	// DollarParameters reads a dollar sign followed by a digit as a positional
+	// parameter that ends with its digits ([lexer.ParameterEnd]), as the
+	// shared lexer reads it for the PostgreSQL family, so a dollar sign right
+	// after the digits may open a body.
+	DollarParameters bool
 	// LineComments are the markers, beside "--", that open a comment running
 	// to the end of the line: "#" for MySQL and MariaDB, "#" and "//" for
 	// ClickHouse. Elsewhere "#" is an operator or a temporary-name prefix.
@@ -147,7 +152,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 			pos += len(delimiter)
 			written.add(outputStart+output.Len(), inputStart+pos)
 		case rules.DollarQuotes && input[pos] == '$':
-			pos = writeDollarSign(&output, input, pos, inputStart, rules.DollarTags, tags, &names)
+			pos = writeDollarSign(&output, input, pos, inputStart, rules, tags, &names)
 		default:
 			output.WriteByte(input[pos])
 			pos++
@@ -364,10 +369,16 @@ func (n *nameScan) visit(input string, pos int) {
 
 // writeDollarSign copies the dollar sign at pos, with the body it opens where
 // it stands outside a name, and returns the offset after what it copied. A
-// sign that opens no body begins a name when the bytes after it continue one.
-func writeDollarSign(output *strings.Builder, input string, pos, base int, rule lexer.DollarTagRule, tags *lexer.DollarQuotes, names *nameScan) int {
+// sign that begins a positional parameter where rules read them is copied
+// with its digits, and a sign that opens no body begins a name when the bytes
+// after it continue one.
+func writeDollarSign(output *strings.Builder, input string, pos, base int, rules Rules, tags *lexer.DollarQuotes, names *nameScan) int {
 	if pos >= names.end {
-		if nextPos, ok := writeDollarQuotedSQL(output, input, pos, base, rule, tags); ok {
+		if end := lexer.ParameterEnd(input, pos); rules.DollarParameters && end > pos {
+			output.WriteString(input[pos:end])
+			return end
+		}
+		if nextPos, ok := writeDollarQuotedSQL(output, input, pos, base, rules.DollarTags, tags); ok {
 			return nextPos
 		}
 		names.end = lexer.NameEnd(input, pos+1)

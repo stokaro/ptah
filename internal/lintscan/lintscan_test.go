@@ -102,7 +102,9 @@ func TestSplit_FollowsTheDialect(t *testing.T) {
 // _1$b$, opens nothing, and one right after a number or a closing tag can
 // open a string: PostgreSQL 19 and CockroachDB v26.4.1 read 1$a$ as the number
 // 1 and a string, ClickHouse 26.10 and 24.10 read a heredoc there, and
-// ClickHouse 26.10 reads $a$p$a$$b$q$b$ as two heredocs.
+// ClickHouse 26.10 reads $a$p$a$$b$q$b$ as two heredocs. On the PostgreSQL
+// family a parameter ends with its digits, so PostgreSQL 19 reads a string
+// right after $1.
 // On Oracle a conditional compilation directive's $END is a word of its own
 // to both scanners and closes no block, a parenthesis holds a parameter, whose
 // CAST's AS opens no block, and a call spec keeps its semicolon.
@@ -127,6 +129,10 @@ func TestSplit_ReadsADollarSignAsTheMigratorDoes(t *testing.T) {
 			[]string{"SELECT 1 AS a1$b$", "DROP TABLE t", "SELECT '$b$'"}},
 		{"a name that begins with an underscore", "postgres", "SELECT 1 AS _1$b$; DROP TABLE t; SELECT '$b$';",
 			[]string{"SELECT 1 AS _1$b$", "DROP TABLE t", "SELECT '$b$'"}},
+		{"a PostgreSQL quote after a parameter", "postgres", "SELECT $1$b$; DROP TABLE t; $b$; DROP TABLE u;",
+			[]string{"SELECT $1$b$; DROP TABLE t; $b$", "DROP TABLE u"}},
+		{"a CockroachDB quote after a parameter", "cockroachdb", "SELECT $1$b$; DROP TABLE t; $b$; DROP TABLE u;",
+			[]string{"SELECT $1$b$; DROP TABLE t; $b$", "DROP TABLE u"}},
 		{"a ClickHouse digit inside a name", "clickhouse", "SELECT 1 AS a1$b$; DROP TABLE t; SELECT '$b$';",
 			[]string{"SELECT 1 AS a1$b$", "DROP TABLE t", "SELECT '$b$'"}},
 		{"a PL/SQL conditional compilation directive", "oracle",

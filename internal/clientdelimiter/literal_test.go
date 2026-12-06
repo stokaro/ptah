@@ -173,6 +173,14 @@ func TestNormalizeFor_DirectiveOutsideALiteral_StillHonored(t *testing.T) {
 			want:   "SELECT 1 AS $1$b$;\nSELECT '$b$';\n",
 		},
 		{
+			// PostgreSQL 19 reads $1 as a parameter and $b$ after it as a
+			// quote, so the delimiter inside the quote is text.
+			name:   "a PostgreSQL quote opens right after a parameter",
+			rules:  clientdelimiter.Rules{EscapeStrings: true, DollarQuotes: true, DollarParameters: true},
+			script: "DELIMITER ~~\nSELECT $1$b$~~$b$~~\nSELECT 2~~\n",
+			want:   "SELECT $1$b$~~$b$;\nSELECT 2;\n",
+		},
+		{
 			name:   "a digit inside a PostgreSQL name opens no quote",
 			rules:  clientdelimiter.Rules{EscapeStrings: true, DollarQuotes: true},
 			script: "DELIMITER ~~\nSELECT a1$b$~~\nSELECT '$b$'~~\n",

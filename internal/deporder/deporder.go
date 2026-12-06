@@ -1311,6 +1311,13 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			for end := lexer.NameEnd(body, i); i < end; i++ {
 				masks.code[i] = true
 			}
+		case lexical.DollarParameters && !lexical.DollarNames && lexer.ParameterEnd(body, i) > i:
+			// A positional parameter ends with its digits, so a dollar quote
+			// may open right after it, as the lexer reads $1$b$x$b$ on the
+			// PostgreSQL family.
+			for end := lexer.ParameterEnd(body, i); i < end; i++ {
+				masks.code[i] = true
+			}
 		case body[i] == '$':
 			end, ok := quotes.End(i)
 			// A dialect whose descriptor states DollarNames has no dollar
