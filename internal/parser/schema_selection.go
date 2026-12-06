@@ -349,23 +349,27 @@ func splitPathValue(value string) []pathElement {
 // path that holds it. Measured on PostgreSQL 19:
 //
 //   - An empty name names no schema.
-//   - "$user" names the schema of the role's name, which a document does not
-//     state; the reader takes it as absent, as it does for the default path
-//     "$user", public. After `SET search_path TO "$user", srb_b_a`, CREATE
-//     TABLE t5 creates srb_b_a.t5 for a role with no schema of its name.
-//   - pg_catalog after the schema changes nothing a document creates, and
+//   - "$user" names the schema of the role's name when one exists, which a
+//     document does not state. After `SET search_path TO "$user", srb_b_a`,
+//     CREATE TABLE t1 creates srb_b_u.t1 for the role srb_b_u that owns a
+//     schema of its name, and srb_b_a.t5 for a role with none. "$user",
+//     public is the server's default path, which the connection resolves as
+//     it resolves a run with no SET; any other path naming "$user" is not
+//     followed.
+//   - pg_catalog after the schema changes nothing a document creates, so
 //     `SET search_path = public, pg_catalog`, which pg_dump wrote before
-//     version 10.3, reads as the default.
+//     version 10.3, selects public.
 //   - pg_catalog first makes the server refuse the CREATE: `permission denied
 //     to create "pg_catalog.t10"`. pg_temp first creates a temporary table,
 //     which the schema does not hold.
 //   - An empty path makes the server refuse it: `no schema has been selected
 //     to create in`.
-//   - The default schema alone reads as the default, as with no SET.
 //
-// A path of one schema is followed. A path of two or more is not: a name of
-// one part may be created in the first and found in another, which the
-// parser cannot tell apart, so a name of one part after it is refused.
+// A path of one schema is followed, the default schema too: the server
+// creates in it whatever schema the connection would resolve. A path of two
+// or more is not: a name of one part may be created in the first and found in
+// another, which the parser cannot tell apart, so a name of one part after it
+// is refused.
 func (p *Parser) applySearchPath(start int, statement string, path []pathElement) {
 	if path == nil {
 		p.selectSchema("", false)
@@ -373,9 +377,10 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 	}
 	var first *pathElement
 	var schemas []pathElement
+	user := false
 	for i := range path {
 		element := path[i]
-		if element.name == "$user" || element.name == "" {
+		if element.name == "" {
 			continue
 		}
 		if first == nil {
@@ -384,6 +389,7 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 		if element.name == "pg_catalog" || isTemporarySchema(element.name) {
 			continue
 		}
+		user = user || element.name == "$user"
 		schemas = append(schemas, element)
 	}
 	switch {
@@ -393,12 +399,15 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 	case first.name == "pg_catalog" || isTemporarySchema(first.name):
 		p.unfollow(fmt.Sprintf("%s creates an object of one name part in %s, which the server refuses "+
 			"or makes temporary; qualify the name", statement, first.name))
+	case len(schemas) == 2 && schemas[0].name == "$user" && schemas[1].name == p.target.defaultSchema:
+		p.selectSchema("", false)
+		p.searchPath = true
+	case user:
+		p.unfollow(statement+` names "$user", the schema named after the role that runs the file when one `+
+			"exists, which the reader does not know; qualify the name, or set a path of one schema")
 	case len(schemas) > 1:
 		p.unfollow(statement+" names more than one schema, so a name of one part after it may be created "+
 			"in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema")
-	case schemas[0].name == p.target.defaultSchema:
-		p.selectSchema("", false)
-		p.searchPath = true
 	default:
 		p.selectSchema(schemas[0].written, true)
 	}

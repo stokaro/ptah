@@ -82,13 +82,18 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 			qualified: "CREATE TABLE \"App\".t (id int);\n",
 		},
 		{
-			name:      "$user and a trailing pg_catalog name no schema",
-			document:  "SET search_path TO \"$user\", a, pg_catalog;\nCREATE TABLE t (id int);\n",
+			name:      "a trailing pg_catalog",
+			document:  "SET search_path TO a, pg_catalog;\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE a.t (id int);\n",
 		},
 		{
 			name:      "the default schema alone, as pg_dump wrote it before version 10.3",
 			document:  "SET search_path = public, pg_catalog;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE public.t (id int);\n",
+		},
+		{
+			name:      "the server's default path",
+			document:  "SET search_path TO a;\nSET search_path TO \"$user\", public;\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE t (id int);\n",
 		},
 		{
@@ -155,7 +160,8 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 // path the reader cannot follow, and names the statement that set it. The
 // rows the server refuses were measured on PostgreSQL 19: an empty path
 // answers `no schema has been selected to create in`, and pg_catalog first
-// answers `permission denied to create "pg_catalog.t10"`.
+// answers `permission denied to create "pg_catalog.t10"`. After "$user", a
+// the server creates in the schema of the role's name when it exists.
 func TestRead_SearchPath_FailurePath(t *testing.T) {
 	rows := []struct {
 		name     string
@@ -180,7 +186,12 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 		{
 			name:     "only $user",
 			document: "SET search_path TO \"$user\";\nCREATE SEQUENCE s;\n",
-			wantErr:  `(?s).*selects no schema.*`,
+			wantErr:  `(?s).*SET search_path TO "\$user" names "\$user", the schema named after the role.*`,
+		},
+		{
+			name:     "$user before another schema",
+			document: "SET search_path TO \"$user\", a, pg_catalog;\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*names "\$user", the schema named after the role.*`,
 		},
 		{
 			name:     "pg_catalog first",
