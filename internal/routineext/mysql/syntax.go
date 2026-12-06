@@ -180,7 +180,12 @@ func (p mysqlRoutineParser) matchingParen(openParenIdx int) (int, error) {
 // them: MySQL 26.10 and MariaDB 12.3 refuse the first part with Error 1064.
 func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
 	if p.kind == ast.RoutineKindProcedure {
-		return p.afterCharacteristics(startIdx)
+		// No statement opens with AS: the AS of a source is found below, and a
+		// procedure written in another dialect's form, AS $$ BEGIN ... END $$,
+		// keeps its block read as the body.
+		if idx := p.afterCharacteristics(startIdx); idx == -1 || !p.tokens[idx].MatchIdentifierValue("AS") {
+			return idx
+		}
 	}
 	for i := startIdx; i < len(p.tokens); i++ {
 		if p.tokens[i].Type != lexer.TokenIdentifier {
