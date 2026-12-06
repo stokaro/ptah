@@ -210,7 +210,8 @@ func TestPlan_MySQL84_HappyPath(t *testing.T) {
 		raw, err := renderMembershipPlan(t, platform.MySQL, capability.MySQL84(), plainRoles(), edge(true, nil, nil))
 		c.Assert(err, qt.IsNil)
 		c.Assert(raw, qt.Matches, "(?s).*-- WARNING: app holds no readers between the next two statements, and keeps none "+
-			"if the second one fails, because the server commits each statement as it runs\n"+
+			"if the second one fails, because the server commits each statement as it runs. The order cannot change: "+
+			"the server has no statement that takes the admin option alone, and a GRANT leaves it on\n"+
 			"REVOKE `readers` FROM `app`;\nGRANT `readers` TO `app`;\n.*")
 	})
 	t.Run("a membership holding the declared option plans nothing", func(t *testing.T) {

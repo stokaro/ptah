@@ -27,16 +27,15 @@ func planRoles(result []ast.Node, diff *difftypes.SchemaDiff, caps capability.Ca
 	return planRoleMemberships(result, diff, caps)
 }
 
-// planRoleMemberships removes the memberships the declaration dropped, then
-// adds the declared ones and changes the options of the ones both sides hold.
-// Roles exist by now, which the server requires of both ends of a GRANT.
+// planRoleMemberships adds the declared memberships, changes the options of the
+// ones both sides hold and removes the ones the declaration dropped, grants
+// first, as [rolemembership.Plan] orders them. Roles exist by now, which the server requires of both ends of a GRANT.
 // ClickHouse withdraws the admin option in place with REVOKE ADMIN OPTION FOR.
 func planRoleMemberships(result []ast.Node, diff *difftypes.SchemaDiff, caps capability.Capabilities) []ast.Node {
 	if !caps.Has(capability.RoleMembership) {
 		return result
 	}
-	result = append(result, rolemembership.Removals(diff)...)
-	return append(result, rolemembership.Additions(diff, caps, rolemembership.RevokeOptionFor)...)
+	return append(result, rolemembership.Plan(diff, caps, rolemembership.RevokeOptionFor)...)
 }
 
 // createRoles plans one CREATE ROLE per added role, carrying the name and

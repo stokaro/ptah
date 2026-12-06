@@ -251,8 +251,9 @@ func reverseSchemaDiffWithPrior(
 		RolesAdded:    diff.RolesRemoved, // Roles to remove become roles to add
 		RolesRemoved:  diff.RolesAdded,   // Roles to add become roles to remove
 		RolesModified: reverseRoleDiffs(diff.RolesModified, prior),
-		// A membership carries both of its roles, so the swap needs nothing
-		// from the schema beside it.
+		// A membership carries both of its roles, and whether its grant waits
+		// for the revokes in the rollback (AfterRevokes), so the swap needs
+		// nothing from the schema beside it.
 		RoleMembershipsAdded:    diff.RoleMembershipsRemoved,
 		RoleMembershipsRemoved:  diff.RoleMembershipsAdded,
 		RoleMembershipsModified: reverseRoleMembershipChanges(diff.RoleMembershipsModified),

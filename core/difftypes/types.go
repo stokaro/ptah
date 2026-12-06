@@ -3961,6 +3961,15 @@ type RoleMembershipRef struct {
 	// RoleMembershipsRemoved. An option the server does not report, such as
 	// INHERIT before PostgreSQL 16, is nil.
 	Options schemamodel.RoleMembershipOptions `json:"options,omitzero"`
+	// AfterRevokes reports that granting the membership closes a loop of
+	// memberships through one the same diff revokes, so the grant can only
+	// run after the revokes. PostgreSQL and MySQL refuse a grant that closes
+	// a loop. A planner grants every other membership before it revokes one,
+	// so a statement that fails leaves each member with at least the
+	// memberships it held. On a membership in RoleMembershipsRemoved it says
+	// the same of the grant that reverses the diff, which runs in the state
+	// the diff leaves.
+	AfterRevokes bool `json:"after_revokes,omitempty"`
 }
 
 // RoleMembershipChange is one membership both sides hold, whose options differ.
