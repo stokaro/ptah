@@ -2300,16 +2300,18 @@ server with binary logging off or `log_bin_trust_function_creators` on. Ptah
 reads both settings when it connects. Every other plan, migration file and
 saved plan creates or alters the function `READS SQL DATA`, which every server
 accepts, with a `-- WARNING:` comment above the statement and a warning on
-stderr. `ptah schema compare` and `ptah schema drift` find the differences
-`ptah schema apply` finds on the same server, so a function the server holds
-as `READS SQL DATA` is a difference where the server accepts the stated pair;
-the SQL `ptah schema compare` prints is written for later, so it alters the
-function `READS SQL DATA` with the warning. A
+stderr. A
 server with binary logging on and the variable off, the defaults of MySQL,
 refuses the stated pair with error 1418, for an account with `SUPER` too, and
 a plan that dropped the function to create it again would lose it. For a
 function the server holds as `READS SQL DATA` or with the stated pair, no
 statement is planned for its data access.
+
+`ptah schema compare` and `ptah schema drift` find the differences
+`ptah schema apply` finds on the same server: where the server accepts the
+stated pair, a function it holds as `READS SQL DATA` is a difference. The SQL
+`ptah schema compare` prints is written for later, so it alters the function
+`READS SQL DATA`, with the warning.
 
 Measured on MySQL 26.10.0 and MariaDB 12.3.3.
 
@@ -2822,9 +2824,10 @@ way. A schema read from a database states the order, and
 `ptah schema inspect --format sql` writes it as `FOLLOWS`, each trigger after
 the one it follows. An SQL schema file states the order of a group in which a
 trigger is written with `FOLLOWS` or `PRECEDES`: each trigger is placed where
-the server places it when the statements run in the file's order. A trigger
-declared with a Go annotation or in YAML, or in a group of an SQL file that no
-clause orders, states no order, and its group keeps the order the target runs
+the server places it when the statements run in the file's order.
+
+A trigger declared with a Go annotation or in YAML, or in a group of an SQL
+file that no clause orders, states no order, and its group keeps the order the target runs
 it in. A plan that creates one of its triggers again, for a body change,
 creates the triggers after it again too, each `FOLLOWS` the one before it, as
 above, and a trigger the target does not hold comes after the ones it holds.
