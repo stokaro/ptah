@@ -232,10 +232,13 @@ func (s mysqlScratch) objectModes(c *qt.C, database string) []string {
 // trigger stores.
 func (s mysqlScratch) loosenedValues(c *qt.C, database string) []int {
 	c.Helper()
-	var returned, stored int
-	c.Assert(s.admin.QueryRowContext(c.Context(), "SELECT `"+database+"`.f_loose()").Scan(&returned), qt.IsNil)
-	_, err := s.admin.ExecContext(c.Context(), "INSERT INTO `"+database+"`.t (id) VALUES (1)")
+	db, err := sql.Open("mysql", mySQLDSNForDatabase(c, s.adminDSN, database))
 	c.Assert(err, qt.IsNil)
-	c.Assert(s.admin.QueryRowContext(c.Context(), "SELECT v FROM `"+database+"`.t WHERE id = 1").Scan(&stored), qt.IsNil)
+	defer func() { c.Check(db.Close(), qt.IsNil) }()
+	var returned, stored int
+	c.Assert(db.QueryRowContext(c.Context(), "SELECT f_loose()").Scan(&returned), qt.IsNil)
+	_, err = db.ExecContext(c.Context(), "INSERT INTO t (id) VALUES (1)")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.QueryRowContext(c.Context(), "SELECT v FROM t WHERE id = 1").Scan(&stored), qt.IsNil)
 	return []int{returned, stored}
 }

@@ -1265,7 +1265,7 @@
               "type": "string"
             },
             "sql_mode": {
-              "description": "The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.",
+              "description": "The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
               "type": "string"
             },
             "strict": {
@@ -1827,7 +1827,7 @@
               "type": "string"
             },
             "sql_mode": {
-              "description": "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.",
+              "description": "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
               "type": "string"
             },
             "volatility": {
@@ -3019,7 +3019,7 @@
               "type": "string"
             },
             "sql_mode": {
-              "description": "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.",
+              "description": "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
               "type": "string"
             },
             "table": {

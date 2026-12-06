@@ -605,7 +605,8 @@ var directives = []Directive{
 			attr("security", "Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle.", valueString, false, false),
 			attr("volatility", "Volatility class.", valueString, false, false),
 			attr("data_access", "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA; on a function, only when IMMUTABLE. Omitted means the one the volatility implies.", valueString, false, false),
-			attr("sql_mode", "The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.", valueString, false, false),
+			attr("sql_mode", "The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. "+
+				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
 			attr("settings", "Routine configuration settings, `name=value`, separated by `;`; pin `search_path` on a DEFINER routine.", valueString, false, false),
 			attr("body", "Function body SQL.", valueSQL, false, false),
 			attr("comment", "Function comment.", valueString, false, false),
@@ -624,7 +625,8 @@ var directives = []Directive{
 			attr("security", "Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle.", valueString, false, false),
 			attr("volatility", "Volatility class.", valueString, false, false),
 			attr("data_access", "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA. Omitted means the one the volatility implies.", valueString, false, false),
-			attr("sql_mode", "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.", valueString, false, false),
+			attr("sql_mode", "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. "+
+				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
 			attr("body", "Procedure body SQL.", valueSQL, false, false),
 			attr("comment", "Procedure comment.", valueString, false, false),
 			dialectsAttr(),
@@ -728,7 +730,8 @@ var directives = []Directive{
 				"(REFERENCING OLD TABLE). PostgreSQL family.", valueString, false, false),
 			attr("new_table", "Transition table holding the rows after the change "+
 				"(REFERENCING NEW TABLE). PostgreSQL family.", valueString, false, false),
-			attr("sql_mode", "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted means the session's mode, and the mode the server holds is not compared; an empty value is the mode that names no mode.", valueString, false, false),
+			attr("sql_mode", "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. "+
+				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
 			attr("body", "Trigger body SQL.", valueSQL, true, false),
 			attr("comment", "Trigger comment.", valueString, false, false),
 			dialectsAttr(),
