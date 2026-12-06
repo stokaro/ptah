@@ -265,7 +265,9 @@ Later minors add negotiated additions:
 - contract 25.43, the operator's trust in replayed SQL (ADR 0124);
 - contract 25.44, the record of repeatable migrations (ADR 0125);
 - contract 25.45, the reservation of that record in a read (ADR 0125,
-  Amendments).
+  Amendments);
+- contract 26.1, the dollar rules of a provider engine's lexical rules (ADR
+  0115, Amendments).
 
 ## Alternatives considered
 

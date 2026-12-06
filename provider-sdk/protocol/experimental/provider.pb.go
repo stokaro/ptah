@@ -6167,9 +6167,20 @@ type QueryLexical struct {
 	// A pair of square brackets quotes an identifier.
 	BracketIdentifiers bool `protobuf:"varint,8,opt,name=bracket_identifiers,json=bracketIdentifiers,proto3" json:"bracket_identifiers,omitempty"`
 	// A name may begin with #, so # opens no comment.
-	HashNames     bool `protobuf:"varint,9,opt,name=hash_names,json=hashNames,proto3" json:"hash_names,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	HashNames bool `protobuf:"varint,9,opt,name=hash_names,json=hashNames,proto3" json:"hash_names,omitempty"`
+	// A dollar-quoted string is read as a ClickHouse heredoc: its tag may begin
+	// with a digit, so $1abc$ opens one, and a tag that no closing tag follows
+	// opens nothing, so SELECT 1 AS $ab$ names a column. Unset, a tag is
+	// spelled as the PostgreSQL family spells it. Contract 26.1, under
+	// query.lexical-dollars.
+	HeredocDollarTags bool `protobuf:"varint,10,opt,name=heredoc_dollar_tags,json=heredocDollarTags,proto3" json:"heredoc_dollar_tags,omitempty"`
+	// A dollar sign followed by a digit is a positional parameter that ends
+	// with its digits, so in $1$b$;$b$ a dollar quote opens after $1 and the
+	// semicolon is inside it, as in the PostgreSQL family. Unset, $1$b$ is one
+	// name. Contract 26.1, under query.lexical-dollars.
+	DollarParameters bool `protobuf:"varint,11,opt,name=dollar_parameters,json=dollarParameters,proto3" json:"dollar_parameters,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *QueryLexical) Reset() {
@@ -6261,6 +6272,20 @@ func (x *QueryLexical) GetBracketIdentifiers() bool {
 func (x *QueryLexical) GetHashNames() bool {
 	if x != nil {
 		return x.HashNames
+	}
+	return false
+}
+
+func (x *QueryLexical) GetHeredocDollarTags() bool {
+	if x != nil {
+		return x.HeredocDollarTags
+	}
+	return false
+}
+
+func (x *QueryLexical) GetDollarParameters() bool {
+	if x != nil {
+		return x.DollarParameters
 	}
 	return false
 }
@@ -37902,7 +37927,7 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\alexical\x18\x05 \x01(\v2(.ptah.provider.experimental.QueryLexicalR\alexical\x1aF\n" +
 	"\x18DefaultCapabilitiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\x9b\x03\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xf8\x03\n" +
 	"\fQueryLexical\x12+\n" +
 	"\x11backslash_escapes\x18\x01 \x01(\bR\x10backslashEscapes\x12%\n" +
 	"\x0eescape_strings\x18\x02 \x01(\bR\rescapeStrings\x12+\n" +
@@ -37913,7 +37938,10 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\x13executable_comments\x18\a \x01(\tR\x12executableComments\x12/\n" +
 	"\x13bracket_identifiers\x18\b \x01(\bR\x12bracketIdentifiers\x12\x1d\n" +
 	"\n" +
-	"hash_names\x18\t \x01(\bR\thashNames\"j\n" +
+	"hash_names\x18\t \x01(\bR\thashNames\x12.\n" +
+	"\x13heredoc_dollar_tags\x18\n" +
+	" \x01(\bR\x11heredocDollarTags\x12+\n" +
+	"\x11dollar_parameters\x18\v \x01(\bR\x10dollarParameters\"j\n" +
 	"\fQueryQuoting\x12\x14\n" +
 	"\x05style\x18\x01 \x01(\tR\x05style\x12\x12\n" +
 	"\x04bare\x18\x02 \x01(\tR\x04bare\x12\x1a\n" +
