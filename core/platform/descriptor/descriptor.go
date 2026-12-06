@@ -575,6 +575,13 @@ type TableNamespace struct {
 	// refuses the statement over a table or a sequence, as it refuses one
 	// with no OR REPLACE, and a SQL schema file that does it is refused.
 	ReplaceTakesOtherKinds bool `json:"replace_takes_other_kinds,omitempty"`
+	// IndexGuardsApart reports that IF NOT EXISTS skips a CREATE INDEX only
+	// over an index, and a CREATE TABLE or a CREATE VIEW only over a table or
+	// a view: the server keeps indexes in a namespace of their own for the
+	// guard, and refuses a guarded statement over a name the other side
+	// holds. Without it IF NOT EXISTS skips the statement over every kind of
+	// object the tables' namespace holds.
+	IndexGuardsApart bool `json:"index_guards_apart,omitempty"`
 }
 
 // Placeholder is how a statement marks a bound parameter.

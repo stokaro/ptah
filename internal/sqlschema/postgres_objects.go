@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -72,10 +73,10 @@ func toRole(node *ast.CreateRoleNode, sourcePlatform string) schemamodel.Role {
 	}
 }
 
-func appendView(database *schemamodel.Database, document *Document, statement ast.Node, sourcePlatform string) (bool, error) {
+func appendView(ctx context.Context, database *schemamodel.Database, document *Document, statement ast.Node, sourcePlatform string) (bool, error) {
 	switch node := statement.(type) {
 	case *ast.CreateViewNode:
-		return true, appendCreateView(database, document, node, sourcePlatform)
+		return true, appendCreateView(ctx, database, document, node, sourcePlatform)
 	case *ast.CreateMaterializedViewNode:
 		view, err := toMaterializedView(node, sourcePlatform)
 		if err != nil {

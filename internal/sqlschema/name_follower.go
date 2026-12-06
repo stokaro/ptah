@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -63,7 +64,7 @@ func NewNameFollower(dialect string) (*NameFollower, bool) {
 	if !cutsNames(dialect) {
 		return nil, false
 	}
-	return &NameFollower{names: newStoredNames(dialect)}, true
+	return &NameFollower{names: newStoredNames(dialect, catalog.NameFoldingUnknown)}, true
 }
 
 // Follow records the names statement declares, drops or renames, and returns

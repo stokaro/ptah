@@ -12,8 +12,12 @@ func sqlite() descriptor.Dialect {
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			// Measured on SQLite 3.54: a table, a view or an index under a name
-			// another of them holds answers "already exists".
-			TableNamespace: descriptor.TableNamespace{Views: true, Indexes: true},
+			// another of them holds answers "already exists". IF NOT EXISTS
+			// skips a table over a view and an index over an index, and
+			// refuses a table over an index ("there is already an index named
+			// i1") and an index over a view ("there is already a table named
+			// v1").
+			TableNamespace: descriptor.TableNamespace{Views: true, Indexes: true, IndexGuardsApart: true},
 			IndexNames:     "ascii_case_insensitive",
 			TableNames:     "ascii_case_insensitive",
 			ColumnNames:    "ascii_case_insensitive",
