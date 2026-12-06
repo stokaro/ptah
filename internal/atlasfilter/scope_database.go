@@ -48,7 +48,7 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	out.Constraints = keep(db.Constraints, func(constraint catalog.Constraint) bool {
 		return s.tableKept(keptTables, constraint.Schema, constraint.TableName)
 	})
-	out.Triggers = keep(db.Triggers, func(trigger catalog.Trigger) bool {
+	out.Triggers = keepDatabaseTriggers(db.Triggers, func(trigger catalog.Trigger) bool {
 		return s.tableKept(keptTables, trigger.Schema, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {

@@ -86,6 +86,9 @@ func TriggersWithSemanticsAndConditions(
 	// three tiers. This applies the same ones.
 	matched, paired := pairTriggers(desired, database, semantics)
 	ordered := comparisonOf(dialect).TriggerOrder
+	if ordered {
+		desired = followingDeclared(desired, semantics)
+	}
 	modifiedAt := make(map[int]int)
 	created := make(map[int]bool)
 
@@ -153,6 +156,40 @@ func TriggersWithSemanticsAndConditions(
 		}
 		return diff.TriggersModified[i].TableName < diff.TriggersModified[j].TableName
 	})
+}
+
+// followingDeclared returns desired with each trigger's Follows cleared where
+// it names no declared trigger, and desired itself where none does.
+//
+// A plan writes FOLLOWS with the Follows, and the target refuses one that
+// names a trigger it does not hold, with Error 3011 on MySQL 26.10 and Error
+// 4031 on MariaDB 12.3, after the plan has dropped the trigger to create it
+// again. A trigger the target holds and the schema does not declare is one
+// the plan drops. A selection resolves a predecessor it leaves out to the
+// nearest one it keeps before the comparison ([triggerorder.Scoped]); this
+// covers a Follows that names no trigger of the desired schema at all.
+func followingDeclared(desired *schemamodel.Database, semantics identifier.Semantics) *schemamodel.Database {
+	declared := make(map[string]bool, len(desired.Triggers))
+	for _, trigger := range desired.Triggers {
+		declared[semantics.TableIdentityKey(strings.TrimSpace(trigger.Name))] = true
+	}
+	var scoped *schemamodel.Database
+	for index, trigger := range desired.Triggers {
+		follows := strings.TrimSpace(trigger.Follows)
+		if follows == "" || declared[semantics.TableIdentityKey(follows)] {
+			continue
+		}
+		if scoped == nil {
+			shallow := *desired
+			shallow.Triggers = slices.Clone(desired.Triggers)
+			scoped = &shallow
+		}
+		scoped.Triggers[index].Follows = ""
+	}
+	if scoped == nil {
+		return desired
+	}
+	return scoped
 }
 
 // recreateAfter adds to diff every declared trigger that runs after one the

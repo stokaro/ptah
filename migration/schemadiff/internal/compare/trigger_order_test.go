@@ -90,3 +90,29 @@ func TestTriggersWithDialect_ComparesTheTriggerOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestTriggersWithDialect_FollowsOnlyADeclaredTrigger pins that a declared
+// Follows naming a trigger the schema does not declare is neither compared nor
+// written. A plan that writes it drops the trigger and then fails to create it
+// again, with Error 3011 on MySQL 26.10 and Error 4031 on MariaDB 12.3.
+func TestTriggersWithDialect_FollowsOnlyADeclaredTrigger(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{
+		{Name: "tr_a", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 1"},
+		{Name: "tr_b", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 2", Follows: "tr_x"},
+		{Name: "tr_c", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 3", Follows: "tr_gone"},
+	}}
+	database := &catalog.Database{Triggers: []catalog.Trigger{
+		{Name: "tr_a", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 1"},
+		{Name: "tr_b", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 2", Follows: "tr_a"},
+		{Name: "tr_x", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 9", Follows: "tr_b"},
+	}}
+	diff := &difftypes.SchemaDiff{}
+
+	compare.TriggersWithDialect(desired, database, diff, "mysql")
+
+	c.Assert(triggerChanges(diff), qt.DeepEquals, make(map[string]map[string]string))
+	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
+	c.Assert(diff.TriggersAdded[0].Desired.Follows, qt.Equals, "")
+	c.Assert(desired.Triggers[2].Follows, qt.Equals, "tr_gone")
+}

@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -57,6 +58,53 @@ func TestSchemaApplyKeepsTheTriggerOrderE2E(t *testing.T) {
 				c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
 				c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
 				c.Assert(scratch.triggerOrder(c, targetName), qt.DeepEquals, []string{"tr_b", "tr_c", "tr_a"})
+			})
+		}
+	}
+}
+
+// TestSchemaApplyFollowsATriggerInScopeE2E applies triggers tr_a, tr_x and
+// tr_b, which run in that order on the source, to a target that holds only
+// tr_b, under a selection. The plan creates tr_b again after tr_a, so it
+// writes FOLLOWS for it. Where the selection leaves tr_x out, tr_b follows
+// tr_a: FOLLOWS tr_x is refused with Error 3011 on MySQL and 4031 on MariaDB
+// after the plan has dropped tr_b, which loses it. Where the selection keeps
+// tr_x, tr_b follows it.
+func TestSchemaApplyFollowsATriggerInScopeE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		scope   []string
+		follows string
+		want    []string
+	}{
+		{name: "exclude", scope: []string{"--exclude", "t.tr_x[type=trigger]"}, follows: "FOLLOWS `tr_a`", want: []string{"tr_a", "tr_b"}},
+		{name: "include", scope: []string{"--include", "t"}, follows: "FOLLOWS `tr_x`", want: []string{"tr_a", "tr_x", "tr_b"}},
+	}
+	source := []string{
+		"CREATE TABLE t (id int PRIMARY KEY, n int)",
+		"CREATE TRIGGER tr_a BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1",
+		"CREATE TRIGGER tr_x BEFORE INSERT ON t FOR EACH ROW SET NEW.n = NEW.n + 10",
+		"CREATE TRIGGER tr_b BEFORE INSERT ON t FOR EACH ROW SET NEW.n = NEW.n * 2",
+	}
+	for _, engine := range storedValueEngines {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				scratch := newMySQLFamilyScratch(c, engine.engine)
+				_, sourceURL := scratch.builtOneByOne(c, "scopesource", source...)
+				targetName, target := scratch.builtOneByOne(c, "scopetarget",
+					"CREATE TABLE t (id int PRIMARY KEY, n int)",
+					"CREATE TRIGGER tr_b BEFORE INSERT ON t FOR EACH ROW SET NEW.n = NEW.n * 2",
+				)
+				apply := append([]string{"schema", "apply", "--db-url", target, "--to", sourceURL}, test.scope...)
+
+				applied := runPtahIn(c, slices.Concat(apply, []string{"--auto-approve"})...)
+				planned := runPtahIn(c, slices.Concat(apply, []string{"--dry-run"})...)
+
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(applied.Stdout, qt.Contains, test.follows, historyComment(applied))
+				c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+				c.Assert(scratch.triggerOrder(c, targetName), qt.DeepEquals, test.want)
 			})
 		}
 	}

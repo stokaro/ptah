@@ -127,3 +127,70 @@ func groupOf(trigger schemamodel.Trigger, key func(string) string) group {
 		event:  schemamodel.CanonicalTriggerEvent(trigger.Event),
 	}
 }
+
+// Link is what [Scoped] reads of a trigger: the table, timing and event of the
+// group it runs in, its name, and the trigger it follows.
+type Link struct {
+	Table, Timing, Event string
+	Name, Follows        string
+}
+
+// Scoped returns kept, the triggers a scope keeps out of all, with each
+// trigger's Follows resolved within the scope. A trigger that follows one the
+// scope left out follows the nearest trigger before it in its group that the
+// scope keeps, or none where there is none. key folds a trigger or table name
+// the way the target compares it; link reads a trigger and withFollows returns
+// a copy of it with another Follows. kept is not changed.
+//
+// A plan writes FOLLOWS with the trigger's Follows. One that names a trigger
+// outside the compared scope is refused where the target does not hold it,
+// with Error 3011 on MySQL 26.10 and Error 4031 on MariaDB 12.3, after the
+// plan has dropped the trigger to create it again. A Follows that names no
+// trigger of all is kept as written.
+func Scoped[T any](all, kept []T, key func(string) string, link func(T) Link, withFollows func(T, string) T) []T {
+	type member struct {
+		group group
+		name  string
+	}
+	memberOf := func(trigger T) (member, string) {
+		l := link(trigger)
+		g := groupOf(schemamodel.Trigger{Table: l.Table, Timing: l.Timing, Event: l.Event}, key)
+		return member{group: g, name: key(strings.TrimSpace(l.Name))}, strings.TrimSpace(l.Follows)
+	}
+	inScope := make(map[member]bool, len(kept))
+	for _, trigger := range kept {
+		m, _ := memberOf(trigger)
+		inScope[m] = true
+	}
+	leftOut := make(map[member]string)
+	for _, trigger := range all {
+		if m, follows := memberOf(trigger); !inScope[m] {
+			leftOut[m] = follows
+		}
+	}
+	if len(leftOut) == 0 {
+		return kept
+	}
+	scoped := slices.Clone(kept)
+	for index, trigger := range scoped {
+		m, follows := memberOf(trigger)
+		resolved, seen := follows, make(map[member]bool)
+		for resolved != "" {
+			before := member{group: m.group, name: key(resolved)}
+			next, left := leftOut[before]
+			if inScope[before] || !left {
+				break
+			}
+			if seen[before] {
+				resolved = ""
+				break
+			}
+			seen[before] = true
+			resolved = next
+		}
+		if resolved != follows {
+			scoped[index] = withFollows(trigger, resolved)
+		}
+	}
+	return scoped
+}

@@ -55,7 +55,7 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 		_, ok := generatedConstraintTable(keptByStruct, constraint)
 		return ok
 	})
-	out.Triggers = keep(db.Triggers, func(trigger schemamodel.Trigger) bool {
+	out.Triggers = keepGeneratedTriggers(db.Triggers, func(trigger schemamodel.Trigger) bool {
 		_, ok := generatedObjectTable(keptByStruct, trigger.StructName, trigger.Table)
 		return ok
 	})
