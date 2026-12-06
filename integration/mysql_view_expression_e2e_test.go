@@ -133,6 +133,53 @@ CREATE SQL SECURITY INVOKER VIEW k1 AS SELECT (SELECT COUNT(*) FROM u WHERE u.b 
 	}
 }
 
+// TestSchemaApplyReplacesAViewWhoseSubqueryTableGainsTheColumnE2E applies a
+// view whose correlated subquery reads a bare column that only the outer
+// table holds, then a file that adds a column of that name to the
+// subquery's table and keeps the view as written. The server binds the
+// column when it creates the view, so the stored view still reads the outer
+// table, while the same declaration created again reads the subquery's own
+// column. The apply replaces the view, which then returns what the
+// declaration asks, and the plan after it is empty. Read alike, the view
+// keeps reading the outer table.
+func TestSchemaApplyReplacesAViewWhoseSubqueryTableGainsTheColumnE2E(t *testing.T) {
+	const view = "CREATE SQL SECURITY INVOKER VIEW v AS SELECT (SELECT COUNT(*) FROM u WHERE u.k = x) AS n FROM t;\n"
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "view_column_gained")
+			dir := c.TempDir()
+			before := filepath.Join(dir, "before.sql")
+			c.Assert(os.WriteFile(before, []byte(`CREATE TABLE t (id int PRIMARY KEY, x int);
+CREATE TABLE u (id int PRIMARY KEY, k int);
+`+view), 0o600), qt.IsNil)
+			after := filepath.Join(dir, "after.sql")
+			c.Assert(os.WriteFile(after, []byte(`CREATE TABLE t (id int PRIMARY KEY, x int);
+CREATE TABLE u (id int PRIMARY KEY, k int, x int);
+`+view), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", before, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", after, "--auto-approve")
+			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", after, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			database := sqlident.Quote("mysql", name)
+			_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.t VALUES (1, 5)", database))
+			c.Assert(err, qt.IsNil)
+			_, err = scratch.admin.ExecContext(c.Context(), fmt.Sprintf("INSERT INTO %s.u VALUES (1, 5, 9), (2, 7, 7), (3, 8, 8)", database))
+			c.Assert(err, qt.IsNil)
+			var count int
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT n FROM %s.v", database)).Scan(&count), qt.IsNil)
+			c.Assert(count, qt.Equals, 2)
+		})
+	}
+}
+
 // TestSchemaApplyViewOfMixedQualifiersOnAWholeServerConvergesE2E applies, to
 // a whole server, views that write a column with its table in one query block
 // and without it in another: a correlated subquery beside EXTRACT, a common
