@@ -188,6 +188,57 @@ func TestSchemaApplyKeepsTheHeldRoutineStateE2E(t *testing.T) {
 	}
 }
 
+// carriedModeMigrations are a directory whose version 1 creates t, f_loose
+// and t_bi under a loose mode, between the statements a generated migration
+// writes, and whose version 2 drops the function and the trigger.
+var carriedModeMigrations = map[string]string{
+	"0000000000001_init.up.sql": "-- +ptah no_transaction\n" +
+		"CREATE TABLE t (id int PRIMARY KEY, v tinyint);\n" +
+		"SET @ptah_sql_mode = @@SESSION.sql_mode;\n" +
+		"SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION';\n" +
+		"CREATE FUNCTION f_loose() RETURNS tinyint DETERMINISTIC RETURN 200;\n" +
+		"CREATE TRIGGER t_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 300;\n" +
+		"SET SESSION sql_mode = @ptah_sql_mode;\n",
+	"0000000000001_init.down.sql": "DROP TRIGGER t_bi;\nDROP FUNCTION f_loose;\nDROP TABLE t;\n",
+	"0000000000002_drop.up.sql":   "-- +ptah no_transaction\nDROP TRIGGER t_bi;\nDROP FUNCTION f_loose;\n",
+	"0000000000002_drop.down.sql": "SELECT 1;\n",
+}
+
+// TestMigrationsDownPlanRecreatesUnderTheHeldModeE2E rolls version 2 of
+// [carriedModeMigrations] back with a plan derived on a shadow database, on
+// a loose target session. The shadow database is a scratch database of the
+// target's server, so the replay of a routine is trusted. The replay creates
+// the objects under the carried mode, the plan carries it to the target, and
+// the target holds it: the
+// function returns 127 and the trigger stores 127. Without the carried mode
+// the window that makes the session strict creates them under its own mode,
+// and the function fails.
+func TestMigrationsDownPlanRecreatesUnderTheHeldModeE2E(t *testing.T) {
+	for _, engine := range storedValueEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			targetName, target := scratch.database(c, "modedown")
+			_, shadow := scratch.database(c, "modeshadow")
+			dir := filepath.Join(c.TempDir(), "migrations")
+			c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
+			for name, body := range carriedModeMigrations {
+				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+			}
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
+			down := runPtahIn(c, "migrations", "down", "--db-url", withSQLMode(c, target, "'ALLOW_INVALID_DATES'"),
+				"--migrations-dir", dir, "--target", "1", "--plan", "--shadow-db", shadow, "--trust-replay-sql", "--confirm")
+
+			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+			c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
+			c.Assert(scratch.objectModes(c, targetName), qt.DeepEquals,
+				[]string{"f_loose=NO_ENGINE_SUBSTITUTION", "t_bi=NO_ENGINE_SUBSTITUTION"})
+			c.Assert(scratch.loosenedValues(c, targetName), qt.DeepEquals, []int{127, 127})
+		})
+	}
+}
+
 // builtOnOneSession creates a database and sends it each statement on one
 // session, so a SET SESSION reaches the statements after it.
 func (s mysqlScratch) builtOnOneSession(c *qt.C, prefix string, statements ...string) (name, url string) {
