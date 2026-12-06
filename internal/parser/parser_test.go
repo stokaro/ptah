@@ -4738,6 +4738,40 @@ func TestParser_MariaDBMinimal(t *testing.T) {
 	c.Assert(idCol.Primary, qt.IsTrue)
 }
 
+func TestParser_PreservesArrayDimensions(t *testing.T) {
+	c := qt.New(t)
+	p := parser.NewParser(`CREATE TABLE chunks (
+		embedding FLOAT[3],
+		matrix DOUBLE PRECISION[ 2 ] [3],
+		vectors NUMERIC(5,2)[4][],
+		labels TEXT[] DEFAULT ARRAY[]::TEXT[2]
+	);`)
+
+	statements, err := p.Parse()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements.Statements, qt.HasLen, 1)
+	table := statements.Statements[0].(*ast.CreateTableNode)
+	c.Assert(table.Columns, qt.HasLen, 4)
+	c.Assert(table.Columns[0].Type, qt.Equals, "FLOAT[3]")
+	c.Assert(table.Columns[1].Type, qt.Equals, "DOUBLE PRECISION[2][3]")
+	c.Assert(table.Columns[2].Type, qt.Equals, "NUMERIC(5,2)[4][]")
+	c.Assert(table.Columns[3].Default.Expression, qt.Equals, "ARRAY[]::TEXT[2]")
+}
+
+func TestParser_RefusesMalformedArrayDimensions(t *testing.T) {
+	for _, suffix := range []string{"[", "[1.5]", "[-1]", "[text]", "[3"} {
+		t.Run(suffix, func(t *testing.T) {
+			c := qt.New(t)
+			p := parser.NewParser("CREATE TABLE chunks (embedding FLOAT" + suffix + ");")
+
+			_, err := p.Parse()
+
+			c.Assert(err, qt.ErrorMatches, ".*expected .*array dimension.*")
+		})
+	}
+}
+
 func TestParser_MariaDBTypeModifiers(t *testing.T) {
 	tests := []struct {
 		name         string
