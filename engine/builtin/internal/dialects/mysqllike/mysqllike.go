@@ -1622,7 +1622,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	// DROP for a replacement in front of this node, and a CREATE that is
 	// refused after that drop has already been rendered would leave a
 	// migration whose only effect is to delete the operator's function.
-	characteristic, err := mysqlroutine.Characteristic(node.Volatility)
+	characteristic, err := mysqlroutine.Characteristics(node.Volatility, node.DataAccess)
 	if err != nil {
 		return &ptaherr.RenderError{
 			Dialect: r.dialect,

@@ -1193,7 +1193,12 @@ file, exactly as any other command reaching the same URL would.
   destructive replacement on every apply, forever. `SQL_DATA_ACCESS` is advisory
   rather than enforced, which is what makes it usable as the encoding channel
   and is also its cost: a `STABLE` routine's catalog row says `NO SQL` whatever
-  its body reads.
+  its body reads. A data access the volatility does not imply, such as
+  `DETERMINISTIC NO SQL` or a procedure's `MODIFIES SQL DATA`, is read into the
+  routine's `DataAccess` (the `data_access` annotation attribute) and written
+  back beside the deterministic flag, so a routine created again holds the cell
+  it was read from. A `STABLE` routine with a data access other than `NO SQL`,
+  and a `VOLATILE` one with `NO SQL`, have no such cell and are refused.
 
   **What cannot be represented is refused, not dropped.** A security mode that
   is neither `DEFINER` nor `INVOKER` used to render no clause at all, so the

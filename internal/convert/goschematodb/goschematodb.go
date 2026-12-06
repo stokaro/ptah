@@ -862,6 +862,7 @@ func toDBFunctions(functions []schemamodel.Function) []catalog.Function {
 			Language:   function.Language,
 			Security:   function.Security,
 			Volatility: function.Volatility,
+			DataAccess: function.DataAccess,
 			Settings:   function.Settings,
 			Body:       function.Body,
 			Comment:    function.Comment,

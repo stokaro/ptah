@@ -240,6 +240,83 @@ func Characteristic(volatility string) (string, error) {
 	}
 }
 
+// Data access characteristics, as information_schema.ROUTINES reports them in
+// SQL_DATA_ACCESS.
+const (
+	NoSQL           = "NO SQL"
+	ContainsSQL     = "CONTAINS SQL"
+	ReadsSQLData    = "READS SQL DATA"
+	ModifiesSQLData = "MODIFIES SQL DATA"
+)
+
+// impliedDataAccess is the data access [Characteristic] writes for each
+// volatility, and the server's CONTAINS SQL where it writes none.
+var impliedDataAccess = map[string]string{
+	Immutable: ContainsSQL,
+	Stable:    NoSQL,
+	Volatile:  ReadsSQLData,
+}
+
+// DataAccessFromCatalog returns the data access of a routine of volatility
+// whose catalog row reports reported in SQL_DATA_ACCESS, where the volatility
+// does not imply it, and the empty string where it does.
+//
+// [Characteristic] writes three of the cells the server accepts. A routine
+// Ptah did not create can hold another: a function declared DETERMINISTIC NO
+// SQL, or a procedure declared MODIFIES SQL DATA. Its volatility alone writes
+// it again as DETERMINISTIC CONTAINS SQL or READS SQL DATA, a characteristic
+// the server and a replica act on. The data access the volatility does not
+// imply is therefore kept beside it, and [Characteristics] writes it back. A
+// routine whose data access is the implied one carries none, so a routine a
+// declaration without one created compares equal to it.
+func DataAccessFromCatalog(volatility, reported string) string {
+	access := strings.Join(strings.Fields(strings.ToUpper(reported)), " ")
+	if access == "" || impliedDataAccess[strings.ToUpper(strings.TrimSpace(volatility))] == access {
+		return ""
+	}
+	return access
+}
+
+// Characteristics returns the characteristic clause for a routine of
+// volatility whose data access is dataAccess, as [DataAccessFromCatalog]
+// reads it. An empty data access is the one the volatility implies, and the
+// clause is [Characteristic]'s.
+//
+// Any other data access is written with the deterministic flag the volatility
+// takes, and the clause reads back as the same volatility and data access. A
+// pair with no such cell is refused: STABLE is written NOT DETERMINISTIC NO
+// SQL, so a STABLE routine with another data access, or a VOLATILE one with NO
+// SQL, would read back as the other volatility and be planned again on every
+// run.
+func Characteristics(volatility, dataAccess string) (string, error) {
+	characteristic, err := Characteristic(volatility)
+	if err != nil || strings.TrimSpace(dataAccess) == "" {
+		return characteristic, err
+	}
+	access := strings.Join(strings.Fields(strings.ToUpper(dataAccess)), " ")
+	if !slices.Contains([]string{NoSQL, ContainsSQL, ReadsSQLData, ModifiesSQLData}, access) {
+		return "", fmt.Errorf("unknown routine data access %q: MySQL and MariaDB have %s, %s, %s and %s",
+			dataAccess, NoSQL, ContainsSQL, ReadsSQLData, ModifiesSQLData)
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(volatility))
+	if normalized == "" {
+		normalized = Volatile
+	}
+	deterministic := "NO"
+	if normalized == Immutable {
+		deterministic = "YES"
+	}
+	if VolatilityFromCatalog(deterministic, access) != normalized {
+		return "", fmt.Errorf("a %s routine cannot state %s: the pair reads back as volatility %s, "+
+			"since %s is written NOT DETERMINISTIC NO SQL", normalized, access,
+			VolatilityFromCatalog(deterministic, access), Stable)
+	}
+	if deterministic == "YES" {
+		return "DETERMINISTIC " + access, nil
+	}
+	return "NOT DETERMINISTIC " + access, nil
+}
+
 // VolatilityFromCatalog recovers the volatility that [Characteristic] wrote,
 // from the two columns it is visible in.
 //
@@ -259,21 +336,36 @@ func VolatilityFromCatalog(isDeterministic, sqlDataAccess string) string {
 	return Volatile
 }
 
-// FromCharacteristics reads the security mode and the volatility that a
-// routine's characteristics state, as a CREATE statement writes them before
-// the body: `SQL SECURITY INVOKER`, `DETERMINISTIC`, `NO SQL`. It is the
-// declared counterpart of [VolatilityFromCatalog] and of the catalog's
-// SECURITY_TYPE, so a routine read from SQL states what the server reports for
-// the same routine, and it reads back what [Characteristic] writes.
+// Stated is what a routine's characteristics state, as [FromCharacteristics]
+// reads them. A value the characteristics do not state is empty, and the
+// target's own applies.
+type Stated struct {
+	// Security is DEFINER or INVOKER.
+	Security string
+	// Volatility is the volatility the deterministic flag and the data access
+	// encode, as [VolatilityFromCatalog] reads them.
+	Volatility string
+	// DataAccess is the data access the volatility does not imply, as
+	// [DataAccessFromCatalog] reads it.
+	DataAccess string
+}
+
+// FromCharacteristics reads the security mode, the volatility and the data
+// access that a routine's characteristics state, as a CREATE statement writes
+// them before the body: `SQL SECURITY INVOKER`, `DETERMINISTIC`, `NO SQL`. It
+// is the declared counterpart of [VolatilityFromCatalog], [DataAccessFromCatalog]
+// and the catalog's SECURITY_TYPE, so a routine read from SQL states what the
+// server reports for the same routine, and it reads back what
+// [Characteristics] writes.
 //
-// A value the characteristics do not state is empty, and the target's own
-// applies. Where a characteristic is written more than once the last one
-// counts, as on the server: measured on MySQL 26.7.0 and MariaDB 12.3.3,
-// `DETERMINISTIC NOT DETERMINISTIC` reports NO and `SQL SECURITY INVOKER SQL
-// SECURITY DEFINER` reports DEFINER. COMMENT and LANGUAGE are skipped whole, so a
-// comment that reads like a characteristic is not taken for one.
-func FromCharacteristics(characteristics []string) (security, volatility string) {
-	deterministic, dataAccess, statesVolatility := "NO", "CONTAINS SQL", false
+// Where a characteristic is written more than once the last one counts, as on
+// the server: measured on MySQL 26.7.0 and MariaDB 12.3.3, `DETERMINISTIC NOT
+// DETERMINISTIC` reports NO and `SQL SECURITY INVOKER SQL SECURITY DEFINER`
+// reports DEFINER. COMMENT and LANGUAGE are skipped whole, so a comment that
+// reads like a characteristic is not taken for one.
+func FromCharacteristics(characteristics []string) Stated {
+	var stated Stated
+	deterministic, dataAccess, statesVolatility := "NO", ContainsSQL, false
 	for _, characteristic := range characteristics {
 		words := strings.Fields(strings.ToUpper(characteristic))
 		if len(words) > 0 && (words[0] == "COMMENT" || words[0] == "LANGUAGE") {
@@ -282,7 +374,7 @@ func FromCharacteristics(characteristics []string) (security, volatility string)
 		for len(words) > 0 {
 			switch {
 			case hasWords(words, "SQL", "SECURITY", "DEFINER"), hasWords(words, "SQL", "SECURITY", "INVOKER"):
-				security, words = words[2], words[3:]
+				stated.Security, words = words[2], words[3:]
 			case hasWords(words, "NOT", "DETERMINISTIC"):
 				deterministic, statesVolatility, words = "NO", true, words[2:]
 			case hasWords(words, "DETERMINISTIC"):
@@ -297,9 +389,10 @@ func FromCharacteristics(characteristics []string) (security, volatility string)
 		}
 	}
 	if statesVolatility {
-		volatility = VolatilityFromCatalog(deterministic, dataAccess)
+		stated.Volatility = VolatilityFromCatalog(deterministic, dataAccess)
+		stated.DataAccess = DataAccessFromCatalog(stated.Volatility, dataAccess)
 	}
-	return security, volatility
+	return stated
 }
 
 // hasWords reports whether words begins with prefix.

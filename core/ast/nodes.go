@@ -2308,6 +2308,10 @@ type CreateFunctionNode struct {
 	Security string
 	// Volatility specifies function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
 	Volatility string
+	// DataAccess is the SQL data access the routine states where its
+	// volatility does not imply it, such as MODIFIES SQL DATA. Empty means the
+	// one the renderer writes for the volatility.
+	DataAccess string
 	// Settings are the routine's own configuration settings, each as
 	// `name=value` with the value in SQL, as a `SET name = value` clause writes
 	// it: `work_mem='8MB'`, `search_path=pg_catalog`.
@@ -2482,6 +2486,13 @@ func (n *CreateFunctionNode) SetSettings(settings []string) *CreateFunctionNode 
 //	createFunc.SetVolatility("STABLE")
 func (n *CreateFunctionNode) SetVolatility(volatility string) *CreateFunctionNode {
 	n.Volatility = volatility
+	return n
+}
+
+// SetDataAccess sets the SQL data access the routine states, such as
+// MODIFIES SQL DATA. An empty value leaves the one the volatility implies.
+func (n *CreateFunctionNode) SetDataAccess(dataAccess string) *CreateFunctionNode {
+	n.DataAccess = dataAccess
 	return n
 }
 

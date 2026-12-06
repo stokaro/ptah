@@ -90,8 +90,8 @@ func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 			},
 			wantDown: []string{
 				"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`",
-				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC SQL SECURITY DEFINER RETURN 2",
-				"CREATE PROCEDURE `p_noop`() READS SQL DATA SQL SECURITY DEFINER SELECT 1",
+				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2",
+				"CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1",
 				"CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1",
 			},
 		},
@@ -107,8 +107,8 @@ func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 			},
 			wantDown: []string{
 				"CREATE VIEW `v_child` AS\nselect `child`.`id` AS `id` from `child`",
-				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC SQL SECURITY DEFINER RETURN 2",
-				"CREATE PROCEDURE `p_noop`() READS SQL DATA SQL SECURITY DEFINER SELECT 1",
+				"CREATE FUNCTION `f_double`() RETURNS int DETERMINISTIC NO SQL SQL SECURITY DEFINER RETURN 2",
+				"CREATE PROCEDURE `p_noop`() NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER SELECT 1",
 				"CREATE TRIGGER `trg_child` BEFORE INSERT ON `child` FOR EACH ROW SET NEW.n = 1",
 			},
 		},

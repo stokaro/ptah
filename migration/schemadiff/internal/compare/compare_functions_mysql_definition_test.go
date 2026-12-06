@@ -94,3 +94,32 @@ func TestFunctionDefinitions_MySQLComparesTheReturnedCharacterSet(t *testing.T) 
 		})
 	}
 }
+
+// TestFunctionDefinitions_MySQLComparesTheDataAccess pins that a routine whose
+// data access differs, where the volatility does not imply it, is a changed
+// routine, and that a declaration spelling it in another case or spacing is
+// the same routine. Compared nowhere, a procedure declared MODIFIES SQL DATA
+// stayed READS SQL DATA.
+func TestFunctionDefinitions_MySQLComparesTheDataAccess(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		read     string
+		want     map[string]string
+	}{
+		{name: "the same", declared: "modifies  sql data", read: "MODIFIES SQL DATA", want: make(map[string]string)},
+		{name: "declared", declared: "MODIFIES SQL DATA", read: "", want: map[string]string{"data_access": " -> MODIFIES SQL DATA"}},
+		{name: "read", declared: "", read: "CONTAINS SQL", want: map[string]string{"data_access": "CONTAINS SQL -> "}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := compare.FunctionDefinitionsWithDialect(
+				schemamodel.Function{Name: "p", Kind: "procedure", Volatility: "VOLATILE", DataAccess: test.declared, Body: "SELECT 1"},
+				catalog.Function{Name: "p", Kind: "procedure", Volatility: "VOLATILE", DataAccess: test.read, Body: "SELECT 1"},
+				"mysql",
+			)
+			c.Assert(diff.Changes, qt.DeepEquals, test.want)
+		})
+	}
+}

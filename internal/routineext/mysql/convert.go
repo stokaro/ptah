@@ -28,10 +28,10 @@ var externalLanguages = descriptortable.New(func(described descriptor.Dialect) [
 // Convert converts a routine the compound-statement routine grammar
 // read.
 //
-// The options are the routine's characteristics. They carry the security mode
-// and volatility, which [mysqlroutine.FromCharacteristics] reads, so a routine
-// written in SQL
-// states what the same routine read back from the server reports. A mode or a
+// The options are the routine's characteristics. They carry the security mode,
+// the volatility and the data access, which [mysqlroutine.FromCharacteristics]
+// reads, so a routine written in SQL states what the same routine read back
+// from the server reports. A mode or a
 // volatility the statement does not write stays empty, and the target's own
 // applies. They carry the language too: a routine in a language the dialect
 // runs besides SQL has its source as the body, and one in a language it does
@@ -42,7 +42,7 @@ func (converter) Convert(request routineext.Request) (schemamodel.Function, erro
 	for _, option := range node.Options {
 		characteristics = append(characteristics, option.Text)
 	}
-	security, volatility := mysqlroutine.FromCharacteristics(characteristics)
+	stated := mysqlroutine.FromCharacteristics(characteristics)
 	language, err := mysqlroutine.LanguageFromCharacteristics(characteristics, externalLanguages.Get(node.Dialect))
 	if err != nil {
 		return schemamodel.Function{}, err
@@ -53,8 +53,9 @@ func (converter) Convert(request routineext.Request) (schemamodel.Function, erro
 		Parameters: node.Parameters,
 		Returns:    node.Returns,
 		Language:   language,
-		Security:   security,
-		Volatility: volatility,
+		Security:   stated.Security,
+		Volatility: stated.Volatility,
+		DataAccess: stated.DataAccess,
 		Body:       body(node.Body.SQL, language),
 		Comment:    node.Comment,
 	}

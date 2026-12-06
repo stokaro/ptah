@@ -511,6 +511,7 @@ func convertFunctions(database *schemamodel.Database, dbFunctions []catalog.Func
 			Language:   dbFunction.Language,
 			Security:   dbFunction.Security,
 			Volatility: dbFunction.Volatility,
+			DataAccess: dbFunction.DataAccess,
 			Settings:   dbFunction.Settings,
 			Body:       dbFunction.Body,
 			Comment:    dbFunction.Comment,

@@ -1685,6 +1685,7 @@ func (s *schemaParseState) parseFunctionComment(comment *ast.Comment, structName
 		Language:   kv["language"],
 		Security:   kv["security"],
 		Volatility: kv["volatility"],
+		DataAccess: kv["data_access"],
 		Settings:   routinesetting.NormalizeAll(splitRoutineSettings(kv["settings"])),
 		Facets:     facets,
 		Body:       kv["body"],

@@ -1664,6 +1664,11 @@ type Function struct {
 	Language   string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
 	Security   string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
 	Volatility string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
+	// DataAccess is the SQL data access the routine states where its
+	// volatility does not imply it: NO SQL, CONTAINS SQL, READS SQL DATA or
+	// MODIFIES SQL DATA. Only the MySQL family reader sets it; empty means the
+	// data access the volatility implies.
+	DataAccess string `json:"data_access,omitempty"`
 	// Settings are the routine's own configuration settings, each `name=value`
 	// with the value in SQL, quoted as pg_get_functiondef prints it:
 	// `work_mem='8MB'`, `search_path='public', 'pg_catalog'`. PostgreSQL keeps
