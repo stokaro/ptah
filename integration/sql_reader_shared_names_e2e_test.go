@@ -24,34 +24,62 @@ func sharedNameFile(c *qt.C, database, schema string, extra ...string) []string 
 
 // guardedOverAnotherKind are schema files whose second statement is guarded by
 // IF NOT EXISTS and names an object of another kind the server keeps in the
-// tables' namespace. The server skips it and keeps the first object; read is
-// what the catalog holds under the name.
+// tables' namespace. The server skips it and keeps the first object; server
+// creates the scratch database the file is applied to, read is what the
+// catalog holds under the name, and want is its answer.
 var guardedOverAnotherKind = []struct {
 	name   string
-	engine dbtarget.Engine
-	drop   string
+	server func(c *qt.C) string
 	schema string
 	read   string
 	want   string
 }{
 	{
-		name: "MySQL: a table after a view", engine: dbtarget.MySQLAdmin, drop: "DROP DATABASE IF EXISTS %s",
+		name: "MySQL: a table after a view", server: mysqlGuardScratch(dbtarget.MySQLAdmin),
 		schema: "CREATE VIEW t AS SELECT 1 AS x;\nCREATE TABLE IF NOT EXISTS t (id int);\n",
 		read:   "SELECT table_type FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 't'",
 		want:   "VIEW",
 	},
 	{
-		name: "MariaDB: a sequence after a table", engine: dbtarget.MariaDBAdmin, drop: "DROP DATABASE IF EXISTS %s",
+		name: "MariaDB: a sequence after a table", server: mysqlGuardScratch(dbtarget.MariaDBAdmin),
 		schema: "CREATE TABLE s (id int);\nCREATE SEQUENCE IF NOT EXISTS s;\n",
 		read:   "SELECT table_type FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 's'",
 		want:   "BASE TABLE",
 	},
 	{
-		name: "ClickHouse: a table after a view", engine: dbtarget.ClickHouse, drop: "DROP DATABASE IF EXISTS %s SYNC",
+		name: "ClickHouse: a table after a view", server: clickHouseScratchURL,
 		schema: "CREATE VIEW v AS SELECT 1 AS x;\nCREATE TABLE IF NOT EXISTS v (id Int32) ENGINE = MergeTree ORDER BY id;\n",
 		read:   "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = 'v'",
 		want:   "View",
 	},
+	{
+		name: "Oracle: a table after a view", server: oracleGuardScratch,
+		schema: "CREATE VIEW v AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS v (id NUMBER);\n",
+		read:   "SELECT object_type FROM user_objects WHERE object_name = 'V'",
+		want:   "VIEW",
+	},
+	{
+		name: "SQLite: a table after a view", server: sqliteScratchURL,
+		schema: "CREATE VIEW v AS SELECT 1 AS x;\nCREATE TABLE IF NOT EXISTS v (id int);\n",
+		read:   "SELECT type FROM sqlite_master WHERE name = 'v'",
+		want:   "view",
+	},
+}
+
+// mysqlGuardScratch creates an empty database on engine and returns the URL
+// ptah connects to it with.
+func mysqlGuardScratch(engine dbtarget.Engine) func(c *qt.C) string {
+	return func(c *qt.C) string {
+		c.Helper()
+		_, url := newMySQLFamilyScratch(c, engine).database(c, "guard")
+		return url
+	}
+}
+
+// oracleGuardScratch is a scratch Oracle account and the URL that signs in as it.
+func oracleGuardScratch(c *qt.C) string {
+	c.Helper()
+	return oracleDevDatabase(c).url
 }
 
 // TestApplySkipsAGuardedCreateOverAnotherKindE2E applies each file twice and
@@ -62,7 +90,7 @@ func TestApplySkipsAGuardedCreateOverAnotherKindE2E(t *testing.T) {
 	for _, test := range guardedOverAnotherKind {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), test.drop, renameInPath)
+			database := test.server(c)
 
 			applied := runPtahIn(c, sharedNameFile(c, database, test.schema, "--auto-approve")...)
 			again := runPtahIn(c, sharedNameFile(c, database, test.schema, "--auto-approve")...)

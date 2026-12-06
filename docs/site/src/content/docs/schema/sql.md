@@ -977,7 +977,9 @@ Two names are one name where the server compares them as one:
   view `"T"` is refused beside a table `t`, and `"t"` beside `t` is accepted.
 - SQL Server is read under its default collation, which folds every letter
   and ignores trailing spaces, so `T` and `Ä` are refused beside `t` and `ä`.
-  A case-sensitive collation is not modeled.
+  A database with a case-sensitive collation keeps `t` and `T` apart, but the
+  reader does not read the collation, so it refuses such a file as well
+  (stokaro/ptah#7107).
 - MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
   `lower_case_table_names` of 1 or 2, and then they are one name.
 - ClickHouse and CockroachDB keep `t` and `T` apart.
