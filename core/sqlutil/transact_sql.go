@@ -1,7 +1,9 @@
 package sqlutil
 
 import (
+	"slices"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/clientdelimiter"
@@ -29,7 +31,11 @@ import (
 // Statements written with no semicolon between them stay in one piece, which
 // the server runs as one batch, as sqlcmd sends them. Each piece runs as a
 // batch of its own, and a variable lives in its batch, so cutting them apart
-// would end the scope of a DECLARE before the statement that reads it.
+// would end the scope of a DECLARE before the statement that reads it. For the
+// same reason a statement that needs the rest of its batch keeps it in its
+// piece, semicolons included, up to the GO line (see [batchScoped]): a DECLARE,
+// whose variable a later statement reads, a label and a GOTO, which jump
+// within the batch, and a RETURN, which ends it.
 //
 // The server reads the rest of a batch as the body of CREATE PROCEDURE,
 // FUNCTION, TRIGGER or VIEW, and as the elements of CREATE SCHEMA, and each
@@ -121,9 +127,20 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 		next := batch.end
 		gap := start
 		pending := -1
+		// Once a statement needs the rest of the batch, scoped holds the
+		// cuts back, and held is the cut after the last statement, made where
+		// the piece ends.
+		scoped, held := false, transactSQLCut{end: -1}
 		for _, statement := range statements {
-			cuts = append(cuts, semicolonCuts(text, gap, start+statement.Start, options)...)
-			if statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema {
+			opens := statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema
+			if opens && held.end >= 0 {
+				cuts = append(cuts, held)
+				held.end = -1
+			}
+			if !scoped || opens {
+				cuts = append(cuts, semicolonCuts(text, gap, start+statement.Start, options)...)
+			}
+			if opens {
 				if pending >= 0 {
 					cuts = append(cuts, transactSQLCut{end: pending, semicolon: -1})
 				}
@@ -136,12 +153,20 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 				break
 			}
 			gap = start + statement.End
-			if !strings.HasSuffix(statement.SQL, ";") {
-				pending = gap
-				continue
+			scoped = scoped || batchScoped(statement)
+			terminated := strings.HasSuffix(statement.SQL, ";")
+			switch {
+			case scoped && terminated:
+				held, pending = transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon}, -1
+			case !terminated:
+				held.end, pending = -1, gap
+			default:
+				cuts = append(cuts, transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon})
+				pending = -1
 			}
-			cuts = append(cuts, transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon})
-			pending = -1
+		}
+		if held.end >= 0 {
+			cuts = append(cuts, held)
 		}
 		if gap < next {
 			cuts = append(cuts, semicolonCuts(text, gap, next, options)...)
@@ -149,6 +174,28 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 		start = next
 	}
 	return cuts
+}
+
+// batchScoped reports whether statement needs the rest of its batch: it is a
+// label, which a GOTO reaches, or it is or runs a DECLARE, whose variable,
+// table variable or cursor the rest of the batch reads, a GOTO, or a RETURN,
+// which ends the batch, so the statements after it do not run. A statement an
+// IF, a WHILE or a block runs counts too, since T-SQL scopes a variable to its
+// batch rather than its block. CREATE SCHEMA and a module start a piece of
+// their own and never count.
+func batchScoped(statement sqlserverbatch.Statement) bool {
+	switch statement.Kind {
+	case sqlserverbatch.Label:
+		return true
+	case sqlserverbatch.Module, sqlserverbatch.Schema:
+		return false
+	}
+	word := statement.SQL
+	if end := strings.IndexFunc(word, func(r rune) bool { return !unicode.IsLetter(r) }); end >= 0 {
+		word = word[:end]
+	}
+	return slices.ContainsFunc([]string{"DECLARE", "GOTO", "RETURN"}, func(scoped string) bool { return strings.EqualFold(word, scoped) }) ||
+		slices.ContainsFunc(statement.Statements, batchScoped)
 }
 
 // semicolonCuts returns a cut after each semicolon in text[start:end], which

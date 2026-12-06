@@ -918,18 +918,27 @@ batch (`Msg 111`), so each starts a piece of its own, which ends here:
 What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
 
-Each piece runs as a batch of its own, and a variable lives only in its batch,
-so a semicolon after a `DECLARE` ends the scope of the variable. Statements
-written with no semicolon between them run as one batch, as they do in
-`sqlcmd`. With semicolons, put a `DECLARE` and the statements that read the
-variable in one `BEGIN ... END` block:
+Each piece runs as a batch of its own, and a variable lives only in its batch.
+Statements written with no semicolon between them run as one batch, as they do
+in `sqlcmd`. A statement that needs the rest of its batch keeps it in its
+piece, semicolons included, up to the next `GO` line: a `DECLARE`, whose
+variable, table variable or cursor a later statement reads, a label and a
+`GOTO`, which jump within the batch, and a `RETURN`, which ends it. Such a
+statement inside a `BEGIN ... END` block, after an `IF` or in a `WHILE` counts
+too, since T-SQL scopes a variable to its batch. So this migration inserts the
+declared value, as `sqlcmd` does:
 
 ```sql
-BEGIN
-  DECLARE @region nvarchar(20) = N'emea';
-  INSERT INTO dbo.regions (code) VALUES (@region);
-END;
+CREATE TABLE dbo.regions (code nvarchar(20));
+DECLARE @region nvarchar(20) = N'emea';
+INSERT INTO dbo.regions (code) VALUES (@region);
 ```
+
+The `CREATE TABLE` is sent on its own and the `DECLARE` and the `INSERT`
+together. A failure inside such a piece names the whole piece. The statements
+before the first such statement are still sent one by one: in one batch the
+server compiles them together, and a statement that reads a column an earlier
+`ALTER TABLE` of the same batch adds fails (`Msg 207`).
 
 The safety rating of `ptah schema plan` and `ptah schema apply` reads every
 statement written in a piece. `CREATE TABLE dbo.a (id int) TRUNCATE TABLE

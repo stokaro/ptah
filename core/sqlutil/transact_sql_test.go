@@ -30,7 +30,7 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 		{
 			name:   "a DECLARE and the statement that reads the variable",
 			script: "DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1;",
-			want:   []string{"DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n)", "SELECT 1"},
+			want:   []string{"DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
 		},
 		{
 			name:   "a statement and a procedure after it with no semicolon",
@@ -138,6 +138,68 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 	}
 }
 
+// TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope
+// pins the pieces a batch is sent as from a statement that needs the rest of
+// its batch: a DECLARE, whose variable a later statement reads, a label and a
+// GOTO, which jump within the batch, and a RETURN, which skips the rest of it.
+// sqlcmd runs each row as one batch on SQL Server 2022 and 2025; cut at the
+// semicolon after the DECLARE, the INSERT fails with Msg 137, and cut after
+// the RETURN, the statements after it run. The statements before the first
+// such statement are still sent one by one, and a GO line ends the piece.
+func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		script string
+		want   []string
+	}{
+		{
+			name:   "a DECLARE keeps the statements after it",
+			script: "CREATE TABLE dbo.log (msg nvarchar(100));\nDECLARE @m nvarchar(100) = N'declared';\nINSERT INTO dbo.log VALUES (@m);\n",
+			want:   []string{"CREATE TABLE dbo.log (msg nvarchar(100))", "DECLARE @m nvarchar(100) = N'declared';\nINSERT INTO dbo.log VALUES (@m)"},
+		},
+		{
+			name:   "a RETURN keeps the statements it skips",
+			script: "CREATE TABLE dbo.log (msg nvarchar(100));\nIF 1 = 1 RETURN;\nINSERT INTO dbo.log VALUES (N'after-return');\n",
+			want:   []string{"CREATE TABLE dbo.log (msg nvarchar(100))", "IF 1 = 1 RETURN;\nINSERT INTO dbo.log VALUES (N'after-return')"},
+		},
+		{
+			name:   "a label keeps the GOTO that returns to it",
+			script: "SELECT 1;\nretry:\nINSERT INTO dbo.t VALUES (1);\nIF @@ROWCOUNT = 0 GOTO retry;\n",
+			want:   []string{"SELECT 1", "retry:\nINSERT INTO dbo.t VALUES (1);\nIF @@ROWCOUNT = 0 GOTO retry"},
+		},
+		{
+			name:   "a DECLARE inside a block keeps the rest of the batch",
+			script: "BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1;\n",
+			want:   []string{"BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
+		},
+		{
+			name:   "a GO line ends the piece",
+			script: "DECLARE @n int = 1;\nSELECT @n;\nGO\nSELECT 2;\nSELECT 3;\n",
+			want:   []string{"DECLARE @n int = 1;\nSELECT @n", "SELECT 2", "SELECT 3"},
+		},
+		{
+			name:   "a MERGE at the end keeps its semicolon",
+			script: "DECLARE @id int = 1;\nMERGE dbo.t AS t USING (SELECT @id AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);\n",
+			want: []string{"DECLARE @id int = 1;\nMERGE dbo.t AS t USING (SELECT @id AS id) AS s ON t.id = s.id " +
+				"WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);"},
+		},
+		{
+			name:   "a procedure after a DECLARE still opens a piece",
+			script: "DECLARE @n int = 1;;\nCREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END;\nSELECT 2;\n",
+			want:   []string{"DECLARE @n int = 1", "CREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END", "SELECT 2"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := sqlutil.SplitSQLStatementsForDialect(test.script, "sqlserver")
+
+			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitSourceStatements(test.script, "sqlserver"), qt.HasLen, len(test.want))
+		})
+	}
+}
+
 // TestSplitSQLStatementsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemicolon
 // pins the fallback for a batch whose statement boundaries the reader cannot
 // find: it is cut at each semicolon outside a routine body, so a statement
@@ -193,6 +255,14 @@ func TestSplitSourceStatements_SQLServerEndsAStatementWhereTheServerDoes(t *test
 				{Text: "SELECT 1;", Terminated: true},
 				{Text: "SELECT 2;", Terminated: true},
 				{Text: "SELECT 2;", Terminated: true},
+			},
+		},
+		{
+			name:   "a DECLARE and the statements after it are one source",
+			script: "SELECT 1;\nDECLARE @n int = 1;\nSELECT @n;\n",
+			want: []sqlutil.SourceStatement{
+				{Text: "SELECT 1;", Terminated: true},
+				{Text: "DECLARE @n int = 1;\nSELECT @n;", Terminated: true},
 			},
 		},
 		{
