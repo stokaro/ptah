@@ -63,8 +63,8 @@ func TestMigrateUp_RoundedValuesCheckRefuses(t *testing.T) {
 	}{
 		{"a way to ask", "--allow-value-rounding",
 			`pre-migration check users\.id for migration 1 was not satisfied: the migration converts a column to a type ` +
-				`that keeps fewer digits or no time of day while the table holds a value the server would round or cut ` +
-				`without an error; store values the new type keeps, or ask for the change with ` +
+				`that would change a value the table holds, which the server rounds, cuts or replaces without an error; ` +
+				`store values the new type keeps, or ask for the change with ` +
 				`--allow-value-rounding \(assert: SELECT count\(\*\) = 0 FROM users\)`},
 		{"no way to ask", "",
 			`pre-migration check users\.id for migration 1 was not satisfied: .*without an error; store values the new ` +
@@ -101,7 +101,8 @@ func TestMigrateUp_AllowedValueRoundingSkipsTheRoundedValuesCheck(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	c.Assert(tableExists(c, conn, "users"), qt.IsFalse)
 	c.Assert(log.String(), qt.Contains, "pre-migration check users.id of migration 1 is skipped, so migration 1 "+
-		"converts a column to a type that keeps fewer digits or no time of day without a scan of the values the table holds")
+		"converts a column without a scan of the values the table holds: the server rounds, cuts or replaces each value "+
+		"the new type does not keep")
 }
 
 // TestMigrateUp_AllowedValueRoundingKeepsOrdinaryChecks is the control on the waiver: a
@@ -197,7 +198,8 @@ func TestMigrateUp_WarnsOfEverySkippedRoundingCheck(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(tableExists(c, conn, "users"), qt.IsFalse)
 			c.Assert(log.String(), qt.Contains, "pre-migration check users.id of migration 1 is skipped, so migration 1 "+
-				"converts a column to a type that keeps fewer digits or no time of day without a scan of the values the table holds")
+				"converts a column without a scan of the values the table holds: the server rounds, cuts or replaces each "+
+				"value the new type does not keep")
 			c.Assert(log.String(), qt.Not(qt.Contains), "audit_empty")
 		})
 	}
