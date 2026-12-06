@@ -161,7 +161,20 @@ func (p mysqlRoutineParser) matchingParen(openParenIdx int) (int, error) {
 	return -1, fmt.Errorf("unterminated MySQL routine parameter list")
 }
 
+// findRoutineBodyStart returns the index of the token that opens the routine's
+// body, or -1.
+//
+// A procedure's body is the statement after its characteristics: a BEGIN ...
+// END block, a labeled block, the source of a routine in another language, or
+// any one statement. MySQL 26.10 and MariaDB 12.3 accept `CREATE PROCEDURE p()
+// SELECT id FROM t` and store `SELECT id FROM t` as its body, as they store a
+// trigger's single statement. A function's body is a block or RETURN, and its
+// header holds a return type a characteristic word may follow, so it is found
+// by those words.
 func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
+	if p.kind == ast.RoutineKindProcedure {
+		return p.afterCharacteristics(startIdx)
+	}
 	for i := startIdx; i < len(p.tokens); i++ {
 		if p.tokens[i].Type != lexer.TokenIdentifier {
 			continue
@@ -172,6 +185,20 @@ func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
 		if p.tokens[i].MatchIdentifierValue("BEGIN") || p.tokens[i].MatchIdentifierValue("RETURN") || p.isSourceAfterAS(i) {
 			return i
 		}
+	}
+	return -1
+}
+
+// afterCharacteristics returns the index of the first significant token from
+// startIdx on that is not part of a routine characteristic, or -1 where none
+// follows them.
+func (p mysqlRoutineParser) afterCharacteristics(startIdx int) int {
+	end := len(p.tokens) - 1
+	for i := p.nextSignificant(startIdx); i != -1; i = p.nextSignificant(i) {
+		if !isMySQLRoutineCharacteristicStart(p.tokens[i]) {
+			return i
+		}
+		i = p.routineCharacteristicEnd(i, end)
 	}
 	return -1
 }
@@ -333,6 +360,8 @@ func (p mysqlRoutineParser) parseRoutineBody(bodyIdx int) (ast.RoutineBody, erro
 		return ast.RoutineBody{SQL: bodySQL}, nil
 	case p.isSourceAfterAS(bodyIdx):
 		return p.parseRoutineSource(bodyIdx)
+	case p.kind == ast.RoutineKindProcedure:
+		return ast.RoutineBody{SQL: strings.TrimSpace(p.input[p.tokens[bodyIdx].Start:])}, nil
 	default:
 		return ast.RoutineBody{}, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf("unsupported MySQL routine body"))
 	}
