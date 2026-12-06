@@ -142,12 +142,15 @@ type Parser struct {
 	// cannot follow, naming the statement that made it; see
 	// [Parser.inUsedDatabase].
 	unfollowed error
-	// switchedDatabase is the database the last USE selected on a dialect
-	// whose USE switches the database the schema is in, and readStatement
-	// reports that the document read a statement before it; see
+	// switchedDatabase is the database a USE selected before the document
+	// declared anything, on a dialect whose USE switches the database the
+	// schema is in; declaredObject reports that the document declared an
+	// object, and switchedAway is the refusal of a later USE of another
+	// database, which the next declaration meets. See
 	// [Parser.parseSwitchingUse].
 	switchedDatabase string
-	readStatement    bool
+	declaredObject   bool
+	switchedAway     error
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
@@ -317,7 +320,9 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		}
 
 		p.recordTableDrops(stmt, start)
-		p.readStatement = p.readStatement || stmt != nil
+		if err := p.declareAfterUse(stmt); err != nil {
+			return nil, err
+		}
 		read := len(statements.Statements)
 		if list, ok := stmt.(*ast.StatementList); ok {
 			statements.Statements = append(statements.Statements, list.Statements...)
@@ -1062,8 +1067,21 @@ func (p *Parser) skipSchemaNeutralStatement() {
 			p.advance()
 			return
 		}
+		if p.atBatchEnd() {
+			return
+		}
 		p.advance()
 	}
+}
+
+// atBatchEnd reports whether the current token is the GO line that ends a
+// batch on a dialect whose client splits a script into batches. A T-SQL
+// statement needs no semicolon, and the client sends each batch without its
+// GO line, so a statement read to the next semicolon stops here instead:
+// read past it, `SET ANSI_NULLS ON` and `GO`, the opening of every script SQL
+// Server Management Studio writes, took every batch after it along.
+func (p *Parser) atBatchEnd() bool {
+	return p.target.batches && p.isCurrentSQLServerGoBatchSeparator()
 }
 
 func (p *Parser) skipGoBatchSeparator() {
@@ -2401,7 +2419,7 @@ func (p *Parser) parseViewColumnAliases() ([]string, error) {
 
 func (p *Parser) collectStatementBody() string {
 	var body strings.Builder
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon && !p.atBatchEnd() {
 		body.WriteString(p.current.Value)
 		p.advance()
 	}

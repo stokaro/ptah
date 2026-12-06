@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
 )
@@ -30,7 +31,10 @@ func (p *Parser) unfollow(reason string) {
 // document is in, which the schema does not record, and reads as nothing. So
 // does a USE of the database an earlier USE selected; SQL Server compares the
 // names without case under its default collation. Any other USE moves the
-// objects after it into another database, and is refused.
+// objects after it into another database: it is recorded, and the next
+// statement that declares an object is refused with it (see
+// [Parser.declareAfterUse]). A USE that no declaration follows changes
+// nothing the schema holds, as a script that ends with `USE [master]` does.
 //
 // Measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS: after
 // `CREATE TABLE t (id int)` in srb_b_main, `USE SRB_B_OTHER` changes the
@@ -49,13 +53,37 @@ func (p *Parser) parseSwitchingUse() error {
 		return fmt.Errorf("expected database name after USE: %w", err)
 	}
 	database := unquotedDatabaseName(name)
-	if p.readStatement && !strings.EqualFold(database, p.switchedDatabase) {
-		return ptaherr.At(start, fmt.Errorf("%w: USE %s moves the objects after it into database %q, "+
+	switch {
+	case !p.declaredObject:
+		p.switchedDatabase, p.switchedAway = database, nil
+	case strings.EqualFold(database, p.switchedDatabase):
+		p.switchedAway = nil
+	default:
+		p.switchedAway = ptaherr.At(start, fmt.Errorf("%w: USE %s moves the objects after it into database %q, "+
 			"which the schema of one database does not hold; write the objects of each database in a file of its own",
 			ptaherr.ErrUnsupportedFeature, name, database))
 	}
-	p.switchedDatabase = database
 	return p.endStatement("USE")
+}
+
+// declareAfterUse records that the document read stmt, and refuses it when it
+// declares an object after a USE moved the session into another database; see
+// [Parser.parseSwitchingUse]. On such a dialect a database is not the
+// schema's, so CREATE DATABASE declares nothing the schema holds: a script
+// that creates a database and then selects it, `USE [master]; CREATE DATABASE
+// [app]; USE [app]; CREATE TABLE t ...`, puts t in the database the schema is.
+func (p *Parser) declareAfterUse(stmt ast.Node) error {
+	if stmt == nil || !p.target.grammar.Statements.UseSwitchesDatabase {
+		return nil
+	}
+	if _, database := stmt.(*ast.CreateDatabaseNode); database {
+		return nil
+	}
+	if p.switchedAway != nil {
+		return p.switchedAway
+	}
+	p.declaredObject = true
+	return nil
 }
 
 // unquotedDatabaseName is a database name as written, without the brackets or

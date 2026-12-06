@@ -165,6 +165,9 @@ func TestRead_UseSelectsTheDatabaseOfASequence(t *testing.T) {
 // Server compares database names without case under its default collation,
 // measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS. A USE ends
 // with its name, so the batches after one written without semicolons are read.
+// A USE of another database that no declaration follows changes nothing the
+// schema holds, and CREATE DATABASE declares nothing on SQL Server, so a
+// script that creates a database and then selects it reads its objects.
 func TestRead_UseSwitchingDatabase_HappyPath(t *testing.T) {
 	rows := []struct {
 		name      string
@@ -185,6 +188,21 @@ func TestRead_UseSwitchingDatabase_HappyPath(t *testing.T) {
 			name:      "two USE statements before any object",
 			document:  "USE master;\nUSE app;\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "a USE of another database that no object follows",
+			document:  "CREATE TABLE [dbo].[t] ([id] int NOT NULL PRIMARY KEY)\nGO\nUSE [master]\nGO\n",
+			qualified: "CREATE TABLE [dbo].[t] ([id] int NOT NULL PRIMARY KEY);\n",
+		},
+		{
+			name:      "a database created and then selected",
+			document:  "USE [master];\nCREATE DATABASE [app];\nUSE [app];\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE DATABASE [app];\nCREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "a USE back to the selected database",
+			document:  "USE app;\nCREATE TABLE t (id int);\nUSE other;\nUSE app;\nCREATE TABLE u (id int);\n",
+			qualified: "CREATE TABLE t (id int);\nCREATE TABLE u (id int);\n",
 		},
 	}
 	for _, row := range rows {
