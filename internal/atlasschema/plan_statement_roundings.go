@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/typechange"
 )
 
 // withStatementRoundings reads the plan's statements as they will run
@@ -25,7 +27,8 @@ import (
 // statement whose conversions cannot be read refuses the plan unless the
 // request was made.
 func (p PlanFile) withStatementRoundings(ctx context.Context, current *catalog.Database, info catalog.ServerInfo) (PlanFile, error) {
-	derived, err := roundingscan.FromStatements(info.Dialect, p.StatementSQL(), heldColumns(current, info, p.PlacedSchema))
+	derived, err := roundingscan.FromStatements(info.Dialect, p.StatementSQL(), heldColumns(current, info, p.PlacedSchema),
+		heldDomains(current))
 	if p.ValueRoundingAllowed {
 		roundingscan.Warn(ctx, info.Dialect, derived)
 		return p, nil
@@ -88,6 +91,15 @@ func heldColumns(current *catalog.Database, info catalog.ServerInfo, placed stri
 		}
 		return matches
 	}
+}
+
+// heldDomains are the domains current holds, each with the base type the
+// catalog reads for it ([typechange.DomainsOf]), and none for a nil current.
+func heldDomains(current *catalog.Database) typechange.Domains {
+	if current == nil {
+		return typechange.Domains{}
+	}
+	return typechange.DomainsOf(schemaext.DefinedTypes(current.FeatureObjects))
 }
 
 // rescanned is the column type changes whose rows execution reads again right

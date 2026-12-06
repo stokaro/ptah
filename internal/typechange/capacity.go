@@ -206,8 +206,8 @@ type numericType struct {
 }
 
 // numericOf reads a number type, and false for any other type or one whose size needs an
-// engine nobody named. MySQL's FLOAT(10,2) and DOUBLE(10,2) declare digits rather than
-// bits, and read as the decimal their digits describe.
+// engine nobody named. MySQL's FLOAT(10,2), DOUBLE(10,2) and REAL(10,2) declare digits
+// rather than bits, and read as the decimal their digits describe ([floatOfDigits]).
 func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	if fixed, ok := parseFixedWidthInteger(raw); ok {
 		return numericType{kind: numericInteger, integer: fixed}, true
@@ -218,7 +218,7 @@ func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	case s.kind == "decimal":
 		size, ok := decimalSizeOf(s, engine)
 		return numericType{kind: numericDecimal, decimal: size}, ok
-	case (s.name == "float" || s.name == "double") && len(s.args) == 2:
+	case floatOfDigits(s):
 		return numericType{kind: numericDecimal, decimal: decimalSize{precision: s.args[0], scale: s.args[1]}}, true
 	}
 	e := Engine{}
@@ -227,6 +227,15 @@ func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	}
 	bits, ok := e.floatBits(s)
 	return numericType{kind: numericFloat, mantissa: bits}, ok
+}
+
+// floatOfDigits reports MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D): a float the
+// server rounds to D digits after the point on every write. No condition reads the
+// values of one: MySQL's CAST takes no such type, and a float cast to DOUBLE keeps the
+// digits the column would round. Measured on MySQL 9 and MariaDB 12, DOUBLE(10,2) over
+// decimal(10,3) stores 12.345 as 12.35 without an error.
+func floatOfDigits(s spec) bool {
+	return (s.name == "float" || s.name == "double" || s.name == "real") && len(s.args) == 2
 }
 
 // isUnsigned reports MySQL's unsigned integer, which normalizeName takes off the name.

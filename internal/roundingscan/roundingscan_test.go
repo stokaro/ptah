@@ -210,6 +210,12 @@ var roundTrips = []struct {
 	{"ClickHouse a tuple member under UInt32", "clickhouse",
 		roundingscan.Change{HeldType: "Tuple(a Int32, b FixedString(8))", DeclaredType: "Tuple(a UInt32, b FixedString(8))"},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Tuple(a UInt32, b FixedString(8))) AS Tuple(a Int256, b FixedString(8)))"},
+	{"ClickHouse a reordered tuple", "clickhouse",
+		roundingscan.Change{HeldType: "Tuple(a Decimal(8, 3), b Decimal(8, 1))", DeclaredType: "Tuple(b Decimal(8, 3), a Decimal(8, 1))"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Tuple(b Decimal(8, 3), a Decimal(8, 1))) AS Tuple(a Decimal(8, 3), b Decimal(8, 1)))"},
+	{"ClickHouse a Nested element", "clickhouse",
+		roundingscan.Change{HeldType: "Nested(a Decimal(8, 3), b String)", DeclaredType: "Nested(a Decimal(8, 1), b String)"},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Array(Tuple(a Decimal(8, 1), b String))) AS Array(Tuple(a Decimal(8, 3), b String)))"},
 	{"ClickHouse a map key under Int8", "clickhouse",
 		roundingscan.Change{HeldType: "Map(Int64, Nullable(Int32))", DeclaredType: "Map(Int8, Nullable(Int32))"},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Map(Int8, Nullable(Int32))) AS Map(Int256, Nullable(Int256)))"},
@@ -347,6 +353,7 @@ func TestCondition_RefusesASpellingOutsideTheTypeGrammar(t *testing.T) {
 // castRules list a spelling for some names, with and without their arguments.
 var castRules = descriptor.Rounding{CastTypes: map[string]string{
 	"int": "SIGNED", "int unsigned": "UNSIGNED", "timestamp": "DATETIME{args}", "numeric": "DECIMAL{args}",
+	"float": "FLOAT", "double": "DOUBLE",
 }}
 
 // TestCastType_HappyPath holds the cast spellings to what a declared type turns into,
@@ -367,6 +374,10 @@ func TestCastType_HappyPath(t *testing.T) {
 		{"a quoted time zone", "DateTime64(3, 'America/New_York')", "DateTime64(3, 'America/New_York')"},
 		{"an array keeps its brackets", "numeric(8,1)[]", "DECIMAL(8,1)[]"},
 		{"an array of a listed name with words after it", "timestamp(3) with time zone[]", "DATETIME(3)[]"},
+		{"a float of 24 bits", "FLOAT(24)", "FLOAT"},
+		{"a float of 25 bits, which is a double", "FLOAT(25)", "DOUBLE"},
+		{"a float of 53 bits, which is a double", "float(53)", "DOUBLE"},
+		{"a float of digits, which is not a size in bits", "FLOAT(10,2)", "FLOAT"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

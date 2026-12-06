@@ -118,7 +118,8 @@ func (p ApplyRuntimePlan) ExecuteSQL(ctx context.Context, sqlText string) error 
 // for the changes, each is warned of instead and none is read.
 func (p ApplyRuntimePlan) editedRoundings(ctx context.Context, statements []string) (roundingscan.Rescan, error) {
 	info := p.conn.Info()
-	derived, err := roundingscan.FromStatements(info.Dialect, statements, heldColumns(p.current, info, p.placed))
+	derived, err := roundingscan.FromStatements(info.Dialect, statements, heldColumns(p.current, info, p.placed),
+		heldDomains(p.current))
 	if p.plan.roundingAllowed {
 		roundingscan.Warn(ctx, info.Dialect, derived)
 		return roundingscan.Rescan{Request: p.plan.roundingRequest}, nil

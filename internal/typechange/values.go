@@ -98,7 +98,8 @@ func topLevelParts(text string, separator byte) []string {
 // size the spelling or the engine states, a temporal type, text, bytes, bits,
 // an enum or a set, and an array, a ClickHouse wrapper or a composite of them.
 // A change from or to a type it does not read, such as a boolean, a float of a
-// size the engine does not state, or a name it does not know, is one
+// size the engine does not state, MySQL's FLOAT(M,D), or a name it does not
+// know, is one
 // [Engine.Loses] cannot answer, which a caller must not take for a change that
 // keeps every value.
 func (e Engine) Reads(typ string) bool {
@@ -130,6 +131,9 @@ func (e Engine) values(typ string) (read, digits bool) {
 		return true, true
 	}
 	s := parseSpec(element)
+	if floatOfDigits(s) {
+		return false, true
+	}
 	if _, number := numericOf(element, s, &e); number {
 		return true, true
 	}

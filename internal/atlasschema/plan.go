@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/txrequire"
+	"ptah.run/internal/typechange"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
@@ -465,7 +466,8 @@ func PreparePlanFileReportingUndecided(
 	if name == "" {
 		name = defaultPlanName(fromFingerprint, toFingerprint, rowsFingerprint)
 	}
-	roundings, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
+	roundings, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL(),
+		heldDomains(computation.current))
 	if err != nil {
 		return PlanFile{}, schemadiff.Diagnostics{}, err
 	}
@@ -1385,14 +1387,16 @@ type PlanRounding struct {
 
 // planRoundings records only freshly rendered statements. A comparison may
 // resolve a type alias through a session setting; the saved scan must instead
-// use the spelling the ALTER applies. Decoding never repairs a saved record.
-func planRoundings(changes []roundingscan.Change, dialect string, statements []string) ([]PlanRounding, error) {
+// use the spelling the ALTER applies, with a domain read as its base type: the
+// one a CREATE DOMAIN of the plan declares, or else the one domains, the
+// database's, holds. Decoding never repairs a saved record.
+func planRoundings(changes []roundingscan.Change, dialect string, statements []string, domains typechange.Domains) ([]PlanRounding, error) {
 	if len(changes) == 0 {
 		return nil, nil
 	}
 	recorded := make([]PlanRounding, len(changes))
 	for i, change := range changes {
-		target, err := roundingscan.StatementType(dialect, statements, change)
+		target, err := roundingscan.StatementType(dialect, statements, change, domains)
 		if err != nil {
 			return nil, fmt.Errorf("record plan rounding %d: %w", i+1, err)
 		}

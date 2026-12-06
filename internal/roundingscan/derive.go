@@ -56,22 +56,29 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // only IF NOT EXISTS is left out only where the database does not hold the
 // column already.
 //
+// A type a statement converts a column to, and a type the column holds, is
+// read as the server stores it through domains ([typechange.Domains.Resolve]):
+// a domain's name is read as its base type, as the database holds it, or as a
+// CREATE DOMAIN earlier in statements declares it, which takes the place of the
+// database's.
+//
 // It returns an error, and no changes, for a statement whose statement
 // boundaries the dialect's reader cannot find, for an ALTER TABLE that
 // converts a type in a form this build cannot read, for a table name it cannot
 // place, for a
 // converted column the database does not hold and no earlier statement
 // creates, and for a conversion from or to a type this build reads no values
-// of, where either type holds digits ([typechange.Engine.Reads]): what such a
-// statement converts, or which values it holds, cannot be told.
-func FromStatements(dialect string, statements []string, held HeldColumn) ([]Change, error) {
+// of, where either type holds digits ([typechange.Engine.Reads]), a domain
+// whose base type neither the database nor the statements declare among them:
+// what such a statement converts, or which values it holds, cannot be told.
+func FromStatements(dialect string, statements []string, held HeldColumn, domains typechange.Domains) ([]Change, error) {
 	described, found := platform.Lookup(dialect)
 	if !found || !states(described.Rounding) {
 		return nil, nil
 	}
 	derivation := derivation{
 		dialect: dialect, rules: described.Rounding, engine: typechange.EngineOf(described.Comparison), held: held,
-		created: make(map[string]creation), converted: make(map[Held]string),
+		created: make(map[string]creation), converted: make(map[Held]string), domains: domains,
 	}
 	for i, statement := range statements {
 		parts, err := statementsOf(dialect, sqlsafety.SQLForAssessment(statement, dialect))
@@ -100,7 +107,10 @@ type derivation struct {
 	// converted holds the type the last statement read converted each column
 	// to.
 	converted map[Held]string
-	changes   []Change
+	// domains are the domains the database holds, with each one an earlier
+	// statement creates in place of the database's.
+	domains typechange.Domains
+	changes []Change
 }
 
 // creation is how a statement creates a table or adds a column.
@@ -119,6 +129,10 @@ const (
 
 // read reads one statement of the plan.
 func (d *derivation) read(statement string) error {
+	if ref, base, created := createdDomain(d.dialect, statement); created {
+		d.domains = d.domains.Declare(ref.Schema, ref.Name, declaredType(d.dialect, d.rules, base))
+		return nil
+	}
 	if table, how := createdTable(d.dialect, statement); how != notCreated {
 		ref, placed := writtenTable(d.dialect, table)
 		if placed {
@@ -185,9 +199,9 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 			"no earlier statement creates, so Ptah cannot read the values it would convert",
 			conversion.Column, conversion.Table)
 	}
-	declared := declaredType(d.dialect, d.rules, conversion.Type)
+	declared := d.domains.Resolve(d.rules.BuiltIns, declaredType(d.dialect, d.rules, conversion.Type))
 	for _, match := range matches {
-		heldType := strings.TrimSpace(match.Type)
+		heldType := d.domains.Resolve(d.rules.BuiltIns, strings.TrimSpace(match.Type))
 		if earlier, ok := d.converted[match]; ok {
 			heldType = earlier
 		}
@@ -195,8 +209,8 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
 		if unread {
 			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
-				"so it cannot tell whether the conversion rounds stored values", conversion.Column, conversion.Table,
-				heldType, declared)
+				"or a domain whose base type neither the database nor the plan declares, so it cannot tell whether "+
+				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared)
 		}
 		if !loses {
 			continue

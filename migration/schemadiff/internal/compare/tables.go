@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableidentity"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/typechange"
 )
 
 // TablesAndColumns performs comprehensive table and column comparison between generated and database schemas.
@@ -150,6 +151,10 @@ type TableContext struct {
 	// read of one MySQL or MariaDB database names its tables in, with no
 	// schema of their own.
 	currentDatabase string
+	// heldDomains are the domains of the database compared, each with the
+	// base type the catalog reads for it, which
+	// [TablesAndColumnsWithTableContext] sets.
+	heldDomains typechange.Domains
 }
 
 // TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
@@ -181,6 +186,7 @@ func TablesAndColumnsWithTableContext(
 	spellings.charsetAliases = database.CharsetAliases
 	spellings.currentDatabase = database.CurrentDatabase
 	spellings.charsetDefaults = database.CharsetDefaultCollations
+	spellings.heldDomains = typechange.DomainsOf(schemaext.DefinedTypes(database.FeatureObjects))
 
 	// Find added and removed tables.
 	//

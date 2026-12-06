@@ -141,11 +141,21 @@ func unwrappedType(raw string) (string, bool) {
 			inner = strings.TrimSpace(inner[len("lowcardinality(") : len(inner)-1])
 		case hasWrapper(inner, "array("):
 			inner, array = strings.TrimSpace(inner[len("array("):len(inner)-1]), true
+		case hasWrapper(inner, "nested("):
+			inner, array = nestedElement(inner), true
 		default:
 			element, isArray := normalize.ArrayElement(inner)
 			return element, array || isArray
 		}
 	}
+}
+
+// nestedElement is the element of ClickHouse's Nested(...), which holds an
+// Array(Tuple(...)) of the same names and types: measured on 26.11, a column of
+// Nested(a Decimal(8, 3)) stores [(1.234)] as [(1.2)] under Nested(a
+// Decimal(8, 1)), as an array of tuples does. raw must be a Nested.
+func nestedElement(raw string) string {
+	return "Tuple(" + strings.TrimSpace(raw[len("nested("):len(raw)-1]) + ")"
 }
 
 func hasWrapper(raw, prefix string) bool {

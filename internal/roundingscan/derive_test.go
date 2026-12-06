@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/typechange"
 )
 
 // heldIn answers, for each "table.column" of columns whose names differ from
@@ -424,7 +425,7 @@ func TestFromStatements_HappyPath(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(row.held))
+			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(row.held), typechange.Domains{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(changes, qt.DeepEquals, row.want)
@@ -495,7 +496,7 @@ func TestFromStatements_NoChange(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(row.held))
+			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(row.held), typechange.Domains{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(changes, qt.HasLen, 0)
@@ -557,7 +558,7 @@ func TestFromStatements_FailurePath(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(map[string]string{"prices.amount": "numeric(8,3)"}))
+			changes, err := roundingscan.FromStatements(row.dialect, row.statements, heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), typechange.Domains{})
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(changes, qt.IsNil)
@@ -577,7 +578,7 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 		wantErr   string
 	}{
 		{"a decimal under a boolean", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE boolean USING amount <> 0", "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, so it cannot tell whether the conversion rounds stored values`},
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, or a domain whose base type neither the database nor the plan declares, so it cannot tell whether the conversion rounds stored values`},
 		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price",
 			`statement 1 of the plan converts column amount of table prices from price to numeric\(8,1\), a type this build reads no values of, .*`},
 		{"a PostgreSQL domain named like Oracle's number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE number", "numeric(8,3)",
@@ -598,7 +599,109 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 			c := qt.New(t)
 
 			changes, err := roundingscan.FromStatements(row.dialect, []string{row.statement},
-				heldIn(map[string]string{"prices.amount": row.held}))
+				heldIn(map[string]string{"prices.amount": row.held}), typechange.Domains{})
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(changes, qt.IsNil)
+		})
+	}
+}
+
+// heldDomains is a database that holds the domain public.mydec over
+// numeric(8,1), the domain public.wide over numeric(8,3), and a domain named
+// twin in two schemas.
+var heldDomains = typechange.Domains{}.
+	Declare("public", "mydec", "numeric(8,1)").
+	Declare("public", "wide", "numeric(8,3)").
+	Declare("a", "twin", "numeric(8,1)").
+	Declare("b", "twin", "numeric(8,1)")
+
+// TestFromStatementsDomains_HappyPath reads a conversion from or to a domain as
+// a conversion of its base type: the base type the database holds, or the one a
+// CREATE DOMAIN earlier in the plan declares, which takes the place of the
+// database's. A domain that resolves to a type that keeps every value lists
+// nothing.
+func TestFromStatementsDomains_HappyPath(t *testing.T) {
+	rows := []struct {
+		name       string
+		statements []string
+		held       string
+		want       []roundingscan.Change
+	}{
+		{
+			name:       "into a domain the database holds",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE mydec"},
+			held:       "numeric(8,3)",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "into a domain named with its schema",
+			statements: []string{`ALTER TABLE prices ALTER COLUMN amount TYPE "public"."MYDEC"`},
+			held:       "numeric(8,3)",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "out of a domain the column holds",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)"},
+			held:       "public.wide",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "into a domain the plan creates",
+			statements: []string{"CREATE DOMAIN narrow AS dec(8,1) NOT NULL CHECK (VALUE > 0)", "ALTER TABLE prices ALTER COLUMN amount TYPE narrow"},
+			held:       "numeric(8,3)",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+		{
+			name:       "into a domain the plan creates over one the database holds",
+			statements: []string{"CREATE DOMAIN public.stacked mydec", "ALTER TABLE prices ALTER COLUMN amount TYPE stacked[]"},
+			held:       "numeric(8,3)[]",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)[]", DeclaredType: "numeric(8,1)[]"}},
+		},
+		{
+			name:       "into a domain the plan creates again over a wider type",
+			statements: []string{"DROP DOMAIN mydec", "CREATE DOMAIN mydec AS numeric(8,3)", "ALTER TABLE prices ALTER COLUMN amount TYPE mydec"},
+			held:       "numeric(8,3)",
+		},
+		{
+			name:       "into a built-in named through pg_catalog",
+			statements: []string{"ALTER TABLE prices ALTER COLUMN amount TYPE pg_catalog.numeric(8,1)"},
+			held:       "numeric(8,3)",
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			changes, err := roundingscan.FromStatements("postgres", row.statements,
+				heldIn(map[string]string{"prices.amount": row.held}), heldDomains)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.DeepEquals, row.want)
+		})
+	}
+}
+
+// TestFromStatementsDomains_FailurePath refuses a conversion into a domain
+// whose base type cannot be known: one neither the database nor the plan
+// declares, and one named without its schema where two schemas hold that name.
+func TestFromStatementsDomains_FailurePath(t *testing.T) {
+	rows := []struct {
+		name, statement, wantErr string
+	}{
+		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price",
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to price, a type this build reads ` +
+				`no values of, or a domain whose base type neither the database nor the plan declares, .*`},
+		{"a domain two schemas hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin",
+			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to twin, .*`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			changes, err := roundingscan.FromStatements("postgres", []string{row.statement},
+				heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), heldDomains)
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(changes, qt.IsNil)

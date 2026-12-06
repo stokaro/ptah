@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlserverbatch"
+	"ptah.run/internal/tableref"
 )
 
 // conversions lists the column type conversions statement makes, in source
@@ -165,6 +166,47 @@ func ifNotExists(tokens []lexer.Token, i int) bool {
 var addedObjects = []string{
 	"constraint", "index", "key", "primary", "unique", "foreign", "check", "fulltext", "spatial", "partition",
 	"projection", "statistics", "period", "system", "exclude",
+}
+
+// domainClauses are the words that end the type of a CREATE DOMAIN.
+var domainClauses = []string{"collate", "default", "constraint", "not", "null", "check"}
+
+// createdDomain reads statement as CREATE DOMAIN: the domain's name, with the
+// schema where the statement writes one, and its base type as written.
+func createdDomain(dialect, statement string) (tableref.Ref, string, bool) {
+	tokens := words(dialect, statement)
+	if keyword(tokens, 0) != "create" || keyword(tokens, 1) != "domain" {
+		return tableref.Ref{}, "", false
+	}
+	end := nameEnd(dialect, tokens, 2)
+	ref, placed := writtenTable(dialect, statementText(statement, tokens, 2, end))
+	if end == 2 || !placed {
+		return tableref.Ref{}, "", false
+	}
+	if keyword(tokens, end) == "as" {
+		end++
+	}
+	start, depth := end, 0
+	for ; end < len(tokens); end++ {
+		switch {
+		case operator(tokens, end, "(") || tokens[end].Value == "(":
+			depth++
+		case operator(tokens, end, ")") || tokens[end].Value == ")":
+			depth--
+		case depth == 0 && (slices.Contains(domainClauses, keyword(tokens, end)) || tokens[end].Value == ";"):
+			return ref, statementText(statement, tokens, start, end), end > start
+		}
+	}
+	return ref, statementText(statement, tokens, start, end), end > start
+}
+
+// statementText is the text of statement that tokens[from:to] span, and empty
+// where they span none.
+func statementText(statement string, tokens []lexer.Token, from, to int) string {
+	if from >= to || to > len(tokens) {
+		return ""
+	}
+	return statement[tokens[from].Start:tokens[to-1].End]
 }
 
 // createdTable is the table a CREATE [modifiers] TABLE [IF NOT EXISTS] name

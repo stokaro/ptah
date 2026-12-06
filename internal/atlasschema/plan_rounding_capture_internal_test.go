@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/typechange"
 )
 
 func TestGeneratedPlanRoundingsKeepTheRenderedType(t *testing.T) {
@@ -37,7 +38,7 @@ func TestGeneratedPlanRoundingsKeepTheRenderedType(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			changes := []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: row.resolved}}
 
-			recorded, err := planRoundings(changes, "cockroachdb", []string{sql})
+			recorded, err := planRoundings(changes, "cockroachdb", []string{sql}, typechange.Domains{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(recorded, qt.HasLen, 1)

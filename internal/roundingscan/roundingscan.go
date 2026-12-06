@@ -30,6 +30,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -506,6 +507,9 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
+	if key == "float" && doublePrecisionFloat(args) {
+		key = "double"
+	}
 	if spelling, ok := rules.CastTypes[key+" unsigned"]; ok && hasWord(rest, "unsigned") {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args), nil
 	}
@@ -513,6 +517,20 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args), nil
 	}
 	return typ, nil
+}
+
+// doublePrecisionFloat reports the arguments of FLOAT(p) with p from 25 to 53,
+// which SQL's grammar and every engine that takes the spelling store as the
+// 53-bit float: a CAST lists it as the rules list a double. MariaDB's CAST takes
+// no FLOAT(p), and a cast to FLOAT keeps 24 bits, so 12345678.125 under
+// FLOAT(30) would read as 12345678 although MySQL and MariaDB keep it.
+func doublePrecisionFloat(args string) bool {
+	inner, found := strings.CutPrefix(strings.TrimSpace(args), "(")
+	if !found {
+		return false
+	}
+	bits, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(inner, ")")))
+	return err == nil && bits > 24 && bits <= 53
 }
 
 // domain is the type a condition compares typ in, for a type the grammar took:
@@ -605,15 +623,24 @@ func compositeOf(rules descriptor.Rounding, typ string) (string, []typechange.El
 }
 
 // arrayOf reads typ as ClickHouse spells an array, Array(Decimal(8, 3)): it
-// returns the name as written and the element type. The bracket spelling of
-// the PostgreSQL family, numeric(8,3)[], is read where the callers cut the
-// brackets. typechange reads the same two spellings as an array.
+// returns the name as written and the element type. ClickHouse's Nested(a
+// Decimal(8, 3)) is read as the Array(Tuple(a Decimal(8, 3))) it holds, which a
+// CAST from and to the column takes. The bracket spelling of the PostgreSQL
+// family, numeric(8,3)[], is read where the callers cut the brackets.
+// typechange reads the same spellings as an array.
 func arrayOf(typ string) (name, element string, isArray bool) {
 	name, args, rest := splitType(typ)
-	if !strings.EqualFold(name, "array") || args == "" || strings.TrimSpace(rest) != "" {
+	if args == "" || strings.TrimSpace(rest) != "" {
 		return "", "", false
 	}
-	return name, strings.TrimSpace(args[1 : len(args)-1]), true
+	switch {
+	case strings.EqualFold(name, "array"):
+		return name, strings.TrimSpace(args[1 : len(args)-1]), true
+	case strings.EqualFold(name, "nested"):
+		return "Array", "Tuple" + args, true
+	default:
+		return "", "", false
+	}
 }
 
 // splitType parts typ into its name, what its parentheses hold with them, and
@@ -745,8 +772,9 @@ func unreadConversions(changes []Change, request string) error {
 	}
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
 		"refusing a type change from or to a type Ptah reads no values of: %s. One of the two types holds "+
-			"numbers or times, so Ptah cannot tell whether a row holds a value the server would round or cut "+
-			"without an error. %s", strings.Join(described, "; "), how)}
+			"numbers or times, and the other has no rule of Ptah's or is a domain whose base type neither the "+
+			"database nor the declared schema holds, so Ptah cannot tell whether a row holds a value the server "+
+			"would round or cut without an error. %s", strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.

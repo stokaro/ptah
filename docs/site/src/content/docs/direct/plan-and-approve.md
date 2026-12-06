@@ -448,12 +448,22 @@ element, so `numeric(8,3)[]` declared `numeric(8,1)[]` rounds each element,
 `Array(Decimal(8, 3))` declared `Array(Decimal(8, 1))` cuts each element, at any
 depth of nested arrays.
 
+A timestamp, a datetime or a date declared as a time of day loses its date on each
+engine that converts it, so every non-NULL value counts. An integer declared as a type
+of fewer values or of the other sign is stored as another value on ClickHouse, which
+wraps it: `300` under `Int8` reads `44`, and `-5` under `UInt64` reads
+`18446744073709551611`. SQL Server stores every number other than `0` under `bit` as
+`1`. The other engines refuse an integer out of range with an error.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
-For a change to or from a floating-point type, to a date, or of an array, the value
-is converted to the declared type and read back in the type the column holds, and the
-row counts when that differs from the stored value.
+For a change to or from a floating-point type, to a date, to an integer of fewer
+values, or of an array, the value is converted to the declared type and read back in
+the type the column holds, and the row counts when that differs from the stored value.
+ClickHouse reads an integer back as an `Int256`, which holds every value of the others,
+so a wrapped value does not read as unchanged. The one change this cannot read is
+`Int256` under `UInt256`, since the cast of one to the other is reversible.
 
 So the count is the server's answer. PostgreSQL reads a `double precision` back as 15
 significant digits and SQL Server at the scale the column held, so
@@ -479,13 +489,25 @@ table, and a table whose values already fit, such as `1.500` under `DECIMAL(8,1)
 plan as usual. Under `--json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
+A PostgreSQL or YugabyteDB domain is read as its base type, through a domain over a
+domain: the base type the database holds for the type the column holds, and the one
+the declared schema declares, or the database holds, for the declared type. A column
+of `numeric(8,3)` declared with a domain over `numeric(8,1)` is read as `numeric(8,3)`
+under `numeric(8,1)`, and the refusal names those two types. A built-in named through
+its schema, such as `pg_catalog.numeric(8,1)`, is read as the built-in. CockroachDB
+has no domains.
+
 A conversion from or to a type Ptah reads no values of, where the other type holds
 numbers or times, is refused before any row is read, whether it fits or not. On
-PostgreSQL this covers a domain and any type whose name is not one of PostgreSQL's
-own: a domain named `number` or `datetime` is not read as Oracle's or MySQL's type of
-that name, and a quoted `"float"` names a type of the user's, while `"numeric"` and
-`"float8"` are PostgreSQL's types. Declare the domain's base type in the column, or
-ask for the change with `--allow-value-rounding`.
+PostgreSQL this covers any type whose name is neither one of PostgreSQL's own nor a
+domain whose base type Ptah knows: a name such as `number` or `datetime` is not read as
+Oracle's or MySQL's type of that name, and a quoted `"float"` names a type of the
+user's, while `"numeric"` and `"float8"` are PostgreSQL's types. A domain whose base
+type neither the database nor the declared schema holds, such as one in a schema the
+apply does not read, is refused the same way. MySQL's `FLOAT(M,D)`, `DOUBLE(M,D)` and
+`REAL(M,D)` round a value on every write, and no `CAST` reads them, so a conversion to
+or from one is refused too. Declare a type Ptah reads, or ask for the change with
+`--allow-value-rounding`.
 
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
 saved plan against the database, and again after the confirmation prompt, since a row
@@ -862,8 +884,11 @@ skips the scan. The statements are read under these rules:
   `Float64`. A PostgreSQL array written with `ARRAY` or a size is read as `[]`.
 - An operation that changes a type in a form this build cannot read refuses the
   plan, and so does a conversion from or to a type Ptah reads no values of, such as
-  a boolean, ClickHouse's `Dynamic` or a PostgreSQL domain, where either type holds
-  numbers or times.
+  a boolean, ClickHouse's `Dynamic` or MySQL's `DOUBLE(10,2)`, where either type
+  holds numbers or times.
+- A PostgreSQL domain is read as its base type: the one an earlier `CREATE DOMAIN`
+  in the plan declares, or else the one the database holds. A domain whose base type
+  neither declares refuses the plan.
 - A SQL Server statement is read as the T-SQL batch the server runs: an `ALTER`
   after `SET NOCOUNT ON`, inside `IF`, `WHILE` or `BEGIN TRY`, or in an `EXEC` of a
   string literal is read, and a batch whose statements cannot be told apart
@@ -899,11 +924,17 @@ uses, such as `Timestamp64(3)`, is not recognized.
 
 The scan checks fractional digits, including a float under a decimal or an
 integer, significant digits under a floating-point type, the time of day under a
-date and time-zone removal, and on the PostgreSQL family and ClickHouse each of
-them in an array, and on ClickHouse in a `Map` or a `Tuple`. MySQL's `FLOAT(M,D)`
-and `DOUBLE(M,D)` are not covered. A change an engine states no condition for is
-refused rather than converted unread, such as a change of a type a ClickHouse
-`Variant` holds, which the server refuses to convert.
+date, the date under a time of day, time-zone removal, and a value outside the range
+of the new type, and on the PostgreSQL family and ClickHouse each of them in an
+array, and on ClickHouse in a `Map`, a `Tuple` or a `Nested`.
+
+A named ClickHouse `Tuple` is read by element name, as the server converts it, so
+reordered elements are paired by their names. A `Tuple` of other names or another
+number of elements is refused unread where either holds numbers or times. MySQL's
+`FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no condition, so a conversion to or
+from one is refused unread. A change an engine states no condition for is refused rather than
+converted unread, such as a change of a type a ClickHouse `Variant` holds, which the
+server refuses to convert.
 
 The final scan runs under the table lock the engine has, as
 [A change that rounds stored values](#a-change-that-rounds-stored-values) describes.

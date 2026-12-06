@@ -10,7 +10,9 @@ import (
 // and unread where the conversion is one this package cannot answer for. That
 // is a conversion between two spellings that differ, where either type holds
 // numbers or times ([Engine.HoldsDigits]) and the other is a type this package
-// reads no values of ([Engine.Reads]) or is not one of the dialect's own.
+// reads no values of ([Engine.Reads]) or is not one of the dialect's own, or
+// the two are ClickHouse composites whose elements the server converts by a
+// rule this package does not read, such as Tuples whose names differ.
 //
 // builtIns are the names the dialect's own types begin with
 // ([descriptor.Rounding.BuiltIns]); empty reads every name as the dialect's
@@ -22,7 +24,8 @@ import (
 // function, so the two cannot answer one conversion differently.
 func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss, loses, unread bool) {
 	heldOwn, declaredOwn := ownType(builtIns, held), ownType(builtIns, declared)
-	if heldOwn && declaredOwn {
+	read := heldOwn && declaredOwn && e.Reads(held) && e.Reads(declared) && !convertsUnread(held, declared)
+	if read {
 		if loss, loses = e.Loses(held, declared); loses {
 			return loss, true, false
 		}
@@ -31,8 +34,15 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 		return Loss{}, false, false
 	}
 	digits := heldOwn && e.HoldsDigits(held) || declaredOwn && e.HoldsDigits(declared)
-	read := heldOwn && declaredOwn && e.Reads(held) && e.Reads(declared)
 	return Loss{}, false, digits && !read
+}
+
+// OwnType reports whether typ is one of the dialect's own types, by the names
+// they begin with ([descriptor.Rounding.BuiltIns]): a type that begins with
+// another name is the user's, such as a domain. An empty builtIns reads every
+// type as the dialect's own.
+func OwnType(builtIns []string, typ string) bool {
+	return ownType(builtIns, typ)
 }
 
 // ownType reports whether typ begins with one of builtIns, compared in lower
