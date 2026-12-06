@@ -35,8 +35,11 @@ func TestOracleDropAllRemovesDomainsAndTypesLive(t *testing.T) {
 
 	dropOracleDropAllFixture(context.WithoutCancel(ctx), conn)
 	defer dropOracleDropAllFixture(context.WithoutCancel(ctx), conn)
+	// The fixture goes through the connection rather than the schema writer,
+	// which refuses the type dat_contact Oracle stores INVALID.
 	for _, statement := range oracleDropAllFixture(conn.Info().Capabilities) {
-		execOracle(ctx, c, conn, statement)
+		_, err := conn.ExecContext(ctx, statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}
 	// Non-vacuity: the fixture is there before the cleanup runs.
 	c.Assert(oracleObjectsNamed(ctx, c, conn, "DAT_%"), qt.Not(qt.HasLen), 0)

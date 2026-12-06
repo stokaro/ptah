@@ -715,6 +715,16 @@ OPTION`. This also works for an ordinary owner without access to `DBA_ROLES`:
 the replacement preserves the grants in the database without reading and
 granting them again. Explicit changes to privileges still apply.
 
+Oracle stores a function, procedure, package, package body, type, type body,
+trigger or `FORCE` view whose text does not compile, marks it `INVALID`, and
+answers the `CREATE` with success; the driver reports no error. So after each
+such `CREATE`, `schema apply` and `migrations up` read the errors the server
+recorded for the unit in `ALL_ERRORS` and fail, naming the unit and its first
+five errors with their line and column. The unit stays in the schema,
+`INVALID`, because Oracle commits DDL and nothing can undo the statement. Two
+standalone functions that call each other cannot both compile this way: on
+Oracle 23.26 both stay `INVALID`, so such a pair belongs in a package.
+
 The semicolon that closes a PL/SQL block belongs to the block, not the client,
 so Oracle's own tooling ends one with a `/` on the next line.
 A `CREATE` handed to the server without it returns **no error at all** and

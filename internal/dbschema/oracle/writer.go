@@ -10,6 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/oraclecompile"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 )
@@ -55,6 +56,12 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 	}
 	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
 		return fmt.Errorf("oracle: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	}
+	// The server stores a routine, package, type, trigger or forced view that
+	// does not compile and reports success; without this read an apply
+	// finishes with the unit INVALID and nothing can call it.
+	if err := oraclecompile.Check(ctx, w.db, sqlExpr); err != nil {
+		return fmt.Errorf("oracle: %w\nSQL: %s", err, sqlExpr)
 	}
 	return nil
 }

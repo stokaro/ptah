@@ -135,7 +135,10 @@ func TestOracleCompositeReaderDeclinesWhatTheModelCannotCarryE2E(t *testing.T) {
 		// The PostgreSQL spelling, which the server accepts and leaves broken.
 		"CREATE TYPE ora_shell AS (a NUMBER)",
 	} {
-		execOracle(ctx, c, conn, statement)
+		// Through the connection rather than the schema writer, which refuses
+		// the INVALID shell.
+		_, err := conn.ExecContext(ctx, statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}
 
 	schema, err := conn.Reader().ReadSchemaContext(ctx)
