@@ -524,6 +524,12 @@ type AlterTableGrammar struct {
 	// NOT NULL, under that name, as PostgreSQL 18 writes it. Without it the clause
 	// is refused.
 	AddNotNull bool `json:"add_not_null,omitempty"`
+	// AddList reports that ADD followed by a parenthesized list adds every
+	// column and table constraint the list holds, as Oracle writes it:
+	// ADD (c NUMBER, CONSTRAINT ck CHECK (c > 0)). The list holds one element
+	// or more, separated by commas, with no comma after the last, and ADD
+	// COLUMN takes no list. Without it a parenthesis after ADD is refused.
+	AddList bool `json:"add_list,omitempty"`
 }
 
 const (
