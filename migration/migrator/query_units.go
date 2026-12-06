@@ -121,12 +121,14 @@ func migrationSplitter(conn *dbschema.DatabaseConnection) (migrationsplit.Splitt
 // rule from a built-in engine of the same name: a provider's split and
 // verdicts come through its session (see [grammarFor] and
 // [Migrator.checkAssertionRule]), and the provider proves what a check reads
-// when it runs it.
+// when it runs it. Nor does it take what a built-in engine reads of a rollback
+// from that engine's catalog.
 func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 	services := builtin.Lookup(databaseConnectionDialect(conn))
 	if _, provider := providerSplitter(conn); provider {
 		services.Checks = nil
 		services.RollbackSurvivors = nil
+		services.RollbackResidue = nil
 	}
 	return services
 }

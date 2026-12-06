@@ -561,9 +561,15 @@ and drops them after; `schema render` writes them before the routines too.
 Oracle does not need the target to exist, while a routine whose signature names
 a synonym does. Created without it, the routine is
 `INVALID`, the server reports no error, and `ALL_ARGUMENTS` lists none of its
-arguments, so every later plan would replace it. A synonym created before the
-table it names reads `INVALID` in `USER_OBJECTS` once the table exists, and
-Oracle validates it again on its first use.
+arguments, so every later plan would replace it.
+
+A synonym created before the table it names reads `INVALID` in `USER_OBJECTS`
+once the table exists. So the plan compiles each synonym it creates or
+retargets after the tables, views and routines, with a block that runs `ALTER
+SYNONYM ... COMPILE` only where `ALL_OBJECTS` holds the synonym `INVALID`:
+compiling a valid synonym marks the routines that name it `INVALID`. `schema
+render` writes no such block, so a synonym its output creates before its table
+stays `INVALID` until its first use, when Oracle validates it again.
 
 Go export preserves synonym names, schemas, targets, and declaration comments,
 binds the alias to Oracle and SQL Server, and refuses incomplete coverage and a
@@ -612,7 +618,10 @@ same clause answers `ORA-01442` on a column that holds its own.
 A table holds one key, so a plan that replaces a key with one over other
 columns drops the old key before it adds the new one. Oracle answers the other
 order with `ORA-02260`. The rollback adds a dropped key back over the columns
-it held, named `<table>_pkey` when Oracle named it.
+it held, named `<table>_pkey` when Oracle named it. A column that was NOT NULL
+only through that key gets no `MODIFY ... NOT NULL` from the rollback: the key
+makes it NOT NULL again, and the `MODIFY` would leave a server-named
+`"ID" IS NOT NULL` check the table did not hold before.
 
 ## Constraints that defer their check
 
@@ -714,6 +723,24 @@ including grants to undeclared users and roles and a user's `WITH GRANT
 OPTION`. This also works for an ordinary owner without access to `DBA_ROLES`:
 the replacement preserves the grants in the database without reading and
 granting them again. Explicit changes to privileges still apply.
+
+Oracle stores a function, procedure, package, package body, type, type body,
+trigger or `FORCE` view whose text does not compile, marks it `INVALID`, and
+answers the `CREATE` with success; the driver reports no error. A unit may be
+`INVALID` only until a later statement runs: a routine created before the
+routine it calls compiles once the callee exists. So `schema apply` and
+`migrations up` judge such a unit at the end of the run, after the last
+statement of the apply or of each migration file and before the revision is
+recorded. Each unit that is still `INVALID` is compiled again with `ALTER ...
+COMPILE`, and the run fails on a unit that still does not compile, naming it
+and its first five errors from `ALL_ERRORS` with their line and column.
+
+The unit stays in the schema, `INVALID`, because Oracle commits DDL and nothing
+can undo the statement. `schema apply` also creates a routine after the
+routines its code names, and since PL/SQL calls a routine with no arguments
+without parentheses, a bare name counts. Two standalone functions that call
+each other cannot both compile: on Oracle 23.26 both stay `INVALID` after a
+compile, so such a pair belongs in a package.
 
 The semicolon that closes a PL/SQL block belongs to the block, not the client,
 so Oracle's own tooling ends one with a `/` on the next line.

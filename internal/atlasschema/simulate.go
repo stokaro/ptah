@@ -495,6 +495,9 @@ func rehearseStatementsOnDev(
 	if err := refuseRehearsalAcrossBackslashModes(targetConn.Info(), devConn.Info(), statements); err != nil {
 		return err
 	}
+	if err := refuseDropsOfOutlivedPolicies(statements, current, targetConn.Info().Dialect); err != nil {
+		return err
+	}
 	// A plan for a whole server names each table by its database and runs as
 	// written on a whole dev server. A plan for one database is re-scoped onto
 	// the dev database, without the change of the target's own defaults; see

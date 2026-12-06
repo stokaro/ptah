@@ -570,8 +570,8 @@ and `DROP ROLE` a migration history writes the same way. The cleanup after the
 rehearsal or the replay drops each role the database did not hold when the run
 began, with its memberships, so no role outlives the run. A dev or shadow
 database that holds a role of its own is refused, because the cleanup cannot
-tell whose the role is. A shadow database is refused after the replay, so it
-keeps what the replay created (stokaro/ptah#6924).
+tell whose the role is. The refusal comes before the rehearsal or the replay
+runs a statement there, so the database keeps only what it held.
 
 A `GRANT`, `DENY` or `REVOKE` runs on the dev database when every principal it
 names after `TO` or `FROM` is a role the run created. Dropping a role removes

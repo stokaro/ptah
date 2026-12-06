@@ -673,8 +673,7 @@ func (r *Renderer) renderOwnedRowPolicies(node *ast.CreateTableNode) error {
 		if !ok {
 			return fmt.Errorf("%w: table %s owns %T, which ClickHouse does not create with a table", ptaherr.ErrUnsupportedFeature, node.Name, object.Value)
 		}
-		operation := &chast.RowPolicy{Database: chschema.RowPolicyDatabase(object.Ref), Table: object.Ref.Parent.Source,
-			Name: object.Ref.Name.Source, Change: *chdiff.NewRowPolicy(nil, declared)}
+		operation := chast.NewRowPolicy(object.Ref, *chdiff.NewRowPolicy(nil, declared))
 		if err := r.renderOwnedExtension(nil, ast.StatementExtension, operation); err != nil {
 			return err
 		}

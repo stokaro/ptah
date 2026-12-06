@@ -210,24 +210,30 @@ func TestClickHouseOutlivedRowPolicy_EmptySelectionPlansNothingOutsideIt(t *test
 // outlivedKeepWithNote declares the table keep with the column note added.
 const outlivedKeepWithNote = "tables:\n  keep:\n" + outlivedTable + "      note: {type: String, not_null: true}\n"
 
+// outlivedRehearsalRefusal is the refusal of a rehearsal of the plan that
+// drops leak, the policy on the table t that is gone.
+const outlivedRehearsalRefusal = "error: statement 1 cannot be rehearsed on the dev database: it drops ClickHouse row " +
+	"policy \"leak\" on table \"t\", which the target holds for a table it does not hold; no dev database holds such a " +
+	"policy, so the statement fails there whether or not the SQL is trusted; drop the policy on the target outside the " +
+	"plan, with DROP ROW POLICY `leak` ON `t`, and plan again"
+
 // TestClickHouseOutlivedRowPolicy_RehearsalRefusesTheDrop applies a
 // declaration with --dev-url to a database holding a policy whose table is
 // gone. The plan drops the policy, and the rehearsal cannot run the drop: the
-// dev database would have to hold the policy, and a row policy outlives the
-// dev database, so the guard refuses the statement before any runs. With
-// PTAH_TRUST_REPLAY_SQL=1 the guard lets it run and the dev database refuses
-// it, since no source can declare the policy for the baseline to write there.
-// Either way the apply stops before the target, which keeps its policies and
-// its columns, and the dev database is left empty.
+// dev database would have to hold the policy, and no source can declare it
+// for the baseline to write there, so the dev database refuses the drop with
+// code 523. Trusting the SQL does not change that, so the rehearsal refuses
+// the statement before any runs, with PTAH_TRUST_REPLAY_SQL=1 or without it,
+// and names the remedy that works rather than trust. Either way the apply
+// stops before the target, which keeps its policies and its columns, and the
+// dev database is left empty.
 func TestClickHouseOutlivedRowPolicy_RehearsalRefusesTheDrop(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     []string
-		wantErr string
+		name string
+		env  []string
 	}{
-		{name: "untrusted", wantErr: "error: statement 1 cannot be rehearsed on the dev database: clickhouse migration replay rejects DROP ROW " +
-			"because its effects cannot be confined to the disposable database realm"},
-		{name: "trusted", env: []string{"PTAH_TRUST_REPLAY_SQL=1"}, wantErr: "error: dev database simulation failed during plan: "},
+		{name: "untrusted"},
+		{name: "trusted", env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
 	}
 	for _, server := range clickHouseServers(qt.New(t)) {
 		for _, test := range tests {
@@ -243,7 +249,8 @@ func TestClickHouseOutlivedRowPolicy_RehearsalRefusesTheDrop(t *testing.T) {
 
 				c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 				c.Assert(got.Stdout, qt.Contains, "DROP ROW POLICY `leak` ON `t`;")
-				c.Assert(got.Stderr, qt.Contains, test.wantErr)
+				c.Assert(got.Stderr, qt.Contains, outlivedRehearsalRefusal)
+				c.Assert(got.Stderr, qt.Not(qt.Contains), "PTAH_TRUST_REPLAY_SQL")
 				c.Assert(outlivedPolicies(c, targetConn), qt.DeepEquals, []string{" on_all permissive id > 0", "t leak permissive 1"})
 				c.Assert(outlivedColumns(c, targetConn), qt.Equals, "id")
 				c.Assert(rebuildTables(c, devConn), qt.HasLen, 0)

@@ -51,6 +51,49 @@ import (
 // unchanged, and so is a nil one. The result shares nothing it changes with
 // schema.
 func Without(ctx context.Context, w io.Writer, schema *catalog.Database) (*catalog.Database, error) {
+	outlived, err := outlivedPolicies(schema)
+	if err != nil || len(outlived) == 0 {
+		return schema, err
+	}
+	left := make(map[objectidentity.Key]bool, len(outlived))
+	for _, policy := range outlived {
+		left[policy.ref.Key()] = true
+		named := policy.String()
+		line := fmt.Sprintf("%s is left out: the database holds it for a table it does not hold, and applies it to the next table "+
+			"created under that name; no schema can declare it, so applying a schema written from this read drops it with %s", named, policy.Drop)
+		_ = rundiag.Warn(ctx, w, rundiag.LeftOutRowPolicies, rundiag.Record{Key: line, Line: line,
+			Attrs: []slog.Attr{slog.String("object", named), slog.String("statement", policy.Drop)}})
+	}
+	result := *schema
+	result.FeatureObjects = schema.FeatureObjects.Select(func(ref objectidentity.ID) bool { return !left[ref.Key()] })
+	return &result, nil
+}
+
+// OutlivedPolicy is a ClickHouse row policy a schema holds for a table it does
+// not hold: one the server kept when the table was dropped.
+type OutlivedPolicy struct {
+	// Name is the policy's name, and Table the name of the table it is for.
+	Name, Table string
+	// Drop is the DROP ROW POLICY statement that removes the policy, as a plan
+	// renders it.
+	Drop string
+	ref  objectidentity.ID
+}
+
+// String names the policy as a diagnostic does.
+func (p OutlivedPolicy) String() string {
+	return fmt.Sprintf("ClickHouse row policy %q on table %q", p.Name, p.Table)
+}
+
+// Outlived returns the ClickHouse row policies schema holds for a table it
+// does not hold, in the order schema holds them: the policies [Without] leaves
+// out, so a schema written from the read, or a dev database built from it,
+// never holds them. A nil schema holds none.
+func Outlived(schema *catalog.Database) ([]OutlivedPolicy, error) {
+	return outlivedPolicies(schema)
+}
+
+func outlivedPolicies(schema *catalog.Database) ([]OutlivedPolicy, error) {
 	if schema == nil {
 		return nil, nil
 	}
@@ -62,31 +105,20 @@ func Without(ctx context.Context, w io.Writer, schema *catalog.Database) (*catal
 	if err != nil {
 		return nil, err
 	}
-	var outlived []schemaext.Object
+	var outlived []OutlivedPolicy
 	for _, object := range objects {
-		if object.Ref.Kind == objectidentity.Kind(chschema.RowPolicyKind) && !held[object.Ref.Parent.Source] {
-			outlived = append(outlived, object)
+		if object.Ref.Kind != objectidentity.Kind(chschema.RowPolicyKind) || held[object.Ref.Parent.Source] {
+			continue
 		}
-	}
-	if len(outlived) == 0 {
-		return schema, nil
-	}
-	left := make(map[objectidentity.Key]bool, len(outlived))
-	for _, object := range outlived {
 		statement, err := dropStatement(object)
 		if err != nil {
 			return nil, err
 		}
-		left[object.Ref.Key()] = true
-		named := fmt.Sprintf("ClickHouse row policy %q on table %q", object.Ref.Name.Source, object.Ref.Parent.Source)
-		line := fmt.Sprintf("%s is left out: the database holds it for a table it does not hold, and applies it to the next table "+
-			"created under that name; no schema can declare it, so applying a schema written from this read drops it with %s", named, statement)
-		_ = rundiag.Warn(ctx, w, rundiag.LeftOutRowPolicies, rundiag.Record{Key: line, Line: line,
-			Attrs: []slog.Attr{slog.String("object", named), slog.String("statement", statement)}})
+		outlived = append(outlived, OutlivedPolicy{
+			Name: object.Ref.Name.Source, Table: object.Ref.Parent.Source, Drop: statement, ref: object.Ref,
+		})
 	}
-	result := *schema
-	result.FeatureObjects = schema.FeatureObjects.Select(func(ref objectidentity.ID) bool { return !left[ref.Key()] })
-	return &result, nil
+	return outlived, nil
 }
 
 // Declarable returns schema as a source can declare it, for a comparison
@@ -147,8 +179,7 @@ func dropStatement(object schemaext.Object) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	operation := &chast.RowPolicy{Database: chschema.RowPolicyDatabase(object.Ref), Table: object.Ref.Parent.Source,
-		Name: object.Ref.Name.Source, Change: *chdiff.NewRowPolicy(observed, nil)}
+	operation := chast.NewRowPolicy(object.Ref, *chdiff.NewRowPolicy(observed, nil))
 	statements, err := registry.Render(renderer.ExtensionContext{Target: platform.ClickHouse,
 		Capabilities: capability.Capabilities{}.With(capability.RowLevelSecurity, true)}, ast.StatementExtension, operation)
 	if err != nil {

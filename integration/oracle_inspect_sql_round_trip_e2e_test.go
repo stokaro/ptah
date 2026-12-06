@@ -24,8 +24,10 @@ import (
 //
 // The synonym is created before the table it names, since a synonym may name
 // a type a routine or a column needs. Oracle accepts a synonym for an object
-// that does not exist yet, marks it INVALID when the object appears, and
-// validates it again on its first use, which the query below is.
+// that does not exist yet and marks it INVALID when the object appears, so the
+// apply compiles it once the table exists. The status is read before anything
+// queries the synonym, since a query would validate it as well
+// (stokaro/ptah#6911).
 func TestSchemaInspectSQLOracleRoutinesAndSynonymsApplyE2E(t *testing.T) {
 	c := qt.New(t)
 	source := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE, CREATE SYNONYM")
@@ -52,11 +54,11 @@ func TestSchemaInspectSQLOracleRoutinesAndSynonymsApplyE2E(t *testing.T) {
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target.url, "--schema-file", schemaFile, "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(oracleTexts(c, target.owner, "SELECT COUNT(*) FROM syn_t1"), qt.DeepEquals, []string{"0"})
 	c.Assert(oracleTexts(c, target.owner, "SELECT object_name || ' ' || object_type || ' ' || status FROM user_objects "+
 		"WHERE object_name IN ('PR', 'RT', 'RT0', 'SYN_T1', 'T1') ORDER BY 1"), qt.DeepEquals, []string{
 		"PR PROCEDURE VALID", "RT FUNCTION VALID", "RT0 FUNCTION VALID", "SYN_T1 SYNONYM VALID", "T1 TABLE VALID",
 	})
+	c.Assert(oracleTexts(c, target.owner, "SELECT COUNT(*) FROM syn_t1"), qt.DeepEquals, []string{"0"})
 	c.Assert(oracleTexts(c, target.owner, "SELECT object_name || ' ' || authid || ' ' || deterministic FROM user_procedures "+
 		"WHERE object_type IN ('FUNCTION', 'PROCEDURE') ORDER BY 1"), qt.DeepEquals, []string{
 		"PR CURRENT_USER NO", "RT DEFINER NO", "RT0 DEFINER YES",

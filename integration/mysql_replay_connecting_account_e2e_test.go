@@ -109,8 +109,8 @@ func (fx connectingAccountFixture) works(c *qt.C) {
 }
 
 // validate replays a directory holding the statements of history, under trust and on a server
-// declared disposable, with ptah migrations validate.
-func (fx connectingAccountFixture) validate(c *qt.C, history string) (string, error) {
+// declared disposable, with ptah migrations validate and args.
+func (fx connectingAccountFixture) validate(c *qt.C, history string, args ...string) (string, error) {
 	c.Helper()
 	dir := filepath.Join(c.TempDir(), "migrations")
 	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
@@ -119,8 +119,8 @@ func (fx connectingAccountFixture) validate(c *qt.C, history string) (string, er
 	_, err := runCompatVerb("migrate", "hash", "--dir", "file://"+dir)
 	c.Assert(err, qt.IsNil)
 	envbooltest.Set(devdocker.DisposableServerEnvVar, "1")(c)
-	return runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dir-format", "atlas",
-		"--dev-url", fx.devURL, "--trust-replay-sql")
+	return runPtahNativeWithError(append([]string{"migrations", "validate", "--dir", dir, "--dir-format", "atlas",
+		"--dev-url", fx.devURL, "--trust-replay-sql"}, args...)...)
 }
 
 // TestMigrationsValidateRefusesTheConnectingAccountE2E replays a history that
@@ -204,7 +204,10 @@ func TestMigrationsValidateReplaysAnotherAccountE2E(t *testing.T) {
 // grant tables. The guard refuses it, and the account still logs in and works
 // after the reload. The control spells the table with a dotless i (U+0131),
 // which the server does not lowercase to it: the guard replays the write, and
-// the server refuses it as a table that does not exist.
+// the server refuses it as a table that does not exist. The control runs in
+// tx-mode none: in tx-mode file, migrations up, and so validate, refuses the
+// file before its first statement, since the grant tables of the mysql schema
+// use Aria and a transaction cannot cover a write to them.
 func TestMigrationsValidateRefusesAFoldedAccountTableE2E(t *testing.T) {
 	const lock = "UPDATE mysql.global_pr%sv SET Priv = JSON_SET(Priv, '$.account_locked', true) WHERE User = '%s'"
 
@@ -225,7 +228,7 @@ func TestMigrationsValidateRefusesAFoldedAccountTableE2E(t *testing.T) {
 		c := qt.New(t)
 		fx := newConnectingAccountFixture(c, dbtarget.MariaDBFoldedServer, "mariadb")
 
-		out, err := fx.validate(c, fmt.Sprintf(lock, "\u0131", fx.account))
+		out, err := fx.validate(c, fmt.Sprintf(lock, "\u0131", fx.account), "--tx-mode", "none")
 
 		c.Assert(err, qt.ErrorMatches, `(?s).*Error 1146 \(42S02\): Table 'mysql\.global_pr\x{0131}v' doesn't exist.*`, qt.Commentf("%s", out))
 		fx.works(c)
