@@ -124,3 +124,48 @@ func TestSchemaApplyRefusesAClickHouseUseOfAnotherDatabaseE2E(t *testing.T) {
 		"SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 't'",
 	}), qt.DeepEquals, [][]string{{"0"}})
 }
+
+// TestSchemaApplyBindsAViewBodyAlongTheSearchPathE2E applies a file whose
+// view reads a table by a name of one part after `SET search_path TO app`,
+// beside a table of that name in public. psql binds the view to app.t2,
+// measured on PostgreSQL 19. Kept as written, the view was created in a
+// session with the default path and read public.t2.
+func TestSchemaApplyBindsAViewBodyAlongTheSearchPathE2E(t *testing.T) {
+	c := qt.New(t)
+	target := postgresScratchURLOn(c, dbtarget.PostgreSQL, "ptah_search_path_body")
+	schema := "CREATE SCHEMA app;\nCREATE TABLE public.t2 (id int PRIMARY KEY, secret text);\n" +
+		"SET search_path TO app;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+		"CREATE VIEW v AS SELECT id FROM t2;\nCREATE MATERIALIZED VIEW mv AS SELECT id FROM t2;\n"
+
+	again := schemaSelectionApply(c, target, schema)
+
+	c.Assert(again, qt.Contains, "Schema is synced")
+	c.Assert(catalogReadBack(c, target, []string{
+		"SELECT DISTINCT v.relname || ' ' || n.nspname || '.' || c.relname FROM pg_rewrite r " +
+			"JOIN pg_class v ON v.oid = r.ev_class JOIN pg_depend d ON d.objid = r.oid " +
+			"JOIN pg_class c ON c.oid = d.refobjid JOIN pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE v.relname IN ('v', 'mv') AND c.relname = 't2' ORDER BY 1",
+	}), qt.DeepEquals, [][]string{{"mv app.t2", "v app.t2"}})
+}
+
+// TestSchemaApplyReadsEveryBatchOfAnSSMSScriptE2E applies a SQL Server
+// script in the shape SQL Server Management Studio writes: SET statements and
+// batches that GO ends with no semicolon, and a closing `USE [master]`. Read
+// past its GO line, the first SET took every batch along and the file read no
+// table; refused at once, the closing USE refused a script that puts nothing in
+// master.
+func TestSchemaApplyReadsEveryBatchOfAnSSMSScriptE2E(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
+		"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s", replaceSQLServerDatabase)
+	schema := "SET ANSI_NULLS ON\nGO\nSET QUOTED_IDENTIFIER ON\nGO\n" +
+		"CREATE TABLE [dbo].[t] ([id] int NOT NULL PRIMARY KEY, [name] nvarchar(50) NULL)\nGO\n" +
+		"CREATE TABLE [dbo].[u] ([id] int NULL)\nGO\nUSE [master]\nGO\n"
+
+	again := schemaSelectionApply(c, target, schema)
+
+	c.Assert(again, qt.Contains, "Schema is synced")
+	c.Assert(catalogReadBack(c, target, []string{
+		"SELECT name FROM sys.tables WHERE name IN ('t', 'u') ORDER BY name",
+	}), qt.DeepEquals, [][]string{{"t", "u"}})
+}
