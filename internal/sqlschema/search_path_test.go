@@ -166,6 +166,56 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 			document:  "SET client_encoding = 'UTF8';\nSELECT pg_catalog.set_config('lock_timeout', '0', false);\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE t (id int);\n",
 		},
+		{
+			name:      "a view body reads the path's table",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE VIEW v AS SELECT id FROM t;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE VIEW a.v AS SELECT id FROM \"a\".t;\n",
+		},
+		{
+			name:      "a view body keeps a pg_catalog relation",
+			document:  "SET search_path TO a;\nCREATE VIEW v AS SELECT relname FROM pg_class;\n",
+			qualified: "CREATE VIEW a.v AS SELECT relname FROM pg_class;\n",
+		},
+		{
+			name:      "a materialized view body reads the path's table",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE MATERIALIZED VIEW mv AS SELECT id FROM t;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE MATERIALIZED VIEW a.mv AS SELECT id FROM \"a\".t;\n",
+		},
+		{
+			name:      "pg_dump's empty path before a qualified view body",
+			document:  "SELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE public.t (id int);\nCREATE VIEW public.v AS SELECT t.id FROM public.t;\n",
+			qualified: "CREATE TABLE public.t (id int);\nCREATE VIEW public.v AS SELECT t.id FROM public.t;\n",
+		},
+		{
+			name:      "a PL/pgSQL body keeps its names",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE FUNCTION g() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM t); END $$;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE FUNCTION a.g() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM t); END $$;\n",
+		},
+		{
+			name:      "a LANGUAGE sql body that qualifies its relation",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM a.t $$;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE FUNCTION a.g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM a.t $$;\n",
+		},
+		{
+			name:      "pg_dump's empty path before a LANGUAGE sql body",
+			document:  "SELECT pg_catalog.set_config('search_path', '', false);\nCREATE FUNCTION public.g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t $$;\n",
+			qualified: "CREATE FUNCTION public.g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t $$;\n",
+		},
+		{
+			name:      "pg_dump 10.2's serial column after a path of one schema",
+			document:  "SET search_path = a, pg_catalog;\nCREATE TABLE orders (id integer NOT NULL);\nCREATE SEQUENCE orders_id_seq START WITH 1;\nALTER SEQUENCE orders_id_seq OWNED BY orders.id;\nALTER TABLE ONLY orders ALTER COLUMN id SET DEFAULT nextval('orders_id_seq'::regclass);\n",
+			qualified: "CREATE TABLE a.orders (id integer NOT NULL);\nCREATE SEQUENCE a.orders_id_seq START WITH 1;\nALTER SEQUENCE a.orders_id_seq OWNED BY a.orders.id;\nALTER TABLE ONLY a.orders ALTER COLUMN id SET DEFAULT nextval('a.orders_id_seq'::regclass);\n",
+		},
+		{
+			name:      "a sequence owned in CREATE SEQUENCE",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE SEQUENCE s OWNED BY t.id;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE SEQUENCE a.s OWNED BY a.t.id;\n",
+		},
+		{
+			name:      "ALTER INDEX renames the path's index",
+			document:  "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE INDEX ti ON t (id);\nALTER INDEX ti RENAME TO tj;\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE INDEX ti ON a.t (id);\nALTER INDEX a.ti RENAME TO tj;\n",
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -262,6 +312,21 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 			name:     "the table a key references",
 			document: "CREATE TABLE a.t (id int PRIMARY KEY);\nSET search_path TO a, b;\nCREATE TABLE b.u (t_id int REFERENCES t (id));\n",
 			wantErr:  `(?s).*names more than one schema.*`,
+		},
+		{
+			name:     "a LANGUAGE sql body that reads the path's table by one part",
+			document: "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t $$;\n",
+			wantErr:  `(?s).*the LANGUAGE sql body of a\.g reads t by a name of one part after the search path selected a.*`,
+		},
+		{
+			name:     "a view body after a path of two schemas",
+			document: "SET search_path TO a, b;\nCREATE VIEW a.v AS SELECT id FROM t;\n",
+			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+		},
+		{
+			name:     "ALTER SEQUENCE after a path of two schemas",
+			document: "CREATE SEQUENCE a.s;\nSET search_path TO a, b;\nALTER SEQUENCE s OWNED BY NONE;\n",
+			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
 		},
 	}
 	for _, row := range rows {
