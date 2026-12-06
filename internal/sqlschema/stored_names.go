@@ -198,8 +198,10 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     `"ab"` beside `"Ab"` and `"a b"` beside `"A B"` are accepted.
 //   - SQL Server 2025 under its default collation, SQL_Latin1_General_CP1_CI_AS,
 //     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
-//     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted. A
-//     case-sensitive collation is not modeled.
+//     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
+//     Under Latin1_General_CS_AS `t` beside `T` is accepted and `[t ]` beside
+//     `t` still answers Msg 2714; the read has no collation to tell the two
+//     apart, so it compares as the default does (stokaro/ptah#7107).
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
 //     and `T` apart; a connection that read 1 or 2 compares them without case.
 //   - ClickHouse 26.11 keeps `t` and `T` apart.
