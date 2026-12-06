@@ -46,6 +46,7 @@ func mysql() descriptor.Dialect {
 					{Min: "8.0.19", Preset: "MySQL8019"},
 					{Min: "8.0.20", Preset: "MySQL8020"},
 					{Min: "8.0.29", Preset: "MySQL8029"},
+					{Min: "8.2", Preset: "MySQL82"},
 					{Min: "8.4", Preset: "MySQL84"},
 				},
 				Attribution: "measured-lines",
@@ -651,7 +652,8 @@ func mysqlFamilyQuery() descriptor.Query {
 // BIGINT range under SIGNED, and MariaDB cuts it to the largest BIGINT, which
 // would read the largest BIGINT as unchanged. MariaDB's CAST takes neither REAL
 // nor FLOAT(p), so REAL, which is DOUBLE without REAL_AS_FLOAT, is cast as
-// DOUBLE and FLOAT(p) as FLOAT, which counts a row FLOAT(p) above 24 keeps.
+// DOUBLE, FLOAT(p) up to 24 as FLOAT, and FLOAT(p) from 25 as DOUBLE, the type
+// the server stores it as.
 var mysqlFamilyRounding = descriptor.Rounding{
 	Decimal:   "{column} <> CAST({column} AS {type})",
 	Temporal:  "{column} <> CAST({column} AS {type})",
@@ -702,6 +704,7 @@ func mysqlComparison() descriptor.Comparison {
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
+		RoutineCommentCharacteristic:   true,
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewSQLSecurity:                true,

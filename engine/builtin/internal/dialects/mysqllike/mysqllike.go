@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
@@ -46,6 +47,29 @@ type Renderer struct {
 	// A nil sink drops what it is given, so a render nobody asked to report
 	// costs nothing.
 	sink *renderdiag.Sink
+	// tableDatabase is the database the table of the statement being rendered
+	// names, and empty where it names none; see [Renderer.inDatabaseOf].
+	tableDatabase string
+}
+
+// inDatabaseOf runs render with the database name qualifies as the table's
+// database. A column default that reads a sequence by a bare name is written
+// with it: a statement that names its table's database runs in a session
+// over a whole server, which selects no database, and MariaDB resolves the
+// sequence when the statement runs.
+func (r *Renderer) inDatabaseOf(name string, render func() error) error {
+	r.tableDatabase = databaseOf(name)
+	defer func() { r.tableDatabase = "" }()
+	return render()
+}
+
+// databaseOf answers the database a qualified object name names, and empty
+// for a bare name.
+func databaseOf(name string) string {
+	if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+		return ref.Schema
+	}
+	return ""
 }
 
 // ReportOmissionsTo directs this renderer's omission records to sink.
@@ -740,7 +764,10 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	}
 	create += " VIEW"
 	r.w.WriteLinef("%s %s AS", create, escapeQualifiedIdentifier(node.Name))
-	body := strings.TrimSpace(node.Body)
+	// A view named with its database is created in a session over a whole
+	// server, which selects no database, and the server resolves the body's
+	// relations when it creates the view.
+	body := sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name))
 	if node.WithCheck {
 		// The check option is part of the statement the body ends, so a
 		// body that keeps a closing semicolon would leave the clause a
@@ -1043,7 +1070,8 @@ func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) []st
 	case column.Default.HasLiteral():
 		parts = append(parts, fmt.Sprintf("DEFAULT %s", r.renderDefaultLiteral(column)))
 	case column.Default.Expression != "":
-		parts = append(parts, "DEFAULT "+renderDefaultExpression(column.Type, column.Default.Expression))
+		expression := sqlqualifier.QualifiedSequences(column.Default.Expression, r.dialect, r.tableDatabase)
+		parts = append(parts, "DEFAULT "+renderDefaultExpression(column.Type, expression))
 	}
 	if _, onUpdate := columnSettings(column); onUpdate != "" {
 		parts = append(parts, "ON UPDATE", onUpdate)
@@ -1628,7 +1656,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			Feature: string(capability.ExternalRoutineLanguages),
 			Err:     ptaherr.ErrUnsupportedFeature,
 			Message: fmt.Sprintf("%s %s declares language %s, which the target server does not store: "+
-				"MySQL stores a routine in a language other than SQL from 8.4",
+				"MySQL stores a routine in a language other than SQL from 8.2",
 				routineStatement(node), escapeIdentifier(node.Name), strings.ToLower(strings.TrimSpace(node.Language))),
 		}
 	}
@@ -1649,6 +1677,11 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	parts := []string{header, characteristic}
 	if security != "" {
 		parts = append(parts, security)
+	}
+	// The routine's own comment is a characteristic, and the server keeps it
+	// with the routine: a routine created again without the clause loses it.
+	if description := strings.TrimSpace(node.Description); description != "" {
+		parts = append(parts, "COMMENT "+r.escapeValue(description))
 	}
 	if mysqlroutine.External(node.Language) {
 		// The source of a routine in another language is a string the server

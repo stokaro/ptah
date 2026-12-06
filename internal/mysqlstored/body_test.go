@@ -136,6 +136,30 @@ func TestBody_HappyPath(t *testing.T) {
 			body:       `BEGIN SET b = 'a\'b'; END`,
 		},
 		{
+			name:       "a MySQL function created first in a batch, whose body keeps the semicolon",
+			server:     mysql2610,
+			definition: "CREATE DEFINER=`root`@`%` FUNCTION `f1`() RETURNS int\n    DETERMINISTIC\nRETURN 1;",
+			body:       "RETURN 1",
+		},
+		{
+			name:       "a block created first in a batch",
+			server:     mysql2610,
+			definition: "CREATE DEFINER=`root`@`%` PROCEDURE `p`()\nBEGIN\n  SELECT 1;\nEND ;\n",
+			body:       "BEGIN\n  SELECT 1;\nEND",
+		},
+		{
+			name:       "a semicolon a comment follows",
+			server:     mysql2610,
+			definition: "CREATE DEFINER=`root`@`%` FUNCTION `f1`() RETURNS int\n    DETERMINISTIC\nRETURN 1; -- note",
+			body:       "RETURN 1; -- note",
+		},
+		{
+			name:       "a semicolon in a string",
+			server:     mysql2610,
+			definition: "CREATE DEFINER=`root`@`%` FUNCTION `f1`() RETURNS varchar(1)\n    DETERMINISTIC\nRETURN ';'",
+			body:       "RETURN ';'",
+		},
+		{
 			name:       "a MariaDB procedure stored under ORACLE",
 			server:     mariaANSI,
 			definition: "CREATE DEFINER=\"root\"@\"%\" PROCEDURE \"po\"(a IN NUMBER)\nIS BEGIN NULL; END",

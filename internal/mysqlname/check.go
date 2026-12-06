@@ -122,3 +122,34 @@ func MariaDBCheck(taken func(name string) bool) string {
 		}
 	}
 }
+
+// IsCheckName reports whether name is one MySQL gives an unnamed CHECK of
+// table: `<table>_chk_<n>` with n a decimal number written without a leading
+// zero, as [Check] spells it, including the 0 that follows a wrap. The table is compared as written and the label without case, since the
+// server compares CHECK names without case. An author may write such a name
+// too; the server records no difference.
+func IsCheckName(table, name string) bool {
+	if len(name) <= len(table)+len(checkLabel) || name[:len(table)] != table ||
+		!strings.EqualFold(name[len(table):len(table)+len(checkLabel)], checkLabel) {
+		return false
+	}
+	return isCheckNumber(name[len(table)+len(checkLabel):])
+}
+
+// IsMariaDBCheckName reports whether name is one MariaDB gives an unnamed
+// table-level CHECK: `CONSTRAINT_<n>` with n a decimal number written without a
+// leading zero, as [MariaDBCheck] spells it, compared without case. An author may write such a
+// name too; the server records no difference.
+func IsMariaDBCheckName(name string) bool {
+	if len(name) <= len(mariaDBCheckPrefix) || !strings.EqualFold(name[:len(mariaDBCheckPrefix)], mariaDBCheckPrefix) {
+		return false
+	}
+	return isCheckNumber(name[len(mariaDBCheckPrefix):])
+}
+
+// isCheckNumber reports whether digits is a number as the server writes one
+// into a CHECK name: decimal, without a leading zero, and 0 itself, which
+// MySQL gives the CHECK after the largest number its count holds.
+func isCheckNumber(digits string) bool {
+	return digits == "0" || isNumber(digits)
+}

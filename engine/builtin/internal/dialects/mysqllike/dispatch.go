@@ -34,12 +34,12 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 	switch n := node.(type) {
 	// Tables, columns and the objects that hang off them.
 	case *ast.CreateTableNode:
-		return r.renderCreateTable(n)
+		return r.inDatabaseOf(n.Name, func() error { return r.renderCreateTable(n) })
 	case *ast.AlterTableNode:
 		if err := r.prepareAlterExtensions(n); err != nil {
 			return err
 		}
-		return r.renderAlterTable(n)
+		return r.inDatabaseOf(n.Name, func() error { return r.renderAlterTable(n) })
 	case *ast.DropTableNode:
 		return r.renderDropTable(n)
 	case *ast.ColumnNode:

@@ -1245,7 +1245,8 @@ type routineRead struct {
 // pair. So the names come back too, and [Reader.refuseUnseenObjects] refuses the
 // read unless the run leaves routines out.
 func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (routineRead, error) {
-	parameters, err := r.readRoutineParameters(ctx, dbName)
+	charsets := &routineCharsets{reader: r, dbName: dbName}
+	parameters, err := r.readRoutineParameters(ctx, dbName, charsets)
 	if err != nil {
 		return routineRead{}, err
 	}
@@ -1264,7 +1265,9 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 			ROUTINE_TYPE,
 			SQL_MODE,
 			@@SESSION.sql_mode,
-			COALESCE(EXTERNAL_LANGUAGE, '')
+			COALESCE(EXTERNAL_LANGUAGE, ''),
+			COALESCE(CHARACTER_SET_NAME, ''),
+			COALESCE(COLLATION_NAME, '')
 		FROM information_schema.ROUTINES
 		WHERE ` + mysqlname.SameDatabase("ROUTINE_SCHEMA", "?") + `
 		-- Both routine kinds. A procedure used to be filtered out here with
@@ -1280,8 +1283,10 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 	defer rows.Close()
 
 	var read routineRead
+	var results []mysqlroutine.Collation
 	for rows.Next() {
 		var (
+			result          mysqlroutine.Collation
 			fn              catalog.Function
 			isDeterministic string
 			sqlDataAccess   string
@@ -1295,7 +1300,7 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		if err := rows.Scan(
 			&fn.Name, &returns, &isDeterministic, &sqlDataAccess,
 			&fn.Security, &fn.Definer, &read.currentAccount, &body, &fn.Comment, &routineType,
-			&storedMode, &sessionMode, &language,
+			&storedMode, &sessionMode, &language, &result.Charset, &result.Collation,
 		); err != nil {
 			return routineRead{}, err
 		}
@@ -1326,8 +1331,63 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
 		read.functions = append(read.functions, fn)
+		results = append(results, result)
 	}
-	return read, rows.Err()
+	if err := rows.Err(); err != nil {
+		return routineRead{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return routineRead{}, err
+	}
+	// After the rows are closed: the clause may ask the server for the
+	// database's character set, and a reader on one session cannot ask while
+	// a result is open.
+	for index := range read.functions {
+		fn := &read.functions[index]
+		if fn.Returns == "" {
+			continue
+		}
+		clause, err := charsets.clause(ctx, results[index])
+		if err != nil {
+			return routineRead{}, err
+		}
+		fn.Returns = mysqlroutine.NormalizeType(fn.Returns + clause)
+	}
+	return read, nil
+}
+
+// routineCharsets writes the character set clause of a string type a routine
+// of dbName declares ([mysqlroutine.CharacterSetClause]). It asks the server
+// for the database's character set and collation, and for each character
+// set's default collation, the first time a type has a character set, and
+// reuses the answers.
+type routineCharsets struct {
+	reader   *Reader
+	dbName   string
+	loaded   bool
+	database mysqlroutine.Collation
+	defaults map[string]string
+}
+
+// clause returns the clause stored needs after its type.
+func (c *routineCharsets) clause(ctx context.Context, stored mysqlroutine.Collation) (string, error) {
+	if stored.Charset == "" {
+		return "", nil
+	}
+	if !c.loaded {
+		query := "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE " +
+			mysqlname.SameDatabase("SCHEMA_NAME", "?")
+		if err := c.reader.db.QueryRowContext(ctx, query, mysqlname.BindList(c.dbName, 1)...).
+			Scan(&c.database.Charset, &c.database.Collation); err != nil {
+			return "", fmt.Errorf("failed to read the character set of database %s: %w", c.dbName, err)
+		}
+		defaults, _, err := c.reader.ReadCharsetFacts(ctx)
+		if err != nil {
+			return "", err
+		}
+		c.defaults, c.loaded = defaults, true
+	}
+	return mysqlroutine.CharacterSetClause(stored, c.database, c.defaults[strings.ToLower(stored.Charset)]), nil
 }
 
 // externalLanguages is each dialect's routine languages other than SQL, the
@@ -1359,9 +1419,10 @@ var externalLanguages = descriptortable.New(func(described descriptor.Dialect) [
 // SPECIFIC_NAME) matches the procedure's parameter rows against the function's
 // ROUTINES row and lets every one of them through. Measured: the joined form
 // still produced `a int, p_x varchar(50), p_y decimal(10,2)` on both engines.
-func (r *Reader) readRoutineParameters(ctx context.Context, dbName string) (map[string]string, error) {
+func (r *Reader) readRoutineParameters(ctx context.Context, dbName string, charsets *routineCharsets) (map[string]string, error) {
 	query := `
-		SELECT ROUTINE_TYPE, SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER
+		SELECT ROUTINE_TYPE, SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER,
+			COALESCE(CHARACTER_SET_NAME, ''), COALESCE(COLLATION_NAME, '')
 		FROM information_schema.PARAMETERS
 		WHERE ` + mysqlname.SameDatabase("SPECIFIC_SCHEMA", "?") + `
 		AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
@@ -1374,19 +1435,37 @@ func (r *Reader) readRoutineParameters(ctx context.Context, dbName string) (map[
 	}
 	defer rows.Close()
 
-	declarations := make(map[string][]string)
+	type parameterRow struct {
+		routineType, routine, mode, name, dataType string
+		stored                                     mysqlroutine.Collation
+	}
+	var read []parameterRow
 	for rows.Next() {
-		var routineType, routine, name, dataType string
+		var row parameterRow
 		var mode sql.NullString
-		if err := rows.Scan(&routineType, &routine, &mode, &name, &dataType); err != nil {
+		if err := rows.Scan(&row.routineType, &row.routine, &mode, &row.name, &row.dataType,
+			&row.stored.Charset, &row.stored.Collation); err != nil {
 			return nil, err
 		}
-		key := routineParameterKey(routineType, routine)
-		declarations[key] = append(declarations[key],
-			parameterDeclaration(routineType, mode.String, name, mysqlroutine.NormalizeType(dataType)))
+		row.mode = mode.String
+		read = append(read, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	declarations := make(map[string][]string)
+	for _, row := range read {
+		clause, err := charsets.clause(ctx, row.stored)
+		if err != nil {
+			return nil, err
+		}
+		key := routineParameterKey(row.routineType, row.routine)
+		declarations[key] = append(declarations[key],
+			parameterDeclaration(row.routineType, row.mode, row.name, mysqlroutine.NormalizeType(row.dataType+clause)))
 	}
 
 	rendered := make(map[string]string, len(declarations))
@@ -2161,8 +2240,12 @@ func (r *Reader) readNameOnlyCheckConstraintClauses(ctx context.Context, dbName 
 // IN is omitted even on a procedure. It is the default, the catalog reports it
 // for every parameter that was written without one, and emitting it would
 // rewrite a declaration somebody made into a longer one that means the same.
+//
+// The name is written as a CREATE statement takes it ([mysqlroutine.ParameterName]):
+// the catalog reports its value, and a name such as select or p`q, written
+// back bare, makes a statement no server parses.
 func parameterDeclaration(routineType, mode, name, dataType string) string {
-	declaration := name + " " + dataType
+	declaration := mysqlroutine.ParameterName(name) + " " + dataType
 	if !strings.EqualFold(routineType, "PROCEDURE") {
 		return declaration
 	}

@@ -116,6 +116,33 @@ func TestSavedPlanRunsWhenNoRowCameToHoldDigitsLive(t *testing.T) {
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.5,1.5")
 }
 
+// TestSavedPlanWithTheRequestRunsUnreadLive holds a plan whose records name
+// the conversion and that carries the request to round values, and executes it
+// over a row the conversion rounds. The request is what the plan's execution
+// reads, so the row is converted unread and the value is rounded, as the
+// native operations path converts it. Read from the records, the execution
+// refused the row the request asked to round.
+func TestSavedPlanWithTheRequestRunsUnreadLive(t *testing.T) {
+	c := qt.New(t)
+	target := postgresServer.scratch(c, "CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,3))",
+		"INSERT INTO prices VALUES (4, 1.5)")
+	conn, err := dbschema.ConnectToDatabase(c.Context(), target)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
+		Desired: lowerScale(), Runtime: must.Must(builtin.New()),
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Roundings, qt.HasLen, 1)
+	plan.ValueRoundingAllowed = true
+	run(c, target, "INSERT INTO prices VALUES (2, 1234.567)")
+
+	err = plan.Execute(c.Context(), conn, migrator.MigrationTxModeFile)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.6,1.5")
+}
+
 // A caller can hold and edit a plan without decoding it from a file.
 // Verifying the target reads the plan's own statements, so the edited record
 // changes nothing and the newly written row is found under the type the

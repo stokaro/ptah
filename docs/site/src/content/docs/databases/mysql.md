@@ -69,13 +69,18 @@ SQL:
   JavaScript as well as SQL: a routine declared or read with
   `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
   and MySQL keeps the source as written. The source is a string literal rather
-  than the `$$` quotes `SHOW CREATE` prints, because a migration file is split
-  into statements by a reader that takes `$` for a name character, so a `;`
-  inside dollar quotes ends the statement there (stokaro/ptah#7039). MariaDB
-  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.4 and
-  later store such a routine; 8.0 refuses the `LANGUAGE` clause with Error 1064,
-  so a plan for an 8.0 server that holds one is refused before any statement
-  runs (`external_routine_languages`). A routine in a language Ptah does not
+  than the `$$` quotes `SHOW CREATE` prints, because MySQL 8.4 takes `$` for a
+  name character and refuses the quotes. A migration file and an SQL schema
+  file may hold either spelling: in a `CREATE FUNCTION` or `CREATE PROCEDURE`
+  that names a `LANGUAGE` other than `SQL`, a dollar-quoted string right after
+  `AS` is read as the source, and its `;` ends no statement. An SQL schema file
+  keeps the source as written, the spaces around it included. MariaDB runs no
+  JavaScript, so such a routine gets a named skip there, and an SQL schema
+  file for MariaDB that holds one is refused by name. MySQL 8.2 and
+  later store such a routine; 8.1 refuses it with Error 6001 and 8.0 refuses
+  the `LANGUAGE` clause with Error 1064, so a plan for an older server that
+  holds one is refused before any statement runs
+  (`external_routine_languages`). A routine in a language Ptah does not
   model is refused by name when it is read. A community MySQL server stores a
   JavaScript routine and refuses to call one with Error 6001, as its JavaScript
   component is not installed.
@@ -1356,9 +1361,18 @@ sequence of the database it runs in, and `ptah schema apply` of
 reads another database's sequence keeps that database. A declared default
 compares by the sequence it reads, so `NEXTVAL(app.s)` and
 ``NEXTVAL(`app`.`s`)`` are the stored reference too, through a URL that names
-the database and through one that names none. Through a URL that names none,
-a default that leaves its sequence unqualified fails to apply, because the
-statement runs with no database selected (stokaro/ptah#7037).
+the database and through one that names none.
+
+Through a URL that names no database, the statements run with no database
+selected, and the server resolves a default's sequence and a view's tables
+when it creates them. So the plan writes the table's database in front of a
+sequence the default reads by a bare name, and the view's database in front of
+each table a view body reads by a bare name:
+`DEFAULT NEXTVAL(s)` on `app.t` is written ``NEXTVAL(`app`.s)``, and
+`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``. A stored
+function a view body calls by a bare name is not qualified, and such a view
+fails to apply there with Error 1046 on MySQL and Error 1305 on MariaDB;
+write the function's database in the body (stokaro/ptah#7055).
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the
@@ -1403,22 +1417,33 @@ way the server stores it:
   USING (id)` is `select t.id`. The table stays part of the comparison: under
   a `LEFT JOIN`, `u.id` is NULL where `u` has no row, so a stored
   `select u.id` over the same join is another query and the view is
-  replaced.
+  replaced. In a `RIGHT JOIN`, MySQL writes the right table's column first,
+  `u.id = t.id`, and MariaDB the left table's. An equality of two columns
+  that is a join's `ON` condition, or one `AND`-joined part of it, reads the
+  same either way round, and is compared so. A comparison in the select list
+  or a `WHERE` clause is compared as written.
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
-Some declarations still compare as another body, so the view is replaced on
-every apply. One is a `USING` list after another join, as in
-`t JOIN u USING (id) JOIN w USING (id)`: the server qualifies the column
-with whichever table on the left holds it, and the view body does not say
-which one that is. Another is a `RIGHT JOIN` with a `USING` list on
-MySQL, which writes the right table's column first. MariaDB writes the left
-table's column first, and that form is read (stokaro/ptah#7042). A third is a
-select list that names another expression after a column of the `USING` list
-and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
-`SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There the
-name may stand for the alias, and the two servers store it differently, so
-the list is not read.
+These declarations still compare as another body, so the view is replaced on
+every apply:
+
+- A `USING` list after another join, as in
+  `t JOIN u USING (id) JOIN w USING (id)`. The server qualifies the column
+  with whichever table on the left holds it, and the view body does not say
+  which one that is (stokaro/ptah#7042).
+- A column of a `USING` list that another query block reads without a table:
+  a later `UNION` branch or a subquery, as in
+  `SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM u`, a
+  correlated subquery, and an `ORDER BY id` of the whole union, which both
+  servers store without a table. The comparison keeps the table in front of
+  such a column across the whole body, not only in the query block that
+  joins (stokaro/ptah#7042).
+- A select list that names another expression after a column of the `USING`
+  list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
+  `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There
+  the name may stand for the alias, and the two servers store it differently,
+  so the list is not read.
 
 `migrations drift` and `migrations up --check-drift` replay the applied history in a
 shadow database and compare it with the target. A view, a routine, or on MariaDB a
@@ -2078,7 +2103,12 @@ without the grant option gets ERROR 1370 from the revoke, before the `CREATE`
 or after it. The grants on every table stay known. Measured on MySQL 8.4.13
 and MariaDB 11.8.9.
 
-A routine whose body changes is replaced with `DROP` and `CREATE`. Under the
+A routine whose body changes is replaced with `DROP` and `CREATE`, and so is
+one whose `COMMENT` differs. The `CREATE` writes only the comment the
+declaration states, so a `COMMENT` the routine holds and the declaration leaves
+out is removed.
+
+Under the
 default `automatic_sp_privileges=1` the `DROP` deletes every privilege on the
 routine, whoever holds it, measured on MySQL 8.4 and MariaDB 11.8. So the read
 takes the rows of `mysql.procs_priv` for the routines of the databases it
@@ -2137,14 +2167,16 @@ the migration.
 
 The down file `ptah migrations generate` writes for a body change replaces the
 routine back the same way. It drops the routine the up file created, creates it
-again with the body, the `SQL SECURITY` mode and the volatility the database it
-was planned against held, under the name the schema gives it, and grants the
-same rows of `mysql.procs_priv` again. Some of what the routine held does not
-come back:
+again with the body, the `SQL SECURITY` mode, the volatility and the `COMMENT`
+the database it was planned against held, under the name the schema gives it,
+and grants the same rows of `mysql.procs_priv` again. A parameter or a result
+in another character set or collation than the database's is written with its
+`CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
+reserved word, is written between backquotes. Some of what the routine held
+does not come back:
 
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
-- The routine's `COMMENT` is lost (stokaro/ptah#6686).
 - The down file writes no `sql_mode`, so the routine runs under the mode of
   the session that runs the down file. A function created without a strict
   mode returns 127 for a `TINYINT` value it cannot hold. Created again under
@@ -2762,7 +2794,9 @@ which needs no window. The rules:
 - a `#` or `-- ` comment ends at a line feed, never at a carriage return
   alone;
 - a backslash in a backtick-quoted name is a character;
-- `$` is a name character, and no string is dollar-quoted;
+- `$` is a name character. On MySQL the one dollar-quoted string is the
+  source of a routine that names a `LANGUAGE` other than `SQL`, right after
+  its `AS`, which MySQL 26.10 reads and MySQL 8.4 refuses;
 - a name may begin with digits, as `1other` does;
 - a character outside ASCII is a name character, so `--` followed by a
   no-break space opens no comment;

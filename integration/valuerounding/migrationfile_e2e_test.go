@@ -26,8 +26,8 @@ import (
 const roundingCheck = "-- +ptah check kind=rounded-values "
 
 // checkRefusal is what a failed check of kind rounded-values says.
-const checkRefusal = "the migration converts a column to a type that keeps fewer digits or no time of day while the " +
-	"table holds a value the server would round or cut without an error"
+const checkRefusal = "the migration converts a column to a type that would change a value the table holds, which " +
+	"the server rounds, cuts or replaces without an error"
 
 // unqualified is how `migrations plan` names a column: it compares the table
 // under the bare name the connection resolves. `migrations generate` keeps

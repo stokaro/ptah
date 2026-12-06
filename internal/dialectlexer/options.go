@@ -77,6 +77,11 @@ var optionsByDialect = descriptortable.New(FromDescriptor)
 // IdentifierBackslashEscapes, as on MySQL; elsewhere it escapes the character
 // after it, as the lexer reads it with no dialect.
 //
+// A dialect whose dollar signs are name characters and whose routine grammar
+// lists languages other than SQL reads a dollar-quoted string after the AS of
+// a routine that names such a language, as MySQL reads the source of a
+// JavaScript routine ([lexer.Options.RoutineSourceDollarQuotes]).
+//
 // The shared lexer reads PostgreSQL's continued and U&'...' strings as one
 // rule, so a descriptor that states one of the two has neither read as one
 // constant, and such text is refused rather than read by a rule the server
@@ -104,6 +109,7 @@ func FromDescriptor(described descriptor.Dialect) lexer.Options {
 		LineCommentsEndAtLineFeed:      lexical.LineCommentsEndAtLineFeed,
 		LiteralBacktickBackslashes:     described.Quoting.Style == descriptor.QuoteBacktick && !lexical.IdentifierBackslashEscapes,
 		DollarNames:                    lexical.DollarNames,
+		RoutineSourceDollarQuotes:      lexical.DollarNames && len(described.Grammar.Routines.ExternalLanguages) > 0,
 		DigitLeadingNames:              lexical.DigitLeadingNames,
 		NonASCIINames:                  lexical.NonASCIINames,
 	}

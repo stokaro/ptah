@@ -30,6 +30,9 @@ var (
 	constraintNamings = descriptortable.New(func(described descriptor.Dialect) descriptor.ConstraintNaming {
 		return described.ConstraintNaming
 	})
+	checkNamings = descriptortable.New(func(described descriptor.Dialect) descriptor.CheckNaming {
+		return described.CheckNaming
+	})
 	foreignKeyNamings = descriptortable.New(func(described descriptor.Dialect) descriptor.ForeignKeyNaming {
 		return described.ForeignKeyNaming
 	})
@@ -115,6 +118,13 @@ func foreignKeyNameRulesOf(dialect string) descriptor.ForeignKeyNameRules {
 // leaves unnamed, and the zero value for a dialect the registry does not know.
 func constraintNamingOf(dialect string) descriptor.ConstraintNaming {
 	return constraintNamings.Get(dialect)
+}
+
+// checkNamingOf returns how dialect's server names a CHECK a schema leaves
+// unnamed, and the zero value for a dialect the registry does not know or
+// that names it as its other constraints ([constraintNamingOf]).
+func checkNamingOf(dialect string) descriptor.CheckNaming {
+	return checkNamings.Get(dialect)
 }
 
 // foreignKeyNamingOf returns how dialect's server names an unnamed foreign key,

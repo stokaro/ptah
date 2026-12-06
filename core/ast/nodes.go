@@ -2336,6 +2336,12 @@ type CreateFunctionNode struct {
 	Replace bool
 	// Comment is an optional comment for the function
 	Comment string
+	// Description is the comment the routine itself carries, where a
+	// dialect writes it in the statement that creates the routine: MySQL and
+	// MariaDB write it as the COMMENT characteristic. Comment is the note
+	// written above the statement, which a planner may replace with one
+	// that says why the routine is created.
+	Description string
 }
 
 // FunctionBodyKind specifies the PostgreSQL CREATE FUNCTION body syntax.
@@ -2486,6 +2492,13 @@ func (n *CreateFunctionNode) SetVolatility(volatility string) *CreateFunctionNod
 //	createFunc.SetComment("Sets the current tenant context for RLS")
 func (n *CreateFunctionNode) SetComment(comment string) *CreateFunctionNode {
 	n.Comment = comment
+	return n
+}
+
+// SetDescription sets the comment the routine itself carries; see
+// [CreateFunctionNode.Description].
+func (n *CreateFunctionNode) SetDescription(description string) *CreateFunctionNode {
+	n.Description = description
 	return n
 }
 

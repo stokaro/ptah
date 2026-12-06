@@ -81,17 +81,27 @@ the throwaway database creates it in, and `--db-url` names that schema:
 | Throwaway database | Schema of an unqualified object |
 | --- | --- |
 | SQLite, and the ephemeral default | `main` |
-| PostgreSQL family | the one `search_path` schema the URL sets, otherwise `public` |
+| PostgreSQL family | the one schema the URL's `search_path` sets, otherwise `public` |
 | SQL Server | `dbo` |
 | MySQL and MariaDB | the database the URL names |
 
 So `CREATE TABLE users` with `--db-url 'postgres://localhost/dev?search_path=app'`
 is kept by `--schema app`, and `--schema public` keeps nothing and is refused.
+The URL sets `search_path` through the `search_path` parameter or through
+`options`, as in `options=-c%20search_path%3Dapp`, and the parameter wins when
+both are set. A name written without double quotes is folded to lower case, as
+the server folds it, so `search_path=App` names `app` and
+`search_path=%22App%22` names `App`.
+
 A `search_path` that lists more than one schema, such as `app,public`, is
 refused when the selection depends on it: the server creates the object in the
 first of those schemas that exists, which is not known before the run. A
 `--source-db-url` source is paired the same way, through the schema its own
-session reads: the introspection leaves that schema's objects unqualified.
+session reads: the introspection leaves that schema's objects unqualified. The
+selection then names the source's schema, and the object lands in the schema
+`--db-url` puts unqualified objects in: with a source whose `search_path` is
+`app`, `--schema app` keeps `app.users`, and the run creates it as
+`public.users` on a `--db-url` that sets no `search_path`.
 
 `schema test` names its desired schema with one selector: `--root-dir` for a
 directory of Go annotations, `--schema-file` for a `.sql`, `.yaml`, `.yml`,

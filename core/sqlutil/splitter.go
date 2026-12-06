@@ -145,7 +145,10 @@ func SplitSQLStatements(sql string) []string {
 // cannot read is cut at each semicolon outside a routine body.
 // MySQL, MariaDB and ClickHouse string literals are scanned with C-style
 // backslash escapes, so a semicolon behind a backslash-escaped quote cannot
-// leak out as a statement boundary. And compound routine bodies are recognized
+// leak out as a statement boundary. On MySQL a dollar sign is a name
+// character, except that a CREATE FUNCTION or CREATE PROCEDURE naming a
+// LANGUAGE other than SQL keeps the dollar-quoted source after its AS whole,
+// semicolons included, as MySQL 26.10 reads it. And compound routine bodies are recognized
 // per dialect: an Oracle PL/SQL routine keeps its internal semicolons AND its
 // closing one — the terminator after the final END belongs to the block, so it
 // stays part of the returned statement instead of being dropped like an

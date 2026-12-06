@@ -206,8 +206,8 @@ type numericType struct {
 }
 
 // numericOf reads a number type, and false for any other type or one whose size needs an
-// engine nobody named. MySQL's FLOAT(10,2) and DOUBLE(10,2) declare digits rather than
-// bits, and read as the decimal their digits describe.
+// engine nobody named. MySQL's FLOAT(10,2), DOUBLE(10,2) and REAL(10,2) declare digits
+// rather than bits, and read as the decimal their digits describe ([floatOfDigits]).
 func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	if fixed, ok := parseFixedWidthInteger(raw); ok {
 		return numericType{kind: numericInteger, integer: fixed}, true
@@ -218,7 +218,7 @@ func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	case s.kind == "decimal":
 		size, ok := decimalSizeOf(s, engine)
 		return numericType{kind: numericDecimal, decimal: size}, ok
-	case (s.name == "float" || s.name == "double") && len(s.args) == 2:
+	case floatOfDigits(s):
 		return numericType{kind: numericDecimal, decimal: decimalSize{precision: s.args[0], scale: s.args[1]}}, true
 	}
 	e := Engine{}
@@ -227,6 +227,54 @@ func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	}
 	bits, ok := e.floatBits(s)
 	return numericType{kind: numericFloat, mantissa: bits}, ok
+}
+
+// floatOfDigits reports MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D): a float the
+// server rounds to D digits after the point on every write. No condition reads the
+// values of one: MySQL's CAST takes no such type, and a float cast to DOUBLE keeps the
+// digits the column would round. Measured on MySQL 9 and MariaDB 12, DOUBLE(10,2) over
+// decimal(10,3) stores 12.345 as 12.35 without an error.
+func floatOfDigits(s spec) bool {
+	return (s.name == "float" || s.name == "double" || s.name == "real") && len(s.args) == 2
+}
+
+// digitFloatOf reads typ as a float of digits ([floatOfDigits]), outside an
+// array.
+func digitFloatOf(typ string) (spec, bool) {
+	element, array := unwrappedType(typ)
+	if array {
+		return spec{}, false
+	}
+	s := parseSpec(element)
+	return s, floatOfDigits(s)
+}
+
+// storedFloat is typ as the server stores a float of digits: a FLOAT(M,D) as a
+// 24-bit float, and a DOUBLE(M,D) or REAL(M,D) as a 53-bit double. The value a
+// column holds is already rounded to D digits, so a conversion out of one reads
+// as a conversion of the float it is stored as. typ is returned as written
+// where it is no float of digits.
+func storedFloat(typ string) string {
+	s, ok := digitFloatOf(typ)
+	switch {
+	case !ok:
+		return typ
+	case s.name == "float":
+		return "float"
+	default:
+		return "double"
+	}
+}
+
+// digitFloatHolds reports a float of digits under one stored the same way that
+// keeps every value: no fewer digits after the point, and no fewer before it.
+// Measured on MySQL 26.10 and MariaDB 12.3, 12.5 of a FLOAT(10,2) stays 12.5
+// under FLOAT(12,2).
+func digitFloatHolds(held, declared string) bool {
+	old, oldOK := digitFloatOf(held)
+	updated, newOK := digitFloatOf(declared)
+	return oldOK && newOK && storedFloat(held) == storedFloat(declared) &&
+		updated.args[1] >= old.args[1] && updated.args[0]-updated.args[1] >= old.args[0]-old.args[1]
 }
 
 // isUnsigned reports MySQL's unsigned integer, which normalizeName takes off the name.

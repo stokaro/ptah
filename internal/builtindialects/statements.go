@@ -108,11 +108,13 @@ func mysqlOperations(lock string) []string {
 
 // mysqlStatementForms is MySQL's. CASCADE and RESTRICT on a view are parsed and
 // ignored there, a routine takes neither an argument list nor a second name,
-// and the privileges of more than one word are [mysqlMultiWordPrivileges].
+// the privileges of more than one word are [mysqlMultiWordPrivileges], and
+// GRANT reads the words of [mysqlPrivilegeKeywords] as privileges.
 func mysqlStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
 		RenameTable:         true,
 		MultiWordPrivileges: mysqlMultiWordPrivileges(),
+		PrivilegeKeywords:   mysqlPrivilegeKeywords(),
 		Drops: []descriptor.Drop{
 			{Kind: descriptor.DropKindView, IfExists: true, List: true, Behavior: true},
 			{Kind: descriptor.DropKindTrigger, IfExists: true},
@@ -190,5 +192,18 @@ func sqliteStatementForms() descriptor.StatementForms {
 		},
 		Operations:       []string{savepointForm, releaseForm},
 		UnreadStatements: []string{"REPLACE"},
+	}
+}
+
+// mysqlPrivilegeKeywords are the words MySQL's grammar reads as a static
+// privilege where GRANT takes a privilege or a role, the first word of each
+// privilege its role_or_privilege rule spells with a keyword. Unquoted, such a
+// word names a privilege, and `GRANT SELECT TO r` names no object for it; a
+// role of that name is written quoted.
+func mysqlPrivilegeKeywords() []string {
+	return []string{
+		"ALTER", "CREATE", "DELETE", "DROP", "EVENT", "EXECUTE", "FILE", "GRANT", "INDEX", "INSERT",
+		"LOCK", "PROCESS", "REFERENCES", "RELOAD", "REPLICATION", "SELECT", "SHOW", "SHUTDOWN",
+		"SUPER", "TRIGGER", "UPDATE", "USAGE",
 	}
 }

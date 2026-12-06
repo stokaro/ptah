@@ -77,9 +77,10 @@ func TestSchemaApplyReportsAMembershipTheFileLeavesToTheServerE2E(t *testing.T) 
 	roles := newConnectingRoles(c)
 	database := membershipDatabase(c, roles)
 	file := writeMembershipSchema(c, roles, "")
-	line := fmt.Sprintf(`UNMANAGED: role %q is a member of the declared role %q, and its declaration states no member_of, `+
-		`so the plan keeps the membership; state member_of on %q to manage its memberships, or an empty list to revoke them all`,
-		roles.owner, roles.grantee, roles.owner)
+	line := fmt.Sprintf(`UNMANAGED: role %q is a member of the declared role %q, and its declaration states no membership, `+
+		`so the plan keeps the membership; to manage its memberships, state member_of on %q, `+
+		`or in a SQL schema file GRANT %s TO %s; an empty member_of list revokes them all, which a SQL schema file cannot state`,
+		roles.owner, roles.grantee, roles.owner, roles.grantee, roles.owner)
 
 	planned := runPtahNative(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--dry-run")
 	compared := runPtahNative(c, "schema", "compare", "--db-url", database, "--schema-file", file)

@@ -369,7 +369,8 @@ func ReviewPlanRoundings(
 	if err != nil {
 		return PlanFile{}, fmt.Errorf("read the type changes of the plan: %w", err)
 	}
-	compared, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
+	compared, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL(),
+		heldDomains(computation.current, conn.Info()))
 	if err != nil {
 		return PlanFile{}, err
 	}

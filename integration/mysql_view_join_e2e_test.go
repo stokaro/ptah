@@ -20,7 +20,11 @@ import (
 // The server stores each join in a spelling of its own, with parentheses
 // around the joins and around each condition, and the comparison reads the
 // two alike, so the second apply plans nothing. Read as written, every view
-// with a join is replaced on every apply (stokaro/ptah#6757).
+// with a join is replaced on every apply (stokaro/ptah#6757). MySQL also
+// stores a comparison in the select list or a WHERE clause in parentheses,
+// and v9 and v10 hold one whose columns the comparison would write in the
+// other order in an ON condition: ordered in the stored body alone, each is
+// replaced on every apply.
 func TestSchemaApplyViewWithAJoinConvergesE2E(t *testing.T) {
 	for _, engine := range mysqlDevServerEngines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -42,6 +46,8 @@ CREATE SQL SECURITY INVOKER VIEW v5 AS SELECT t.id FROM t CROSS JOIN u;
 CREATE SQL SECURITY INVOKER VIEW v6 AS SELECT t.id FROM t JOIN (u JOIN w ON w.id = u.id) ON u.id = t.id;
 CREATE SQL SECURITY INVOKER VIEW v7 AS SELECT t.id FROM t JOIN u ON u.id = t.id WHERE t.x = 1;
 CREATE SQL SECURITY INVOKER VIEW v8 AS SELECT t.id, a.name FROM t JOIN `+crm+`.accounts a ON a.id = t.id;
+CREATE SQL SECURITY INVOKER VIEW v9 AS SELECT u.id = t.x AS flag FROM t JOIN u ON u.id = t.id;
+CREATE SQL SECURITY INVOKER VIEW v10 AS SELECT t.id, u.id = t.x AS flag FROM t LEFT JOIN u ON u.id = t.id WHERE u.id = t.x;
 `), 0o600), qt.IsNil)
 			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema,

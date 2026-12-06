@@ -1171,7 +1171,9 @@ check the values before applying any of them.
 
 A lower scale, a `Decimal` under an integer, and a lower `DateTime64` or `Time64`
 precision cut each value: `1234.567` under `Decimal(8, 1)` reads `1234.5` and under
-`Int32` reads `1234`. While a row holds a value the change would alter,
+`Int32` reads `1234`. An integer under one of fewer values or of the other sign wraps,
+`300` under `Int8` reads `44`, and a `DateTime` under `Time` loses its date. While a
+row holds a value the change would alter,
 `ptah schema plan`, `ptah schema apply`, `ptah migrations plan` and
 `ptah migrations generate` refuse the change, and a generated migration file reads the
 rows again where it runs; see

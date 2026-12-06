@@ -16,6 +16,13 @@
 // and reviewing only "public" there breaks parity with the community binary.
 //
 // So the two facts stay two, reached through one type.
+//
+// A third fact is answered from the URL before anything connects: the
+// search_path the session starts with, read by [SessionSearchPath] from the
+// `search_path` parameter and from `options` as the server reads them. It is
+// where an object written without a schema is created, and it is not the
+// Atlas scope either: Atlas limits a run only through the parameter, and
+// reads its value as one schema name.
 package schemaselection
 
 import (
@@ -73,7 +80,14 @@ type Selection struct {
 	//     found`.
 	//
 	// The third case has no scoping behavior to match, so a comma-carrying value
-	// scopes nothing here and every object stays under review. Every other
+	// scopes nothing here and every object stays under review.
+	//
+	// The value is not folded and `options` is not read, because the community
+	// binary v1.4.0 does neither: on PostgreSQL 18.6, `search_path=Other` with
+	// a schema `other` present is refused with `schema "Other" was not found`,
+	// and `options=-csearch_path%3Dother` describes every schema of the
+	// database. [SessionSearchPath] reads both, for the schema an unqualified
+	// object is created in. Every other
 	// dialect scopes nothing for the same reason: the boundary has not been
 	// measured there, and reviewing more than the comparison tool does is the
 	// safe direction.

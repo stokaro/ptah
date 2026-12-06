@@ -98,3 +98,54 @@ func TestMariaDBCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestIsCheckName(t *testing.T) {
+	tests := []struct {
+		name      string
+		table     string
+		candidate string
+		want      bool
+	}{
+		{name: "the first CHECK", table: "t", candidate: "t_chk_1", want: true},
+		{name: "a later CHECK", table: "t", candidate: "t_chk_27", want: true},
+		{name: "the number after a wrap", table: "t", candidate: "t_chk_0", want: true},
+		{name: "the label in another case", table: "t", candidate: "t_CHK_1", want: true},
+		{name: "another table", table: "t", candidate: "u_chk_1", want: false},
+		{name: "the table in another case", table: "t", candidate: "T_chk_1", want: false},
+		{name: "a leading zero", table: "t", candidate: "t_chk_01", want: false},
+		{name: "no number", table: "t", candidate: "t_chk_", want: false},
+		{name: "a word after the number", table: "t", candidate: "t_chk_1a", want: false},
+		{name: "a word for the number", table: "t", candidate: "t_chk_one", want: false},
+		{name: "the table alone", table: "t", candidate: "t", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(mysqlname.IsCheckName(test.table, test.candidate), qt.Equals, test.want)
+		})
+	}
+}
+
+func TestIsMariaDBCheckName(t *testing.T) {
+	tests := []struct {
+		name      string
+		candidate string
+		want      bool
+	}{
+		{name: "the first CHECK", candidate: "CONSTRAINT_1", want: true},
+		{name: "a later CHECK", candidate: "CONSTRAINT_12", want: true},
+		{name: "another case", candidate: "constraint_2", want: true},
+		{name: "a leading zero", candidate: "CONSTRAINT_01", want: false},
+		{name: "no number", candidate: "CONSTRAINT_", want: false},
+		{name: "a word after the number", candidate: "CONSTRAINT_1x", want: false},
+		{name: "a column's name", candidate: "v", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(mysqlname.IsMariaDBCheckName(test.candidate), qt.Equals, test.want)
+		})
+	}
+}

@@ -764,7 +764,9 @@ A word the server also takes as a type of its own matches the column it builds f
 other column plans a change: `varchar(max)` declared `text`, `tinyint` declared `boolean`,
 and `datetime2(3)` declared `timestamp`, which writes `datetime2`.
 An integer-to-`bit` change is rated destructive because values outside
-`0` and `1` collapse. The `datetime2(3)` change gains precision and is rated
+`0` and `1` collapse, and while a row holds such a value, `ptah schema plan` and
+`ptah schema apply` refuse it; see
+[A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values). The `datetime2(3)` change gains precision and is rated
 as a warning.
 
 `ptah migrations lint` reports `ALTER COLUMN c datetime2(0) NULL` as `data-dependent/alter-column-type`, with or
