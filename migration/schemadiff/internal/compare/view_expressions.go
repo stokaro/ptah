@@ -1,0 +1,531 @@
+package compare
+
+import (
+	"strings"
+
+	"ptah.run/internal/lexer"
+	"ptah.run/internal/normalize"
+)
+
+// foldViewExpressions reads the expressions of a normalized view body in the
+// one spelling a server that rewrites them stores, where dialect's descriptor
+// states [descriptor.Comparison.ViewExpressionsRewritten]; any other dialect
+// gets body unchanged.
+//
+// MySQL 26.10 stores `SELECT id, ABS(-3) AS b FROM t WHERE a > 1 AND id < 5`
+// as select `t`.`id` AS `id`,abs(-(3)) AS `b` from `t` where ((`t`.`a` > 1)
+// and (`t`.`id` < 5)), and MariaDB 12.3 stores COUNT(*) as count(0) and a
+// derived table's column list as `d`(`c`). The fold is applied to the declared
+// and the stored body alike, and each step keeps the query the body asks:
+//
+//   - a unary minus before a number or a column in parentheses is written
+//     without them, -(3) as -3, and without a space after it; see
+//     [unaryMinusOperand];
+//   - COUNT(*) is count(0), which counts the same rows;
+//   - the parentheses around a whole WHERE, HAVING or ON condition are left
+//     out, and so are those around one of its AND or OR operands that holds
+//     no OR, XOR or ||, which bind looser than AND: (a > 1) and (b < 5) is a
+//     > 1 and b < 5, while (a or b) and c keeps its group; see
+//     [conditionWithoutGroup];
+//   - the parentheses around a whole select-list expression are left out:
+//     (1 - -3) AS m is 1 - -3 AS m;
+//   - a derived table is written without AS before its alias and with a space
+//     before its column list, and the names the server gives the columns of
+//     its query are left out where a column list renames them and nothing
+//     else in the query reads them; see [derivedColumnNames];
+//   - a window a WINDOW clause names is written where OVER reads it, and the
+//     clause is left out, as MariaDB stores it; see [namedWindowInline].
+//
+// The white space just inside a parenthesis is left out too, as MySQL writes
+// a window's ORDER BY with a space before the closing parenthesis, and
+// MariaDB writes none between a common table expression and the query after
+// it.
+func foldViewExpressions(body, dialect string) string {
+	if !comparisonOf(dialect).ViewExpressionsRewritten {
+		return body
+	}
+	quoting := normalize.QuotingOf(dialect)
+	for range len(body) {
+		folded, changed := foldOneExpression(body, viewTokens(body, dialect))
+		if !changed {
+			break
+		}
+		body = folded
+	}
+	return collapseWhitespaceOutsideQuotedSQL(parenthesisSpacing(body, quoting), quoting)
+}
+
+// expressionFolds are the steps of [foldViewExpressions], in the order
+// [foldOneExpression] tries them on a token. Each answers body with the step
+// applied at the token at index, and whether it applied there.
+var expressionFolds = []func(body string, tokens []lexer.Token, index int) (string, bool){
+	unaryMinusOperand,
+	countStarAsZero,
+	conditionWithoutGroup,
+	selectItemWithoutParentheses,
+	derivedColumnNames,
+	namedWindowInline,
+}
+
+// foldOneExpression applies the first step of [foldViewExpressions] that
+// reaches a token of body, and reports whether one did.
+func foldOneExpression(body string, tokens []lexer.Token) (string, bool) {
+	for i := range tokens {
+		for _, fold := range expressionFolds {
+			if folded, ok := fold(body, tokens, i); ok {
+				return folded, true
+			}
+		}
+	}
+	return body, false
+}
+
+// unaryMinusOperand is body with the unary minus at index written next to
+// its operand: without the parentheses around a number or a column, as
+// MySQL 26.10 stores ABS(-3) as abs(-(3)) and -id as -(`t`.`id`), and
+// without the space before any other operand, which reads as one token
+// either way. A minus that has an operand on its left subtracts and is left
+// as written, and so is one before another minus, which written next to it
+// would open a comment.
+func unaryMinusOperand(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "-") || !unaryMinusAt(tokens, index) {
+		return body, false
+	}
+	if isOperator(tokens, index+1, "(") {
+		closing := matchingParenthesis(tokens, index+1)
+		if closing < 0 || !singleOperand(tokens, index+2, closing) || isWord(tokens, closing+1, "collate") {
+			return body, false
+		}
+		return body[:tokens[index].End] + body[tokens[index+2].Start:tokens[closing-1].End] + body[tokens[closing].End:], true
+	}
+	if index+1 < len(tokens) && tokens[index+1].Start > tokens[index].End && !isOperator(tokens, index+1, "-") {
+		return body[:tokens[index].End] + body[tokens[index+1].Start:], true
+	}
+	return body, false
+}
+
+// unaryContextWords are the words after which a minus negates rather than
+// subtracts: each is followed by an operand, never ends one.
+var unaryContextWords = []string{
+	"select", "distinct", "all", "where", "having", "on", "and", "or", "xor", "not", "when", "then", "else", "case",
+	"by", "between", "like", "in", "is", "return", "div", "mod", "regexp", "rlike", "escape", "interval", "limit",
+}
+
+// unaryMinusAt reports whether the minus at index negates: nothing comes
+// before it, or an operator other than a closing parenthesis does, or a word
+// [unaryContextWords] holds.
+func unaryMinusAt(tokens []lexer.Token, index int) bool {
+	if index == 0 {
+		return true
+	}
+	switch previous := tokens[index-1]; previous.Type {
+	case lexer.TokenOperator:
+		return !previous.MatchOperatorValue(")")
+	case lexer.TokenIdentifier:
+		return isWord(tokens, index-1, unaryContextWords...)
+	}
+	return false
+}
+
+// singleOperand reports whether the tokens from low to before high are one
+// number or one column: names and dots, each written right after the one
+// before it, as 3, 1.5e3 and t.id are lexed.
+func singleOperand(tokens []lexer.Token, low, high int) bool {
+	if low >= high {
+		return false
+	}
+	for i := low; i < high; i++ {
+		if tokens[i].Type != lexer.TokenIdentifier && !isOperator(tokens, i, ".") {
+			return false
+		}
+		if i > low && tokens[i].Start != tokens[i-1].End {
+			return false
+		}
+	}
+	return !isWord(tokens, low, "select", "from", "where", "and", "or", "not", "null", "case")
+}
+
+// countStarAsZero is body with the COUNT(*) at index written as count(0), as
+// MySQL 26.10 and MariaDB 12.3 store it: both count every row. A name after
+// AS is a column's name, not a call, and keeps its spelling.
+func countStarAsZero(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isWord(tokens, index, "count") || !isOperator(tokens, index+1, "(") || !isOperator(tokens, index+2, "*") ||
+		!isOperator(tokens, index+3, ")") || isOperator(tokens, index-1, ".") || isWord(tokens, index-1, "as") {
+		return body, false
+	}
+	return body[:tokens[index+2].Start] + "0" + body[tokens[index+2].End:], true
+}
+
+// conditionWithoutGroup is body without the parentheses at index where they
+// hold a whole WHERE, HAVING or ON condition, or an operand of an AND or an
+// OR that holds no OR, XOR, || or :=, which bind looser than AND; see
+// [holdsLooserThanAnd]. A group that holds a subquery is left as written, and
+// so is one an AND of a BETWEEN stands next to.
+func conditionWithoutGroup(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "(") || isWord(tokens, index+1, "select", "with", "values", "table") {
+		return body, false
+	}
+	closing := matchingParenthesis(tokens, index)
+	if closing <= index+1 {
+		return body, false
+	}
+	opens := isWord(tokens, index-1, "where", "having", "on")
+	ends := endsCondition(tokens, closing+1)
+	if opens && ends {
+		return withoutParentheses(body, tokens[index], tokens[closing]), true
+	}
+	before := opens || isWord(tokens, index-1, "or") || isWord(tokens, index-1, "and") && logicalAnd(tokens, index-1)
+	after := ends || isWord(tokens, closing+1, "or") || isWord(tokens, closing+1, "and") && logicalAnd(tokens, closing+1)
+	if !before || !after || holdsLooserThanAnd(tokens, index, closing) {
+		return body, false
+	}
+	return withoutParentheses(body, tokens[index], tokens[closing]), true
+}
+
+// holdsLooserThanAnd reports whether the parentheses at open and closing
+// hold, at their own level, an operator that binds looser than AND, or a
+// comma, which makes them a row.
+func holdsLooserThanAnd(tokens []lexer.Token, open, closing int) bool {
+	depth := 0
+	for i := open + 1; i < closing; i++ {
+		switch {
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			depth--
+		case depth > 0:
+		case isWord(tokens, i, "or", "xor"), isOperator(tokens, i, "||"), isOperator(tokens, i, ":="), isOperator(tokens, i, ","):
+			return true
+		}
+	}
+	return false
+}
+
+// logicalAnd reports whether the AND at index joins two conditions rather
+// than the bounds of a BETWEEN: walking left at its own level, another AND,
+// an OR or the start of the condition comes before a BETWEEN does.
+func logicalAnd(tokens []lexer.Token, index int) bool {
+	depth := 0
+	for i := index - 1; i >= 0; i-- {
+		switch {
+		case isOperator(tokens, i, ")"):
+			depth++
+		case isOperator(tokens, i, "("):
+			if depth == 0 {
+				return true
+			}
+			depth--
+		case depth > 0:
+		case isWord(tokens, i, "between"):
+			return false
+		case isWord(tokens, i, "and", "or", "xor", "where", "having", "on", "when", "then", "else", "select"),
+			isOperator(tokens, i, ","):
+			return true
+		}
+	}
+	return true
+}
+
+// selectItemWithoutParentheses is body without the parentheses at index
+// where they hold a whole expression of a select list, before its alias, as
+// MySQL 26.10 stores (1 - -(3)) AS `m` for 1 - -3 AS m. A subquery and a row
+// keep them.
+func selectItemWithoutParentheses(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "(") || isWord(tokens, index+1, "select", "with", "values", "table") || !startsSelectItem(tokens, index) {
+		return body, false
+	}
+	closing := matchingParenthesis(tokens, index)
+	if closing <= index+1 || holdsComma(tokens, index, closing) || !endsSelectItem(tokens, closing+1) {
+		return body, false
+	}
+	return withoutParentheses(body, tokens[index], tokens[closing]), true
+}
+
+// startsSelectItem reports whether the token at index starts an expression
+// of a select list: SELECT, a word that may open the list, or a comma comes
+// right before it, and walking left over the list at its own level reaches
+// SELECT before a parenthesis that opens it or a word that starts another
+// clause.
+func startsSelectItem(tokens []lexer.Token, index int) bool {
+	if !isOperator(tokens, index-1, ",") {
+		return isWord(tokens, index-1, "select", "distinct", "all")
+	}
+	depth := 0
+	for i := index - 1; i >= 0; i-- {
+		switch {
+		case isOperator(tokens, i, ")"):
+			depth++
+		case isOperator(tokens, i, "("):
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case depth > 0:
+		case isWord(tokens, i, "select"):
+			return true
+		case isWord(tokens, i, "from", "where", "group", "by", "having", "order", "limit", "on", "using", "join",
+			"into", "values", "set", "window", "partition", "over", "in"):
+			return false
+		}
+	}
+	return false
+}
+
+// endsSelectItem reports whether an expression of a select list may end
+// before the token at index: an alias, with or without AS, then a comma,
+// FROM or the end of the query, or one of those right away.
+func endsSelectItem(tokens []lexer.Token, index int) bool {
+	if isWord(tokens, index, "as") {
+		index++
+		if index < len(tokens) && (tokens[index].Type == lexer.TokenIdentifier || tokens[index].Type == lexer.TokenString) {
+			index++
+		}
+	} else if isName(tokens, index) && !isWord(tokens, index, "from", "union", "except", "intersect", "into", "for", "window") {
+		index++
+	}
+	return index >= len(tokens) || isOperator(tokens, index, ",") || isOperator(tokens, index, ")") ||
+		tokens[index].Type == lexer.TokenSemicolon || isWord(tokens, index, "from", "union", "except", "intersect", "into", "for")
+}
+
+// holdsComma reports whether the parentheses at open and closing hold a
+// comma at their own level.
+func holdsComma(tokens []lexer.Token, open, closing int) bool {
+	depth := 0
+	for i := open + 1; i < closing; i++ {
+		switch {
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			depth--
+		case depth == 0 && isOperator(tokens, i, ","):
+			return true
+		}
+	}
+	return false
+}
+
+// derivedColumnNames is body with the derived table whose query opens at
+// index written as MySQL 26.10 stores it: without AS before its alias, and,
+// where a column list follows the alias, with a space before the list and
+// without the names the select lists of its query give their columns.
+//
+// The server names each column of a derived table's query, `(SELECT 4) AS d
+// (c)` as (select 4 AS `4`) `d` (`c`), and MariaDB 12.3 writes `d`(`c`). A
+// column list renames every column, so the names are not part of the query,
+// unless the query reads one itself, as `ORDER BY k` reads the column named
+// k: a name the query spells anywhere but in the expression it names is
+// kept.
+func derivedColumnNames(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "(") || !isWord(tokens, index+1, "select", "with", "values", "table") ||
+		!isWord(tokens, index-1, "from", "join") && !(isOperator(tokens, index-1, ",") && joinsRelations(tokens, index-1)) {
+		return body, false
+	}
+	closing := matchingParenthesis(tokens, index)
+	if closing < 0 {
+		return body, false
+	}
+	alias := closing + 1
+	if isWord(tokens, alias, "as") && isName(tokens, alias+1) {
+		return body[:tokens[alias].Start] + body[tokens[alias+1].Start:], true
+	}
+	if !isName(tokens, alias) || !isOperator(tokens, alias+1, "(") {
+		return body, false
+	}
+	if tokens[alias+1].Start == tokens[alias].End {
+		return body[:tokens[alias].End] + " " + body[tokens[alias].End:], true
+	}
+	for _, name := range derivedItemAliases(body, tokens, index+1, closing) {
+		if occurrences(body, tokens, index+1, name.start, name.value)+occurrences(body, tokens, name.to, closing, name.value) == 0 {
+			return body[:tokens[name.from-1].End] + body[tokens[name.to-1].End:], true
+		}
+	}
+	return body, false
+}
+
+// itemName is the alias that ends the select-list expression that starts at
+// start: the tokens from from to before to, AS included, and the name they
+// give.
+type itemName struct {
+	start, from, to int
+	value           string
+}
+
+// derivedItemAliases answers the alias of each expression of each select
+// list of the query from low to before high, at the query's own level: the
+// list after SELECT and the list of every branch a UNION, EXCEPT or INTERSECT
+// adds.
+func derivedItemAliases(body string, tokens []lexer.Token, low, high int) []itemName {
+	var names []itemName
+	start := low
+	depth := 0
+	for i := low; i <= high; i++ {
+		switch {
+		case i == high, depth == 0 && isWord(tokens, i, "union", "except", "intersect"):
+			items, _ := selectItems(tokens, start, i)
+			for _, item := range items {
+				if name, ok := aliasOf(body, tokens, item); ok {
+					names = append(names, name)
+				}
+			}
+			start = i + 1
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			depth--
+		}
+	}
+	return names
+}
+
+// aliasOf answers the alias that ends the select-list expression item, a
+// name or, after AS, a string as the server writes a name that holds white
+// space, and reports whether item has one.
+func aliasOf(body string, tokens []lexer.Token, item tokenRange) (itemName, bool) {
+	last := item.end - 1
+	if last <= item.start {
+		return itemName{}, false
+	}
+	quoted := tokens[last].Type == lexer.TokenString && isWord(tokens, last-1, "as")
+	if !quoted {
+		if _, ok := itemAlias(tokens, item); !ok {
+			return itemName{}, false
+		}
+	}
+	from := last
+	if isWord(tokens, last-1, "as") {
+		from--
+	}
+	if from <= item.start {
+		return itemName{}, false
+	}
+	return itemName{start: item.start, from: from, to: item.end, value: unquotedName(body[tokens[last].Start:tokens[last].End])}, true
+}
+
+// occurrences counts the names and strings from low to before high that
+// spell name, compared in either case without their quotes.
+func occurrences(body string, tokens []lexer.Token, low, high int, name string) int {
+	count := 0
+	for i := low; i < high; i++ {
+		if tokens[i].Type != lexer.TokenIdentifier && tokens[i].Type != lexer.TokenString {
+			continue
+		}
+		if strings.EqualFold(unquotedName(body[tokens[i].Start:tokens[i].End]), name) {
+			count++
+		}
+	}
+	return count
+}
+
+// unquotedName is name without the quotes around it, if any.
+func unquotedName(name string) string {
+	if len(name) >= 2 && strings.ContainsRune("`\"'", rune(name[0])) && name[len(name)-1] == name[0] {
+		return name[1 : len(name)-1]
+	}
+	return name
+}
+
+// namedWindowInline is body with the WINDOW clause at index left out and each
+// window it names written where OVER reads it, as MariaDB 12.3 stores `SUM(a)
+// OVER w ... WINDOW w AS (ORDER BY id)` as sum(a) over (order by id): OVER w
+// reads the window, and OVER (w ROWS ...) the window followed by what it
+// adds. A window that reads another window, and a query that reads a name
+// the clause does not give, are left as written.
+func namedWindowInline(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isWord(tokens, index, "window") || !isName(tokens, index+1) || !isWord(tokens, index+2, "as") ||
+		!isOperator(tokens, index+3, "(") {
+		return body, false
+	}
+	low, high := queryBlock(tokens, index)
+	if low < 0 {
+		return body, false
+	}
+	windows := map[string]string{}
+	var firstWords []string
+	end := index + 1
+	for {
+		if !isName(tokens, end) || !isWord(tokens, end+1, "as") || !isOperator(tokens, end+2, "(") {
+			return body, false
+		}
+		closing := matchingParenthesis(tokens, end+2)
+		if closing < 0 || closing >= high {
+			return body, false
+		}
+		windows[strings.ToLower(tokens[end].Value)] = strings.TrimSpace(body[tokens[end+2].End:tokens[closing].Start])
+		if closing > end+3 {
+			firstWords = append(firstWords, strings.ToLower(tokens[end+3].Value))
+		}
+		end = closing + 1
+		if !isOperator(tokens, end, ",") {
+			break
+		}
+		end++
+	}
+	for _, word := range firstWords {
+		if _, refers := windows[word]; refers {
+			return body, false
+		}
+	}
+	edits := []bodyEdit{{start: tokens[index].Start, end: endOfClause(tokens, end, body), text: ""}}
+	for i := low; i < index; i++ {
+		if !isWord(tokens, i, "over") {
+			continue
+		}
+		switch {
+		case isName(tokens, i+1):
+			spec, ok := windows[strings.ToLower(tokens[i+1].Value)]
+			if !ok {
+				return body, false
+			}
+			edits = append(edits, bodyEdit{start: tokens[i+1].Start, end: tokens[i+1].End, text: "(" + spec + ")"})
+		case isOperator(tokens, i+1, "(") && isName(tokens, i+2) && !isWord(tokens, i+2, "partition", "order", "rows", "range", "groups"):
+			spec, ok := windows[strings.ToLower(tokens[i+2].Value)]
+			if !ok {
+				return body, false
+			}
+			edits = append(edits, bodyEdit{start: tokens[i+2].Start, end: tokens[i+2].End, text: spec})
+		}
+	}
+	return applyEdits(body, edits), true
+}
+
+// endOfClause is the offset in body where the clause that ends before the
+// token at index ends: the start of that token, or the end of body.
+func endOfClause(tokens []lexer.Token, index int, body string) int {
+	if index < len(tokens) {
+		return tokens[index].Start
+	}
+	return len(body)
+}
+
+// parenthesisSpacing is value without the white space right after an opening
+// parenthesis and right before a closing one, outside quoted text, and with a
+// space between a closing parenthesis and a word right after it.
+func parenthesisSpacing(value string, quoting normalize.Quoting) string {
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\'' || value[i] == '"' {
+			i = copyQuotedSQL(&b, value, i, quoting)
+			continue
+		}
+		switch {
+		case isSQLWhitespace(value[i]) && nextNonSpaceIs(value, i, ')'):
+			continue
+		case isSQLWhitespace(value[i]) && b.Len() > 0 && strings.HasSuffix(b.String(), "("):
+			continue
+		case value[i] == ')' && i+1 < len(value) && isSQLIdentifierByte(value[i+1]):
+			b.WriteString(") ")
+			continue
+		}
+		b.WriteByte(value[i])
+	}
+	return b.String()
+}
+
+// nextNonSpaceIs reports whether the first byte after the white space that
+// starts at index is want.
+func nextNonSpaceIs(value string, index int, want byte) bool {
+	for index < len(value) && isSQLWhitespace(value[index]) {
+		index++
+	}
+	return index < len(value) && value[index] == want
+}

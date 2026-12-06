@@ -210,6 +210,15 @@ type Comparison struct {
 	// OUTER. A declared and a stored body are compared with those spellings
 	// read alike.
 	ViewJoinsParenthesized bool `json:"view_joins_parenthesized,omitempty"`
+	// ViewExpressionsRewritten reports that the server stores the
+	// expressions of a view in a spelling of its own: COUNT(*) as count(0), a
+	// minus before a number or a column with the operand in parentheses, a
+	// condition and a select-list expression in parentheses, SUBSTRING, MID
+	// and POSITION as substr and locate, a CAST to CHAR with the character
+	// set named, a named window inlined, and a derived table's columns with
+	// names of their own. A declared and a stored body are compared with those
+	// spellings read alike.
+	ViewExpressionsRewritten bool `json:"view_expressions_rewritten,omitempty"`
 	// ViewSQLSecurity reports that a view has a SQL SECURITY mode in the
 	// catalog. An omitted declaration uses the server's DEFINER default.
 	ViewSQLSecurity bool `json:"view_sql_security,omitempty"`

@@ -1433,6 +1433,29 @@ way the server stores it:
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
+The server stores some expressions in a spelling of its own too, and a
+comparison reads each the way the server stores it:
+
+- MySQL writes a minus before a number or a column with the operand in
+  parentheses, `ABS(-3)` as `abs(-(3))`. MariaDB writes `abs(-3)`.
+- Both servers store `COUNT(*)` as `count(0)`, `SUBSTRING(s FROM 2)` and
+  `MID(s, 2, 3)` as `substr`, `POSITION('a' IN s)` as `locate('a',s)`, and
+  `CAST(d AS CHAR)` with the session's character set named. A Ptah
+  connection is in `utf8mb4` unless its URL names another character set, so
+  `cast(d as char charset utf8mb4)` reads as `CAST(d AS CHAR)`. A cast to
+  another character set is another query.
+- MySQL puts each condition, and each select-list expression that holds an
+  operator, in parentheses: `WHERE a > 1 AND id < 5` is stored as
+  `where ((a > 1) and (id < 5))`. A group of an `OR` under an `AND` changes
+  the query and is compared as written.
+- A derived table with a column list, `FROM (SELECT 4) AS d (c)`, is stored
+  with a name for each column of its query, ``(select 4 AS `4`) `d` (`c`)``.
+  The list renames the columns, so those names are not compared, unless the
+  query reads one itself, as an `ORDER BY k` inside it does.
+- MariaDB writes a named window where `OVER` reads it and leaves the
+  `WINDOW` clause out, while MySQL keeps the clause. A comparison reads both
+  with the window written where `OVER` reads it.
+
 These declarations still compare as another body, so the view is replaced on
 every apply:
 

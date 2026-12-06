@@ -1178,6 +1178,7 @@ func normalizeSQLBody(body, dialect string) string {
 	body = strings.TrimSuffix(body, ";")
 	body = strings.TrimSpace(body)
 	body = normalizeSQLCaseAndIdentifierQuotes(body, quoting)
+	body = foldViewCalls(body, dialect)
 	body = stripDefaultAggregateAliases(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = normalizeCommaSpacingOutsideQuotedSQL(body, quoting)
@@ -1200,6 +1201,7 @@ func canonicalizeNormalizedSQLBodyReading(body, dialect string) (string, joinedC
 	body = collapseWhitespaceOutsideQuotedSQL(folded, quoting)
 	body = stripSimpleComparisonParentheses(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
+	body = foldViewExpressions(body, dialect)
 	if comparisonOf(dialect).ViewPredicatesAsIntegers {
 		body = normalizeMySQLBooleanViewPredicates(body, quoting)
 	}

@@ -151,7 +151,9 @@ func stripMatchingSchemaQualifiers(value, schema string, quoting normalize.Quoti
 
 // walkSQLQualifiers rewrites value, calling keep for every identifier that is
 // directly followed by a dot outside quoted text. Returning false drops that
-// identifier and its dot; returning true copies both through.
+// identifier and its dot; returning true copies both through. Digits alone
+// are the whole part of a number such as 1.5, not a name, and are copied
+// through unasked: read as a qualifier, 1.5 and 2.5 both read as 5.
 //
 // One traversal serves all three questions asked about qualifiers -- which ones
 // a body carries, which ones a readback may lose, and whether a body qualifies a
@@ -171,7 +173,7 @@ func walkSQLQualifiers(value string, quoting normalize.Quoting, keep func(start,
 		for i < len(value) && isSQLIdentifierByte(value[i]) {
 			i++
 		}
-		if i < len(value) && value[i] == '.' && !keep(start, i, value[start:i]) {
+		if i < len(value) && value[i] == '.' && !isDigits(value[start:i]) && !keep(start, i, value[start:i]) {
 			continue
 		}
 		b.WriteString(value[start:i])
