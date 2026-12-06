@@ -322,6 +322,7 @@ var hostFeatures = []string{
 	// spelling, which the index comparison compares exactly; see
 	// preparedIndexConditions.
 	provider.IndexPredicatesFeature,
+	provider.IndexStorageParametersFeature,
 	provider.DatabaseContextFeature,
 	provider.ValueContextFeature,
 	// A command's scope names a provider's objects by the selector types its

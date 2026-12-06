@@ -74,6 +74,9 @@ type Table struct {
 	// shared comparison of predicates; the source declaration in Desired keeps
 	// the predicate it was written with.
 	IndexConditions map[string]string
+	// IndexStorageParameters are the explicit options in the target reader's
+	// spelling, keyed by index name. They take part in comparison only.
+	IndexStorageParameters map[string]map[string]string
 	// InheritedCollations holds the collation the target gives each declared
 	// column that names none, keyed by the column's declared name: the default
 	// collation of the character set the column names, or the table's default
@@ -119,6 +122,10 @@ func (t Table) Clone() Table {
 	t.ResolvedFacets = slices.Clone(t.ResolvedFacets)
 	t.IndexMethods = maps.Clone(t.IndexMethods)
 	t.IndexConditions = maps.Clone(t.IndexConditions)
+	t.IndexStorageParameters = maps.Clone(t.IndexStorageParameters)
+	for name, parameters := range t.IndexStorageParameters {
+		t.IndexStorageParameters[name] = maps.Clone(parameters)
+	}
 	t.InheritedCollations = maps.Clone(t.InheritedCollations)
 	t.StoredTypes = maps.Clone(t.StoredTypes)
 	t.ColumnNullability = maps.Clone(t.ColumnNullability)
@@ -268,6 +275,9 @@ func samePreparedTable(before, after Table, semantics identifier.Semantics) erro
 	if err := acceptIndexConditions(before, after.IndexConditions); err != nil {
 		return err
 	}
+	if err := acceptIndexStorageParameters(before, after.IndexStorageParameters); err != nil {
+		return err
+	}
 	if err := acceptCollations(before, after); err != nil {
 		return err
 	}
@@ -398,6 +408,19 @@ func acceptIndexConditions(source Table, conditions map[string]string) error {
 		}
 		if strings.TrimSpace(condition) != condition {
 			return fmt.Errorf("%w: preparation states the predicate of index %q with surrounding white space", ErrInvalid, name)
+		}
+	}
+	return nil
+}
+
+func acceptIndexStorageParameters(source Table, stated map[string]map[string]string) error {
+	if len(source.IndexStorageParameters) != 0 {
+		return fmt.Errorf("%w: preparation input already states index storage parameters", ErrInvalid)
+	}
+	for name, parameters := range stated {
+		position := slices.IndexFunc(source.Desired.Indexes, func(index schemamodel.Index) bool { return index.Name == name })
+		if position < 0 || len(source.Desired.Indexes[position].StorageParams) != len(parameters) {
+			return fmt.Errorf("%w: preparation changes the number of storage parameters for index %q", ErrInvalid, name)
 		}
 	}
 	return nil

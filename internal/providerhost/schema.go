@@ -127,7 +127,7 @@ func (t *target) registration() engine.Target {
 	result.Comparison.Namespaces = t.carriesNamespaces()
 	if t.offers(provider.ObservedIndexesFeature) {
 		result.Comparison.Indexes = observedIndexRules{methods: t.offers(provider.IndexMethodsFeature), facets: t.offers(provider.ObservedIndexFacetsFeature),
-			nulls: t.offers(provider.IndexNullsOrderFeature)}
+			nulls: t.offers(provider.IndexNullsOrderFeature), storage: t.offers(provider.IndexStorageParametersFeature)}
 	}
 	result.Lowering = providerLowering{target: t, uniqueIndexes: t.offers(provider.ObservedIndexesFeature)}
 	if t.offers(provider.IndexMethodsFeature) {

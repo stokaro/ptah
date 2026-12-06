@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -65,6 +66,12 @@ func (t *target) prepareOwnedTables(ctx context.Context, request schemapreparati
 		}
 		if t.offers(provider.IndexPredicatesFeature) {
 			table.IndexConditions = preparedIndexConditions(output.GetIndexes())
+		}
+		if t.offers(provider.IndexStorageParametersFeature) && len(output.GetIndexes()) != 0 {
+			table.IndexStorageParameters = make(map[string]map[string]string, len(output.GetIndexes()))
+			for _, index := range output.GetIndexes() {
+				table.IndexStorageParameters[index.GetName()] = maps.Clone(index.GetStorageParameters())
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

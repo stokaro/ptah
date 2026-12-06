@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"fmt"
+	"maps"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -23,8 +24,9 @@ import (
 // (schema.index-methods), the comparison hands that kind to OptionsEqual in
 // the declared index's Type, and the two spellings are compared exactly, so
 // a change of kind alone drops the index and builds it again. Without
-// methods no kind is compared, and such a change plans nothing. The build
-// settings are not compared.
+// methods no kind is compared, and such a change plans nothing.
+// With storage parameters, preparation and inspection spell the explicit
+// persistent settings in the same form and the host compares them exactly.
 //
 // With facets (schema.observed-index-facets) the engine reports the settings
 // of the indexes it holds as facets of each index, and its own rename step
@@ -44,10 +46,12 @@ type observedIndexRules struct {
 	methods bool
 	facets  bool
 	nulls   bool
+	storage bool
 }
 
 func (r observedIndexRules) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
-	return (!r.methods || desired.Type == current.Method) && (!r.nulls || nullsOrdersEqual(desired, current))
+	return (!r.methods || desired.Type == current.Method) && (!r.nulls || nullsOrdersEqual(desired, current)) &&
+		(!r.storage || maps.Equal(desired.StorageParams, current.StorageParams))
 }
 
 // nullsOrdersEqual compares the NULLS order of each key part of a declared

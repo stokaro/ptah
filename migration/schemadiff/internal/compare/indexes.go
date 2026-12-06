@@ -125,6 +125,8 @@ type generatedIndexEntry struct {
 	// [indexReplacementRequired].
 	condition       string
 	conditionStated bool
+	storage         map[string]string
+	storageStated   bool
 }
 
 // compared is the declared index as the target's index rules compare it:
@@ -142,6 +144,9 @@ func (e generatedIndexEntry) compared() schemamodel.Index {
 			parts[i].NullsOrder = e.nulls[i]
 		}
 		index.Parts = parts
+	}
+	if e.storageStated {
+		index.StorageParams = e.storage
 	}
 	return index
 }
@@ -267,6 +272,7 @@ func withPreparedKinds(
 	kinds := make(map[string]map[string]string)
 	nulls := make(map[string]map[string][]string)
 	conditions := make(map[string]map[string]string)
+	storage := make(map[string]map[string]map[string]string)
 	for _, table := range desired.Tables {
 		preparedTable := prepared[tableMapIdentity(table.Schema, table.Name, dialect, semantics)]
 		if methods := preparedTable.IndexMethods; len(methods) != 0 {
@@ -277,6 +283,9 @@ func withPreparedKinds(
 		}
 		if predicates := preparedTable.IndexConditions; len(predicates) != 0 {
 			conditions[table.QualifiedName()] = predicates
+		}
+		if parameters := preparedTable.IndexStorageParameters; len(parameters) != 0 {
+			storage[table.QualifiedName()] = parameters
 		}
 	}
 	for identity, entry := range entries {
@@ -289,6 +298,7 @@ func withPreparedKinds(
 		if condition, stated := conditions[entry.ref.TableName][entry.index.Name]; stated {
 			entry.condition, entry.conditionStated = condition, true
 		}
+		entry.storage, entry.storageStated = storage[entry.ref.TableName][entry.index.Name]
 		entries[identity] = entry
 	}
 }
