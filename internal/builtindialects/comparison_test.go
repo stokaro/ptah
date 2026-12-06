@@ -34,6 +34,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		OperatorPrecedence:             "mysql-operators",
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
+		ViewExpressionsRewritten:       true,
 		ViewSQLSecurity:                true,
 		AutoIncrementFlag:              true,
 		DefaultGeneratedKind:           "VIRTUAL",

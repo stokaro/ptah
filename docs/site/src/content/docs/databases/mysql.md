@@ -1433,20 +1433,74 @@ way the server stores it:
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
+A `USING` list after another join is stored the same way, with the column of
+the one table on the left that gives it: the table that alone holds it, or the
+table an earlier `USING` list takes it from, the left one, or the right one of
+a `RIGHT JOIN`. So `t JOIN u USING (id) JOIN w USING (id)` is stored with
+`t.id = w.id`, and `t JOIN u USING (a) JOIN w USING (b)`, where only `u`
+holds `b`, with `u.b = w.b`. A column of the list that the query names
+without a table is the column the last list gives: in
+`SELECT id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)` it is `w.id`.
+The view body does not say which table holds a column, so a comparison reads
+it from the tables the schema declares.
+
+Both servers store every column of a view body with its table, and a
+comparison keeps a table the declaration writes in front of a column. Where
+the declaration writes a column with its table in one place and without it in
+another, as a common table expression or a subquery beside the outer query
+does, a comparison writes each column without a table with the declared table
+that holds it, read the way the server reads it: a table of the column's own
+query block, or failing that of the block around it.
+
+A table of a query block around the column's own is kept wherever the server
+stores it, as a correlated subquery that reads the outer row does. The server
+reads a column without a table from the subquery's own tables first, so
+`SELECT (SELECT COUNT(*) FROM u WHERE u.k = b) FROM t` is stored with
+`u.k = u.b` where `u` holds `b`, and `u.k = t.b` is another query. A view
+whose subquery's table gains a column of the name it reads without a table is
+replaced too: the server bound the column to the outer table when it created
+the view, and the same declaration created again reads the subquery's own
+column.
+
+The server stores some expressions in a spelling of its own too, and a
+comparison reads each the way the server stores it:
+
+- MySQL writes a minus before a number or a column with the operand in
+  parentheses, `ABS(-3)` as `abs(-(3))`. MariaDB writes `abs(-3)`.
+- Both servers store `COUNT(*)` as `count(0)`, `SUBSTRING(s FROM 2)` and
+  `MID(s, 2, 3)` as `substr`, `POSITION('a' IN s)` as `locate('a',s)`, and
+  `CAST(d AS CHAR)` with the session's character set named. A Ptah
+  connection is in `utf8mb4` unless its URL names another character set, so
+  `cast(d as char charset utf8mb4)` reads as `CAST(d AS CHAR)`. A cast to
+  another character set is another query.
+- MySQL puts each condition, and each select-list expression that holds an
+  operator, in parentheses: `WHERE a > 1 AND id < 5` is stored as
+  `where ((a > 1) and (id < 5))`. A group of an `OR` under an `AND` changes
+  the query and is compared as written.
+- A derived table with a column list, `FROM (SELECT 4) AS d (c)`, is stored
+  with a name for each column of its query, ``(select 4 AS `4`) `d` (`c`)``.
+  The list renames the columns, so those names are not compared, unless the
+  query reads one itself, as an `ORDER BY k` inside it does. Only a name
+  written after `AS` is left out: without `AS`, the last name of an
+  expression cannot be told apart from an operand, as the `1` of `a + 1`.
+- MariaDB writes a named window where `OVER` reads it and leaves the
+  `WINDOW` clause out, while MySQL keeps the clause. A comparison reads both
+  with the window written where `OVER` reads it.
+
 These declarations still compare as another body, so the view is replaced on
 every apply:
 
-- A `USING` list after another join, as in
-  `t JOIN u USING (id) JOIN w USING (id)`. The server qualifies the column
-  with whichever table on the left holds it, and the view body does not say
-  which one that is (stokaro/ptah#7042).
-- A column of a `USING` list that another query block reads without a table:
-  a later `UNION` branch or a subquery, as in
-  `SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM u`, a
-  correlated subquery, and an `ORDER BY id` of the whole union, which both
-  servers store without a table. The comparison keeps the table in front of
-  such a column across the whole body, not only in the query block that
-  joins (stokaro/ptah#7042).
+- A `USING` list after another join, or a column written without its table
+  next to one written with it, where a table the view reads is not declared
+  in the schema, two declared databases hold a table of its name, or the
+  column belongs to a common table expression or to a derived table without a
+  column list. Then the comparison cannot say which table holds the column.
+- A name given without `AS` to an expression of a derived table with a column
+  list, as in `FROM (SELECT a k FROM t) AS d (c)`.
+- An operand MySQL writes in parentheses outside a condition or a whole
+  select-list expression: each subtraction of a chain, `a - b - c` as
+  `((a - b) - c)`, and the operands of a `CASE`, as in
+  `sum((case when (a > 1) then (b - x) else 0 end))`.
 - A select list that names another expression after a column of the `USING`
   list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
   `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There

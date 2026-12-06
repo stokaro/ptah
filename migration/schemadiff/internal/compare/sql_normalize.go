@@ -97,11 +97,11 @@ func normalizeSQLCaseAndIdentifierQuotes(value string, quoting normalize.Quoting
 // object in " a" would lose a qualifier naming the other schema, and two
 // different bodies would compare equal. A schema of white space alone names
 // none.
-func stripSQLQualifiers(value, schema string, kept keptQualifiers, quoting normalize.Quoting) string {
+func stripSQLQualifiers(value, schema string, kept keptQualifiers, dialect string) string {
 	if strings.TrimSpace(schema) != "" {
-		value = stripMatchingSchemaQualifiers(value, schema, quoting)
+		value = stripMatchingSchemaQualifiers(value, schema, normalize.QuotingOf(dialect))
 	}
-	return stripSinglePartQualifiers(value, kept, quoting)
+	return stripSinglePartQualifiers(value, kept, dialect)
 }
 
 // stripMatchingSchemaQualifiers removes the object's own schema from the places
@@ -151,7 +151,9 @@ func stripMatchingSchemaQualifiers(value, schema string, quoting normalize.Quoti
 
 // walkSQLQualifiers rewrites value, calling keep for every identifier that is
 // directly followed by a dot outside quoted text. Returning false drops that
-// identifier and its dot; returning true copies both through.
+// identifier and its dot; returning true copies both through. Digits alone
+// are the whole part of a number such as 1.5, not a name, and are copied
+// through unasked: read as a qualifier, 1.5 and 2.5 both read as 5.
 //
 // One traversal serves all three questions asked about qualifiers -- which ones
 // a body carries, which ones a readback may lose, and whether a body qualifies a
@@ -171,7 +173,7 @@ func walkSQLQualifiers(value string, quoting normalize.Quoting, keep func(start,
 		for i < len(value) && isSQLIdentifierByte(value[i]) {
 			i++
 		}
-		if i < len(value) && value[i] == '.' && !keep(start, i, value[start:i]) {
+		if i < len(value) && value[i] == '.' && !isDigits(value[start:i]) && !keep(start, i, value[start:i]) {
 			continue
 		}
 		b.WriteString(value[start:i])
@@ -199,13 +201,17 @@ func walkSQLQualifiers(value string, quoting normalize.Quoting, keep func(start,
 //
 // A qualifier of a column a folded USING list joins is kept too, wherever it
 // stands: it says which relation's column a reference reads, and the two may
-// hold different values ([joinedColumns]).
-func stripSinglePartQualifiers(value string, kept keptQualifiers, quoting normalize.Quoting) string {
-	return walkSQLQualifiers(value, quoting, func(start, dot int, name string) bool {
+// hold different values ([joinedColumns]). So is a qualifier that reads a
+// relation of a query around the one it stands in, where the server qualifies
+// every column ([outerQualifiers]): without it, the column reads as one of
+// the query's own relations.
+func stripSinglePartQualifiers(value string, kept keptQualifiers, dialect string) string {
+	outer := outerQualifiers(value, dialect)
+	return walkSQLQualifiers(value, normalize.QuotingOf(dialect), func(start, dot int, name string) bool {
 		if !canStripSinglePartQualifier(value, start, dot) {
 			return true
 		}
-		if _, used := kept.authored[name]; used {
+		if _, used := kept.authored[name]; used || outer[start] {
 			return true
 		}
 		return kept.joined.keeps(name, identifierAt(value, dot+1))
@@ -354,30 +360,42 @@ func collapseWhitespaceOutsideQuotedSQL(value string, quoting normalize.Quoting)
 	return strings.TrimSpace(b.String())
 }
 
+// normalizeCommaSpacingOutsideQuotedSQL is value without the spaces, tabs
+// and line breaks on either side of each comma outside quoted text. A run of
+// them is held back until the byte after it says whether a comma follows, so
+// value is read once, however many commas it holds.
 func normalizeCommaSpacingOutsideQuotedSQL(value string, quoting normalize.Quoting) string {
 	var b strings.Builder
-	for i := 0; i < len(value); i++ {
-		if value[i] == '\'' || value[i] == '"' {
-			i = copyQuotedSQL(&b, value, i, quoting)
-			continue
-		}
-		if value[i] != ',' {
-			b.WriteByte(value[i])
-			continue
-		}
-		trimTrailingSpaces(&b)
-		b.WriteByte(',')
-		for i+1 < len(value) && isSQLWhitespace(value[i+1]) {
-			i++
+	b.Grow(len(value))
+	held := -1
+	flush := func(end int) {
+		if held >= 0 {
+			b.WriteString(value[held:end])
+			held = -1
 		}
 	}
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\'', '"':
+			flush(i)
+			i = copyQuotedSQL(&b, value, i, quoting)
+		case ',':
+			held = -1
+			b.WriteByte(',')
+			for i+1 < len(value) && isSQLWhitespace(value[i+1]) {
+				i++
+			}
+		case ' ', '\t', '\n', '\r':
+			if held < 0 {
+				held = i
+			}
+		default:
+			flush(i)
+			b.WriteByte(value[i])
+		}
+	}
+	flush(len(value))
 	return b.String()
-}
-
-func trimTrailingSpaces(b *strings.Builder) {
-	value := strings.TrimRight(b.String(), " \t\n\r")
-	b.Reset()
-	b.WriteString(value)
 }
 
 // copyQuotedSQL copies the quoted text that opens at value[start] as written

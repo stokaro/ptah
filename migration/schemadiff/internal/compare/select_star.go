@@ -13,7 +13,11 @@ type relationColumns func(relation string) ([]string, bool)
 
 // declaredRelationColumns reads the desired tables' columns into a
 // [relationColumns]. A relation is found by the name it is declared with, or by
-// its bare name when exactly one declared table has that name.
+// its bare name when exactly one declared table has that name. A table declared
+// with a schema is found by its bare name only so: where two schemas declare a
+// table of one name, the bare name is unknown rather than the columns of
+// whichever was declared last, which could qualify a column with a relation
+// the server does not read it from.
 //
 // The desired schema is the right source, not the database. A `*` is expanded
 // when the view is created, so a declaration reading `SELECT * FROM orders`
@@ -34,8 +38,9 @@ func declaredRelationColumns(desired *schemamodel.Database) relationColumns {
 	for _, table := range desired.Tables {
 		columns := byStruct[table.StructName]
 		name := strings.ToLower(table.Name)
-		byName[name] = columns
-		if table.Schema != "" {
+		if table.Schema == "" {
+			byName[name] = columns
+		} else {
 			byName[strings.ToLower(table.Schema)+"."+name] = columns
 		}
 		bare := name

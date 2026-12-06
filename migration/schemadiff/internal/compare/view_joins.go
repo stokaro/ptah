@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -26,9 +27,10 @@ import (
 //     `on(c)` and `on c` read alike, while `ON (a OR b) AND c` keeps its group;
 //   - the parentheses a FROM clause starts with are left out where they hold a
 //     join, since joins group from the left: `from ((t join u on c) join w on
-//     d)` is `from t join u on c join w on d`. A join nested on the right, `t
-//     join (u join w on c) on d`, keeps its parentheses, and so does a
-//     subquery;
+//     d)` is `from t join u on c join w on d`. So are those a group on the
+//     right of a join starts with: `t join ((u join w on c) join x on d)` is
+//     t join (u join w on c join x on d). A join nested on the right, `t join
+//     (u join w on c) on d`, keeps its parentheses, and so does a subquery;
 //   - a comma between the relations of a FROM clause is a join, which binds
 //     looser than JOIN: `FROM t, u JOIN w ON c` is from t join (u join w on c),
 //     as the server stores it;
@@ -51,9 +53,10 @@ import (
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
-// read only where the left side is one relation: after a join, the column is
-// that of whichever relation on the left holds it, which a view body does not
-// say (stokaro/ptah#7042).
+// read here only where the left side is one relation: after a join, the
+// column is that of whichever relation on the left holds it, which a view
+// body does not say. The comparison that knows the declared columns reads it
+// ([qualifyViewColumns]).
 //
 // It answers the [joinedColumns] of the USING lists it folds too; nil where
 // it folds none.
@@ -100,7 +103,9 @@ func (j joinedColumns) keeps(name, column string) bool {
 // viewTokens is body's tokens without white space and comments, read as
 // dialect's lexer reads them.
 func viewTokens(body, dialect string) []lexer.Token {
-	var tokens []lexer.Token
+	// A view body averages a token for every few bytes; sized so, the slice
+	// is rarely grown, and a body is read in a pass for each fold.
+	tokens := make([]lexer.Token, 0, len(body)/4+8)
 	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
 	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
 		switch token.Type {
@@ -184,9 +189,14 @@ func conditionWithoutParentheses(body string, tokens []lexer.Token, index int) (
 }
 
 // fromWithoutParentheses is body without the parentheses the FROM clause at
-// index starts with, where they hold a join. A subquery keeps them.
+// index starts with, where they hold a join, and without those a group of
+// joins in parentheses at index starts with, where the group is the right
+// operand of a join: MySQL 26.10 and MariaDB 12.3 store `FROM t, u JOIN w ON
+// c JOIN x ON d` as from t join ((u join w on c) join x on d). A subquery
+// keeps them.
 func fromWithoutParentheses(body string, tokens []lexer.Token, index int) (string, bool) {
-	if !isWord(tokens, index, "from") || !isOperator(tokens, index+1, "(") || isWord(tokens, index+2, "select", "with", "values", "table") {
+	opens := isWord(tokens, index, "from") || isOperator(tokens, index, "(") && isWord(tokens, index-1, "join")
+	if !opens || !isOperator(tokens, index+1, "(") || isWord(tokens, index+2, "select", "with", "values", "table") {
 		return body, false
 	}
 	closing := matchingParenthesis(tokens, index+1)
@@ -574,13 +584,31 @@ type bodyEdit struct {
 	text       string
 }
 
-// applyEdits is body with edits applied, none of which overlaps another.
+// applyEdits is body with edits applied, none of which overlaps another. It
+// reads body once, however many edits there are. Of two edits that start at
+// one offset, the one that ends first is applied first, so an insertion goes
+// before what the other replaces. An edit that starts inside one applied
+// before it is left out rather than written over text already replaced.
 func applyEdits(body string, edits []bodyEdit) string {
-	slices.SortFunc(edits, func(a, b bodyEdit) int { return b.start - a.start })
-	for _, edit := range edits {
-		body = body[:edit.start] + edit.text + body[edit.end:]
+	if len(edits) == 0 {
+		return body
 	}
-	return body
+	slices.SortFunc(edits, func(a, b bodyEdit) int {
+		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end))
+	})
+	var b strings.Builder
+	b.Grow(len(body))
+	at := 0
+	for _, edit := range edits {
+		if edit.start < at {
+			continue
+		}
+		b.WriteString(body[at:edit.start])
+		b.WriteString(edit.text)
+		at = edit.end
+	}
+	b.WriteString(body[at:])
+	return b.String()
 }
 
 // relation reads the relation of body that begins at index, a name that may
@@ -680,22 +708,28 @@ func matchingParenthesis(tokens []lexer.Token, open int) int {
 	return -1
 }
 
-// withoutParentheses is body without the parentheses open and closing, each
-// replaced by a space where it stood between two words and left out
-// otherwise.
+// withoutParentheses is body without the parentheses open and closing; see
+// [parenthesesEdits].
 func withoutParentheses(body string, open, closing lexer.Token) string {
-	body = withoutToken(body, closing)
-	return withoutToken(body, open)
+	return applyEdits(body, parenthesesEdits(body, open, closing))
 }
 
-// withoutToken is body without token, which a space replaces where the text
-// on both sides of it would otherwise join into one word.
-func withoutToken(body string, token lexer.Token) string {
+// parenthesesEdits answers the edits that take the parentheses open and
+// closing off body, each replaced by a space where it stands between two
+// words and left out otherwise. The two must not stand next to each other.
+func parenthesesEdits(body string, open, closing lexer.Token) []bodyEdit {
+	return []bodyEdit{tokenEdit(body, open), tokenEdit(body, closing)}
+}
+
+// tokenEdit answers the edit that takes token off body, which a space
+// replaces where the text on both sides of it would otherwise join into one
+// word.
+func tokenEdit(body string, token lexer.Token) bodyEdit {
 	separator := ""
 	if token.Start > 0 && token.End < len(body) && isWordByte(body[token.Start-1]) && isWordByte(body[token.End]) {
 		separator = " "
 	}
-	return body[:token.Start] + separator + body[token.End:]
+	return bodyEdit{start: token.Start, end: token.End, text: separator}
 }
 
 // isWordByte reports whether b can end or start a word, a quoted name or a
