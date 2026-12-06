@@ -2219,9 +2219,16 @@ const (
 // clause is not part of the query: the server stores it apart from the body
 // (information_schema.views.check_option), so a body that kept it would
 // never match the body the server reports.
+//
+// On a dialect with batches the statement also ends at the batch separator
+// line, as a T-SQL client ends it: SQL Server's tools write `CREATE VIEW v AS
+// SELECT id FROM t` and `GO` with no semicolon between them, and the server
+// receives the view without the GO. A body that kept the separator never
+// matches the body the server reports, so every plan creates the view again.
 func (p *Parser) collectViewBody() (string, viewCheck) {
 	var tokens []lexer.Token
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon &&
+		(!p.target.batches || !p.isCurrentSQLServerGoBatchSeparator()) {
 		tokens = append(tokens, p.current)
 		p.advance()
 	}
