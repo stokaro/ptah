@@ -484,7 +484,7 @@ func TestCheck_FailurePath(t *testing.T) {
 		{"an array on an engine that reads none", "sqlserver", roundingscan.Change{Table: "prices", Column: "amounts", HeldType: "decimal(8,3)[]", DeclaredType: "decimal(8,1)[]"},
 			`dialect "sqlserver" reads no value of such a change`},
 		{"a dialect nobody registered", "nosuchdialect", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
-			`dialect "nosuchdialect" is not registered`},
+			`dialect "nosuchdialect" has no descriptor, as a provider's engine has none, so this build reads no value of such a change on it`},
 		{"a ClickHouse variant", "clickhouse", roundingscan.Change{Table: "prices", Column: "either", HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"},
 			`dialect "clickhouse" reads no value of such a change`},
 	}

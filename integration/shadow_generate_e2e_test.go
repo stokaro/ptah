@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
 	"ptah.run/internal/dbtarget"
@@ -143,10 +145,35 @@ func createE2EDatabase(c *qt.C, ctx context.Context, db *sql.DB, name string) {
 	c.Assert(err, qt.IsNil)
 }
 
+// dropE2EDatabase drops name after it ends the sessions that hold it. YugabyteDB
+// can answer the drop with SQLSTATE 40001, "Restart read required", when it
+// meets a catalog change another session made; the code says the statement may
+// run again, so the drop is retried on it and fails on any other error.
 func dropE2EDatabase(c *qt.C, ctx context.Context, db *sql.DB, name string) {
 	_, _ = db.ExecContext(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", name)
-	_, err := db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoteE2EIdent(name))
+	err := retryOnRestartRead(ctx, func() error {
+		_, err := db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoteE2EIdent(name))
+		return err
+	})
 	c.Assert(err, qt.IsNil)
+}
+
+// retryOnRestartRead runs statement until it returns an error other than
+// SQLSTATE 40001, or none, or a minute has passed, and returns its last error.
+func retryOnRestartRead(ctx context.Context, statement func() error) error {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		err := statement()
+		var failure *pgconn.PgError
+		if !errors.As(err, &failure) || failure.Code != "40001" || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 func quoteE2EIdent(identifier string) string {

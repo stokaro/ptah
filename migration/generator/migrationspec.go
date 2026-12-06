@@ -88,11 +88,12 @@ func planGeneratedMigrationSpecs(
 	requiresNoTransaction := bidirectional.Forward.RequiresNoTransaction
 	if !requiresNoTransaction {
 		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-			Plan:               bidirectional,
-			Qualifier:          qualifier,
-			Version:            version,
-			Name:               migrationName,
-			AllowValueRounding: policy.AllowValueRounding,
+			Plan:                 bidirectional,
+			Qualifier:            qualifier,
+			Version:              version,
+			Name:                 migrationName,
+			AllowValueRounding:   policy.AllowValueRounding,
+			ValueRoundingRequest: policy.ValueRoundingRequest,
 		})
 		if err != nil || spec.UpSQL == "" {
 			return nil, assessments, err
@@ -103,11 +104,12 @@ func planGeneratedMigrationSpecs(
 	nodeGroups := splitNoTransactionNodes(info.Dialect, upNodes)
 	if len(nodeGroups.transactional) == 0 {
 		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-			Plan:               bidirectional,
-			Qualifier:          qualifier,
-			Version:            version,
-			Name:               migrationName,
-			AllowValueRounding: policy.AllowValueRounding,
+			Plan:                 bidirectional,
+			Qualifier:            qualifier,
+			Version:              version,
+			Name:                 migrationName,
+			AllowValueRounding:   policy.AllowValueRounding,
+			ValueRoundingRequest: policy.ValueRoundingRequest,
 		})
 		if err != nil || spec.UpSQL == "" {
 			return nil, assessments, err
@@ -158,11 +160,12 @@ func planGeneratedMigrationSpecs(
 			return nil, nil, err
 		}
 		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-			Plan:               plan,
-			Qualifier:          qualifier,
-			Version:            version,
-			Name:               migrationName + group.suffix,
-			AllowValueRounding: policy.AllowValueRounding,
+			Plan:                 plan,
+			Qualifier:            qualifier,
+			Version:              version,
+			Name:                 migrationName + group.suffix,
+			AllowValueRounding:   policy.AllowValueRounding,
+			ValueRoundingRequest: policy.ValueRoundingRequest,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -218,6 +221,9 @@ type generatedMigrationSpecOptions struct {
 	// check of each column type change that keeps fewer digits after the
 	// point; see [DiffPolicy.AllowValueRounding].
 	AllowValueRounding bool
+	// ValueRoundingRequest is how the caller asks for AllowValueRounding, which
+	// a refusal to write a check names; see [DiffPolicy.ValueRoundingRequest].
+	ValueRoundingRequest string
 	// TriggersLast writes the CREATE TRIGGER statements of the up file after
 	// every other statement and reports them in
 	// [generatedMigrationSpec.UpTriggers], so a checkpoint can put the rows it
@@ -225,12 +231,18 @@ type generatedMigrationSpecOptions struct {
 	TriggersLast bool
 }
 
-// roundingBlock is what a migration carries before its statements for
-// each column type change of diff that keeps fewer digits after
+// roundingBlock is what the file of direction carries before its statements
+// for each column type change of diff that keeps fewer digits after
 // the point: a check that reads the rows on the database the file runs on, or
 // with the rounding allowed a note that none does. A table the qualifier
 // moves is read in the schema the statements name.
-func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDiff) (string, error) {
+//
+// A change whose check cannot be written refuses the migration, in either
+// direction: on an engine whose values this build cannot read, such as a
+// provider's engine, the down file of a widening narrows the column back, and
+// a down file without its check would convert the values unread. The refusal
+// names the file and how to ask for the note instead.
+func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDiff, direction string) (string, error) {
 	changes := roundingscan.Changes(diff, opts.Plan.Dialect)
 	if !opts.Qualifier.IsZero() {
 		for i := range changes {
@@ -242,7 +254,21 @@ func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDi
 	if opts.AllowValueRounding {
 		return roundingcheck.Allowed(opts.Plan.Dialect, changes), nil
 	}
-	return roundingcheck.Checked(opts.Plan.Dialect, changes)
+	block, err := roundingcheck.Checked(opts.Plan.Dialect, changes)
+	if err != nil {
+		return "", fmt.Errorf("the %s file: %w%s", direction, err, opts.roundingAdvice())
+	}
+	return block, nil
+}
+
+// roundingAdvice is how a refusal to write a check names the request for a
+// note in place of it, and empty where the caller names no request.
+func (opts generatedMigrationSpecOptions) roundingAdvice() string {
+	if opts.ValueRoundingRequest == "" {
+		return ""
+	}
+	return "; ask for the change with " + opts.ValueRoundingRequest +
+		" to write the file with a note that no check reads the rows"
 }
 
 func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts generatedMigrationSpecOptions) (generatedMigrationSpec, []safety.StatementAssessment, error) {
@@ -262,7 +288,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 	if err != nil {
 		return generatedMigrationSpec{}, nil, fmt.Errorf("error assessing migration safety: %w", err)
 	}
-	rounding, err := opts.roundingBlock(opts.Plan.Forward.Diff)
+	rounding, err := opts.roundingBlock(opts.Plan.Forward.Diff, "up")
 	if err != nil {
 		return generatedMigrationSpec{}, nil, err
 	}
@@ -289,7 +315,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 		upSQL = withNoTransactionDirective(upSQL)
 	}
 
-	reverseRounding, err := opts.roundingBlock(opts.Plan.Reverse.Diff)
+	reverseRounding, err := opts.roundingBlock(opts.Plan.Reverse.Diff, "down")
 	if err != nil {
 		return generatedMigrationSpec{}, nil, err
 	}
