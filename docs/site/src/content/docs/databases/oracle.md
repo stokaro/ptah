@@ -608,12 +608,19 @@ PRIMARY KEY (id)`. A column that loses a key Oracle named is planned as `DROP
 PRIMARY KEY`, which finds the key without a name. A key a declaration names is
 dropped by that name.
 
-A column declared `id NUMBER(10) PRIMARY KEY` is NOT NULL only because of the
-key, and the key's removal makes it nullable. One declared `NOT NULL PRIMARY
-KEY` keeps a `NOT NULL` constraint of its own. The read marks the first kind,
-and a plan that drops the key of such a column and declares it `NOT NULL`
-states `MODIFY (id NUMBER(10) NOT NULL)` before the drop. Stated after it, the
-same clause answers `ORA-01442` on a column that holds its own.
+A primary key makes its columns NOT NULL by itself, and a `NOT NULL` written
+beside it is a second constraint: `id NUMBER(10) NOT NULL PRIMARY KEY` holds
+the key and a server-named `"ID" IS NOT NULL` check. Ptah leaves a key
+column's NOT NULL to the key. `CREATE TABLE` writes `id NUMBER(10) PRIMARY
+KEY` whether the declaration says `NOT NULL` or not, and a plan that makes a
+nullable column the key writes only `ADD CONSTRAINT t_pkey PRIMARY KEY (id)`.
+The schema model does not tell the two declarations apart, and a table whose
+key columns hold a check of their own compares clean against either.
+
+The key's removal makes a column nullable that holds no NOT NULL of its own.
+The read marks such a column, and a plan that drops its key and declares it
+`NOT NULL` states `MODIFY (id NUMBER(10) NOT NULL)` before the drop. Stated
+after it, the same clause answers `ORA-01442` on a column that holds its own.
 
 A table holds one key, so a plan that replaces a key with one over other
 columns drops the old key before it adds the new one. Oracle answers the other
@@ -621,7 +628,11 @@ order with `ORA-02260`. The rollback adds a dropped key back over the columns
 it held, named `<table>_pkey` when Oracle named it. A column that was NOT NULL
 only through that key gets no `MODIFY ... NOT NULL` from the rollback: the key
 makes it NOT NULL again, and the `MODIFY` would leave a server-named
-`"ID" IS NOT NULL` check the table did not hold before.
+`"ID" IS NOT NULL` check the table did not hold before. A column that held a
+NOT NULL of its own beside the key gets it back. The rollback of a plan that
+made a nullable column the key drops the key, which makes the column nullable
+again, and writes no `MODIFY (id NULL)`, which answers `ORA-01451` once the
+key is gone.
 
 ## Constraints that defer their check
 
@@ -1005,7 +1016,7 @@ and its down file creates them again:
 
 ```sql
 CREATE TABLE T (
-  ID NUMBER(10) NOT NULL PRIMARY KEY,
+  ID NUMBER(10) PRIMARY KEY,
   CRM_ID NUMBER(10)
 );
 CREATE VIEW VV AS

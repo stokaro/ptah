@@ -66,6 +66,10 @@ type readingFacts struct {
 	// GRANT names a role of that name, so a grantee keeps the case it was
 	// written in; see [normalizeGrantee].
 	publicNamesARole bool
+	// tableNamespace is the descriptor's Identifiers.TableNamespace: the
+	// kinds that take their names from the tables' namespace; see
+	// [storedNames.followShared].
+	tableNamespace descriptor.TableNamespace
 }
 
 // readingFactsCache keeps each dialect name's facts once read. A read asks
@@ -101,6 +105,7 @@ func factsOf(sourcePlatform string) readingFacts {
 			described.Schemas.ConnectedDatabaseOnly,
 
 		defaultSchema:       described.DefaultSchema,
+		tableNamespace:      described.Identifiers.TableNamespace,
 		constraintNaming:    described.ConstraintNaming,
 		foreignKeyNaming:    described.ForeignKeyNaming,
 		foreignKeyNameRules: described.ForeignKeyNameRules,

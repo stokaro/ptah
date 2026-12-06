@@ -36,6 +36,10 @@ func oracle() descriptor.Dialect {
 		Aliases: []string{"oracledb"},
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
+			// Measured on Oracle Free 23.26: a table, a view, a materialized
+			// view or a sequence under a name another of them holds answers
+			// ORA-00955. An index keeps a namespace of its own.
+			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, Sequences: true},
 			IndexNames:     "ascii_case_insensitive",
 			TableNames:     "ascii_case_insensitive",
 			ColumnNames:    "ascii_case_insensitive",
@@ -218,9 +222,14 @@ END;`,
 			// The reader drops the key Oracle named for a column and keeps its
 			// fact on the column (withoutGeneratedKeys).
 			GeneratedKeyIsColumnFlag: true,
-			RoutineNamesFold:         true,
-			ArgumentModeAfterName:    true,
-			MapsDeclaredTypes:        true,
+			// Measured on Oracle Free 23.26.3: `id NUMBER PRIMARY KEY` and
+			// `ALTER TABLE c ADD PRIMARY KEY (id)` each hold the key alone
+			// and leave ID not nullable, where `id NUMBER NOT NULL PRIMARY
+			// KEY` holds a server-named `"ID" IS NOT NULL` check beside it.
+			KeyOwnsNotNull:        true,
+			RoutineNamesFold:      true,
+			ArgumentModeAfterName: true,
+			MapsDeclaredTypes:     true,
 			// ALL_SEQUENCES keeps no START WITH; the reader reports
 			// LAST_NUMBER, which a used sequence has moved past it.
 			SequenceStartIsNextValue: true,

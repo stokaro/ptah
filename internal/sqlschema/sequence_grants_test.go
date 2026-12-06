@@ -124,14 +124,6 @@ func TestRead_GrantOnATableNameStaysOnTheTable(t *testing.T) {
 	}{
 		{name: "no sequence of the name", dialect: platform.Postgres, sql: "GRANT SELECT ON s1 TO r;\n", table: "s1"},
 		{
-			name: "an Oracle table of the name", dialect: platform.Oracle,
-			sql: "CREATE TABLE s1 (id NUMBER);\nCREATE SEQUENCE s1;\nGRANT SELECT ON s1 TO r;\n", table: "s1",
-		},
-		{
-			name: "an Oracle view of the name", dialect: platform.Oracle,
-			sql: "CREATE VIEW s1 AS SELECT 1 AS id FROM dual;\nCREATE SEQUENCE s1;\nGRANT SELECT ON s1 TO r;\n", table: "s1",
-		},
-		{
 			name: "a sequence in another schema", dialect: platform.Postgres,
 			sql: "CREATE SCHEMA app;\nCREATE SEQUENCE app.s1;\nGRANT SELECT ON s1 TO r;\n", table: "s1",
 		},
