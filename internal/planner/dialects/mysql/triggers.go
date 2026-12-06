@@ -101,8 +101,11 @@ func (p *Planner) planTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []
 		})
 	}
 
-	created, replaced = inOrder(created, replaced)
-	block := slices.Concat(created, replaced, dropped, moved)
+	// The group a trigger runs in is keyed by its table as the comparison
+	// keys it, so two tables the server tells apart are two groups.
+	key := diff.EffectiveIdentifierSemantics(p.targetDialect()).QualifiedTableIdentityKey
+	created, replaced = inOrder(created, replaced, key)
+	block := slices.Concat(created, replaced, dropped, followed(moved, key))
 	if len(block) == 0 {
 		return result
 	}
@@ -127,33 +130,33 @@ func (p *Planner) planTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []
 // replacements, since the order the server runs them in is the order they are
 // created in; see [triggerorder.Recreated]. Within each list a trigger waits
 // for the trigger it follows, and the rest keep their places.
-func inOrder(created, replaced []triggerStatement) (keptCreated, ordered []triggerStatement) {
+func inOrder(created, replaced []triggerStatement, key func(string) string) (keptCreated, ordered []triggerStatement) {
 	replacedGroups := make(map[triggerGroup]bool, len(replaced))
 	for _, statement := range replaced {
-		replacedGroups[groupOf(statement)] = true
+		replacedGroups[groupOf(statement, key)] = true
 	}
 	for _, statement := range created {
-		if replacedGroups[groupOf(statement)] {
+		if replacedGroups[groupOf(statement, key)] {
 			replaced = append(replaced, statement)
 			continue
 		}
 		keptCreated = append(keptCreated, statement)
 	}
-	return followed(keptCreated), followed(replaced)
+	return followed(keptCreated, key), followed(replaced, key)
 }
 
 // triggerGroup is the table, timing and event a trigger runs in, as the
 // server orders triggers.
 type triggerGroup struct{ table, timing, event string }
 
-// groupOf is the group a statement's trigger runs in.
-func groupOf(statement triggerStatement) triggerGroup {
+// groupOf is the group a statement's trigger runs in, its table keyed by key.
+func groupOf(statement triggerStatement, key func(string) string) triggerGroup {
 	node, ok := statement.node.(*ast.CreateTriggerNode)
 	if !ok {
 		return triggerGroup{}
 	}
 	return triggerGroup{
-		table:  strings.ToLower(statement.table),
+		table:  key(statement.table),
 		timing: strings.ToUpper(strings.TrimSpace(node.Timing)),
 		event:  strings.ToUpper(strings.TrimSpace(node.Event)),
 	}
@@ -162,13 +165,13 @@ func groupOf(statement triggerStatement) triggerGroup {
 // followed returns statements with each trigger after the trigger of its
 // group it follows, where that one is among them, and in their own order
 // otherwise.
-func followed(statements []triggerStatement) []triggerStatement {
+func followed(statements []triggerStatement, key func(string) string) []triggerStatement {
 	pending := slices.Clone(statements)
 	ordered := make([]triggerStatement, 0, len(statements))
 	for len(pending) > 0 {
 		next := 0
 		for index, statement := range pending {
-			if !waits(statement, pending) {
+			if !waits(statement, pending, key) {
 				next = index
 				break
 			}
@@ -181,14 +184,14 @@ func followed(statements []triggerStatement) []triggerStatement {
 
 // waits reports whether statement creates a trigger that follows one pending
 // creates.
-func waits(statement triggerStatement, pending []triggerStatement) bool {
+func waits(statement triggerStatement, pending []triggerStatement, key func(string) string) bool {
 	node, ok := statement.node.(*ast.CreateTriggerNode)
 	if !ok || strings.TrimSpace(node.Follows) == "" {
 		return false
 	}
 	return slices.ContainsFunc(pending, func(other triggerStatement) bool {
 		created, ok := other.node.(*ast.CreateTriggerNode)
-		return ok && created != node && groupOf(other) == groupOf(statement) &&
+		return ok && created != node && groupOf(other, key) == groupOf(statement, key) &&
 			triggerNameKey(created.Name) == triggerNameKey(node.Follows)
 	})
 }

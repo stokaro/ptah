@@ -12,7 +12,7 @@ import (
 // function on MySQL or MariaDB, in any letter case, among them functions only
 // one engine has and the ones whose help topic carries the word FUNCTION.
 func TestNativeFunction_HappyPath(t *testing.T) {
-	for _, name := range []string{"abs", "ABS", " lower ", "if", "replace", "json_extract", "nextval", "uuid_to_bin", "group_concat"} {
+	for _, name := range []string{"abs", "ABS", " lower ", "if", "replace", "json_extract", "nextval", "uuid_to_bin", "group_concat", "VEC_FromText", "vec_distance_cosine", "kdf"} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(mysqlroutine.NativeFunction(name), qt.IsTrue)
