@@ -6,8 +6,62 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/sqlbatch"
 )
+
+// TestBatches cuts SQL Server scripts at GO: each batch is the text before a
+// separator line, with the count that line writes, and the separator line
+// belongs to no batch. A GO in a comment ends nothing, an empty separator
+// leaves the script whole, and an empty script has no batch.
+func TestBatches(t *testing.T) {
+	tests := []struct {
+		name      string
+		text      string
+		separator string
+		want      []sqlbatch.Batch
+	}{
+		{
+			name:      "two batches",
+			text:      "SELECT 1\nGO\nSELECT 2\n",
+			separator: "GO",
+			want:      []sqlbatch.Batch{{Start: 0, End: 9, Count: 1}, {Start: 12, End: 21, Count: 1}},
+		},
+		{
+			name:      "a repeated batch and nothing after it",
+			text:      "SELECT 1\nGO 2\n",
+			separator: "GO",
+			want:      []sqlbatch.Batch{{Start: 0, End: 9, Count: 2}},
+		},
+		{
+			name:      "a GO in a comment",
+			text:      "SELECT 1\n/*\nGO\n*/\nSELECT 2",
+			separator: "GO",
+			want:      []sqlbatch.Batch{{Start: 0, End: 26, Count: 1}},
+		},
+		{
+			name:      "no separator",
+			text:      "SELECT 1\nGO\n",
+			separator: "",
+			want:      []sqlbatch.Batch{{Start: 0, End: 12, Count: 1}},
+		},
+		{
+			name:      "an empty script",
+			text:      "",
+			separator: "GO",
+			want:      nil,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := sqlbatch.Batches(test.text, dialectlexer.Options("sqlserver"), test.separator)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
 
 // TestSeparatorAt_HappyPath reads a GO that stands alone on its line, with
 // the count written after it, or 1.

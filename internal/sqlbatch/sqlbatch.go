@@ -12,7 +12,55 @@ package sqlbatch
 import (
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/lexer"
 )
+
+// Batch is text[Start:End], one batch of a script, which runs Count times: a
+// separator line with a count repeats the batch, and a count of 0 discards
+// it.
+type Batch struct {
+	Start, End, Count int
+}
+
+// Batches returns the batches of text, which separator ends where it stands
+// alone on its line (see [SeparatorAt]), with text lexed under options so a
+// separator word inside a string or a comment ends nothing. The rest of the
+// separator's line belongs to no batch. An empty separator returns text as one
+// batch, and empty text returns none.
+//
+// The statement splitter of core/sqlutil sends each batch it returns as
+// pieces, and the migration and SQL linters read a RETURN or a GOTO against
+// the same batches, so the three agree on where a batch ends.
+func Batches(text string, options lexer.Options, separator string) []Batch {
+	var batches []Batch
+	start := 0
+	skipping := false
+	lexr := lexer.NewLexerWithOptions(text, options)
+	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
+		if skipping {
+			if (token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment) && strings.ContainsAny(token.Value, "\r\n") {
+				skipping = false
+				start = token.End
+			}
+			continue
+		}
+		if separator == "" || !token.MatchIdentifierValue(separator) {
+			continue
+		}
+		count, ok := SeparatorAt(text, token.Start, token.End)
+		if !ok {
+			continue
+		}
+		batches = append(batches, Batch{Start: start, End: token.Start, Count: count})
+		skipping = true
+		start = len(text)
+	}
+	if start < len(text) {
+		batches = append(batches, Batch{Start: start, End: len(text), Count: 1})
+	}
+	return batches
+}
 
 // SeparatorAt reports whether the separator word at input[start:end] stands
 // alone on its line, and returns the repeat count written after it, or 1 when

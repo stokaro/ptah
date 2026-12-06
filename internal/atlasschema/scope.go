@@ -181,23 +181,33 @@ func pairedSelection(
 	scope atlasfilter.Scope,
 	current *catalog.Database,
 	desired *schemamodel.Database,
-) (atlasfilter.Scope, *schemamodel.Database, error) {
+) (paired, error) {
 	if len(scope.Schemas) == 0 && len(scope.Include) == 0 && len(scope.Exclude) == 0 {
-		return scope, desired, nil
+		return paired{scope: scope, desired: desired, identifiers: identifier.ForDialect(target.Info.Dialect)}, nil
 	}
 	pairing, err := target.Pairing(ctx, scope.Schemas, desired, current)
 	if err != nil {
-		return atlasfilter.Scope{}, nil, fmt.Errorf("apply the selection: %w", err)
+		return paired{}, fmt.Errorf("apply the selection: %w", err)
 	}
 	if pairing.Exact() {
-		return scope, desired, nil
+		return paired{scope: scope, desired: desired, identifiers: pairing.Identifiers()}, nil
 	}
 	schemas, respelled, err := pairing.Selection(scope.Schemas, desired, current)
 	if err != nil {
-		return atlasfilter.Scope{}, nil, fmt.Errorf("apply the selection: %w", err)
+		return paired{}, fmt.Errorf("apply the selection: %w", err)
 	}
 	scope.Schemas = schemas
-	return scope, respelled, nil
+	return paired{scope: scope, desired: respelled, identifiers: pairing.Identifiers()}, nil
+}
+
+// paired is a scope and a desired state [pairedSelection] paired with a
+// target, and identifiers, the rules the pairing compared names under. The
+// scope's bindings are captured under them; see
+// [schemascope.Pairing.Identifiers].
+type paired struct {
+	scope       atlasfilter.Scope
+	desired     *schemamodel.Database
+	identifiers identifier.Semantics
 }
 
 // scopeGeneratedSide filters one generated-schema comparison side. Positive
@@ -449,12 +459,21 @@ func dialectDefaultSchema(dialect string) string {
 // scopeBindings captures, for a scope that selects anything, the tables the
 // standalone feature objects on sides bind, so the selection keeps or leaves
 // out each whole and refuses one it would split. A scope selecting nothing
-// needs none.
-func scopeBindings(ctx context.Context, runtime any, dialect string, scope atlasfilter.Scope, sides ...featureselect.Side) (featureselect.Bindings, error) {
+// needs none. semantics are the identifier rules of the connection: under
+// them one object on two sides is one record, and the scope matches the table
+// an object names to a table of a side.
+func scopeBindings(
+	ctx context.Context,
+	runtime any,
+	dialect string,
+	semantics identifier.Semantics,
+	scope atlasfilter.Scope,
+	sides ...featureselect.Side,
+) (featureselect.Bindings, error) {
 	if !scope.Positive() && len(scope.Exclude) == 0 {
 		return featureselect.Bindings{}, nil
 	}
-	bindings, err := featureselect.CaptureBindings(ctx, featureselect.RelationsOf(runtime), dialect, identifier.ForDialect(dialect), sides...)
+	bindings, err := featureselect.CaptureBindings(ctx, featureselect.RelationsOf(runtime), dialect, semantics, sides...)
 	if err != nil {
 		return featureselect.Bindings{}, fmt.Errorf("capture the tables feature objects bind: %w", err)
 	}
