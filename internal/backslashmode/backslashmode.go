@@ -17,6 +17,10 @@
 // read it with the dialect's default rule. Each reads one statement at a
 // time, so a wrong token boundary inside it can misjudge that statement only:
 // it can neither hide a statement boundary nor invent one.
+//
+// [ForLater] also drops the one other key the connector reads off the server
+// for the text it renders, [capability.UncheckedFunctionDataAccess], because
+// text written for later is written for a server nobody knows yet.
 package backslashmode
 
 import (
@@ -38,13 +42,16 @@ func Escapes(dialectEscapes bool, caps capability.Capabilities) bool {
 // ForLater returns caps for text Ptah writes for a session it does not know
 // yet: a migration file, a saved plan, the statements a diff prints. Such text
 // is written for the default sql_mode, whatever the session that planned it
-// reads, so caps loses [capability.NoBackslashEscapes]. caps itself is not
-// changed.
+// reads, so caps loses [capability.NoBackslashEscapes]. It is written for a
+// server whose binary-log settings are not known either, so caps loses
+// [capability.UncheckedFunctionDataAccess] too: a NOT DETERMINISTIC function
+// with CONTAINS SQL or MODIFIES SQL DATA is written READS SQL DATA, which
+// every server accepts. caps itself is not changed.
 func ForLater(caps capability.Capabilities) capability.Capabilities {
-	if !caps.Has(capability.NoBackslashEscapes) {
+	if !caps.Has(capability.NoBackslashEscapes) && !caps.Has(capability.UncheckedFunctionDataAccess) {
 		return caps
 	}
-	return caps.With(capability.NoBackslashEscapes, false)
+	return caps.With(capability.NoBackslashEscapes, false).With(capability.UncheckedFunctionDataAccess, false)
 }
 
 // ReadDifferently reports whether statements written for a session with the

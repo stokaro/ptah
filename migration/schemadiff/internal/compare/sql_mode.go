@@ -57,7 +57,7 @@ func withHeldRoutineState(declared schemamodel.Function, held catalog.Function) 
 	if strings.TrimSpace(declared.DataAccess) == "" &&
 		strings.EqualFold(strings.TrimSpace(declared.Volatility), strings.TrimSpace(held.Volatility)) &&
 		strings.EqualFold(strings.TrimSpace(declared.Kind), strings.TrimSpace(held.Kind)) {
-		declared.DataAccess = mysqlroutine.KeptDataAccess(declared.Kind, declared.Volatility, held.DataAccess)
+		declared.DataAccess = mysqlroutine.KeptDataAccess(declared.Volatility, held.DataAccess)
 	}
 	return declared
 }

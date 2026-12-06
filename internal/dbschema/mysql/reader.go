@@ -1331,7 +1331,7 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		fn.Returns = mysqlroutine.NormalizeType(returns.String)
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
-		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Kind, fn.Volatility, sqlDataAccess)
+		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Volatility, sqlDataAccess)
 		// The server runs the body under the mode it was created with, so a
 		// routine created again under another mode is another program.
 		fn.SQLMode = new(sqlmode.Held(storedMode))

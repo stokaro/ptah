@@ -244,7 +244,8 @@ func compareReportingUndecidedAdditions(
 	)
 
 	// Compare PostgreSQL functions (PostgreSQL-specific feature)
-	compare.FunctionsWithSemantics(desired, database, diff, opts.Dialect, identifierSemantics, opts.RoutineArguments, rules.Routines)
+	compare.FunctionsWithSemantics(desired, database, diff, opts.Dialect, identifierSemantics, opts.RoutineArguments, rules.Routines,
+		routineCapabilities(caps, opts))
 	if err := attachRoutineChanges(diff, desired, database, comparisonChanges(featureResult), identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -966,4 +967,15 @@ func loweringSemantics(opts *config.CompareOptions) identifier.Semantics {
 		return identifier.ForDialect(opts.Dialect)
 	}
 	return opts.IdentifierSemantics.Normalize(opts.Dialect)
+}
+
+// routineCapabilities is caps for the routine comparison. A plan written for
+// later is written for a server nobody knows yet, so the comparison drops what
+// only the connected server accepts, as the renderer of such a plan does; see
+// [config.CompareOptions.PlansForConnectedServer].
+func routineCapabilities(caps capability.Capabilities, opts *config.CompareOptions) capability.Capabilities {
+	if opts.PlansForConnectedServer {
+		return caps
+	}
+	return caps.With(capability.UncheckedFunctionDataAccess, false)
 }

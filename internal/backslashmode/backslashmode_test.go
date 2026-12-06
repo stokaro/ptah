@@ -24,6 +24,21 @@ func TestForLater(t *testing.T) {
 	c.Assert(backslashmode.ForLater(defaultMode).Equal(defaultMode), qt.IsTrue)
 }
 
+// Text written for later is written for a server whose binary-log settings
+// are not known, so it loses the key that says the connected server accepts
+// every data access of a NOT DETERMINISTIC function.
+func TestForLater_DropsTheServersFunctionDataAccess(t *testing.T) {
+	c := qt.New(t)
+	accepting := nbe.With(capability.UncheckedFunctionDataAccess, true)
+
+	later := backslashmode.ForLater(accepting)
+
+	c.Assert(later.Has(capability.UncheckedFunctionDataAccess), qt.IsFalse)
+	c.Assert(later.Equal(defaultMode), qt.IsTrue)
+	c.Assert(accepting.Has(capability.UncheckedFunctionDataAccess), qt.IsTrue)
+	c.Assert(backslashmode.ForLater(defaultMode.With(capability.UncheckedFunctionDataAccess, true)).Equal(defaultMode), qt.IsTrue)
+}
+
 // Statements are read differently only where the modes disagree and a
 // statement holds a backslash.
 func TestReadDifferently(t *testing.T) {
