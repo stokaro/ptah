@@ -163,9 +163,9 @@ func TestQueryLexicalDollars_HappyPath(t *testing.T) {
 		c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.QueryLexicalDollarsFeature)
 		c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
 	})
-	t.Run("the SDK speaks contract 26.1", func(t *testing.T) {
+	t.Run("the SDK speaks at least contract 26.1", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(provider.ContractString(provider.Contract()), qt.Equals, "26.1")
+		c.Assert(provider.CheckContract(provider.Contract(), &protocol.ContractVersion{Major: 26, Minor: 1}), qt.IsNil)
 	})
 }
 

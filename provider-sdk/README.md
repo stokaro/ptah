@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.1. Each released SDK speaks one contract:
+speaks contract 26.2. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -1035,6 +1035,8 @@ how a provider takes part in reading it. A target has exactly one mode.
   parses the document with the shared grammar. Under `source.sql-table-clauses`
   it sends the clauses of CREATE TABLE the engine claims to `DecodeSource` as
   `SQL` fragments; see [SQL table clauses](#sql-table-clauses).
+  Under `source.sql-statements` it sends the top-level declarations the engine
+  claims. [SQL statement claims](#sql-statement-claims) describe those fragments.
 - `DOCUMENT` is for a dialect whose grammar the shared one cannot read, such as
   YQL. The provider reads every SQL document of the engine in full through
   `ReadSQLSchema`, and the host does not lex or parse the text. The engine
@@ -1042,8 +1044,8 @@ how a provider takes part in reading it. A target has exactly one mode.
   `header_kinds` lists the kinds a `ptah:not-described` header of such a
   document may name.
 
-`FRAGMENTS` declares neither the feature nor header kinds. The SDK refuses a
-description that names the feature without `DOCUMENT`, `DOCUMENT` without the
+`FRAGMENTS` declares neither the document reader nor header kinds. The SDK
+refuses a description that names the feature without `DOCUMENT`, `DOCUMENT` without the
 feature, a feature no engine uses, an unknown or duplicate header kind, and
 table-clause claims in `DOCUMENT`.
 
@@ -1159,6 +1161,23 @@ without a trace. A refused load carries no facets. The host normalizes each
 facet with its owner and places it where a YAML source places it. Without the
 feature a provider cannot say a facet, and reports the construct that needs one
 as `UNSUPPORTED`.
+
+### SQL statement claims
+
+An engine that shares the host's SQL grammar can claim a top-level declaration
+such as `CREATE MACRO`. Contract 26.2 introduces the two-way feature
+`source.sql-statements`. The provider and engine list it
+beside `source.decode`. A claim names its opening words, a unique selector,
+and the desired models it declares. The host claims only statements in a
+document that targets this engine. It captures each statement and passes its
+original text and position to `DecodeSource` with the negotiated claim.
+
+A fragment has no binding or inherited attributes. Its decoded values are
+standalone objects of the claimed models. A decoded statement supplies at
+least one such object. The host reserves the shared grammar's declaration
+heads so a claim cannot replace its reading of common DDL. A document carries
+the full declaration of each claimed model for its target, including the
+absence of its objects. An older host negotiates the claims away.
 
 ### SQL table clauses
 

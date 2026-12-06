@@ -57,6 +57,9 @@ func ValidateSourceRequest(description *protocol.Description, request *protocol.
 		if err := validateSQLTableClauseFragments(description, request.GetEngine(), document, kinds); err != nil {
 			return err
 		}
+		if err := validateSQLStatementFragments(description, request.GetEngine(), document, kinds); err != nil {
+			return err
+		}
 		if err := validateSourceLimits(description, request.GetEngine(), document); err != nil {
 			return err
 		}
@@ -126,6 +129,9 @@ func ValidateDecodedSourceReply(description *protocol.Description, request *prot
 			if decoded.GetId() != fragment.GetId() {
 				return sourceError("decoded fragment changed identity or order")
 			}
+			if fragment.GetSqlStatement() != nil && len(decoded.GetValues()) == 0 {
+				return sourceError("a decoded SQL statement has no object")
+			}
 			for _, value := range decoded.GetValues() {
 				id := value.GetValue().GetId()
 				if id == "" || ids[id] {
@@ -185,6 +191,11 @@ func validateSourceModelValue(
 	case fragment.GetSqlTableClause() != nil:
 		if err := validateSQLTableClauseValue(document, fragment, value); err != nil {
 			return err
+		}
+	case fragment.GetSqlStatement() != nil:
+		if value.GetPlacement() != protocol.SourceModelValue_NATIVE_OBJECT ||
+			!slices.Contains(fragment.GetSqlStatement().GetModels(), envelope.GetKind()) {
+			return sourceError("SQL statement value must be a standalone object of a claimed model")
 		}
 	case document.GetFormat() == protocol.SourceDocument_YAML && !slices.Contains(fragment.GetYamlKey().GetModels(), envelope.GetKind()):
 		return sourceError("decoded YAML value is outside its key claim")
