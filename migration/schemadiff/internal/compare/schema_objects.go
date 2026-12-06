@@ -1051,8 +1051,10 @@ func materializedViewDefinitions(
 	return viewDiff
 }
 
-// schemaObjectBodiesEqual reports whether a declared view or materialized view
-// body and the one a catalog read back mean the same thing.
+// normalizedBodiesEqual reports whether a declared view or materialized view
+// body and the one a catalog read back mean the same thing. Both are bodies
+// [normalizeSQLBody] has read, so a caller that asks several questions of
+// one body reads it once.
 //
 // The first comparison is the strict one. The second removes the qualifiers a
 // server adds on its own: the object's own schema in front of a relation, and
@@ -1063,14 +1065,7 @@ func materializedViewDefinitions(
 //
 // "The declaration qualifies a relation" is asked of relation positions only.
 // A column prefix -- `u.id` for an alias, `users.id` for a table -- is not a
-// schema, and reading it as one made an unchanged declaration report drift.
-func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchema string) bool {
-	return normalizedBodiesEqual(normalizeSQLBody(generatedBody, dialect), normalizeSQLBody(databaseBody, dialect), dialect, databaseSchema)
-}
-
-// normalizedBodiesEqual is [schemaObjectBodiesEqual] of two bodies
-// [normalizeSQLBody] has read, so a caller that asks several questions of
-// one body reads it once.
+// schema; read as one, an unchanged declaration reports drift.
 func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
 	if canonical == canonicalizeNormalizedSQLBody(held, dialect) {
@@ -1103,7 +1098,7 @@ type declaredBodies struct {
 	rules   schemacomparison.Views
 }
 
-// declaredBodyEqual is [schemaObjectBodiesEqual], and failing that the same
+// declaredBodyEqual is [normalizedBodiesEqual], and failing that the same
 // question with each `*` of a single-relation declaration replaced by the
 // relation's declared columns; see expandSelectStar. The text as written is
 // asked first, so a server that keeps the star, as SQL Server does, never
