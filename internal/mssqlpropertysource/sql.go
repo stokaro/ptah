@@ -40,7 +40,7 @@ const addPattern = "add-extended-property"
 // literal with or without N. A call that passes an argument by position, a
 // value that is not a string, no value, or an address the owner does not model
 // is refused: the owner holds properties on the database, a schema, a table
-// and a column of a table, and writes each value back as an N'' literal.
+// and a column of a table, and writes each value back as an N'...' literal.
 func SQL() sqlext.Extension {
 	return sqlext.Extension{Owner: mssqlproperty.Owner, Targets: []string{platform.SQLServer}, Kinds: []schemaext.Kind{mssqlproperty.Kind},
 		Patterns: []sqlext.Pattern{
@@ -264,4 +264,3 @@ func (t *tokens) literal(name string) (argument, error) {
 	t.pos++
 	return argument{text: strings.ReplaceAll(token.Value[1:len(token.Value)-1], "''", "'"), offset: at}, nil
 }
-
