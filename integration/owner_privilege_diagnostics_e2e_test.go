@@ -31,9 +31,11 @@ func writeOwnerSchema(c *qt.C, roles connectingRoles, body string) string {
 	return ownerFixtureFile{extension: "sql", body: body}.write(c, roles, "")
 }
 
-// grantsToOwner matches a planned GRANT to the fixture's owner.
+// grantsToOwner matches a planned GRANT to the fixture's owner. A planned
+// statement starts its own line; the pattern is anchored there so that an
+// UNMANAGED line, which may quote a GRANT as advice, does not match.
 func grantsToOwner(roles connectingRoles) string {
-	return `(?s).*GRANT [^;]* TO "?` + regexp.QuoteMeta(roles.owner) + `"?.*`
+	return `(?ms).*^GRANT [^;\n]* TO "?` + regexp.QuoteMeta(roles.owner) + `"?;.*`
 }
 
 // TestSchemaApplyReportsAnOwnersUnmanagedPrivilegesE2E is an owner missing
