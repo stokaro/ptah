@@ -173,6 +173,11 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 			want:   []string{"BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
 		},
 		{
+			name:   "a stray semicolon after a DECLARE stays in its piece",
+			script: "DECLARE @n int = 7;;\nSELECT @n;\n",
+			want:   []string{"DECLARE @n int = 7;;\nSELECT @n"},
+		},
+		{
 			name:   "a GO line ends the piece",
 			script: "DECLARE @n int = 1;\nSELECT @n;\nGO\nSELECT 2;\nSELECT 3;\n",
 			want:   []string{"DECLARE @n int = 1;\nSELECT @n", "SELECT 2", "SELECT 3"},
