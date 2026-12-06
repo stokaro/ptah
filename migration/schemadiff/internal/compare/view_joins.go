@@ -44,16 +44,16 @@ import (
 //     select t.id from t left join u on t.id = u.id where t.id is null.
 //     Where the select list names another expression after a column of the
 //     list, a GROUP BY, HAVING or ORDER BY that reads the name may read the
-//     alias instead, and the list is not read; see [aliasShadowsColumn].
+//     alias instead, and the list is not read; see [aliasShadowsColumn];
+//   - an equality of two columns a relation qualifies is written with the
+//     lower column first, as it reads the same either way round; see
+//     [equalityInOrder].
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
 // read only where the left side is one relation: after a join, the column is
 // that of whichever relation on the left holds it, which a view body does not
-// say. A RIGHT JOIN with a USING list reads as MariaDB stores it, t.a = u.a
-// in the order the declaration names the relations; MySQL writes u.a = t.a.
-// Such a declaration still compares as another body on MySQL
-// (stokaro/ptah#7042).
+// say (stokaro/ptah#7042).
 //
 // It answers the [joinedColumns] of the USING lists it folds too; nil where
 // it folds none.
@@ -123,6 +123,7 @@ var joinFolds = []func(body string, tokens []lexer.Token, index int) (string, bo
 	fromWithoutParentheses,
 	commaAsJoin,
 	rightJoinAsLeft,
+	equalityInOrder,
 }
 
 // foldOneJoin applies the first step of [foldViewJoins] that reaches a token
@@ -722,4 +723,51 @@ func isName(tokens []lexer.Token, index int) bool {
 // isOperator reports whether the token at index is the operator value.
 func isOperator(tokens []lexer.Token, index int, value string) bool {
 	return index >= 0 && index < len(tokens) && tokens[index].MatchOperatorValue(value)
+}
+
+// equalityInOrder is body with the two columns of the equality at index
+// written the lower first, compared in lower case, where each is a column a
+// relation qualifies and the words around them bind looser than the
+// comparison. An equality reads the same either way round, and the servers
+// write the one a RIGHT JOIN with a USING list joins on in opposite orders:
+// MySQL 26.10 stores `t RIGHT JOIN u USING (id)` as u left join t on u.id =
+// t.id, and MariaDB 12.3 as u left join t on t.id = u.id, which is the order
+// the USING fold writes.
+func equalityInOrder(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "=") || !qualifiedColumnAt(tokens, index-3) || !qualifiedColumnAt(tokens, index+1) {
+		return body, false
+	}
+	if !opensComparison(tokens, index-4) || !closesComparison(tokens, index+4) {
+		return body, false
+	}
+	leftStart, leftEnd := tokens[index-3].Start, tokens[index-1].End
+	rightStart, rightEnd := tokens[index+1].Start, tokens[index+3].End
+	left, right := body[leftStart:leftEnd], body[rightStart:rightEnd]
+	if strings.ToLower(left) <= strings.ToLower(right) {
+		return body, false
+	}
+	return body[:leftStart] + right + body[leftEnd:rightStart] + left + body[rightEnd:], true
+}
+
+// qualifiedColumnAt reports whether the tokens from index are a name, a dot
+// and a name.
+func qualifiedColumnAt(tokens []lexer.Token, index int) bool {
+	return isName(tokens, index) && isOperator(tokens, index+1, ".") && isName(tokens, index+2)
+}
+
+// opensComparison reports whether the token at index, in front of a
+// comparison, binds looser than it: the start of the body, an opening
+// parenthesis, or a word that starts or joins a condition. NOT is not one,
+// since HIGH_NOT_PRECEDENCE makes it bind tighter.
+func opensComparison(tokens []lexer.Token, index int) bool {
+	return index < 0 || isOperator(tokens, index, "(") || isWord(tokens, index, "on", "and", "or", "xor", "where", "having", "when")
+}
+
+// closesComparison reports whether the token at index, after a comparison,
+// binds looser than it: the end of the body, a closing parenthesis, a comma,
+// or a word that joins a condition or starts the next clause or join.
+func closesComparison(tokens []lexer.Token, index int) bool {
+	return index >= len(tokens) || isOperator(tokens, index, ")") || isOperator(tokens, index, ",") ||
+		isWord(tokens, index, "and", "or", "xor", "then", "where", "group", "order", "limit", "having", "union", "except",
+			"intersect", "window", "join", "left", "right", "inner", "cross", "straight_join", "natural")
 }

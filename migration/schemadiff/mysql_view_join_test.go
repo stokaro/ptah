@@ -92,6 +92,22 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 			held:     "select `u`.`id` AS `id` from (`u` left join `t` on(`t`.`id` = `u`.`id`)) where `u`.`id` > 1 group by `u`.`id`",
 		},
 		{
+			name: "mysql a right join with a USING list, whose equality MySQL writes with the right relation first", dialect: "mysql",
+			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id)",
+			held:     "select `t`.`id` AS `id` from (`u` left join `t` on((`u`.`id` = `t`.`id`)))",
+		},
+		{
+			name: "mysql a right join's USING column named without its relation", dialect: "mysql",
+			declared: "SELECT id FROM t RIGHT OUTER JOIN u USING (id)",
+			held:     "select `u`.`id` AS `id` from (`u` left join `t` on((`u`.`id` = `t`.`id`)))",
+		},
+		{
+			name: "mysql a right join's USING column in a condition and a grouping", dialect: "mysql",
+			declared: "SELECT id FROM t RIGHT JOIN u USING (id) WHERE id > 1 GROUP BY id",
+			held: "select `u`.`id` AS `id` from (`u` left join `t` on((`u`.`id` = `t`.`id`))) where (`u`.`id` > 1) " +
+				"group by `u`.`id`",
+		},
+		{
 			name: "a subquery that joins", dialect: "mysql",
 			declared: "SELECT s.a FROM (SELECT t.id AS a FROM t JOIN u ON u.id = t.id) s",
 			held:     "select `s`.`a` AS `a` from (select `t`.`id` AS `a` from (`t` join `u` on((`u`.`id` = `t`.`id`)))) `s`",
@@ -177,9 +193,19 @@ func TestMySQLViewJoin_KeepsDifferentQueries(t *testing.T) {
 			held:     "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id`))",
 		},
 		{
-			name: "a right join with a USING list, whose equality MySQL writes the other way round", dialect: "mysql",
-			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id)",
-			held:     "select `t`.`id` AS `id` from (`u` left join `t` on((`u`.`id` = `t`.`id`)))",
+			name: "an equality of other columns written the other way round", dialect: "mysql",
+			declared: "SELECT t.id FROM t JOIN u ON t.id = u.a",
+			held:     "select `t`.`id` AS `id` from (`t` join `u` on((`u`.`id` = `t`.`a`)))",
+		},
+		{
+			name: "an equality whose right column an addition reads", dialect: "mariadb",
+			declared: "SELECT t.id FROM t JOIN u ON u.id = t.id + 1",
+			held:     "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`id` = `u`.`id` + 1))",
+		},
+		{
+			name: "an equality whose left column an addition reads", dialect: "mariadb",
+			declared: "SELECT t.id FROM t JOIN u ON t.a + u.id = t.id",
+			held:     "select `t`.`id` AS `id` from (`t` join `u` on(`t`.`a` + `t`.`id` = `u`.`id`))",
 		},
 		{
 			name: "a left join's USING column named without its relation against the right relation's", dialect: "mysql",
