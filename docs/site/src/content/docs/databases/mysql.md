@@ -1433,6 +1433,25 @@ way the server stores it:
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
+A `USING` list after another join is stored the same way, with the column of
+the one table on the left that gives it: the table that alone holds it, or the
+table an earlier `USING` list takes it from, the left one, or the right one of
+a `RIGHT JOIN`. So `t JOIN u USING (id) JOIN w USING (id)` is stored with
+`t.id = w.id`, and `t JOIN u USING (a) JOIN w USING (b)`, where only `u`
+holds `b`, with `u.b = w.b`. A column of the list that the query names
+without a table is the column the last list gives: in
+`SELECT id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)` it is `w.id`.
+The view body does not say which table holds a column, so a comparison reads
+it from the tables the schema declares.
+
+Both servers store every column of a view body with its table, and a
+comparison keeps a table the declaration writes in front of a column. Where
+the declaration writes a column with its table in one place and without it in
+another, as a common table expression or a subquery beside the outer query
+does, a comparison writes each column without a table with the declared table
+that holds it, read the way the server reads it: a table of the column's own
+query block, or failing that of the block around it.
+
 The server stores some expressions in a spelling of its own too, and a
 comparison reads each the way the server stores it:
 
@@ -1459,17 +1478,11 @@ comparison reads each the way the server stores it:
 These declarations still compare as another body, so the view is replaced on
 every apply:
 
-- A `USING` list after another join, as in
-  `t JOIN u USING (id) JOIN w USING (id)`. The server qualifies the column
-  with whichever table on the left holds it, and the view body does not say
-  which one that is (stokaro/ptah#7042).
-- A column of a `USING` list that another query block reads without a table:
-  a later `UNION` branch or a subquery, as in
-  `SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM u`, a
-  correlated subquery, and an `ORDER BY id` of the whole union, which both
-  servers store without a table. The comparison keeps the table in front of
-  such a column across the whole body, not only in the query block that
-  joins (stokaro/ptah#7042).
+- A `USING` list after another join, or a column written without its table
+  next to one written with it, where a table the view reads is not declared
+  in the schema, or the column belongs to a common table expression or to a
+  derived table without a column list. Then the comparison cannot say which
+  table holds the column.
 - A select list that names another expression after a column of the `USING`
   list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
   `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There

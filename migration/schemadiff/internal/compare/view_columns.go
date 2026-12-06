@@ -30,6 +30,10 @@ import (
 // database without an alias are not; or the select list of the block gives an
 // expression the same name, which GROUP BY, HAVING or ORDER BY may read
 // instead.
+//
+// Each USING list is written as the ON condition the server stores, which
+// after another join names the column of the relation on the left that gives
+// it; see [queryBlocks.joinUsing].
 func qualifyViewColumns(body, dialect string, columns relationColumns) string {
 	if columns == nil || !comparisonOf(dialect).ViewExpressionsRewritten {
 		return body

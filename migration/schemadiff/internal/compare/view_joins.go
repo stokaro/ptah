@@ -52,9 +52,10 @@ import (
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
-// read only where the left side is one relation: after a join, the column is
-// that of whichever relation on the left holds it, which a view body does not
-// say (stokaro/ptah#7042).
+// read here only where the left side is one relation: after a join, the
+// column is that of whichever relation on the left holds it, which a view
+// body does not say. The comparison that knows the declared columns reads it
+// ([qualifyViewColumns]).
 //
 // It answers the [joinedColumns] of the USING lists it folds too; nil where
 // it folds none.
