@@ -3,6 +3,7 @@ package schemasource_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -90,10 +91,7 @@ var helperModes = map[string]func(){
 	},
 	"orphan": func() {
 		startSurvivor(os.Stdout, os.Stderr)
-		exitHelper(0)
-	},
-	"orphan-detached": func() {
-		startSurvivor(nil, nil)
+		time.Sleep(30 * time.Second)
 		exitHelper(0)
 	},
 	"orphan-detached-sql": func() {
@@ -102,17 +100,15 @@ var helperModes = map[string]func(){
 		exitHelper(0)
 	},
 	"survivor": func() {
-		_ = os.WriteFile(
-			os.Getenv("SCHEMASOURCE_STARTED_FILE"),
-			[]byte("started"),
-			0o600,
-		)
-		time.Sleep(750 * time.Millisecond)
-		_ = os.WriteFile(
-			os.Getenv("SCHEMASOURCE_SURVIVOR_FILE"),
-			[]byte("survived"),
-			0o600,
-		)
+		lifeline, err := net.Dial("tcp", os.Getenv("SCHEMASOURCE_LIFELINE"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			exitHelper(7)
+		}
+		// The test never writes to the lifeline, so the read returns only
+		// once the test has closed its end. Until then the survivor ends
+		// only when something kills it.
+		_, _ = lifeline.Read(make([]byte, 1))
 		exitHelper(0)
 	},
 }
@@ -141,6 +137,10 @@ CREATE INDEX "idx_posts_user_id" ON "posts" ("user_id");
 `)
 }
 
+// startSurvivor starts a descendant of this helper and returns once the test
+// holds the descendant's lifeline, which the test announces by writing the
+// started file. It waits with no deadline of its own, which a loaded machine
+// could outrun; a survivor that exits before the test holds it is reported.
 func startSurvivor(stdout, stderr *os.File) {
 	child := exec.Command(os.Args[0], "-test.run=TestHelperProcess") // #nosec G204 G702 -- test fixture re-executing this test binary
 	child.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "SCHEMASOURCE_HELPER_MODE=survivor")
@@ -150,18 +150,20 @@ func startSurvivor(stdout, stderr *os.File) {
 		fmt.Fprintln(os.Stderr, err)
 		exitHelper(5)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	exited := make(chan error, 1)
+	go func() { exited <- child.Wait() }()
 	for {
 		if _, err := os.Stat( // #nosec G703 -- test fixture path supplied by the parent test process
 			os.Getenv("SCHEMASOURCE_STARTED_FILE"),
 		); err == nil {
 			return
 		}
-		if time.Now().After(deadline) {
-			fmt.Fprintln(os.Stderr, "survivor did not start")
+		select {
+		case err := <-exited:
+			fmt.Fprintln(os.Stderr, "survivor exited before the test held it:", err)
 			exitHelper(6)
+		case <-time.After(10 * time.Millisecond):
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
