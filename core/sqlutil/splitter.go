@@ -132,9 +132,10 @@ func SplitSQLStatements(sql string) []string {
 // them included. A MERGE keeps the semicolon that ends it, which the server
 // requires. Statements with no semicolon between them, such as `DECLARE @n int
 // = 1 SELECT @n`, stay in one piece, so a variable stays in scope. A
-// statement that needs the rest of its batch keeps it in its piece, semicolons
-// included: a DECLARE whose variable a later statement reads, a label, a GOTO
-// and a RETURN, alone or inside a block, an IF or a WHILE. CREATE
+// DECLARE, alone or inside a block, an IF or a WHILE, keeps the statements
+// after it in its piece, semicolons included, through the last one that reads
+// a variable, table variable or cursor it declares; the statements after that
+// reader are cut as any others. CREATE
 // PROCEDURE, FUNCTION, TRIGGER and VIEW, and CREATE SCHEMA, start a piece, since
 // each must open its batch. The body of a procedure, function or trigger ends
 // at the first semicolon after the END that closes its BEGIN ... END body; a

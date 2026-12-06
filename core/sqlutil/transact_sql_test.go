@@ -30,7 +30,7 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 		{
 			name:   "a DECLARE and the statement that reads the variable",
 			script: "DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1;",
-			want:   []string{"DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
+			want:   []string{"DECLARE @n int = 1\nINSERT INTO dbo.t VALUES (@n)", "SELECT 1"},
 		},
 		{
 			name:   "a statement and a procedure after it with no semicolon",
@@ -138,47 +138,74 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 	}
 }
 
-// TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope
-// pins the pieces a batch is sent as from a statement that needs the rest of
-// its batch: a DECLARE whose variable, table variable or cursor a later
-// statement reads, a label and a GOTO, which jump within the batch, and a
-// RETURN, which skips the rest of it. A DECLARE nothing later reads cuts
-// nothing, so a block that declares and reads its own variable stays a piece of
-// its own and a failure after it resumes after it.
-// sqlcmd runs each row as one batch on SQL Server 2022 and 2025; cut at the
-// semicolon after the DECLARE, the INSERT fails with Msg 137, and cut after
-// the RETURN, the statements after it run. The statements before the first
-// such statement are still sent one by one, and a GO line ends the piece.
-func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t *testing.T) {
+// TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders
+// pins the pieces a batch is sent as from a DECLARE: the piece runs through the
+// last statement that reads a variable, table variable or cursor it declares,
+// and the statements after that reader are sent one by one again. sqlcmd runs
+// each script on SQL Server 2025: cut at the semicolon after the DECLARE, the
+// statement that reads the variable fails with Msg 137; kept in the piece of
+// the DECLARE, an UPDATE of a column an ALTER TABLE in the same piece adds
+// fails with Msg 207, and a second DECLARE of the same name fails with Msg
+// 134. A RETURN, a GOTO and a label are cut as any other statement
+// (stokaro/ptah#7066).
+func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		script string
 		want   []string
 	}{
 		{
-			name:   "a DECLARE keeps the statements after it",
+			name:   "a DECLARE keeps the statement that reads it",
 			script: "CREATE TABLE dbo.log (msg nvarchar(100));\nDECLARE @m nvarchar(100) = N'declared';\nINSERT INTO dbo.log VALUES (@m);\n",
 			want:   []string{"CREATE TABLE dbo.log (msg nvarchar(100))", "DECLARE @m nvarchar(100) = N'declared';\nINSERT INTO dbo.log VALUES (@m)"},
 		},
 		{
-			name:   "a RETURN keeps the statements it skips",
-			script: "CREATE TABLE dbo.log (msg nvarchar(100));\nIF 1 = 1 RETURN;\nINSERT INTO dbo.log VALUES (N'after-return');\n",
-			want:   []string{"CREATE TABLE dbo.log (msg nvarchar(100))", "IF 1 = 1 RETURN;\nINSERT INTO dbo.log VALUES (N'after-return')"},
+			name:   "the statements after the last reader are cut",
+			script: "CREATE TABLE dbo.t (id int);\nDECLARE @n int = 1\nINSERT INTO dbo.t (id) VALUES (@n);\nALTER TABLE dbo.t ADD c int;\nUPDATE dbo.t SET c = 1;\n",
+			want:   []string{"CREATE TABLE dbo.t (id int)", "DECLARE @n int = 1\nINSERT INTO dbo.t (id) VALUES (@n)", "ALTER TABLE dbo.t ADD c int", "UPDATE dbo.t SET c = 1"},
 		},
 		{
-			name:   "a label keeps the GOTO that returns to it",
-			script: "SELECT 1;\nretry:\nINSERT INTO dbo.t VALUES (1);\nIF @@ROWCOUNT = 0 GOTO retry;\n",
-			want:   []string{"SELECT 1", "retry:\nINSERT INTO dbo.t VALUES (1);\nIF @@ROWCOUNT = 0 GOTO retry"},
+			name:   "a failing statement after the last reader is a piece of its own",
+			script: "CREATE TABLE dbo.t (id int);\nDECLARE @n int = 1\nINSERT INTO dbo.t (id) VALUES (@n);\nALTER TABLE dbo.t ADD c int;\nINSERT INTO dbo.t2 VALUES (1);\n",
+			want:   []string{"CREATE TABLE dbo.t (id int)", "DECLARE @n int = 1\nINSERT INTO dbo.t (id) VALUES (@n)", "ALTER TABLE dbo.t ADD c int", "INSERT INTO dbo.t2 VALUES (1)"},
 		},
 		{
-			name:   "a GOTO keeps the statements it jumps over",
-			script: "SELECT 1;\nIF 1 = 1 GOTO done;\nINSERT INTO dbo.t VALUES (1);\ndone:\nSELECT 2;\n",
-			want:   []string{"SELECT 1", "IF 1 = 1 GOTO done;\nINSERT INTO dbo.t VALUES (1);\ndone:\nSELECT 2"},
+			name:   "a statement between the DECLARE and its last reader stays in the piece",
+			script: "DECLARE @n int = 1;\nSELECT 2;\nSELECT @n;\nSELECT 3;\n",
+			want:   []string{"DECLARE @n int = 1;\nSELECT 2;\nSELECT @n", "SELECT 3"},
 		},
 		{
-			name:   "a DECLARE inside a block keeps the rest of the batch",
+			name:   "a reader that declares a name read further on extends the piece",
+			script: "DECLARE @a int = 1;\nDECLARE @b int = @a;\nSELECT 2;\nSELECT @b;\nSELECT 3;\n",
+			want:   []string{"DECLARE @a int = 1;\nDECLARE @b int = @a;\nSELECT 2;\nSELECT @b", "SELECT 3"},
+		},
+		{
+			name:   "every name of one DECLARE counts",
+			script: "DECLARE @a int = 1, @b int = 2;\nSELECT @b;\nSELECT 3;\n",
+			want:   []string{"DECLARE @a int = 1, @b int = 2;\nSELECT @b", "SELECT 3"},
+		},
+		{
+			name: "two blocks that declare the same name are two pieces",
+			script: "CREATE TABLE dbo.r (v int);\nBEGIN\n  DECLARE @x int = 1;\n  INSERT INTO dbo.r VALUES (@x);\nEND;\n" +
+				"BEGIN\n  DECLARE @x int = 2;\n  INSERT INTO dbo.r VALUES (@x);\nEND;\n",
+			want: []string{"CREATE TABLE dbo.r (v int)", "BEGIN\n  DECLARE @x int = 1;\n  INSERT INTO dbo.r VALUES (@x);\nEND",
+				"BEGIN\n  DECLARE @x int = 2;\n  INSERT INTO dbo.r VALUES (@x);\nEND"},
+		},
+		{
+			name:   "a DECLARE inside a block keeps the statement that reads it",
 			script: "BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1;\n",
-			want:   []string{"BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
+			want:   []string{"BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n)", "SELECT 1"},
+		},
+		{
+			name:   "the condition of an IF reads",
+			script: "DECLARE @n int = 1;\nIF @n = 1 PRINT 'one';\nSELECT 2;\n",
+			want:   []string{"DECLARE @n int = 1;\nIF @n = 1 PRINT 'one'", "SELECT 2"},
+		},
+		{
+			name:   "a RETURN is cut as any statement",
+			script: "CREATE TABLE dbo.t (id int);\nINSERT INTO dbo.t (id) VALUES (1);\nIF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;\nALTER TABLE dbo.t ADD c int;\nUPDATE dbo.t SET c = 0;\n",
+			want: []string{"CREATE TABLE dbo.t (id int)", "INSERT INTO dbo.t (id) VALUES (1)", "IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN",
+				"ALTER TABLE dbo.t ADD c int", "UPDATE dbo.t SET c = 0"},
 		},
 		{
 			name:   "a stray semicolon after a DECLARE stays in its piece",
@@ -187,8 +214,8 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 		},
 		{
 			name:   "a GO line ends the piece",
-			script: "DECLARE @n int = 1;\nSELECT @n;\nGO\nSELECT 2;\nSELECT 3;\n",
-			want:   []string{"DECLARE @n int = 1;\nSELECT @n", "SELECT 2", "SELECT 3"},
+			script: "DECLARE @n int = 1;\nSELECT @n;\nGO\nSELECT @n;\nSELECT 3;\n",
+			want:   []string{"DECLARE @n int = 1;\nSELECT @n", "SELECT @n", "SELECT 3"},
 		},
 		{
 			name:   "a MERGE at the end keeps its semicolon",
@@ -198,8 +225,8 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 		},
 		{
 			name:   "a procedure after a DECLARE still opens a piece",
-			script: "DECLARE @n int = 1;;\nSET @n = 2;\nCREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END;\nSELECT 2;\n",
-			want:   []string{"DECLARE @n int = 1;;\nSET @n = 2", "CREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END", "SELECT 2"},
+			script: "DECLARE @n int = 1;;\nSET @n = 2;\nCREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END;\nSELECT @n;\n",
+			want:   []string{"DECLARE @n int = 1;;\nSET @n = 2", "CREATE PROCEDURE dbo.p AS BEGIN SELECT 1; END", "SELECT @n"},
 		},
 		{
 			name:   "a DECLARE nothing after it reads ends at its semicolon",
@@ -215,13 +242,53 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 		},
 		{
 			name:   "a table variable keeps the statements that read it",
-			script: "DECLARE @t TABLE (id int);\nINSERT INTO @t VALUES (1);\nSELECT id FROM @t;\n",
-			want:   []string{"DECLARE @t TABLE (id int);\nINSERT INTO @t VALUES (1);\nSELECT id FROM @t"},
+			script: "DECLARE @t TABLE (id int, n int);\nINSERT INTO @t VALUES (1, 2);\nSELECT id FROM @t;\nSELECT 3;\n",
+			want:   []string{"DECLARE @t TABLE (id int, n int);\nINSERT INTO @t VALUES (1, 2);\nSELECT id FROM @t", "SELECT 3"},
 		},
 		{
 			name:   "a cursor keeps the statements that use it",
-			script: "DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nCLOSE c;\n",
-			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nCLOSE c"},
+			script: "DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c;\nCLOSE c;\nSELECT 2;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c;\nCLOSE c", "SELECT 2"},
+		},
+		{
+			name:   "a cursor used by CURRENT OF",
+			script: "DECLARE c CURSOR FOR SELECT id FROM dbo.t FOR UPDATE;\nOPEN c;\nUPDATE dbo.t SET id = 2 WHERE CURRENT OF c;\nSELECT 2;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT id FROM dbo.t FOR UPDATE;\nOPEN c;\nUPDATE dbo.t SET id = 2 WHERE CURRENT OF c", "SELECT 2"},
+		},
+		{
+			name:   "a cursor named in brackets",
+			script: "DECLARE [c] CURSOR FOR SELECT 1;\nDEALLOCATE c;\nSELECT 2;\n",
+			want:   []string{"DECLARE [c] CURSOR FOR SELECT 1;\nDEALLOCATE c", "SELECT 2"},
+		},
+		{
+			name:   "a column that shares a cursor's name reads no cursor",
+			script: "DECLARE c CURSOR FOR SELECT 1;\nALTER TABLE dbo.t ADD c int;\nSELECT c FROM dbo.t;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT 1", "ALTER TABLE dbo.t ADD c int", "SELECT c FROM dbo.t"},
+		},
+		{
+			name:   "a column after the last use of a cursor",
+			script: "CREATE TABLE dbo.k (cur int);\nDECLARE cur CURSOR FOR SELECT 1;\nDEALLOCATE cur;\nALTER TABLE dbo.k ADD extra int;\nUPDATE dbo.k SET extra = cur;\n",
+			want:   []string{"CREATE TABLE dbo.k (cur int)", "DECLARE cur CURSOR FOR SELECT 1;\nDEALLOCATE cur", "ALTER TABLE dbo.k ADD extra int", "UPDATE dbo.k SET extra = cur"},
+		},
+		{
+			name:   "a parameter an EXEC names is not read",
+			script: "DECLARE @id int = 1;\nSELECT @id;\nEXEC dbo.p @id = 2;\n",
+			want:   []string{"DECLARE @id int = 1;\nSELECT @id", "EXEC dbo.p @id = 2"},
+		},
+		{
+			name:   "a value an EXEC passes is read",
+			script: "DECLARE @id int = 1;\nEXEC dbo.p @id = @id;\nSELECT 2;\n",
+			want:   []string{"DECLARE @id int = 1;\nEXEC dbo.p @id = @id", "SELECT 2"},
+		},
+		{
+			name:   "the return status an EXEC stores is read",
+			script: "DECLARE @rc int;\nEXEC @rc = dbo.p;\nSELECT 2;\n",
+			want:   []string{"DECLARE @rc int;\nEXEC @rc = dbo.p", "SELECT 2"},
+		},
+		{
+			name:   "a system function is no variable",
+			script: "DECLARE @rowcount int = 0;\nSELECT @@ROWCOUNT;\n",
+			want:   []string{"DECLARE @rowcount int = 0", "SELECT @@ROWCOUNT"},
 		},
 		{
 			name:   "a variable read in another case",
@@ -303,7 +370,7 @@ func TestSplitSourceStatements_SQLServerEndsAStatementWhereTheServerDoes(t *test
 			},
 		},
 		{
-			name:   "a DECLARE and the statements after it are one source",
+			name:   "a DECLARE and the statement that reads it are one source",
 			script: "SELECT 1;\nDECLARE @n int = 1;\nSELECT @n;\n",
 			want: []sqlutil.SourceStatement{
 				{Text: "SELECT 1;", Terminated: true},

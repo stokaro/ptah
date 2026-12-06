@@ -1,9 +1,7 @@
 package sqlutil
 
 import (
-	"slices"
 	"strings"
-	"unicode"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/clientdelimiter"
@@ -32,10 +30,14 @@ import (
 // the server runs as one batch, as sqlcmd sends them. Each piece runs as a
 // batch of its own, and a variable lives in its batch, so cutting them apart
 // would end the scope of a DECLARE before the statement that reads it. For the
-// same reason a statement that needs the rest of its batch keeps it in its
-// piece, semicolons included, up to the GO line (see [batchScoped] and
-// [readLater]): a DECLARE whose variable a later statement reads, a label and
-// a GOTO, which jump within the batch, and a RETURN, which ends it.
+// same reason a DECLARE keeps the statements after it in its piece,
+// semicolons included, through the last one that reads a variable, table
+// variable or cursor it declares (see [lastReader]). A statement in the piece
+// that declares a name read further on extends the piece to that reader. The
+// statements after the last reader are cut as any others, so a statement the
+// server compiles with its batch, such as an UPDATE of a column an ALTER
+// TABLE adds, never shares a batch with that ALTER only because a DECLARE
+// came first (Msg 207).
 //
 // The server reads the rest of a batch as the body of CREATE PROCEDURE,
 // FUNCTION, TRIGGER or VIEW, and as the elements of CREATE SCHEMA, and each
@@ -126,7 +128,7 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 		}
 		segment := transactSQLSegment{
 			text: text, start: start, end: batch.end, dialect: dialect, options: options,
-			gap: start, pending: -1, held: transactSQLCut{end: -1},
+			gap: start, pending: -1, holds: -1,
 		}
 		var read []transactSQLCut
 		read, start = segment.cut(statements)
@@ -138,9 +140,9 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 // transactSQLSegment collects the cuts of the statements one read of
 // text[start:end] returns. gap is where the last statement ended, and pending
 // the end of a statement with no semicolon after it, which a statement that
-// opens its batch cuts after. Once a statement needs the rest of the batch,
-// scoped holds the cuts back, and held is the cut after the last statement,
-// made where the piece ends.
+// opens its batch cuts after. holds is the index of the last statement the
+// piece being cut has to reach, because it reads a name that a statement in
+// the piece declares (see [lastReader]), or -1.
 type transactSQLSegment struct {
 	text       string
 	start, end int
@@ -149,54 +151,50 @@ type transactSQLSegment struct {
 	cuts       []transactSQLCut
 	gap        int
 	pending    int
-	scoped     bool
-	held       transactSQLCut
+	holds      int
 }
 
 // cut returns the cuts of statements and where the segment ends: after the
 // first piece of a statement that must open its batch, or at the end of the
 // batch.
 func (s *transactSQLSegment) cut(statements []sqlserverbatch.Statement) ([]transactSQLCut, int) {
+	names := batchNames(statements, s.options)
 	for i, statement := range statements {
 		if opensBatch(statement) {
 			return s.open(statement)
 		}
-		s.add(statement, statements[i+1:])
-	}
-	if s.held.end >= 0 {
-		s.cuts = append(s.cuts, s.held)
+		s.add(statement, i, names)
 	}
 	return append(s.cuts, semicolonCuts(s.text, s.gap, s.end, s.options)...), s.end
 }
 
-// add cuts before and after a statement that needs no batch of its own;
-// rest is the statements after it.
-func (s *transactSQLSegment) add(statement sqlserverbatch.Statement, rest []sqlserverbatch.Statement) {
-	if !s.scoped {
+// add cuts before and after statement, the statement at index i, which needs
+// no batch of its own; names holds what each statement of the segment
+// declares and reads. A statement before the last one its piece has to reach
+// takes no cut, and neither do the semicolons after it.
+func (s *transactSQLSegment) add(statement sqlserverbatch.Statement, i int, names []transactSQLNames) {
+	if i > s.holds {
 		s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, s.start+statement.Start, s.options)...)
 	}
 	s.gap = s.start + statement.End
-	s.scoped = s.scoped || batchScoped(statement) || readLater(statement, rest, s.options)
-	terminated := strings.HasSuffix(statement.SQL, ";")
-	after := transactSQLCut{end: s.gap, semicolon: s.gap - 1, keep: statement.KeepsSemicolon}
+	s.holds = max(s.holds, lastReader(names, i))
 	switch {
-	case s.scoped && terminated:
-		s.held, s.pending = after, -1
-	case !terminated:
-		s.held.end, s.pending = -1, s.gap
+	case !strings.HasSuffix(statement.SQL, ";"):
+		s.pending = s.gap
+	case i < s.holds:
+		s.pending = -1
 	default:
-		s.cuts, s.pending = append(s.cuts, after), -1
+		s.cuts = append(s.cuts, transactSQLCut{end: s.gap, semicolon: s.gap - 1, keep: statement.KeepsSemicolon})
+		s.pending = -1
 	}
 }
 
 // open cuts before a statement that must open its batch and after its first
-// piece, and returns the cuts and where that piece ends. The piece a scoped
-// statement holds ends here too.
+// piece, and returns the cuts and where that piece ends. No statement after
+// it reads a name declared before it (see [batchNames]), so no piece is
+// held open here.
 func (s *transactSQLSegment) open(statement sqlserverbatch.Statement) ([]transactSQLCut, int) {
 	at := s.start + statement.Start
-	if s.held.end >= 0 {
-		s.cuts = append(s.cuts, s.held)
-	}
 	s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, at, s.options)...)
 	if s.pending >= 0 {
 		s.cuts = append(s.cuts, transactSQLCut{end: s.pending, semicolon: -1})
@@ -213,95 +211,6 @@ func (s *transactSQLSegment) open(statement sqlserverbatch.Statement) ([]transac
 // piece of its own.
 func opensBatch(statement sqlserverbatch.Statement) bool {
 	return statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema
-}
-
-// batchScoped reports whether statement jumps within its batch or ends it:
-// it is a label, which a GOTO reaches, or it is or runs a GOTO, or a RETURN,
-// which ends the batch, so the statements after it do not run. A statement an
-// IF, a WHILE or a block runs counts too. CREATE SCHEMA and a module start a
-// piece of their own and never count.
-func batchScoped(statement sqlserverbatch.Statement) bool {
-	switch statement.Kind {
-	case sqlserverbatch.Label:
-		return true
-	case sqlserverbatch.Module, sqlserverbatch.Schema:
-		return false
-	}
-	word := firstWord(statement.SQL)
-	return strings.EqualFold(word, "GOTO") || strings.EqualFold(word, "RETURN") || slices.ContainsFunc(statement.Statements, batchScoped)
-}
-
-// readLater reports whether a statement of rest, before the next one that
-// opens its batch, reads a variable, table variable or cursor that a DECLARE
-// in statement declares. T-SQL scopes each to its batch rather than its
-// block, so a DECLARE inside a BEGIN ... END block, an IF or a WHILE counts
-// too. A DECLARE nothing later reads leaves the cuts as they are, so a block
-// that declares and reads its own variable stays a piece of its own.
-func readLater(statement sqlserverbatch.Statement, rest []sqlserverbatch.Statement, options lexer.Options) bool {
-	declared := declaredNames(statement, options)
-	if len(declared) == 0 {
-		return false
-	}
-	for _, later := range rest {
-		if opensBatch(later) {
-			return false
-		}
-		if slices.ContainsFunc(sqlNames(later.SQL, options), func(name string) bool { return slices.Contains(declared, name) }) {
-			return true
-		}
-	}
-	return false
-}
-
-// declaredNames returns the names the DECLARE statements of statement name,
-// at any depth, in lower case: each variable and table variable with its @,
-// a cursor without one, and a variable an initializer reads, which can only
-// make the piece longer. The names compare as the default case-insensitive
-// collation compares them.
-func declaredNames(statement sqlserverbatch.Statement, options lexer.Options) []string {
-	var names []string
-	if strings.EqualFold(firstWord(statement.SQL), "DECLARE") {
-		words := sqlNames(statement.SQL, options)
-		for i, word := range words {
-			// The word after DECLARE names a cursor when it has no @:
-			// DECLARE c CURSOR FOR ...
-			if strings.HasPrefix(word, "@") || i == 1 {
-				names = append(names, word)
-			}
-		}
-	}
-	for _, nested := range statement.Statements {
-		names = append(names, declaredNames(nested, options)...)
-	}
-	return names
-}
-
-// sqlNames returns the names text spells, in lower case: an @ and the word
-// that touches it as one variable name, and every other word, which is how a
-// cursor is named. Strings and comments name nothing.
-func sqlNames(text string, options lexer.Options) []string {
-	var names []string
-	scan := lexer.NewLexerWithOptions(text, options)
-	variable := -1
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		switch {
-		case token.Type == lexer.TokenOperator && token.Value == "@":
-			variable = token.End
-		case token.Type == lexer.TokenIdentifier && variable == token.Start:
-			names = append(names, "@"+strings.ToLower(token.Value))
-		case token.Type == lexer.TokenIdentifier:
-			names = append(names, strings.ToLower(token.Value))
-		}
-	}
-	return names
-}
-
-// firstWord returns the leading letters of text.
-func firstWord(text string) string {
-	if end := strings.IndexFunc(text, func(r rune) bool { return !unicode.IsLetter(r) }); end >= 0 {
-		return text[:end]
-	}
-	return text
 }
 
 // semicolonCuts returns a cut after each semicolon in text[start:end], which

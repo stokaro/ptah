@@ -869,8 +869,8 @@ is refused before the plan returns SQL.
 A SQL Server script runs in batches, and `GO` on a line of its own ends one.
 The body of a trigger, a procedure or a function runs to the end of its batch,
 and `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` and `VIEW` must each open a
-batch. Ptah runs a statement as a batch of its own unless it needs the rest
-of its batch (see below), and every SQL Server script it writes ends each
+batch. Ptah runs a statement as a batch of its own unless a `DECLARE` keeps
+it in its piece (see below), and every SQL Server script it writes ends each
 statement with a `GO`: `ptah db read`,
 `ptah schema inspect --format sql`, `ptah schema render`, `ptah migrations
 generate`, and the `sql` helper of `ptah-compat migrate diff` and
@@ -921,14 +921,14 @@ where the server refuses it (`Msg 156`) or stores it in the body.
 
 Each piece runs as a batch of its own, and a variable lives only in its batch.
 Statements written with no semicolon between them run as one batch, as they do
-in `sqlcmd`. A statement that needs the rest of its batch keeps it in its
-piece, semicolons included, up to the next `GO` line: a `DECLARE` whose
-variable, table variable or cursor a later statement reads, a label and a
-`GOTO`, which jump within the batch, and a `RETURN`, which ends it. Such a
-statement inside a `BEGIN ... END` block, after an `IF` or in a `WHILE` counts
-too, since T-SQL scopes a variable to its batch. A block that declares a
-variable and reads it only inside stays a piece of its own. So this migration
-inserts the declared value, as `sqlcmd` does:
+in `sqlcmd`. A `DECLARE` keeps the statements after it in its piece, semicolons
+included, through the last one that reads a variable, table variable or cursor
+it declares. A statement in the piece that declares a name read further on
+extends the piece to that reader. A cursor is read where a cursor is used:
+`OPEN`, `FETCH`, `CLOSE`, `DEALLOCATE` and `CURRENT OF`. A `DECLARE` inside a
+`BEGIN ... END` block, after an `IF` or in a `WHILE` counts too, since T-SQL
+scopes a variable to its batch. So this migration inserts the declared value,
+as `sqlcmd` does:
 
 ```sql
 CREATE TABLE dbo.regions (code nvarchar(20));
@@ -938,9 +938,25 @@ INSERT INTO dbo.regions (code) VALUES (@region);
 
 The `CREATE TABLE` is sent on its own and the `DECLARE` and the `INSERT`
 together. A failure inside such a piece names the whole piece. The statements
-before the first such statement are still sent one by one: in one batch the
-server compiles them together, and a statement that reads a column an earlier
-`ALTER TABLE` of the same batch adds fails (`Msg 207`).
+after the last reader are sent one by one again. In one batch the server
+compiles its statements together, so a statement that reads a column an
+earlier `ALTER TABLE` of the same batch adds fails (`Msg 207`), and a second
+`DECLARE` of the same name fails too (`Msg 134`).
+
+When nothing outside them reads the variable, put a `DECLARE` and the
+statements that read it in one `BEGIN ... END` block. The block is one piece,
+and two blocks may declare the same name:
+
+```sql
+BEGIN
+  DECLARE @region nvarchar(20) = N'emea';
+  INSERT INTO dbo.regions (code) VALUES (@region);
+END;
+```
+
+A `RETURN`, a `GOTO` and a label act on the piece they are in, not on the
+batch the script writes (stokaro/ptah#7066). A `RETURN` ends its own piece,
+and the statements after its semicolon still run.
 
 The safety rating of `ptah schema plan` and `ptah schema apply` reads every
 statement written in a piece. `CREATE TABLE dbo.a (id int) TRUNCATE TABLE
