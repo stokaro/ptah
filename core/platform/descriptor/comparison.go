@@ -219,6 +219,13 @@ type Comparison struct {
 	// names of their own. A declared and a stored body are compared with those
 	// spellings read alike.
 	ViewExpressionsRewritten bool `json:"view_expressions_rewritten,omitempty"`
+	// WindowOrderReadsSelectAliases reports that a name a window's ORDER BY
+	// holds as a whole item reads a name the select list gives before a
+	// column of the query's tables, as MariaDB reads k in `SELECT a AS k,
+	// ROW_NUMBER() OVER (ORDER BY k) ...`. Where it is false, the column is
+	// read there, as on MySQL. A view body that writes a column's table in
+	// that place then asks for another order than one that leaves it out.
+	WindowOrderReadsSelectAliases bool `json:"window_order_reads_select_aliases,omitempty"`
 	// ViewSQLSecurity reports that a view has a SQL SECURITY mode in the
 	// catalog. An omitted declaration uses the server's DEFINER default.
 	ViewSQLSecurity bool `json:"view_sql_security,omitempty"`

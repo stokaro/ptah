@@ -1076,8 +1076,8 @@ func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	// relation is the query: a readback of select u.id over the same join
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
-	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect) ==
-		canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect)
+	return orderByGivenNames(canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect), dialect) ==
+		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect), dialect)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body

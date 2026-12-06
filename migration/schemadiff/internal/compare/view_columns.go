@@ -63,10 +63,24 @@ func qualifyViewColumns(body, dialect string, columns relationColumns) string {
 type viewQueryBlock struct {
 	parent    int
 	relations []blockRelation
-	aliases   []string
+	given     []givenName
 	provided  map[string]string
 	opaque    bool
 	union     bool
+}
+
+// givenName is a name the select list of a query block gives an expression:
+// the name in lower case, the index of its token, and the tokens of the
+// expression.
+type givenName struct {
+	name       string
+	at         int
+	expression tokenRange
+}
+
+// gives reports whether the select list of block gives the name name.
+func (q queryBlocks) gives(block int, name string) bool {
+	return slices.ContainsFunc(q.blocks[block].given, func(given givenName) bool { return given.name == name })
 }
 
 // blockRelation is one relation of a FROM clause: the name a column of it is
@@ -195,7 +209,11 @@ func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, co
 	items, _ := selectItems(tokens, selectAt, end)
 	for _, item := range items {
 		if name, ok := aliasOf(body, tokens, item); ok {
-			q.blocks[block].aliases = append(q.blocks[block].aliases, strings.ToLower(name.value))
+			q.blocks[block].given = append(q.blocks[block].given, givenName{
+				name:       strings.ToLower(name.value),
+				at:         name.to - 1,
+				expression: tokenRange{start: name.start, end: name.from},
+			})
 			q.named[name.to-1] = true
 		}
 	}
@@ -547,7 +565,7 @@ func (q queryBlocks) bareColumn(tokens []lexer.Token, index int) bool {
 // declared, where two relations of a block give the column, and where the
 // select list of the reference's own block gives an expression the name.
 func (q queryBlocks) resolve(block int, name string) (string, bool) {
-	if slices.Contains(q.blocks[block].aliases, name) {
+	if q.gives(block, name) {
 		return "", false
 	}
 	for current := block; current >= 0; current = q.blocks[current].parent {
@@ -562,35 +580,47 @@ func (q queryBlocks) resolve(block int, name string) (string, bool) {
 	return "", false
 }
 
-// outerQualifiers answers the start of each qualifier of body, a normalized
-// view body, that names no relation of the query block it stands in and a
-// relation of a block that holds that block: an outer reference, as a
-// correlated subquery reads a column of the row around it. Where dialect's
-// descriptor does not state [descriptor.Comparison.ViewExpressionsRewritten],
-// it answers none.
+// bindingQualifiers answers the start of each qualifier of body, a
+// normalized view body, that decides which column the reference it stands in
+// reads. Where dialect's descriptor does not state
+// [descriptor.Comparison.ViewExpressionsRewritten], it answers none.
 //
-// The qualifier is the query. MySQL 26.10 and MariaDB 12.3 store `SELECT
-// (SELECT COUNT(*) FROM u WHERE u.k = t.b) FROM t` with `t`.`b`, and `...
-// WHERE u.k = b` with `u`.`b`, as a bare column is read from the block's own
-// relations first. Taken off the stored body, t.b reads as the declared b,
-// and two views that count other rows compare equal; kept, a declared bare b
-// is read by [qualifyViewColumns], which qualifies it as the server does.
-func outerQualifiers(body, dialect string) map[int]bool {
-	if !comparisonOf(dialect).ViewExpressionsRewritten {
+// The first is a qualifier that names no relation of the query block it
+// stands in and a relation of a block that holds that block: an outer
+// reference, as a correlated subquery reads a column of the row around it.
+// MySQL 26.10 and MariaDB 12.3 store `SELECT (SELECT COUNT(*) FROM u WHERE
+// u.k = t.b) FROM t` with `t`.`b`, and `... WHERE u.k = b` with `u`.`b`, as a
+// bare column is read from the block's own relations first. Taken off the
+// stored body, t.b reads as the declared b, and two views that count other
+// rows compare equal; kept, a declared bare b is read by
+// [qualifyViewColumns], which qualifies it as the server does.
+//
+// The second is a qualifier of a column whose name the select list of its
+// block gives another expression, where a bare name reads that expression
+// first; see [readsSelectAlias]. Both servers store `SELECT a AS k FROM t
+// ORDER BY t.k` with order by `t`.`k`, the column, and `... ORDER BY k` with
+// order by `t`.`a`, the expression k names. Taken off, t.k reads as the
+// declared k, and two views in another order compare equal.
+func bindingQualifiers(body, dialect string) map[int]bool {
+	comparison := comparisonOf(dialect)
+	if !comparison.ViewExpressionsRewritten {
 		return nil
 	}
 	tokens := viewTokens(body, dialect)
 	blocks := readQueryBlocks(body, tokens, func(string) ([]string, bool) { return nil, false })
-	outer := make(map[int]bool)
+	contexts := aliasContexts(tokens)
+	binding := make(map[int]bool)
 	for i := range tokens {
 		if blocks.named[i] || !isName(tokens, i) || !isOperator(tokens, i+1, ".") || isOperator(tokens, i-1, ".") {
 			continue
 		}
-		if blocks.readsOuter(blocks.of[i], strings.ToLower(unquotedName(tokens[i].Value))) {
-			outer[tokens[i].Start] = true
+		qualifier := strings.ToLower(unquotedName(tokens[i].Value))
+		if blocks.readsOuter(blocks.of[i], qualifier) ||
+			readsSelectAlias(tokens, contexts, comparison.WindowOrderReadsSelectAliases, i) && blocks.hides(tokens, i, qualifier) {
+			binding[tokens[i].Start] = true
 		}
 	}
-	return outer
+	return binding
 }
 
 // readsOuter reports whether qualifier names no relation of block and a
@@ -610,4 +640,195 @@ func (q queryBlocks) readsOuter(block int, qualifier string) bool {
 		}
 	}
 	return false
+}
+
+// hides reports whether the select list of the block of the column written
+// at index with qualifier, its name two tokens on, gives that name to an
+// expression other than the column itself, so that the name alone reads the
+// expression.
+func (q queryBlocks) hides(tokens []lexer.Token, index int, qualifier string) bool {
+	if !isName(tokens, index+2) {
+		return false
+	}
+	name := strings.ToLower(unquotedName(tokens[index+2].Value))
+	column := qualifier + " . " + name
+	return slices.ContainsFunc(q.blocks[q.of[index]].given, func(given givenName) bool {
+		return given.name == name && spelling(tokens, given.expression) != column
+	})
+}
+
+// spelling is the tokens of span in lower case without quotes, one space
+// apart, without the parentheses around all of them.
+func spelling(tokens []lexer.Token, span tokenRange) string {
+	for isOperator(tokens, span.start, "(") && matchingParenthesis(tokens, span.start) == span.end-1 {
+		span = tokenRange{start: span.start + 1, end: span.end - 1}
+	}
+	words := make([]string, 0, span.end-span.start)
+	for i := span.start; i < span.end; i++ {
+		words = append(words, strings.ToLower(unquotedName(tokens[i].Value)))
+	}
+	return strings.Join(words, " ")
+}
+
+// orderByGivenNames is body, a canonical view body, with each whole item of
+// an ORDER BY that spells the expression the select list of its query block
+// gives a name written as that name, where dialect's descriptor states
+// [descriptor.Comparison.ViewExpressionsRewritten]. It reads the ORDER BY of
+// a block, and that of a window where the descriptor states
+// [descriptor.Comparison.WindowOrderReadsSelectAliases], the places a bare
+// name reads a given name before a column ([readsSelectAlias]). An item that
+// is itself a given name already reads that name and is left as written, and
+// so is the ORDER BY of a whole UNION, which reads the names of its result.
+//
+// Both servers store an ORDER BY item that names an expression of the select
+// list with the expression: `SELECT a AS k FROM t ORDER BY k` as ... order by
+// `t`.`a`, MySQL inside a derived table or beside GROUP BY with `k`. The two
+// order alike, and written as the name on both sides they compare alike.
+func orderByGivenNames(body, dialect string) string {
+	comparison := comparisonOf(dialect)
+	if !comparison.ViewExpressionsRewritten {
+		return body
+	}
+	tokens := viewTokens(body, dialect)
+	blocks := readQueryBlocks(body, tokens, func(string) ([]string, bool) { return nil, false })
+	contexts := aliasContexts(tokens)
+	var edits []bodyEdit
+	for i := 1; i < len(tokens); i++ {
+		context := contexts[i-1]
+		if blocks.named[i] || !isWord(tokens, i-1, "by") && !isOperator(tokens, i-1, ",") ||
+			context != aliasOrder && (!comparison.WindowOrderReadsSelectAliases || context != aliasWindowOrder) {
+			continue
+		}
+		item := tokenRange{start: i, end: orderItemEnd(tokens, i)}
+		written := spelling(tokens, item)
+		block := blocks.of[i]
+		if blocks.gives(block, written) {
+			continue
+		}
+		for _, given := range blocks.blocks[block].given {
+			if given.name != written && spelling(tokens, given.expression) == written {
+				edits = append(edits, bodyEdit{start: tokens[item.start].Start, end: tokens[item.end-1].End, text: tokens[given.at].Value})
+				break
+			}
+		}
+	}
+	return applyEdits(body, edits)
+}
+
+// orderItemEnd answers the index after the ORDER BY item that starts at
+// start: the comma, direction, LIMIT or frame that ends it, the parenthesis
+// that closes the level it stands in, or the end of the body.
+func orderItemEnd(tokens []lexer.Token, start int) int {
+	depth := 0
+	for i := start; i < len(tokens); i++ {
+		switch {
+		case isOperator(tokens, i, "("):
+			depth++
+		case isOperator(tokens, i, ")"):
+			if depth == 0 {
+				return i
+			}
+			depth--
+		case depth == 0 && (isOperator(tokens, i, ",") || isWord(tokens, i, "asc", "desc", "limit", "rows", "range", "groups")):
+			return i
+		}
+	}
+	return len(tokens)
+}
+
+// aliasContext says where a token stands, as far as a name there may read a
+// name the select list of its query block gives before a column.
+type aliasContext uint8
+
+const (
+	// aliasNone is any other place: a bare name reads a column.
+	aliasNone aliasContext = iota
+	// aliasHaving is the HAVING of a block, outside the arguments of an
+	// aggregate: a bare name anywhere reads a given name first.
+	aliasHaving
+	// aliasOrder is the level of a block's ORDER BY: a bare name that is a
+	// whole item reads a given name first.
+	aliasOrder
+	// aliasWindowOrder is the level of the ORDER BY of a window: a bare name
+	// that is a whole item reads a given name first where
+	// [descriptor.Comparison.WindowOrderReadsSelectAliases] says so.
+	aliasWindowOrder
+)
+
+// aggregateFunctions are the calls whose arguments HAVING reads as columns:
+// MySQL 26.10 and MariaDB 12.3 store HAVING MAX(k) > 1 beside a AS k with
+// max(`t`.`k`), and HAVING ABS(k) > 1 with abs(`k`), the given name.
+var aggregateFunctions = []string{
+	"avg", "bit_and", "bit_or", "bit_xor", "count", "group_concat", "json_arrayagg", "json_objectagg", "max", "min",
+	"std", "stddev", "stddev_pop", "stddev_samp", "sum", "var_pop", "var_samp", "variance",
+}
+
+// aliasContexts answers the [aliasContext] of each token. A parenthesis
+// belongs to the level around it. A subquery starts a level of its own, and
+// so does a window; the arguments of an aggregate stand in no context, and any
+// other parentheses in HAVING keep it.
+func aliasContexts(tokens []lexer.Token) []aliasContext {
+	type level struct {
+		block, window bool
+		context       aliasContext
+	}
+	contexts := make([]aliasContext, len(tokens))
+	stack := []level{{block: true}}
+	for i := range tokens {
+		top := &stack[len(stack)-1]
+		switch {
+		case isOperator(tokens, i, "("):
+			contexts[i] = top.context
+			inner := level{}
+			switch {
+			case isWord(tokens, i+1, "select", "with"):
+				inner.block = true
+			case isWord(tokens, i-1, "over"):
+				inner.window = true
+			case top.context == aliasHaving && !isWord(tokens, i-1, aggregateFunctions...):
+				inner.context = aliasHaving
+			}
+			stack = append(stack, inner)
+			continue
+		case isOperator(tokens, i, ")") && len(stack) > 1:
+			stack = stack[:len(stack)-1]
+			contexts[i] = stack[len(stack)-1].context
+			continue
+		case top.block && isWord(tokens, i, "having"):
+			top.context = aliasHaving
+		case (top.block || top.window) && isWord(tokens, i, "order") && isWord(tokens, i+1, "by"):
+			top.context = aliasOrder
+			if top.window {
+				top.context = aliasWindowOrder
+			}
+		case top.block && isWord(tokens, i, "select", "from", "where", "group", "limit", "window", "union", "except", "intersect"),
+			top.window && isWord(tokens, i, "partition", "rows", "range", "groups"):
+			top.context = aliasNone
+		}
+		contexts[i] = top.context
+	}
+	return contexts
+}
+
+// readsSelectAlias reports whether the column written at index with a
+// qualifier, its name two tokens on, stands where the name alone reads a name
+// the select list of its block gives before a column: anywhere in the
+// block's HAVING outside the arguments of an aggregate, as a whole item of the
+// block's ORDER BY, and where windowOrder holds, as a whole item of the ORDER
+// BY of a window. Measured on MySQL 26.10 and MariaDB 12.3, ORDER BY k and
+// ORDER BY (k) beside a AS k are stored with `t`.`a`, ORDER BY k IS NULL and
+// ORDER BY k + 1 with `t`.`k`, and ORDER BY (t.k) without the parentheses.
+func readsSelectAlias(tokens []lexer.Token, contexts []aliasContext, windowOrder bool, index int) bool {
+	if contexts[index] == aliasHaving {
+		return true
+	}
+	before, after := index-1, index+3
+	if before < 0 || !isWord(tokens, before, "by") && !isOperator(tokens, before, ",") {
+		return false
+	}
+	if context := contexts[before]; context != aliasOrder && (!windowOrder || context != aliasWindowOrder) {
+		return false
+	}
+	return after >= len(tokens) || isOperator(tokens, after, ",") || isOperator(tokens, after, ")") ||
+		isWord(tokens, after, "asc", "desc", "limit", "rows", "range", "groups")
 }
