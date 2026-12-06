@@ -149,7 +149,7 @@ func TestMinimumContractDecidesWhoStarts(t *testing.T) {
 	c.Assert(provider.ContractString(provider.MinimumContract(got)), qt.Equals, provider.ContractString(&protocol.ContractVersion{Major: provider.Revision}))
 	described.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: provider.ContractMinor + 1}
 	got, err = negotiate(described, Options{})
-	c.Assert(err, qt.ErrorMatches, `provider requires contract 26\.3 or a later minor of it; this host speaks 26\.2`)
+	c.Assert(err, qt.ErrorMatches, `provider requires contract 26\.4 or a later minor of it; this host speaks 26\.3`)
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	c.Assert(got, qt.IsNil)
 }
@@ -203,7 +203,7 @@ func TestServerRefusesAMinimumAboveItsSDK(t *testing.T) {
 	description.Features = []string{provider.LintFeature}
 	description.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: provider.ContractMinor + 1}
 	server := Server{Description: description, Sessions: &sessionOwner{}, Linter: &factsLinter{}}
-	c.Assert(server.Validate(), qt.ErrorMatches, `.*minimum contract 26\.3 is outside contract 26\.2`)
+	c.Assert(server.Validate(), qt.ErrorMatches, `.*minimum contract 26\.4 is outside contract 26\.3`)
 	description.MinContract.Minor = provider.ContractMinor
 	c.Assert(server.Validate(), qt.IsNil)
 }
@@ -218,7 +218,7 @@ func TestRevisionRefusalNamesBothContracts(t *testing.T) {
 	_, err := server.Describe(c.Context(), &protocol.DescribeRequest{Revision: provider.Revision - 1})
 	c.Assert(status.Code(err), qt.Equals, codes.FailedPrecondition)
 	c.Assert(status.Convert(err).Message(), qt.Equals,
-		"incompatible provider protocol revision: this provider speaks contract 26.2 and the host asked for revision 25")
+		"incompatible provider protocol revision: this provider speaks contract 26.3 and the host asked for revision 25")
 
 	for name, refusal := range map[string]error{
 		"an SDK of an earlier revision": status.Error(codes.FailedPrecondition, "incompatible provider protocol revision"),
@@ -228,7 +228,7 @@ func TestRevisionRefusalNamesBothContracts(t *testing.T) {
 			c := qt.New(t)
 			got := revisionRefusal(refusal, errors.New("fallback"))
 			c.Assert(got, qt.ErrorIs, provider.ErrProtocol)
-			c.Assert(got, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.2; rebuild the provider with an SDK of revision 26.*`)
+			c.Assert(got, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.3; rebuild the provider with an SDK of revision 26.*`)
 		})
 	}
 }

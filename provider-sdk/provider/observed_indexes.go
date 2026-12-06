@@ -29,6 +29,8 @@ func validateInspectedIndexes(description *protocol.Description, engine *protoco
 	}
 	facets := negotiated && EngineOffers(description, engine.GetId(), ObservedIndexFacetsFeature) &&
 		slices.Contains(snapshot.GetTargetFeatures(), ObservedIndexFacetsFeature)
+	storage := negotiated && EngineOffers(description, engine.GetId(), IndexStorageParametersFeature) &&
+		slices.Contains(snapshot.GetTargetFeatures(), IndexStorageParametersFeature)
 	for _, table := range snapshot.GetTables() {
 		if !negotiated {
 			if len(table.GetIndexes()) != 0 {
@@ -38,6 +40,13 @@ func validateInspectedIndexes(description *protocol.Description, engine *protoco
 		}
 		if err := validateInspectedTableIndexes(table); err != nil {
 			return err
+		}
+		if storage {
+			for _, index := range table.GetIndexes() {
+				if err := validateStorageParameters(index.GetName(), index.GetStorageParameters()); err != nil {
+					return err
+				}
+			}
 		}
 		for _, index := range table.GetIndexes() {
 			if len(index.GetFacets()) != 0 && !facets {
