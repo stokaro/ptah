@@ -171,6 +171,11 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsTheRestOfABatchForItsScope(t
 			want:   []string{"SELECT 1", "retry:\nINSERT INTO dbo.t VALUES (1);\nIF @@ROWCOUNT = 0 GOTO retry"},
 		},
 		{
+			name:   "a GOTO keeps the statements it jumps over",
+			script: "SELECT 1;\nIF 1 = 1 GOTO done;\nINSERT INTO dbo.t VALUES (1);\ndone:\nSELECT 2;\n",
+			want:   []string{"SELECT 1", "IF 1 = 1 GOTO done;\nINSERT INTO dbo.t VALUES (1);\ndone:\nSELECT 2"},
+		},
+		{
 			name:   "a DECLARE inside a block keeps the rest of the batch",
 			script: "BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1;\n",
 			want:   []string{"BEGIN DECLARE @n int = 1; END;\nINSERT INTO dbo.t VALUES (@n);\nSELECT 1"},
