@@ -505,9 +505,9 @@ and `COMMENT ON INDEX notes_idx` name two indexes. CockroachDB names an index
 within its table, and two tables of one schema may each have an index of one
 name. `COMMENT ON INDEX notes@notes_idx` names the index of one table there.
 
-A `SET search_path` in the file does not change which schema a bare name in
-`COMMENT ON` means. After one that selects another schema, write the object of
-each comment with its schema.
+After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
+along the path, as the server finds it; see
+[Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
 `IS NULL` clears a declared object's comment; `'NULL'` sets the text `NULL`.
 
@@ -748,7 +748,9 @@ CREATE TABLE orders (id integer PRIMARY KEY, user_id integer REFERENCES users (i
 Both tables are tables of `app`, and the key references `app.users`. The
 reader follows the path for the name of a table, a view, a materialized view,
 a sequence, a type, a function and a procedure, for the table an index, a key
-or an `ALTER TABLE` names, and for the object of a `GRANT` or a `REVOKE`. It
+or an `ALTER TABLE` names, for the object of a `GRANT` or a `REVOKE`, and for
+the object of a `COMMENT ON`, including the table of a column, trigger,
+constraint or policy. It
 reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
 `RESET search_path`, `RESET ALL`, and
 `SELECT pg_catalog.set_config('search_path', '...', false)`, the form
