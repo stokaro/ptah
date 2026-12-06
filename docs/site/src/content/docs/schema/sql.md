@@ -591,6 +591,13 @@ PostgreSQL 16 and later a list such as `WITH ADMIN TRUE, INHERIT FALSE, SET
 TRUE`, state the membership's options. A target that holds fewer options
 refuses the others when it plans them. `GRANTED BY` is refused.
 
+The statement is read on a target whose capabilities include
+`role_membership` ([Capabilities](../../reference/capabilities/)). On another
+target a `GRANT` without `ON` is refused. An unquoted `ALL` is a privilege on
+every target, and so is an unquoted privilege word such as `SELECT` on MySQL,
+so `GRANT ALL TO app` is refused rather than read as a role called `all`. Quote
+the name of a role spelled like a privilege: `` GRANT `select` TO app ``.
+
 A role that a `GRANT` makes a member owns its memberships: a membership the
 server holds in another declared role, and that no `GRANT` states, is revoked.
 A role no `GRANT` names keeps every membership the server holds, because a SQL

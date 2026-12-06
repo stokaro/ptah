@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -14,16 +15,23 @@ import (
 // list reaches TO before any ON. A privilege grant names its object with ON
 // before its grantees with TO, and a membership grant names no object, so the
 // first of the two words decides. A quoted name is no keyword, so a role
-// called "on" or `to` decides nothing.
+// called "on" or `to` decides nothing, and neither does a word inside
+// parentheses, such as a column called to in `GRANT UPDATE (to) ON t`.
 //
 // The words are read from a copy of the lexer, so the cursor stays where it
 // is for whichever parse follows.
 func (p *Parser) grantsRoleMembership() bool {
 	scan := *p.lexer
+	depth := 0
 	for token := p.current; ; token = nextSignificantToken(&scan) {
 		switch {
 		case token.Type == lexer.TokenEOF || token.Type == lexer.TokenSemicolon:
 			return false
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth > 0:
 		case token.MatchIdentifierValue("ON"):
 			return false
 		case token.MatchIdentifierValue("TO"):
@@ -41,16 +49,17 @@ func (p *Parser) grantsRoleMembership() bool {
 //
 // GRANTED BY is refused, as on REVOKE: memberships are not keyed by grantor
 // here. A target that holds an option per membership in fewer forms than this
-// reads refuses the option when it renders it.
+// reads refuses the option when it renders it. So is a role written as a word
+// the target reads as a privilege; see [Parser.refusePrivilegeWordRole].
 func (p *Parser) parseGrantRoleMembership() (ast.Node, error) {
-	roles, err := p.parseRoleNameList("expected the name of the role GRANT grants")
+	roles, err := p.parseRoleNameList("expected the name of the role GRANT grants", p.refusePrivilegeWordRole)
 	if err != nil {
 		return nil, err
 	}
 	if err := p.expect(lexer.TokenIdentifier, "TO"); err != nil {
 		return nil, fmt.Errorf("expected TO after the roles GRANT grants: %w", err)
 	}
-	members, err := p.parseRoleNameList("expected the name of the role GRANT makes a member")
+	members, err := p.parseRoleNameList("expected the name of the role GRANT makes a member", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -74,11 +83,17 @@ func (p *Parser) parseGrantRoleMembership() (ast.Node, error) {
 }
 
 // parseRoleNameList reads a comma-separated list of role names, and fails with
-// what when a name is missing.
-func (p *Parser) parseRoleNameList(what string) ([]string, error) {
+// what when a name is missing. check, when not nil, is asked about each name
+// before it is read, and its error refuses the statement.
+func (p *Parser) parseRoleNameList(what string, check func() error) ([]string, error) {
 	var names []string
 	for {
 		p.skipWhitespace()
+		if check != nil {
+			if err := check(); err != nil {
+				return nil, err
+			}
+		}
 		name, err := p.expectIdentifier()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
@@ -90,6 +105,28 @@ func (p *Parser) parseRoleNameList(what string) ([]string, error) {
 		}
 		p.advance()
 	}
+}
+
+// refusePrivilegeWordRole refuses the current token as the name of a role a
+// GRANT grants when it is an unquoted word the target reads as a privilege:
+// ALL, which every engine reads as all privileges and refuses without ON, and
+// the words the descriptor lists in
+// [descriptor.StatementForms.PrivilegeKeywords], such as MySQL's SELECT.
+// Read as a role, `GRANT ALL TO app` plans a membership in a role called all,
+// which the server refuses after the plan has already revoked what it
+// replaces. A quoted word is a role's name, and PostgreSQL, which lists no
+// words, reads `GRANT select TO app` as the role select, as the server does.
+func (p *Parser) refusePrivilegeWordRole() error {
+	if p.current.Type != lexer.TokenIdentifier {
+		return nil
+	}
+	word := strings.ToUpper(p.current.Value)
+	if word != "ALL" && !slices.Contains(p.target.grammar.Forms.PrivilegeKeywords, word) {
+		return nil
+	}
+	return ptaherr.At(p.current.Start, fmt.Errorf(
+		"GRANT %s TO ... names no object: %s is a privilege here, which GRANT gives ON an object; "+
+			"to grant a role of that name, quote it", p.current.Value, word))
 }
 
 // membershipOptions are the options a GRANT of a role states, each nil when

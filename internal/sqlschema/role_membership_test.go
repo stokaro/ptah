@@ -28,7 +28,7 @@ func TestRead_RoleMembership_HappyPath(t *testing.T) {
 			member: "gcmm", memberOf: []string{"gcp"},
 		},
 		{
-			name: "MariaDB with the admin option", dialect: "mariadb",
+			name: "MySQL with the admin option", dialect: "mysql",
 			sql:    "CREATE ROLE IF NOT EXISTS `gcmm`;\nGRANT `gcp` TO `gcmm` WITH ADMIN OPTION;",
 			member: "gcmm", memberOf: []string{"gcp"},
 			options: map[string]schemamodel.RoleMembershipOptions{"gcp": {Admin: new(true)}},

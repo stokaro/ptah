@@ -62,10 +62,6 @@ func TestParserGrantRoleMembership_HappyPath(t *testing.T) {
 			want: []membership{{Role: "`gcp`", Member: "`gcmm`", Admin: "true"}},
 		},
 		{
-			name: "MariaDB", dialect: platform.MariaDB, sql: "GRANT `gcp` TO `gcmm`;",
-			want: []membership{{Role: "`gcp`", Member: "`gcmm`"}},
-		},
-		{
 			name: "PostgreSQL", dialect: platform.Postgres, sql: "GRANT gcp TO gcmm;",
 			want: []membership{{Role: "gcp", Member: "gcmm"}},
 		},
@@ -85,6 +81,18 @@ func TestParserGrantRoleMembership_HappyPath(t *testing.T) {
 			name: "a role named like a keyword, quoted", dialect: platform.Postgres, sql: `GRANT "on" TO m;`,
 			want: []membership{{Role: `"on"`, Member: "m"}},
 		},
+		{
+			name: "a role called all, quoted", dialect: platform.Postgres, sql: `GRANT "all" TO m;`,
+			want: []membership{{Role: `"all"`, Member: "m"}},
+		},
+		{
+			name: "a MySQL role named like a privilege, quoted", dialect: platform.MySQL, sql: "GRANT `select` TO `m`;",
+			want: []membership{{Role: "`select`", Member: "`m`"}},
+		},
+		{
+			name: "PostgreSQL reads a privilege word as a role", dialect: platform.Postgres, sql: "GRANT select TO m;",
+			want: []membership{{Role: "select", Member: "m"}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -96,49 +104,98 @@ func TestParserGrantRoleMembership_HappyPath(t *testing.T) {
 
 // TestParserGrantRoleMembership_PrivilegesStayPrivileges is the control: a
 // GRANT that reaches ON before TO is a privilege grant, whatever its first
-// word is.
+// word is, and a TO inside a column list does not count, so a column called to
+// is a column.
 func TestParserGrantRoleMembership_PrivilegesStayPrivileges(t *testing.T) {
-	c := qt.New(t)
-
-	statements, err := parser.NewParser(`GRANT SELECT (a, b) ON t TO gcmm;`, parser.WithDialect(platform.Postgres)).Parse()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements.Statements, qt.HasLen, 1)
-	grant, ok := statements.Statements[0].(*ast.GrantPrivilegeNode)
-	c.Assert(ok, qt.IsTrue)
-	c.Assert(grant.Role, qt.Equals, "gcmm")
-	c.Assert(grant.Privileges, qt.DeepEquals, []string{"SELECT"})
-}
-
-// TestParserGrantRoleMembership_FailurePath refuses what the statement cannot
-// say here: a grantor, an option that is not one of the three, an option
-// stated twice, and a value other than OPTION, TRUE or FALSE.
-func TestParserGrantRoleMembership_FailurePath(t *testing.T) {
 	tests := []struct {
-		name, sql, wantErr string
+		name, sql           string
+		privileges, columns []string
 	}{
-		{
-			name: "GRANTED BY", sql: "GRANT gcp TO gcmm GRANTED BY postgres;",
-			wantErr: `line 1, column 19: GRANT \.\.\. GRANTED BY is not supported: memberships are not keyed by grantor here`,
-		},
-		{
-			name: "an unknown option", sql: "GRANT gcp TO gcmm WITH GRANT OPTION;",
-			wantErr: `line 1, column 24: unknown role membership option GRANT: expected ADMIN, INHERIT or SET`,
-		},
-		{
-			name: "an option twice", sql: "GRANT gcp TO gcmm WITH ADMIN TRUE, ADMIN FALSE;",
-			wantErr: `line 1, column 36: role membership option ADMIN is stated twice`,
-		},
-		{
-			name: "an option value", sql: "GRANT gcp TO gcmm WITH INHERIT MAYBE;",
-			wantErr: `line 1, column 32: expected OPTION, TRUE or FALSE after INHERIT, got MAYBE`,
-		},
+		{name: "a column list", sql: `GRANT SELECT (a, b) ON t TO gcmm;`, privileges: []string{"SELECT"}, columns: []string{"a", "b"}},
+		{name: "a column called to", sql: `GRANT UPDATE (to) ON t TO gcmm;`, privileges: []string{"UPDATE"}, columns: []string{"to"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := parser.NewParser(test.sql, parser.WithDialect(platform.Postgres)).Parse()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements.Statements, qt.HasLen, 1)
+			grant, ok := statements.Statements[0].(*ast.GrantPrivilegeNode)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(grant.Role, qt.Equals, "gcmm")
+			c.Assert(grant.Privileges, qt.DeepEquals, test.privileges)
+			c.Assert(grant.Columns, qt.DeepEquals, test.columns)
+		})
+	}
+}
+
+// TestParserGrantRoleMembership_FailurePath refuses what the statement cannot
+// say here: a grantor, an option that is not one of the three, an option
+// stated twice, a value other than OPTION, TRUE or FALSE, and a role written
+// as an unquoted word the target reads as a privilege. Read as a role, `GRANT
+// ALL TO app` plans a membership in a role called all. A target that plans no
+// memberships reads every GRANT as a grant of privileges and refuses one
+// without ON.
+func TestParserGrantRoleMembership_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, dialect, sql, wantErr string
+	}{
+		{
+			name: "GRANTED BY", dialect: platform.Postgres, sql: "GRANT gcp TO gcmm GRANTED BY postgres;",
+			wantErr: `line 1, column 19: GRANT \.\.\. GRANTED BY is not supported: memberships are not keyed by grantor here`,
+		},
+		{
+			name: "an unknown option", dialect: platform.Postgres, sql: "GRANT gcp TO gcmm WITH GRANT OPTION;",
+			wantErr: `line 1, column 24: unknown role membership option GRANT: expected ADMIN, INHERIT or SET`,
+		},
+		{
+			name: "an option twice", dialect: platform.Postgres, sql: "GRANT gcp TO gcmm WITH ADMIN TRUE, ADMIN FALSE;",
+			wantErr: `line 1, column 36: role membership option ADMIN is stated twice`,
+		},
+		{
+			name: "an option value", dialect: platform.Postgres, sql: "GRANT gcp TO gcmm WITH INHERIT MAYBE;",
+			wantErr: `line 1, column 32: expected OPTION, TRUE or FALSE after INHERIT, got MAYBE`,
+		},
+		{
+			name: "ALL on PostgreSQL", dialect: platform.Postgres, sql: "GRANT ALL TO app;",
+			wantErr: `line 1, column 7: GRANT ALL TO \.\.\. names no object: ALL is a privilege here, which GRANT gives ON an object; to grant a role of that name, quote it`,
+		},
+		{
+			name: "ALL PRIVILEGES on PostgreSQL", dialect: platform.Postgres, sql: "GRANT ALL PRIVILEGES TO app;",
+			wantErr: `line 1, column 7: GRANT ALL TO \.\.\. names no object: .*`,
+		},
+		{
+			name: "ALL on MySQL", dialect: platform.MySQL, sql: "GRANT all TO `app`;",
+			wantErr: `line 1, column 7: GRANT all TO \.\.\. names no object: ALL is a privilege here, .*`,
+		},
+		{
+			name: "SELECT on MySQL", dialect: platform.MySQL, sql: "GRANT SELECT TO `app`;",
+			wantErr: `line 1, column 7: GRANT SELECT TO \.\.\. names no object: SELECT is a privilege here, .*`,
+		},
+		{
+			name: "a privilege word after a role on MySQL", dialect: platform.MySQL, sql: "GRANT `r`, usage TO `app`;",
+			wantErr: `line 1, column 12: GRANT usage TO \.\.\. names no object: USAGE is a privilege here, .*`,
+		},
+		{
+			name: "MariaDB, which plans no memberships", dialect: platform.MariaDB, sql: "GRANT `gcp` TO `gcmm`;",
+			wantErr: `line 1, column 13: expected ',' or ON in GRANT privileges`,
+		},
+		{
+			name: "SQL Server, which plans no memberships", dialect: platform.SQLServer, sql: "GRANT CONNECT TO app;",
+			wantErr: `line 1, column 15: expected ',' or ON in GRANT privileges`,
+		},
+		{
+			name: "Oracle, which plans no memberships", dialect: platform.Oracle, sql: "GRANT CREATE SESSION TO app;",
+			wantErr: `line 1, column 14: expected ',' or ON in GRANT privileges`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(test.sql, parser.WithDialect(test.dialect)).Parse()
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(statements, qt.IsNil)

@@ -629,6 +629,12 @@ type StatementForms struct {
 	// as its first word alone. Every name of more than one word in
 	// [Dialect.AllPrivileges] is one of them.
 	MultiWordPrivileges []string `json:"multi_word_privileges,omitempty"`
+	// PrivilegeKeywords are the words GRANT reads as a privilege where a
+	// privilege or a role may stand, in upper case, as MySQL reads SELECT in
+	// `GRANT SELECT TO r`. A GRANT of a role refuses one written unquoted as
+	// the name of a role it grants; quoted, it is a role's name. ALL is
+	// refused there on every target and need not be listed.
+	PrivilegeKeywords []string `json:"privilege_keywords,omitempty"`
 	// GrantClasses are the object kinds GRANT and REVOKE may name as a class
 	// before `::`, in upper case, as T-SQL names SCHEMA in `ON SCHEMA::app`.
 	// Another kind is not followed by `::`.
