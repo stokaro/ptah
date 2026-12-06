@@ -1051,8 +1051,10 @@ func materializedViewDefinitions(
 	return viewDiff
 }
 
-// schemaObjectBodiesEqual reports whether a declared view or materialized view
-// body and the one a catalog read back mean the same thing.
+// normalizedBodiesEqual reports whether a declared view or materialized view
+// body and the one a catalog read back mean the same thing. Both are bodies
+// [normalizeSQLBody] has read, so a caller that asks several questions of
+// one body reads it once.
 //
 // The first comparison is the strict one. The second removes the qualifiers a
 // server adds on its own: the object's own schema in front of a relation, and
@@ -1063,11 +1065,10 @@ func materializedViewDefinitions(
 //
 // "The declaration qualifies a relation" is asked of relation positions only.
 // A column prefix -- `u.id` for an alias, `users.id` for a table -- is not a
-// schema, and reading it as one made an unchanged declaration report drift.
-func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchema string) bool {
-	desired := normalizeSQLBody(generatedBody, dialect)
+// schema; read as one, an unchanged declaration reports drift.
+func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
-	if canonical == normalizeSQLBodyPreservingQualifiers(databaseBody, dialect) {
+	if canonical == canonicalizeNormalizedSQLBody(held, dialect) {
 		return true
 	}
 
@@ -1082,8 +1083,8 @@ func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchem
 	// relation is the query: a readback of select u.id over the same join
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
-	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, quoting), dialect) ==
-		normalizeSQLBodyStrippingQualifiers(databaseBody, dialect, databaseSchema, kept)
+	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect) ==
+		canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body
@@ -1097,11 +1098,13 @@ type declaredBodies struct {
 	rules   schemacomparison.Views
 }
 
-// declaredBodyEqual is [schemaObjectBodiesEqual], and failing that the same
+// declaredBodyEqual is [normalizedBodiesEqual], and failing that the same
 // question with each `*` of a single-relation declaration replaced by the
 // relation's declared columns; see expandSelectStar. The text as written is
 // asked first, so a server that keeps the star, as SQL Server does, never
-// reaches the expansion.
+// reaches the expansion. Next both bodies are asked with each column written
+// without a relation qualified by the declared relation that holds it, where
+// the server stores every column qualified; see [qualifyViewColumns].
 //
 // The server's spelling of the declaration is asked last, and only ever to
 // match: a body the text comparison finds equal stays equal whatever the
@@ -1129,17 +1132,23 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 	} else if bodies.rules != nil {
 		return bodies.rules.QueryEqual(generatedBody, databaseBody)
 	}
-	local := localViewBody(generatedBody, dialect, databaseSchema)
-	held := localViewBody(databaseBody, dialect, databaseSchema)
-	if schemaObjectBodiesEqual(local, held, dialect, databaseSchema) {
+	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect)
+	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect)
+	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
 		return true
 	}
-	expanded, ok := expandSelectStar(normalizeSQLBody(local, dialect), bodies.columns)
-	if ok && schemaObjectBodiesEqual(expanded, held, dialect, databaseSchema) {
+	expanded, ok := expandSelectStar(local, bodies.columns)
+	if ok && normalizedBodiesEqual(normalizeSQLBody(expanded, dialect), held, dialect, databaseSchema) {
+		return true
+	}
+	// Qualifying writes a lower-case name and a dot before a name, which
+	// leaves a normalized body normalized.
+	if normalizedBodiesEqual(qualifyViewColumns(local, dialect, bodies.columns), qualifyViewColumns(held, dialect, bodies.columns),
+		dialect, databaseSchema) {
 		return true
 	}
 	spelled := bodies.spelled[exprkey.ViewBody(generatedBody)]
-	return spelled.Resolved && schemaObjectBodiesEqual(spelled.Body, held, dialect, databaseSchema)
+	return spelled.Resolved && normalizedBodiesEqual(normalizeSQLBody(spelled.Body, dialect), held, dialect, databaseSchema)
 }
 
 // localViewBody is body with the qualifier of database taken off, where
@@ -1160,17 +1169,6 @@ func normalizeSQLBodyPreservingQualifiers(body, dialect string) string {
 	return canonicalizeNormalizedSQLBody(normalizeSQLBody(body, dialect), dialect)
 }
 
-func normalizeSQLBodyStrippingQualifiers(
-	body, dialect, schema string,
-	kept keptQualifiers,
-) string {
-	quoting := normalize.QuotingOf(dialect)
-	return canonicalizeNormalizedSQLBody(
-		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, kept, quoting),
-		dialect,
-	)
-}
-
 // normalizeSQLBody and canonicalizeNormalizedSQLBody fold a body outside its
 // strings only, and where a string ends is the dialect's quoting. Folding the
 // spaces inside one, or an alias pattern matched inside one, reads
@@ -1182,6 +1180,7 @@ func normalizeSQLBody(body, dialect string) string {
 	body = strings.TrimSuffix(body, ";")
 	body = strings.TrimSpace(body)
 	body = normalizeSQLCaseAndIdentifierQuotes(body, quoting)
+	body = foldViewCalls(body, dialect)
 	body = stripDefaultAggregateAliases(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = normalizeCommaSpacingOutsideQuotedSQL(body, quoting)
@@ -1204,6 +1203,7 @@ func canonicalizeNormalizedSQLBodyReading(body, dialect string) (string, joinedC
 	body = collapseWhitespaceOutsideQuotedSQL(folded, quoting)
 	body = stripSimpleComparisonParentheses(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
+	body = foldViewExpressions(body, dialect)
 	if comparisonOf(dialect).ViewPredicatesAsIntegers {
 		body = normalizeMySQLBooleanViewPredicates(body, quoting)
 	}

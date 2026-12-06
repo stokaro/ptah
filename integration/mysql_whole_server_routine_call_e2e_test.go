@@ -82,7 +82,10 @@ func TestSchemaApplyQualifiesARoutineCallOnAWholeServerE2E(t *testing.T) {
 // server, views that give a derived table an alias and a column list, the
 // alias named like a function the database declares. The alias is not a call
 // and keeps its bare name: written as app.d (c), MySQL 26.10 refuses the view
-// with Error 1064. The views read back the values their derived tables hold.
+// with Error 1064. Planned again, the file is synced: the server names the
+// columns of the derived query, (select 4 AS `4`) `d` (`c`), and the column
+// list renames them (stokaro/ptah#7085). The views read back the values their
+// derived tables hold.
 func TestSchemaApplyKeepsADerivedTableAliasOnAWholeServerE2E(t *testing.T) {
 	const schemaText = "CREATE DATABASE `%[1]s`;\n" +
 		"CREATE FUNCTION `%[1]s`.d() RETURNS int DETERMINISTIC RETURN 0;\n" +
@@ -104,8 +107,11 @@ func TestSchemaApplyKeepsADerivedTableAliasOnAWholeServerE2E(t *testing.T) {
 			c.Assert(os.WriteFile(schema, []byte(fmt.Sprintf(schemaText, app)), 0o600), qt.IsNil)
 
 			applied, err := runPtahNativeWithError("schema", "apply", "--db-url", server.url, "--schema-file", schema, "--auto-approve")
+			again, againErr := runPtahNativeWithError("schema", "apply", "--db-url", server.url, "--schema-file", schema, "--dry-run")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", applied))
+			c.Assert(againErr, qt.IsNil, qt.Commentf("%s", again))
+			c.Assert(again, qt.Contains, "Schema is synced", qt.Commentf("%s", again))
 			var got int
 			c.Assert(server.admin.QueryRowContext(c.Context(), fmt.Sprintf(
 				"SELECT v4.c * 10 + v5.c FROM `%[1]s`.v4, `%[1]s`.v5", app,
