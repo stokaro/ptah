@@ -113,7 +113,7 @@ func TestMigrationsDownPlanRecreatesAnEscapedBodyE2E(t *testing.T) {
 
 // TestDbReadReadsEveryBodyOnAConnectionLimitedAccountE2E reads a database of
 // 40 triggers as an account limited to one or two sessions at once. The read
-// succeeds and prints every trigger with its own body.
+// succeeds and prints every trigger with its own body and its order.
 func TestDbReadReadsEveryBodyOnAConnectionLimitedAccountE2E(t *testing.T) {
 	for _, engine := range mysqlCommentEngines {
 		for _, limit := range []int{1, 2} {
@@ -178,7 +178,13 @@ func fortyTriggers(c *qt.C, scratch mysqlScratch, database string) []string {
 			_, err := scratch.admin.ExecContext(c.Context(), statement)
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 		}
-		want = append(want, "CREATE TRIGGER `"+trigger+"` BEFORE INSERT ON `"+table+"` FOR EACH ROW "+body+";")
+		// The two triggers of a table fire on one event, so the read states
+		// the order the server holds: the second follows the first.
+		order := ""
+		if index%2 == 1 {
+			order = fmt.Sprintf("FOLLOWS `tr_%02d` ", index-1)
+		}
+		want = append(want, "CREATE TRIGGER `"+trigger+"` BEFORE INSERT ON `"+table+"` FOR EACH ROW "+order+body+";")
 	}
 	return want
 }

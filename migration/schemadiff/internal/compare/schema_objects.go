@@ -810,9 +810,13 @@ func functionDefinitions(
 	// what the server held.
 	// A function that keeps none on the server, because it is not
 	// DETERMINISTIC, compares none on either side ([mysqlroutine.KeptDataAccess]).
+	// A declaration that states none leaves the server's: a bare CREATE
+	// PROCEDURE is stored CONTAINS SQL, and an HCL or Go declaration carries
+	// no data access, so comparing it would create every such routine again,
+	// and refuse one a different account defined.
 	genAccess := mysqlroutine.KeptDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess)
 	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Kind, dbFunction.Volatility, dbFunction.DataAccess)
-	if genAccess != dbAccess {
+	if genAccess != "" && genAccess != dbAccess {
 		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
 	}
 

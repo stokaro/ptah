@@ -144,7 +144,7 @@ func offered(description *protocol.Description) []string {
 func TestNewHostRefusesAProviderOfContract25(t *testing.T) {
 	c := qt.New(t)
 
-	_, err := transport.Start(c.Context(), newHostOptions(c, buildContract25Fixture(c, "provider")))
+	_, err := startProvider(c.Context(), newHostOptions(c, buildContract25Fixture(c, "provider")))
 
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	c.Assert(err, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.1; rebuild the provider with an SDK of revision 26.*`)

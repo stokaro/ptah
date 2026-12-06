@@ -905,8 +905,9 @@ like any other rule; see [Lint rules](../../reference/lint-rules/).
 
 The same namespaces decide a name written twice. A table created again without
 `IF NOT EXISTS`, a second index of one name, an index, view or sequence named
-like a table, or a constraint added under a name the table already uses is
-refused, as PostgreSQL refuses it with `already exists`. Two `PRIMARY KEY` or
+like a table, a `CREATE OR REPLACE VIEW` under the name of a table, or a
+constraint added under a name the table already uses is refused, as PostgreSQL
+refuses it with `already exists` or `is not a view`. Two `PRIMARY KEY` or
 `UNIQUE` constraints that one `CREATE TABLE` writes identically, name and
 definition alike, are read as one, as the server keeps one. A schema directory
 refuses an object that a later file declares again in its own words.
@@ -948,6 +949,28 @@ statement's own kind holds it. MySQL, MariaDB and SQL Server hold one routine
 per name, so a `CREATE OR REPLACE` or `CREATE OR ALTER` replaces the routine of
 its name, whatever arguments either takes. MariaDB drops a routine's comment on
 `OR REPLACE`, so only the replacement's comment stays there.
+
+The other engines cut no long names, but they refuse a second object under a
+name the tables of the schema share with other kinds of object. The reader
+refuses such a file as it reads it, before any statement runs. The kinds that
+share the tables' namespace differ by engine:
+
+- Oracle and CockroachDB: views, materialized views and sequences.
+- MariaDB and SQL Server: views and sequences.
+- MySQL: views.
+- ClickHouse: views and materialized views.
+- SQLite: views and indexes.
+
+So on Oracle a sequence named like a table is refused, as Oracle refuses it
+with ORA-00955, and on SQLite an index named like a table is refused. A table,
+or an object of a listed kind, declared twice under one name without `IF NOT
+EXISTS` is refused the same way. A kind not in the list keeps a namespace of
+its own, so an Oracle index may take a table's name. A `CREATE OR REPLACE
+VIEW` replaces a view of its name and is refused over a table or a sequence,
+as these servers refuse it. ClickHouse replaces a table with the view, so the
+reader does not refuse such a file there. The plan does not model the
+replacement yet: it keeps the table and creates the view, and the server
+refuses the view (stokaro/ptah#7088).
 
 A `CREATE EXTENSION IF NOT EXISTS` of an extension a statement before it
 declared is skipped whole, as PostgreSQL skips it with a notice, in one file

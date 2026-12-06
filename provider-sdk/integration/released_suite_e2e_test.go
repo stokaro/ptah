@@ -127,6 +127,17 @@ func statuses(report *conformance.Report) map[string]conformance.Status {
 	return outcomes
 }
 
+// details maps each check of a report to what it says failed. A refusal and
+// a provider that never started both fail bootstrap.start; only the detail
+// tells them apart.
+func details(report *conformance.Report) map[string]string {
+	said := make(map[string]string, len(report.Results))
+	for _, result := range report.Results {
+		said[result.ID] = result.Detail
+	}
+	return said
+}
+
 // exercisedChecks are checks a run against the fixture provider must pass
 // rather than report as not applicable: the offline calls and the live change
 // came from the configuration and reached the provider.
@@ -154,6 +165,7 @@ func TestReleasedSuiteIsRefusedByAProviderOfThisSDK(t *testing.T) {
 	c.Assert(json.Unmarshal(stdout, &report), qt.IsNil)
 	c.Assert(report.Contract, qt.Equals, suiteContract)
 	c.Assert(statuses(&report)["bootstrap.start"], qt.Equals, conformance.Failed)
+	c.Assert(details(&report)["bootstrap.start"], qt.Contains, "incompatible provider protocol revision")
 }
 
 // The in-tree suite acts as a strict host of the in-tree contract. The
@@ -169,4 +181,5 @@ func TestThisSuiteIsRefusedByAProviderOfTheReleasedSDK(t *testing.T) {
 	c.Assert(report.Err(), qt.IsNotNil)
 	c.Assert(report.Contract, qt.Equals, provider.ContractString(provider.Contract()))
 	c.Assert(statuses(report)["bootstrap.start"], qt.Equals, conformance.Failed)
+	c.Assert(details(report)["bootstrap.start"], qt.Contains, "incompatible provider protocol revision")
 }

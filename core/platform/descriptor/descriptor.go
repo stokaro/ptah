@@ -515,6 +515,15 @@ type Identifiers struct {
 	// IndexNamespace is where an index name must be unique: "table" or
 	// "schema".
 	IndexNamespace string `json:"index_namespace"`
+	// TableNamespace names the kinds of object that take their names from the
+	// namespace the tables of a schema take theirs from, so the server refuses
+	// an object under a name another of them holds. A SQL schema file that
+	// declares two of them under one name is refused as it is read, before
+	// any statement runs. The zero value states nothing, and no such file is
+	// refused.
+	// Where the server cuts long names ([IdentifierLimit]), the reader follows
+	// every namespace the server keeps whatever this says.
+	TableNamespace TableNamespace `json:"table_namespace,omitzero"`
 	// IndexNames is how two index names compare, such as "exact".
 	IndexNames string `json:"index_names"`
 	// TableNames is how two table names compare.
@@ -544,6 +553,28 @@ type Identifiers struct {
 	// ORA-00911 there, so a name such as _a is written quoted. False lets a
 	// plain identifier start with a letter or an underscore.
 	LetterFirst bool `json:"letter_first,omitempty"`
+}
+
+// TableNamespace names the kinds of object that share one namespace per schema
+// with tables. A kind left false keeps a namespace of its own, or does not
+// exist on the server.
+type TableNamespace struct {
+	// Views reports that a view takes its name from the tables' namespace.
+	Views bool `json:"views,omitempty"`
+	// MaterializedViews reports that a materialized view takes its name from
+	// the tables' namespace.
+	MaterializedViews bool `json:"materialized_views,omitempty"`
+	// Sequences reports that a sequence takes its name from the tables'
+	// namespace.
+	Sequences bool `json:"sequences,omitempty"`
+	// Indexes reports that an index takes its name from the tables'
+	// namespace.
+	Indexes bool `json:"indexes,omitempty"`
+	// ReplaceTakesOtherKinds reports that CREATE OR REPLACE VIEW replaces an
+	// object of another kind that holds its name. Without it the server
+	// refuses the statement over a table or a sequence, as it refuses one
+	// with no OR REPLACE, and a SQL schema file that does it is refused.
+	ReplaceTakesOtherKinds bool `json:"replace_takes_other_kinds,omitempty"`
 }
 
 // Placeholder is how a statement marks a bound parameter.

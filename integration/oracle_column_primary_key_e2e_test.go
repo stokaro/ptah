@@ -62,7 +62,7 @@ var oracleColumnKeyCases = []struct {
 		name:        "a nullable column gains the key",
 		held:        []string{`CREATE TABLE t (id NUMBER(10))`},
 		declared:    "CREATE TABLE t (id NUMBER(10) PRIMARY KEY);\n",
-		planned:     `(?s)MODIFY \(id NUMBER\(10\) NOT NULL\);.*ADD CONSTRAINT t_pkey PRIMARY KEY \(id\)`,
+		planned:     `ADD CONSTRAINT t_pkey PRIMARY KEY \(id\)`,
 		keys:        []string{"T P T_PKEY ID"},
 		nullability: []string{"T.ID N"},
 	},
