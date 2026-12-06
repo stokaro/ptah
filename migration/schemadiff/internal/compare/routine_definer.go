@@ -20,11 +20,12 @@ import (
 // silently change the execution principal.
 //
 // On a target with [capability.RoutineReplacementResetsDefiner], Ptah's plan
-// replaces a modified routine by DROP followed by CREATE, and the CREATE makes
-// the connected account the new definer. When both the current and the desired
-// security are DEFINER and the routine's definer is another account, that is a
-// change of the principal the body runs as, which the declaration did not ask
-// for. The capability is the gate, not the dialect: the rule holds wherever
+// replaces a modified routine by DROP followed by CREATE, unless every change
+// is a characteristic ALTER sets in place ([mysqlroutine.AltersInPlace]), and
+// the CREATE makes the connected account the new definer. When both the
+// current and the desired security are DEFINER and the routine's definer is
+// another account, that is a change of the principal the body runs as, which
+// the declaration did not ask for. The capability is the gate, not the dialect: the rule holds wherever
 // the plan replaces a routine that way. A routine that states no security mode
 // is read through routines, the target's rules, as the comparison reads it:
 // on the MySQL family it is a definer routine.
@@ -53,14 +54,20 @@ func ValidateRoutineDefinerReplacements(
 		return nil
 	}
 
-	modified := make(map[string]struct{}, len(diff.FunctionsModified))
+	modified := make(map[string]difftypes.FunctionDiff, len(diff.FunctionsModified))
 	for _, functionDiff := range diff.FunctionsModified {
-		modified[functionDiff.FunctionName] = struct{}{}
+		modified[functionDiff.FunctionName] = functionDiff
 	}
 
 	semantics = semantics.Normalize("")
 	for _, desired := range desired.Functions {
-		if _, ok := modified[desired.Name]; !ok {
+		change, ok := modified[desired.Name]
+		if !ok {
+			continue
+		}
+		// A change the plan makes by ALTER FUNCTION or ALTER PROCEDURE keeps
+		// the definer, so nothing is replaced.
+		if mysqlroutine.AltersInPlace(change.Changes, change.Desired.Security) {
 			continue
 		}
 		current, ok := findCurrentFunctionForDesired(desired, database.Functions, dialect, semantics)

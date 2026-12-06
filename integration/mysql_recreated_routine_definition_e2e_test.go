@@ -90,9 +90,9 @@ func TestSchemaApplyRecreatesARoutineAsStoredE2E(t *testing.T) {
 }
 
 // TestSchemaApplyChangesARoutineCommentE2E changes only a routine's comment
-// and plans again. The comment is part of the CREATE statement on MySQL and
-// MariaDB, so the plan creates the routine again with the comment the source
-// holds; compared nowhere, the change planned nothing.
+// and plans again. The plan alters the routine to the comment the source
+// holds, and the next plan is empty; compared nowhere, the change planned
+// nothing.
 func TestSchemaApplyChangesARoutineCommentE2E(t *testing.T) {
 	for _, engine := range storedValueEngines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -115,9 +115,9 @@ func TestSchemaApplyChangesARoutineCommentE2E(t *testing.T) {
 }
 
 // TestSchemaApplyChangesARoutineDataAccessE2E changes only a procedure's data
-// access and plans again. The data access is part of the CREATE statement, so
-// the plan creates the procedure again with the one the source holds; compared
-// nowhere, the change planned nothing.
+// access and plans again. The plan alters the procedure to the data access the
+// source holds, and the next plan is empty; compared nowhere, the change
+// planned nothing.
 func TestSchemaApplyChangesARoutineDataAccessE2E(t *testing.T) {
 	for _, engine := range storedValueEngines {
 		t.Run(engine.name, func(t *testing.T) {

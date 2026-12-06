@@ -2375,6 +2375,13 @@ type CreateFunctionNode struct {
 	// form either way, and the MySQL-family planner drops a routine before it
 	// creates it again.
 	Replace bool
+	// AlterCharacteristics marks a routine that exists and differs only in
+	// characteristics an ALTER sets in place. The MySQL and MariaDB renderers
+	// write ALTER FUNCTION or ALTER PROCEDURE with the routine's data access,
+	// SQL SECURITY and COMMENT, and leave its body, parameters, deterministic
+	// flag and sql_mode as the server holds them. The MySQL-family planner
+	// sets it; the other renderers do not read it.
+	AlterCharacteristics bool
 	// Comment is an optional comment for the function
 	Comment string
 	// Description is the comment the routine itself carries, where a

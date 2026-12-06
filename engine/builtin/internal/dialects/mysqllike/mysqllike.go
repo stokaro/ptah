@@ -1712,10 +1712,14 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		}
 	}
 
+	if node.AlterCharacteristics {
+		return r.renderAlterRoutine(node, security)
+	}
+
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	r.warnLostDataAccess(node)
+	r.warnLostDataAccess(node, "created")
 
 	// A procedure has no RETURNS clause. `CREATE PROCEDURE p(...) RETURNS int`
 	// is a syntax error on MySQL 26.7, and the catalog agrees: a procedure's
@@ -1752,23 +1756,58 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	return nil
 }
 
+// renderAlterRoutine writes the ALTER FUNCTION or ALTER PROCEDURE that sets
+// node's characteristics on the routine the server holds: its data access
+// ([mysqlroutine.AlteredDataAccess]), the security clause, and its COMMENT,
+// written even when empty so a comment the declaration drops is cleared.
+//
+// The ALTER keeps the routine's definer, the grants on it and the sql_mode it
+// was created under, measured on MySQL 26.10 and MariaDB 12.3, so it is not
+// written between the statements that set a mode.
+func (r *Renderer) renderAlterRoutine(node *ast.CreateFunctionNode, security string) error {
+	access, err := mysqlroutine.AlteredDataAccess(node.Kind, node.Volatility, node.DataAccess, r.caps)
+	if err != nil {
+		return &ptaherr.RenderError{
+			Dialect: r.dialect,
+			Err:     err,
+			Message: fmt.Sprintf("function %s: %s", node.Name, err.Error()),
+		}
+	}
+	if node.Comment != "" {
+		r.w.WriteLinef("-- %s", node.Comment)
+	}
+	r.warnLostDataAccess(node, "altered")
+	statement := "ALTER FUNCTION "
+	if node.IsProcedure() {
+		statement = "ALTER PROCEDURE "
+	}
+	parts := []string{statement + escapeQualifiedIdentifier(node.Name), access}
+	if security != "" {
+		parts = append(parts, security)
+	}
+	parts = append(parts, "COMMENT "+r.escapeValue(strings.TrimSpace(node.Description)))
+	r.w.WriteLinef("%s;", strings.Join(parts, " "))
+	return nil
+}
+
 // warnLostDataAccess writes a warning before a function whose data access
-// the CREATE cannot keep on this target, and records the loss. With binary
-// logging on and log_bin_trust_function_creators off, CREATE FUNCTION refuses
-// NOT DETERMINISTIC CONTAINS SQL and NOT DETERMINISTIC MODIFIES SQL DATA with
-// Error 1418, so on a target not known to accept them the function is created
-// READS SQL DATA ([mysqlroutine.WrittenDataAccess]). A plan that dropped the
-// function to create it again would otherwise lose it, so the loss is the
-// smaller one, and it is said where the statement is.
-func (r *Renderer) warnLostDataAccess(node *ast.CreateFunctionNode) {
+// the statement cannot keep on this target, and records the loss. With binary
+// logging on and log_bin_trust_function_creators off, CREATE FUNCTION and
+// ALTER FUNCTION refuse NOT DETERMINISTIC CONTAINS SQL and NOT DETERMINISTIC
+// MODIFIES SQL DATA with Error 1418, so on a target not known to accept them
+// the function is written READS SQL DATA ([mysqlroutine.WrittenDataAccess]).
+// A plan that dropped the function to create it again would otherwise lose
+// it, so the loss is the smaller one, and it is said where the statement is.
+// verb is what the statement does to the function, created or altered.
+func (r *Renderer) warnLostDataAccess(node *ast.CreateFunctionNode, verb string) {
 	_, lost := mysqlroutine.WrittenDataAccess(node.Kind, node.Volatility, node.DataAccess, r.caps)
 	if lost == "" {
 		return
 	}
-	r.w.WriteLinef("%s", sqlutil.LineComment(fmt.Sprintf("WARNING: function %s is created READS SQL DATA, "+
-		"not NOT DETERMINISTIC %s: CREATE FUNCTION refuses that data access with Error 1418 unless log_bin "+
-		"is off or log_bin_trust_function_creators is on, and this target is not known to allow it.",
-		escapeQualifiedIdentifier(node.Name), lost)))
+	r.w.WriteLinef("%s", sqlutil.LineComment(fmt.Sprintf("WARNING: function %s is %s READS SQL DATA, "+
+		"not NOT DETERMINISTIC %s: CREATE FUNCTION and ALTER FUNCTION refuse that data access with Error 1418 "+
+		"unless log_bin is off or log_bin_trust_function_creators is on, and this target is not known to allow it.",
+		escapeQualifiedIdentifier(node.Name), verb, lost)))
 	omission := renderdiag.PropertyOmission("function", node.Name, "data access", "NOT DETERMINISTIC "+lost)
 	omission.Remedy = "apply to a server with log_bin off or log_bin_trust_function_creators on, " +
 		"or declare the function IMMUTABLE"
