@@ -3298,6 +3298,10 @@ message PreparedIndex {
   // the two compare exactly. Contract 25.29, negotiated under
   // schema.index-predicates.
   string condition = 4;
+  // Explicit declared storage parameters normalized to the engine's
+  // ObservedIndex.storage_parameters spelling. Contract 26.3, negotiated
+  // under schema.index-storage-parameters.
+  map<string, string> storage_parameters = 5;
 }
 message PreparedTables {
   bool complete = 1;

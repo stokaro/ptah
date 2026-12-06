@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.2. Each released SDK speaks one contract:
+speaks contract 26.3. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -3741,6 +3741,21 @@ a predicate without negotiation and, with it, a predicate for an index the
 declaration states none for, none for one it states one for, and a predicate
 with surrounding white space on either side. The prepared predicate serves the
 comparison alone: the declaration keeps the predicate it was written with.
+
+## Index storage parameters
+
+`schema.index-storage-parameters` has the engine spell each explicit index
+storage setting the same way during preparation and inspection. The provider
+and engine both declare the feature, and the engine also supports
+`schema.prepare-tables` and `schema.observed-indexes`.
+
+- Table preparation states the canonical names and values of the declared
+  settings in `PreparedIndex.storage_parameters` and preserves their count.
+- Inspection fills `ObservedIndex.storage_parameters` from the persisted
+  index definition. Both sides omit implicit defaults.
+
+The host compares the maps to decide whether to rebuild an index. The
+declaration retains the original settings for planning and rendering.
 
 ## Index renames
 

@@ -33,8 +33,7 @@ func validateIndexMethodsFeature(description *protocol.Description, engine *prot
 // With none negotiated a table states no index. With any, a table states one
 // entry for each index it declares, in the declared order, so an entry is
 // never missing, stated twice or stated for an index the table does not
-// declare. An entry states a kind only under index methods, NULLS orders only
-// under the NULLS order, and a predicate only under index predicates.
+// declare. An entry states each index property only under its own feature.
 func validatePreparedIndexes(description *protocol.Description, engine *protocol.Engine, request *protocol.PrepareTablesRequest,
 	input *protocol.TablePreparationInput, output *protocol.PreparedTable,
 ) error {
@@ -43,8 +42,8 @@ func validatePreparedIndexes(description *protocol.Description, engine *protocol
 		return EngineOffers(description, engine.GetId(), feature) && slices.Contains(request.GetTargetFeatures(), feature)
 	}
 	features := preparedIndexFeatures{methods: negotiated(IndexMethodsFeature), nulls: negotiated(IndexNullsOrderFeature),
-		predicates: negotiated(IndexPredicatesFeature)}
-	if !features.methods && !features.nulls && !features.predicates {
+		predicates: negotiated(IndexPredicatesFeature), storage: negotiated(IndexStorageParametersFeature)}
+	if features == (preparedIndexFeatures{}) {
 		if len(prepared) != 0 {
 			return fmt.Errorf("%w: prepared index methods need %s", ErrProtocol, IndexMethodsFeature)
 		}
@@ -71,13 +70,20 @@ func validatePreparedIndexes(description *protocol.Description, engine *protocol
 // preparedIndexFeatures are the features a table preparation negotiated
 // that a prepared index states something under.
 type preparedIndexFeatures struct {
-	methods, nulls, predicates bool
+	methods, nulls, predicates, storage bool
 }
 
-// check checks the NULLS orders and the predicate one prepared index states:
-// each only under its negotiated feature, and in the form the feature asks
-// for.
+// check validates that each property of a prepared index uses its negotiated
+// feature and prescribed form.
 func (f preparedIndexFeatures) check(declared *protocol.DeclaredIndex, index *protocol.PreparedIndex) error {
+	if !f.storage && len(index.GetStorageParameters()) != 0 {
+		return fmt.Errorf("%w: prepared storage parameters need %s", ErrProtocol, IndexStorageParametersFeature)
+	}
+	if f.storage {
+		if err := validatePreparedIndexStorage(declared, index); err != nil {
+			return err
+		}
+	}
 	if !f.nulls && len(index.GetNulls()) != 0 {
 		return fmt.Errorf("%w: prepared index NULLS orders need %s", ErrProtocol, IndexNullsOrderFeature)
 	}
