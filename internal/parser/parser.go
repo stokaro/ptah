@@ -396,11 +396,7 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 	case "USE":
 		return nil, p.parseUse()
 	case "SET", "RESET", "SELECT":
-		if keyword == "SET" && p.readsSessionSQLMode() {
-			p.readPlainSet()
-			return nil, nil
-		}
-		if read, err := p.parseSearchPathStatement(keyword); read || err != nil {
+		if read, err := p.parseSessionStatement(keyword); read || err != nil {
 			return nil, err
 		}
 	}

@@ -39,6 +39,19 @@ func (p *Parser) readsSessionSQLMode() bool {
 	return lexerOptions(p.dialect).ExecutableComments != lexer.ExecutableCommentsNone
 }
 
+// parseSessionStatement reads a statement that changes the session the
+// document's later statements run in, and reports whether it read one: a SET
+// on a dialect that keeps the session's sql_mode with a routine or a trigger,
+// or a search_path statement where the grammar has one. Any other statement
+// is the caller's.
+func (p *Parser) parseSessionStatement(keyword string) (read bool, err error) {
+	if keyword == "SET" && p.readsSessionSQLMode() {
+		p.readPlainSet()
+		return true, nil
+	}
+	return p.parseSearchPathStatement(keyword)
+}
+
 // readGatedSet reads a `SET` inside an executable comment at statement level,
 // as mysqldump and mariadb-dump write it: `/*!50003 SET sql_mode = '...' */`.
 // A comment the server does not run sets nothing. One whose effect cannot be
