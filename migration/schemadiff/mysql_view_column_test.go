@@ -200,6 +200,44 @@ func TestMySQLViewUsingAfterJoin_HappyPath(t *testing.T) {
 			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`u`.`id` = `app2`.`w`.`id`))",
 		},
 		{
+			name:     "a USING list after a RIGHT OUTER JOIN with one",
+			declared: "SELECT t.id FROM t RIGHT OUTER JOIN u USING (id) JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on((`app2`.`u`.`id` = `app2`.`t`.`id`))) join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`u`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a USING list after a join that follows a comma",
+			declared: "SELECT t.a FROM t, u JOIN w USING (id) JOIN u AS u2 USING (id)",
+			mysql:    "select `app2`.`t`.`a` AS `a` from `app2`.`t` join ((`app2`.`u` join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`))) join `app2`.`u` `u2` on((`app2`.`u`.`id` = `u2`.`id`)))",
+			mariadb:  "select `app2`.`t`.`a` AS `a` from `app2`.`t` join ((`app2`.`u` join `app2`.`w` on(`app2`.`u`.`id` = `app2`.`w`.`id`)) join `app2`.`u` `u2` on(`app2`.`u`.`id` = `u2`.`id`))",
+		},
+		{
+			name:     "a subquery over a group of joins with a USING list",
+			declared: "SELECT u.b, (SELECT COUNT(*) FROM (t JOIN u AS u2 USING (id)) WHERE b > 1) AS n FROM u",
+			mysql:    "select `app2`.`u`.`b` AS `b`,(select count(0) from (`app2`.`t` join `app2`.`u` `u2` on((`app2`.`t`.`id` = `u2`.`id`))) where (`u2`.`b` > 1)) AS `n` from `app2`.`u`",
+			mariadb:  "select `app2`.`u`.`b` AS `b`,(select count(0) from (`app2`.`t` join `app2`.`u` `u2` on(`app2`.`t`.`id` = `u2`.`id`)) where `u2`.`b` > 1) AS `n` from `app2`.`u`",
+		},
+		{
+			name:     "a group of joins that starts with a group on the right of a join",
+			declared: "SELECT t.a FROM t JOIN ((u LEFT JOIN w ON u.id = w.id) JOIN u AS u2 ON u2.id = u.id) ON t.id = u.id",
+			mysql:    "select `app2`.`t`.`a` AS `a` from (`app2`.`t` join ((`app2`.`u` left join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`))) join `app2`.`u` `u2` on((`u2`.`id` = `app2`.`u`.`id`))) on((`app2`.`t`.`id` = `app2`.`u`.`id`)))",
+			mariadb:  "select `app2`.`t`.`a` AS `a` from (`app2`.`t` join ((`app2`.`u` left join `app2`.`w` on(`app2`.`u`.`id` = `app2`.`w`.`id`)) join `app2`.`u` `u2` on(`u2`.`id` = `app2`.`u`.`id`)) on(`app2`.`t`.`id` = `app2`.`u`.`id`))",
+		},
+		{
+			name:     "a group of joins nested on the right of a LEFT JOIN",
+			declared: "SELECT t.a FROM t JOIN (u LEFT JOIN (w JOIN u AS u2 ON u2.id = w.id) ON u.id = w.id) ON t.id = u.id",
+			mysql:    "select `app2`.`t`.`a` AS `a` from (`app2`.`t` join (`app2`.`u` left join (`app2`.`w` join `app2`.`u` `u2` on((`u2`.`id` = `app2`.`w`.`id`))) on((`app2`.`u`.`id` = `app2`.`w`.`id`))) on((`app2`.`t`.`id` = `app2`.`u`.`id`)))",
+			mariadb:  "select `app2`.`t`.`a` AS `a` from (`app2`.`t` join (`app2`.`u` left join (`app2`.`w` join `app2`.`u` `u2` on(`u2`.`id` = `app2`.`w`.`id`)) on(`app2`.`u`.`id` = `app2`.`w`.`id`)) on(`app2`.`t`.`id` = `app2`.`u`.`id`))",
+		},
+		{
+			name:     "a subquery with a USING list inside a group of joins",
+			declared: "SELECT w.b, b + 1 AS b1, (SELECT MAX(c) FROM t JOIN (u JOIN w AS w2 USING (id)) ON t.a = u.a) AS m FROM w",
+			mysql: "select `app2`.`w`.`b` AS `b`,(`app2`.`w`.`b` + 1) AS `b1`,(select max(`w2`.`c`) from (`app2`.`t` join (`app2`.`u` " +
+				"join `app2`.`w` `w2` on((`app2`.`u`.`id` = `w2`.`id`))) on((`app2`.`t`.`a` = `app2`.`u`.`a`)))) AS `m` from `app2`.`w`",
+			mariadb: "select `app2`.`w`.`b` AS `b`,`app2`.`w`.`b` + 1 AS `b1`,(select max(`w2`.`c`) from (`app2`.`t` join (`app2`.`u` " +
+				"join `app2`.`w` `w2` on(`app2`.`u`.`id` = `w2`.`id`)) on(`app2`.`t`.`a` = `app2`.`u`.`a`))) AS `m` from `app2`.`w`",
+		},
+		{
 			name:     "a RIGHT JOIN with a USING list after a join",
 			declared: "SELECT t.id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)",
 			mysql:    "select `app2`.`t`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) on((`app2`.`w`.`id` = `app2`.`t`.`id`)))",
@@ -271,6 +309,11 @@ func TestMySQLViewUsingAfterJoin_FailurePath(t *testing.T) {
 			name: "a USING list of another column", dialect: "mariadb",
 			declared: "SELECT t.id FROM t JOIN u USING (id) JOIN w USING (b)",
 			held:     "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name: "a group nested on the right of a LEFT JOIN against one on its left", dialect: "mysql",
+			declared: "SELECT t.a FROM t JOIN (u LEFT JOIN (w JOIN u AS u2 ON u2.id = w.id) ON u.id = w.id) ON t.id = u.id",
+			held:     "select `app2`.`t`.`a` AS `a` from (`app2`.`t` join ((`app2`.`u` left join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`))) join `app2`.`u` `u2` on((`u2`.`id` = `app2`.`u`.`id`))) on((`app2`.`t`.`id` = `app2`.`u`.`id`)))",
 		},
 	} {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {

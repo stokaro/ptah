@@ -51,8 +51,10 @@ func qualifyViewColumns(body, dialect string, columns relationColumns) string {
 // viewQueryBlock is one query block of a view body: the block that holds it,
 // the relations of its FROM clause, the names its select list gives, and the
 // relation that gives each column its FROM clause holds, "" where two give
-// it. opaque says a column cannot be read here: the clause joins in a way this
-// does not read, a NATURAL join or a USING list it cannot place. union says
+// it. opaque says a column cannot be read here: the clause holds a USING list
+// this cannot place, whose right relation gives nothing. A NATURAL join needs
+// no such mark: a column both sides hold is given twice, so it is not read,
+// and any other column is given once, by the side that holds it. union says
 // the block is a branch of a UNION, EXCEPT or INTERSECT.
 type viewQueryBlock struct {
 	parent    int
@@ -78,8 +80,8 @@ type blockRelation struct {
 // common table expression, a window, or a name of a USING list or of a
 // derived table's column list.
 //
-// edits write a USING list whose join has a join on its left as the ON
-// condition the server stores; see [queryBlocks.joinUsing].
+// edits write each USING list as the ON condition the server stores; see
+// [queryBlocks.joinUsing].
 type queryBlocks struct {
 	blocks []viewQueryBlock
 	of     []int
@@ -266,13 +268,13 @@ func (q *queryBlocks) markWindowRead(tokens []lexer.Token, index int) {
 // separates relations to the next: each joined to everything before it, as a
 // comma binds looser than JOIN. pending is the relation read last, whose ON
 // or USING has not been read yet, and right says its join is a RIGHT JOIN.
-// nested says the chain holds a group of joins in parentheses.
+// A group of joins in parentheses is read as part of the chain, so a USING
+// list inside one whose column a relation before the group holds too is not
+// placed.
 type fromChain struct {
-	provided  map[string]string
-	relations int
-	pending   *blockRelation
-	right     bool
-	nested    bool
+	provided map[string]string
+	pending  *blockRelation
+	right    bool
 }
 
 // commit adds the columns of the pending relation to those the chain gives,
@@ -288,7 +290,6 @@ func (chain *fromChain) commit() {
 		}
 		chain.provided[column] = chain.pending.qualifier
 	}
-	chain.relations++
 	chain.pending = nil
 }
 
@@ -322,8 +323,6 @@ func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, 
 		case q.depth[i] == 0 && isWord(tokens, i, "where", "group", "having", "order", "limit", "window", "union",
 			"except", "intersect", "for", "lock", "into"):
 			return
-		case isWord(tokens, i, "natural"):
-			q.blocks[block].opaque = true
 		case isWord(tokens, i, "using"):
 			end := q.markList(tokens, i+1)
 			q.joinUsing(body, tokens, block, &chain, i, end)
@@ -349,8 +348,6 @@ func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, 
 			i, relation = q.readDerived(tokens, i)
 			q.addRelation(block, &chain, relation)
 			expectRelation = false
-		case expectRelation && isOperator(tokens, i, "("):
-			chain.nested = true
 		case expectRelation && isName(tokens, i) && !isWord(tokens, i, "lateral"):
 			var relation blockRelation
 			i, relation = q.readRelation(tokens, i, columns, ctes)
@@ -370,7 +367,7 @@ func (q *queryBlocks) addRelation(block int, chain *fromChain, relation blockRel
 
 // joinUsing reads the USING list from at to before end as the join of the
 // pending relation of chain to the relations before it, and writes the list
-// as the ON condition the server stores where those are more than one.
+// as the ON condition the server stores.
 //
 // The column of the left side is the one relation there that gives it: MySQL
 // 26.10 and MariaDB 12.3 store `t JOIN u ON u.id = t.id JOIN w USING (b)`,
@@ -383,7 +380,7 @@ func (q *queryBlocks) addRelation(block int, chain *fromChain, relation blockRel
 func (q *queryBlocks) joinUsing(body string, tokens []lexer.Token, block int, chain *fromChain, at, end int) {
 	right := chain.pending
 	chain.pending = nil
-	if right == nil || chain.nested || !right.known || end <= at+1 {
+	if right == nil || !right.known || end <= at+1 {
 		q.blocks[block].opaque = true
 		return
 	}
@@ -400,9 +397,7 @@ func (q *queryBlocks) joinUsing(body string, tokens []lexer.Token, block int, ch
 		conditions = append(conditions, left+"."+column+" = "+right.qualifier+"."+column)
 		names = append(names, name)
 	}
-	if chain.relations > 1 {
-		q.edits = append(q.edits, bodyEdit{start: tokens[at].Start, end: tokens[end-1].End, text: "on " + strings.Join(conditions, " and ")})
-	}
+	q.edits = append(q.edits, bodyEdit{start: tokens[at].Start, end: tokens[end-1].End, text: "on " + strings.Join(conditions, " and ")})
 	for _, column := range right.columns {
 		_, given := chain.provided[column]
 		switch {
@@ -415,7 +410,6 @@ func (q *queryBlocks) joinUsing(body string, tokens []lexer.Token, block int, ch
 			chain.provided[column] = right.qualifier
 		}
 	}
-	chain.relations++
 }
 
 // readDerived reads the derived table whose query opens at index, and answers

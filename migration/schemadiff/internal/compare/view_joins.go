@@ -26,9 +26,10 @@ import (
 //     `on(c)` and `on c` read alike, while `ON (a OR b) AND c` keeps its group;
 //   - the parentheses a FROM clause starts with are left out where they hold a
 //     join, since joins group from the left: `from ((t join u on c) join w on
-//     d)` is `from t join u on c join w on d`. A join nested on the right, `t
-//     join (u join w on c) on d`, keeps its parentheses, and so does a
-//     subquery;
+//     d)` is `from t join u on c join w on d`. So are those a group on the
+//     right of a join starts with: `t join ((u join w on c) join x on d)` is
+//     t join (u join w on c join x on d). A join nested on the right, `t join
+//     (u join w on c) on d`, keeps its parentheses, and so does a subquery;
 //   - a comma between the relations of a FROM clause is a join, which binds
 //     looser than JOIN: `FROM t, u JOIN w ON c` is from t join (u join w on c),
 //     as the server stores it;
@@ -184,9 +185,14 @@ func conditionWithoutParentheses(body string, tokens []lexer.Token, index int) (
 }
 
 // fromWithoutParentheses is body without the parentheses the FROM clause at
-// index starts with, where they hold a join. A subquery keeps them.
+// index starts with, where they hold a join, and without those a group of
+// joins in parentheses at index starts with, where the group is the right
+// operand of a join: MySQL 26.10 and MariaDB 12.3 store `FROM t, u JOIN w ON
+// c JOIN x ON d` as from t join ((u join w on c) join x on d). A subquery
+// keeps them.
 func fromWithoutParentheses(body string, tokens []lexer.Token, index int) (string, bool) {
-	if !isWord(tokens, index, "from") || !isOperator(tokens, index+1, "(") || isWord(tokens, index+2, "select", "with", "values", "table") {
+	opens := isWord(tokens, index, "from") || isOperator(tokens, index, "(") && isWord(tokens, index-1, "join")
+	if !opens || !isOperator(tokens, index+1, "(") || isWord(tokens, index+2, "select", "with", "values", "table") {
 		return body, false
 	}
 	closing := matchingParenthesis(tokens, index+1)
