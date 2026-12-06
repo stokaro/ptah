@@ -45,9 +45,8 @@ func TestSQLServerMigrationsUpKeepsABatchScopeE2E(t *testing.T) {
 // TestSQLServerMigrationsUpNamesAFailureInABatchScopeE2E runs a migration
 // whose INSERT after a DECLARE fails, and reads what `ptah migrations up`
 // reports. The DECLARE and the statements after it are sent as one piece, so
-// the failure names that piece, the failing INSERT inside it, and the
-// migration applies nothing: the table the first statement created is rolled
-// back with the rest.
+// the failure quotes that whole piece, and the migration applies nothing: the
+// table the first statement created is rolled back with the rest.
 func TestSQLServerMigrationsUpNamesAFailureInABatchScopeE2E(t *testing.T) {
 	c := qt.New(t)
 	target := sqlServerBatchScratchDatabase(c)
@@ -60,7 +59,8 @@ func TestSQLServerMigrationsUpNamesAFailureInABatchScopeE2E(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "Violation of PRIMARY KEY constraint")
-	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "statement 2")
+	c.Assert(applied.Stdout+applied.Stderr, qt.Contains,
+		"SQL: DECLARE @id int = 1;\nINSERT INTO dbo.log VALUES (@id);\nINSERT INTO dbo.log VALUES (@id)\n")
 	c.Assert(sqlServerColumnTexts(c, target, "SELECT name FROM sys.tables WHERE name = N'log'"), qt.DeepEquals, []string{})
 }
 
