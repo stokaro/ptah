@@ -1047,7 +1047,8 @@ Two names are one name where the server compares them as one:
   quoted one as written. A view `"T"` is refused beside a table `t`, and
   `"t"` beside `t` is accepted. So are `"Comment"` beside `"COMMENT"`,
   `"_a"` beside `"_A"` and `"a b"` beside `"A B"`, and a guarded statement
-  over such a name is not skipped.
+  over such a name is not skipped. Every letter of an unquoted name is
+  folded, so a view `"ÉTÉ"` is refused beside a table `été`.
 - SQL Server ignores trailing spaces under every collation, so `[t ]` is
   refused beside `t`. Whether `T` and `t` are one name depends on the
   database's collation, which the reader does not read, so it keeps them
