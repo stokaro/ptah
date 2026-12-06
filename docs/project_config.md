@@ -118,7 +118,7 @@ env:
 | `migration.migration_lock_name` | Name of the session-level migration advisory lock; the default is `ptah_migrate`. Runners that share a name wait for each other. `migrations baseline` reads no project config and takes the name from its flag or variable only |
 | `migration.exec_order` | Pending migration execution policy |
 | `migration.tx_mode` | Migration transaction mode: `file`, `all`, or `none` |
-| `migration.runner` | Tool the directory is written for, read by `migrations lint`, `migrations up`, `migrations down` and `migrations repair`: `ptah` (default), whose migrator wraps each file in a transaction, or `golang-migrate`, which opens none and runs a file's own transactions |
+| `migration.runner` | Tool the directory is written for, read by `migrations lint`, `migrations up`, `migrations down`, `migrations repair` and `migrations validate`: `ptah` (default), whose migrator wraps each file in a transaction, or `golang-migrate`, which opens none and runs a file's own transactions |
 | `migration.pre_up_hook` | Shell command that must succeed before `migrations up` changes the schema |
 | `migration.pre_down_hook` | Shell command that must succeed before `migrations down` changes the schema |
 | `migration.pg_dump_to` | Directory for a PostgreSQL-compatible pre-migration custom-format dump |

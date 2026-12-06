@@ -3,8 +3,9 @@
 // queries about the migrator's own tables, written around current_schema(),
 // the widening of an older revision table's version column, the owner check
 // and the spelling of a migration's timeouts. PostgreSQL alone also gives the
-// reading of a body's own transactions, and CockroachDB and YugabyteDB each say
-// what a rollback leaves of a body.
+// reading of a body's own transactions and puts back what a rollback leaves of
+// a body that a replay runs again, and CockroachDB and YugabyteDB each say what
+// a rollback leaves of a body.
 package postgres
 
 import (
@@ -19,13 +20,18 @@ import (
 )
 
 // Postgres returns PostgreSQL's services: the family's, the guard against an
-// index a failed concurrent build left unusable, and the reading of a body's
-// own transactions, whose words are PostgreSQL's.
+// index a failed concurrent build left unusable, the reading of a body's own
+// transactions, whose words are PostgreSQL's, and what puts back the sequence
+// values and session state a rollback leaves.
+//
+// The last is PostgreSQL's alone. CockroachDB never runs a refused body a
+// second time, and on YugabyteDB the catalog it reads is not measured.
 func Postgres() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.Postgres}
 	services.Indexes = indexGuard{}
 	services.OwnTransactions = filetx.ReadUnwrapped
+	services.RollbackResidue = rollbackResidue{}
 	return services
 }
 

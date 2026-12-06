@@ -257,6 +257,19 @@ func RealmScoped(conn *dbschema.DatabaseConnection) bool {
 	return realmScoped(info.Dialect, info.URL, info.Schema)
 }
 
+// ClaimedSchemas returns the schemas a run owns of conn's dev database: nil
+// where it owns every schema, because the URL left the run at realm scope
+// ([RealmScoped]) or a reset empties every schema ([ResetsEverySchema]), and
+// otherwise the one schema the connection selects. It is the scope the claim of
+// the dev database judged and its reset empties; another session may use a
+// schema outside it while the run replays.
+func ClaimedSchemas(conn *dbschema.DatabaseConnection) []string {
+	if conn == nil || RealmScoped(conn) || ResetsEverySchema(conn) {
+		return nil
+	}
+	return []string{conn.Info().Schema}
+}
+
 // ResetsEverySchema reports whether a reset of conn's dev database empties every
 // user schema, whatever scope the URL left the run at; see
 // [descriptor.CleanCheck.ResetsEverySchema].

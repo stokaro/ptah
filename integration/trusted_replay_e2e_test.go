@@ -173,10 +173,11 @@ func newRebaseShapedReplayFixture(c *qt.C) serverWideReplayFixture {
 }
 
 // rebaseShapedRefusal is the refusal of that directory on a server the run
-// neither owns nor trusts the SQL on, from the replay prefix on. The schema is
-// accepted, and the first routine is refused.
-const rebaseShapedRefusal = "replay migration 20240101000000 on dev database: " +
-	"failed to validate migration SQL in 20240101000000_rebase.sql: " +
+// neither owns nor trusts the SQL on, from the file's name on. The schema is
+// accepted, and the first routine is refused. The compatibility verb frames
+// it as the replay of migration 20240101000000; the native verb refuses it
+// before the first file runs, as migrations up does.
+const rebaseShapedRefusal = "failed to validate migration SQL in 20240101000000_rebase.sql: " +
 	"postgres migration replay rejects CREATE routine definition because its effects cannot be confined to the disposable database realm; " +
 	"if nothing else uses this server, declare it disposable with PTAH_DEV_SERVER_DISPOSABLE=1, or use a docker:// or docker+<driver>:// dev URL; " +
 	"if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1\n" +
@@ -347,8 +348,8 @@ func TestTrustedReplayRefusesAMalformedDeclarationE2E(t *testing.T) {
 // the SQL of the repository it sits in. The file is discovered in the working
 // directory, so a repository that could set the key would lift the replay
 // guard for its own SQL on whatever dev server the caller points it at. A
-// command that does not read ptah.yaml replays under the strict default; one
-// that does refuses the file for its unknown key. Neither creates the role.
+// command that reads ptah.yaml refuses the file for its unknown key, and
+// creates no role.
 func TestProjectConfigCannotTrustReplaySQLE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -356,12 +357,12 @@ func TestProjectConfigCannotTrustReplaySQLE2E(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "migrations validate, which reads no ptah.yaml",
+			name:    "migrations validate",
 			args:    rebaseShapedValidations[1].args,
-			wantErr: `(?s).*` + regexp.QuoteMeta(rebaseShapedRefusal) + `.*`,
+			wantErr: `(?s).*failed to parse ptah config .*ptah\.yaml: line 1: unknown ptah\.yaml key "trust_replay_sql"; supported keys are .*`,
 		},
 		{
-			name: "schema inspect, which reads ptah.yaml",
+			name: "schema inspect",
 			args: func(fx serverWideReplayFixture) []string {
 				return []string{"schema", "inspect", "--migrations-dir", fx.dir, "--dev-url", fx.devURL}
 			},

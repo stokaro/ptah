@@ -675,6 +675,55 @@ unless the file opts out with `-- +ptah no_transaction` or
 is gone before the next. In a file that opts out, PostgreSQL ignores a
 `SET LOCAL` with a warning, on replay and on apply alike.
 
+`migrations generate --replay`, `migrations lint --dev-url` and the
+`ptah-compat` verbs, `migrate validate` included, replay the directory as
+applied history, which may have been applied in any mode. In such a replay, a
+file that names no transaction mode and that a transaction refuses replays
+without one, as `--tx-mode none` applies it. A transaction refuses it in one of
+these ways:
+
+- Before the file runs, Ptah finds a statement that cannot run in a
+  transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY` beside another
+  statement.
+- PostgreSQL refuses a statement for running in a transaction, with SQLSTATE
+  `25001`, `2D000` or `55P04`, such as an enum value used in the transaction
+  that added it. The transaction rolls back. The replay puts back each
+  sequence value, prepared statement and session-level advisory lock the
+  attempt left, and runs the file again without a transaction. It puts back
+  only the sequences of the schemas it owns: the one the dev database URL
+  selects, or every schema when the URL selects none, apart from a sequence
+  an extension owns. A sequence with `CACHE` above 1 goes back to the
+  session's `currval`. [How each applied migration
+  replays](../../versioned/drift/#how-each-applied-migration-replays) names
+  the history that defeats it.
+
+The pinned community binary replays every file without a transaction, so it
+accepts these files too. A file that names `-- atlas:txmode file` keeps its
+transaction, and the refusal stands.
+
+`ptah migrations validate --dev-url` answers for the `migrations up` run that
+would apply the directory to an empty database. It reads that run's settings
+as `migrations up` reads them: `--tx-mode`, default `file`, and `--runner`,
+default `ptah`, each from its flag or `PTAH_*` variable, then from
+`migration.tx_mode` and `migration.runner` in the project config that
+`--config` and `--env` select. It then refuses and runs each file by that
+run's own rules:
+
+- Before the first file runs, it refuses what that run refuses: a directive
+  the mode does not allow, such as `-- atlas:txmode none` under `all`,
+  transaction control under the `ptah` runner, and a statement a transaction
+  refuses in a file that runs in one.
+- In `none`, a file runs with no transaction at all, so a statement that needs
+  one, such as PostgreSQL `LOCK TABLE`, is refused.
+- In `file`, each file runs in a transaction of its own. When the server
+  refuses a statement for running in it, the error says to run the file in
+  `--tx-mode none` or to give it the directive `-- atlas:txmode none`.
+- In `all`, every file runs in one transaction, committed after the last.
+
+```sh
+ptah migrations validate --dir migrations --dev-url "$DEV_URL" --tx-mode none
+```
+
 A PostgreSQL migration file that opens and closes its own transaction replays
 as written. Histories written for golang-migrate have files that begin with
 `BEGIN` and end with `COMMIT`. Replay reads such a file as a whole before it
@@ -703,6 +752,10 @@ inside one; see
 [Transactions in a golang-migrate directory](../../atlas/migrate-commands/#transactions-in-a-golang-migrate-directory).
 `LOCK TABLE` is accepted for the same reason as `SET LOCAL`; a lock on a table in
 a protected namespace is refused.
+
+`ptah migrations validate` replays a file that opens its own transaction only
+under the `golang-migrate` runner, as `migrations up` runs it. Under the `ptah`
+runner both refuse it.
 
 A rollback that `ptah migrations down --runner golang-migrate --shadow-db`
 verifies runs each down file on the shadow database the same way, and

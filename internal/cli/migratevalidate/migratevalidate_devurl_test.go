@@ -135,3 +135,158 @@ func assertSQLiteTableCount(c *qt.C, dbPath, table string, want int) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(count, qt.Equals, want)
 }
+
+// validateVacuumSQL is a file with no directive that SQLite refuses inside a
+// transaction, for VACUUM beside another statement.
+const validateVacuumSQL = "CREATE TABLE native_validate_vacuum (id INTEGER PRIMARY KEY);\nVACUUM;\n"
+
+// TestMigrateValidate_DevURLAnswersForTheTxMode_HappyPath validates a file a
+// transaction refuses in tx-mode none, where migrations up applies it without
+// a transaction.
+func TestMigrateValidate_DevURLAnswersForTheTxMode_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	migrationsDir := t.TempDir()
+	devDBPath := filepath.Join(t.TempDir(), "dev.db")
+	writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
+
+	stdout, _, err := executeValidate(
+		"--dir", migrationsDir,
+		"--dir-format", "atlas",
+		"--dev-url", "sqlite://"+devDBPath,
+		"--tx-mode", "none",
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Contains, "OK: migration SQL validated on dev database")
+}
+
+// TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath validates the
+// same file in the default tx-mode, file, where migrations up refuses it, and
+// a malformed mode, which is refused before the directory is read.
+func TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath(t *testing.T) {
+	t.Run("the default tx-mode", func(t *testing.T) {
+		c := qt.New(t)
+		migrationsDir := t.TempDir()
+		devDBPath := filepath.Join(t.TempDir(), "dev.db")
+		writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
+
+		stdout, stderr, err := executeValidate(
+			"--dir", migrationsDir,
+			"--dir-format", "atlas",
+			"--dev-url", "sqlite://"+devDBPath,
+		)
+
+		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+		c.Assert(stderr, qt.Contains, "1_vacuum.sql cannot run inside a transaction: line 2 VACUUM is refused inside a transaction block")
+		c.Assert(stdout, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
+	})
+	t.Run("a malformed tx-mode", func(t *testing.T) {
+		c := qt.New(t)
+
+		_, stderr, err := executeValidate("--dir", filepath.Join(t.TempDir(), "missing"), "--tx-mode", "bogus")
+
+		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+		c.Assert(stderr, qt.Contains, `invalid tx-mode "bogus": expected file, all, or none`)
+	})
+}
+
+// writeValidateProject writes a project: a ptah.yaml holding config, and an
+// Atlas migrations directory beside it holding one file of body. It returns
+// the project's root and the config's path.
+func writeValidateProject(c *qt.C, config, body string) (root, configPath string) {
+	c.Helper()
+	root = c.TempDir()
+	configPath = filepath.Join(root, "ptah.yaml")
+	c.Assert(os.WriteFile(configPath, []byte(config), 0o600), qt.IsNil)
+	migrationsDir := filepath.Join(root, "migrations")
+	c.Assert(os.Mkdir(migrationsDir, 0o750), qt.IsNil)
+	writeAtlasMigration(c, migrationsDir, "1_file.sql", body)
+	return root, configPath
+}
+
+// TestMigrateValidate_ProjectConfigRunSettings_HappyPath validates a file a
+// transaction refuses under a project config whose migration.tx_mode is none,
+// which migrations up reads when no flag sets the mode. The config is read
+// from the working directory, and from the file --config names.
+func TestMigrateValidate_ProjectConfigRunSettings_HappyPath(t *testing.T) {
+	const config = "migration:\n  tx_mode: none\n"
+	t.Run("found in the working directory", func(t *testing.T) {
+		c := qt.New(t)
+		root, _ := writeValidateProject(c, config, validateVacuumSQL)
+		t.Chdir(root)
+
+		stdout, stderr, err := executeValidate(
+			"--dir", "migrations",
+			"--dir-format", "atlas",
+			"--dev-url", "sqlite://"+filepath.Join(t.TempDir(), "dev.db"),
+		)
+
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+		c.Assert(stdout, qt.Contains, "OK: migration SQL validated on dev database")
+	})
+	t.Run("named by --config", func(t *testing.T) {
+		c := qt.New(t)
+		root, configPath := writeValidateProject(c, config, validateVacuumSQL)
+
+		stdout, stderr, err := executeValidate(
+			"--dir", filepath.Join(root, "migrations"),
+			"--dir-format", "atlas",
+			"--dev-url", "sqlite://"+filepath.Join(t.TempDir(), "dev.db"),
+			"--config", configPath,
+		)
+
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+		c.Assert(stdout, qt.Contains, "OK: migration SQL validated on dev database")
+	})
+}
+
+// TestMigrateValidate_ProjectConfigRunSettings_FailurePath validates a file
+// whose transaction mode a flag sets over the project config, which migrations
+// up reads the same way, and a config whose value names no mode or runner,
+// which is refused before the directory is read.
+func TestMigrateValidate_ProjectConfigRunSettings_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  string
+		body    string
+		args    []string
+		wantErr string
+	}{
+		{
+			name:    "--tx-mode file over migration.tx_mode none",
+			config:  "migration:\n  tx_mode: none\n",
+			body:    validateVacuumSQL,
+			args:    []string{"--tx-mode", "file"},
+			wantErr: "1_file.sql cannot run inside a transaction: line 2 VACUUM is refused inside a transaction block",
+		},
+		{
+			name:    "a migration.tx_mode that names no mode",
+			config:  "migration:\n  tx_mode: sometimes\n",
+			body:    validateVacuumSQL,
+			wantErr: `invalid tx-mode "sometimes": expected file, all, or none`,
+		},
+		{
+			name:    "a migration.runner that names no runner",
+			config:  "migration:\n  runner: flyway\n",
+			body:    validateVacuumSQL,
+			wantErr: `invalid runner "flyway": expected ptah or golang-migrate`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			root, configPath := writeValidateProject(c, test.config, test.body)
+
+			stdout, stderr, err := executeValidate(append([]string{
+				"--dir", filepath.Join(root, "migrations"),
+				"--dir-format", "atlas",
+				"--dev-url", "sqlite://" + filepath.Join(t.TempDir(), "dev.db"),
+				"--config", configPath,
+			}, test.args...)...)
+
+			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+			c.Assert(stderr, qt.Contains, test.wantErr)
+			c.Assert(stdout, qt.Not(qt.Contains), "OK: migration SQL validated on dev database")
+		})
+	}
+}

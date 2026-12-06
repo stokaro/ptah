@@ -2005,19 +2005,17 @@ written from the database reports the drop as a destructive
 `ptah.run/clickhouse/row-policy-change` finding.
 
 A plan that drops such a policy cannot be rehearsed on a dev database. The dev
-database would have to hold the policy first, and a row policy outlives the dev
-database, so `ptah schema apply --dev-url` refuses the statement before any
-statement runs, measured on 24.10 and 26.10:
+database would have to hold the policy first. No schema can declare it, so the
+rehearsal never writes it there, and the dev database would refuse the drop
+with code 523. Trusting the SQL does not change that, so
+`ptah schema apply --dev-url` refuses the statement before any statement runs,
+with or without `PTAH_TRUST_REPLAY_SQL=1`, and nothing reaches the target:
 
 ```text
-error: statement 1 cannot be rehearsed on the dev database: clickhouse migration replay rejects DROP ROW because its effects cannot be confined to the disposable database realm; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+error: statement 1 cannot be rehearsed on the dev database: it drops ClickHouse row policy "p" on table "gone", which the target holds for a table it does not hold; no dev database holds such a policy, so the statement fails there whether or not the SQL is trusted; drop the policy on the target outside the plan, with DROP ROW POLICY `p` ON `gone`, and plan again
 ```
 
-`PTAH_TRUST_REPLAY_SQL=1` does not get past it. The rehearsal then runs the
-drop, and the dev database refuses it with code 523, because no schema can
-declare the policy, so the rehearsal never writes it there. In both cases
-nothing reaches the target. Drop the policy on the target with the statement
-the warning names, then apply.
+Drop the policy on the target with the statement the refusal names, then apply.
 
 A policy written `ON db.*` applies to every table of a database, and Ptah does
 not model it. Nor does Ptah read a view, a materialized view, a dictionary, a

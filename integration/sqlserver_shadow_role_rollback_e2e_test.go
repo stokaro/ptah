@@ -56,8 +56,10 @@ func TestMigrationsDownVerifiesARoleHistoryOnSQLServerE2E(t *testing.T) {
 // TestMigrationsDownRefusesAShadowHoldingARoleOnSQLServerE2E is the control: a
 // role the shadow database held before the run is not the run's, so the
 // cleanup refuses the database, the role stays there, and the target is not
-// rolled back. The refusal comes after the replay, so the shadow database also
-// keeps what the replay created (stokaro/ptah#6924).
+// rolled back. The refusal comes from the reset that follows the claim, before
+// the replay, so the shadow database keeps only the role it held. A refusal
+// after the replay rolls the cleanup back and leaves the replay's table and
+// roles there, and the next run refuses the database as not clean.
 func TestMigrationsDownRefusesAShadowHoldingARoleOnSQLServerE2E(t *testing.T) {
 	c := qt.New(t)
 	target, shadow := sqlServerRoleScratchDatabase(c), sqlServerRoleScratchDatabase(c)
@@ -71,8 +73,9 @@ func TestMigrationsDownRefusesAShadowHoldingARoleOnSQLServerE2E(t *testing.T) {
 		"migrations", "down", "--db-url", target, "--shadow-db", shadow, "--migrations-dir", history, "--target", "1", "--confirm")
 
 	c.Assert(down.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
-	c.Assert(down.Stderr, qt.Contains,
+	c.Assert(down.Stderr, qt.Contains, "empty the database before the replay: sqlserver: "+
 		"refusing to clean database realm with unsupported database-scoped database principal [PREEXISTING] (DATABASE_ROLE)")
 	c.Assert(heldColumns(c, target, sqlServerHeldRoles), qt.Equals, "rb_reader,rb_writer")
-	c.Assert(heldColumns(c, shadow, sqlServerHeldRoles), qt.Matches, `PREEXISTING(,.*)?`)
+	c.Assert(heldColumns(c, shadow, sqlServerHeldRoles), qt.Equals, "PREEXISTING")
+	c.Assert(heldColumns(c, shadow, sqlServerHeldTables), qt.Equals, "")
 }
