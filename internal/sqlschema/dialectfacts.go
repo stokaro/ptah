@@ -70,6 +70,10 @@ type readingFacts struct {
 	// kinds that take their names from the tables' namespace; see
 	// [storedNames.followShared].
 	tableNamespace descriptor.TableNamespace
+	// foldsUnquoted reports that the descriptor states an
+	// Identifiers.UnquotedFold: the server stores a bare name folded and a
+	// quoted one as written; see [resolveDeclaredName].
+	foldsUnquoted bool
 }
 
 // readingFactsCache keeps each dialect name's facts once read. A read asks
@@ -106,6 +110,7 @@ func factsOf(sourcePlatform string) readingFacts {
 
 		defaultSchema:       described.DefaultSchema,
 		tableNamespace:      described.Identifiers.TableNamespace,
+		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
 		constraintNaming:    described.ConstraintNaming,
 		foreignKeyNaming:    described.ForeignKeyNaming,
 		foreignKeyNameRules: described.ForeignKeyNameRules,

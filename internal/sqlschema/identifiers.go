@@ -118,10 +118,14 @@ func storedIdentifier(sourcePlatform, name string) string {
 //     case-sensitive server can reach a table that server would not find. The
 //     non-ASCII pairs the two engines fold differently (stokaro/ptah#2768)
 //     are not modeled.
-//   - Oracle folds ASCII letters, as [identifier.ForDialect] compares its
-//     names. Oracle upper-cases a bare name and keeps a quoted one, which
-//     [identifierPart] does not model, so a bare spelling can reach a quoted
-//     table Oracle keeps apart.
+//   - Oracle compares the name it stores exactly: a bare name in upper case
+//     and a quoted one as written. Both sides arrive as
+//     [sqlident.CatalogName] spells them, and [sqlident.StoredName] takes each
+//     part back with the same test, so `orders` reaches `ORDERS` and not
+//     `"orders"`. Measured on Oracle Free 23.26, `"a b"` and `"A B"` are two
+//     tables, and so are `"Table"` and `"TABLE"`. Compared without the case
+//     of ASCII letters, `CREATE TABLE IF NOT EXISTS "A B"` after `"a b"` is
+//     skipped, and the second table leaves the model.
 //
 // Any other dialect, and a read with no dialect, compares exactly.
 //
@@ -138,6 +142,9 @@ func resolveDeclaredName(sourcePlatform, written string, declared []string) int 
 	if index := slices.Index(declared, written); index >= 0 {
 		return index
 	}
+	if factsOf(sourcePlatform).foldsUnquoted {
+		return storedNameMatch(sourcePlatform, written, declared)
+	}
 	fold := identifier.Comparison(factsOf(sourcePlatform).names.Lookup)
 	if fold == "" {
 		return -1
@@ -153,6 +160,32 @@ func resolveDeclaredName(sourcePlatform, written string, declared []string) int 
 		match = index
 	}
 	return match
+}
+
+// storedNameMatch is [resolveDeclaredName] on a dialect that folds a bare name
+// and keeps a quoted one: the one declared name stored as written is, or -1.
+func storedNameMatch(sourcePlatform, written string, declared []string) int {
+	want := storedQualifiedName(sourcePlatform, written)
+	match := -1
+	for index, name := range declared {
+		if storedQualifiedName(sourcePlatform, name) != want {
+			continue
+		}
+		if match >= 0 {
+			return -1
+		}
+		match = index
+	}
+	return match
+}
+
+// storedQualifiedName is [sqlident.StoredName] of each part of name.
+func storedQualifiedName(sourcePlatform, name string) string {
+	parts := sqlident.SplitQualified(name)
+	for index, part := range parts {
+		parts[index] = sqlident.StoredName(sourcePlatform, part)
+	}
+	return strings.Join(parts, ".")
 }
 
 // identifierParts reads each dot-separated component of value through
