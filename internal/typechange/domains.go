@@ -87,8 +87,9 @@ func (d Domains) holds(schema, name string) bool {
 // that name. typ is returned as written where it names no domain d holds, or
 // more than one: the caller reads such a type as one whose values it cannot
 // read. A built-in's name written without a schema, quoted or not, names the
-// built-in, since the server looks in pg_catalog first; and a dialect with no
-// list of built-ins has no domains, so typ is returned as written there.
+// built-in, since the server looks in pg_catalog first. A dialect with no list
+// of built-ins reads every name as its own, so typ is returned as written there:
+// a domain on such a dialect stays a type whose values the caller cannot read.
 func (d Domains) Resolve(builtIns []string, typ string) string {
 	resolved := strings.TrimSpace(typ)
 	if len(builtIns) == 0 {

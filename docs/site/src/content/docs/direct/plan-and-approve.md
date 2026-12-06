@@ -495,7 +495,8 @@ the declared schema declares, or the database holds, for the declared type. A co
 of `numeric(8,3)` declared with a domain over `numeric(8,1)` is read as `numeric(8,3)`
 under `numeric(8,1)`, and the refusal names those two types. A built-in named through
 its schema, such as `pg_catalog.numeric(8,1)`, is read as the built-in. CockroachDB
-has no domains.
+takes domains too, but Ptah does not read their base type there, so a conversion into
+or out of a CockroachDB domain is refused unread.
 
 A conversion from or to a type Ptah reads no values of, where the other type holds
 numbers or times, is refused before any row is read, whether it fits or not. On

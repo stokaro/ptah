@@ -11,8 +11,7 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
-// domainServers are the engines that hold a PostgreSQL domain. CockroachDB
-// refuses CREATE DOMAIN, so no column it holds is of one.
+// domainServers are the engines whose domains are read by their base type.
 var domainServers = []struct {
 	name   string
 	server server
@@ -169,4 +168,23 @@ func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 			c.Assert(read(c, target, domainRead), qt.Equals, "1234.500|numeric")
 		})
 	}
+}
+
+// TestSchemaApplyRefusesADomainUnreadCockroachDBE2E converts a column into a
+// CockroachDB domain over numeric(8,1), over a row that fits. Measured on 26.4,
+// CockroachDB takes CREATE DOMAIN and rounds 1234.567 to 1234.6 under the
+// domain, but Ptah reads no CockroachDB domain's base type, so the apply
+// refuses the conversion unread and the column keeps its type.
+func TestSchemaApplyRefusesADomainUnreadCockroachDBE2E(t *testing.T) {
+	c := qt.New(t)
+	cockroach := server{engine: dbtarget.CockroachDB, create: `CREATE DATABASE "%[1]s"`, drop: []string{`DROP DATABASE IF EXISTS "%[1]s" CASCADE`}}
+	target := cockroach.scratch(c, "CREATE DOMAIN mydec AS numeric(8,1)",
+		"CREATE TABLE prices (id int PRIMARY KEY, amount numeric(8,3))", "INSERT INTO prices VALUES (1, 1234.5)")
+	desired := "CREATE DOMAIN mydec AS numeric(8,1);\nCREATE TABLE prices (id int PRIMARY KEY, amount mydec);\n"
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+	c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+	c.Assert(read(c, target, "SELECT amount::text FROM prices"), qt.Equals, "1234.500")
 }

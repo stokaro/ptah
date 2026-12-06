@@ -74,7 +74,7 @@ func TestDomainsResolve_FailurePath(t *testing.T) {
 }
 
 // TestDomainsResolve_NoBuiltIns leaves every type as written for a dialect with
-// no list of built-ins, which has no domains.
+// no list of built-ins, which reads every name as its own.
 func TestDomainsResolve_NoBuiltIns(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(schemaDomains.Resolve(nil, "public.mydec"), qt.Equals, "public.mydec")
