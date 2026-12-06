@@ -49,9 +49,10 @@ func keptSQLMode(declared, held *string) *string {
 // The sql_mode is [keptSQLMode]'s. A declaration that states no data access
 // leaves the server's, as the comparison does, so a routine of the same
 // kind and volatility created again for another change keeps a held CONTAINS
-// SQL or MODIFIES SQL DATA rather than the access its volatility implies.
-// Another volatility or kind changes the cells the data access can take, so
-// the routine then takes the one its volatility implies.
+// SQL or MODIFIES SQL DATA rather than the access its volatility implies,
+// where the target accepts it ([mysqlroutine.WrittenDataAccess]). Another
+// volatility or kind changes the cells the data access can take, so the
+// routine then takes the one its volatility implies.
 func withHeldRoutineState(declared schemamodel.Function, held catalog.Function) schemamodel.Function {
 	declared.SQLMode = keptSQLMode(declared.SQLMode, held.SQLMode)
 	if strings.TrimSpace(declared.DataAccess) == "" &&
