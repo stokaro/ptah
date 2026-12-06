@@ -421,7 +421,7 @@ func TestReadClickHouseReplacedTable_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(relationNames(database), qt.DeepEquals, test.want)
-			c.Assert(len(database.Fields), qt.Equals, len(database.Tables))
+			c.Assert(database.Fields, qt.HasLen, len(database.Tables))
 		})
 	}
 }
