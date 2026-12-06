@@ -612,7 +612,10 @@ same clause answers `ORA-01442` on a column that holds its own.
 A table holds one key, so a plan that replaces a key with one over other
 columns drops the old key before it adds the new one. Oracle answers the other
 order with `ORA-02260`. The rollback adds a dropped key back over the columns
-it held, named `<table>_pkey` when Oracle named it.
+it held, named `<table>_pkey` when Oracle named it. A column that was NOT NULL
+only through that key gets no `MODIFY ... NOT NULL` from the rollback: the key
+makes it NOT NULL again, and the `MODIFY` would leave a server-named
+`"ID" IS NOT NULL` check the table did not hold before.
 
 ## Constraints that defer their check
 

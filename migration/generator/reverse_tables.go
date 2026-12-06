@@ -181,6 +181,9 @@ func reverseColumnDiffs(
 				reversedChanges[key] = change
 			}
 		}
+		if keyRestoresNotNull(columnDiff) {
+			delete(reversedChanges, "nullable")
+		}
 
 		desired := priorColumn(prior, tableName, columnDiff.ColumnName, semantics)
 		// A serial column's prior field writes no default, since its type implies
@@ -206,6 +209,22 @@ func reverseColumnDiffs(
 		}
 	}
 	return reversed
+}
+
+// keyRestoresNotNull reports that the forward change took from the column a
+// primary key that was the only reason it was NOT NULL
+// ([difftypes.ColumnDiff.CurrentNotNullFromKey]), and the NOT NULL went with
+// the key. The rollback adds the key back, and the key makes the column NOT
+// NULL by itself, so the reversed change leaves nullability to the key.
+//
+// Without this the rollback writes MODIFY (id NOT NULL) before it adds the
+// key. Measured on Oracle 23.26, that MODIFY gives the column a NOT NULL
+// constraint of its own, a server-named "ID" IS NOT NULL check the database
+// did not hold before the forward change, and it stays after the key is back.
+func keyRestoresNotNull(columnDiff difftypes.ColumnDiff) bool {
+	return columnDiff.CurrentNotNullFromKey &&
+		columnDiff.Changes["primary_key"] == "true -> false" &&
+		columnDiff.Changes["nullable"] == "false -> true"
 }
 
 // reverseNotNullConstraintName swaps a NOT NULL constraint's name transition, so a
