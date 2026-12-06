@@ -339,7 +339,8 @@ PostgreSQL, `ALTER TABLE public.items` changes the table `CREATE TABLE items`
 created, and `DROP TABLE items` drops one created as `public.items`. A
 database URL that selects another schema by `search_path` creates a table
 written without a schema in that schema, so a file read for such a run spells
-each table one way.
+each table one way. A `SET search_path` in the file selects the schema itself;
+see [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
 `CREATE INDEX ... ON` finds a table or a materialized view by the same rule, in
 the schema the name spells. A bare name means the default schema: `public` on
@@ -500,10 +501,13 @@ when the document declares one overload. Triggers, policies, and constraints
 are named `ON` their table. An index is named in the schema of its table or
 materialized view, and a
 bare name is an index of the default schema, so `COMMENT ON INDEX app.notes_idx`
-and `COMMENT ON INDEX notes_idx` name two indexes. A `SET search_path` in the
-file does not change which schema a bare name means. CockroachDB names an index
+and `COMMENT ON INDEX notes_idx` name two indexes. CockroachDB names an index
 within its table, and two tables of one schema may each have an index of one
 name. `COMMENT ON INDEX notes@notes_idx` names the index of one table there.
+
+A `SET search_path` in the file does not change which schema a bare name in
+`COMMENT ON` means. After one that selects another schema, write the object of
+each comment with its schema.
 
 `IS NULL` clears a declared object's comment; `'NULL'` sets the text `NULL`.
 
@@ -728,6 +732,68 @@ replica identity is not the default, is refused by name. Ptah does not model a
 table's replica identity, and `pg_dump` has no option that leaves the
 statement out. Delete the statement from the dump, and set the replica
 identity in a migration where a database needs it.
+
+## Select a schema or a database in the file
+
+On PostgreSQL, `SET search_path` selects the schema that a name of one part
+after it is created in and found in, as `psql` reads the file:
+
+```sql
+CREATE SCHEMA app;
+SET search_path TO app;
+CREATE TABLE users (id integer PRIMARY KEY);
+CREATE TABLE orders (id integer PRIMARY KEY, user_id integer REFERENCES users (id));
+```
+
+Both tables are tables of `app`, and the key references `app.users`. The
+reader follows the path for the name of a table, a view, a materialized view,
+a sequence, a type, a function and a procedure, for the table an index, a key
+or an `ALTER TABLE` names, and for the object of a `GRANT` or a `REVOKE`. It
+reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
+`RESET search_path`, `RESET ALL`, and
+`SELECT pg_catalog.set_config('search_path', '...', false)`, the form
+`pg_dump` writes. A `pg_catalog` after the first schema changes nothing the
+file creates, and `"$user", public` is the server's default path, which the
+connection resolves as it resolves a run with no `SET`.
+
+A name of one part after a path the reader cannot follow is refused, and the
+error names the statement that set the path. The reader cannot follow:
+
+- a path of more than one schema, because a name may be created in one and
+  found in another; this includes `SET search_path TO missing, public`, which
+  creates in the first schema that exists;
+- a path that names `"$user"` beside any schema but the default one, because
+  the server creates in the schema named after the role when one exists;
+- a path that selects no schema, such as the empty path `pg_dump` writes,
+  after which the server refuses `CREATE TABLE t` with
+  `no schema has been selected to create in`;
+- a path whose first schema is `pg_catalog` or `pg_temp`;
+- `SET LOCAL` and `set_config(..., true)`, which last until the transaction
+  ends;
+- a `set_config` call whose value is not a string constant.
+
+```text
+error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: SET search_path TO a, b names more than one schema, so a name of one part after it may be created in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema
+```
+
+A file that writes every name with its schema reads after any of these, so a
+`pg_dump` file reads as it is. The selection lasts to the end of the file that
+makes it: a file an `atlas:import` comment pulls in starts from the default.
+
+On SQL Server, `USE` selects a database of the server, and the objects after
+it are created there. The reader takes a `USE` that ends at its name, with or
+without a semicolon or `GO` after it, and the database the URL names receives
+the objects. A file may name one database: a `USE` after an object that names
+another database is refused, because the objects after it belong to a
+database the schema does not hold. Names are compared without regard to case.
+Write the objects of each database in a file of its own.
+
+On ClickHouse, `USE` selects the database a name of one part after it is in. A
+run reaches the one database its URL names, so a `USE` of the connected
+database changes nothing, and an object a `USE` places in another database is
+refused when the plan is made, as an object written `other.t` is. On MySQL and
+MariaDB, `USE` selects the database of the names after it; see
+[MySQL](../../databases/mysql/).
 
 ## API export metadata
 

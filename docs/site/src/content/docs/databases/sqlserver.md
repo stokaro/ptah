@@ -934,6 +934,16 @@ it into its body. A migration file of a layout another tool reads, such as
 goose or golang-migrate, takes no `GO`, because such a tool may send the line
 to the server as written.
 
+A schema file may select its database with `USE` before its first object, in
+the batch shape `sqlcmd` reads: `USE [app]` ends at the name, so the batch
+after a `GO` is a statement of its own. The database the URL names receives
+the objects. A `USE` after an object that names another database is refused,
+because the objects after it belong to a database the schema does not hold:
+
+```text
+error: error parsing schema file: read SQL schema file schema.sql:5:1: unsupported feature: USE [other] moves the objects after it into database "other", which the schema of one database does not hold; write the objects of each database in a file of its own
+```
+
 Ptah reads `GO` wherever it reads a SQL Server script: the migrator, the
 schema-file parser and `ptah migrations lint` each end a statement at a `GO`
 line. An optional repeat count and a comment may follow it on the line. The

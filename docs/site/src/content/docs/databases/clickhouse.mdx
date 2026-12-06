@@ -193,6 +193,15 @@ other;`, or puts an object in one, is refused before anything is planned:
 error: the document declares database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
 ```
 
+A `USE` in a schema file selects the database a name of one part after it is
+in, as the server reads it. A `USE` of the database the URL names changes
+nothing, and an object after a `USE` of another database is refused like an
+object written `other.t`:
+
+```text
+error: view "other.t" is in database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
+```
+
 A read cannot find a table in another database, so without the refusal every run
 plans its `CREATE TABLE` again. Ptah creates no ClickHouse database, so a run
 against a database the server does not hold fails on the server instead.
