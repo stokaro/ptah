@@ -139,6 +139,25 @@ func TestRescopeStatementsForDevDatabaseRewritesTheTargetIntoTheDevDatabase(t *t
 			statements: []string{"CREATE TABLE sim_added (id INTEGER PRIMARY KEY)"},
 			want:       []string{"CREATE TABLE sim_added (id INTEGER PRIMARY KEY)"},
 		},
+		// The statements around a routine or a trigger kept with its
+		// sql_mode read a system variable and set a user variable, and
+		// neither names a database.
+		{
+			name:    "mysql leaves a variable reference alone",
+			dialect: platform.MySQL,
+			target:  "app",
+			dev:     "appdev",
+			statements: []string{
+				"SET @ptah_sql_mode = @@SESSION.sql_mode",
+				"SET SESSION sql_mode = @ptah_sql_mode",
+				"SELECT @@GLOBAL.sql_mode, @app.x FROM app.t",
+			},
+			want: []string{
+				"SET @ptah_sql_mode = @@SESSION.sql_mode",
+				"SET SESSION sql_mode = @ptah_sql_mode",
+				"SELECT @@GLOBAL.sql_mode, @app.x FROM `appdev`.t",
+			},
+		},
 		{
 			name:       "mysql unqualified statements need no rewrite",
 			dialect:    platform.MySQL,
