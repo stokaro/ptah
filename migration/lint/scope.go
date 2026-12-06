@@ -63,10 +63,10 @@ func (s schemaScope) allowsObject(reference string) bool {
 }
 
 // allowsSubject reports whether one finding subject is under review. A column
-// belongs to its table's schema, never to its own name.
+// or an index belongs to its table's schema, never to its own name.
 func (s schemaScope) allowsSubject(subject Subject) bool {
 	reference := subject.Name
-	if subject.Kind == SubjectColumn {
+	if subject.Kind == SubjectColumn || subject.Kind == SubjectIndex {
 		reference = subject.Parent
 	}
 	if strings.TrimSpace(reference) == "" {

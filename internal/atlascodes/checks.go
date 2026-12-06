@@ -53,6 +53,11 @@ type Check struct {
 	// Community is how the community binary reports the check, where it was
 	// measured. The strict policy reads it; see [StrictFinding].
 	Community CommunityReport
+	// CommunityCode is the check the community binary reports the hazard
+	// under, where it has no check of this code and was measured reporting
+	// the same statement under another. The strict policy prints a finding
+	// under that check instead; see [StrictFinding].
+	CommunityCode string
 }
 
 // CommunityReport is how the community binary reports one check, measured
@@ -107,6 +112,8 @@ var checks = []Check{
 		Code: "MF101", Meaning: "adding a unique index to an existing column",
 		PtahRules: []string{"data-dependent/add-unique-index"}, Status: StatusCovered,
 		Note: "structural: the message names the query that settles the duplicates; a unique index the dev database already holds over the columns silences it",
+		// Measured on v1.4.0 against PostgreSQL 17 and SQLite.
+		Community: CommunityWarning,
 	},
 	{
 		Code: "MF102", Meaning: "modifying a non-unique index to unique",
@@ -130,6 +137,9 @@ var checks = []Check{
 		PtahRules: []string{"data-dependent/set-not-null"}, RelatedRules: []string{"locking/set-not-null", "rewrite/set-not-null"}, Status: StatusCovered,
 		Note: "the first on MySQL, MariaDB, SQL Server, ClickHouse and Spanner, the second on PostgreSQL, CockroachDB and YugabyteDB, " +
 			"the third on SQLite, MySQL and MariaDB; every engine measured",
+		// Measured on v1.4.0 against PostgreSQL 17: ALTER COLUMN c SET NOT
+		// NULL is a warning, and the run exits 0.
+		Community: CommunityWarning,
 	},
 
 	{Code: "BC101", Meaning: "renaming a table", PtahRules: []string{"rollout/rename"}, Status: StatusCovered},
@@ -267,12 +277,21 @@ var checks = []Check{
 		Note: "MY130 names this consequence where it can prove the copy from the dev database; without that baseline, or on a spelling it cannot resolve to a before-and-after, the statement is not reported",
 	},
 
-	{Code: "LT101", Meaning: "modifying a nullable column to non-nullable without a DEFAULT", PtahRules: []string{"rewrite/set-not-null"}, Status: StatusCovered},
+	{
+		Code: "LT101", Meaning: "modifying a nullable column to non-nullable without a DEFAULT", PtahRules: []string{"rewrite/set-not-null"}, Status: StatusCovered,
+		// Measured on v1.4.0 against SQLite: a new_t copy that declares a
+		// nullable column NOT NULL without a DEFAULT is a warning, one per
+		// column, and the run exits 0.
+		Community: CommunityWarning,
+	},
 
 	{
 		Code: "PG101", Meaning: "index created without CONCURRENTLY", Pro: true,
 		PtahRules: []string{"locking/create-index"}, Status: StatusCovered,
 		Note: "on a TimescaleDB hypertable, which refuses CONCURRENTLY, the message names the per-chunk build instead when the dev database shows the table is one; that build is not reported",
+		// Measured on v1.4.0 against PostgreSQL 17: CREATE UNIQUE INDEX and
+		// CREATE INDEX without CONCURRENTLY print no PG101.
+		Community: CommunitySilent,
 	},
 	{Code: "PG102", Meaning: "index dropped without CONCURRENTLY", Pro: true, PtahRules: []string{"locking/drop-index"}, Status: StatusCovered},
 	{
@@ -281,7 +300,12 @@ var checks = []Check{
 		Note: "the atlas:txmode none header and Ptah's own directive both silence it, and so does a golang-migrate file that holds nothing else",
 	},
 	{Code: "PG104", Meaning: "PRIMARY KEY creation acquires an ACCESS EXCLUSIVE lock", Pro: true, PtahRules: []string{"locking/add-primary-key"}, Status: StatusCovered},
-	{Code: "PG105", Meaning: "UNIQUE constraint creation acquires an ACCESS EXCLUSIVE lock", Pro: true, PtahRules: []string{"locking/add-unique-constraint"}, Status: StatusCovered},
+	// Measured on v1.4.0 against PostgreSQL 17: ADD CONSTRAINT name UNIQUE
+	// (c) and ADD UNIQUE (c) print MF101 and no PG105.
+	{
+		Code: "PG105", Meaning: "UNIQUE constraint creation acquires an ACCESS EXCLUSIVE lock", Pro: true,
+		PtahRules: []string{"locking/add-unique-constraint"}, Status: StatusCovered, Community: CommunitySilent,
+	},
 	{Code: "PG110", Meaning: "creating a table with non-optimal data alignment", PtahRules: []string{"design/column-alignment"}, Status: StatusCovered},
 
 	// Both rows below were measured on PostgreSQL 18.6 by relfilenode and the
@@ -301,7 +325,13 @@ var checks = []Check{
 			"indexes it rebuilds; rewrite/in-place-column-change is the info finding for a catalog edit",
 	},
 	{Code: "PG302", Meaning: "a volatile DEFAULT on an added column rewrites the table", Pro: true, PtahRules: []string{"rewrite/volatile-default"}, Status: StatusCovered},
-	{Code: "PG303", Meaning: "SET NOT NULL scans existing rows", Pro: true, PtahRules: []string{"locking/set-not-null"}, Status: StatusCovered},
+	// The community binary v1.4.0 has no PG303 and reports ALTER COLUMN c
+	// SET NOT NULL on PostgreSQL 17 as MF104, so the strict policy prints the
+	// finding there.
+	{
+		Code: "PG303", Meaning: "SET NOT NULL scans existing rows", Pro: true, PtahRules: []string{"locking/set-not-null"}, Status: StatusCovered,
+		CommunityCode: "MF104",
+	},
 	{
 		Code: "PG304", Meaning: "PRIMARY KEY on nullable columns requires a full scan", Pro: true,
 		PtahRules: []string{"locking/add-primary-key-on-nullable"}, RelatedRules: []string{"locking/add-primary-key"}, Status: StatusCovered,

@@ -85,6 +85,9 @@ func sqlite() descriptor.Dialect {
 			Analyzed:               true,
 			SetNotNullRebuilds:     true,
 			AtlasRebuildColumnDiff: true,
+			// The community binary v1.4.0 prints VARCHAR(255) as varchar
+			// and decimal(10,2) as decimal: SQLite keeps the declared name.
+			AtlasDeclaredTypes: true,
 			// The read lists every view and trigger of the main database.
 			ListedObjects: []string{"view", "trigger"},
 		},

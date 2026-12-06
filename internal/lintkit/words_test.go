@@ -139,3 +139,25 @@ func TestStringLiteral(t *testing.T) {
 		})
 	}
 }
+
+// SetNotNullColumns names the column of each ALTER [COLUMN] ... SET NOT NULL
+// clause, as written and in clause order, and nothing for the spellings that
+// set no column NOT NULL by that clause.
+func TestSetNotNullColumns(t *testing.T) {
+	for _, test := range []struct {
+		sql  string
+		want []string
+	}{
+		{"ALTER TABLE t ALTER COLUMN c SET NOT NULL", []string{"c"}},
+		{`ALTER TABLE t ALTER COLUMN c SET NOT NULL, ALTER "Id" SET NOT NULL`, []string{"c", `"Id"`}},
+		{"ALTER TABLE t ALTER COLUMN c DROP NOT NULL", nil},
+		{"ALTER TABLE t ALTER COLUMN c SET DEFAULT 1", nil},
+		{"ALTER TABLE t ADD CONSTRAINT c_nn CHECK (c IS NOT NULL)", nil},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			statement := statements(test.sql)[0]
+			c.Assert(lintkit.SetNotNullColumns(statement.Words, statement.SourceWords), qt.DeepEquals, test.want)
+		})
+	}
+}

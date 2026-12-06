@@ -451,6 +451,83 @@ func createdColumns(stmt *lintext.Statement) []string {
 	return nil
 }
 
+// ColumnDefinition is one column a CREATE TABLE statement declares.
+type ColumnDefinition struct {
+	// Column is the column's name, as written and folded.
+	Column TableReference
+	// NotNull reports a NOT NULL constraint in the definition, and Default a
+	// DEFAULT clause; neither counts words inside parentheses, so a CHECK
+	// (c IS NOT NULL) is not a NOT NULL constraint.
+	NotNull, Default bool
+}
+
+// CreatedColumnDefinitions reads the columns a CREATE TABLE statement
+// declares, in order. It returns none where the body cannot be read, as
+// createdColumns does.
+func CreatedColumnDefinitions(stmt *lintext.Statement) []ColumnDefinition {
+	elements, ok := tableElements(stmt)
+	if !ok {
+		return nil
+	}
+	w := stmt.Words
+	var definitions []ColumnDefinition
+	for _, element := range elements {
+		column, ok := tableElementColumn(stmt, element[0])
+		if !ok || element[0] >= element[1] {
+			return nil
+		}
+		if column == "" {
+			continue
+		}
+		name, next, _ := IdentifierAt(w, stmt.SourceWords, element[0])
+		definition := ColumnDefinition{Column: name}
+		depth := 0
+		for k := next; k < element[1]; k++ {
+			switch {
+			case w[k] == "(":
+				depth++
+			case w[k] == ")":
+				depth--
+			case depth == 0 && w[k] == "DEFAULT":
+				definition.Default = true
+			case depth == 0 && w[k] == "NOT" && k+1 < element[1] && w[k+1] == "NULL":
+				definition.NotNull = true
+			}
+		}
+		definitions = append(definitions, definition)
+	}
+	return definitions
+}
+
+// tableElements returns the [start, end) word spans of the elements of a
+// CREATE TABLE body, and false where the statement has no body to read.
+func tableElements(stmt *lintext.Statement) ([][2]int, bool) {
+	w := stmt.Words
+	_, open := createdTableAt(w, stmt.SourceWords)
+	if open == 0 || open >= len(w) || w[open] != "(" {
+		return nil, false
+	}
+	var elements [][2]int
+	depth, start := 0, open+1
+	for k := open; k < len(w); k++ {
+		switch w[k] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return append(elements, [2]int{start, k}), true
+			}
+		case ",":
+			if depth == 1 {
+				elements = append(elements, [2]int{start, k})
+				start = k + 1
+			}
+		}
+	}
+	return nil, false
+}
+
 // tableElementColumn reads the CREATE TABLE element at w[k]: the column it
 // declares, folded, or "" for a table constraint. It reports false for an
 // element that starts with no name.

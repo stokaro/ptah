@@ -197,8 +197,10 @@ func TestTableRebuild_AsksForTheStartingStateItCannotRead(t *testing.T) {
 		want []string
 	}{
 		{
+			// The copy declares n NOT NULL, and only the old table's columns
+			// show whether n accepted NULL, so rewrite/set-not-null asks too.
 			rebuildCase: rebuildCase{name: "SQLite without a dev database", dialect: "sqlite", first: sqliteItems, second: sqliteRebuild},
-			want:        []string{"destructive/drop-table"},
+			want:        []string{"destructive/drop-table", "rewrite/set-not-null"},
 		},
 		{
 			rebuildCase: rebuildCase{name: "SQLite with the dev database's columns", dialect: "sqlite", first: sqliteItems,
@@ -209,7 +211,7 @@ func TestTableRebuild_AsksForTheStartingStateItCannotRead(t *testing.T) {
 			// the text reports still asks for them.
 			rebuildCase: rebuildCase{name: "a copy that fills a column with a constant, without a dev database",
 				dialect: "sqlite", first: sqliteItems, second: sqliteRebuildAddingFlag},
-			want: []string{"destructive/drop-table"},
+			want: []string{"destructive/drop-table", "rewrite/set-not-null"},
 		},
 	}
 	for _, test := range tests {
@@ -362,4 +364,61 @@ func TestTableRebuild_NativeFoldsACopyUnderAnyName(t *testing.T) {
 		baseline: []string{"id", "n", "label"},
 	})
 	c.Assert(sites, qt.HasLen, 0)
+}
+
+// A table rebuild whose copy declares a column NOT NULL without a DEFAULT
+// fails on the first row the copy writes NULL into it, when the old column
+// accepts NULL. Native lint reads that from every rebuild it recognizes; the
+// Atlas profile reads it from the replacements the community binary folds,
+// which v1.4.0 reports as LT101 for a new_ copy and not for a copy under
+// another name.
+func TestTableRebuild_ReportsAColumnMadeNotNull(t *testing.T) {
+	tmpRebuild := strings.ReplaceAll(sqliteRebuild, `"new_items"`, `"tmp_items"`)
+	tests := []struct {
+		name          string
+		compatibility lint.CompatibilityProfile
+		second        string
+		notNull       []string
+		want          []string
+	}{
+		{
+			name: "native, a new_ copy", second: sqliteRebuild,
+			want: []string{"0000000002_change.up.sql:3:rewrite/set-not-null"},
+		},
+		{
+			name: "native, a tmp_ copy", second: tmpRebuild,
+			want: []string{"0000000002_change.up.sql:3:rewrite/set-not-null"},
+		},
+		{
+			name: "Atlas profile, a new_ copy", compatibility: lint.CompatibilityProfileAtlas, second: sqliteRebuild,
+			want: []string{"0000000002_change.up.sql:3:rewrite/set-not-null"},
+		},
+		{name: "Atlas profile, a tmp_ copy", compatibility: lint.CompatibilityProfileAtlas, second: tmpRebuild},
+		{name: "native, n NOT NULL before the rebuild", second: sqliteRebuild, notNull: []string{"n"}},
+		{
+			name: "Atlas profile, n NOT NULL before the rebuild", compatibility: lint.CompatibilityProfileAtlas,
+			second: sqliteRebuild, notNull: []string{"n"},
+		},
+		{name: "native, a DEFAULT on n", second: strings.Replace(sqliteRebuild, `"n" TEXT NOT NULL,`, `"n" TEXT NOT NULL DEFAULT '',`, 1)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opts := lint.Options{Dialect: "sqlite", Compatibility: test.compatibility}
+			for _, name := range []string{"id", "n", "label"} {
+				opts.Baseline = append(opts.Baseline, lintext.BaselineColumn{
+					Version: 2, Table: "items", Name: name, NotNull: slices.Contains(test.notNull, name),
+				})
+			}
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"0000000001_items.up.sql":  sqliteItems,
+				"0000000002_change.up.sql": test.second,
+			}), opts)
+			c.Assert(err, qt.IsNil)
+			got := slices.DeleteFunc(findingSites(analysis.Findings()), func(site string) bool {
+				return !strings.HasSuffix(site, ":rewrite/set-not-null")
+			})
+			c.Assert(got, qt.CmpEquals(cmpopts.EquateEmpty()), test.want)
+		})
+	}
 }

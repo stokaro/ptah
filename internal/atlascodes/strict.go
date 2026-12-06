@@ -3,6 +3,8 @@ package atlascodes
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/lint"
@@ -23,7 +25,10 @@ import (
 // A finding under a check the community binary was measured to stay silent
 // on is left out. One it was measured to report takes the measured severity,
 // which a severity the run's configuration sets overrides in the lint core,
-// and the community wording where [communityWordings] has it.
+// and the community wording where [communityWordings] has it. A finding under
+// a check the binary has no code for, and reports under another check
+// ([Check.CommunityCode]), takes that check's first rule, so it prints under
+// that check and is decided as one of its findings.
 func StrictFinding(finding lint.Finding, dialect string) (lint.Finding, bool) {
 	if untypedConstraintDrop(finding) {
 		return finding, true
@@ -33,6 +38,12 @@ func StrictFinding(finding lint.Finding, dialect string) (lint.Finding, bool) {
 		return finding, false
 	}
 	check, _ := checkFor(rule.Code)
+	if community, ok := checkFor(check.CommunityCode); ok && len(community.PtahRules) > 0 {
+		// The finding takes the rule the community check names first, so
+		// the report prints it under that check, in that check's analyzer.
+		finding.Rule = community.PtahRules[0]
+		rule, check = FindingRule(finding, dialect), community
+	}
 	switch check.Community {
 	case CommunitySilent:
 		return finding, false
@@ -64,10 +75,12 @@ func untypedConstraintDrop(finding lint.Finding) bool {
 // takes the object names unquoted and unqualified, as the binary prints them.
 type communityWording struct {
 	// one is the sentence for the finding's object; for DS101 the schema
-	// that holds no table.
+	// that holds no table, for MF101 an index of one column.
 	one string
 	// counted is DS101's sentence for a schema that holds tables, which takes
 	// the schema and the table count, and countedOne its form for one table.
+	// For MF101 counted is the sentence for an index of several columns,
+	// which takes the index, its table and the quoted column list.
 	counted, countedOne string
 }
 
@@ -80,6 +93,14 @@ var communityWordings = map[string]communityWording{
 		counted:    `Dropping non-empty schema %q with %d tables`,
 	},
 	"CD101": {one: `Dropping foreign-key constraint %q`},
+	// Measured on v1.4.0 against PostgreSQL 17.
+	"MF104": {one: `Modifying nullable column %q to non-nullable might fail in case it contains NULL values`},
+	// Measured on v1.4.0 against PostgreSQL 17 and SQLite: the index, its
+	// table, and its key columns, listed with a comma and no "and".
+	"MF101": {
+		one:     `Adding a unique index %q on table %q might fail in case column %q contains duplicate entries`,
+		counted: `Adding a unique index %q on table %q might fail in case columns %s contain duplicate entries`,
+	},
 }
 
 // communityMessage renders the community sentence for a finding under code,
@@ -123,9 +144,56 @@ func communityMessage(code string, finding lint.Finding) (string, bool) {
 			return "", false
 		}
 		return fmt.Sprintf(wording.one, name), true
+	case "MF101":
+		return uniqueIndexMessage(wording, finding)
+	case "MF104":
+		columns := subjectsOf(finding, func(subject lint.Subject) bool { return subject.Kind == lint.SubjectColumn })
+		if len(columns) != 1 {
+			return "", false
+		}
+		name, ok := logicalName(columns[0].Name)
+		if !ok {
+			return "", false
+		}
+		return fmt.Sprintf(wording.one, name), true
 	default:
 		return "", false
 	}
+}
+
+// uniqueIndexMessage renders MF101's sentence: one named index, the table it
+// is on, and its key columns. An index the server names, or a key that is an
+// expression rather than a column, has no sentence here.
+func uniqueIndexMessage(wording communityWording, finding lint.Finding) (string, bool) {
+	indexes := subjectsOf(finding, func(subject lint.Subject) bool { return subject.Kind == lint.SubjectIndex })
+	columns := subjectsOf(finding, func(subject lint.Subject) bool { return subject.Kind == lint.SubjectColumn })
+	if len(indexes) != 1 || len(columns) == 0 {
+		return "", false
+	}
+	index, ok := logicalName(indexes[0].Name)
+	if !ok {
+		return "", false
+	}
+	table, ok := logicalName(indexes[0].Parent)
+	if !ok {
+		return "", false
+	}
+	names := make([]string, 0, len(columns))
+	for _, column := range columns {
+		name, ok := logicalName(column.Name)
+		if !ok {
+			return "", false
+		}
+		names = append(names, name)
+	}
+	if len(names) == 1 {
+		return fmt.Sprintf(wording.one, index, table, names[0]), true
+	}
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return fmt.Sprintf(wording.counted, index, table, strings.Join(quoted, ", ")), true
 }
 
 // subjectsOf returns the finding's subjects keep selects, in order.

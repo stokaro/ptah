@@ -116,3 +116,42 @@ func TestMigrateLintDefaultKeepsPtahsDropReportLive(t *testing.T) {
 	c.Assert(words, qt.Contains, "https://atlasgo.io/lint/analyzers#CD101")
 	c.Assert(words, qt.Contains, "1 version with errors")
 }
+
+// TestMigrateLintStrictPrintsTheCommunityDataDependentChecksLive is the strict
+// policy on two data-dependent changes, each measured against the community
+// binary v1.4.0 on PostgreSQL 17. The binary has no PG303 and prints SET NOT
+// NULL as an MF104 warning; a unique index prints its MF101 sentence, which
+// lists the key columns with a comma.
+func TestMigrateLintStrictPrintsTheCommunityDataDependentChecksLive(t *testing.T) {
+	tests := []struct {
+		name   string
+		change string
+		want   string
+		absent string
+	}{
+		{
+			name:   "SET NOT NULL",
+			change: "ALTER TABLE t ALTER COLUMN c SET NOT NULL;\n",
+			want:   `L1: Modifying nullable column "c" to non-nullable might fail in case it contains NULL values https://atlasgo.io/lint/analyzers#MF104`,
+			absent: "analyzers#PG303",
+		},
+		{
+			name:   "a unique index of two columns",
+			change: "CREATE UNIQUE INDEX t_cd ON t (c, d);\n",
+			want:   `L1: Adding a unique index "t_cd" on table "t" might fail in case columns "c", "d" contain duplicate entries https://atlasgo.io/lint/analyzers#MF101`,
+			absent: "Check first with SELECT",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			words, err := runDropLint(c, atlascompatpolicy.StrictCE(), "CREATE TABLE t (id int, c int, d int);\n", test.change)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("output:\n%s", words))
+			c.Assert(words, qt.Contains, "data dependent changes detected: -- "+test.want)
+			c.Assert(words, qt.Contains, "1 version with warnings")
+			c.Assert(words, qt.Not(qt.Contains), test.absent)
+		})
+	}
+}

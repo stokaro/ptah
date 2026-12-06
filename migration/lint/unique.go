@@ -351,7 +351,10 @@ func indexMadeUniqueRule() Rule {
 
 func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, message string) Finding {
 	stmt := &file.Statements[site.Statement]
-	subjects := make([]Subject, 0, len(site.Columns))
+	subjects := make([]Subject, 0, len(site.Columns)+1)
+	if site.Name != "" {
+		subjects = append(subjects, Subject{Kind: SubjectIndex, Name: site.Name, Parent: site.Table.Name})
+	}
 	for _, column := range site.Columns {
 		subjects = append(subjects, Subject{Kind: SubjectColumn, Name: column, Parent: site.Table.Name})
 	}

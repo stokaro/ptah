@@ -53,7 +53,7 @@ var pinnedPairs = []pinnedPair{
 	{rule: "naming/foreign-key-name", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "NM105", engine: ""},
 	{rule: "naming/check-name", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "NM106", engine: ""},
 	{rule: "security/dynamic-sql-from-value", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "SA101", engine: ""},
-	{rule: "rewrite/set-not-null", dialects: []string{"sqlite"}, analyzer: atlascodes.AnalyzerPtah, code: "LT101", engine: ""},
+	{rule: "rewrite/set-not-null", dialects: []string{"sqlite"}, analyzer: atlascodes.AnalyzerDataDependent, code: "LT101", engine: ""},
 	{rule: "transaction/explicit-transaction", dialects: []string{"postgres", "mysql", "mariadb", "clickhouse", "sqlite", "sqlserver", "cockroachdb", "yugabytedb"}, analyzer: atlascodes.AnalyzerPtah, code: "TX201", engine: ""},
 	{rule: "rollout/drop-table", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "BC103", engine: ""},
 	{rule: "rollout/drop-column", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "BC104", engine: ""},

@@ -19,9 +19,9 @@ import (
 // behavior.
 func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	want := map[string]struct {
-		analyzed, notNull, byType, rebuilds, online bool
-		scanner, dynamicSQL, types, atlas           string
-		listed                                      []string
+		analyzed, notNull, byType, rebuilds, online, declared bool
+		scanner, dynamicSQL, types, atlas                     string
+		listed                                                []string
 	}{
 		"postgres": {analyzed: true, scanner: "dollar", dynamicSQL: "execute", online: true, types: "pgtype", atlas: "PG",
 			listed: []string{"type", "view", "materialized_view", "trigger", "sequence"}},
@@ -29,7 +29,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			listed: []string{"view", "trigger"}},
 		"mariadb":     {analyzed: true, scanner: "hash", dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY"},
 		"clickhouse":  {analyzed: true, notNull: true, byType: true},
-		"sqlite":      {analyzed: true, rebuilds: true, listed: []string{"view", "trigger"}},
+		"sqlite":      {analyzed: true, rebuilds: true, declared: true, listed: []string{"view", "trigger"}},
 		"sqlserver":   {analyzed: true, dynamicSQL: "exec", notNull: true, types: "restated"},
 		"cockroachdb": {analyzed: true},
 		"yugabytedb":  {analyzed: true},
@@ -54,6 +54,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			c.Assert(lint.OnlineMeasured, qt.Equals, row.online)
 			c.Assert(lint.TypeRestatements, qt.Equals, row.types)
 			c.Assert(lint.AtlasAnalyzer, qt.Equals, row.atlas)
+			c.Assert(lint.AtlasDeclaredTypes, qt.Equals, row.declared)
 			c.Assert(lint.ListedObjects, qt.DeepEquals, row.listed)
 		})
 	}

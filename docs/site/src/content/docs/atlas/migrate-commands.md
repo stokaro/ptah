@@ -2145,6 +2145,19 @@ constraint prints nothing, as the community binary prints nothing for it. A
 constraint the dev database cannot type stays an error under the Ptah rule
 name, so the run fails rather than passing a drop it could not judge.
 
+Two data-dependent checks also follow the community binary under
+`PTAH_ATLAS_STRICT_COMPAT=1`. On PostgreSQL, `ALTER COLUMN c SET NOT NULL`
+prints as an `MF104` warning in the community binary's wording, because the
+community binary has no `PG303`. The default surface keeps `PG303` and Ptah's
+message, which names the table scan and the lock. A unique index prints
+`MF101` in the community binary's wording, which names the index, its table and
+its key columns; the default surface keeps Ptah's message, which names the
+query that finds the duplicates. Both are warnings, and `data_depend { error =
+true }` and `-- atlas:nolint data_depend` reach both on either surface. An
+index built without `CONCURRENTLY` and the lock an added unique constraint
+takes print nothing under the strict policy, because the community binary
+prints no `PG101` or `PG105`; the default surface reports both.
+
 Both flags in that example are required, and they are **two separate
 requirements** with two separate refusals, each matching the pinned Atlas
 community binary byte for byte:
@@ -2201,6 +2214,14 @@ reproduces the measured wording, analyzer documentation links, wrapping, and
 suggested-fix layout. Ptah-only diagnostics remain visibly labeled and do not
 link to unproven Atlas analyzer codes. Native `ptah migrations lint` keeps
 Ptah's more detailed diagnostic prose and remediation guidance.
+
+An added `NOT NULL` column prints `MF103` with its type spelled as the
+community binary spells it. On PostgreSQL that is the name the engine reports:
+`int` prints `integer`, `varchar(20)` prints `character varying(20)` and
+`int[]` prints `integer[]`. On SQLite it is the declared name without its
+arguments: `VARCHAR(255)` prints `varchar`. A type whose spelling was not
+measured, such as `float(24)` or `bigserial`, keeps the diagnostic in Ptah's
+labeled wording rather than a guess.
 
 A statement affecting several objects reports per object, and the two
 destructive shapes are not the same:

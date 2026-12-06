@@ -95,6 +95,11 @@ const (
 	// SubjectConstraint identifies a named table constraint. Parent is the
 	// table and ConstraintType the kind the dev database records for it.
 	SubjectConstraint SubjectKind = "constraint"
+	// SubjectIndex identifies a named index, or the unique constraint that
+	// builds one. Parent is the table. A finding on a unique index lists it
+	// first and then its key columns as written; an index the server names
+	// itself is not listed.
+	SubjectIndex SubjectKind = "index"
 )
 
 // Subject identifies one schema object affected by a finding.

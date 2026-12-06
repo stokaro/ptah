@@ -342,7 +342,7 @@ func diagnosticsByFile(findings []migrationlint.Finding, dialect string) map[str
 // finding is printed.
 func compatibilityDiagnostic(finding migrationlint.Finding, dialect string) migrateLintTextDiag {
 	rule := atlascodes.FindingRule(finding, dialect)
-	diagnostic, mapped := atlasDiagnosticText(rule.Code, finding)
+	diagnostic, mapped := atlasDiagnosticText(rule.Code, finding, dialect)
 	if !mapped {
 		return migrateLintTextDiag{
 			line:         finding.Line,

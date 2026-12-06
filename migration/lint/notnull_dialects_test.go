@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/lintext"
+	"ptah.run/migration/lint"
 )
 
 func pg303Codes(codes []string) []string {
@@ -134,4 +135,20 @@ func TestNullableMadeNotNullRule_NamesItsInputOnClickHouse(t *testing.T) {
 	}
 	c.Assert(unmet, qt.Contains, "data-dependent/set-not-null")
 	c.Assert(analysis.BaselineVersions(), qt.DeepEquals, []int64{2})
+}
+
+// TestSetNotNullRule_NamesTheColumnsItSets pins the subjects of
+// locking/set-not-null: each column the statement sets NOT NULL, on its
+// table. The compatibility surface's strict policy prints the community
+// binary's MF104 sentence from them.
+func TestSetNotNullRule_NamesTheColumnsItSets(t *testing.T) {
+	c := qt.New(t)
+
+	analysis := analyzeNotNull(c, "postgres", "ALTER TABLE orders ALTER COLUMN total SET NOT NULL, ALTER note SET NOT NULL;")
+
+	c.Assert(pg303Codes(rulesOf(analysis.Findings())), qt.DeepEquals, []string{"locking/set-not-null"})
+	c.Assert(analysis.Findings()[0].Context.Subjects, qt.DeepEquals, []lint.Subject{
+		{Kind: lint.SubjectColumn, Name: "total", Parent: "orders"},
+		{Kind: lint.SubjectColumn, Name: "note", Parent: "orders"},
+	})
 }
