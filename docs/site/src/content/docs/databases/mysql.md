@@ -1357,9 +1357,18 @@ sequence of the database it runs in, and `ptah schema apply` of
 reads another database's sequence keeps that database. A declared default
 compares by the sequence it reads, so `NEXTVAL(app.s)` and
 ``NEXTVAL(`app`.`s`)`` are the stored reference too, through a URL that names
-the database and through one that names none. Through a URL that names none,
-a default that leaves its sequence unqualified fails to apply, because the
-statement runs with no database selected (stokaro/ptah#7037).
+the database and through one that names none.
+
+Through a URL that names no database, the statements run with no database
+selected, and the server resolves a default's sequence and a view's tables
+when it creates them. So the plan writes the table's database in front of a
+sequence the default reads by a bare name, and the view's database in front of
+each table a view body reads by a bare name:
+`DEFAULT NEXTVAL(s)` on `app.t` is written ``NEXTVAL(`app`.s)``, and
+`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``. A stored
+function a view body calls by a bare name is not qualified, and such a view
+fails to apply there with Error 1046 on MySQL and Error 1305 on MariaDB;
+write the function's database in the body (stokaro/ptah#7055).
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the
