@@ -72,7 +72,8 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 		}
 	}
 	slices.SortFunc(keys, func(a, b objectidentity.Key) int {
-		return cmp.Compare(label(desired, current, a), label(desired, current, b))
+		x, y := label(desired, current, a), label(desired, current, b)
+		return cmp.Or(cmp.Compare(x[0], y[0]), cmp.Compare(x[1], y[1]))
 	})
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
@@ -105,22 +106,27 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 	return result, ctx.Err()
 }
 
-func label(desired map[objectidentity.Key]entry[*DesiredSynonym], current map[objectidentity.Key]entry[*ObservedSynonym], key objectidentity.Key) string {
+// label orders the synonyms of a comparison: by the name without case, then by
+// the name as written, so two aliases a case-sensitive collation keeps apart
+// still take one order.
+func label(desired map[objectidentity.Key]entry[*DesiredSynonym], current map[objectidentity.Key]entry[*ObservedSynonym], key objectidentity.Key) [2]string {
+	var name string
 	if synonym := desired[key].value; synonym != nil {
-		return fold(synonym.QualifiedName())
+		name = synonym.QualifiedName()
+	} else {
+		name = current[key].value.QualifiedName()
 	}
-	return fold(current[key].value.QualifiedName())
+	return [2]string{loose(name), name}
 }
 
 func record(subject objectidentity.ID, before *ObservedSynonym, after *DesiredSynonym) schemaext.ChangeRecord {
 	return schemaext.ChangeRecord{Subject: subject, Value: (&Change{Before: before, After: after}).Copy()}
 }
 
-// identityKey is a synonym's alias under the builder's identifier rules.
+// identityKey is a synonym's alias under the builder's identifier rules, see
+// [Synonym.RefWith].
 func identityKey(builder objectidentity.Builder, ref objectidentity.ID) objectidentity.Key {
-	key := builder.TablePartsVerbatim(ref.Schema.Source, ref.Name.Source)
-	key.Kind = ref.Kind
-	return key.Key()
+	return Synonym{Schema: ref.Schema.Source, Name: ref.Name.Source}.RefWith(builder.Semantics()).Key()
 }
 
 // unrepresentableKeys is every synonym a read found and could not describe,
@@ -157,6 +163,9 @@ type entry[V any] struct {
 // identifier rules, so an alias in the connection's default schema written
 // with the schema and one written without it are one synonym, as they are on
 // the server. Each entry keeps the object's own identity, which a change names.
+// Two synonyms of one side that the rules make one alias are refused with
+// [schemaext.ErrDuplicate]: a source may declare Syn and syn, which the
+// target holds as one synonym under a case-insensitive collation.
 func collect[V interface {
 	schemaext.Value
 	comparable
@@ -176,7 +185,12 @@ func collect[V interface {
 		if !ok || value == zero {
 			return nil, fmt.Errorf("%w: unexpected synonym value %T", schemaext.ErrInvalidValue, object.Value)
 		}
-		values[identityKey(builder, object.Ref)] = entry[V]{ref: object.Ref, value: value}
+		key := identityKey(builder, object.Ref)
+		if previous, seen := values[key]; seen {
+			return nil, fmt.Errorf("%w: synonyms %s and %s are one synonym under the target's identifier rules",
+				schemaext.ErrDuplicate, previous.ref.Path(), object.Ref.Path())
+		}
+		values[key] = entry[V]{ref: object.Ref, value: value}
 	}
 	return values, nil
 }
@@ -236,10 +250,10 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 			return featureplan.Result{}, err
 		}
 		phase, strategy := changePhase(request.Target)
-		step := planStep(index, value, phase)
+		step := planStep(request.Identifiers, index, value, phase)
 		contribution.Steps = append(contribution.Steps, step)
 		steps := []plangraph.StepID{step.ID}
-		if compile, ok := compileStep(request.Target, index, value); ok {
+		if compile, ok := compileStep(request.Target, request.Identifiers, index, value); ok {
 			contribution.Steps = append(contribution.Steps, compile)
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: step.ID, After: compile.ID})
 			steps = append(steps, compile.ID)
@@ -291,7 +305,7 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 			return featureplan.DeclarationResult{}, err
 		}
 		phase, strategy, last := declarationPlacement(request.Target)
-		step := planStep(index, &Change{After: declared}, phase)
+		step := planStep(request.Identifiers, index, &Change{After: declared}, phase)
 		if last {
 			for _, common := range request.CommonSteps {
 				contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: step.ID})
@@ -322,7 +336,7 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 //
 // A whole-schema render has no such step: what it writes describes a schema,
 // and the SQL schema reader reads no ALTER SYNONYM back.
-func compileStep(target string, index int, change *Change) (plangraph.Step[featureplan.Operation], bool) {
+func compileStep(target string, semantics identifier.Semantics, index int, change *Change) (plangraph.Step[featureplan.Operation], bool) {
 	if platform.NormalizeDialect(target) != platform.Oracle || change.After == nil {
 		return plangraph.Step[featureplan.Operation]{}, false
 	}
@@ -330,14 +344,15 @@ func compileStep(target string, index int, change *Change) (plangraph.Step[featu
 	return plangraph.Step[featureplan.Operation]{
 		ID:          plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("synonym/%06d/%s", index, Compile)},
 		Payload:     featureplan.Operation{Role: ast.StatementExtension, Payload: operation, Phase: featureplan.PhaseDependent},
-		Effects:     []plangraph.Effect{{Subject: operation.Synonym.Ref(), Action: plangraph.Alter}},
+		Effects:     []plangraph.Effect{{Subject: operation.Synonym.RefWith(semantics), Action: plangraph.Alter}},
 		Transaction: plangraph.TransactionAllowed,
 		Impact:      operation.Effect(),
 	}, true
 }
 
-// planStep is the one step a valid change takes.
-func planStep(index int, change *Change, phase featureplan.Phase) plangraph.Step[featureplan.Operation] {
+// planStep is the one step a valid change takes. Its effect names the synonym
+// under the connection's identifier rules, see [Synonym.RefWith].
+func planStep(semantics identifier.Semantics, index int, change *Change, phase featureplan.Phase) plangraph.Step[featureplan.Operation] {
 	operation := &Operation{Action: Retarget}
 	action := plangraph.Alter
 	switch {
@@ -355,7 +370,7 @@ func planStep(index int, change *Change, phase featureplan.Phase) plangraph.Step
 		// and the statements should keep the order of the changes.
 		ID:          plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("synonym/%06d/%s", index, operation.Action)},
 		Payload:     featureplan.Operation{Role: ast.StatementExtension, Payload: operation, Phase: phase},
-		Effects:     []plangraph.Effect{{Subject: operation.Synonym.Ref(), Action: action}},
+		Effects:     []plangraph.Effect{{Subject: operation.Synonym.RefWith(semantics), Action: action}},
 		Transaction: plangraph.TransactionAllowed,
 		Impact:      operation.Effect(),
 	}

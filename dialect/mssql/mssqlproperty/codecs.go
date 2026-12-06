@@ -121,10 +121,19 @@ func ValidateChange(v *Change) error {
 			return err
 		}
 	}
-	if v.Before != nil && v.After != nil && v.Before.Ref().Key() != v.After.Ref().Key() {
+	if v.Before != nil && v.After != nil && !sameProperty(v.Before.Property, v.After.Property) {
 		return fmt.Errorf("%w: extended property change operands name different properties", schemaext.ErrInvalidValue)
 	}
 	return nil
+}
+
+// sameProperty reports whether two properties can be one: every part the
+// same without case and trailing spaces. Only the comparison knows the
+// collation, and under a case-insensitive one it pairs a declared `Docs` with
+// a read `docs`.
+func sameProperty(a, b Property) bool {
+	return loose(a.Schema) == loose(b.Schema) && loose(a.Table) == loose(b.Table) &&
+		loose(a.Column) == loose(b.Column) && loose(a.Name) == loose(b.Name)
 }
 
 func changeCodec() schemaext.Codec {

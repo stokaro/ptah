@@ -124,19 +124,79 @@ func (s Synonym) QualifiedName() string {
 	return s.Schema + "." + s.Name
 }
 
-// Ref is the identity of the alias. The schema and the name are folded to
-// lower case: SQL Server's default collation compares names without case, and
-// Oracle folds an unquoted name. The target is not part of the identity, so a
-// changed target is a change of one synonym rather than a drop and an add of
-// two.
+// Ref is the identity of the alias as written: its schema and its name, every
+// byte kept. A source and a read record a synonym under it, so two names a
+// target may keep apart are two objects there: under a case-sensitive SQL
+// Server collation [B].syn and [b].syn are two synonyms. Whether two such
+// names are one alias is the target's question, which [Synonym.RefWith]
+// answers under its identifier rules. The target is not part of the identity,
+// so a changed target is a change of one synonym rather than a drop and an add
+// of two.
 func (s Synonym) Ref() objectidentity.ID {
 	return objectidentity.ID{Kind: objectidentity.Kind(Kind), Schema: part(s.Schema), Name: part(s.Name)}
 }
 
+// RefWith is the identity of the alias under semantics, the identifier rules
+// of a connection: the schema and the name compared as the target compares a
+// table name, and an alias written without a schema in the connection's
+// default schema. On SQL Server those rules are the database collation the
+// connection resolved, so [B] and [b] are one schema under a case-insensitive
+// collation and two under a case-sensitive one. SQL Server compares a name
+// without its trailing spaces, so [b ] is [b] under every collation, and a
+// leading space is part of the name, so [ b] is another schema. On Oracle a
+// quoted name that is not in upper case keeps its case. A comparison and a
+// plan key a synonym by it.
+func (s Synonym) RefWith(semantics identifier.Semantics) objectidentity.ID {
+	schema := significant(semantics, s.Schema)
+	ref := objectidentity.NewBuilder(semantics).TablePartsVerbatim(schema, significant(semantics, s.Name))
+	ref.Kind = objectidentity.Kind(Kind)
+	if schema != "" {
+		ref.Schema.Source = s.Schema
+	}
+	ref.Name.Source = s.Name
+	return ref
+}
+
+// significant is value as semantics compares it: without the trailing spaces
+// of a target that ignores them.
+func significant(semantics identifier.Semantics, value string) string {
+	if semantics.TrailingSpacesIgnored {
+		return strings.TrimRight(value, " ")
+	}
+	return value
+}
+
+// IdentifierNames is the schema, the name and the parts of the target, which a
+// comparison asks the server to compare under its collation. A name with
+// trailing spaces is asked about without them too, since a target that ignores
+// them keys the name without them.
+func (s Synonym) IdentifierNames() []string {
+	var names []string
+	target := TargetParts(s.Target)
+	for _, name := range append([]string{s.Schema, s.Name}, target[:]...) {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		names = append(names, name)
+		if trimmed := strings.TrimRight(name, " "); trimmed != name {
+			names = append(names, trimmed)
+		}
+	}
+	return names
+}
+
+// IdentifierNames is [Synonym.IdentifierNames] of the declared synonym.
+func (v *DesiredSynonym) IdentifierNames() []string { return v.Synonym.IdentifierNames() }
+
+// IdentifierNames is [Synonym.IdentifierNames] of the observed synonym.
+func (v *ObservedSynonym) IdentifierNames() []string { return v.Synonym.IdentifierNames() }
+
 // SameTarget reports whether two targets name the same object under a
 // connection's identifier rules: the same parts in the same positions,
-// compared without their quoting and without case, with an absent schema part
-// read as the default schema when the target names no database or server. SQL
+// compared without their quoting and as the target compares a table name, with
+// an absent schema part read as the default schema when the target names no
+// database or server. Under a case-insensitive collation `dbo.Orders` and
+// `dbo.orders` are one target, and under a case-sensitive one two. SQL
 // Server records a target with its own bracket quoting, so a declared
 // `dbo.orders` and a stored `[dbo].[orders]` are one target, and Oracle records
 // the owner a declaration may leave out, so a declared `orders` and a stored
@@ -145,12 +205,15 @@ func SameTarget(semantics identifier.Semantics, a, b string) bool {
 	return targetKey(semantics, a) == targetKey(semantics, b)
 }
 
-func targetKey(semantics identifier.Semantics, target string) string {
+func targetKey(semantics identifier.Semantics, target string) [4]string {
 	parts := TargetParts(target)
 	if parts[0] == "" && parts[1] == "" && parts[2] == "" {
 		parts[2] = semantics.DefaultSchema
 	}
-	return fold(strings.Join(parts[:], "."))
+	for i, part := range parts {
+		parts[i] = semantics.TableIdentityKey(significant(semantics, part))
+	}
+	return parts
 }
 
 // TargetParts splits a target into its server, database, schema and object
@@ -235,23 +298,15 @@ func part(value string) objectidentity.Part {
 	if strings.TrimSpace(value) == "" {
 		return objectidentity.Part{}
 	}
-	return objectidentity.Part{Source: value, Normalized: fold(value)}
+	return objectidentity.Part{Source: value, Normalized: value}
 }
 
-// fold is the key SQL Server compares a name by: lower case, without the
-// trailing spaces the server ignores, so [b ] is [b]. A leading space is part
-// of the name: [ b] and [b] are two schemas, and trimmed, a synonym in [ b]
-// would key as one in [b], so a plan could pair the two.
-//
-// The fold approximates the case-insensitive collation SQL Server installs by
-// default. It is not that collation: the server also ignores a trailing
-// U+3000 or NUL, which the fold keeps, and under a case-sensitive collation
-// [B] and [b] are two names, which the fold merges. A tab is no space the
-// server ignores, so [b\t] is not [b].
-//
-// The same key serves Oracle's synonyms. Oracle keeps the case of a quoted
-// name, so there the key merges two names the server keeps apart.
-func fold(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
+// loose is a name without its case and its trailing spaces. Every target that
+// has synonyms keeps two names apart that differ in more than that, so two
+// synonyms whose loose names differ are never one. It orders synonyms and
+// checks that the two operands of a change can be one alias; it keys nothing,
+// since under a case-sensitive collation [B] and [b] are two schemas.
+func loose(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
 
 // Targets returns the targets that have synonyms, in a new slice.
 func Targets() []string { return []string{platform.SQLServer, platform.Oracle} }

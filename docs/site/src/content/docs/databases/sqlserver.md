@@ -186,11 +186,15 @@ A changed target is planned as a drop and a create in that order, because T-SQL
 has no `ALTER SYNONYM` and `CREATE SYNONYM` refuses a name that already exists.
 
 Targets are compared with the server's own bracket quoting normalized away, so a
-declared `dbo.orders` and a stored `[dbo].[orders]` are the same target.
+declared `dbo.orders` and a stored `[dbo].[orders]` are the same target. Each
+part is compared under the database collation, as a table name is: under a
+case-insensitive collation `dbo.Orders` is that target too, and under a
+case-sensitive one it is another.
 
 A synonym belongs to the synonym owner and is bound to SQL Server and Oracle,
 the two targets that have one. A schema rendered or planned for any other
-target leaves it out. Two declarations of one synonym are refused.
+target leaves it out. Two declarations of one synonym are refused, and two
+spellings the database collation reads as one name declare one synonym.
 
 Go export preserves the alias, schema, target spelling, and comment, including
 schemas that declare only synonyms. An explicit scope that names a different set is refused.
@@ -280,7 +284,8 @@ it would leave behind.
 
 An extended property belongs to the SQL Server owner. A declaration is bound
 to SQL Server, so a schema rendered or planned for another target leaves the
-property out. Two declarations of one property are refused.
+property out. Two declarations of one property are refused, and two
+spellings the database collation reads as one name declare one property.
 
 The owner compares, plans and reverses extended properties, and the HCL that
 `schema inspect` writes carries them, as it does synonyms.
@@ -383,9 +388,12 @@ and shadow verification (shadow execution is rejected when the shadow catalog
 resolves names differently).
 
 The snapshot covers the names of schemas, tables, columns, indexes, views,
-sequences, functions, procedures, triggers and roles, and a declared object
-pairs with the object the database holds when the server reads their names as
-one. A role is no exception: on a case-insensitive database that holds the
+sequences, functions, procedures, triggers and roles, of synonyms and the parts
+of their targets, and of extended properties and the objects they are on. A
+declared object pairs with the object the database holds when the server reads
+their names as one. Under a case-sensitive collation a synonym in `[B]` and one
+in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
+`[b].[t]`. A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
 [APP]` would fail with error 15023. On a
 case-insensitive database that holds the procedure `MixedCase`, a schema that

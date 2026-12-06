@@ -134,10 +134,10 @@ func ValidateChange(v *Change) error {
 // connection's default schema out, and only the comparison knows that schema,
 // so a side without a schema matches either; two schemas must agree.
 func sameAlias(a, b Synonym) bool {
-	if fold(a.Name) != fold(b.Name) {
+	if loose(a.Name) != loose(b.Name) {
 		return false
 	}
-	return strings.TrimSpace(a.Schema) == "" || strings.TrimSpace(b.Schema) == "" || fold(a.Schema) == fold(b.Schema)
+	return strings.TrimSpace(a.Schema) == "" || strings.TrimSpace(b.Schema) == "" || loose(a.Schema) == loose(b.Schema)
 }
 
 func changeCodec() schemaext.Codec {
