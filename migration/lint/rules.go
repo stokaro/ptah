@@ -559,14 +559,15 @@ func columnDroppedRule() Rule {
 }
 
 // rebuildColumnLossFindings reports columns a SQLite table copy omits. Atlas
-// compares the resulting schema, so the DROP TABLE in a replacement stands
-// for a column drop when the dev database supplies the old column list.
+// compares the resulting schema, so the DROP TABLE in a replacement it folds
+// ([atlasRebuildChanges]) stands for a column drop when the dev database
+// supplies the old column list. The drop of any other copy is a table drop.
 func rebuildColumnLossFindings(file *File) []Finding {
 	if file.compatibility != CompatibilityProfileAtlas || !lintOf(file.dialect).AtlasRebuildColumnDiff {
 		return nil
 	}
 	var findings []Finding
-	losses := lintkit.RebuildChanges(file.contract, baselineColumns(file))
+	losses := atlasRebuildChanges(file)
 	for index := range file.Statements {
 		loss, ok := losses[index]
 		if !ok {
@@ -1546,14 +1547,128 @@ func sqliteRules() []Rule {
 			Title:    "not-null constraint added without a default",
 			Severity: SeverityWarning,
 			Dialects: lintDialects(func(described descriptor.Lint) bool { return described.SetNotNullRebuilds }),
-			CheckStatement: func(stmt *Statement) (bool, string) {
-				if !lintkit.IsAlterTable(stmt.Words) || !lintkit.ScanSetNotNull(stmt.Words) {
-					return false, ""
+			// The ALTER TABLE spelling reads text. A table rebuild that makes
+			// a column NOT NULL is the other spelling, and whether the column
+			// was nullable is in the starting state, not in the file.
+			Input:            InputBaselineSchema,
+			BaselineSubjects: notNullRebuildSubjects,
+			CheckFile: func(file *File) []Finding {
+				if !file.IsUp {
+					return nil
 				}
-				return true, "SQLite cannot safely enforce NOT NULL on existing nullable data without a staged rebuild and backfill"
+				var findings []Finding
+				for i := range file.Statements {
+					stmt := &file.Statements[i]
+					if !lintkit.IsAlterTable(stmt.Words) || !lintkit.ScanSetNotNull(stmt.Words) {
+						continue
+					}
+					findings = append(findings, Finding{
+						Rule: "rewrite/set-not-null", Title: "not-null constraint added without a default", Severity: SeverityWarning,
+						File: file.Path, Line: stmt.Line,
+						Message: "SQLite cannot safely enforce NOT NULL on existing nullable data without a staged rebuild and backfill",
+						Context: statementFindingContext(i),
+					})
+				}
+				return append(findings, rebuildNotNullFindings(file)...)
 			},
 		},
 	}
+}
+
+// rebuildCopy is a table rebuild: the CREATE TABLE of its copy and the DROP
+// TABLE of the table it replaces, as statement indexes.
+type rebuildCopy struct {
+	create, drop int
+}
+
+// notNullRebuildCopies are the table rebuilds rewrite/set-not-null compares
+// with the old table, in file order.
+//
+// On the Atlas profile they are the replacements the community binary folds
+// into one table change ([lintkit.AtlasReplacements]), whatever the copy
+// writes: the binary reads the change from the schemas on each side, so a
+// `new_t` copy that makes a column NOT NULL reports LT101 there. A copy under
+// another name is a new table and a drop there, and changes no column.
+//
+// Elsewhere they are the copies the rebuild matcher reads, under any name:
+// whether the copy loses a column is destructive/drop-column's question, and
+// a NULL row makes the copy fail either way.
+func notNullRebuildCopies(file *File) []rebuildCopy {
+	if !file.IsUp {
+		return nil
+	}
+	var copies []rebuildCopy
+	if file.compatibility == CompatibilityProfileAtlas {
+		for _, replacement := range lintkit.AtlasReplacements(file.contract, file.baseline) {
+			copies = append(copies, rebuildCopy{create: replacement.Create, drop: replacement.Drop})
+		}
+		return copies
+	}
+	for drop, change := range lintkit.RebuildChanges(file.contract, baselineColumns(file)) {
+		copies = append(copies, rebuildCopy{create: change.Create, drop: drop})
+	}
+	slices.SortFunc(copies, func(a, b rebuildCopy) int { return a.create - b.create })
+	return copies
+}
+
+// notNullRebuildSubjects are the statements whose rebuild rewrite/set-not-null
+// compares with the starting state: the CREATE TABLE of each Atlas-profile
+// replacement, which the text alone finds, and elsewhere the DROP TABLE that
+// ends each rebuild's steps, since the native matcher needs the old table's
+// columns before it reads a copy at all.
+func notNullRebuildSubjects(file *File) []int {
+	if !file.IsUp {
+		return nil
+	}
+	if file.compatibility != CompatibilityProfileAtlas {
+		return lintkit.RebuildCandidates(file.contract)
+	}
+	var creates []int
+	for _, copied := range notNullRebuildCopies(file) {
+		creates = append(creates, copied.create)
+	}
+	return creates
+}
+
+// rebuildNotNullFindings reports the columns a table rebuild makes NOT NULL
+// without a DEFAULT: the copy declares the column NOT NULL, and the starting
+// state shows the old column accepts NULL. The copy writes each row of the
+// old table into the new one, so a row that holds NULL there and is written
+// as NULL fails the copy (NOT NULL constraint failed). A column the copy gives
+// a DEFAULT is the shape the community binary was measured silent on, on
+// v1.4.0, and is not reported; a column the starting state does not show is
+// not judged.
+func rebuildNotNullFindings(file *File) []Finding {
+	var findings []Finding
+	for _, copied := range notNullRebuildCopies(file) {
+		drop := &file.Statements[copied.drop]
+		tables, _ := lintkit.DroppedTablesNotCreated(drop.Words, drop.sourceWords, nil)
+		if len(tables) != 1 {
+			continue
+		}
+		create := &file.Statements[copied.create]
+		for _, definition := range lintkit.CreatedColumnDefinitions(&file.contract[copied.create]) {
+			if !definition.NotNull || definition.Default {
+				continue
+			}
+			old, ok := file.baseline.Column(tables[0].Normalized, definition.Column.Normalized)
+			if !ok || old.NotNull {
+				continue
+			}
+			findings = append(findings, Finding{
+				Rule: "rewrite/set-not-null", Title: "not-null constraint added without a default", Severity: SeverityWarning,
+				File: file.Path, Line: create.Line,
+				Message: fmt.Sprintf("the table rebuild makes nullable column %s.%s NOT NULL without a DEFAULT, and the copy fails on "+
+					"the first row it writes NULL into it (NOT NULL constraint failed). Backfill first (UPDATE %s SET %s = ... WHERE %s IS NULL), "+
+					"or copy the column through IFNULL(%s, value)",
+					tables[0].Name, definition.Column.Name, tables[0].Name, definition.Column.Name, definition.Column.Name, definition.Column.Name),
+				Context: statementFindingContext(copied.create, Subject{
+					Kind: SubjectColumn, Name: definition.Column.Name, Parent: tables[0].Name,
+				}),
+			})
+		}
+	}
+	return findings
 }
 
 // dropTargets are the keywords that can follow ALTER TABLE ... DROP when the

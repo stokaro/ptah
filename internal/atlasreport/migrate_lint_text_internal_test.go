@@ -85,7 +85,7 @@ func TestAtlasDiagnosticText_FallsBackForUnmeasuredSubjects(t *testing.T) {
 			c := qt.New(t)
 			diagnostic, mapped := atlasDiagnosticText(test.code, migrationlint.Finding{
 				Context: &migrationlint.FindingContext{Subjects: []migrationlint.Subject{test.subject}},
-			})
+			}, "sqlite")
 
 			c.Assert(mapped, qt.IsFalse)
 			c.Assert(diagnostic, qt.Equals, atlasDiagnosticCopy{})
@@ -129,7 +129,7 @@ func TestAtlasDiagnosticText_FallsBackForMultiSubjectSingleObjectCodes(t *testin
 			c := qt.New(t)
 			diagnostic, mapped := atlasDiagnosticText(test.code, migrationlint.Finding{
 				Context: &migrationlint.FindingContext{Subjects: test.subjects},
-			})
+			}, "sqlite")
 
 			c.Assert(mapped, qt.IsFalse)
 			c.Assert(diagnostic, qt.Equals, atlasDiagnosticCopy{})

@@ -300,29 +300,39 @@ Ptah lint severity only where the analyzer has matching Ptah rules.
 `error = true` sets the mapped findings to error severity; `error = false`
 sets them to warning severity.
 
-On SQLite, `ptah-compat migrate lint` uses the dev database's starting column
-list to inspect a table replacement. A copy that keeps every column produces
-no destructive finding. A copy keeps a column when the `SELECT` item in the
+On SQLite, `ptah-compat migrate lint` reads a table replacement the way the
+community binary does: a copy named `new_<table>`, created, filled, then
+renamed to `<table>` after `<table>` is dropped, is one change of the table.
+A copy under any other name is a new table, and the `DROP TABLE` of the old
+one reports Atlas `DS102`, as it does on the community binary. Native
+`ptah migrations lint` reads a complete copy under any name as a rebuild.
+
+For a `new_<table>` replacement, `ptah-compat migrate lint` uses the dev
+database's starting column list. A copy that keeps every column produces no
+destructive finding. A copy keeps a column when the `SELECT` item in the
 place of that column in the `INSERT` column list reads the old column of the
 same name, or passes it through `IFNULL` or `COALESCE`. With no column list,
 the places are the replacement table's columns in `CREATE TABLE` order, and
 `SELECT *` keeps a column only where the replacement declares it in the place
-the old table does. If the replacement
-omits a column, or fills it with `NULL`, a constant, another column or any
-other expression, the report names that column as Atlas `DS103` at the
-replacement table's `CREATE TABLE` line.
-Without a dev database, Ptah cannot establish which old columns the copy lost.
+the old table does.
+
+If the replacement omits a column, or fills it with `NULL`, a constant,
+another column or any other expression, the report names that column as Atlas
+`DS103` at the replacement table's `CREATE TABLE` line. Without a dev
+database, Ptah cannot establish which old columns the copy lost. A column the
+replacement declares `NOT NULL` without a `DEFAULT`, where the dev database
+shows the old column accepts `NULL`, reports Atlas `LT101`, as on the
+community binary: a row the copy writes `NULL` into that column fails it.
 
 The summary follows the community binary's count. A replacement that creates
 `new_<table>`, runs one statement, drops `<table>` and renames `new_<table>`
 to `<table>` is one schema change, when each name is spelled as the server
 spells the table. The steps of any other copy count one by one.
 
-The findings deliberately differ from the community binary, which recognizes a
-replacement by the `new_` name alone. Ptah reads the copy instead. A complete
-copy under another name produces no finding, where the community binary
-reports `DS102` for the old table. A `new_<table>` replacement whose copy
-leaves a column's values or the rows behind is reported, where the community
+One finding deliberately differs from the community binary, which recognizes
+a replacement by the `new_` name alone and compares schemas, not rows. A
+`new_<table>` replacement whose copy leaves rows behind, through a `WHERE`, a
+join or a `LIMIT`, reports `DS102` for the old table, where the community
 binary reports nothing.
 
 The supported mappings are `destructive` and `data_depend` to the rules each

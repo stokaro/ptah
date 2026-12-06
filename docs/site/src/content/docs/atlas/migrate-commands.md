@@ -2145,6 +2145,27 @@ constraint prints nothing, as the community binary prints nothing for it. A
 constraint the dev database cannot type stays an error under the Ptah rule
 name, so the run fails rather than passing a drop it could not judge.
 
+Under `PTAH_ATLAS_STRICT_COMPAT=1`, these data-dependent and locking findings
+also follow the community binary's report:
+
+- On PostgreSQL, `ALTER COLUMN c SET NOT NULL` prints as an `MF104` warning in the community
+  binary's wording, because the community binary has no `PG303`. The default
+  surface keeps `PG303` and Ptah's message, which names the table scan and the
+  lock.
+- A unique index prints `MF101` in the community binary's wording, which names
+  the index, its table and its key columns. The default surface keeps Ptah's
+  message, which names the query that finds the duplicates.
+- On PostgreSQL, an index built without `CONCURRENTLY`, and the lock an added
+  unique constraint takes, print nothing, because the community binary prints no
+  `PG101` or `PG105`. The default surface reports both.
+
+Two shapes keep Ptah's message under the strict code: one statement that sets
+several columns `NOT NULL`, which the community binary reports once per column,
+and a unique constraint added without a name, which the community binary names
+as the server does (`t_d_key`). `MF101` and `MF104` are warnings on both
+surfaces, and `data_depend { error = true }` and `-- atlas:nolint data_depend`
+reach both.
+
 Both flags in that example are required, and they are **two separate
 requirements** with two separate refusals, each matching the pinned Atlas
 community binary byte for byte:
@@ -2201,6 +2222,14 @@ reproduces the measured wording, analyzer documentation links, wrapping, and
 suggested-fix layout. Ptah-only diagnostics remain visibly labeled and do not
 link to unproven Atlas analyzer codes. Native `ptah migrations lint` keeps
 Ptah's more detailed diagnostic prose and remediation guidance.
+
+An added `NOT NULL` column prints `MF103` with its type spelled as the
+community binary spells it. On PostgreSQL that is the name the engine reports:
+`int` prints `integer`, `varchar(20)` prints `character varying(20)` and
+`int[]` prints `integer[]`. On SQLite it is the declared name without its
+arguments: `VARCHAR(255)` prints `varchar`. A type whose spelling was not
+measured, such as `float(24)` or `bigserial`, keeps the diagnostic in Ptah's
+labeled wording rather than a guess.
 
 A statement affecting several objects reports per object, and the two
 destructive shapes are not the same:

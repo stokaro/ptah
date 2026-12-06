@@ -47,7 +47,14 @@ func setNotNullRule() lintkit.Rule {
 				if !lintkit.IsAlterTable(stmt.Words) || !lintkit.ScanSetNotNull(stmt.Words) {
 					continue
 				}
-				findings = append(findings, lintext.Violation{Statement: index, Message: setNotNullConsequence(file.Target.Name)})
+				table := lintkit.AlterTableReference(stmt.Words, stmt.SourceWords)
+				var subjects []lintext.Subject
+				for _, column := range lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords) {
+					subjects = append(subjects, lintext.Subject{Kind: lintext.SubjectColumn, Name: column, Parent: table.Name})
+				}
+				findings = append(findings, lintext.Violation{
+					Statement: index, Message: setNotNullConsequence(file.Target.Name), Subjects: subjects,
+				})
 			}
 			return findings
 		},

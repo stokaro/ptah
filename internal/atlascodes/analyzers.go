@@ -138,7 +138,7 @@ var identities = []Identity{
 	{Name: "locking/enforce-check", Engine: "MY", Analyzer: AnalyzerPtah, Code: "MY145"},
 	{Name: "destructive/drop-system-versioning", Engine: "MY", Analyzer: AnalyzerPtah, Code: "MY146"},
 	{Name: "rewrite/set-not-null", Engine: "MY", Analyzer: AnalyzerPtah, Code: "MY147"},
-	{Name: "rewrite/set-not-null", Engine: "", Analyzer: AnalyzerPtah, Code: "LT101"},
+	{Name: "rewrite/set-not-null", Engine: "", Analyzer: AnalyzerDataDependent, Code: "LT101"},
 	{Name: "locking/create-index", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG101"},
 	{Name: "transaction/concurrent-index", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG103"},
 	{Name: "locking/add-primary-key", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG104"},
@@ -258,7 +258,12 @@ var analyzerRules = map[string][]string{
 	AnalyzerDataDependent: {"correctness/immutable-calls-volatile",
 		"data-dependent/add-not-null-column",
 		"data-dependent/add-unique-index",
-		"data-dependent/set-not-null"},
+		"data-dependent/set-not-null",
+		// The community binary reports SET NOT NULL on PostgreSQL as MF104 and
+		// a SQLite table copy that sets NOT NULL as LT101, both under this
+		// analyzer, so its error flag and nolint selector reach them.
+		"locking/set-not-null",
+		"rewrite/set-not-null"},
 	AnalyzerConcurrentIndex: {"locking/create-index",
 		"transaction/concurrent-index"},
 	AnalyzerIncompatible: {"rollout/drop-column",

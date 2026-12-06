@@ -333,6 +333,26 @@ func ScanSetNotNull(w []string) bool {
 	return false
 }
 
+// SetNotNullColumns returns the columns an ALTER TABLE statement sets NOT NULL
+// through ALTER [COLUMN] name SET NOT NULL, as written, in clause order. The
+// spellings that add a NOT NULL constraint name no column here.
+func SetNotNullColumns(w, sourceWords []string) []string {
+	var columns []string
+	for _, i := range ClauseStarts(w) {
+		if !HasWordPrefix(w[i:], "ALTER") {
+			continue
+		}
+		j := i + 1
+		if j < len(w) && w[j] == "COLUMN" {
+			j++
+		}
+		if j < len(w) && IdentLike(w[j]) && HasWordPrefix(w[j+1:], "SET", "NOT", "NULL") {
+			columns = append(columns, SourceWordAt(w, sourceWords, j))
+		}
+	}
+	return columns
+}
+
 // CreatedTableRef returns the normalized reference of the table a CREATE
 // TABLE statement creates, or "" for any other statement. Temporary-table
 // modifiers and IF NOT EXISTS are skipped.

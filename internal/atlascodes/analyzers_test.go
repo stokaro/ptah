@@ -54,7 +54,7 @@ func TestSuppressedBy(t *testing.T) {
 		}},
 		{name: "data dependent analyzer", selector: "data_depend", want: []string{
 			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/add-unique-index",
-			"data-dependent/set-not-null",
+			"data-dependent/set-not-null", "locking/set-not-null", "rewrite/set-not-null",
 		}},
 		{name: "concurrent index analyzer", selector: "concurrent_index", want: []string{"locking/create-index", "transaction/concurrent-index"}},
 		{name: "incompatible analyzer", selector: "incompatible", want: []string{"rollout/drop-column", "rollout/drop-table", "rollout/rename"}},

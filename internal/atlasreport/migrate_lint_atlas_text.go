@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/tableref"
 	migrationlint "ptah.run/migration/lint"
 )
@@ -45,8 +46,9 @@ const atlasAnalyzerDocsURL = "https://atlasgo.io/lint/analyzers#"
 // rewriting the analyzers, so neither surface has to know about the other. When
 // a code has no Atlas wording here, or the subjects it needs are absent, the
 // native message is used unchanged -- being wordier than Atlas is a smaller
-// divergence than inventing a sentence Atlas never prints.
-func atlasDiagnosticText(code string, finding migrationlint.Finding) (atlasDiagnosticCopy, bool) {
+// divergence than inventing a sentence Atlas never prints. dialect is the
+// run's, which decides how a column type is spelled.
+func atlasDiagnosticText(code string, finding migrationlint.Finding, dialect string) (atlasDiagnosticCopy, bool) {
 	subject := atlasSoleSubject(finding)
 	switch code {
 	case "DS102":
@@ -89,34 +91,63 @@ func atlasDiagnosticText(code string, finding migrationlint.Finding) (atlasDiagn
 			fixWidth:     lintWrapWidth,
 		}, true
 	case "MF103":
-		if subject == nil || subject.Name == "" || subject.Parent == "" || subject.DataType == "" {
-			return atlasDiagnosticCopy{}, false
-		}
-		dataType, ok := atlasDataType(subject.DataType)
-		if !ok {
-			return atlasDiagnosticCopy{}, false
-		}
-		name, ok := atlasIdentifierName(subject.Name)
-		if !ok {
-			return atlasDiagnosticCopy{}, false
-		}
-		parent, ok := atlasIdentifierName(subject.Parent)
-		if !ok {
-			return atlasDiagnosticCopy{}, false
-		}
-		return atlasDiagnosticCopy{
-			message: fmt.Sprintf(
-				"Adding a non-nullable %q column %q will fail in case table %q is not empty",
-				dataType,
-				name,
-				parent,
-			),
-			messageWidth: lintWrapWidth,
-			fixWidth:     lintWrapWidth,
-		}, true
+		return atlasNotNullColumnText(subject, dialect)
+	case "LT101":
+		return atlasRebuildNotNullText(subject)
 	default:
 		return atlasDiagnosticCopy{}, false
 	}
+}
+
+// atlasNotNullColumnText is MF103's sentence for an added NOT NULL column: its
+// type spelled as the dialect's engine reports it, its name and its table.
+func atlasNotNullColumnText(subject *migrationlint.Subject, dialect string) (atlasDiagnosticCopy, bool) {
+	if subject == nil || subject.Name == "" || subject.Parent == "" || subject.DataType == "" {
+		return atlasDiagnosticCopy{}, false
+	}
+	dataType, ok := atlasDataType(subject.DataType, dialect)
+	if !ok {
+		return atlasDiagnosticCopy{}, false
+	}
+	name, ok := atlasIdentifierName(subject.Name)
+	if !ok {
+		return atlasDiagnosticCopy{}, false
+	}
+	parent, ok := atlasIdentifierName(subject.Parent)
+	if !ok {
+		return atlasDiagnosticCopy{}, false
+	}
+	return atlasDiagnosticCopy{
+		message: fmt.Sprintf(
+			"Adding a non-nullable %q column %q will fail in case table %q is not empty",
+			dataType,
+			name,
+			parent,
+		),
+		messageWidth: lintWrapWidth,
+		fixWidth:     lintWrapWidth,
+	}, true
+}
+
+// atlasRebuildNotNullText is LT101's sentence for a table rebuild that makes
+// a nullable column NOT NULL. The rebuild names the column; the ALTER TABLE
+// ... SET NOT NULL form names none and keeps Ptah's prose.
+func atlasRebuildNotNullText(subject *migrationlint.Subject) (atlasDiagnosticCopy, bool) {
+	if subject == nil || subject.Kind != migrationlint.SubjectColumn || subject.Name == "" {
+		return atlasDiagnosticCopy{}, false
+	}
+	name, ok := atlasIdentifierName(subject.Name)
+	if !ok {
+		return atlasDiagnosticCopy{}, false
+	}
+	return atlasDiagnosticCopy{
+		message: fmt.Sprintf(
+			"Modifying nullable column %q to non-nullable without default value might fail in case it contains NULL values",
+			name,
+		),
+		messageWidth: lintWrapWidth,
+		fixWidth:     lintWrapWidth,
+	}, true
 }
 
 // atlasIdentifierName converts the linter's source-preserving table reference
@@ -133,8 +164,23 @@ func atlasIdentifierName(value string) (string, bool) {
 // atlasDataType normalizes only type forms whose Atlas diagnostic spelling has
 // been measured. Unrecognized forms fail closed so the caller keeps Ptah's
 // visibly labeled message instead of fabricating Atlas copy.
-func atlasDataType(value string) (string, bool) {
+//
+// The spelling depends on the engine, because the community binary prints the
+// type its dev database reports. On PostgreSQL that is the catalog's name for
+// the type, whatever alias the migration wrote ([postgresDataType]). On SQLite
+// it is the declared name, lower-cased and without its arguments
+// ([declaredDataType]).
+func atlasDataType(value, dialect string) (string, bool) {
 	normalized := strings.ToLower(strings.Join(strings.Fields(value), " "))
+	described, _ := platform.Lookup(dialect)
+	if described.Lint.AtlasAnalyzer == "PG" {
+		// The type arrives as its words joined by spaces, so int[] reads
+		// "int [ ]".
+		return postgresDataType(strings.ReplaceAll(normalized, " [ ]", "[]"))
+	}
+	if spelled, ok := declaredDataType(normalized); ok && described.Lint.AtlasDeclaredTypes {
+		return spelled, true
+	}
 	switch normalized {
 	case "bigint", "int", "integer", "text", "varchar":
 		return normalized, true
@@ -190,7 +236,92 @@ func catalogSpelledDataType(normalized string) bool {
 		return catalogDataTypes[normalized]
 	}
 	arguments, closed := strings.CutSuffix(arguments, ")")
-	if !closed || arguments == "" || !catalogDataTypes[base] {
+	return closed && catalogDataTypes[base] && numericArguments(arguments)
+}
+
+// postgresAliases maps each PostgreSQL type name a migration may write to the
+// name the community binary prints for it, measured on v1.4.0 against
+// PostgreSQL 17 by adding a NOT NULL column of each type and reading the MF103
+// diagnostic. `int`, `int4` and `integer` all print `integer`, and
+// `timestamp with time zone` prints `timestamptz`.
+var postgresAliases = map[string]string{
+	"int": "integer", "int4": "integer", "integer": "integer",
+	"int8": "bigint", "bigint": "bigint",
+	"int2": "smallint", "smallint": "smallint",
+	"varchar": "character varying", "character varying": "character varying",
+	"char": "character", "character": "character",
+	"decimal": "numeric", "numeric": "numeric",
+	"float8": "double precision", "double precision": "double precision",
+	"float4": "real", "real": "real",
+	"bool": "boolean", "boolean": "boolean",
+	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
+	"timestamp": "timestamp", "timestamp without time zone": "timestamp",
+	"text": "text", "date": "date", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
+	"bytea": "bytea", "serial": "serial",
+}
+
+// postgresSized are the PostgreSQL types whose length or precision the
+// diagnostic keeps: `varchar(20)` prints `character varying(20)` and
+// `decimal(10,2)` prints `numeric(10,2)`.
+var postgresSized = map[string]bool{"character varying": true, "character": true, "numeric": true}
+
+// postgresDataType is the name the community binary prints for a PostgreSQL
+// column type, from a lower-cased spelling: the catalog name of an alias, its
+// length or precision where the type keeps one, and `[]` after the element
+// type of an array, as `int[]` prints `integer[]`. Any other spelling fails
+// closed, among them the catalog's `ARRAY`, which names no element type.
+func postgresDataType(normalized string) (string, bool) {
+	if element, ok := strings.CutSuffix(normalized, "[]"); ok {
+		spelled, ok := postgresDataType(element)
+		if !ok || strings.HasSuffix(spelled, "[]") {
+			return "", false
+		}
+		return spelled + "[]", true
+	}
+	base, arguments, sized := strings.Cut(normalized, "(")
+	name, ok := postgresAliases[strings.TrimSpace(base)]
+	if !ok {
+		return "", false
+	}
+	if !sized {
+		return name, true
+	}
+	arguments, closed := strings.CutSuffix(arguments, ")")
+	arguments = strings.ReplaceAll(arguments, " ", "")
+	if !closed || !postgresSized[name] || !numericArguments(arguments) {
+		return "", false
+	}
+	return name + "(" + arguments + ")", true
+}
+
+// declaredTypes are the SQLite type names the diagnostic was measured to print
+// as declared, lower-cased and without their arguments, on v1.4.0: `INT` prints
+// `int`, `VARCHAR(255)` prints `varchar` and `decimal(10,2)` prints `decimal`.
+var declaredTypes = map[string]bool{
+	"bigint": true, "blob": true, "boolean": true, "decimal": true, "int": true,
+	"integer": true, "real": true, "text": true, "varchar": true,
+}
+
+// declaredDataType is the name the community binary prints on SQLite for a
+// lower-cased declared type, and false for a name it was not measured on.
+func declaredDataType(normalized string) (string, bool) {
+	base, arguments, sized := strings.Cut(normalized, "(")
+	base = strings.TrimSpace(base)
+	if !declaredTypes[base] {
+		return "", false
+	}
+	if sized {
+		arguments, closed := strings.CutSuffix(arguments, ")")
+		if !closed || !numericArguments(strings.ReplaceAll(arguments, " ", "")) {
+			return "", false
+		}
+	}
+	return base, true
+}
+
+// numericArguments reports a non-empty comma list of unsigned integers.
+func numericArguments(arguments string) bool {
+	if arguments == "" {
 		return false
 	}
 	for argument := range strings.SplitSeq(arguments, ",") {

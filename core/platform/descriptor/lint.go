@@ -40,6 +40,12 @@ type Lint struct {
 	// column-drop finding rather than a table-drop finding, which needs a dev
 	// baseline, and the summary counts the replacement as one schema change.
 	AtlasRebuildColumnDiff bool `json:"atlas_rebuild_column_diff,omitempty"`
+	// AtlasDeclaredTypes reports that Atlas-compatible lint prints a column
+	// type as the migration declared it, lower-cased and without its length
+	// or precision, as the community binary does for an engine that keeps
+	// the declared type name. False prints the engine's catalog name or
+	// Ptah's own prose.
+	AtlasDeclaredTypes bool `json:"atlas_declared_types,omitempty"`
 	// OnlineMeasured reports that the online lint mode has a measurement for
 	// the dialect behind it.
 	OnlineMeasured bool `json:"online_measured,omitempty"`

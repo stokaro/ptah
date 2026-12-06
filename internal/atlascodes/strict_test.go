@@ -26,6 +26,9 @@ var (
 	schemaS    = lint.Subject{Kind: lint.SubjectSchema, Name: `"s"`}
 	tableT     = lint.Subject{Kind: lint.SubjectTable, Name: "t", Parent: `"s"`}
 	tableU     = lint.Subject{Kind: lint.SubjectTable, Name: "u", Parent: `"s"`}
+	columnC    = lint.Subject{Kind: lint.SubjectColumn, Name: `"c"`, Parent: "t"}
+	columnD    = lint.Subject{Kind: lint.SubjectColumn, Name: "d", Parent: "t"}
+	indexTC    = lint.Subject{Kind: lint.SubjectIndex, Name: "public.t_c", Parent: "public.t"}
 )
 
 // TestStrictFinding_Kept pins the findings the strict policy reports and how
@@ -69,6 +72,48 @@ func TestStrictFinding_Kept(t *testing.T) {
 			want: lint.Finding{Rule: "destructive/drop-object", Severity: lint.SeverityError,
 				Message: `Dropping non-empty schema "s" with 2 tables`, Context: &lint.FindingContext{Subjects: []lint.Subject{schemaS, tableT, tableU}}},
 		},
+		{
+			// Measured on v1.4.0: the community binary has no PG303 and
+			// reports the statement as an MF104 warning.
+			name:    "a column SET NOT NULL",
+			finding: strictFinding("locking/set-not-null", columnC),
+			want: lint.Finding{Rule: "data-dependent/set-not-null", Severity: lint.SeverityWarning,
+				Message: `Modifying nullable column "c" to non-nullable might fail in case it contains NULL values`,
+				Context: &lint.FindingContext{Subjects: []lint.Subject{columnC}}},
+		},
+		{
+			name:    "a unique index of one column",
+			finding: strictFinding("data-dependent/add-unique-index", indexTC, columnC),
+			want: lint.Finding{Rule: "data-dependent/add-unique-index", Severity: lint.SeverityWarning,
+				Message: `Adding a unique index "t_c" on table "t" might fail in case column "c" contains duplicate entries`,
+				Context: &lint.FindingContext{Subjects: []lint.Subject{indexTC, columnC}}},
+		},
+		{
+			name:    "a unique index of two columns",
+			finding: strictFinding("data-dependent/add-unique-index", indexTC, columnC, columnD),
+			want: lint.Finding{Rule: "data-dependent/add-unique-index", Severity: lint.SeverityWarning,
+				Message: `Adding a unique index "t_c" on table "t" might fail in case columns "c", "d" contain duplicate entries`,
+				Context: &lint.FindingContext{Subjects: []lint.Subject{indexTC, columnC, columnD}}},
+		},
+		{
+			name:    "a unique index the server names",
+			finding: strictFinding("data-dependent/add-unique-index", columnC),
+			want: lint.Finding{Rule: "data-dependent/add-unique-index", Severity: lint.SeverityWarning,
+				Message: "ptah message", Context: &lint.FindingContext{Subjects: []lint.Subject{columnC}}},
+		},
+		{
+			// The key reader names no column for a key that is an expression.
+			name:    "a unique index over an expression",
+			finding: strictFinding("data-dependent/add-unique-index", indexTC),
+			want: lint.Finding{Rule: "data-dependent/add-unique-index", Severity: lint.SeverityWarning,
+				Message: "ptah message", Context: &lint.FindingContext{Subjects: []lint.Subject{indexTC}}},
+		},
+		{
+			name:    "a NOT NULL constraint added, which names no column",
+			finding: strictFinding("locking/set-not-null"),
+			want: lint.Finding{Rule: "data-dependent/set-not-null", Severity: lint.SeverityWarning,
+				Message: "ptah message", Context: &lint.FindingContext{}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -84,7 +129,8 @@ func TestStrictFinding_Kept(t *testing.T) {
 
 // TestStrictFinding_LeftOut pins the findings the strict policy leaves out:
 // the community binary prints nothing for a dropped check, primary key or
-// unique constraint, and has no check for a dropped function.
+// unique constraint, for an index built without CONCURRENTLY, or for the lock
+// a unique constraint takes, and has no check for a dropped function.
 func TestStrictFinding_LeftOut(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -94,6 +140,8 @@ func TestStrictFinding_LeftOut(t *testing.T) {
 		{name: "a dropped check typed by the statement", finding: strictFinding("integrity/drop-check")},
 		{name: "a dropped primary key typed by the statement", finding: strictFinding("integrity/drop-primary-key")},
 		{name: "a dropped function", finding: strictFinding("destructive/drop-object")},
+		{name: "an index built without CONCURRENTLY", finding: strictFinding("locking/create-index")},
+		{name: "a unique constraint added", finding: strictFinding("locking/add-unique-constraint")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

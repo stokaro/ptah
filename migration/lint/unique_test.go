@@ -299,7 +299,10 @@ func TestUniqueRules_SitBesideTheLockRules(t *testing.T) {
 	analysis := analyzeUnique(c, "postgres", "ALTER TABLE orders ADD CONSTRAINT orders_email UNIQUE (email);")
 
 	c.Assert(rulesOf(analysis.Findings()), qt.DeepEquals, []string{"data-dependent/add-unique-index", "locking/add-unique-constraint"})
-	c.Assert(analysis.Findings()[0].Context.Subjects, qt.DeepEquals, []lint.Subject{{Kind: lint.SubjectColumn, Name: "email", Parent: "orders"}})
+	c.Assert(analysis.Findings()[0].Context.Subjects, qt.DeepEquals, []lint.Subject{
+		{Kind: lint.SubjectIndex, Name: "orders_email", Parent: "orders"},
+		{Kind: lint.SubjectColumn, Name: "email", Parent: "orders"},
+	})
 }
 
 // TestFileFormRules_CarryTheConventionSuffix pins the identifiers the
