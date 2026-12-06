@@ -29,6 +29,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
+		RoutineCommentCharacteristic:   true,
 		OperatorPrecedence:             "mysql-operators",
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,

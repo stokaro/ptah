@@ -1,0 +1,148 @@
+package sqlqualifier
+
+import (
+	"slices"
+	"strings"
+
+	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlreach"
+)
+
+// QualifiedViewBody writes database, quoted for dialect, in front of each
+// relation a view body reads by a bare name, and keeps every other byte. A
+// name the body binds with WITH, DUAL, a table function such as JSON_TABLE,
+// and a relation that already names its database are kept as written. An
+// empty database keeps the whole body.
+//
+// It is for a statement that runs with no database selected. MySQL and
+// MariaDB resolve a bare relation in a view body when the view is created,
+// against the database the session selected, and a session over a whole
+// server selects none: CREATE VIEW app.v AS SELECT id FROM t is refused there
+// with Error 1046 (No database selected), measured on MySQL 26.10 and MariaDB
+// 12.3. Written as app.t, the body reads the table it reads when app is
+// selected. A routine the body calls by a bare name is not recognized, since
+// nothing in the text tells it from a built-in function.
+func QualifiedViewBody(body, dialect, database string) string {
+	if database == "" {
+		return body
+	}
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	bound := commonTableNames(tokens, len(head))
+	var bare []int
+	for position := range QueryRelations(tokens) {
+		if tokens[position].Start >= len(head) && bareRelation(tokens, position, bound) {
+			bare = append(bare, position)
+		}
+	}
+	slices.Sort(bare)
+	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// QualifiedSequences writes database, quoted for dialect, in front of each
+// sequence an expression reads by a bare name: the argument of NEXTVAL,
+// LASTVAL and SETVAL, and the name after NEXT VALUE FOR and PREVIOUS VALUE
+// FOR. Every other byte is kept, and an empty database keeps the whole
+// expression.
+//
+// MariaDB resolves the sequence a column default reads when the table is
+// created or altered, against the database the session selected: a session
+// over a whole server selects none, and DEFAULT (NEXTVAL(s)) on a table of app
+// is refused there with Error 1046 (No database selected), measured on MariaDB
+// 12.3.
+func QualifiedSequences(expression, dialect, database string) string {
+	if database == "" {
+		return expression
+	}
+	tokens := sqlreach.SignificantTokens(expression, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	var bare []int
+	for i, token := range tokens {
+		sequence := -1
+		switch {
+		case isSequenceFunction(token) && i+2 < len(tokens) && tokens[i+1].MatchOperatorValue("("):
+			sequence = i + 2
+		case sqlreach.IsKeyword(token, "FOR") && i > 0 && sqlreach.IsKeyword(tokens[i-1], "VALUE") && i+1 < len(tokens):
+			sequence = i + 1
+		}
+		if sequence >= 0 && isSchemaNameToken(tokens[sequence]) && !followedBy(tokens, sequence, ".") {
+			bare = append(bare, sequence)
+		}
+	}
+	return qualify(expression, tokens, bare, sqlident.Quote(dialect, database)+".")
+}
+
+// qualify writes prefix in front of the token at each of positions, which
+// are in ascending order, and returns text.
+func qualify(text string, tokens []lexer.Token, positions []int, prefix string) string {
+	for _, position := range slices.Backward(positions) {
+		start := tokens[position].Start
+		text = text[:start] + prefix + text[start:]
+	}
+	return text
+}
+
+// bareRelation reports whether the relation at position is read by a bare
+// name of the database: no dot on either side of it, no call parenthesis
+// after it, not a name in bound, and not DUAL written unquoted, which names
+// no table. A quoted `dual` names a table and is qualified.
+func bareRelation(tokens []lexer.Token, position int, bound map[string]bool) bool {
+	if position > 0 && tokens[position-1].MatchOperatorValue(".") {
+		return false
+	}
+	if followedBy(tokens, position, ".") || followedBy(tokens, position, "(") {
+		return false
+	}
+	token := tokens[position]
+	name := Name(token)
+	if bound[strings.ToLower(name)] {
+		return false
+	}
+	return name != token.Value || !strings.EqualFold(name, "DUAL")
+}
+
+// commonTableNames answers the names a body binds with WITH, folded to lower
+// case, read from tokens at or after start: a name followed by AS and an
+// opening parenthesis, with a column list between them or none. A window
+// named in a WINDOW clause has the same shape and is answered too; no
+// relation is read by a window's name.
+func commonTableNames(tokens []lexer.Token, start int) map[string]bool {
+	names := make(map[string]bool)
+	for i, token := range tokens {
+		if token.Start < start || !isSchemaNameToken(token) {
+			continue
+		}
+		next := i + 1
+		if followedBy(tokens, i, "(") {
+			next = closingParenthesis(tokens, i+1) + 1
+		}
+		if next+1 < len(tokens) && sqlreach.IsKeyword(tokens[next], "AS") && tokens[next+1].MatchOperatorValue("(") {
+			names[strings.ToLower(Name(token))] = true
+		}
+	}
+	return names
+}
+
+// closingParenthesis answers the index of the parenthesis that closes the
+// one at open, or the last index when none does.
+func closingParenthesis(tokens []lexer.Token, open int) int {
+	depth := 0
+	for i := open; i < len(tokens); i++ {
+		switch {
+		case tokens[i].MatchOperatorValue("("):
+			depth++
+		case tokens[i].MatchOperatorValue(")"):
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(tokens) - 1
+}
+
+// followedBy reports whether the token after position is the operator op.
+func followedBy(tokens []lexer.Token, position int, op string) bool {
+	return position+1 < len(tokens) && tokens[position+1].MatchOperatorValue(op)
+}

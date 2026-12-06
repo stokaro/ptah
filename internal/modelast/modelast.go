@@ -1198,7 +1198,8 @@ func FromFunction(function schemamodel.Function) *ast.CreateFunctionNode {
 		SetVolatility(function.Volatility).
 		SetSettings(function.Settings).
 		SetBody(function.Body).
-		SetComment(function.Comment)
+		SetComment(function.Comment).
+		SetDescription(function.Comment)
 
 	functionNode.Facets = function.Facets
 

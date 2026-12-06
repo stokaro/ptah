@@ -765,9 +765,12 @@ var PresetsWithoutCell = map[string]string{
 	"MySQL8019": "describes MySQL 8.0.19, inside the out-of-support 8.0 line",
 	"MySQL8020": "describes MySQL 8.0.20 to 8.0.28, inside the out-of-support 8.0 line. The split is where the " +
 		"global SHOW_ROUTINE privilege arrived (stokaro/ptah#916)",
-	"MySQL8029": "describes MySQL 8.0.29 to 8.3, inside the out-of-support 8.0 line. The split is where a " +
-		"column placed before existing ones became an instant change: measured, 8.0.28 refuses ADD COLUMN ... " +
-		"FIRST with ALGORITHM=INSTANT and 8.0.29 accepts it",
+	"MySQL8029": "describes MySQL 8.0.29 to 8.1, inside the out-of-support 8.0 line and the 8.1 innovation " +
+		"release. The split is where a column placed before existing ones became an instant change: measured, " +
+		"8.0.28 refuses ADD COLUMN ... FIRST with ALGORITHM=INSTANT and 8.0.29 accepts it",
+	"MySQL82": "describes MySQL 8.2 and 8.3, innovation releases out of support. The split is where a routine " +
+		"written in JavaScript is stored: measured, 8.1.0 refuses CREATE FUNCTION ... LANGUAGE JAVASCRIPT with " +
+		"Error 6001 and 8.2.0 stores it",
 	"SQLite324": "describes SQLite below 3.25, which has no ALTER TABLE ... RENAME COLUMN. The engine " +
 		"Ptah links is pinned far above that floor, so no cell can name this preset: it exists for an " +
 		"offline render pinned with --server-version at an older consumer (stokaro/ptah#916)",

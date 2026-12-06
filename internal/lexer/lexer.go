@@ -232,6 +232,20 @@ type Options struct {
 	// opens a dollar-quoted string where [Options.DollarTags] reads a tag.
 	DollarNames bool
 
+	// RoutineSourceDollarQuotes reads a dollar-quoted string where
+	// [Options.DollarNames] reads a name, right after the AS of a CREATE
+	// FUNCTION or CREATE PROCEDURE statement that names a LANGUAGE other than
+	// SQL: the source of a routine in another language, as in CREATE
+	// FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT DETERMINISTIC AS $$ return
+	// 1; $$. MySQL 26.10 stores such a routine with the source between the
+	// dollar signs, and MySQL 8.4, which reads a dollar sign as a name
+	// character everywhere, refuses the statement. Read as names, the dollar
+	// signs leave each semicolon of the source a statement boundary. Anywhere
+	// else a dollar sign stays a name character, as in `$a`, which both
+	// servers read as a name; both refuse `$$` as a name with Error 1064, so
+	// a text that holds one there fails on the server whatever the split.
+	RoutineSourceDollarQuotes bool
+
 	// DigitLeadingNames reads a run of digits followed by a name character
 	// as one name, as MySQL and MariaDB do: `1other` names a database there.
 	// A digit run followed by an exponent, such as 1e5 or 1E-5, stays one
@@ -292,6 +306,9 @@ type Lexer struct {
 	// quotes reads the dollar-quoted strings of the input under
 	// opts.DollarTags.
 	quotes DollarQuotes
+	// routine follows the statement where opts.RoutineSourceDollarQuotes is
+	// set.
+	routine routineSource
 }
 
 type stringBackslashMode uint8
@@ -332,9 +349,10 @@ func NewLexerWithOptions(input string, opts Options) *Lexer {
 // reader can scan text inside one token, such as the body of an executable
 // comment, and still name positions in the document. The range is read as
 // text after the head of the input, so a [Scanner] reads no setting there
-// that only the head of a text may carry.
+// that only the head of a text may carry, and in the statement this lexer
+// stands in, so a routine's source after the range is read as it is here.
 func (l *Lexer) Range(start, end int) *Lexer {
-	ranged := &Lexer{input: l.input[:end], pos: start, start: start, opts: l.opts}
+	ranged := &Lexer{input: l.input[:end], pos: start, start: start, opts: l.opts, routine: l.routine}
 	ranged.quotes = DollarQuotes{rule: l.opts.DollarTags, text: ranged.input}
 	if l.opts.Scanner != nil {
 		ranged.own = l.opts.Scanner.Scan(ranged.input, start, false)
@@ -419,7 +437,11 @@ func (l *Lexer) NextToken() Token {
 	if l.own != nil {
 		return l.own.NextToken()
 	}
-	return l.nextSQLToken()
+	token := l.nextSQLToken()
+	if l.opts.RoutineSourceDollarQuotes {
+		l.routine.observe(token)
+	}
+	return token
 }
 
 // nextSQLToken is NextToken by the shared rules, for every lexer without an
@@ -884,6 +906,9 @@ func (l *Lexer) scanIdentifier() Token {
 // continues after the sign, or the sign as an operator.
 func (l *Lexer) scanDollar() Token {
 	if l.opts.DollarNames {
+		if l.opts.RoutineSourceDollarQuotes && l.routine.opensSource() && l.isDollarQuotedString() {
+			return l.scanDollarQuotedString()
+		}
 		return l.scanIdentifier()
 	}
 	if l.opts.DollarParameters && isASCIIDigit(l.peekNext()) {
