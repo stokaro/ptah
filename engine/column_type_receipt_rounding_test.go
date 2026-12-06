@@ -58,7 +58,8 @@ func (typeChangingColumns) ReadColumnDefaults(_ context.Context, r schemacompari
 
 // TestColumnTypeReceiptCarriesTheRoundingOfEachDirection reads a type change a
 // column owner answers as the comparison reads its own: a lower scale rounds
-// the values forward, and the rollback of a higher one rounds them back. The
+// the values forward, the rollback of a higher one rounds them back, and the
+// rollback of a wider integer holds fewer values than the column does. The
 // value scan reads nothing else, so without it a provider's server rounded
 // every value unread.
 func TestColumnTypeReceiptCarriesTheRoundingOfEachDirection(t *testing.T) {
@@ -74,7 +75,9 @@ func TestColumnTypeReceiptCarriesTheRoundingOfEachDirection(t *testing.T) {
 		{"a higher scale", "Decimal(22,2)", "Decimal(22,9)",
 			nil, &difftypes.Rounding{HeldType: "Decimal(22,9)", DeclaredType: "Decimal(22,2)"}},
 		{"a type name the recognition does not know", "Timestamp64(6)", "Timestamp64(3)", nil, nil},
-		{"a type that rounds nothing", "Int32", "Int64", nil, nil},
+		{"a wider integer, whose rollback holds fewer values", "Int32", "Int64",
+			nil, &difftypes.Rounding{HeldType: "Int64", DeclaredType: "Int32"}},
+		{"a type that rounds nothing", "FixedString(8)", "String", nil, nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
