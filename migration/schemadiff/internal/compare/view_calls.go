@@ -29,18 +29,21 @@ func foldViewCalls(body, dialect string) string {
 		return body
 	}
 	for range len(body) {
-		folded, changed := foldOneCall(body, viewTokens(body, dialect))
-		if !changed {
+		edits := callPassEdits(viewTokens(body, dialect))
+		if len(edits) == 0 {
 			break
 		}
-		body = folded
+		body = applyEdits(body, edits)
 	}
 	return body
 }
 
-// foldOneCall applies the first spelling of [foldViewCalls] that reaches a
-// call of body, and reports whether one did.
-func foldOneCall(body string, tokens []lexer.Token) (string, bool) {
+// callPassEdits answers the edits of one pass of [foldViewCalls] over the
+// tokens of a body: those of each call written in another spelling than the
+// stored one, where they touch no edit of a call before it. A call whose
+// edits do waits for the next pass, as in [expressionEdits].
+func callPassEdits(tokens []lexer.Token) []bodyEdit {
+	var taken []bodyEdit
 	for i := range tokens {
 		if !isOperator(tokens, i+1, "(") || isOperator(tokens, i-1, ".") || isWord(tokens, i-1, "as") {
 			continue
@@ -49,12 +52,11 @@ func foldOneCall(body string, tokens []lexer.Token) (string, bool) {
 		if closing < 0 {
 			continue
 		}
-		edits := callEdits(tokens, i, closing)
-		if len(edits) > 0 {
-			return applyEdits(body, edits), true
+		if edits := callEdits(tokens, i, closing); len(edits) > 0 {
+			taken = takeEdits(taken, edits)
 		}
 	}
-	return body, false
+	return taken
 }
 
 // callEdits answers the edits that write the call whose name is at index and

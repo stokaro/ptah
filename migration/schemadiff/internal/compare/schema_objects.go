@@ -1061,9 +1061,15 @@ func materializedViewDefinitions(
 // A column prefix -- `u.id` for an alias, `users.id` for a table -- is not a
 // schema, and reading it as one made an unchanged declaration report drift.
 func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchema string) bool {
-	desired := normalizeSQLBody(generatedBody, dialect)
+	return normalizedBodiesEqual(normalizeSQLBody(generatedBody, dialect), normalizeSQLBody(databaseBody, dialect), dialect, databaseSchema)
+}
+
+// normalizedBodiesEqual is [schemaObjectBodiesEqual] of two bodies
+// [normalizeSQLBody] has read, so a caller that asks several questions of
+// one body reads it once.
+func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
-	if canonical == normalizeSQLBodyPreservingQualifiers(databaseBody, dialect) {
+	if canonical == canonicalizeNormalizedSQLBody(held, dialect) {
 		return true
 	}
 
@@ -1079,7 +1085,7 @@ func schemaObjectBodiesEqual(generatedBody, databaseBody, dialect, databaseSchem
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
 	return canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect) ==
-		normalizeSQLBodyStrippingQualifiers(databaseBody, dialect, databaseSchema, kept)
+		canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body
@@ -1127,22 +1133,23 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 	} else if bodies.rules != nil {
 		return bodies.rules.QueryEqual(generatedBody, databaseBody)
 	}
-	local := localViewBody(generatedBody, dialect, databaseSchema)
-	held := localViewBody(databaseBody, dialect, databaseSchema)
-	if schemaObjectBodiesEqual(local, held, dialect, databaseSchema) {
+	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect)
+	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect)
+	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
 		return true
 	}
-	expanded, ok := expandSelectStar(normalizeSQLBody(local, dialect), bodies.columns)
-	if ok && schemaObjectBodiesEqual(expanded, held, dialect, databaseSchema) {
+	expanded, ok := expandSelectStar(local, bodies.columns)
+	if ok && normalizedBodiesEqual(normalizeSQLBody(expanded, dialect), held, dialect, databaseSchema) {
 		return true
 	}
-	qualified := qualifyViewColumns(normalizeSQLBody(local, dialect), dialect, bodies.columns)
-	if schemaObjectBodiesEqual(qualified, qualifyViewColumns(normalizeSQLBody(held, dialect), dialect, bodies.columns),
+	// Qualifying writes a lower-case name and a dot before a name, which
+	// leaves a normalized body normalized.
+	if normalizedBodiesEqual(qualifyViewColumns(local, dialect, bodies.columns), qualifyViewColumns(held, dialect, bodies.columns),
 		dialect, databaseSchema) {
 		return true
 	}
 	spelled := bodies.spelled[exprkey.ViewBody(generatedBody)]
-	return spelled.Resolved && schemaObjectBodiesEqual(spelled.Body, held, dialect, databaseSchema)
+	return spelled.Resolved && normalizedBodiesEqual(normalizeSQLBody(spelled.Body, dialect), held, dialect, databaseSchema)
 }
 
 // localViewBody is body with the qualifier of database taken off, where
@@ -1161,16 +1168,6 @@ func localViewBody(body, dialect, database string) string {
 
 func normalizeSQLBodyPreservingQualifiers(body, dialect string) string {
 	return canonicalizeNormalizedSQLBody(normalizeSQLBody(body, dialect), dialect)
-}
-
-func normalizeSQLBodyStrippingQualifiers(
-	body, dialect, schema string,
-	kept keptQualifiers,
-) string {
-	return canonicalizeNormalizedSQLBody(
-		stripSQLQualifiers(normalizeSQLBody(body, dialect), schema, kept, dialect),
-		dialect,
-	)
 }
 
 // normalizeSQLBody and canonicalizeNormalizedSQLBody fold a body outside its

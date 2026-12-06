@@ -360,30 +360,42 @@ func collapseWhitespaceOutsideQuotedSQL(value string, quoting normalize.Quoting)
 	return strings.TrimSpace(b.String())
 }
 
+// normalizeCommaSpacingOutsideQuotedSQL is value without the spaces, tabs
+// and line breaks on either side of each comma outside quoted text. A run of
+// them is held back until the byte after it says whether a comma follows, so
+// value is read once, however many commas it holds.
 func normalizeCommaSpacingOutsideQuotedSQL(value string, quoting normalize.Quoting) string {
 	var b strings.Builder
-	for i := 0; i < len(value); i++ {
-		if value[i] == '\'' || value[i] == '"' {
-			i = copyQuotedSQL(&b, value, i, quoting)
-			continue
-		}
-		if value[i] != ',' {
-			b.WriteByte(value[i])
-			continue
-		}
-		trimTrailingSpaces(&b)
-		b.WriteByte(',')
-		for i+1 < len(value) && isSQLWhitespace(value[i+1]) {
-			i++
+	b.Grow(len(value))
+	held := -1
+	flush := func(end int) {
+		if held >= 0 {
+			b.WriteString(value[held:end])
+			held = -1
 		}
 	}
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\'', '"':
+			flush(i)
+			i = copyQuotedSQL(&b, value, i, quoting)
+		case ',':
+			held = -1
+			b.WriteByte(',')
+			for i+1 < len(value) && isSQLWhitespace(value[i+1]) {
+				i++
+			}
+		case ' ', '\t', '\n', '\r':
+			if held < 0 {
+				held = i
+			}
+		default:
+			flush(i)
+			b.WriteByte(value[i])
+		}
+	}
+	flush(len(value))
 	return b.String()
-}
-
-func trimTrailingSpaces(b *strings.Builder) {
-	value := strings.TrimRight(b.String(), " \t\n\r")
-	b.Reset()
-	b.WriteString(value)
 }
 
 // copyQuotedSQL copies the quoted text that opens at value[start] as written
