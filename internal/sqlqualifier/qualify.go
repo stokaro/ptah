@@ -77,8 +77,8 @@ func QualifiedSequences(expression, dialect, database string) string {
 // QualifiedRoutineCalls writes database, quoted for dialect, in front of each
 // call a view body makes by a bare name for which routine reports true, and
 // keeps every other byte. A call written with a database, a name inside a
-// string or a comment, and a name the body binds with WITH are kept as
-// written. An empty database keeps the whole body.
+// string or a comment, a name the body binds with WITH, and a derived table's
+// alias are kept as written. An empty database keeps the whole body.
 //
 // It is the call half of [QualifiedViewBody], for the same statement: MySQL
 // and MariaDB resolve a stored function a view body calls when the view is
@@ -101,7 +101,7 @@ func QualifiedRoutineCalls(body, dialect, database string, routine func(name str
 		if token.Start < len(head) || !isSchemaNameToken(token) || !followedBy(tokens, position, "(") {
 			continue
 		}
-		if position > 0 && tokens[position-1].MatchOperatorValue(".") {
+		if position > 0 && namesNoCall(tokens[position-1]) {
 			continue
 		}
 		name := Name(token)
@@ -110,6 +110,16 @@ func QualifiedRoutineCalls(body, dialect, database string, routine func(name str
 		}
 	}
 	return strings.TrimPrefix(qualify(statement, tokens, calls, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// namesNoCall reports whether a name followed by a parenthesis is something
+// other than a call when before is the token in front of it: a name after a
+// dot is qualified already, and a name after AS or after the parenthesis that
+// closes a derived table is the table's alias, whose parenthesis lists its
+// columns. `FROM (SELECT 1) AS d (c)` written as `AS app.d (c)` is refused
+// with Error 1064 on MySQL 26.10.
+func namesNoCall(before lexer.Token) bool {
+	return before.MatchOperatorValue(".") || before.MatchOperatorValue(")") || before.MatchIdentifierValue("AS")
 }
 
 // qualify writes prefix in front of the token at each of positions, which

@@ -112,6 +112,15 @@ func TestQualifiedRoutineCalls_HappyPath(t *testing.T) {
 			name: "a common table expression named like a routine",
 			body: "WITH f (x) AS (SELECT 1) SELECT x FROM f", want: "WITH f (x) AS (SELECT 1) SELECT x FROM f",
 		},
+		{
+			name: "a derived table alias with a column list after AS",
+			body: "SELECT f.c FROM (SELECT 1) AS f (c)", want: "SELECT f.c FROM (SELECT 1) AS f (c)",
+		},
+		{
+			name: "a derived table alias with a column list after the parenthesis",
+			body: "SELECT f.c FROM (SELECT 1) f (c)", want: "SELECT f.c FROM (SELECT 1) f (c)",
+		},
+		{name: "a call after a parenthesized operand", body: "SELECT (1) + f(1) AS a", want: "SELECT (1) + `app`.f(1) AS a"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

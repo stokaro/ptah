@@ -77,3 +77,40 @@ func TestSchemaApplyQualifiesARoutineCallOnAWholeServerE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaApplyKeepsADerivedTableAliasOnAWholeServerE2E applies, to a whole
+// server, views that give a derived table an alias and a column list, the
+// alias named like a function the database declares. The alias is not a call
+// and keeps its bare name: written as app.d (c), MySQL 26.10 refuses the view
+// with Error 1064. The views read back the values their derived tables hold.
+func TestSchemaApplyKeepsADerivedTableAliasOnAWholeServerE2E(t *testing.T) {
+	const schemaText = "CREATE DATABASE `%[1]s`;\n" +
+		"CREATE FUNCTION `%[1]s`.d() RETURNS int DETERMINISTIC RETURN 0;\n" +
+		"CREATE VIEW `%[1]s`.v4 AS SELECT d.c FROM (SELECT 4) AS d (c);\n" +
+		"CREATE VIEW `%[1]s`.v5 AS SELECT d.c FROM (SELECT 5) d (c);\n"
+	for _, engine := range wholeServerRoutineCalls {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			server := newMySQLServerAccount(c, engine.admin, []string{"app"}, nil)
+			parsed, err := url.Parse(server.url)
+			c.Assert(err, qt.IsNil)
+			for _, privilege := range engine.globals {
+				_, err = server.admin.ExecContext(c.Context(),
+					fmt.Sprintf("GRANT %s ON *.* TO '%s'@'%%'", privilege, parsed.User.Username()))
+				c.Assert(err, qt.IsNil)
+			}
+			app := server.names["app"]
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte(fmt.Sprintf(schemaText, app)), 0o600), qt.IsNil)
+
+			applied, err := runPtahNativeWithError("schema", "apply", "--db-url", server.url, "--schema-file", schema, "--auto-approve")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", applied))
+			var got int
+			c.Assert(server.admin.QueryRowContext(c.Context(), fmt.Sprintf(
+				"SELECT v4.c * 10 + v5.c FROM `%[1]s`.v4, `%[1]s`.v5", app,
+			)).Scan(&got), qt.IsNil)
+			c.Assert(got, qt.Equals, 45)
+		})
+	}
+}
