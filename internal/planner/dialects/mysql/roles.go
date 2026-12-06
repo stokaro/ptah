@@ -43,16 +43,15 @@ func (p *Planner) planRoles(result []ast.Node, diff *difftypes.SchemaDiff) []ast
 	return p.planRoleMemberships(result, diff)
 }
 
-// planRoleMemberships removes the memberships the declaration dropped, then
-// adds the declared ones and changes the options of the ones both sides hold.
-// MySQL has no statement that revokes the admin option alone, so a membership
+// planRoleMemberships adds the declared memberships, changes the options of the
+// ones both sides hold and removes the ones the declaration dropped, grants
+// first, as [rolemembership.Plan] orders them. MySQL has no statement that revokes the admin option alone, so a membership
 // that loses it is revoked and granted again.
 func (p *Planner) planRoleMemberships(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	if !p.capabilities().Has(capability.RoleMembership) {
 		return result
 	}
-	result = append(result, rolemembership.Removals(diff)...)
-	return append(result, rolemembership.Additions(diff, p.capabilities(), rolemembership.RevokeAndGrant)...)
+	return append(result, rolemembership.Plan(diff, p.capabilities(), rolemembership.RevokeAndGrant)...)
 }
 
 // planGrants emits the GRANT statements, including the ones that only add the

@@ -2255,6 +2255,16 @@ a membership granted outside the schema, and an absent list does not say it
 should lose them. A membership in a role the declaration does not name stays as
 the server holds it.
 
+A plan grants every membership a role gains before it revokes one the role
+loses, so a `GRANT` the server refuses stops the plan while the role still holds
+what it held. The exception is a membership that would close a loop: PostgreSQL
+refuses a grant that makes a role a member of itself, directly or through other
+roles, so a membership that closes a loop with one the plan revokes is granted
+after that revoke, and the plan writes a warning comment before its `GRANT`.
+PostgreSQL runs the plan in one transaction, so there the order decides only
+which statement fails. On MySQL and ClickHouse, which commit each statement as it
+runs, it decides what a failed plan leaves behind.
+
 Deleting `member_of` from a role therefore revokes nothing. To take away the
 last membership of a role, keep the key and leave the list empty. `schema apply`
 and `schema compare` write one line for each membership they keep this way, a

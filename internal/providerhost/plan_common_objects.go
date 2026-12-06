@@ -25,16 +25,16 @@ import (
 // of them, so the plan uses the common AST nodes and the provider decides how
 // its engine spells each.
 type commonObjectPlan struct {
-	// before runs ahead of every table change: revocations, removed
-	// memberships, and the views and materialized views the plan drops or
+	// before runs ahead of every table change: revocations, and the views and materialized views the plan drops or
 	// replaces by a drop. An entry on a table, a view or a materialized view
 	// the plan drops is not revoked; see droppedRelations.
 	before []ast.Node
 	// prepared runs before the tables: new and changed roles and sequences,
 	// which a table or a grant may name.
 	prepared []ast.Node
-	// after runs once the tables are created and changed: views, memberships,
-	// grants and comments.
+	// after runs once the tables are created and changed: views, memberships
+	// (the ones added, then the ones removed, then the additions that wait
+	// for those removals, see membershipChanges), grants and comments.
 	after []ast.Node
 	// last runs after every table removal: the sequences and roles the plan
 	// drops.
@@ -50,9 +50,6 @@ func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObje
 	views := viewReplacement{inPlace: p.options.Capabilities.Has(capability.CreateOrReplaceView), dialect: p.target}
 	semantics := diff.EffectiveIdentifierSemantics(p.target)
 	plan.before = droppedRelations(diff, views, semantics).revocations(diff, semantics)
-	for _, membership := range diff.RoleMembershipsRemoved {
-		plan.before = append(plan.before, ast.NewRevokeRoleMembership(membership.Role, membership.Member))
-	}
 	plan.before = append(plan.before, views.dropped(diff)...)
 	for _, view := range diff.MaterializedViewsRemoved {
 		plan.before = append(plan.before, ast.NewDropMaterializedView(view.Name))
@@ -83,9 +80,7 @@ func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObje
 	for _, change := range diff.MaterializedViewsModified {
 		plan.after = append(plan.after, modelast.FromMaterializedView(change.Desired))
 	}
-	for _, membership := range diff.RoleMembershipsAdded {
-		plan.after = append(plan.after, ast.NewGrantRoleMembership(membership.Role, membership.Member))
-	}
+	plan.after = append(plan.after, membershipChanges(diff)...)
 	for _, grant := range slices.Concat(diff.GrantsAdded, views.regrants(diff, semantics)) {
 		plan.after = append(plan.after, grantNode(grant, grant.WithOption))
 	}
@@ -108,6 +103,29 @@ func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObje
 	bindGrantDatabasePath(plan.before, diff.CurrentDatabasePath)
 	bindGrantDatabasePath(plan.after, diff.CurrentDatabasePath)
 	return plan, nil
+}
+
+// membershipChanges adds the memberships diff adds and then removes the ones it
+// removes, so a statement that fails leaves each member with at least the
+// memberships it held: an engine that commits each statement as it runs keeps
+// a removal written ahead of a failed addition, and the member then holds
+// neither (stokaro/ptah#7063). An addition that closes a loop through a removed
+// membership ([difftypes.RoleMembershipRef.AfterRevokes]) runs after the
+// removals.
+func membershipChanges(diff *difftypes.SchemaDiff) []ast.Node {
+	var added, removed, waiting []ast.Node
+	for _, membership := range diff.RoleMembershipsAdded {
+		grant := ast.NewGrantRoleMembership(membership.Role, membership.Member)
+		if membership.AfterRevokes {
+			waiting = append(waiting, grant)
+			continue
+		}
+		added = append(added, grant)
+	}
+	for _, membership := range diff.RoleMembershipsRemoved {
+		removed = append(removed, ast.NewRevokeRoleMembership(membership.Role, membership.Member))
+	}
+	return slices.Concat(added, removed, waiting)
 }
 
 // bindGrantDatabasePath supplies the session path to grants whose engine needs

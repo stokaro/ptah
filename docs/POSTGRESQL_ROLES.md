@@ -372,7 +372,10 @@ Ptah automatically handles dependencies between roles and other database objects
 2. Role attributes are modified when changes are detected
 3. Grants are emitted after roles and target objects exist
 4. Removed grants for managed roles are revoked before replacement grants are added
-5. Roles are never automatically dropped (manual removal required for safety)
+5. Memberships a role gains are granted before the ones it loses are revoked,
+   except one that would close a loop of memberships with a revoked one, which
+   is granted after that revoke
+6. Roles are never automatically dropped (manual removal required for safety)
 
 ## Password Security
 

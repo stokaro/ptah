@@ -2377,7 +2377,14 @@ the option revokes the membership and grants it again. A declaration that states
 no option means the default, no admin option, so a membership that holds the
 option is brought back to it. The server commits each statement as it runs,
 so the member holds no role between the `REVOKE` and the `GRANT`, and keeps none
-if the `GRANT` fails. The plan carries a warning comment before the pair.
+if the `GRANT` fails. The plan carries a warning comment before the pair, and
+runs the pair after every other membership change.
+
+Every other membership a role gains is granted before one it loses is revoked,
+so a refused `GRANT` leaves the member with the roles it held. MySQL refuses a
+grant that closes a loop of memberships (error 4027, measured on 26.10), so a
+membership that would close one with a membership the plan revokes is granted
+after that revoke, under a warning comment.
 
 Which memberships a plan revokes follows the rule on the PostgreSQL page: only
 a role that states `member_of` loses one, and deleting the key revokes nothing.

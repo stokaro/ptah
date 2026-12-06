@@ -1,7 +1,6 @@
 package mssqlproperty_test
 
 import (
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -119,10 +118,19 @@ func complete(representation schemaext.Representation, subjects ...schemaext.Sub
 	return must.Must(mssqlproperty.Coverage(representation, schemaext.Knowledge{State: schemaext.Complete}, subjects))
 }
 
+// folding are SQL Server's identifier rules under its default collation,
+// which folds case. A connected server's collation answers how names compare.
+func folding() identifier.Semantics {
+	semantics := identifier.ForDialect(platform.SQLServer)
+	semantics.TableNames = identifier.ComparisonASCIIInsensitive
+	semantics.ColumnNames = identifier.ComparisonASCIIInsensitive
+	return semantics
+}
+
 func compare(c *qt.C, desired, current schemaext.ObjectState) schemaext.ObjectComparisonResult {
 	c.Helper()
 	result, err := mssqlproperty.CompareService{}.CompareObjects(c.Context(), schemaext.ObjectComparisonRequest{
-		Target: platform.SQLServer, Identifiers: identifier.ForDialect(platform.SQLServer), Kinds: []schemaext.Kind{mssqlproperty.Kind},
+		Target: platform.SQLServer, Identifiers: folding(), Kinds: []schemaext.Kind{mssqlproperty.Kind},
 		Desired: desired, Current: current,
 	})
 	c.Assert(err, qt.IsNil)
@@ -138,8 +146,9 @@ func observed(p mssqlproperty.Property) schemaext.Object {
 }
 
 // TestCompareService_Changes covers each comparison outcome. A property is
-// one property however a side spells its address, since SQL Server's default
-// collation folds case; a changed value is a change in place; and a property
+// one property however a side spells its address under a collation that folds
+// case, as SQL Server's default does; a changed value is a change in place;
+// and a property
 // the database holds and the declaration leaves out is dropped only where the
 // source can declare one.
 func TestCompareService_Changes(t *testing.T) {
@@ -251,7 +260,7 @@ func TestCompareService_CountsWhatItCompares(t *testing.T) {
 			c := qt.New(t)
 
 			result, err := propertyRuntime(c).CompareObjects(t.Context(), schemaext.ObjectComparisonRequest{
-				Target: platform.SQLServer, Identifiers: identifier.ForDialect(platform.SQLServer), Desired: test.desired, Current: test.current})
+				Target: platform.SQLServer, Identifiers: folding(), Desired: test.desired, Current: test.current})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Changes, qt.HasLen, test.changes)
@@ -276,7 +285,7 @@ func TestPlanService_OrdersAroundTheOwner(t *testing.T) {
 	step := result.Contributions[0].Steps[0]
 	c.Assert(step.Payload.Phase, qt.Equals, featureplan.PhaseDependent)
 	c.Assert(step.Effects, qt.DeepEquals, []plangraph.Effect{
-		{Subject: flag.Ref(), Action: plangraph.Create},
+		{Subject: flag.RefWith(semantics), Action: plangraph.Create},
 		{Subject: objectidentity.NewBuilder(semantics).ColumnParts("app", "docs", "title"), Action: plangraph.Read},
 	})
 }
@@ -295,8 +304,8 @@ func TestRefAddressKeepsTableAndColumnBoundaries(t *testing.T) {
 			c.Assert(ref.Signature.Values()[1].Source, qt.Equals, row.column)
 			address, ok := mssqlproperty.RefAddress(ref)
 			c.Assert(ok, qt.IsTrue)
-			c.Assert(address.Table, qt.Equals, strings.ToLower(row.table))
-			c.Assert(address.Column, qt.Equals, strings.ToLower(row.column))
+			c.Assert(address.Table, qt.Equals, row.table)
+			c.Assert(address.Column, qt.Equals, row.column)
 			c.Assert(address.Schema, qt.Equals, "App")
 		})
 	}
@@ -305,24 +314,19 @@ func TestRefAddressKeepsTableAndColumnBoundaries(t *testing.T) {
 	c.Assert(left.Ref().Equal(right.Ref()), qt.IsFalse)
 }
 
-// TestProperty_RefKeepsTheSpaceOfAName pins that the identity folds case and
-// keeps a leading space. [ b] and b are two schemas on SQL Server, and a
-// property in each is its own: a key that trimmed would pair the two, so a plan
-// could change the property of one schema to match the declaration of the
-// other. A trailing space is not part of the name, since the
-// server compares names without it, and a trailing tab is.
-func TestProperty_RefKeepsTheSpaceOfAName(t *testing.T) {
+// TestProperty_RefKeepsEveryByte pins that the identity a source and a read
+// record a property under is its address as written. Under a case-sensitive
+// collation [B] and [b] are two schemas, so a read of a property on [B].[t]
+// and one on [b].[t] holds two objects; folded, the two keyed alike and the
+// read refused the database as a duplicate feature identity
+// (stokaro/ptah#6633). Whether two spellings are one property is
+// [mssqlproperty.Property.RefWith]'s question.
+func TestProperty_RefKeepsEveryByte(t *testing.T) {
 	c := qt.New(t)
-
-	spaced := property(" b", "t", "", "MS_Description", "x").Ref()
 	plain := property("b", "t", "", "MS_Description", "x").Ref()
-	upper := property(" B", "T", "", "MS_Description", "x").Ref()
-	trailing := property("b ", "t ", "", "MS_Description", "x").Ref()
-	tabbed := property("b\t", "t", "", "MS_Description", "x").Ref()
 
-	c.Assert(spaced.Key(), qt.Not(qt.Equals), plain.Key())
-	c.Assert(spaced.Key(), qt.Equals, upper.Key())
-	c.Assert(trailing.Key(), qt.Equals, plain.Key())
-	c.Assert(tabbed.Key(), qt.Not(qt.Equals), plain.Key())
-	c.Assert(spaced.Schema.Source, qt.Equals, " b")
+	c.Assert(property("B", "t", "", "MS_Description", "x").Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(property(" b", "t", "", "MS_Description", "x").Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(property("b", "t ", "", "MS_Description", "x").Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(plain.Schema.Source, qt.Equals, "b")
 }

@@ -53,14 +53,15 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: extended property comparison takes only its own kind and no change request", schemaext.ErrInvalidValue)
 	}
-	desired, err := collect[*DesiredProperty](request.Desired.Objects)
+	desired, err := collect[*DesiredProperty](request.Identifiers, request.Desired.Objects)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
-	current, err := collect[*ObservedProperty](request.Current.Objects)
+	current, err := collect[*ObservedProperty](request.Identifiers, request.Current.Objects)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
+	unreadable := unreadableKeys(request.Identifiers, request.Current.Coverage)
 	result := schemaext.ObjectComparisonResult{Complete: true, Desired: request.Desired, Counts: []schemaext.ObjectCount{{Kind: ChangeKind}}}
 	keys := make([]objectidentity.Key, 0, len(desired)+len(current))
 	for key := range desired {
@@ -72,7 +73,8 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 		}
 	}
 	slices.SortFunc(keys, func(a, b objectidentity.Key) int {
-		return cmp.Compare(label(desired, current, a), label(desired, current, b))
+		x, y := label(desired, current, a), label(desired, current, b)
+		return cmp.Or(cmp.Compare(x[0], y[0]), cmp.Compare(x[1], y[1]))
 	})
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
@@ -81,7 +83,7 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 		wanted, held := desired[key], current[key]
 		declared, observed := wanted.value, held.value
 		switch {
-		case observed == nil && unreadable(request.Current.Coverage, wanted.ref):
+		case observed == nil && unreadable[key]:
 			// Nobody read the value, so "differs" is not a fact this comparison
 			// has, and an add would fail on the property the database holds.
 		case observed == nil:
@@ -105,22 +107,38 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 	return result, ctx.Err()
 }
 
-func label(desired map[objectidentity.Key]entry[*DesiredProperty], current map[objectidentity.Key]entry[*ObservedProperty], key objectidentity.Key) string {
+// label orders the properties of a comparison: by the label without case,
+// then by the label as written, so two properties a case-sensitive collation
+// keeps apart still take one order.
+func label(desired map[objectidentity.Key]entry[*DesiredProperty], current map[objectidentity.Key]entry[*ObservedProperty], key objectidentity.Key) [2]string {
+	var name string
 	if property := desired[key].value; property != nil {
-		return fold(property.Label())
+		name = property.Label()
+	} else {
+		name = current[key].value.Label()
 	}
-	return fold(current[key].value.Label())
+	return [2]string{loose(name), name}
 }
 
 func record(subject objectidentity.ID, before *ObservedProperty, after *DesiredProperty) schemaext.ChangeRecord {
 	return schemaext.ChangeRecord{Subject: subject, Value: (&Change{Before: before, After: after}).Copy()}
 }
 
-// unreadable reports whether the read found the property and could not
-// describe its value.
-func unreadable(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	knowledge, found := coverage.SubjectKnowledge(Kind, ref)
-	return found && knowledge.State == schemaext.Unrepresentable
+// unreadableKeys is every property the read found and could not describe the
+// value of, keyed as [collect] keys a property, so a declaration that spells
+// the table another way finds the one the read recorded where the collation
+// makes the two spellings one.
+func unreadableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]bool {
+	keys := make(map[objectidentity.Key]bool)
+	for _, record := range coverage.SubjectRecords() {
+		if record.Kind != Kind || record.Knowledge.State != schemaext.Unrepresentable {
+			continue
+		}
+		if property, ok := RefAddress(record.Subject); ok {
+			keys[property.RefWith(semantics).Key()] = true
+		}
+	}
+	return keys
 }
 
 // removable reports whether the desired source knows the property's absence:
@@ -140,10 +158,16 @@ type entry[V any] struct {
 	value V
 }
 
+// collect keys each property of a side by [Property.RefWith] under the
+// target's identifier rules. Two properties of one side that the rules make
+// one are refused with [schemaext.ErrDuplicate]: a source may declare a
+// property on Docs and on docs, which the database holds as one under a
+// case-insensitive collation.
 func collect[V interface {
 	schemaext.Value
 	comparable
-}](objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
+	address() Property
+}](semantics identifier.Semantics, objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
 	all, err := objects.All()
 	if err != nil {
 		return nil, err
@@ -158,7 +182,12 @@ func collect[V interface {
 		if !ok || value == zero {
 			return nil, fmt.Errorf("%w: unexpected extended property value %T", schemaext.ErrInvalidValue, object.Value)
 		}
-		values[object.Ref.Key()] = entry[V]{ref: object.Ref, value: value}
+		key := value.address().RefWith(semantics).Key()
+		if previous, seen := values[key]; seen {
+			return nil, fmt.Errorf("%w: extended properties %s and %s are one property under the database collation",
+				schemaext.ErrDuplicate, previous.value.address().Label(), value.address().Label())
+		}
+		values[key] = entry[V]{ref: object.Ref, value: value}
 	}
 	return values, nil
 }
@@ -259,7 +288,7 @@ func planStep(semantics identifier.Semantics, index int, change *Change, phase f
 		operation.Property = *change.After
 	}
 	property := operation.Property.Property
-	effects := []plangraph.Effect{{Subject: property.Ref(), Action: action}}
+	effects := []plangraph.Effect{{Subject: property.RefWith(semantics), Action: action}}
 	if owner, found := ownerRef(semantics, property); found {
 		effects = append(effects, plangraph.Effect{Subject: owner, Action: plangraph.Read})
 	}

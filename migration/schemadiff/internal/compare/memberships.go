@@ -108,6 +108,39 @@ func RoleMemberships(
 	slices.SortFunc(diff.RoleMembershipsModified, func(a, b difftypes.RoleMembershipChange) int {
 		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Member, b.Member))
 	})
+	markGrantsAfterRevokes(diff, plan, held)
+}
+
+// markGrantsAfterRevokes sets AfterRevokes on each added membership whose
+// grant closes a loop through a membership the diff removes, and on each
+// removed one whose grant, in a rollback that starts from the state the diff
+// leaves, closes a loop through a membership the diff adds. The planners grant
+// every other membership before they revoke one; see
+// [membershipplan.GrantsAfterRevokes].
+func markGrantsAfterRevokes(diff *difftypes.SchemaDiff, plan membershipplan.Declared, held map[membershipplan.Key]catalog.RoleMembership) {
+	keys := func(refs []difftypes.RoleMembershipRef) []membershipplan.Key {
+		keyed := make([]membershipplan.Key, 0, len(refs))
+		for _, ref := range refs {
+			keyed = append(keyed, plan.KeyOf(ref.Role, ref.Member))
+		}
+		return keyed
+	}
+	added, removed := keys(diff.RoleMembershipsAdded), keys(diff.RoleMembershipsRemoved)
+	before := make([]membershipplan.Key, 0, len(held))
+	for key := range held {
+		before = append(before, key)
+	}
+	gone := make(map[membershipplan.Key]bool, len(removed))
+	for _, key := range removed {
+		gone[key] = true
+	}
+	after := slices.Concat(slices.DeleteFunc(slices.Clone(before), func(key membershipplan.Key) bool { return gone[key] }), added)
+	for i, waits := range membershipplan.GrantsAfterRevokes(before, added) {
+		diff.RoleMembershipsAdded[i].AfterRevokes = waits
+	}
+	for i, waits := range membershipplan.GrantsAfterRevokes(after, removed) {
+		diff.RoleMembershipsRemoved[i].AfterRevokes = waits
+	}
 }
 
 // mergeHeldMemberships folds a second row for one membership into the first.

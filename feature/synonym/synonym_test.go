@@ -58,12 +58,13 @@ func TestTargetParts_HappyPath(t *testing.T) {
 	}
 }
 
-// TestSameTarget compares targets without their quoting and without case,
-// part by part, with an absent schema read as the connection's default: a
-// declared `dbo.orders` and a stored `[dbo].[orders]` are one target, an
-// Oracle declaration `orders` and the stored `APP.ORDERS` are one target for a
-// connection whose default schema is APP, and a target in another database is
-// not the local one of the same name.
+// TestSameTarget compares targets without their quoting and part by part
+// under the connection's identifier rules, with an absent schema read as the
+// connection's default: a declared `dbo.orders` and a stored `[dbo].[orders]`
+// are one target, letter case is one target under a collation that folds it
+// and two under one that does not, an Oracle declaration `orders` and the
+// stored `APP.ORDERS` are one target for a connection whose default schema is
+// APP, and a target in another database is not the local one of the same name.
 func TestSameTarget(t *testing.T) {
 	oracle := identifier.ForDialect(platform.Oracle)
 	oracle.DefaultSchema = "APP"
@@ -74,7 +75,9 @@ func TestSameTarget(t *testing.T) {
 		want      bool
 	}{
 		{name: "the server's bracket quoting", semantics: identifier.ForDialect(platform.SQLServer), a: "dbo.orders", b: "[dbo].[orders]", want: true},
-		{name: "letter case", semantics: identifier.ForDialect(platform.SQLServer), a: "DBO.Orders", b: "[dbo].[orders]", want: true},
+		{name: "letter case under a collation that folds it", semantics: folding(), a: "DBO.Orders", b: "[dbo].[orders]", want: true},
+		{name: "letter case under a case-sensitive collation", semantics: caseSensitive(), a: "DBO.Orders", b: "[dbo].[orders]", want: false},
+		{name: "a trailing space", semantics: caseSensitive(), a: "dbo.orders ", b: "[dbo].[orders]", want: true},
 		{name: "an empty middle part", semantics: identifier.ForDialect(platform.SQLServer), a: "remote..dbo.orders", b: "[remote]..[dbo].[orders]", want: true},
 		{name: "the default schema left out", semantics: oracle, a: "orders", b: "APP.ORDERS", want: true},
 		{name: "another schema left out", semantics: oracle, a: "orders", b: "SALES.ORDERS", want: false},
@@ -489,7 +492,7 @@ func TestPlanService_CompilesAnOracleSynonymOnceItsTargetsExist(t *testing.T) {
 			c.Assert(steps, qt.HasLen, 2)
 			c.Assert(steps[1].Payload.Phase, qt.Equals, featureplan.PhaseDependent)
 			c.Assert(steps[1].Payload.Payload, qt.DeepEquals, &synonym.Operation{Action: synonym.Compile, Synonym: *after})
-			c.Assert(steps[1].Effects, qt.DeepEquals, []plangraph.Effect{{Subject: before.Ref(), Action: plangraph.Alter}})
+			c.Assert(steps[1].Effects, qt.DeepEquals, []plangraph.Effect{{Subject: after.RefWith(identifier.ForDialect(platform.Oracle)), Action: plangraph.Alter}})
 			c.Assert(result.Contributions[0].Dependencies, qt.DeepEquals, []plangraph.Dependency{{Before: steps[0].ID, After: steps[1].ID}})
 			c.Assert(result.Changes[0].Steps, qt.DeepEquals, []plangraph.StepID{steps[0].ID, steps[1].ID})
 		})
@@ -553,24 +556,18 @@ func TestValidateChange_AcceptsADefaultedSchema(t *testing.T) {
 	c.Assert(synonym.ValidateChange(&synonym.Change{Before: inSales, After: declared}), qt.ErrorMatches, `.*operands name different synonyms`)
 }
 
-// TestSynonym_RefKeepsTheSpaceOfAName pins that the identity folds case and
-// keeps a leading space. [ b] and b are two schemas on SQL Server, and a
-// synonym in each is its own: a key that trimmed would pair the two, so a plan
-// could repoint the synonym of one schema at the target declared for the
-// other. A trailing space is not part of the name, since the
-// server compares names without it, and a trailing tab is.
-func TestSynonym_RefKeepsTheSpaceOfAName(t *testing.T) {
+// TestSynonym_RefKeepsEveryByte pins that the identity a source and a read
+// record a synonym under is its names as written. Under a case-sensitive
+// collation [B] and [b] are two schemas, so a read of a synonym in each holds
+// two objects; folded, the two keyed alike and the read refused the database
+// as a duplicate feature identity (stokaro/ptah#6633). Whether two spellings
+// are one synonym is [synonym.Synonym.RefWith]'s question.
+func TestSynonym_RefKeepsEveryByte(t *testing.T) {
 	c := qt.New(t)
-
-	spaced := synonym.Synonym{Schema: " b", Name: "s", Target: "dbo.orders"}.Ref()
 	plain := synonym.Synonym{Schema: "b", Name: "s", Target: "dbo.orders"}.Ref()
-	upper := synonym.Synonym{Schema: " B", Name: "S", Target: "dbo.orders"}.Ref()
-	trailing := synonym.Synonym{Schema: "b ", Name: "s ", Target: "dbo.orders"}.Ref()
-	tabbed := synonym.Synonym{Schema: "b\t", Name: "s", Target: "dbo.orders"}.Ref()
 
-	c.Assert(spaced.Key(), qt.Not(qt.Equals), plain.Key())
-	c.Assert(spaced.Key(), qt.Equals, upper.Key())
-	c.Assert(trailing.Key(), qt.Equals, plain.Key())
-	c.Assert(tabbed.Key(), qt.Not(qt.Equals), plain.Key())
-	c.Assert(spaced.Schema.Source, qt.Equals, " b")
+	c.Assert(synonym.Synonym{Schema: "B", Name: "s", Target: "dbo.orders"}.Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(synonym.Synonym{Schema: " b", Name: "s", Target: "dbo.orders"}.Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(synonym.Synonym{Schema: "b ", Name: "s", Target: "dbo.orders"}.Ref().Key(), qt.Not(qt.Equals), plain.Key())
+	c.Assert(plain.Schema.Source, qt.Equals, "b")
 }

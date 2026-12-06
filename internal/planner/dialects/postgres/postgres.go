@@ -2357,16 +2357,15 @@ func (p *Planner) addNewRoles(result []ast.Node, diff *difftypes.SchemaDiff) []a
 	return result
 }
 
-// planRoleMemberships removes the memberships the declaration dropped, then
-// adds the declared ones and changes the options of the ones both sides hold.
-// PostgreSQL 16 and later change an option in place with GRANT, and earlier
+// planRoleMemberships adds the declared memberships, changes the options of the
+// ones both sides hold and removes the ones the declaration dropped, grants
+// first, as [rolemembership.Plan] orders them. PostgreSQL 16 and later change an option in place with GRANT, and earlier
 // lines withdraw the admin option with REVOKE ADMIN OPTION FOR.
 func (p *Planner) planRoleMemberships(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	if !p.capabilities().Has(capability.RoleMembership) {
 		return result
 	}
-	result = append(result, rolemembership.Removals(diff)...)
-	return append(result, rolemembership.Additions(diff, p.capabilities(), rolemembership.RevokeOptionFor)...)
+	return append(result, rolemembership.Plan(diff, p.capabilities(), rolemembership.RevokeOptionFor)...)
 }
 
 func (p *Planner) modifyExistingRoles(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {

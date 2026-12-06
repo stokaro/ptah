@@ -105,7 +105,7 @@ func noResolver(resolver IdentifierResolver) bool {
 
 // resolveComparisonIdentifiers asks resolver about every name a comparison of
 // desired with database meets under target: the names the comparison keys,
-// and the names the target's facets carry.
+// and the names the target's facets and feature objects carry.
 func resolveComparisonIdentifiers(
 	ctx context.Context,
 	resolver IdentifierResolver,
@@ -117,6 +117,10 @@ func resolveComparisonIdentifiers(
 	names := collectIdentifierNames(desired, database, info.Schema, info.Dialect)
 	slots := append(desired.FacetSlots(), database.FacetSlots()...)
 	names, err := appendFacetIdentifierNames(names, slots, target)
+	if err != nil {
+		return identifier.Semantics{}, err
+	}
+	names, err = appendObjectIdentifierNames(names, target, desired.FeatureObjects, database.FeatureObjects)
 	if err != nil {
 		return identifier.Semantics{}, err
 	}
@@ -1601,6 +1605,32 @@ func appendQualifiedIdentifier(names []string, value string) []string {
 		return append(names, ref.Name)
 	}
 	return append(names, ref.Schema, ref.Name)
+}
+
+// appendObjectIdentifierNames includes the names feature objects carry, such
+// as the schema and the name of a SQL Server synonym, in the same catalog
+// resolution as common identifiers. Their owners key them under the semantics
+// it answers, so under a case-sensitive collation a synonym in [B] and one in
+// [b] are two, and under a case-insensitive one a declared Syn and a held syn
+// are one. A name nobody asked about keeps its spelling. Target exclusions
+// cannot contribute names.
+func appendObjectIdentifierNames(names []string, target schemaext.TargetSelection, sides ...schemaext.Objects) ([]string, error) {
+	for _, side := range sides {
+		selected, err := side.ForTarget(target)
+		if err != nil {
+			return nil, err
+		}
+		objects, err := selected.All()
+		if err != nil {
+			return nil, err
+		}
+		for _, object := range objects {
+			if source, ok := object.Value.(schemaext.IdentifierValue); ok {
+				names = append(names, source.IdentifierNames()...)
+			}
+		}
+	}
+	return names, nil
 }
 
 // appendFacetIdentifierNames includes owner-declared names in the same catalog

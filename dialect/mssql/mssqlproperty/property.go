@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 )
 
@@ -152,25 +153,85 @@ func (p Property) Label() string {
 	return strings.Join(parts, ".") + "/" + p.Name
 }
 
-// Ref is the identity of the property. Every part is folded to lower case:
-// SQL Server's default collation compares names without case, so a
-// declaration that spells a table `Docs` and a read that reports `docs` name
-// one table. The schema and the name take their slots, and the table and the
-// column the signature as separate components, so neither can forge a
-// boundary in the other. The parent slot stays empty: a property is not a child the table's
-// own transition creates or drops, and its owner plans it alone, ordered by
-// what it reads.
+// Ref is the identity of the property as written, every byte of every part
+// kept. A source and a read record a property under it, so two names the
+// database may keep apart are two objects there: under a case-sensitive
+// collation a property on [B].[t] and one on [b].[t] are two properties.
+// Whether two such names are one is the database's question, which
+// [Property.RefWith] answers under its collation. The schema and the name take
+// their slots, and the table and the column the signature as separate
+// components, so neither can forge a boundary in the other. The parent slot
+// stays empty: a property is not a child the table's own transition creates
+// or drops, and its owner plans it alone, ordered by what it reads.
 func (p Property) Ref() objectidentity.ID {
-	ref := objectidentity.ID{Kind: objectidentity.Kind(Kind), Schema: part(p.Schema), Name: part(p.Name)}
+	return p.ref(part, part)
+}
+
+// RefWith is the identity of the property under semantics, the identifier
+// rules of a connection: the schema, the table and the name compared as the
+// database compares a table name, and the column as it compares a column name.
+// On a live connection those rules are the database collation the connection
+// resolved, so a declaration that spells a table `Docs` and a read that
+// reports `docs` name one table under a case-insensitive collation and two
+// under a case-sensitive one. SQL Server compares a name without its trailing
+// spaces, so [b ] is [b] under every collation, and a leading space is part
+// of the name, so [ b] is another schema. A comparison and a plan key a
+// property by it.
+func (p Property) RefWith(semantics identifier.Semantics) objectidentity.ID {
+	keyed := func(key func(string) string) func(string) objectidentity.Part {
+		return func(value string) objectidentity.Part {
+			if strings.TrimSpace(value) == "" {
+				return objectidentity.Part{}
+			}
+			compared := value
+			if semantics.TrailingSpacesIgnored {
+				compared = strings.TrimRight(value, " ")
+			}
+			return objectidentity.Part{Source: value, Normalized: key(compared)}
+		}
+	}
+	return p.ref(keyed(semantics.TableIdentityKey), keyed(semantics.ColumnIdentityKey))
+}
+
+func (p Property) ref(name, column func(string) objectidentity.Part) objectidentity.ID {
+	ref := objectidentity.ID{Kind: objectidentity.Kind(Kind), Schema: name(p.Schema), Name: name(p.Name)}
 	if strings.TrimSpace(p.Table) != "" {
-		ref.Signature = objectidentity.NewParts(part(p.Table), part(p.Column))
+		ref.Signature = objectidentity.NewParts(name(p.Table), column(p.Column))
 	}
 	return ref
 }
 
-// RefAddress recovers the property [Property.Ref] made an identity from: its
-// schema and name as written, and its table and column folded, with no value.
-// ok is false for any other identity.
+// IdentifierNames is the schema, the table, the column and the name, which a
+// comparison asks the server to compare under its collation. A name with
+// trailing spaces is asked about without them too, since SQL Server ignores
+// them and [Property.RefWith] keys the name without them.
+func (p Property) IdentifierNames() []string {
+	var names []string
+	for _, name := range []string{p.Schema, p.Table, p.Column, p.Name} {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		names = append(names, name)
+		if trimmed := strings.TrimRight(name, " "); trimmed != name {
+			names = append(names, trimmed)
+		}
+	}
+	return names
+}
+
+func (v *DesiredProperty) address() Property { return v.Property }
+
+func (v *ObservedProperty) address() Property { return v.Property }
+
+// IdentifierNames is [Property.IdentifierNames] of the declared property.
+func (v *DesiredProperty) IdentifierNames() []string { return v.Property.IdentifierNames() }
+
+// IdentifierNames is [Property.IdentifierNames] of the observed property.
+func (v *ObservedProperty) IdentifierNames() []string { return v.Property.IdentifierNames() }
+
+// RefAddress recovers the property [Property.Ref] or [Property.RefWith] made
+// an identity from: its schema, name, table and column as written, with no
+// value. ok is false for any other identity.
 func RefAddress(ref objectidentity.ID) (Property, bool) {
 	if !ref.Database.Empty() || !ref.Namespace.IsZero() || ref.Kind != objectidentity.Kind(Kind) {
 		return Property{}, false
@@ -183,7 +244,7 @@ func RefAddress(ref objectidentity.ID) (Property, bool) {
 	if len(parts) != 2 || parts[0].Normalized == "" {
 		return Property{}, false
 	}
-	address.Table, address.Column = parts[0].Normalized, parts[1].Normalized
+	address.Table, address.Column = parts[0].Source, parts[1].Source
 	return address, true
 }
 
@@ -191,20 +252,15 @@ func part(value string) objectidentity.Part {
 	if strings.TrimSpace(value) == "" {
 		return objectidentity.Part{}
 	}
-	return objectidentity.Part{Source: value, Normalized: fold(value)}
+	return objectidentity.Part{Source: value, Normalized: value}
 }
 
-// fold is the key SQL Server compares a name by: lower case, without the
-// trailing spaces the server ignores, so [b ] is [b]. A leading space is part
-// of the name: [ b] and [b] are two schemas, and trimmed, an extended property
-// in [ b] would key as one in [b], so a plan could pair the two.
-//
-// The fold approximates the case-insensitive collation SQL Server installs by
-// default. It is not that collation: the server also ignores a trailing
-// U+3000 or NUL, which the fold keeps, and under a case-sensitive collation
-// [B] and [b] are two names, which the fold merges. A tab is no space the
-// server ignores, so [b\t] is not [b].
-func fold(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
+// loose is a name without its case and its trailing spaces. SQL Server keeps
+// two names apart that differ in more than that under every collation, so two
+// properties whose loose names differ are never one. It orders properties and
+// checks that the two operands of a change can be one property; it keys
+// nothing, since under a case-sensitive collation [B] and [b] are two schemas.
+func loose(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
 
 // DesiredObject records one declared property.
 func DesiredObject(property DesiredProperty) schemaext.Object {
