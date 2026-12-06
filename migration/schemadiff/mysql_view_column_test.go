@@ -53,6 +53,14 @@ func TestMySQLViewColumn_HappyPath(t *testing.T) {
 				"from (`c` join `app2`.`t` on(`app2`.`t`.`id` = `c`.`id`))",
 		},
 		{
+			name:     "a common table expression named like a table",
+			declared: "WITH u AS (SELECT a FROM t) SELECT t.id, (SELECT MAX(a) FROM u) AS x FROM t",
+			mysql: "with `u` as (select `app2`.`t`.`a` AS `a` from `app2`.`t`) select `app2`.`t`.`id` AS `id`," +
+				"(select max(`u`.`a`) from `u`) AS `x` from `app2`.`t`",
+			mariadb: "with u as (select `app2`.`t`.`a` AS `a` from `app2`.`t`)select `app2`.`t`.`id` AS `id`," +
+				"(select max(`u`.`a`) from `u`) AS `x` from `app2`.`t`",
+		},
+		{
 			name:     "a subquery reading a column of its own table",
 			declared: "SELECT t.id, (SELECT MAX(b) FROM u) AS x FROM t",
 			mysql:    "select `app2`.`t`.`id` AS `id`,(select max(`app2`.`u`.`b`) from `app2`.`u`) AS `x` from `app2`.`t`",
