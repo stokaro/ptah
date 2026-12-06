@@ -13,10 +13,13 @@ import (
 // routine in JavaScript whose source stands between dollar quotes, and runs
 // the file through the mysql client, so the semicolons of the source are the
 // routine's. MySQL takes the routine's characteristics in any order, so the
-// language need not stand right before AS. Anywhere else the dollar sign is a
-// name character, as MySQL 8.4 reads it everywhere: `$$` names a column, and
-// the semicolon after it ends the statement. MariaDB runs no routine in
-// another language, and reads the dollar signs as names there too.
+// language need not stand right before AS, and a parameter named language is
+// not the routine's LANGUAGE clause. Anywhere else the dollar sign is a name
+// character, as MySQL 8.4 reads it everywhere, and opens no string: the
+// semicolon after a `$$` ends the statement. MySQL 8.4.13 and 26.10 refuse
+// `$$` as a name with Error 1064 and take `$a`, so those rows pin where the
+// text is cut, not text a server runs. MariaDB runs no routine in another
+// language, and reads the dollar signs as names there too.
 func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -75,6 +78,15 @@ func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) 
 			dialect: "mysql",
 			script:  "CREATE PROCEDURE p() BEGIN DECLARE language TEXT; SELECT 1 AS $$; END;\nSELECT 2 AS $$;\n",
 			want:    []string{"CREATE PROCEDURE p() BEGIN DECLARE language TEXT; SELECT 1 AS $$; END", "SELECT 2 AS $$"},
+		},
+		{
+			name:    "a parameter named language",
+			dialect: "mysql",
+			script:  "CREATE FUNCTION f(language VARCHAR(10)) RETURNS VARCHAR(10) DETERMINISTIC RETURN (SELECT language AS $$);\nSELECT 2;\n",
+			want: []string{
+				"CREATE FUNCTION f(language VARCHAR(10)) RETURNS VARCHAR(10) DETERMINISTIC RETURN (SELECT language AS $$)",
+				"SELECT 2",
+			},
 		},
 		{
 			name:    "MariaDB",

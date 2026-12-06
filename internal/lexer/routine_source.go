@@ -12,8 +12,12 @@ type routineSource struct {
 	create bool
 	// routine reports FUNCTION or PROCEDURE in a CREATE statement.
 	routine bool
-	// external reports LANGUAGE and a name other than SQL in a routine.
+	// external reports LANGUAGE and a name other than SQL in a routine,
+	// outside any parenthesis.
 	external bool
+	// depth is how many parentheses are open, so a parameter named language
+	// and a CAST(x AS ...) are not read as the routine's own clauses.
+	depth int
 	// previous is the last token other than whitespace and comments.
 	previous Token
 }
@@ -34,9 +38,13 @@ func (s *routineSource) observe(token Token) {
 		s.begun, s.create = true, token.MatchIdentifierValue("CREATE")
 	}
 	switch {
+	case token.MatchOperatorValue("("):
+		s.depth++
+	case token.MatchOperatorValue(")"):
+		s.depth--
 	case s.create && (token.MatchIdentifierValue("FUNCTION") || token.MatchIdentifierValue("PROCEDURE")):
 		s.routine = true
-	case s.routine && s.previous.MatchIdentifierValue("LANGUAGE") && token.Type == TokenIdentifier &&
+	case s.routine && s.depth == 0 && s.previous.MatchIdentifierValue("LANGUAGE") && token.Type == TokenIdentifier &&
 		!token.MatchIdentifierValue("SQL"):
 		s.external = true
 	}
@@ -45,7 +53,7 @@ func (s *routineSource) observe(token Token) {
 
 // opensSource reports whether a dollar quote at the next token is the source
 // of a routine in another language: the routine named its language, and the
-// last token is AS.
+// last token is an AS outside any parenthesis.
 func (s *routineSource) opensSource() bool {
-	return s.external && s.previous.MatchIdentifierValue("AS")
+	return s.external && s.depth == 0 && s.previous.MatchIdentifierValue("AS")
 }

@@ -241,7 +241,9 @@ type Options struct {
 	// dollar signs, and MySQL 8.4, which reads a dollar sign as a name
 	// character everywhere, refuses the statement. Read as names, the dollar
 	// signs leave each semicolon of the source a statement boundary. Anywhere
-	// else a dollar sign stays a name character, which it is on both servers.
+	// else a dollar sign stays a name character, as in `$a`, which both
+	// servers read as a name; both refuse `$$` as a name with Error 1064, so
+	// a text that holds one there fails on the server whatever the split.
 	RoutineSourceDollarQuotes bool
 
 	// DigitLeadingNames reads a run of digits followed by a name character
