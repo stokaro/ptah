@@ -137,6 +137,10 @@ type ruleMeta struct {
 // Atlas check names its rules or a stated gap. [Validate] holds both
 // directions.
 var migrationRuleMeta = map[string]ruleMeta{
+	"side-effect/batch-control-flow": {
+		Summary:    batchControlFlowSummary,
+		NativeOnly: true,
+	},
 	"rollout/drop-table": {
 		Summary: "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
 		YDB:     YDBApplies,
@@ -621,7 +625,16 @@ var sqlRuleMeta = map[string]ruleMeta{
 	"coverage/dynamic-sql": {
 		Summary: "a routine body builds SQL at run time, so static analysis of that routine stops there",
 	},
+	"side-effect/batch-control-flow": {
+		Summary: batchControlFlowSummary,
+	},
 }
+
+// batchControlFlowSummary is the meaning of side-effect/batch-control-flow,
+// which both linters report.
+const batchControlFlowSummary = "a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, " +
+	"or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN " +
+	"run and the server refuses the GOTO"
 
 // everyDialect is the label for a rule with no dialect restriction.
 const everyDialect = "all"

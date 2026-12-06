@@ -49,8 +49,52 @@ type Side struct {
 // extended property on a table is attached to it. The zero value records
 // nothing, and selecting with it keeps every standalone object, as [Tables]
 // does.
+//
+// One object is one record under the identifier rules the bindings were
+// captured under, where its owner keys it by them: a value with a method
+// RefWith(identifier.Semantics) objectidentity.ID, as a SQL Server extended
+// property and a synonym have. Under a case-insensitive collation a declared
+// property on [T] and the held one on [t] are one property with one record,
+// and under a case-sensitive one they are two.
 type Bindings struct {
 	objects map[objectidentity.Key]binding
+	// keys is the record key of each object as written, on every side.
+	keys map[objectidentity.Key]objectidentity.Key
+	// semantics are the identifier rules the bindings were captured under.
+	semantics identifier.Semantics
+}
+
+// keyedValue is a value whose owner keys it under a connection's identifier
+// rules, as its comparison does.
+type keyedValue interface {
+	RefWith(semantics identifier.Semantics) objectidentity.ID
+}
+
+// recordKey is the key the bindings record object under: its identity under
+// semantics where its owner keys it so, and its identity as written
+// otherwise.
+func recordKey(object schemaext.Object, semantics identifier.Semantics) objectidentity.Key {
+	if keyed, ok := object.Value.(keyedValue); ok {
+		return keyed.RefWith(semantics).Key()
+	}
+	return object.Ref.Key()
+}
+
+// key is the record key of ref, an object as written on either side.
+func (b Bindings) key(ref objectidentity.ID) objectidentity.Key {
+	if key, found := b.keys[ref.Key()]; found {
+		return key
+	}
+	return ref.Key()
+}
+
+// Identifiers returns the identifier rules the bindings were captured under,
+// for a caller that asks whether a table an object names is a table of a
+// side: under a case-insensitive SQL Server collation an extended property
+// on [T] hangs off the table [t]. The zero bindings return the zero rules,
+// which compare every name exactly.
+func (b Bindings) Identifiers() identifier.Semantics {
+	return b.semantics
 }
 
 type binding struct {
@@ -88,7 +132,8 @@ func (b Bindings) Objects() []Bound {
 // the others keep no record, so their selection stays their own. A table one
 // side binds counts for the object on every side: a scope that keeps the
 // declaration and drops the observation would plan a creation of a policy
-// that exists.
+// that exists. Which records are one object is decided under semantics, the
+// identifier rules of the connection; see [Bindings].
 //
 // The tables are taken from each owner's receipt even where the receipt is
 // not complete: an incomplete receipt leaves out what an expression calls,
@@ -96,7 +141,7 @@ func (b Bindings) Objects() []Bound {
 // runtime; a nil runtime is refused when one is present, since the selection
 // could not be decided. Any failure returns no bindings.
 func CaptureBindings(ctx context.Context, runtime RelationRuntime, target string, semantics identifier.Semantics, sides ...Side) (Bindings, error) {
-	bindings := Bindings{objects: make(map[objectidentity.Key]binding)}
+	bindings := Bindings{objects: make(map[objectidentity.Key]binding), keys: make(map[objectidentity.Key]objectidentity.Key), semantics: semantics}
 	for _, side := range sides {
 		objects, err := side.Objects.Select(standalone).All()
 		if err != nil {
@@ -104,6 +149,9 @@ func CaptureBindings(ctx context.Context, runtime RelationRuntime, target string
 		}
 		if len(objects) == 0 {
 			continue
+		}
+		for _, object := range objects {
+			bindings.keys[object.Ref.Key()] = recordKey(object, semantics)
 		}
 		if runtime == nil {
 			return Bindings{}, fmt.Errorf("%w: no runtime can say which tables the standalone feature objects bind or are attached to", ptaherr.ErrUnsupportedFeature)
@@ -137,7 +185,7 @@ func CaptureBindings(ctx context.Context, runtime RelationRuntime, target string
 }
 
 func (b Bindings) add(record schemaext.ValueRelations) {
-	key := record.Subject.Subject.Key()
+	key := b.key(record.Subject.Subject)
 	found := b.objects[key]
 	if found.ref.Kind == "" {
 		found.ref = record.Subject.Subject
@@ -208,7 +256,7 @@ func (b Bindings) Select(objects schemaext.Objects, coverage schemaext.Coverage,
 		return schemaext.Objects{}, schemaext.Coverage{}, errors.Join(problems...)
 	}
 	keep := func(ref objectidentity.ID) bool {
-		if kept, found := decided[ref.Key()]; found {
+		if kept, found := decided[b.key(ref)]; found {
 			return kept
 		}
 		return keepOwned(ref, keepTable)
@@ -219,7 +267,7 @@ func (b Bindings) Select(objects schemaext.Objects, coverage schemaext.Coverage,
 // Attached reports whether ref is an object the bindings record as attached
 // to a table, which a scope keeps or leaves with that table.
 func (b Bindings) Attached(ref objectidentity.ID) bool {
-	return b.objects[ref.Key()].attachment != (objectidentity.ID{})
+	return b.objects[b.key(ref)].attachment != (objectidentity.ID{})
 }
 
 // Detach removes the objects attached to a table dropped names, with their
@@ -230,7 +278,7 @@ func (b Bindings) Detach(
 	objects schemaext.Objects, coverage schemaext.Coverage, dropped func(schema, table string) bool,
 ) (schemaext.Objects, schemaext.Coverage) {
 	keep := func(ref objectidentity.ID) bool {
-		attachment := b.objects[ref.Key()].attachment
+		attachment := b.objects[b.key(ref)].attachment
 		return attachment == (objectidentity.ID{}) || !dropped(attachment.Schema.Source, attachment.Name.Source)
 	}
 	return objects.Select(keep), coverage.SelectSubjects(keep)
