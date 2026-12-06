@@ -724,7 +724,7 @@ func appendFamilyStatement(
 	if handled, err := appendPrivilegeDeclaration(database, document, stmt, sourcePlatform); handled {
 		return true, err
 	}
-	if handled, err := appendView(database, document, stmt, sourcePlatform); handled {
+	if handled, err := appendView(ctx, database, document, stmt, sourcePlatform); handled {
 		return true, err
 	}
 	if appendNamespace(database, stmt, sourcePlatform) {

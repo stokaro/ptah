@@ -210,7 +210,7 @@ so typos fail fast. Current registry:
 | `role_membership` | Ptah plans a declared membership of a role in another (GRANT role TO role, YDB's ALTER GROUP ... ADD USER) |
 | `role_membership_admin` | a membership may carry WITH ADMIN OPTION (PostgreSQL, MySQL 8, ClickHouse) |
 | `role_membership_inherit_set` | a membership carries INHERIT and SET options of its own (PostgreSQL 16 and later) |
-| `routine_replacement_resets_definer` | Ptah's plan replaces a modified routine by DROP and CREATE, which makes the connected account its definer (MySQL, MariaDB) |
+| `routine_replacement_resets_definer` | Ptah's plan replaces a modified routine by DROP and CREATE, which makes the connected account its definer, unless only its data access, SQL SECURITY or COMMENT changes, which ALTER sets in place (MySQL, MariaDB) |
 | `row_deletion_policy` | a table clause declaring an interval and a timestamp column after which the engine deletes a row (Spanner row deletion policy, YDB TTL) |
 | `row_deletion_policy_epoch_column` | a row deletion policy may read an integer column counting seconds, milliseconds, microseconds or nanoseconds since the Unix epoch (YDB TTL ... AS SECONDS) |
 | `row_level_security` | row-level security policies (PostgreSQL) |

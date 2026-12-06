@@ -40,6 +40,12 @@ var (
 // creates READS SQL DATA rather than with the data access it states.
 const lostDataAccessWarning = "-- WARNING: function `f_contains` is created READS SQL DATA, not NOT DETERMINISTIC CONTAINS SQL"
 
+// alteredDataAccess is the statement a server that accepts the data access
+// [binaryLogFunctions] states gets for a function holding the encoding of its
+// volatility: only the data access differs, so the function is altered in
+// place rather than dropped and created again.
+const alteredDataAccess = "ALTER FUNCTION `f_contains` CONTAINS SQL COMMENT '';"
+
 // TestSchemaApplyKeepsTheDataAccessTheServerAcceptsE2E applies functions whose
 // stated data access sits in a cell MySQL 26.10 and MariaDB 12.3 refuse with
 // Error 1418 when binary logging is on and log_bin_trust_function_creators is
@@ -47,7 +53,7 @@ const lostDataAccessWarning = "-- WARNING: function `f_contains` is created READ
 // plan never drops a function it cannot create again, and a target holding
 // that encoding plans nothing. A server with binary logging off, as CI runs
 // MariaDB, or with the variable on, gets the stated data access, and a target
-// holding the encoding has its functions created again with it. Each row
+// holding the encoding has its functions altered to it. Each row
 // first asserts the binary-log setting it measures, so a server configured
 // otherwise fails the row rather than passing it for the wrong reason.
 func TestSchemaApplyKeepsTheDataAccessTheServerAcceptsE2E(t *testing.T) {
@@ -67,11 +73,11 @@ func TestSchemaApplyKeepsTheDataAccessTheServerAcceptsE2E(t *testing.T) {
 		{name: "mysql, creators trusted, into an empty database", engine: dbtarget.MySQLAdmin, logBin: 1, trusted: 1,
 			target: volatilityEncodedFunctions[:1], wantApplied: "NOT DETERMINISTIC MODIFIES SQL DATA", want: statedDataAccess},
 		{name: "mysql, creators trusted, over the encoding", engine: dbtarget.MySQLAdmin, logBin: 1, trusted: 1,
-			target: volatilityEncodedFunctions, wantApplied: "DROP FUNCTION `f_contains`", want: statedDataAccess},
+			target: volatilityEncodedFunctions, wantApplied: alteredDataAccess, want: statedDataAccess},
 		{name: "mariadb, no binary log, into an empty database", engine: dbtarget.MariaDBAdmin,
 			target: volatilityEncodedFunctions[:1], wantApplied: "NOT DETERMINISTIC MODIFIES SQL DATA", want: statedDataAccess},
 		{name: "mariadb, no binary log, over the encoding", engine: dbtarget.MariaDBAdmin,
-			target: volatilityEncodedFunctions, wantApplied: "DROP FUNCTION `f_contains`", want: statedDataAccess},
+			target: volatilityEncodedFunctions, wantApplied: alteredDataAccess, want: statedDataAccess},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

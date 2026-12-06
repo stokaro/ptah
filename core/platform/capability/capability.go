@@ -270,7 +270,9 @@ const (
 	//
 	//   - MySQL and MariaDB: the plan drops and recreates the routine, its
 	//     CREATE writes no DEFINER clause, and the server records
-	//     CURRENT_USER() as the definer.
+	//     CURRENT_USER() as the definer. A change confined to the data access,
+	//     SQL SECURITY or COMMENT is an ALTER PROCEDURE or ALTER FUNCTION,
+	//     which keeps the definer, and the comparison does not refuse it.
 	//   - The PostgreSQL family: the plan writes CREATE OR REPLACE, which keeps
 	//     the owner. Where the server refuses the replacement, the plan drops
 	//     and recreates the routine, which makes the connected role its owner;
@@ -2151,7 +2153,7 @@ var registry = map[Capability]spec{
 		doc: "stored procedures: routines that return nothing and are invoked with CALL",
 	},
 	RoutineReplacementResetsDefiner: {
-		doc:      "Ptah's plan replaces a modified routine by DROP and CREATE, which makes the connected account its definer (MySQL, MariaDB)",
+		doc:      "Ptah's plan replaces a modified routine by DROP and CREATE, which makes the connected account its definer, unless only its data access, SQL SECURITY or COMMENT changes, which ALTER sets in place (MySQL, MariaDB)",
 		requires: []Capability{Functions},
 	},
 	Triggers: {

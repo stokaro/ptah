@@ -201,7 +201,7 @@ func convert(
 	if err != nil {
 		return schemamodel.Database{}, nil, err
 	}
-	redeclared, err := document.followStoredNames(statements, dialect, opts.StoredNames)
+	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
 	}

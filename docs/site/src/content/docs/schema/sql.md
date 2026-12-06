@@ -940,15 +940,17 @@ a database built from the file and the file itself compare equal:
   definition of the object the server finds, `public.v` and `v` alike. The
   last definition counts, and a comment on the first one stays.
 
-On other engines the reader skips a `CREATE TABLE` or `CREATE SEQUENCE ... IF
-NOT EXISTS` whose name the file already declares. On CockroachDB a table, a
-view, a materialized view or a sequence of the schema holds the name, because
-they share one namespace there. An index does not, because CockroachDB names an
-index per table. On the other engines only a table or a sequence of the
-statement's own kind holds it. MySQL, MariaDB and SQL Server hold one routine
-per name, so a `CREATE OR REPLACE` or `CREATE OR ALTER` replaces the routine of
-its name, whatever arguments either takes. MariaDB drops a routine's comment on
-`OR REPLACE`, so only the replacement's comment stays there.
+On other engines the reader skips a `CREATE TABLE`, `CREATE SEQUENCE`,
+`CREATE MATERIALIZED VIEW` or `CREATE INDEX ... IF NOT EXISTS` whose name the
+file already declares, as the server skips it. A table or a sequence of the
+statement's own kind holds the name, and so does any object of a kind that
+shares the tables' namespace, listed below: on MySQL a `CREATE TABLE IF NOT
+EXISTS t` after a view `t` is skipped, as the server skips it with Note 1050. An
+index does not hold a table's name on CockroachDB, because CockroachDB names an
+index per table. MySQL, MariaDB and SQL Server hold one routine per name, so a
+`CREATE OR REPLACE` or `CREATE OR ALTER` replaces the routine of its name,
+whatever arguments either takes. MariaDB drops a routine's comment on `OR
+REPLACE`, so only the replacement's comment stays there.
 
 The other engines cut no long names, but they refuse a second object under a
 name the tables of the schema share with other kinds of object. The reader
@@ -965,12 +967,37 @@ So on Oracle a sequence named like a table is refused, as Oracle refuses it
 with ORA-00955, and on SQLite an index named like a table is refused. A table,
 or an object of a listed kind, declared twice under one name without `IF NOT
 EXISTS` is refused the same way. A kind not in the list keeps a namespace of
-its own, so an Oracle index may take a table's name. A `CREATE OR REPLACE
-VIEW` replaces a view of its name and is refused over a table or a sequence,
-as these servers refuse it. ClickHouse replaces a table with the view, so the
-reader does not refuse such a file there. The plan does not model the
-replacement yet: it keeps the table and creates the view, and the server
-refuses the view (stokaro/ptah#7088).
+its own, so an Oracle index may take a table's name.
+
+Two names are one name where the server compares them as one:
+
+- SQLite folds ASCII letters, so an index `T` is refused beside a table `t`,
+  and tables `ä` and `Ä` are two tables.
+- Oracle compares the name it stores, an unquoted name in upper case, so a
+  view `"T"` is refused beside a table `t`, and `"t"` beside `t` is accepted.
+- SQL Server ignores trailing spaces under every collation, so `[t ]` is
+  refused beside `t`. Whether `T` and `t` are one name depends on the
+  database's collation, which the reader does not read, so it keeps them
+  apart, as a case-sensitive collation does. Under the default
+  case-insensitive collation the server refuses the second one when the
+  file is applied (stokaro/ptah#7107).
+- MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
+  `lower_case_table_names` of 1 or 2, and then they are one name.
+- ClickHouse and CockroachDB keep `t` and `T` apart.
+
+SQLite keeps indexes apart from tables and views for `IF NOT EXISTS`: a guarded
+index is skipped over an index of its name, and a guarded table or view over a
+table or a view. A guarded table named like an index, or a guarded index named
+like a table or a view, is refused, as SQLite refuses it with `there is already
+an index named i1`.
+
+A `CREATE OR REPLACE VIEW` replaces a view of its name and is refused over a
+table or a sequence, as these servers refuse it. ClickHouse replaces a table
+or a materialized view with the view, and the reader reads the file the same
+way: the table leaves the schema, with its columns and indexes, and the view
+takes its place. The server drops the table and its rows when it runs such a
+file. A plan from it against a database that holds the table drops the table
+in a statement of its own, which an apply reports as destructive.
 
 A `CREATE EXTENSION IF NOT EXISTS` of an extension a statement before it
 declared is skipped whole, as PostgreSQL skips it with a notice, in one file

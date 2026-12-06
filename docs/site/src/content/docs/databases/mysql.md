@@ -58,13 +58,17 @@ SQL:
   the server applies to one created by hand: a declaration that omits
   `security` is `SQL SECURITY DEFINER`. Declare `security="INVOKER"` for a
   routine that runs with its caller's rights.
-- A modified `SQL SECURITY DEFINER` routine is refused before migration SQL is
-  planned when its catalog `DEFINER` differs from the connected
-  `CURRENT_USER()`. Connect as that definer, change the desired routine to
-  `SQL SECURITY INVOKER`, or leave the foreign routine unchanged. Missing
-  ownership facts fail closed too. An unrelated `--exclude` selector does not
-  change the connected account used for this check. A view of another definer
-  is refused the same way; see [View security](#view-security).
+- A `SQL SECURITY DEFINER` routine that the plan creates again is refused
+  before migration SQL is planned when its catalog `DEFINER` differs from the
+  connected `CURRENT_USER()`. Connect as that definer, change the desired
+  routine to `SQL SECURITY INVOKER`, or leave the foreign routine unchanged.
+  Missing ownership facts fail closed too. An unrelated `--exclude` selector
+  does not change the connected account used for this check. A view of
+  another definer is refused the same way; see [View security](#view-security).
+  A change confined to a routine's data access, its `SQL SECURITY` mode or
+  its `COMMENT` is made with `ALTER PROCEDURE` or `ALTER FUNCTION`, which
+  keeps the definer, so it is not refused; see
+  [Roles and grants](#roles-and-grants).
 - A routine is read in the language the catalog reports for it. MySQL runs
   JavaScript as well as SQL: a routine declared or read with
   `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
@@ -2257,6 +2261,25 @@ does not come back:
   defaults of MySQL, refuses the stored pair with error 1418, and a down file
   is written for a server whose settings it does not know.
 
+A change confined to a routine's data access, its `SQL SECURITY` mode or its
+`COMMENT` is made in place, and the down file alters the routine back:
+
+```sql
+ALTER PROCEDURE `p` MODIFIES SQL DATA SQL SECURITY DEFINER COMMENT '';
+```
+
+The statement writes the data access, the security mode when the routine
+states one, and the comment, `''` when the routine states none. The routine
+keeps its definer, the privileges granted on it and its `sql_mode`, so
+nothing is granted again. A `SQL SECURITY DEFINER` routine that another
+account defined is altered rather than refused. Any other change, to the body,
+the parameters, the result, the deterministic flag or the `sql_mode`, creates
+the routine again as described above. `ALTER FUNCTION` refuses
+`NOT DETERMINISTIC CONTAINS SQL` and `NOT DETERMINISTIC MODIFIES SQL DATA`
+with error 1418 as `CREATE FUNCTION` does, so the rule below decides which
+data access it writes, with the same warning. Measured on MySQL 26.10.0 and
+MariaDB 12.3.4.
+
 When the up migration also drops a table the old body reads, the down file
 restores the table before the routine. Creation order includes the tables,
 views and routines a definition names, in both migration directions.
@@ -2275,13 +2298,14 @@ A function stated `NOT DETERMINISTIC` with `CONTAINS SQL` or
 `MODIFIES SQL DATA` keeps that data access only in a plan applied now to a
 server with binary logging off or `log_bin_trust_function_creators` on. Ptah
 reads both settings when it connects. Every other plan, migration file and
-saved plan creates the function `READS SQL DATA`, which every server accepts,
-with a `-- WARNING:` comment above the statement and a warning on stderr. A
+saved plan creates or alters the function `READS SQL DATA`, which every server
+accepts, with a `-- WARNING:` comment above the statement and a warning on
+stderr. A
 server with binary logging on and the variable off, the defaults of MySQL,
 refuses the stated pair with error 1418, for an account with `SUPER` too, and
-a plan that dropped the function to create it again would lose it. A function
-the server holds as `READS SQL DATA` or with the stated pair is not created
-again for its data access.
+a plan that dropped the function to create it again would lose it. For a
+function the server holds as `READS SQL DATA` or with the stated pair, no
+statement is planned for its data access.
 
 Measured on MySQL 26.10.0 and MariaDB 12.3.3.
 

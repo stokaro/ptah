@@ -357,3 +357,53 @@ func mysqlDefinerInfo(dialect string) catalog.ServerInfo {
 		IdentifierSemantics: semantics,
 	}
 }
+
+// TestCompareWithDatabaseInfoAllowsAForeignDefinerCharacteristicChange
+// changes only a characteristic of a DEFINER procedure another account owns.
+// The plan alters it in place, which keeps the definer, so nothing is
+// refused; a body change beside it still needs a CREATE and is refused.
+func TestCompareWithDatabaseInfoAllowsAForeignDefinerCharacteristicChange(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Functions: []schemamodel.Function{{
+				Name: "p", Kind: schemamodel.FunctionKindProcedure, Language: "sql", Security: "DEFINER",
+				Volatility: "VOLATILE", DataAccess: "MODIFIES SQL DATA", Comment: "writes", Body: "SELECT 1",
+			}}}
+			current := &catalog.Database{CurrentAccount: "migrator_a@%", Functions: []catalog.Function{{
+				Name: "p", Schema: "app", Kind: "procedure", Language: "sql", Security: "DEFINER",
+				Volatility: "VOLATILE", Body: "SELECT 1", Definer: "owner_a@%",
+			}}}
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo(dialect), nil,
+				must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.FunctionsModified, qt.HasLen, 1)
+			c.Assert(diff.FunctionsModified[0].Changes, qt.DeepEquals, map[string]string{
+				"comment": " -> writes", "data_access": " -> MODIFIES SQL DATA",
+			})
+		})
+	}
+}
+
+// TestCompareWithDatabaseInfoRefusesAForeignDefinerBodyAndCharacteristicChange
+// is the control: the same characteristic change beside a body change is a
+// replacement, refused for a routine another account defined.
+func TestCompareWithDatabaseInfoRefusesAForeignDefinerBodyAndCharacteristicChange(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Functions: []schemamodel.Function{{
+		Name: "p", Kind: schemamodel.FunctionKindProcedure, Language: "sql", Security: "DEFINER",
+		Volatility: "VOLATILE", DataAccess: "MODIFIES SQL DATA", Body: "SELECT 2",
+	}}}
+	current := &catalog.Database{CurrentAccount: "migrator_a@%", Functions: []catalog.Function{{
+		Name: "p", Schema: "app", Kind: "procedure", Language: "sql", Security: "DEFINER",
+		Volatility: "VOLATILE", Body: "SELECT 1", Definer: "owner_a@%",
+	}}}
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil,
+		must.Must(builtin.New()))
+
+	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql procedure "p" with SQL SECURITY DEFINER: catalog definer "owner_a@%".*`)
+	c.Assert(diff, qt.IsNil)
+}

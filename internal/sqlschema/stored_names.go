@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgnamespace"
@@ -25,6 +27,9 @@ var ErrStoredNameCollision = errors.New("two names the file writes are stored as
 
 // checkKind is the kind a CHECK's name is recorded under.
 const checkKind = "check"
+
+// indexKind is the kind an index's name is recorded under.
+const indexKind = "index"
 
 // ErrNameInUse is the refusal of a file that declares a name already in use in
 // a namespace where the server refuses the second declaration, such as an
@@ -122,6 +127,10 @@ type storedNames struct {
 	// namespace, on a server that cuts no names; see
 	// [storedNames.followShared].
 	sharedOnly bool
+	// sameName is the key two names the server takes for one name share in
+	// the tables' namespace, and nil where the server compares the names it
+	// stores exactly; see [sharedNameKey].
+	sameName func(string) string
 }
 
 type storedEntry struct {
@@ -161,13 +170,66 @@ const (
 	triggerSpace = "trigger"
 )
 
-func newStoredNames(sourcePlatform string) *storedNames {
-	return &storedNames{
+func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedNames {
+	names := &storedNames{
 		sourcePlatform: sourcePlatform,
 		defaultSchema:  factsOf(sourcePlatform).defaultSchema,
 		spaces:         make(map[string]map[string]storedEntry),
 		skipped:        make(map[ast.Node]bool),
 		sharedOnly:     !cutsNames(sourcePlatform),
+	}
+	if names.sharedOnly {
+		names.sameName = sharedNameKey(sourcePlatform, folding)
+	}
+	return names
+}
+
+// sharedNameKey is the key under which the server of sourcePlatform takes two
+// names of the tables' namespace for one, from the identifier rules its
+// descriptor states and, on MySQL and MariaDB, the name folding a connection
+// read. Measured on each server with a table and then a view or an index whose
+// name differs only in case:
+//
+//   - SQLite 3.54 folds ASCII letters: `CREATE TABLE t ...; CREATE INDEX T ON
+//     t (a)` answers "there is already a table named T", and a table ä beside
+//     a table Ä is accepted.
+//   - Oracle Free 23.26 compares the name it stores exactly, an unquoted name
+//     in upper case: `t` and `"T"` answer ORA-00955, and `t` beside `"t"`,
+//     `"ab"` beside `"Ab"` and `"a b"` beside `"A B"` are accepted.
+//   - SQL Server 2025 under its default collation, SQL_Latin1_General_CP1_CI_AS,
+//     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
+//     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
+//     Under Latin1_General_CS_AS `t` beside `T` is accepted and `[t ]` beside
+//     `t` still answers Msg 2714; the read has no collation to tell the two
+//     apart, so it compares the letters exactly and ignores trailing spaces,
+//     which both collations agree on (stokaro/ptah#7107).
+//   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
+//     and `T` apart; a connection that read 1 or 2 compares them without case.
+//   - ClickHouse 26.11 keeps `t` and `T` apart.
+func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(string) string {
+	semantics := identifier.ForDialect(sourcePlatform)
+	comparison := semantics.TableNames
+	switch {
+	case semantics.UnquotedFold != "":
+		// The stored name is compared exactly; StoredName has folded it.
+		comparison = identifier.ComparisonExact
+	case comparison == identifier.ComparisonCatalogUnknown:
+		// The catalog's collation decides, and the read has none: two names
+		// in two cases are one name under a case-insensitive collation and
+		// two under a case-sensitive one. Compared exactly, the read refuses
+		// only what every collation refuses, such as a trailing space, and a
+		// file a case-sensitive database accepts is not refused
+		// (stokaro/ptah#7107).
+		comparison = identifier.ComparisonExact
+	}
+	if folding == catalog.NameFoldingFolds {
+		comparison = identifier.ComparisonUnicodeInsensitive
+	}
+	if comparison == identifier.ComparisonExact && !semantics.TrailingSpacesIgnored && semantics.UnquotedFold == "" {
+		return nil
+	}
+	return func(name string) string {
+		return comparison.IdentityKey(semantics.StoredName(name))
 	}
 }
 
@@ -203,7 +265,18 @@ func (s *storedNames) relation(raw string) relation {
 	if schema == "" {
 		schema = s.defaultSchema
 	}
-	return relation{schema: storedIdentifier(s.sourcePlatform, schema), written: written, stored: storedIdentifier(s.sourcePlatform, written)}
+	return relation{schema: s.nameKey(schema), written: written, stored: s.nameKey(written)}
+}
+
+// nameKey is the key a namespace holds written under: the name the server
+// stores, and on a server that cuts no names, that name as the server compares
+// it in the tables' namespace ([sharedNameKey]).
+func (s *storedNames) nameKey(written string) string {
+	stored := storedIdentifier(s.sourcePlatform, written)
+	if s.sameName == nil {
+		return stored
+	}
+	return s.sameName(stored)
 }
 
 func (r relation) tableKey() string { return r.schema + "." + r.stored }
@@ -237,6 +310,11 @@ const (
 	// replaceOwnKind is a CREATE OR REPLACE that the server applies to an
 	// object of its own kind and refuses over an object of another kind.
 	replaceOwnKind
+	// skipOwnSide is a statement guarded by IF NOT EXISTS on a server that
+	// keeps indexes apart from the other kinds of the tables' namespace for
+	// the guard ([descriptor.TableNamespace.IndexGuardsApart]): it is skipped
+	// over an object of its own side and refused over one of the other.
+	skipOwnSide
 )
 
 // existingRule is the rule of a statement whose IF NOT EXISTS, or OR REPLACE,
@@ -259,6 +337,8 @@ func (rule onExisting) refuses(previousKind, kind string) bool {
 		// A name an earlier file holds is seeded without its kind, and the
 		// conversion decides what replacing it does.
 		return previousKind != kind && previousKind != seededKind
+	case skipOwnSide:
+		return (previousKind == indexKind) != (kind == indexKind)
 	default:
 		return true
 	}
@@ -312,9 +392,9 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 		names = make(map[string]storedEntry)
 		s.spaces[key] = names
 	}
-	previous, found := names[stored]
+	previous, found := names[s.nameKey(written)]
 	if !found {
-		names[stored] = storedEntry{kind: kind, written: written, file: s.file}
+		names[s.nameKey(written)] = storedEntry{kind: kind, written: written, file: s.file}
 		return false, nil
 	}
 	if previous.written != written {
@@ -394,7 +474,7 @@ func (s *storedNames) setOwner(space, owner, raw string, owned ownership) {
 		return
 	}
 	key := spaceKey(space, owner)
-	stored := storedIdentifier(s.sourcePlatform, foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(raw)))
+	stored := s.nameKey(foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(raw)))
 	if entry, found := s.spaces[key][stored]; found {
 		entry.ownership = owned
 		s.spaces[key][stored] = entry
@@ -454,7 +534,7 @@ func (s *storedNames) drop(space, owner, raw string) {
 
 // dropName is [storedNames.drop] for a name already read.
 func (s *storedNames) dropName(space, owner, written string) {
-	delete(s.spaces[spaceKey(space, owner)], storedIdentifier(s.sourcePlatform, written))
+	delete(s.spaces[spaceKey(space, owner)], s.nameKey(written))
 }
 
 func (s *storedNames) rename(space, owner, kind, from, to string) error {
@@ -600,43 +680,44 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 // It follows only tables and the kinds that take their names from the tables'
 // namespace ([descriptor.Identifiers.TableNamespace]), so a declaration that
 // takes a name one of these objects holds is refused, as the server refuses
-// it, whether the object is of its own kind or of another. A kind with a
-// namespace of its own declares nothing here.
+// it, whether the object is of its own kind or of another. A guarded statement
+// over such a name is skipped where the server skips it ([storedNames.guardRule]),
+// and names compare as the server compares them ([sharedNameKey]). A kind with
+// a namespace of its own declares nothing here.
 func (s *storedNames) followShared(statement ast.Node) (declares bool, err error) {
 	shared := factsOf(s.sourcePlatform).tableNamespace
 	switch node := statement.(type) {
 	case *ast.CreateTableNode:
-		_, err := s.declareRelation("table", node.Name, existingRule[node.IfNotExists])
-		return true, err
+		rule := s.guardRule(node.IfNotExists)
+		return true, s.skipIfExisted(node, rule)(s.declareRelation("table", node.Name, rule))
 	case *ast.CreateViewNode:
 		if !shared.Views {
 			return true, nil
 		}
-		rule := replaceRule[node.Replace]
 		if node.Replace && shared.ReplaceTakesOtherKinds {
-			rule = skipExisting
+			return true, s.replaceRelation("view", node.Name)
 		}
-		_, err := s.declareRelation("view", node.Name, rule)
+		_, err := s.declareRelation("view", node.Name, replaceRule[node.Replace])
 		return true, err
 	case *ast.CreateMaterializedViewNode:
 		if !shared.MaterializedViews {
 			return true, nil
 		}
-		_, err := s.declareRelation("materialized view", node.Name, existingRule[node.IfNotExists])
-		return true, err
+		rule := s.guardRule(node.IfNotExists)
+		return true, s.skipIfExisted(node, rule)(s.declareRelation("materialized view", node.Name, rule))
 	case *ast.CreateSequenceNode:
 		if !shared.Sequences {
 			return true, nil
 		}
-		_, err := s.declareRelation("sequence", schemaQualified(node.Schema, node.Name), existingRule[node.IfNotExists])
-		return true, err
+		rule := s.guardRule(node.IfNotExists)
+		return true, s.skipIfExisted(node, rule)(s.declareRelation("sequence", schemaQualified(node.Schema, node.Name), rule))
 	case *ast.IndexNode:
 		if !shared.Indexes || strings.TrimSpace(node.Name) == "" {
 			return true, nil
 		}
 		table := s.relation(node.Table)
-		_, err := s.declareOwned(relationSpace, table.schema, "index", node.Name, existingRule[node.IfNotExists], ownership{table: table.tableKey()})
-		return true, err
+		rule := s.guardRule(node.IfNotExists)
+		return true, s.skipIfExisted(node, rule)(s.declareOwned(relationSpace, table.schema, indexKind, node.Name, rule, ownership{table: table.tableKey()}))
 	case *ast.DropTableNode:
 		for _, name := range append([]string{node.Name}, node.Names...) {
 			if strings.TrimSpace(name) != "" {
@@ -655,6 +736,44 @@ func (s *storedNames) followShared(statement ast.Node) (declares bool, err error
 	// A rename is not followed: the conversion refuses ALTER TABLE ... RENAME
 	// TO, since every other declaration names the table by its old name.
 	return false, nil
+}
+
+// guardRule is the rule of a statement of the tables' namespace whose IF NOT
+// EXISTS is the key, on a server that cuts no names.
+//
+// IF NOT EXISTS skips the statement over an object of another kind as over one
+// of its own kind, measured with a guarded CREATE TABLE after a view, and on
+// MariaDB a guarded CREATE SEQUENCE after a table or a view and a guarded CREATE
+// TABLE after a sequence: MySQL 26.10 and MariaDB 12.3 answer Note 1050 and keep
+// the first object, Oracle Free 23.26 and ClickHouse 26.11 keep it in silence.
+// SQLite 3.54 keeps tables and views in one hash and indexes in another, and
+// skips only over an object of the statement's own hash: `CREATE TABLE IF NOT
+// EXISTS i1` after an index i1 answers "there is already an index named i1",
+// `CREATE INDEX IF NOT EXISTS v1` after a view v1 answers "there is already a
+// table named v1", and `CREATE TABLE IF NOT EXISTS v1` after the view is
+// skipped ([descriptor.TableNamespace.IndexGuardsApart]).
+func (s *storedNames) guardRule(ifNotExists bool) onExisting {
+	switch {
+	case !ifNotExists:
+		return refuseExisting
+	case factsOf(s.sourcePlatform).tableNamespace.IndexGuardsApart:
+		return skipOwnSide
+	default:
+		return skipExisting
+	}
+}
+
+// replaceRelation records a CREATE OR REPLACE of kind on a server whose
+// replacement takes an object of another kind
+// ([descriptor.TableNamespace.ReplaceTakesOtherKinds]): the name is the new
+// object's, whatever held it, as the conversion replaces it.
+func (s *storedNames) replaceRelation(kind, raw string) error {
+	name := s.relation(raw)
+	if entry, found := s.spaces[spaceKey(relationSpace, name.schema)][name.stored]; found && entry.kind != kind {
+		s.dropTable(name)
+	}
+	_, err := s.declareName(relationSpace, name.schema, kind, name.written, skipExisting)
+	return err
 }
 
 // schemaQualified is name as a statement writes it, with the schema the node
@@ -676,7 +795,7 @@ func (s *storedNames) declareRelation(kind, raw string, rule onExisting) (existe
 // passes the error on.
 func (s *storedNames) skipIfExisted(statement ast.Node, rule onExisting) func(existed bool, err error) error {
 	return func(existed bool, err error) error {
-		if err == nil && existed && rule == skipExisting {
+		if err == nil && existed && (rule == skipExisting || rule == skipOwnSide) {
 			s.skipped[statement] = true
 		}
 		return err
@@ -1264,14 +1383,17 @@ func tableNameOf(base *schemamodel.Database, structName string) string {
 // PostgreSQL's lexer does, PostgreSQL and YugabyteDB, which keep that catalog.
 // On a dialect whose server cuts no names, the check follows only the tables'
 // namespace the descriptor states ([descriptor.Identifiers.TableNamespace]),
-// starts from nothing an earlier document declared, and refuses a name a
-// statement takes there; it skips nothing ([storedNames.followShared]).
-func (d *Document) followStoredNames(statements *ast.StatementList, dialect string, notice func(StoredName)) (pending, err error) {
+// starts from nothing an earlier document declared, refuses a name a statement
+// takes there, and skips a guarded statement the server skips
+// ([storedNames.followShared]).
+func (d *Document) followStoredNames(
+	statements *ast.StatementList, dialect string, folding catalog.NameFolding, notice func(StoredName),
+) (pending, err error) {
 	if statements == nil || (!cutsNames(dialect) && !sharesTableNames(dialect)) {
 		return nil, nil
 	}
 	if d.names == nil || d.names.sourcePlatform != dialect {
-		d.names = newStoredNames(dialect)
+		d.names = newStoredNames(dialect, folding)
 		if !d.names.sharedOnly {
 			d.names.seed(d.base)
 		}
