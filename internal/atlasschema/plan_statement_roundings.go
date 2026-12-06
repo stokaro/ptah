@@ -28,7 +28,7 @@ import (
 // request was made.
 func (p PlanFile) withStatementRoundings(ctx context.Context, current *catalog.Database, info catalog.ServerInfo) (PlanFile, error) {
 	derived, err := roundingscan.FromStatements(info.Dialect, p.StatementSQL(), heldColumns(current, info, p.PlacedSchema),
-		heldDomains(current))
+		heldDomains(current, info))
 	if p.ValueRoundingAllowed {
 		roundingscan.Warn(ctx, info.Dialect, derived)
 		return p, nil
@@ -94,12 +94,25 @@ func heldColumns(current *catalog.Database, info catalog.ServerInfo, placed stri
 }
 
 // heldDomains are the domains current holds, each with the base type the
-// catalog reads for it ([typechange.DomainsOf]), and none for a nil current.
-func heldDomains(current *catalog.Database) typechange.Domains {
+// catalog reads for it, looked up along the search path of info's session
+// ([typechange.HeldDomains]), and none for a nil current.
+func heldDomains(current *catalog.Database, info catalog.ServerInfo) typechange.Domains {
 	if current == nil {
 		return typechange.Domains{}
 	}
-	return typechange.DomainsOf(schemaext.DefinedTypes(current.FeatureObjects))
+	return typechange.HeldDomains(schemaext.DefinedTypes(current.FeatureObjects), typechange.Session{
+		DefaultSchema: info.IdentifierSemantics.DefaultSchema, SearchPath: info.IdentifierSemantics.SearchPath,
+		Read: readSchemaNames(current.Schemas),
+	})
+}
+
+// readSchemaNames are the names of the schemas a database read covers.
+func readSchemaNames(schemas []catalog.Schema) []string {
+	names := make([]string, 0, len(schemas))
+	for _, schema := range schemas {
+		names = append(names, schema.Name)
+	}
+	return names
 }
 
 // rescanned is the column type changes whose rows execution reads again right

@@ -186,7 +186,9 @@ func TablesAndColumnsWithTableContext(
 	spellings.charsetAliases = database.CharsetAliases
 	spellings.currentDatabase = database.CurrentDatabase
 	spellings.charsetDefaults = database.CharsetDefaultCollations
-	spellings.heldDomains = typechange.DomainsOf(schemaext.DefinedTypes(database.FeatureObjects))
+	spellings.heldDomains = typechange.HeldDomains(schemaext.DefinedTypes(database.FeatureObjects), typechange.Session{
+		DefaultSchema: semantics.DefaultSchema, SearchPath: semantics.SearchPath, Read: readSchemaNames(database.Schemas),
+	})
 
 	// Find added and removed tables.
 	//
@@ -418,4 +420,13 @@ func tableCreationName(creation difftypes.TableCreation) string { return creatio
 
 func tableRemovalSchemaOnly(removal difftypes.TableRemoval) (string, []string) {
 	return tableSchemaOnly(removal.Name)
+}
+
+// readSchemaNames are the names of the schemas a database read covers.
+func readSchemaNames(schemas []catalog.Schema) []string {
+	names := make([]string, 0, len(schemas))
+	for _, schema := range schemas {
+		names = append(names, schema.Name)
+	}
+	return names
 }

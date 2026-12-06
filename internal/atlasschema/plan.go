@@ -467,7 +467,7 @@ func PreparePlanFileReportingUndecided(
 		name = defaultPlanName(fromFingerprint, toFingerprint, rowsFingerprint)
 	}
 	roundings, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL(),
-		heldDomains(computation.current))
+		heldDomains(computation.current, conn.Info()))
 	if err != nil {
 		return PlanFile{}, schemadiff.Diagnostics{}, err
 	}

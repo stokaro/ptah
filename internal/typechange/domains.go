@@ -11,34 +11,92 @@ import (
 // built-in type with constraints, and the base type each stands for. A
 // conversion from or to a domain converts the values of its base type, and
 // the domain's constraints refuse a value they reject with an error, so the
-// conversion is read as one of the base type ([Domains.Resolve]). The zero
-// value holds none.
+// conversion is read as one of the base type ([Domains.Resolve]). They also
+// hold the other types the schema defines, which a name written without a
+// schema may find before a domain of that name, and, for a database read, the
+// schemas the server looks such a name up in ([HeldDomains]). The zero value
+// holds none.
 type Domains struct {
 	declared []declaredDomain
+	// path is the search path of the session, folded, and read the schemas
+	// the read covers: a name written without a schema is looked up in the
+	// first schema of path that holds a type of that name, and only where
+	// each schema before it was read.
+	path []string
+	read map[string]bool
 }
 
-// declaredDomain is one domain of [Domains], its schema and name folded.
+// declaredDomain is one type of [Domains], its schema and name folded: a
+// domain over base, or another type a name may find.
 type declaredDomain struct {
 	schema, name, base string
+	domain             bool
+}
+
+// Session is where a database read places a type: DefaultSchema is the schema
+// of a type the read names without one, SearchPath the schemas the server looks
+// up a type named without a schema in, in order, and Read the schemas the read
+// covers. A schema of SearchPath that was not read may hold a type of any name.
+type Session struct {
+	DefaultSchema string
+	SearchPath    []string
+	Read          []string
 }
 
 // maxDomainDepth is how many domains over domains [Domains.Resolve] reads
 // through before it gives up on a base type.
 const maxDomainDepth = 8
 
-// DomainsOf reads the domains of defined, as a schema's feature objects
-// define them ([schemaext.DefinedTypes]): each type of kind
-// [objectidentity.KindDomain], whose one reference is its base type. A domain
-// with no base type is left out.
+// DomainsOf reads the types of defined, as a declared schema's feature
+// objects define them ([schemaext.DefinedTypes]): each type of kind
+// [objectidentity.KindDomain], whose one reference is its base type, and each
+// other type by its name alone. A domain with no base type is held as a type
+// of no base. A type declared without a schema is the one a name written
+// without a schema finds, since the declaration places it where the session
+// creates it.
 func DomainsOf(defined []schemaext.DefinedType) Domains {
 	var domains Domains
 	for _, typ := range defined {
-		if typ.ID.Kind != objectidentity.KindDomain || len(typ.References) == 0 {
-			continue
-		}
-		domains = domains.Declare(typ.ID.Schema.Source, typ.ID.Name.Source, typ.References[0])
+		domains = domains.declare(typ.ID.Schema.Source, typ)
 	}
 	return domains
+}
+
+// HeldDomains reads the types of defined as a database read under session
+// holds them ([DomainsOf]): a type the read names without a schema is in
+// session.DefaultSchema, and a name written without a schema is looked up
+// along session.SearchPath, as the server looks it up. Where the session
+// states no default schema, a type named without one is left out.
+func HeldDomains(defined []schemaext.DefinedType, session Session) Domains {
+	placed := foldName(session.DefaultSchema)
+	domains := Domains{read: map[string]bool{}}
+	for _, schema := range session.SearchPath {
+		domains.path = append(domains.path, foldName(schema))
+	}
+	for _, schema := range session.Read {
+		if folded := foldName(schema); folded != "" {
+			domains.read[folded] = true
+		}
+	}
+	for _, typ := range defined {
+		schema := typ.ID.Schema.Source
+		if strings.TrimSpace(schema) == "" {
+			schema = placed
+		}
+		if strings.TrimSpace(schema) != "" {
+			domains = domains.declare(schema, typ)
+		}
+	}
+	return domains
+}
+
+// declare returns d with typ under schema: a domain over its one reference,
+// or a type of no base.
+func (d Domains) declare(schema string, typ schemaext.DefinedType) Domains {
+	if typ.ID.Kind == objectidentity.KindDomain && len(typ.References) > 0 {
+		return d.Declare(schema, typ.ID.Name.Source, typ.References[0])
+	}
+	return d.with(declaredDomain{schema: foldName(schema), name: foldName(typ.ID.Name.Source)})
 }
 
 // Declare returns d with the domain schema.name over base, in place of a
@@ -46,36 +104,47 @@ func DomainsOf(defined []schemaext.DefinedType) Domains {
 // server folds it unquoted, in lower case, and read without the quotes it
 // may carry; an empty schema is one the search path decides.
 func (d Domains) Declare(schema, name, base string) Domains {
-	entry := declaredDomain{schema: foldName(schema), name: foldName(name), base: strings.TrimSpace(base)}
+	return d.with(declaredDomain{schema: foldName(schema), name: foldName(name), base: strings.TrimSpace(base), domain: true})
+}
+
+// with returns d with entry in place of a type d holds under its schema and
+// name.
+func (d Domains) with(entry declaredDomain) Domains {
 	declared := make([]declaredDomain, 0, len(d.declared)+1)
 	for _, held := range d.declared {
 		if held.schema != entry.schema || held.name != entry.name {
 			declared = append(declared, held)
 		}
 	}
-	return Domains{declared: append(declared, entry)}
+	d.declared = append(declared, entry)
+	return d
 }
 
-// Merge returns d with each domain of other that d holds no domain of that
-// schema and name for: d's answer is the one kept.
+// Merge returns d with each type of other that d holds no type of that schema
+// and name for: d's answer is the one kept. Where d states no search path, the
+// result looks a name up along other's.
 func (d Domains) Merge(other Domains) Domains {
-	merged := Domains{declared: append([]declaredDomain(nil), d.declared...)}
+	merged := d
+	merged.declared = append([]declaredDomain(nil), d.declared...)
 	for _, entry := range other.declared {
-		if !d.holds(entry.schema, entry.name) {
+		if _, held := d.entry(entry.schema, entry.name); !held {
 			merged.declared = append(merged.declared, entry)
 		}
+	}
+	if merged.path == nil && merged.read == nil {
+		merged.path, merged.read = other.path, other.read
 	}
 	return merged
 }
 
-// holds reports whether d holds a domain under exactly schema and name.
-func (d Domains) holds(schema, name string) bool {
+// entry is the type d holds under exactly schema and name.
+func (d Domains) entry(schema, name string) (declaredDomain, bool) {
 	for _, entry := range d.declared {
 		if entry.schema == schema && entry.name == name {
-			return true
+			return entry, true
 		}
 	}
-	return false
+	return declaredDomain{}, false
 }
 
 // Resolve is typ as the type the server stores, for a dialect whose own
@@ -83,10 +152,11 @@ func (d Domains) holds(schema, name string) bool {
 // domain's name, alone or as an array's element, is replaced by its base
 // type, through each domain the base type names in turn, and a built-in
 // named through pg_catalog, `pg_catalog.numeric(8,1)`, by its bare name. A
-// domain written without its schema is found where one schema alone holds
-// that name. typ is returned as written where it names no domain d holds, or
-// more than one: the caller reads such a type as one whose values it cannot
-// read. A built-in's name written without a schema, quoted or not, names the
+// name written without a schema finds a type declared without one, and
+// otherwise the type of the first schema of the search path that holds that
+// name, where every schema up to it was read. typ is returned as written where
+// it names no domain d holds, or where the search path cannot say which type it
+// names: the caller reads such a type as one whose values it cannot read. A built-in's name written without a schema, quoted or not, names the
 // built-in, since the server looks in pg_catalog first. A dialect with no list
 // of built-ins reads every name as its own, so typ is returned as written there:
 // a domain on such a dialect stays a type whose values the caller cannot read.
@@ -125,28 +195,32 @@ func cutCatalogSchema(typ string) (string, bool) {
 }
 
 // find is the base type of the domain schema.name. An empty schema matches a
-// domain declared without one, a statement's own CREATE DOMAIN that the same
-// search path places, and otherwise the one domain of that name. It is false
-// where none matches or an unqualified name matches more than one.
+// type declared without one, such as a statement's own CREATE DOMAIN, which
+// the session creates where it looks the name up first; and otherwise the type
+// of the first schema of the search path that holds the name. It is false where
+// the type found is no domain, where none is found, and where a schema of the
+// path before the one that holds the name was not read, since it may hold a
+// type of that name the server would find first. Measured on PostgreSQL 19,
+// with public.amt over numeric(8,1) and billing.amt over numeric(12,3) and
+// search_path public, ALTER TABLE billing.prices ALTER COLUMN amount TYPE amt
+// stores 1234.567 as 1234.6.
 func (d Domains) find(schema, name string) (string, bool) {
-	var matched, unplaced []string
-	for _, entry := range d.declared {
-		if entry.name != name || schema != "" && entry.schema != schema {
-			continue
+	if schema != "" {
+		entry, found := d.entry(schema, name)
+		return entry.base, found && entry.domain
+	}
+	if entry, found := d.entry("", name); found {
+		return entry.base, entry.domain
+	}
+	for _, onPath := range d.path {
+		if !d.read[onPath] {
+			return "", false
 		}
-		matched = append(matched, entry.base)
-		if entry.schema == "" {
-			unplaced = append(unplaced, entry.base)
+		if entry, found := d.entry(onPath, name); found {
+			return entry.base, entry.domain
 		}
 	}
-	switch {
-	case schema == "" && len(unplaced) == 1:
-		return unplaced[0], true
-	case len(matched) == 1:
-		return matched[0], true
-	default:
-		return "", false
-	}
+	return "", false
 }
 
 // cutArrayMarkers takes the bracket pairs an array type ends with off typ,

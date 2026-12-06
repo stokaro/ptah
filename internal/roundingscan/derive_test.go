@@ -6,6 +6,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/objectidentity"
+	"ptah.run/core/schemaext"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
@@ -609,12 +611,29 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 
 // heldDomains is a database that holds the domain public.mydec over
 // numeric(8,1), the domain public.wide over numeric(8,3), and a domain named
-// twin in two schemas.
-var heldDomains = typechange.Domains{}.
-	Declare("public", "mydec", "numeric(8,1)").
-	Declare("public", "wide", "numeric(8,3)").
-	Declare("a", "twin", "numeric(8,1)").
-	Declare("b", "twin", "numeric(8,1)")
+// twin in two schemas off the search path, which names public alone.
+var heldDomains = typechange.HeldDomains([]schemaext.DefinedType{
+	domainType("public", "mydec", "numeric(8,1)"),
+	domainType("public", "wide", "numeric(8,3)"),
+	domainType("a", "twin", "numeric(8,1)"),
+	domainType("b", "twin", "numeric(8,1)"),
+}, typechange.Session{DefaultSchema: "public", SearchPath: []string{"public"}, Read: []string{"public", "a", "b"}})
+
+// billingDomains is a read of the schema billing alone, which holds the domain
+// billing.amt over numeric(12,3), on a session whose search path is public: a
+// name written without a schema is looked up in public, which was not read.
+var billingDomains = typechange.HeldDomains([]schemaext.DefinedType{domainType("billing", "amt", "numeric(12,3)")},
+	typechange.Session{DefaultSchema: "public", SearchPath: []string{"public"}, Read: []string{"billing"}})
+
+// domainType is the domain schema.name over base, as a read defines it.
+func domainType(schema, name, base string) schemaext.DefinedType {
+	return schemaext.DefinedType{
+		ID: objectidentity.ID{
+			Kind: objectidentity.KindDomain, Schema: objectidentity.Part{Source: schema}, Name: objectidentity.Part{Source: name},
+		},
+		References: []string{base},
+	}
+}
 
 // TestFromStatementsDomains_HappyPath reads a conversion from or to a domain as
 // a conversion of its base type: the base type the database holds, or the one a
@@ -685,23 +704,29 @@ func TestFromStatementsDomains_HappyPath(t *testing.T) {
 
 // TestFromStatementsDomains_FailurePath refuses a conversion into a domain
 // whose base type cannot be known: one neither the database nor the plan
-// declares, and one named without its schema where two schemas hold that name.
+// declares, one named without its schema whose schemas are off the search
+// path, and one named without its schema where the first schema of the search
+// path was not read, which may hold a type of that name the server finds.
 func TestFromStatementsDomains_FailurePath(t *testing.T) {
 	rows := []struct {
-		name, statement, wantErr string
+		name, statement string
+		domains         typechange.Domains
+		wantErr         string
 	}{
-		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price",
+		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price", heldDomains,
 			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to price, a type this build reads ` +
 				`no values of, or a domain whose base type neither the database nor the plan declares, .*`},
-		{"a domain two schemas hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin",
+		{"a domain two schemas off the path hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin", heldDomains,
 			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to twin, .*`},
+		{"a domain the search path may find in a schema not read", "ALTER TABLE billing.prices ALTER COLUMN amount TYPE amt",
+			billingDomains, `statement 1 of the plan converts column amount of table billing.prices from numeric\(8,3\) to amt, .*`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
 			changes, err := roundingscan.FromStatements("postgres", []string{row.statement},
-				heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), heldDomains)
+				heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), row.domains)
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(changes, qt.IsNil)

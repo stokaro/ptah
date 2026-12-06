@@ -170,6 +170,33 @@ func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyRefusesADomainTheSearchPathFindsElsewhereE2E declares a
+// column of billing.prices as amt, written without a schema, where public.amt
+// is over numeric(8,1) and billing.amt over numeric(12,3), and reads billing
+// alone. The session's search path is public, so the server converts into
+// public.amt and would store 1234.567 as 1234.6; the read never saw public, so
+// the apply refuses the conversion unread, and the value and the type stay.
+func TestSchemaApplyRefusesADomainTheSearchPathFindsElsewhereE2E(t *testing.T) {
+	for _, engine := range domainServers {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, "CREATE SCHEMA billing", "CREATE DOMAIN public.amt AS numeric(8,1)",
+				"CREATE DOMAIN billing.amt AS numeric(12,3)", "CREATE TABLE billing.prices (id int PRIMARY KEY, amount numeric(10,3))",
+				"INSERT INTO billing.prices VALUES (1, 1234.567)")
+			desired := "CREATE TABLE billing.prices (id int PRIMARY KEY, amount amt);\n"
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--schemas", "billing", "--schema-file", schemaFile(c, desired),
+				"--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+			c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+			c.Assert(applied.Stderr, qt.Contains, `from numeric(10,3) to amt`)
+			c.Assert(read(c, target, "SELECT amount::text || '|' || pg_typeof(amount)::text FROM billing.prices"), qt.Equals,
+				"1234.567|numeric")
+		})
+	}
+}
+
 // TestSchemaApplyRefusesADomainUnreadCockroachDBE2E converts a column into a
 // CockroachDB domain over numeric(8,1), over a row that fits. Measured on 26.4,
 // CockroachDB takes CREATE DOMAIN and rounds 1234.567 to 1234.6 under the
