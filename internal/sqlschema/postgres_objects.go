@@ -188,6 +188,7 @@ func toTrigger(node *ast.CreateTriggerNode, sourcePlatform string) schemamodel.T
 		OldTable:          normalizeSQLIdentifier(sourcePlatform, node.OldTable),
 		NewTable:          normalizeSQLIdentifier(sourcePlatform, node.NewTable),
 		FunctionArguments: node.FunctionArguments(),
+		SQLMode:           node.SQLMode,
 	}
 	trigger.Canonicalize()
 	if node.ExternalFunction && node.FunctionName != "" {

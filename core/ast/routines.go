@@ -72,6 +72,11 @@ type RoutineNode struct {
 	// Comment is the text of the routine's COMMENT clause, unquoted, and empty
 	// for a routine that has none.
 	Comment string
+	// SQLMode is the sql_mode the routine is created under and runs with, on
+	// a target that keeps one with the routine, as MySQL and MariaDB do: the
+	// mode a `SET sql_mode` before the statement in the same document sets.
+	// Nil states none, and the routine takes the session's mode.
+	SQLMode *string
 	// Facets are the settings the owners' SQL syntax read from the options;
 	// see [RoutineOption.Read].
 	Facets schemaext.Facets
