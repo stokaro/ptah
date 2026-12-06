@@ -32,7 +32,7 @@ func twoUnnamedChecks() *schemamodel.Database {
 
 // serverNamedChecksRead is the read of table t in schema holding the two CHECKs
 // under the names given, with their conditions as the server prints them.
-func serverNamedChecksRead(schema string, names [2]string, conditions [2]string) *catalog.Database {
+func serverNamedChecksRead(schema string, names, conditions [2]string) *catalog.Database {
 	table := catalog.Table{Name: "t", Schema: schema, Type: "BASE TABLE", Columns: []catalog.Column{
 		{Name: "id", DataType: "integer", UDTName: "int4", IsNullable: "NO", IsPrimaryKey: true},
 		{Name: "v", DataType: "integer", UDTName: "int4", IsNullable: "YES"},
