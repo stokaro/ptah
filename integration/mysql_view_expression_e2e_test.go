@@ -78,8 +78,10 @@ CREATE SQL SECURITY INVOKER VIEW w2 AS SELECT id, RANK() OVER (w ORDER BY id) AS
 // TestSchemaApplyViewReplacesAnotherRewrittenExpressionE2E applies views
 // whose expressions the server rewrites, then a file that asks other values
 // in the same shapes: another negative number, a derived table of another
-// number, an AND under an OR against an OR grouped under an AND, and a CAST
-// to another character set. Each is another query, so the apply replaces the
+// number, an AND under an OR against an OR grouped under an AND, a CAST to
+// another character set, and a derived table with a column list that adds
+// another number, whose last operand is not a name the server gave the
+// column. Each is another query, so the apply replaces the
 // views and they return the values of the second file. Read alike, the apply
 // would report the schema synced and the views keep the values of the first.
 func TestSchemaApplyViewReplacesAnotherRewrittenExpressionE2E(t *testing.T) {
@@ -94,12 +96,14 @@ func TestSchemaApplyViewReplacesAnotherRewrittenExpressionE2E(t *testing.T) {
 CREATE SQL SECURITY INVOKER VIEW d1 AS SELECT d.c FROM (SELECT 4) AS d (c);
 CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT id FROM t WHERE a > 1 OR a < 0 AND id < 5;
 CREATE SQL SECURITY INVOKER VIEW s1 AS SELECT CHARSET(CAST(s AS CHAR)) AS cs FROM t;
+CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT q.c FROM (SELECT a + 1 FROM t) AS q (c);
 `), 0o600), qt.IsNil)
 			after := filepath.Join(dir, "after.sql")
 			c.Assert(os.WriteFile(after, []byte(mysqlViewExpressionTables+`CREATE SQL SECURITY INVOKER VIEW n1 AS SELECT ABS(-4) AS b;
 CREATE SQL SECURITY INVOKER VIEW d1 AS SELECT d.c FROM (SELECT 5) AS d (c);
 CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT id FROM t WHERE (a > 1 OR a < 0) AND id < 5;
 CREATE SQL SECURITY INVOKER VIEW s1 AS SELECT CHARSET(CAST(s AS CHAR CHARACTER SET latin1)) AS cs FROM t;
+CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT q.c FROM (SELECT a + 2 FROM t) AS q (c);
 `), 0o600), qt.IsNil)
 			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 
@@ -113,9 +117,10 @@ CREATE SQL SECURITY INVOKER VIEW s1 AS SELECT CHARSET(CAST(s AS CHAR CHARACTER S
 			c.Assert(err, qt.IsNil)
 			var rows string
 			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT CONCAT_WS(' ', "+
-				"(SELECT b FROM %[1]s.n1), (SELECT c FROM %[1]s.d1), (SELECT COUNT(*) FROM %[1]s.c1), (SELECT MAX(cs) FROM %[1]s.s1))",
+				"(SELECT b FROM %[1]s.n1), (SELECT c FROM %[1]s.d1), (SELECT COUNT(*) FROM %[1]s.c1), (SELECT MAX(cs) FROM %[1]s.s1), "+
+				"(SELECT SUM(c) FROM %[1]s.d2))",
 				database)).Scan(&rows), qt.IsNil)
-			c.Assert(rows, qt.Equals, "4 5 1 latin1")
+			c.Assert(rows, qt.Equals, "4 5 1 latin1 9")
 		})
 	}
 }

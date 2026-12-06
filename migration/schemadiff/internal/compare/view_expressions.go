@@ -291,7 +291,7 @@ func holdsComma(tokens []lexer.Token, open, closing int) bool {
 // column list renames every column, so the names are not part of the query,
 // unless the query reads one itself, as `ORDER BY k` reads the column named
 // k: a name the query spells anywhere but in the expression it names is
-// kept.
+// kept. Only a name written after AS is taken off; see [derivedItemAliases].
 func derivedColumnNames(body string, tokens []lexer.Token, index int) (string, bool) {
 	if !isOperator(tokens, index, "(") || !isWord(tokens, index+1, "select", "with", "values", "table") || !followsFrom(tokens, index) {
 		return body, false
@@ -333,10 +333,17 @@ type itemName struct {
 	value           string
 }
 
-// derivedItemAliases answers the alias of each expression of each select
-// list of the query from low to before high, at the query's own level: the
-// list after SELECT and the list of every branch a UNION, EXCEPT or INTERSECT
-// adds.
+// derivedItemAliases answers the alias written after AS of each expression of
+// each select list of the query from low to before high, at the query's own
+// level: the list after SELECT and the list of every branch a UNION, EXCEPT
+// or INTERSECT adds.
+//
+// An alias without AS is not answered. The server writes every alias after
+// AS, and without it the last name of an expression is not told apart from an
+// operand: the 1 of `a + 1`, the b of `a - b` and the DAY of `INTERVAL 1 DAY`
+// would be taken off as names, and `a + 1` would read as `a + 2`. A declared
+// alias without AS stays, and the view is replaced rather than read as a
+// query it does not ask.
 func derivedItemAliases(body string, tokens []lexer.Token, low, high int) []itemName {
 	var names []itemName
 	start := low
@@ -346,7 +353,7 @@ func derivedItemAliases(body string, tokens []lexer.Token, low, high int) []item
 		case i == high, depth == 0 && isWord(tokens, i, "union", "except", "intersect"):
 			items, _ := selectItems(tokens, start, i)
 			for _, item := range items {
-				if name, ok := aliasOf(body, tokens, item); ok {
+				if name, ok := aliasOf(body, tokens, item); ok && isWord(tokens, name.from, "as") {
 					names = append(names, name)
 				}
 			}

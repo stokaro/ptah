@@ -160,9 +160,10 @@ func TestMySQLViewExpression_HappyPath(t *testing.T) {
 // change, whatever spelling the server stores it in. Each held body is one
 // MySQL 26.10 or MariaDB 12.3 stores for another declaration: an operand the
 // minus does not reach alone, another count, a group an OR needs, a derived
-// table whose query reads the name the server gave a column, another window,
-// another character set, and a number the qualifier walk must not read as a
-// name in front of a dot.
+// table whose query reads the name the server gave a column, the last operand
+// of a derived table's expression, which is not a name the server gave it,
+// another window, another character set, and a number the qualifier walk must
+// not read as a name in front of a dot.
 func TestMySQLViewExpression_FailurePath(t *testing.T) {
 	for _, test := range []struct{ name, dialect, declared, held string }{
 		{
@@ -204,6 +205,37 @@ func TestMySQLViewExpression_FailurePath(t *testing.T) {
 			name: "a derived table ordered by the name of another column", dialect: "mysql",
 			declared: "SELECT d.c FROM (SELECT a AS k, id FROM t ORDER BY k LIMIT 1) AS d (c, e)",
 			held:     "select `d`.`c` AS `c` from (select `t`.`a` AS `a`,`t`.`id` AS `k` from `t` order by `k` limit 1) `d` (`c`,`e`)",
+		},
+		{
+			name: "a derived table of another sum", dialect: "mysql",
+			declared: "SELECT q.c FROM (SELECT a + 2 FROM t) AS q (c)",
+			held:     "select `q`.`c` AS `c` from (select (`t`.`a` + 1) AS `a + 1` from `t`) `q` (`c`)",
+		},
+		{
+			name: "a derived table of another product", dialect: "mariadb",
+			declared: "SELECT q.c FROM (SELECT a * 3 FROM t) AS q (c)",
+			held:     "select `q`.`c` AS `c` from (select `t`.`a` * 2 AS `a * 2` from `t`) `q`(`c`)",
+		},
+		{
+			name: "a derived table subtracting another column", dialect: "mysql",
+			declared: "SELECT q.c FROM (SELECT a - k FROM t) AS q (c)",
+			held:     "select `q`.`c` AS `c` from (select (`t`.`a` - `t`.`b`) AS `a - b` from `t`) `q` (`c`)",
+		},
+		{
+			name: "a derived table of another IS test", dialect: "mariadb",
+			declared: "SELECT q.c FROM (SELECT a IS TRUE FROM t) AS q (c)",
+			held:     "select `q`.`c` AS `c` from (select `t`.`a` is null AS `a IS NULL` from `t`) `q`(`c`)",
+		},
+		{
+			name: "a derived table of another interval unit", dialect: "mysql",
+			declared: "SELECT q.c FROM (SELECT d + INTERVAL 1 MONTH FROM t) AS q (c)",
+			held:     "select `q`.`c` AS `c` from (select (`t`.`d` + interval 1 day) AS `d + INTERVAL 1 DAY` from `t`) `q` (`c`)",
+		},
+		{
+			name: "a derived union whose first branch adds another number", dialect: "mariadb",
+			declared: "SELECT q.c FROM (SELECT a + 5 FROM t UNION ALL SELECT b FROM u) AS q (c)",
+			held: "select `q`.`c` AS `c` from (select `t`.`a` + 1 AS `a + 1` from `t` union all " +
+				"select `u`.`b` AS `b` from `u`) `q`(`c`)",
 		},
 		{
 			name: "a window of another order", dialect: "mariadb",
