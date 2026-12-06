@@ -63,6 +63,35 @@ func TestSchemaApplyKeepsTheTriggerOrderE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaInspectSQLReappliesTheTriggerOrderE2E inspects a database whose
+// triggers run in another order than they were created in, as SQL, and
+// applies that SQL to an empty database twice. The SQL states the order with
+// FOLLOWS, and the second apply is synced. Left in the body, the clause was
+// compared with a body the server reports without it, and every run created
+// tr_c and tr_a again.
+func TestSchemaInspectSQLReappliesTheTriggerOrderE2E(t *testing.T) {
+	for _, engine := range storedValueEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			_, source := scratch.builtOneByOne(c, "inspectsource", orderedTriggers...)
+			targetName, target := scratch.builtOneByOne(c, "inspecttarget")
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+			schema := quotedTextSchemaFile(c, inspected.Stdout)
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(inspected.Stdout, qt.Contains, "FOLLOWS `tr_c`", historyComment(inspected))
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+			c.Assert(scratch.triggerOrder(c, targetName), qt.DeepEquals, []string{"tr_b", "tr_c", "tr_a"})
+		})
+	}
+}
+
 // TestSchemaApplyFollowsATriggerInScopeE2E applies triggers tr_a, tr_x and
 // tr_b, which run in that order on the source, to a target that holds only
 // tr_b, under a selection. The plan creates tr_b again after tr_a, so it

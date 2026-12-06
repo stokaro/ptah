@@ -2678,11 +2678,20 @@ UNLOCK TABLES;
 ```
 
 The rollback of a migration restores the order the database had the same
-way. A schema read from a database states the order. A trigger declared with
-a Go annotation or in YAML states no order: a plan that creates it again puts
-it after the other triggers of its group. An SQL schema file read without a
-dev database does not read `FOLLOWS` or `PRECEDES` as an order: the clause
-stays in the body, which then differs from the body the server reports.
+way. A schema read from a database states the order, and
+`ptah schema inspect --format sql` writes it as `FOLLOWS`, each trigger after
+the one it follows. An SQL schema file states the order of a group in which a
+trigger is written with `FOLLOWS` or `PRECEDES`: each trigger is placed where
+the server places it when the statements run in the file's order. A trigger
+declared with a Go annotation or in YAML, or in a group of an SQL file that no
+clause orders, states no order: a plan that creates it again puts it after the
+other triggers of its group (stokaro/ptah#7080).
+
+A trigger follows only a trigger the comparison sees. Where `--exclude` or
+`--include` leaves out the trigger it follows on the source, it follows the
+nearest trigger before it that the selection keeps, or none. `FOLLOWS` naming
+a trigger the target does not hold is refused with error 3011 on MySQL and
+4031 on MariaDB, after the plan has dropped the trigger it creates again.
 
 The plan check rates the `DROP TRIGGER` of a trigger the block creates again as
 the change it is, a warning, so `--check-destructive` passes a changed

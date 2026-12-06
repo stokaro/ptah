@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/triggerorder"
 )
 
 // escapeSQLStringLiteral properly escapes a string value for use in SQL string literals.
@@ -2252,7 +2253,8 @@ func appendPostTableObjectStatements(
 	if err := appendPrivilegeStatements(visit, database, targetPlatform, lowering); err != nil {
 		return err
 	}
-	for _, trigger := range database.Triggers {
+	// Each trigger after the one it follows, which FOLLOWS needs to exist.
+	for _, trigger := range triggerorder.Sorted(database.Triggers, strings.ToLower) {
 		if err := visit(FromTrigger(trigger)); err != nil {
 			return err
 		}

@@ -2113,6 +2113,10 @@ type CreateTriggerNode struct {
 	// runs after, written FOLLOWS on a target that orders such triggers.
 	// Empty writes no order clause.
 	Follows string
+	// Precedes names the trigger of the same table, timing and event this one
+	// runs before, written PRECEDES where Follows is empty, on a target that
+	// orders such triggers. Empty writes no order clause.
+	Precedes string
 	// Comment is an optional comment emitted as a SQL comment above the
 	// statement.
 	Comment string
@@ -2161,6 +2165,13 @@ func (n *CreateTriggerNode) SetWhen(condition string) *CreateTriggerNode {
 // chaining. An empty name writes no order clause.
 func (n *CreateTriggerNode) SetFollows(trigger string) *CreateTriggerNode {
 	n.Follows = trigger
+	return n
+}
+
+// SetPrecedes names the trigger this one runs before and returns the node for
+// chaining. It is written only where [CreateTriggerNode.Follows] is empty.
+func (n *CreateTriggerNode) SetPrecedes(trigger string) *CreateTriggerNode {
+	n.Precedes = trigger
 	return n
 }
 

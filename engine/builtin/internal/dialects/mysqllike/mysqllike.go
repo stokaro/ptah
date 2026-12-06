@@ -862,6 +862,8 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	order := ""
 	if follows := strings.TrimSpace(node.Follows); follows != "" {
 		order = "FOLLOWS " + escapeIdentifier(follows) + " "
+	} else if precedes := strings.TrimSpace(node.Precedes); precedes != "" {
+		order = "PRECEDES " + escapeIdentifier(precedes) + " "
 	}
 	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
 		create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))

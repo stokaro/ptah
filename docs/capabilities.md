@@ -1557,7 +1557,10 @@ file, exactly as any other command reaching the same URL would.
   trigger created again runs after the others. Where the desired schema states
   the order, as a schema read from `ACTION_ORDER` does, a plan writes `FOLLOWS`
   and creates every later trigger of the group again, in order. The derived
-  rollback does the same for the order before the change.
+  rollback does the same for the order before the change. An SQL schema file
+  states the order of a group it writes `FOLLOWS` or `PRECEDES` in. A trigger
+  follows only a trigger the comparison sees: under `--exclude` or `--include`,
+  the nearest one before it that the selection keeps, or none.
 - **SQL Server subset (#149).**
   `SQLServer2022()` enables generic constraint drops, enforced CHECK
   constraints, foreign keys, XML, and single-statement trigger replacement. It

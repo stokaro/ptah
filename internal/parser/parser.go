@@ -1669,6 +1669,9 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 	if p.current.MatchIdentifierValue("EXECUTE") {
 		return p.parseTriggerExecuteClause(trigger)
 	}
+	if err := p.parseOptionalTriggerOrder(trigger); err != nil {
+		return nil, err
+	}
 
 	body, err := p.collectTriggerBody()
 	if err != nil {
@@ -1979,6 +1982,34 @@ func (p *Parser) parseOptionalTriggerForEach() (string, error) {
 		return "", fmt.Errorf("expected trigger FOR EACH target: %w", err)
 	}
 	return strings.ToUpper(forEach), nil
+}
+
+// parseOptionalTriggerOrder reads MySQL's trigger_order clause, `FOLLOWS name`
+// or `PRECEDES name`, between FOR EACH ROW and the body, on MySQL and MariaDB
+// and in a document read with no dialect. Left in the body, the clause is
+// compared with a body the server reports without it, and the trigger is
+// planned again on every run.
+func (p *Parser) parseOptionalTriggerOrder(trigger *ast.CreateTriggerNode) error {
+	if p.dialect != "" && !p.target.grammar.Routines.TriggerStatementBody {
+		return nil
+	}
+	follows := p.current.MatchIdentifierValue("FOLLOWS")
+	if !follows && !p.current.MatchIdentifierValue("PRECEDES") {
+		return nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	other, err := p.expectIdentifier()
+	if err != nil {
+		return fmt.Errorf("expected the trigger name of the trigger order clause: %w", err)
+	}
+	p.skipWhitespace()
+	if follows {
+		trigger.SetFollows(other)
+		return nil
+	}
+	trigger.SetPrecedes(other)
+	return nil
 }
 
 // collectTriggerBody reads a trigger's body: a BEGIN ... END block, or, on

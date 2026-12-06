@@ -64,3 +64,26 @@ func TestScoped_FollowsTheNearestKeptTrigger(t *testing.T) {
 		})
 	}
 }
+
+// TestSorted_PutsEachTriggerAfterTheOneItFollows sorts triggers read in name
+// order, tr_a, tr_b, tr_c, that run tr_b, tr_c, tr_a, with an unordered
+// group's trigger between them. A script that creates tr_a first is refused,
+// since it names tr_c, which does not exist yet.
+func TestSorted_PutsEachTriggerAfterTheOneItFollows(t *testing.T) {
+	c := qt.New(t)
+	triggers := []schemamodel.Trigger{
+		{Name: "tr_a", Table: "t", Timing: "BEFORE", Event: "INSERT", Follows: "tr_c"},
+		{Name: "tr_u", Table: "u", Timing: "BEFORE", Event: "INSERT"},
+		{Name: "tr_b", Table: "t", Timing: "BEFORE", Event: "INSERT"},
+		{Name: "tr_c", Table: "t", Timing: "BEFORE", Event: "INSERT", Follows: "tr_b"},
+	}
+
+	sorted := triggerorder.Sorted(triggers, strings.ToLower)
+
+	names := make([]string, 0, len(sorted))
+	for _, trigger := range sorted {
+		names = append(names, trigger.Name)
+	}
+	c.Assert(names, qt.DeepEquals, []string{"tr_b", "tr_u", "tr_c", "tr_a"})
+	c.Assert(triggers[0].Name, qt.Equals, "tr_a")
+}

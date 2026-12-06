@@ -194,3 +194,67 @@ func Scoped[T any](all, kept []T, key func(string) string, link func(T) Link, wi
 	}
 	return scoped
 }
+
+// Placed returns triggers with trigger added where a CREATE TRIGGER statement
+// places it on an engine that orders triggers: after the trigger named other
+// where clause is FOLLOWS, before it where clause is PRECEDES, and after every
+// trigger of its group where clause is empty. key folds a trigger or table
+// name the way the target compares it. triggers is not changed.
+//
+// Placed by a clause, every trigger of the group follows the one before it in
+// the order the statements build, so a PRECEDES, or a FOLLOWS naming a
+// trigger another one already follows, states the order the server runs. A
+// group no clause has placed keeps no Follows, as a group with no stated
+// order. A clause naming no trigger of the group places the trigger last and
+// keeps FOLLOWS as written.
+func Placed(triggers []schemamodel.Trigger, trigger schemamodel.Trigger, clause, other string, key func(string) string) []schemamodel.Trigger {
+	placed := append(slices.Clone(triggers), trigger)
+	added := len(triggers)
+	g := groupOf(trigger, key)
+	var members []int
+	stated := false
+	for index, existing := range triggers {
+		if groupOf(existing, key) == g {
+			members = append(members, index)
+			stated = stated || strings.TrimSpace(existing.Follows) != ""
+		}
+	}
+	order := chain(triggers, members, key)
+	position := slices.IndexFunc(order, func(index int) bool { return key(triggers[index].Name) == key(strings.TrimSpace(other)) })
+	switch {
+	case strings.EqualFold(clause, "FOLLOWS") && position >= 0:
+		position++
+	case strings.EqualFold(clause, "PRECEDES") && position >= 0:
+	case strings.EqualFold(clause, "FOLLOWS"):
+		placed[added].Follows = strings.TrimSpace(other)
+		return placed
+	case !stated:
+		return placed
+	default:
+		position = len(order)
+	}
+	order = slices.Insert(order, position, added)
+	for at, index := range order {
+		placed[index].Follows = ""
+		if at > 0 {
+			placed[index].Follows = placed[order[at-1]].Name
+		}
+	}
+	return placed
+}
+
+// Sorted returns triggers with the triggers of each group that states an
+// order moved, within the places the group holds, into that order, so each
+// trigger comes after the one it follows. A script that creates them in this
+// order runs on the server: FOLLOWS naming a trigger created later is refused
+// with Error 3011 on MySQL 26.10. Triggers of a group that states no order
+// keep their places. triggers is not changed.
+func Sorted(triggers []schemamodel.Trigger, key func(string) string) []schemamodel.Trigger {
+	sorted := slices.Clone(triggers)
+	for _, members := range groups(triggers, key) {
+		for at, index := range chain(triggers, members, key) {
+			sorted[members[at]] = triggers[index]
+		}
+	}
+	return sorted
+}
