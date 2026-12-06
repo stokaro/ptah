@@ -46,7 +46,7 @@ func (h *Host) sqlStatementExtension(engine *protocol.Engine) (sqlext.Extension,
 		}
 	}
 	extension.Coverage = func(sqlext.CoverageRequest) (schemaext.Coverage, error) {
-		return h.sqlClaimCoverage(engine.GetId(), extension.Kinds, true)
+		return h.sqlClaimCoverage(engine.GetId(), extension.Kinds, sqlext.Statement)
 	}
 	return extension, true
 }

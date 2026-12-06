@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/sqlext"
 	"ptah.run/internal/tableidentity"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
@@ -52,7 +53,7 @@ func TestSQLStatementCoverageBindsStandaloneObjectsToTheirTarget(t *testing.T) {
 			c := qt.New(t)
 			host := sqlCoverageTarget("other").host
 			kind := schemaext.Kind("example.org/fixture/topic")
-			coverage, err := host.sqlClaimCoverage("fixture", []schemaext.Kind{kind}, true)
+			coverage, err := host.sqlClaimCoverage("fixture", []schemaext.Kind{kind}, sqlext.Statement)
 			c.Assert(err, qt.IsNil)
 			target, err := schemaext.NewTargetSelection(row.target)
 			c.Assert(err, qt.IsNil)

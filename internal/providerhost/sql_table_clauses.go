@@ -45,7 +45,7 @@ func (h *Host) tableClauseExtension(engine *protocol.Engine) (sqlext.Extension, 
 		}
 	}
 	extension.Coverage = func(sqlext.CoverageRequest) (schemaext.Coverage, error) {
-		return h.sqlClaimCoverage(engine.GetId(), extension.Facets, false)
+		return h.sqlClaimCoverage(engine.GetId(), extension.Facets, sqlext.TableOption)
 	}
 	return extension, true
 }
@@ -59,7 +59,7 @@ func tableClausePattern(index int) string {
 // sqlClaimCoverage is the claim a SQL document of engine makes of the
 // models its SQL claims declare: each complete as far as
 // SQL describes the model for every engine of the provider that declares it.
-func (h *Host) sqlClaimCoverage(engine string, kinds []schemaext.Kind, targetScoped bool) (schemaext.Coverage, error) {
+func (h *Host) sqlClaimCoverage(engine string, kinds []schemaext.Kind, site sqlext.Site) (schemaext.Coverage, error) {
 	records := make([]schemaext.KindCoverage, 0, len(kinds))
 	for _, kind := range kinds {
 		contract := h.models[modelKey{kind: kind, representation: schemaext.Desired}]
@@ -68,7 +68,7 @@ func (h *Host) sqlClaimCoverage(engine string, kinds []schemaext.Kind, targetSco
 		}
 		knowledge := h.sourceModelKnowledge(engine, contract, protocol.SourceDocument_SQL)
 		domain := schemaext.GlobalKnowledge(knowledge)
-		if targetScoped {
+		if site == sqlext.Statement {
 			scoped, err := schemaext.NewScopedKnowledge(schemaext.Knowledge{State: schemaext.Uninspected,
 				Reason: "this SQL document declares objects for " + engine}, schemaext.NamespaceKnowledge{
 				Scope: schemaext.NamespaceScope{Targets: []string{engine}, SubjectKinds: []objectidentity.Kind{objectidentity.Kind(kind)},
