@@ -139,8 +139,9 @@ CREATE INDEX "idx_posts_user_id" ON "posts" ("user_id");
 
 // startSurvivor starts a descendant of this helper and returns once the test
 // holds the descendant's lifeline, which the test announces by writing the
-// started file. It waits with no deadline of its own, which a loaded machine
-// could outrun; a survivor that exits before the test holds it is reported.
+// started file. It sets no deadline of its own, because a loaded machine can
+// exceed any fixed one; a survivor that exits before the test holds it is
+// reported.
 func startSurvivor(stdout, stderr *os.File) {
 	child := exec.Command(os.Args[0], "-test.run=TestHelperProcess") // #nosec G204 G702 -- test fixture re-executing this test binary
 	child.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "SCHEMASOURCE_HELPER_MODE=survivor")
