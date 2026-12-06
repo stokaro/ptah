@@ -2186,6 +2186,12 @@ does not come back:
 
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
+- A `NOT DETERMINISTIC` function that held `CONTAINS SQL` or
+  `MODIFIES SQL DATA` comes back `READS SQL DATA`. A server with binary
+  logging and `log_bin_trust_function_creators` off, the defaults of MySQL,
+  refuses the stored pair with error 1418, and the function would be lost
+  (stokaro/ptah#7083). A plan does not create such a function again for its
+  data access alone.
 - The down file writes no `sql_mode`, so the routine runs under the mode of
   the session that runs the down file. A function created without a strict
   mode returns 127 for a `TINYINT` value it cannot hold. Created again under

@@ -1330,7 +1330,7 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		fn.Returns = mysqlroutine.NormalizeType(returns.String)
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
-		fn.DataAccess = mysqlroutine.DataAccessFromCatalog(fn.Volatility, sqlDataAccess)
+		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Kind, fn.Volatility, sqlDataAccess)
 		read.functions = append(read.functions, fn)
 		results = append(results, result)
 	}

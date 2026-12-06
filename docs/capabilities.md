@@ -1197,7 +1197,12 @@ file, exactly as any other command reaching the same URL would.
   `DETERMINISTIC NO SQL` or a procedure's `MODIFIES SQL DATA`, is read into the
   routine's `DataAccess` (the `data_access` annotation attribute) and written
   back beside the deterministic flag, so a routine created again holds the cell
-  it was read from. A `STABLE` routine with a data access other than `NO SQL`,
+  it was read from. A function keeps one only when it is `DETERMINISTIC`:
+  `NOT DETERMINISTIC CONTAINS SQL` and `NOT DETERMINISTIC MODIFIES SQL DATA`
+  are refused with Error 1418 by a server with binary logging and
+  `log_bin_trust_function_creators` off, so such a function is written
+  `READS SQL DATA` and is not planned again for its data access
+  (stokaro/ptah#7083). A `STABLE` routine with a data access other than `NO SQL`,
   and a `VOLATILE` one with `NO SQL`, have no such cell and are refused.
 
   **What cannot be represented is refused, not dropped.** A security mode that

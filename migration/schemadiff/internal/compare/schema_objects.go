@@ -808,8 +808,10 @@ func functionDefinitions(
 	// created again; compared nowhere, a procedure declared MODIFIES SQL DATA
 	// stayed READS SQL DATA, and one created again for another change lost
 	// what the server held.
-	genAccess := strings.Join(strings.Fields(strings.ToUpper(genFunction.DataAccess)), " ")
-	dbAccess := strings.Join(strings.Fields(strings.ToUpper(dbFunction.DataAccess)), " ")
+	// A function that keeps none on the server, because it is not
+	// DETERMINISTIC, compares none on either side ([mysqlroutine.KeptDataAccess]).
+	genAccess := mysqlroutine.KeptDataAccess(genFunction.Kind, genFunction.Volatility, genFunction.DataAccess)
+	dbAccess := mysqlroutine.KeptDataAccess(dbFunction.Kind, dbFunction.Volatility, dbFunction.DataAccess)
 	if genAccess != dbAccess {
 		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
 	}
