@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/tableref"
@@ -38,7 +39,7 @@ func Sequences(
 	diff *difftypes.SchemaDiff,
 	cov Coverage,
 ) {
-	sequencesWithSemantics(desired, database, diff, cov, "", identifier.ForDialect(""))
+	sequencesWithSemantics(desired, database, diff, cov, descriptor.Comparison{}, identifier.ForDialect(""))
 }
 
 // SequencesWithSemantics compares sequence identity using the target
@@ -52,7 +53,23 @@ func SequencesWithSemantics(
 	dialect string,
 	semantics identifier.Semantics,
 ) {
-	sequencesWithSemantics(desired, database, diff, cov, dialect, semantics.Normalize(""))
+	SequencesWithRules(desired, database, diff, cov, dialect, semantics, schemacomparison.Rules{})
+}
+
+// SequencesWithRules compares sequence options under the target's static
+// dialect facts and the comparison rules registered by an external provider.
+func SequencesWithRules(
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	diff *difftypes.SchemaDiff,
+	cov Coverage,
+	dialect string,
+	semantics identifier.Semantics,
+	rules schemacomparison.Rules,
+) {
+	facts := comparisonOf(dialect)
+	facts.SequenceStartIsNextValue = facts.SequenceStartIsNextValue || rules.SequenceStartIsNextValue
+	sequencesWithSemantics(desired, database, diff, cov, facts, semantics.Normalize(""))
 }
 
 func sequencesWithSemantics(
@@ -60,7 +77,7 @@ func sequencesWithSemantics(
 	database *catalog.Database,
 	diff *difftypes.SchemaDiff,
 	cov Coverage,
-	dialect string,
+	facts descriptor.Comparison,
 	semantics identifier.Semantics,
 ) {
 	generatedSequences := make(map[objectIdentity]schemamodel.Sequence, len(desired.Sequences))
@@ -86,7 +103,7 @@ func sequencesWithSemantics(
 			continue
 		}
 		diff.Matched.Sequences++
-		if changes := sequenceChanges(generatedSequence, databaseSequence, comparisonOf(dialect)); len(changes) > 0 {
+		if changes := sequenceChanges(generatedSequence, databaseSequence, facts); len(changes) > 0 {
 			// A declaration cannot name the cache's scope, so the change keeps
 			// the scope the database holds. On CockroachDB a cache set with
 			// CACHE n changes the cache each node keeps, and while the sequence

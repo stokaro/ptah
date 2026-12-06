@@ -56,6 +56,11 @@ type Rules struct {
 	// A schema a read left undescribed is withheld, not added. False leaves
 	// the descriptor's answer in place.
 	Namespaces bool
+	// SequenceStartIsNextValue reports that an inspected sequence's start is
+	// the next value its counter will issue, rather than the START value used
+	// to create it. A counter that has reached the declared start then keeps
+	// the declaration satisfied.
+	SequenceStartIsNextValue bool
 }
 
 // Columns compares the column definitions of one target, and reads back the

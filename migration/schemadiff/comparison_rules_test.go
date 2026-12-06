@@ -122,6 +122,28 @@ func TestCompare_ReachesTheTargetsViewRules(t *testing.T) {
 	}
 }
 
+func TestCompare_ReachesTheTargetsSequenceStartRule(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		rules        schemacomparison.Rules
+		wantModified int
+	}{
+		{name: "next counter value", rules: schemacomparison.Rules{SequenceStartIsNextValue: true}},
+		{name: "creation start", wantModified: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "events", Start: new(int64(1))}}}
+			current := &catalog.Database{Sequences: []catalog.Sequence{{Name: "events", Start: new(int64(2))}}}
+
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "custom", rulesRuntime(test.rules))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.SequencesModified, qt.HasLen, test.wantModified)
+		})
+	}
+}
+
 // literalColumns is a target whose catalog spells every type with a _T
 // suffix and every default as lit(<value>), and which creates every column
 // NOT NULL.
