@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/testutils"
 )
 
 // writeSourceProject writes a project whose ptah.yaml holds config and whose
@@ -66,7 +67,7 @@ func TestMigrateValidate_ProjectConfigSource_FailurePath(t *testing.T) {
 			name:    "--dir over migration.dir",
 			config:  sourceProjectConfig,
 			args:    []string{"--dir", "elsewhere"},
-			wantErr: "migrations directory elsewhere: stat elsewhere: ",
+			wantErr: "migrations directory elsewhere: " + testutils.StatMissingText("elsewhere"),
 		},
 		{
 			name:    "--dir-format over migration.format",
