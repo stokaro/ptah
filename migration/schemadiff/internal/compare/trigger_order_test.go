@@ -55,7 +55,7 @@ func TestTriggersWithDialect_ComparesTheTriggerOrder(t *testing.T) {
 	}{
 		{
 			name: "the same order", dialect: "mysql", body: "SET NEW.n = 2",
-			database: readTriggers("tr_b", "tr_c", "tr_a"), want: map[string]map[string]string{},
+			database: readTriggers("tr_b", "tr_c", "tr_a"), want: make(map[string]map[string]string),
 		},
 		{
 			name: "another order", dialect: "mysql", body: "SET NEW.n = 2",
