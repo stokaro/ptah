@@ -3,6 +3,7 @@ package parser
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -88,7 +89,7 @@ func (p *Parser) readPlainSet() {
 // own assignment only.
 func (p *Parser) readSet(tokens []lexer.Token, text string) {
 	next := p.session
-	saved := map[string]sessionMode{}
+	saved := make(map[string]sessionMode)
 	scope := "SESSION"
 	for _, part := range splitAssignments(tokens) {
 		at, width := assignmentOperator(part)
@@ -112,11 +113,9 @@ func (p *Parser) readSet(tokens []lexer.Token, text string) {
 	}
 	p.session = next
 	if p.savedModes == nil {
-		p.savedModes = map[string]sessionMode{}
+		p.savedModes = make(map[string]sessionMode)
 	}
-	for name, mode := range saved {
-		p.savedModes[name] = mode
-	}
+	maps.Copy(p.savedModes, saved)
 }
 
 // modeOf is the mode a SET value names: a string literal, the session's own
@@ -157,7 +156,7 @@ func splitAssignments(tokens []lexer.Token) [][]lexer.Token {
 
 // assignmentOperator answers where the `=` or `:=` of an assignment is and
 // how many tokens it takes, or -1.
-func assignmentOperator(part []lexer.Token) (int, int) {
+func assignmentOperator(part []lexer.Token) (at, width int) {
 	for i, token := range part {
 		if token.MatchOperatorValue("=") {
 			return i, 1
