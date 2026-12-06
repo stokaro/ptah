@@ -169,11 +169,22 @@ func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
 		if p.isOuterBodyLabel(i) {
 			return i
 		}
-		if p.tokens[i].MatchIdentifierValue("BEGIN") || p.tokens[i].MatchIdentifierValue("RETURN") {
+		if p.tokens[i].MatchIdentifierValue("BEGIN") || p.tokens[i].MatchIdentifierValue("RETURN") || p.isSourceAfterAS(i) {
 			return i
 		}
 	}
 	return -1
+}
+
+// isSourceAfterAS reports whether idx is the AS that introduces the source of
+// a routine in another language: a string, in quotes or dollar quotes, as in
+// LANGUAGE JAVASCRIPT AS $$ return 1; $$. A routine in SQL has no AS.
+func (p mysqlRoutineParser) isSourceAfterAS(idx int) bool {
+	if !p.tokens[idx].MatchIdentifierValue("AS") {
+		return false
+	}
+	sourceIdx := p.nextSignificant(idx + 1)
+	return sourceIdx != -1 && p.tokens[sourceIdx].Type == lexer.TokenString
 }
 
 func (p mysqlRoutineParser) isOuterBodyLabel(idx int) bool {
@@ -320,9 +331,29 @@ func (p mysqlRoutineParser) parseRoutineBody(bodyIdx int) (ast.RoutineBody, erro
 	case p.tokens[bodyIdx].MatchIdentifierValue("RETURN"):
 		bodySQL := strings.TrimSpace(p.rawFragment(p.tokens[bodyIdx].Start, p.statementEndFrom(bodyIdx)))
 		return ast.RoutineBody{SQL: bodySQL}, nil
+	case p.isSourceAfterAS(bodyIdx):
+		return p.parseRoutineSource(bodyIdx)
 	default:
 		return ast.RoutineBody{}, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf("unsupported MySQL routine body"))
 	}
+}
+
+// parseRoutineSource reads the source of a routine in another language, the
+// string after asIdx, as the server stores it: the text between the quotes,
+// with a literal's escapes undone and a dollar-quoted one taken as written.
+// Text after the string is refused, as the server refuses it.
+func (p mysqlRoutineParser) parseRoutineSource(asIdx int) (ast.RoutineBody, error) {
+	sourceIdx := p.nextSignificant(asIdx + 1)
+	source, ok := lexer.StringValue(p.tokens[sourceIdx].Value, dialectlexer.Options(p.dialect))
+	if !ok {
+		return ast.RoutineBody{}, ptaherr.At(p.tokens[sourceIdx].Start, fmt.Errorf("%s is not a string constant the server reads, for a routine source",
+			abbreviatedToken(p.tokens[sourceIdx].Value)))
+	}
+	if after := p.nextSignificant(sourceIdx + 1); after != -1 {
+		return ast.RoutineBody{}, ptaherr.At(p.tokens[after].Start, fmt.Errorf("unexpected %s after the routine source",
+			abbreviatedToken(p.tokens[after].Value)))
+	}
+	return ast.RoutineBody{SQL: source}, nil
 }
 
 func (p mysqlRoutineParser) collectCompoundBodySQL(beginIdx int) (string, error) {

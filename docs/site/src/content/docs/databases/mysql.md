@@ -70,12 +70,13 @@ SQL:
   `language="javascript"` is written as `LANGUAGE JAVASCRIPT AS '<source>'`,
   and MySQL keeps the source as written. The source is a string literal rather
   than the `$$` quotes `SHOW CREATE` prints, because MySQL 8.4 takes `$` for a
-  name character and refuses the quotes. A migration file may hold either
-  spelling: in a `CREATE FUNCTION` or `CREATE PROCEDURE` that names a
-  `LANGUAGE` other than `SQL`, a dollar-quoted string right after `AS` is read
-  as the source, and its `;` ends no statement.
-  MariaDB
-  runs no JavaScript, so such a routine gets a named skip there. MySQL 8.2 and
+  name character and refuses the quotes. A migration file and an SQL schema
+  file may hold either spelling: in a `CREATE FUNCTION` or `CREATE PROCEDURE`
+  that names a `LANGUAGE` other than `SQL`, a dollar-quoted string right after
+  `AS` is read as the source, and its `;` ends no statement. An SQL schema file
+  keeps the source as written, the spaces around it included. MariaDB runs no
+  JavaScript, so such a routine gets a named skip there, and an SQL schema
+  file for MariaDB that holds one is refused by name. MySQL 8.2 and
   later store such a routine; 8.1 refuses it with Error 6001 and 8.0 refuses
   the `LANGUAGE` clause with Error 1064, so a plan for an older server that
   holds one is refused before any statement runs

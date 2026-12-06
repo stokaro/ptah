@@ -92,6 +92,23 @@ func External(language string) bool {
 	return normalized != "" && normalized != Language
 }
 
+// LanguageFromCharacteristics returns the language a routine's
+// characteristics name in a LANGUAGE clause, read as [LanguageFromCatalog]
+// reads the catalog's: [Language] when no clause names one, and an error for
+// a language external leaves out. A characteristic is LANGUAGE and the name,
+// with any comment between them, so the name is its last word. The last
+// clause wins, as the server reads repeated characteristics.
+func LanguageFromCharacteristics(characteristics, external []string) (string, error) {
+	named := ""
+	for _, characteristic := range characteristics {
+		words := strings.Fields(characteristic)
+		if len(words) > 1 && strings.EqualFold(words[0], "LANGUAGE") {
+			named = words[len(words)-1]
+		}
+	}
+	return LanguageFromCatalog(named, external)
+}
+
 // LanguageFromCatalog returns the language of a routine whose
 // information_schema.ROUTINES row reports reported in EXTERNAL_LANGUAGE, in
 // lower case. MySQL reports SQL for a routine in SQL and JAVASCRIPT for one in

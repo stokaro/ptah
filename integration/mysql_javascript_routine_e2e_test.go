@@ -115,6 +115,36 @@ func TestMigrationsDownPlanRecreatesAJavaScriptRoutineE2E(t *testing.T) {
 	c.Assert(scratch.routineSources(c, targetName), qt.Equals, "f_js JAVASCRIPT let y = x; return y + 1;")
 }
 
+// javaScriptRoutineSQL is an SQL schema file holding routines in JavaScript:
+// one source in a string literal and two in dollar quotes, each holding
+// semicolons, with a characteristic before or after the language.
+const javaScriptRoutineSQL = "CREATE TABLE t (id int PRIMARY KEY);\n" +
+	"CREATE FUNCTION f_lit(x INT) RETURNS INT DETERMINISTIC LANGUAGE JAVASCRIPT AS 'let y = x; return y + 1;';\n" +
+	"CREATE FUNCTION f_dq(x INT) RETURNS INT LANGUAGE JAVASCRIPT DETERMINISTIC AS $$ let y = x; return y + 2; $$;\n" +
+	"CREATE PROCEDURE p_js(IN x INT) LANGUAGE JAVASCRIPT AS $js$ let y = x; $js$;\n"
+
+// TestSchemaApplyCreatesAJavaScriptRoutineFromAnSQLFileE2E applies an SQL
+// schema file holding routines in JavaScript and plans it again. The apply
+// creates each routine in JavaScript with its source as the file writes it,
+// spaces included, and the second plan is empty. Kept as text, such a routine
+// refused the whole file.
+func TestSchemaApplyCreatesAJavaScriptRoutineFromAnSQLFileE2E(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
+	name, target := scratch.database(c, "jssql")
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte(javaScriptRoutineSQL), 0o600), qt.IsNil)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+	planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+	c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+	c.Assert(scratch.routineSources(c, name), qt.Equals,
+		"f_dq JAVASCRIPT  let y = x; return y + 2; |f_lit JAVASCRIPT let y = x; return y + 1;|p_js JAVASCRIPT  let y = x; ")
+}
+
 // javaScriptRoutineYAML declares a function written in JavaScript.
 const javaScriptRoutineYAML = `functions:
   f_js:
