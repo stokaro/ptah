@@ -161,17 +161,69 @@ func (p mysqlRoutineParser) matchingParen(openParenIdx int) (int, error) {
 	return -1, fmt.Errorf("unterminated MySQL routine parameter list")
 }
 
+// findRoutineBodyStart returns the index of the token that opens the routine's
+// body, or -1.
+//
+// A procedure's body is the statement after its characteristics: a BEGIN ...
+// END block, a labeled block, the source of a routine in another language, or
+// any one statement. MySQL 26.10 and MariaDB 12.3 accept `CREATE PROCEDURE p()
+// SELECT id FROM t` and store `SELECT id FROM t` as its body, as they store a
+// trigger's single statement. A function's header holds a return type a
+// characteristic word may follow, so its body is found by the word that opens
+// it: BEGIN, RETURN, the AS of a source, or a flow-control statement
+// ([mysqlRoutineParser.opensFlowControl]), whose RETURN is inside it.
+//
+// A body that is a flow-control statement is refused, so the routine is kept
+// as text the schema model refuses by name. Read from its first RETURN, a
+// function's body was cut short. Read whole, it holds semicolons outside a
+// BEGIN ... END block, and the plan that creates it is cut into statements at
+// them: MySQL 26.10 and MariaDB 12.3 refuse the first part with Error 1064.
 func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
+	if p.kind == ast.RoutineKindProcedure {
+		return p.afterCharacteristics(startIdx)
+	}
 	for i := startIdx; i < len(p.tokens); i++ {
 		if p.tokens[i].Type != lexer.TokenIdentifier {
 			continue
 		}
-		if p.isOuterBodyLabel(i) {
+		if p.isOuterBodyLabel(i) || p.opensFlowControl(i) {
 			return i
 		}
 		if p.tokens[i].MatchIdentifierValue("BEGIN") || p.tokens[i].MatchIdentifierValue("RETURN") || p.isSourceAfterAS(i) {
 			return i
 		}
+	}
+	return -1
+}
+
+// opensFlowControl reports whether idx opens a flow-control statement, IF,
+// CASE, LOOP, WHILE or REPEAT, or the label of one, which a routine's body may
+// be without BEGIN ... END. MySQL 26.10 stores `IF x > 0 THEN RETURN 1; ELSE
+// RETURN 0; END IF` as the body of a function so written. An IF that is a
+// call, IF(a, b, c), opens no statement.
+func (p mysqlRoutineParser) opensFlowControl(idx int) bool {
+	if colonIdx := p.nextSignificant(idx + 1); colonIdx != -1 && p.tokens[colonIdx].MatchOperatorValue(":") {
+		next := p.nextSignificant(colonIdx + 1)
+		return next != -1 && slices.ContainsFunc([]string{"LOOP", "WHILE", "REPEAT"}, p.tokens[next].MatchIdentifierValue)
+	}
+	switch {
+	case p.tokens[idx].MatchIdentifierValue("IF"):
+		return !p.isScalarIF(idx)
+	default:
+		return slices.ContainsFunc([]string{"CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue)
+	}
+}
+
+// afterCharacteristics returns the index of the first significant token from
+// startIdx on that is not part of a routine characteristic, or -1 where none
+// follows them.
+func (p mysqlRoutineParser) afterCharacteristics(startIdx int) int {
+	end := len(p.tokens) - 1
+	for i := p.nextSignificant(startIdx); i != -1; i = p.nextSignificant(i) {
+		if !isMySQLRoutineCharacteristicStart(p.tokens[i]) {
+			return i
+		}
+		i = p.routineCharacteristicEnd(i, end)
 	}
 	return -1
 }
@@ -333,6 +385,11 @@ func (p mysqlRoutineParser) parseRoutineBody(bodyIdx int) (ast.RoutineBody, erro
 		return ast.RoutineBody{SQL: bodySQL}, nil
 	case p.isSourceAfterAS(bodyIdx):
 		return p.parseRoutineSource(bodyIdx)
+	case p.opensFlowControl(bodyIdx):
+		return ast.RoutineBody{}, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf(
+			"a %s body that is a %s statement without BEGIN ... END is not read", p.kind, strings.ToUpper(p.tokens[bodyIdx].Value)))
+	case p.kind == ast.RoutineKindProcedure:
+		return ast.RoutineBody{SQL: strings.TrimSpace(p.input[p.tokens[bodyIdx].Start:])}, nil
 	default:
 		return ast.RoutineBody{}, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf("unsupported MySQL routine body"))
 	}
@@ -539,7 +596,9 @@ func Collect(p routineext.Cursor, statementStart int) (string, error) {
 			return "", err
 		}
 
-		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 {
+		// A CASE statement holds semicolons before its END CASE, as a block
+		// does; a CASE expression holds none.
+		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 && caseDepth == 0 {
 			sql := p.Fragment(statementStart, p.Current().Start)
 			p.Advance()
 			return sql, nil

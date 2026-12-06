@@ -1334,21 +1334,28 @@ CREATE TABLE "pets" (
   desired schema:
 
   ```sql
-  CREATE PROCEDURE bump() SET @counter = @counter + 1;
+  DELIMITER //
+  CREATE PROCEDURE bump(n int) IF n > 0 THEN SET @counter = @counter + n; END IF//
+  DELIMITER ;
   ```
 
   ```text
   the schema model has no place for this statement: a mysql procedure whose
   body was kept as text rather than parsed, so nothing here can compare it:
-  CREATE PROCEDURE bump() SET @counter = @counter + 1
+  CREATE PROCEDURE bump(n int) IF n > 0 THEN SET @counter = @counter + n; END IF
   ```
 
-  Write the body in a form Ptah reads — a `BEGIN ... END` block, a
-  `RETURN`, or on MySQL the source of a routine in JavaScript after
-  `LANGUAGE JAVASCRIPT ... AS` — or keep the routine out of the desired schema
-  and manage it separately. Carried silently, the routine would be missing from the desired
-  schema: a comparison against a database that has it reports no difference,
-  and a migration against one that does not plans it out of existence.
+  MySQL and MariaDB accept a body that is one `IF`, `CASE`, `LOOP`, `WHILE`
+  or `REPEAT` statement, but its semicolons sit outside a `BEGIN ... END`
+  block, and a plan that created the routine would be cut into statements at
+  them. Write the body in a form Ptah reads — a `BEGIN ... END` block, a
+  `RETURN`, any other single statement of a procedure, as in
+  `CREATE PROCEDURE p() SELECT id FROM t`, or on MySQL the source of a routine
+  in JavaScript after `LANGUAGE JAVASCRIPT ... AS` — or keep the routine out of
+  the desired schema and manage it separately. Carried silently, the routine
+  would be missing from the desired schema: a comparison against a database
+  that has it reports no difference, and a migration against one that does not
+  plans it out of existence.
 
 - A constraint name on `NOT NULL` is carried where the target **persists** it.
   The distinction is not whether the syntax parses: PostgreSQL 17 accepts

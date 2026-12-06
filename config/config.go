@@ -92,11 +92,14 @@ type CompareOptions struct {
 	// refuses no change of definer. Leave it false for a read of the target.
 	ReplayedCurrent bool
 
-	// PlansForConnectedServer says the plan this comparison feeds runs now, on
-	// the server the database-aware comparison reads, rather than from a
-	// migration file or a saved plan on a server nobody knows yet. Only then
-	// does the comparison read what that server accepts as well as what it
-	// holds.
+	// PlansForConnectedServer says the comparison answers for the server the
+	// database-aware comparison reads: the plan it feeds runs now, on that
+	// server, or its differences are reported as that server's, rather than
+	// written to a migration file or a saved plan for a server nobody knows
+	// yet. Only then does the comparison read what that server accepts as
+	// well as what it holds. `ptah schema apply`, `ptah schema compare` and
+	// `ptah schema drift` set it, so the three find the same differences on
+	// one server.
 	//
 	// It decides one comparison: a MySQL-family NOT DETERMINISTIC function
 	// with CONTAINS SQL or MODIFIES SQL DATA, which a server with binary

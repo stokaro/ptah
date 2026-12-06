@@ -269,6 +269,10 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	}
 	compareOpts := config.DefaultCompareOptions()
 	compareOpts.IgnoredExtensions = append(compareOpts.IgnoredExtensions, opts.IgnoredExtensions...)
+	// Every caller reports on the connected server, so the comparison reads
+	// what that server accepts, as `schema apply` does; see
+	// [config.CompareOptions.PlansForConnectedServer].
+	compareOpts.PlansForConnectedServer = true
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
 		conn,

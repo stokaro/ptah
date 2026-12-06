@@ -2347,7 +2347,7 @@ func TestParser_ParseMariaDBDialectDefinerRoutineHardening(t *testing.T) {
 func TestParser_ParseMySQLDialectUnsupportedRoutineBodyAsOpaqueRoutine(t *testing.T) {
 	c := qt.New(t)
 
-	sql := "CREATE PROCEDURE p1() SELECT 1;"
+	sql := "CREATE FUNCTION f1() RETURNS int DETERMINISTIC SET @x = 1;"
 	p := parser.NewParser(sql, parser.WithDialect(platform.MySQL))
 
 	statements, err := p.Parse()
@@ -2357,8 +2357,8 @@ func TestParser_ParseMySQLDialectUnsupportedRoutineBodyAsOpaqueRoutine(t *testin
 	routine, ok := statements.Statements[0].(*ast.OpaqueRoutineNode)
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(routine.Dialect, qt.Equals, platform.MySQL)
-	c.Assert(routine.Kind, qt.Equals, ast.RoutineKindProcedure)
-	c.Assert(routine.SQL, qt.Equals, "CREATE PROCEDURE p1() SELECT 1")
+	c.Assert(routine.Kind, qt.Equals, ast.RoutineKindFunction)
+	c.Assert(routine.SQL, qt.Equals, "CREATE FUNCTION f1() RETURNS int DETERMINISTIC SET @x = 1")
 }
 
 func TestParser_ParseCreateTrigger(t *testing.T) {
