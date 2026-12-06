@@ -1,7 +1,12 @@
 // Package oraclecompile finds out whether an Oracle statement that creates a
 // stored PL/SQL unit left that unit uncompiled, and turns that state into an
-// error. The Oracle writer calls it after each statement it executes, so
-// `schema apply` and `migrations up` both fail where a unit does not compile.
+// error. The Oracle writer calls [Check] after each statement it executes.
+// Inside a run, an apply or one migration file, it records an INVALID unit in
+// a [Pending] instead of failing, and the run settles it after its last
+// statement: [Pending.Settle] compiles each unit the catalog still holds
+// INVALID and fails on the ones that still do not compile. So `schema apply`
+// and `migrations up` fail where a unit does not compile, and succeed where a
+// routine was created before the routine it calls.
 //
 // Oracle accepts CREATE OR REPLACE FUNCTION for a body that does not compile.
 // It stores the unit INVALID and answers success with compilation errors, which
@@ -14,8 +19,11 @@ package oraclecompile
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
@@ -244,25 +252,217 @@ func Check(ctx context.Context, db Queryer, statement string) error {
 	if !ok {
 		return nil
 	}
+	found, err := readErrors(ctx, db, unit)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return &UnitError{Unit: unit, Errors: found}
+}
+
+// readErrors reads the first compilation errors the server recorded for unit.
+func readErrors(ctx context.Context, db Queryer, unit Unit) ([]CompileError, error) {
 	query, args := ErrorsQuery(unit)
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("read the compilation errors of %s: %w", unit, err)
+		return nil, fmt.Errorf("read the compilation errors of %s: %w", unit, err)
 	}
 	defer rows.Close()
 	var found []CompileError
 	for rows.Next() {
 		var compileError CompileError
 		if err := rows.Scan(&compileError.Line, &compileError.Position, &compileError.Text); err != nil {
-			return fmt.Errorf("read the compilation errors of %s: %w", unit, err)
+			return nil, fmt.Errorf("read the compilation errors of %s: %w", unit, err)
 		}
 		found = append(found, compileError)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read the compilation errors of %s: %w", unit, err)
+		return nil, fmt.Errorf("read the compilation errors of %s: %w", unit, err)
 	}
-	if len(found) == 0 {
-		return nil
+	return found, nil
+}
+
+// Session is the part of a database session [Pending] uses.
+type Session interface {
+	Queryer
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// Pending holds the units the statements of one run left INVALID on one
+// session, for [Pending.Settle] to judge once the run has sent its last
+// statement.
+//
+// Oracle stores a routine that calls a routine not created yet INVALID, with
+// PLS-00201 in ALL_ERRORS, and compiles it again on its first call. Measured on
+// Oracle 23.26.3, a function created before the function it calls answers
+// that call once both exist, and both read VALID afterward. Judged when its
+// statement returns, such a unit fails a run that ends valid; judged at the
+// end, it fails only when it still does not compile.
+//
+// A Pending is safe for concurrent use.
+type Pending struct {
+	db    Session
+	mu    sync.Mutex
+	units []pendingUnit
+}
+
+// pendingUnit is a unit as its statement wrote it, which is how an error names
+// it, and as the catalog stores it, with the schema it was created in.
+type pendingUnit struct {
+	written Unit
+	stored  Unit
+}
+
+// NewPending returns an empty Pending that settles its units on db.
+func NewPending(db Session) *Pending {
+	return &Pending{db: db}
+}
+
+// Add records unit for [Pending.Settle]. An unqualified unit is recorded under
+// the session's current schema, read now: a later statement of the run may
+// change the current schema, and the unit stays where the server created it.
+func (p *Pending) Add(ctx context.Context, unit Unit) error {
+	entry := pendingUnit{written: unit, stored: unit}
+	if unit.Schema == "" {
+		schema, err := p.currentSchema(ctx)
+		if err != nil {
+			return fmt.Errorf("read the schema %s was created in: %w", unit, err)
+		}
+		entry.stored.Schema = schema
 	}
-	return &UnitError{Unit: unit, Errors: found}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.ContainsFunc(p.units, func(recorded pendingUnit) bool { return recorded.stored == entry.stored }) {
+		p.units = append(p.units, entry)
+	}
+	return nil
+}
+
+// Settle compiles each recorded unit the catalog still holds INVALID, with
+// [CompileStatement], and returns a [*UnitError] for each one that still has
+// compilation errors, joined. A unit a later statement dropped, or one that
+// compiled on a call, is left alone. Units are compiled in the order they were
+// recorded, in passes, until a pass validates none: a unit may call another
+// recorded unit, which compiles in a later pass.
+func (p *Pending) Settle(ctx context.Context) error {
+	p.mu.Lock()
+	units := slices.Clone(p.units)
+	p.mu.Unlock()
+	invalid, err := p.invalid(ctx, units)
+	if err != nil {
+		return err
+	}
+	compileFailures := make(map[Unit]error)
+	for len(invalid) > 0 {
+		for _, unit := range invalid {
+			// The server answers a unit that still does not compile with
+			// success or with an error, and its catalog is the verdict either
+			// way; the error is kept for a unit the catalog gives no reason for.
+			if _, err := p.db.ExecContext(ctx, CompileStatement(unit.stored)); err != nil {
+				if ctx.Err() != nil {
+					return fmt.Errorf("compile %s: %w", unit.written, err)
+				}
+				compileFailures[unit.stored] = err
+			}
+		}
+		still, err := p.invalid(ctx, invalid)
+		if err != nil {
+			return err
+		}
+		if len(still) == len(invalid) {
+			break
+		}
+		invalid = still
+	}
+	var failures []error
+	for _, unit := range invalid {
+		found, err := readErrors(ctx, p.db, unit.stored)
+		if err != nil {
+			return err
+		}
+		if compileFailure := compileFailures[unit.stored]; len(found) == 0 && compileFailure != nil {
+			failures = append(failures, fmt.Errorf("%s is INVALID and does not compile: %w", unit.written, compileFailure))
+			continue
+		}
+		failures = append(failures, &UnitError{Unit: unit.written, Errors: found})
+	}
+	return errors.Join(failures...)
+}
+
+// invalid returns the units of units the catalog holds INVALID, in order.
+func (p *Pending) invalid(ctx context.Context, units []pendingUnit) ([]pendingUnit, error) {
+	var invalid []pendingUnit
+	for _, unit := range units {
+		query, args := StatusQuery(unit.stored)
+		rows, err := p.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("read the status of %s: %w", unit.written, err)
+		}
+		status, err := scanStatus(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read the status of %s: %w", unit.written, err)
+		}
+		if status == "INVALID" {
+			invalid = append(invalid, unit)
+		}
+	}
+	return invalid, nil
+}
+
+// scanStatus reads the one status rows holds, or "" when it holds none, and
+// closes rows.
+func scanStatus(rows *sql.Rows) (string, error) {
+	defer rows.Close()
+	var status string
+	for rows.Next() {
+		if err := rows.Scan(&status); err != nil {
+			return "", err
+		}
+	}
+	return status, rows.Err()
+}
+
+func (p *Pending) currentSchema(ctx context.Context) (string, error) {
+	rows, err := p.db.QueryContext(ctx, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM dual")
+	if err != nil {
+		return "", err
+	}
+	return scanStatus(rows)
+}
+
+// StatusQuery returns the query that reads the status ALL_OBJECTS holds for
+// unit, VALID or INVALID, with its arguments. It returns no row for a unit
+// that does not exist. unit names its schema.
+func StatusQuery(unit Unit) (string, []any) {
+	return "SELECT status FROM all_objects WHERE owner = :1 AND object_name = :2 AND object_type = :3",
+		[]any{unit.Schema, unit.Name, unit.Kind}
+}
+
+// CompileStatement returns the ALTER statement that compiles unit again with
+// the compiler settings it was stored with: COMPILE BODY for a package or
+// type body, and COMPILE alone for a view, which has no such settings.
+func CompileStatement(unit Unit) string {
+	name := quotedName(unit.Schema, unit.Name)
+	switch unit.Kind {
+	case "PACKAGE BODY":
+		return "ALTER PACKAGE " + name + " COMPILE BODY REUSE SETTINGS"
+	case "TYPE BODY":
+		return "ALTER TYPE " + name + " COMPILE BODY REUSE SETTINGS"
+	case "VIEW":
+		return "ALTER VIEW " + name + " COMPILE"
+	default:
+		return "ALTER " + unit.Kind + " " + name + " COMPILE REUSE SETTINGS"
+	}
+}
+
+// quotedName writes a stored name, qualified when schema is not empty, in
+// double quotes, so the server reads it back as stored.
+func quotedName(schema, name string) string {
+	quote := func(part string) string { return `"` + strings.ReplaceAll(part, `"`, `""`) + `"` }
+	if schema == "" {
+		return quote(name)
+	}
+	return quote(schema) + "." + quote(name)
 }

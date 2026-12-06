@@ -27,3 +27,15 @@ func TestMySQLQuoting_IsMySQLsLexerMode(t *testing.T) {
 
 	c.Assert(mysqlQuoting, qt.DeepEquals, dialectlexer.Options(platform.MySQL))
 }
+
+func TestOracleQuoting_IsOraclesLexerMode(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(oracleQuoting, qt.DeepEquals, dialectlexer.Options(platform.Oracle))
+}
+
+func TestSQLServerQuoting_IsSQLServersLexerMode(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(sqlServerQuoting, qt.DeepEquals, dialectlexer.Options(platform.SQLServer))
+}

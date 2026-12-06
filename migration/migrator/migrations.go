@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/deferral"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/lexer"
@@ -1082,24 +1083,33 @@ func (m *Migration) replayInExecutionMode(
 	return nil
 }
 
+// executeUp runs the up body as one run of statements: a statement whose
+// outcome a later statement of the file settles is judged after the last one,
+// before the caller records the revision (see internal/deferral).
 func (m *Migration) executeUp(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrationExecutionMode) error {
 	if m.upTxModeErr != nil {
 		return m.upTxModeErr
 	}
-	if m.upSQLFunc != nil {
-		return onlineAlterRefusal(m.versionText(), m.upSQLFunc(ctx, conn, mode))
-	}
-	return onlineAlterRefusal(m.versionText(), m.Up(ctx, conn))
+	return deferral.Within(ctx, func(ctx context.Context) error {
+		if m.upSQLFunc != nil {
+			return onlineAlterRefusal(m.versionText(), m.upSQLFunc(ctx, conn, mode))
+		}
+		return onlineAlterRefusal(m.versionText(), m.Up(ctx, conn))
+	})
 }
 
+// executeDown runs the down body as one run of statements, as [Migration.executeUp]
+// runs the up body.
 func (m *Migration) executeDown(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrationExecutionMode) error {
 	if m.downTxModeErr != nil {
 		return m.downTxModeErr
 	}
-	if m.downSQLFunc != nil {
-		return onlineAlterRefusal(m.versionText(), m.downSQLFunc(ctx, conn, mode))
-	}
-	return onlineAlterRefusal(m.versionText(), m.Down(ctx, conn))
+	return deferral.Within(ctx, func(ctx context.Context) error {
+		if m.downSQLFunc != nil {
+			return onlineAlterRefusal(m.versionText(), m.downSQLFunc(ctx, conn, mode))
+		}
+		return onlineAlterRefusal(m.versionText(), m.Down(ctx, conn))
+	})
 }
 
 // refuseInsideTransaction is the check that refuses the file of direction

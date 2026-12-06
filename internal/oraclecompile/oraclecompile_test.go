@@ -144,3 +144,43 @@ func TestUnitError_NamesTheUnitAndEachError(t *testing.T) {
 		"  line 1, column 21: PLS-00201: identifier 'ODCINUMBERLIST' must be declared\n"+
 		"  line 0, column 0: PL/SQL: Compilation unit analysis terminated")
 }
+
+func TestCompileStatement_CompilesEachUnitKindWithItsStoredSettings(t *testing.T) {
+	tests := []struct {
+		unit oraclecompile.Unit
+		want string
+	}{
+		{unit: oraclecompile.Unit{Kind: "FUNCTION", Schema: "APP", Name: "A_CALLER"},
+			want: `ALTER FUNCTION "APP"."A_CALLER" COMPILE REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "PROCEDURE", Schema: "App", Name: `a"b`},
+			want: `ALTER PROCEDURE "App"."a""b" COMPILE REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "PACKAGE", Schema: "APP", Name: "PKG"},
+			want: `ALTER PACKAGE "APP"."PKG" COMPILE REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "PACKAGE BODY", Schema: "APP", Name: "PKG"},
+			want: `ALTER PACKAGE "APP"."PKG" COMPILE BODY REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "TYPE BODY", Schema: "APP", Name: "POINT"},
+			want: `ALTER TYPE "APP"."POINT" COMPILE BODY REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "TRIGGER", Schema: "APP", Name: "T_BI"},
+			want: `ALTER TRIGGER "APP"."T_BI" COMPILE REUSE SETTINGS`},
+		{unit: oraclecompile.Unit{Kind: "VIEW", Schema: "APP", Name: "V"},
+			want: `ALTER VIEW "APP"."V" COMPILE`},
+		{unit: oraclecompile.Unit{Kind: "FUNCTION", Name: "F"},
+			want: `ALTER FUNCTION "F" COMPILE REUSE SETTINGS`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.unit.String(), func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(oraclecompile.CompileStatement(tc.unit), qt.Equals, tc.want)
+		})
+	}
+}
+
+func TestStatusQuery_ReadsTheUnitByOwnerNameAndKind(t *testing.T) {
+	c := qt.New(t)
+
+	query, args := oraclecompile.StatusQuery(oraclecompile.Unit{Kind: "PACKAGE BODY", Schema: "APP", Name: "PKG"})
+
+	c.Assert(query, qt.Equals, "SELECT status FROM all_objects WHERE owner = :1 AND object_name = :2 AND object_type = :3")
+	c.Assert(args, qt.DeepEquals, []any{"APP", "PKG", "PACKAGE BODY"})
+}

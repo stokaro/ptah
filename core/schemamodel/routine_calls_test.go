@@ -44,10 +44,10 @@ func TestFinalize_OrdersACalleeFirstWhenItNamesItsCallerOnlyInText(t *testing.T)
 	}
 }
 
-// A call after a string or a comment that one engine family closes early and
-// the other keeps open is still a call. The body is read both ways and a call
-// either reading finds counts, so neither family's reading can hide it.
-func TestFinalize_FindsACallEitherEngineFamilyReadsAsCode(t *testing.T) {
+// A call after a string or a comment that one engine closes early and another
+// keeps open is still a call. The body is read each engine's way and a call
+// any reading finds counts, so no one reading can hide it.
+func TestFinalize_FindsACallAnyEngineReadsAsCode(t *testing.T) {
 	tests := []struct {
 		name       string
 		callerBody string
@@ -59,6 +59,14 @@ func TestFinalize_FindsACallEitherEngineFamilyReadsAsCode(t *testing.T) {
 		{
 			name:       "MySQL ends the comment at the first */",
 			callerBody: "SELECT 1 /* outer /* inner */ + callee() */",
+		},
+		{
+			name:       "Oracle ends a q-quoted string at its delimiter",
+			callerBody: "SELECT q'[it's]' || callee() FROM dual",
+		},
+		{
+			name:       "SQL Server reads a quote inside a bracketed name as a character",
+			callerBody: "SELECT [it's], callee()",
 		},
 	}
 	for _, tc := range tests {

@@ -726,13 +726,21 @@ granting them again. Explicit changes to privileges still apply.
 
 Oracle stores a function, procedure, package, package body, type, type body,
 trigger or `FORCE` view whose text does not compile, marks it `INVALID`, and
-answers the `CREATE` with success; the driver reports no error. So after each
-such `CREATE`, `schema apply` and `migrations up` read the errors the server
-recorded for the unit in `ALL_ERRORS` and fail, naming the unit and its first
-five errors with their line and column. The unit stays in the schema,
-`INVALID`, because Oracle commits DDL and nothing can undo the statement. Two
-standalone functions that call each other cannot both compile this way: on
-Oracle 23.26 both stay `INVALID`, so such a pair belongs in a package.
+answers the `CREATE` with success; the driver reports no error. A unit may be
+`INVALID` only until a later statement runs: a routine created before the
+routine it calls compiles once the callee exists. So `schema apply` and
+`migrations up` judge such a unit at the end of the run, after the last
+statement of the apply or of each migration file and before the revision is
+recorded. Each unit that is still `INVALID` is compiled again with `ALTER ...
+COMPILE`, and the run fails on a unit that still does not compile, naming it
+and its first five errors from `ALL_ERRORS` with their line and column.
+
+The unit stays in the schema, `INVALID`, because Oracle commits DDL and nothing
+can undo the statement. `schema apply` also creates a routine after the
+routines its code names, and since PL/SQL calls a routine with no arguments
+without parentheses, a bare name counts. Two standalone functions that call
+each other cannot both compile: on Oracle 23.26 both stay `INVALID` after a
+compile, so such a pair belongs in a package.
 
 The semicolon that closes a PL/SQL block belongs to the block, not the client,
 so Oracle's own tooling ends one with a `/` on the next line.
