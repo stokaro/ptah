@@ -869,8 +869,9 @@ is refused before the plan returns SQL.
 A SQL Server script runs in batches, and `GO` on a line of its own ends one.
 The body of a trigger, a procedure or a function runs to the end of its batch,
 and `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` and `VIEW` must each open a
-batch. Ptah runs every statement as a batch of its own, and every SQL Server
-script it writes says so with a `GO` after each statement: `ptah db read`,
+batch. Ptah runs a statement as a batch of its own unless it needs the rest
+of its batch (see below), and every SQL Server script it writes ends each
+statement with a `GO`: `ptah db read`,
 `ptah schema inspect --format sql`, `ptah schema render`, `ptah migrations
 generate`, and the `sql` helper of `ptah-compat migrate diff` and
 `ptah-compat schema inspect`. Such a script runs the same way in `sqlcmd` and
