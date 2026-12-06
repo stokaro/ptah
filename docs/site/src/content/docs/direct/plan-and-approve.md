@@ -504,15 +504,16 @@ numbers or times, is refused before any row is read, whether it fits or not. On
 PostgreSQL this covers any type whose name is neither one of PostgreSQL's own nor a
 domain whose base type Ptah knows: a name such as `number` or `datetime` is not read as
 Oracle's or MySQL's type of that name, and a quoted `"float"` names a type of the
-user's, while `"numeric"` and `"float8"` are PostgreSQL's types. A domain whose base
-type neither the database nor the declared schema holds, such as one in a schema the
-apply does not read, is refused the same way. So is a domain named without its schema
-where the search path cannot say which one the server finds: the first schema of the
-path that holds the name is the one the server converts into, and a schema before it
-that the apply did not read may hold a type of that name. MySQL's `FLOAT(M,D)`,
+user's, while `"numeric"` and `"float8"` are PostgreSQL's types. MySQL's `FLOAT(M,D)`,
 `DOUBLE(M,D)` and `REAL(M,D)` round a value on every write, and no `CAST` reads them,
 so a conversion to one is refused too, unless it keeps every value. Declare a type Ptah
 reads, or ask for the change with `--allow-value-rounding`.
+
+A domain whose base type neither the database nor the declared schema holds, such as
+one in a schema the apply does not read, is refused the same way. So is a domain named
+without its schema where the search path cannot say which one the server finds: the
+server converts into the first schema of the path that holds the name, and a schema
+before it that the apply did not read may hold a type of that name.
 
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
 saved plan against the database, and again after the confirmation prompt, since a row
