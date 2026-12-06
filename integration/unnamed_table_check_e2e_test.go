@@ -7,7 +7,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -66,18 +65,7 @@ func TestApplyConvergesOnUnnamedTableChecksE2E(t *testing.T) {
 			c.Assert(second.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 			c.Assert(third.ExitCode, qt.Equals, 0, historyComment(third))
 			c.Assert(third.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
-			c.Assert(countHeldChecks(c, database, row.count), qt.Equals, 2)
+			c.Assert(readInt(c, database, row.count), qt.Equals, 2)
 		})
 	}
-}
-
-// countHeldChecks runs query, which counts the CHECKs of readings, on database.
-func countHeldChecks(c *qt.C, database, query string) int {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), database)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	var count int
-	c.Assert(conn.QueryRowContext(c.Context(), query).Scan(&count), qt.IsNil)
-	return count
 }
