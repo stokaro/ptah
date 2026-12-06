@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/internal/lexer"
@@ -292,8 +293,7 @@ func holdsComma(tokens []lexer.Token, open, closing int) bool {
 // k: a name the query spells anywhere but in the expression it names is
 // kept.
 func derivedColumnNames(body string, tokens []lexer.Token, index int) (string, bool) {
-	if !isOperator(tokens, index, "(") || !isWord(tokens, index+1, "select", "with", "values", "table") ||
-		!isWord(tokens, index-1, "from", "join") && !(isOperator(tokens, index-1, ",") && joinsRelations(tokens, index-1)) {
+	if !isOperator(tokens, index, "(") || !isWord(tokens, index+1, "select", "with", "values", "table") || !followsFrom(tokens, index) {
 		return body, false
 	}
 	closing := matchingParenthesis(tokens, index)
@@ -316,6 +316,13 @@ func derivedColumnNames(body string, tokens []lexer.Token, index int) (string, b
 		}
 	}
 	return body, false
+}
+
+// followsFrom reports whether the relation that starts at index is one of a
+// FROM clause: FROM or JOIN comes right before it, or a comma that separates
+// two relations.
+func followsFrom(tokens []lexer.Token, index int) bool {
+	return isWord(tokens, index-1, "from", "join") || isOperator(tokens, index-1, ",") && joinsRelations(tokens, index-1)
 }
 
 // itemName is the alias that ends the select-list expression that starts at
@@ -415,53 +422,79 @@ func namedWindowInline(body string, tokens []lexer.Token, index int) (string, bo
 	if low < 0 {
 		return body, false
 	}
-	windows := map[string]string{}
-	var firstWords []string
-	end := index + 1
-	for {
-		if !isName(tokens, end) || !isWord(tokens, end+1, "as") || !isOperator(tokens, end+2, "(") {
-			return body, false
-		}
-		closing := matchingParenthesis(tokens, end+2)
-		if closing < 0 || closing >= high {
-			return body, false
-		}
-		windows[strings.ToLower(tokens[end].Value)] = strings.TrimSpace(body[tokens[end+2].End:tokens[closing].Start])
-		if closing > end+3 {
-			firstWords = append(firstWords, strings.ToLower(tokens[end+3].Value))
-		}
-		end = closing + 1
-		if !isOperator(tokens, end, ",") {
-			break
-		}
-		end++
-	}
-	for _, word := range firstWords {
-		if _, refers := windows[word]; refers {
-			return body, false
-		}
+	windows, end, ok := namedWindows(body, tokens, index+1, high)
+	if !ok {
+		return body, false
 	}
 	edits := []bodyEdit{{start: tokens[index].Start, end: endOfClause(tokens, end, body), text: ""}}
 	for i := low; i < index; i++ {
-		if !isWord(tokens, i, "over") {
-			continue
+		edit, reads, known := windowRead(tokens, i, windows)
+		if !known {
+			return body, false
 		}
-		switch {
-		case isName(tokens, i+1):
-			spec, ok := windows[strings.ToLower(tokens[i+1].Value)]
-			if !ok {
-				return body, false
-			}
-			edits = append(edits, bodyEdit{start: tokens[i+1].Start, end: tokens[i+1].End, text: "(" + spec + ")"})
-		case isOperator(tokens, i+1, "(") && isName(tokens, i+2) && !isWord(tokens, i+2, "partition", "order", "rows", "range", "groups"):
-			spec, ok := windows[strings.ToLower(tokens[i+2].Value)]
-			if !ok {
-				return body, false
-			}
-			edits = append(edits, bodyEdit{start: tokens[i+2].Start, end: tokens[i+2].End, text: spec})
+		if reads {
+			edits = append(edits, edit)
 		}
 	}
 	return applyEdits(body, edits), true
+}
+
+// namedWindows reads the definitions of a WINDOW clause from index, each a
+// name, AS and a window in parentheses, separated by commas, and answers
+// each window by its name in lower case, the index after the clause, and
+// false where the clause reads otherwise, ends after high, or a window reads
+// another window of the clause.
+func namedWindows(body string, tokens []lexer.Token, index, high int) (map[string]string, int, bool) {
+	windows := make(map[string]string)
+	var firstWords []string
+	for {
+		if !isName(tokens, index) || !isWord(tokens, index+1, "as") || !isOperator(tokens, index+2, "(") {
+			return nil, 0, false
+		}
+		closing := matchingParenthesis(tokens, index+2)
+		if closing < 0 || closing >= high {
+			return nil, 0, false
+		}
+		windows[strings.ToLower(tokens[index].Value)] = strings.TrimSpace(body[tokens[index+2].End:tokens[closing].Start])
+		if closing > index+3 {
+			firstWords = append(firstWords, strings.ToLower(tokens[index+3].Value))
+		}
+		index = closing + 1
+		if !isOperator(tokens, index, ",") {
+			break
+		}
+		index++
+	}
+	for _, word := range firstWords {
+		if _, refers := windows[word]; refers {
+			return nil, 0, false
+		}
+	}
+	return windows, index, true
+}
+
+// windowRead answers the edit that writes the window an OVER at index reads
+// by name as the window itself, and whether it reads one by name. It answers
+// false for known where the name is none of windows.
+func windowRead(tokens []lexer.Token, index int, windows map[string]string) (edit bodyEdit, reads, known bool) {
+	if !isWord(tokens, index, "over") {
+		return bodyEdit{}, false, true
+	}
+	name, text := index+1, "(%s)"
+	if isOperator(tokens, index+1, "(") {
+		name, text = index+2, "%s"
+		if isWord(tokens, name, "partition", "order", "rows", "range", "groups") {
+			return bodyEdit{}, false, true
+		}
+	}
+	if !isName(tokens, name) {
+		return bodyEdit{}, false, true
+	}
+	spec, ok := windows[strings.ToLower(tokens[name].Value)]
+	if !ok {
+		return bodyEdit{}, false, false
+	}
+	return bodyEdit{start: tokens[name].Start, end: tokens[name].End, text: fmt.Sprintf(text, spec)}, true, true
 }
 
 // endOfClause is the offset in body where the clause that ends before the
