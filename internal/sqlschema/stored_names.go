@@ -201,12 +201,12 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
 //     Under Latin1_General_CS_AS `t` beside `T` is accepted and `[t ]` beside
 //     `t` still answers Msg 2714; the read has no collation to tell the two
-//     apart, so it compares as the default does (stokaro/ptah#7107).
+//     apart, so it compares the letters exactly and ignores trailing spaces,
+//     which both collations agree on (stokaro/ptah#7107).
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
 //     and `T` apart; a connection that read 1 or 2 compares them without case.
 //   - ClickHouse 26.11 keeps `t` and `T` apart.
 func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(string) string {
-	facts := factsOf(sourcePlatform)
 	semantics := identifier.ForDialect(sourcePlatform)
 	comparison := semantics.TableNames
 	switch {
@@ -214,7 +214,13 @@ func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(stri
 		// The stored name is compared exactly; StoredName has folded it.
 		comparison = identifier.ComparisonExact
 	case comparison == identifier.ComparisonCatalogUnknown:
-		comparison = identifier.Comparison(facts.names.Lookup)
+		// The catalog's collation decides, and the read has none: two names
+		// in two cases are one name under a case-insensitive collation and
+		// two under a case-sensitive one. Compared exactly, the read refuses
+		// only what every collation refuses, such as a trailing space, and a
+		// file a case-sensitive database accepts is not refused
+		// (stokaro/ptah#7107).
+		comparison = identifier.ComparisonExact
 	}
 	if folding == catalog.NameFoldingFolds {
 		comparison = identifier.ComparisonUnicodeInsensitive
