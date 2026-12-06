@@ -117,6 +117,14 @@ type Lexical struct {
 	// the first, so `$1abc$` is the parameter `$1` followed by a name. The
 	// shared lexer and the client delimiter rewrite read it.
 	HeredocDollarTags bool `json:"heredoc_dollar_tags,omitempty"`
+	// DollarParameters reports that a dollar sign followed by a digit is a
+	// positional parameter, the sign and the digits and nothing more, as in
+	// the PostgreSQL family: `$1$b$;$b$` is the parameter `$1` and the
+	// dollar-quoted string `$b$;$b$`, so the semicolon ends no statement.
+	// Unset, `$1$b$` is one name. The shared lexer, the client delimiter
+	// rewrite and the lint scanner read it; it has no effect beside
+	// DollarNames.
+	DollarParameters bool `json:"dollar_parameters,omitempty"`
 }
 
 // LexerYQL is the [Lexical.Lexer] of YDB's query language.

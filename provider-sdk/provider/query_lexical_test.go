@@ -104,3 +104,92 @@ func TestQueryLexical_FailurePath(t *testing.T) {
 			`.*the executable comment style of engine rows is not a word`)
 	})
 }
+
+// dollarsDescription is a lexical description whose engine also states the
+// dollar rules, with QueryLexicalDollarsFeature listed by the provider and the
+// engine.
+func dollarsDescription(lexical *protocol.QueryLexical) *protocol.Description {
+	description := lexicalDescription(lexical)
+	description.Features = append(description.Features, provider.QueryLexicalDollarsFeature)
+	description.Engines[0].Features = append(description.Engines[0].Features, provider.QueryLexicalDollarsFeature)
+	return description
+}
+
+func TestQueryLexicalDollars_HappyPath(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		lexical *protocol.QueryLexical
+	}{
+		{name: "ClickHouse heredocs", lexical: &protocol.QueryLexical{BackslashEscapes: true, HeredocDollarTags: true}},
+		{name: "PostgreSQL-family positional parameters",
+			lexical: &protocol.QueryLexical{EscapeStrings: true, NestedComments: true, DollarParameters: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(provider.ValidateDescription(dollarsDescription(test.lexical), nil), qt.IsNil)
+		})
+	}
+	t.Run("a host that lists the feature receives the rules", func(t *testing.T) {
+		c := qt.New(t)
+		negotiated := provider.NegotiatedDescription(dollarsDescription(&protocol.QueryLexical{HeredocDollarTags: true, DollarParameters: true}),
+			provider.TwoWayFeatures())
+		c.Assert(negotiated.Engines[0].GetQueryDialect().GetLexical().GetHeredocDollarTags(), qt.IsTrue)
+		c.Assert(negotiated.Engines[0].GetQueryDialect().GetLexical().GetDollarParameters(), qt.IsTrue)
+		c.Assert(negotiated.Engines[0].Features, qt.Contains, provider.QueryLexicalDollarsFeature)
+		c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+		c.Assert(provider.TwoWayFeatures(), qt.Contains, provider.QueryLexicalDollarsFeature)
+	})
+	// A host of contract 26.0 reads a dollar quote by the PostgreSQL family's
+	// rule and receives the other lexical rules without the dollar ones.
+	t.Run("a host that does not list the feature receives the other rules", func(t *testing.T) {
+		c := qt.New(t)
+		negotiated := provider.NegotiatedDescription(
+			dollarsDescription(&protocol.QueryLexical{NestedComments: true, HeredocDollarTags: true, DollarParameters: true}),
+			withoutFeature(provider.TwoWayFeatures(), provider.QueryLexicalDollarsFeature))
+		lexical := negotiated.Engines[0].GetQueryDialect().GetLexical()
+		c.Assert(lexical.GetNestedComments(), qt.IsTrue)
+		c.Assert(lexical.GetHeredocDollarTags(), qt.IsFalse)
+		c.Assert(lexical.GetDollarParameters(), qt.IsFalse)
+		c.Assert(negotiated.Engines[0].Features, qt.Contains, provider.QueryLexicalFeature)
+		c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.QueryLexicalDollarsFeature)
+		c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+	})
+	t.Run("a host that does not list the lexical rules receives no dollar rules", func(t *testing.T) {
+		c := qt.New(t)
+		negotiated := provider.NegotiatedDescription(dollarsDescription(&protocol.QueryLexical{DollarParameters: true}),
+			withoutFeature(provider.TwoWayFeatures(), provider.QueryLexicalFeature))
+		c.Assert(negotiated.Engines[0].GetQueryDialect().GetLexical(), qt.IsNil)
+		c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.QueryLexicalDollarsFeature)
+		c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+	})
+	t.Run("the SDK speaks contract 26.1", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(provider.ContractString(provider.Contract()), qt.Equals, "26.1")
+	})
+}
+
+func TestQueryLexicalDollars_FailurePath(t *testing.T) {
+	t.Parallel()
+	t.Run("the engine's feature without the provider's", func(t *testing.T) {
+		c := qt.New(t)
+		description := dollarsDescription(&protocol.QueryLexical{HeredocDollarTags: true})
+		description.Features = withoutFeature(description.Features, provider.QueryLexicalDollarsFeature)
+		c.Assert(provider.ValidateDescription(description, nil), qt.ErrorMatches, `.*engine query\.lexical-dollars requires the provider's`)
+	})
+	t.Run("the feature without a dollar rule", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(provider.ValidateDescription(dollarsDescription(postgresLexical()), nil), qt.ErrorMatches,
+			`.*engine rows states a dollar rule exactly when it lists query\.lexical-dollars`)
+	})
+	t.Run("a heredoc rule without the feature", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(provider.ValidateDescription(lexicalDescription(&protocol.QueryLexical{HeredocDollarTags: true}), nil), qt.ErrorMatches,
+			`.*engine rows states a dollar rule exactly when it lists query\.lexical-dollars`)
+	})
+	t.Run("a parameter rule without the feature", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(provider.ValidateDescription(lexicalDescription(&protocol.QueryLexical{DollarParameters: true}), nil), qt.ErrorMatches,
+			`.*engine rows states a dollar rule exactly when it lists query\.lexical-dollars`)
+	})
+}

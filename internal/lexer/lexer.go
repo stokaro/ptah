@@ -927,10 +927,7 @@ func (l *Lexer) scanDollar() Token {
 // where [Options.DollarParameters] is set. It is an identifier token, the
 // kind a number is too.
 func (l *Lexer) scanParameter() Token {
-	l.advance() // consume $
-	for isASCIIDigit(l.peek()) {
-		l.advance()
-	}
+	l.pos = ParameterEnd(l.input, l.pos)
 	return l.emit(TokenIdentifier)
 }
 

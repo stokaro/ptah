@@ -107,6 +107,16 @@ func (v *ObservedProperty) Desired() *DesiredProperty {
 	return &DesiredProperty{Property: v.Property}
 }
 
+// IsCommentName reports whether name is MS_Description, the extended property
+// SQL Server tools keep an object's description in, compared without case and
+// without surrounding spaces. Ptah models that property as the comment of the
+// schema, table or column it is on, so this owner declares no property of
+// that name: a Go declaration naming it is refused, and the SQL reader hands
+// such a call to the shared grammar, which reads it as the comment.
+func IsCommentName(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "MS_Description")
+}
+
 // UnrepresentableValue is the knowledge a read records for a property held
 // under a value type Ptah cannot write back, such as int or date:
 // sp_addextendedproperty takes a sql_variant, and an N'...' literal would turn

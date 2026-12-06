@@ -43,13 +43,15 @@ import (
 // digit and every character outside ASCII are name characters, which MySQL
 // 8.4.13 and MariaDB 11.8.9 read and no switch read. Oracle states that a
 // dollar sign is a name character, since PL/SQL's inquiry directives, such as
-// $$PLSQL_UNIT, are words and Oracle has no dollar quotes.
+// $$PLSQL_UNIT, are words and Oracle has no dollar quotes. The PostgreSQL
+// family states its positional parameters, which no switch read: PostgreSQL
+// 19 reads `$1$b$;$b$` as the parameter $1 and the string $b$;$b$.
 func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
-	postgresFamily := descriptor.Lexical{EscapeStrings: true, NestedComments: true}
+	postgresFamily := descriptor.Lexical{EscapeStrings: true, NestedComments: true, DollarParameters: true}
 	want := map[string]descriptor.Lexical{
-		platform.Postgres:    {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
+		platform.Postgres:    {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true, DollarParameters: true},
 		platform.CockroachDB: postgresFamily,
-		platform.YugabyteDB:  {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
+		platform.YugabyteDB:  {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true, DollarParameters: true},
 		platform.MySQL: {
 			LineComments: []string{"#"}, BackslashEscapes: true,
 			DashCommentNeedsSpace: true, ExecutableComments: descriptor.ExecutableCommentsBang,

@@ -18,6 +18,19 @@ import (
 // place of the shared lexer. Contract 25.34.
 const QueryLexicalFeature = "query.lexical"
 
+// QueryLexicalDollarsFeature has an engine state, beside its other lexical
+// rules, how a dollar sign opens text: QueryLexical.heredoc_dollar_tags, a
+// ClickHouse heredoc whose tag may begin with a digit and which a tag never
+// closed does not open, and QueryLexical.dollar_parameters, a positional
+// parameter such as $1 that ends with its digits, so a dollar quote may open
+// right after it. A host that does not list it reads a dollar-quoted string's
+// tag by the PostgreSQL family's rule and $1$b$ as one name, as a host of
+// contract 26.0 does, so an engine whose text depends on either rule requires
+// contract 26.1 as its minimum. It is a two-way feature: the provider lists
+// it, and so does each engine that states either rule, beside
+// QueryLexicalFeature. Contract 26.1.
+const QueryLexicalDollarsFeature = "query.lexical-dollars"
+
 // validateQueryLexical checks an engine's lexical rules: the engine states
 // them exactly when it lists QueryLexicalFeature, the provider lists the
 // feature too, an engine that scans its own SQL states none, and the
@@ -36,15 +49,39 @@ func validateQueryLexical(description *protocol.Description, engine *protocol.En
 	case lexical.GetExecutableComments() != "" && !queryWord(lexical.GetExecutableComments()):
 		return fmt.Errorf("%w: the executable comment style of engine %s is not a word", ErrProtocol, engine.GetId())
 	}
+	return validateQueryLexicalDollars(description, engine)
+}
+
+// validateQueryLexicalDollars checks an engine's dollar rules: the engine
+// states one exactly when it lists QueryLexicalDollarsFeature, and the
+// provider lists the feature too.
+func validateQueryLexicalDollars(description *protocol.Description, engine *protocol.Engine) error {
+	listed := slices.Contains(engine.GetFeatures(), QueryLexicalDollarsFeature)
+	lexical := engine.GetQueryDialect().GetLexical()
+	switch {
+	case listed && !slices.Contains(description.GetFeatures(), QueryLexicalDollarsFeature):
+		return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, QueryLexicalDollarsFeature)
+	case listed != (lexical.GetHeredocDollarTags() || lexical.GetDollarParameters()):
+		return fmt.Errorf("%w: engine %s states a dollar rule exactly when it lists %s", ErrProtocol, engine.GetId(), QueryLexicalDollarsFeature)
+	}
 	return nil
 }
 
 // negotiateQueryLexical removes an engine's lexical rules unless the host
 // lists QueryLexicalFeature, and the feature from an engine left without
 // them, as one whose query dialect the host did not ask for is.
+//
+// It removes the dollar rules unless the host lists QueryLexicalDollarsFeature,
+// and that feature from an engine left without them.
 func negotiateQueryLexical(engine *protocol.Engine, hostFeatures []string) {
 	if engine.GetQueryDialect() != nil && !slices.Contains(hostFeatures, QueryLexicalFeature) {
 		engine.QueryDialect.Lexical = nil
+	}
+	if lexical := engine.GetQueryDialect().GetLexical(); lexical != nil && !slices.Contains(hostFeatures, QueryLexicalDollarsFeature) {
+		lexical.HeredocDollarTags, lexical.DollarParameters = false, false
+	}
+	if lexical := engine.GetQueryDialect().GetLexical(); !lexical.GetHeredocDollarTags() && !lexical.GetDollarParameters() {
+		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == QueryLexicalDollarsFeature })
 	}
 	if engine.GetQueryDialect().GetLexical() == nil {
 		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == QueryLexicalFeature })

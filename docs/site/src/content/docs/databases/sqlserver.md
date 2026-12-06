@@ -312,19 +312,20 @@ the synonyms and the extended properties of the database alone.
 HCL and a Go schema — `//ptah:schema:synonym` and
 `//ptah:schema:extendedproperty` — can both declare the two objects and claim
 them, so silence in either is a request to remove. A `.sql` document claims
-synonyms the same way: one it leaves out is dropped.
+synonyms the same way: one it leaves out is dropped. It claims extended
+properties only when it declares at least one. A `.sql` document with no
+`sp_addextendedproperty` call, or with calls that only set comments, leaves
+the extended properties of the database alone. One that declares a property
+drops each property it leaves out.
 
-A `.sql` document cannot declare an extended property other than a comment.
-The reader takes `sp_addextendedproperty` with `@name = N'MS_Description'` on
-a schema, a table or a column as that object's comment, and refuses any other
-call, so the file `schema inspect --format sql` writes for a database with such
-a property does not read back:
-
-```text
-line 3, column 1: unsupported SQL statement: EXEC
-```
-
-Use `--format hcl` for that database; the HCL document carries both objects.
+A `.sql` document declares an extended property with `EXEC
+sp_addextendedproperty`, the statement `schema inspect --format sql` writes, so
+the file it writes for a database with such properties reads back. A call that
+names `MS_Description` on a schema, a table or a column is that object's
+comment. The reader takes the arguments by name, each a string literal, and
+refuses a call it cannot hold: an argument passed by position, a value that is
+not a string or is absent, and a property on an object other than the
+database, a schema, a table or a column of a table.
 
 ## Schemas
 
@@ -875,8 +876,9 @@ is refused before the plan returns SQL.
 A SQL Server script runs in batches, and `GO` on a line of its own ends one.
 The body of a trigger, a procedure or a function runs to the end of its batch,
 and `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` and `VIEW` must each open a
-batch. Ptah runs every statement as a batch of its own, and every SQL Server
-script it writes says so with a `GO` after each statement: `ptah db read`,
+batch. Ptah runs a statement as a batch of its own unless a `DECLARE` keeps
+it in its piece (see below), and every SQL Server script it writes ends each
+statement with a `GO`: `ptah db read`,
 `ptah schema inspect --format sql`, `ptah schema render`, `ptah migrations
 generate`, and the `sql` helper of `ptah-compat migrate diff` and
 `ptah-compat schema inspect`. Such a script runs the same way in `sqlcmd` and
@@ -924,11 +926,33 @@ batch (`Msg 111`), so each starts a piece of its own, which ends here:
 What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
 
-Each piece runs as a batch of its own, and a variable lives only in its batch,
-so a semicolon after a `DECLARE` ends the scope of the variable. Statements
-written with no semicolon between them run as one batch, as they do in
-`sqlcmd`. With semicolons, put a `DECLARE` and the statements that read the
-variable in one `BEGIN ... END` block:
+Each piece runs as a batch of its own, and a variable lives only in its batch.
+Statements written with no semicolon between them run as one batch, as they do
+in `sqlcmd`. A `DECLARE` keeps the statements after it in its piece, semicolons
+included, through the last one that reads a variable, table variable or cursor
+it declares. A statement in the piece that declares a name read further on
+extends the piece to that reader. A cursor is read where a cursor is used:
+`OPEN`, `FETCH`, `CLOSE`, `DEALLOCATE` and `CURRENT OF`. A `DECLARE` inside a
+`BEGIN ... END` block, after an `IF` or in a `WHILE` counts too, since T-SQL
+scopes a variable to its batch. So this migration inserts the declared value,
+as `sqlcmd` does:
+
+```sql
+CREATE TABLE dbo.regions (code nvarchar(20));
+DECLARE @region nvarchar(20) = N'emea';
+INSERT INTO dbo.regions (code) VALUES (@region);
+```
+
+The `CREATE TABLE` is sent on its own and the `DECLARE` and the `INSERT`
+together. A failure inside such a piece names the whole piece. The statements
+after the last reader are sent one by one again. In one batch the server
+compiles its statements together, so a statement that reads a column an
+earlier `ALTER TABLE` of the same batch adds fails (`Msg 207`), and a second
+`DECLARE` of the same name fails too (`Msg 134`).
+
+When nothing outside them reads the variable, put a `DECLARE` and the
+statements that read it in one `BEGIN ... END` block. The block is one piece,
+and two blocks may declare the same name:
 
 ```sql
 BEGIN
@@ -936,6 +960,10 @@ BEGIN
   INSERT INTO dbo.regions (code) VALUES (@region);
 END;
 ```
+
+A `RETURN`, a `GOTO` and a label act on the piece they are in, not on the
+batch the script writes (stokaro/ptah#7066). A `RETURN` ends its own piece,
+and the statements after its semicolon still run.
 
 The safety rating of `ptah schema plan` and `ptah schema apply` reads every
 statement written in a piece. `CREATE TABLE dbo.a (id int) TRUNCATE TABLE

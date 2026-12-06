@@ -105,6 +105,7 @@ func FromDescriptor(described descriptor.Dialect) lexer.Options {
 		NestedBlockComments:            lexical.NestedComments,
 		AlternativeQuoting:             lexical.AlternativeQuoting,
 		DollarTags:                     DollarTags(lexical),
+		DollarParameters:               lexical.DollarParameters,
 		LineCommentsEndAtLineFeed:      lexical.LineCommentsEndAtLineFeed,
 		LiteralBacktickBackslashes:     described.Quoting.Style == descriptor.QuoteBacktick && !lexical.IdentifierBackslashEscapes,
 		DollarNames:                    lexical.DollarNames,
@@ -164,5 +165,6 @@ func ClientDelimiterRules(dialect string, caps capability.Capabilities) (rules c
 		LineCommentsDeclared: true,
 		BracketIdentifiers:   options.BracketIdentifiers,
 		DollarTags:           options.DollarTags,
+		DollarParameters:     options.DollarParameters,
 	}, true
 }

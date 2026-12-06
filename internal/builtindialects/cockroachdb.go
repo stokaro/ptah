@@ -245,7 +245,7 @@ func cockroachDB() descriptor.Dialect {
 		// continued strings and has no U&'...' strings, so it keeps only the
 		// E'...' prefix.
 		// v26.3.5 reads a block comment that holds another as one comment.
-		Lexical: descriptor.Lexical{EscapeStrings: true, NestedComments: true},
+		Lexical: descriptor.Lexical{EscapeStrings: true, NestedComments: true, DollarParameters: true},
 		Reach:   postgresReach(),
 
 		// Database URLs: what internal/atlasurl reads.

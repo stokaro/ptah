@@ -236,7 +236,8 @@ func lexerReadsAString(text, dialect string, offset int) bool {
 // can open a string: PostgreSQL 19 reads 1$a$ as the number 1 and a string,
 // ClickHouse 26.10 and 24.10 read a heredoc there, and ClickHouse 26.10 reads
 // $a$p$a$$b$q$b$ as two heredocs. ClickHouse 26.10 reads $1$b$, which nothing
-// closes, as one name.
+// closes, as one name, where PostgreSQL 19 reads the parameter $1 and a
+// string after it.
 func TestCodeNameUses_ReadsADollarSignAsTheLexerDoes(t *testing.T) {
 	tests := []struct {
 		name, dialect, body string
@@ -271,6 +272,12 @@ func TestCodeNameUses_ReadsADollarSignAsTheLexerDoes(t *testing.T) {
 			dialect: "postgres",
 			body:    "SELECT _1$b$ FROM app.t -- $b$",
 			want:    []deporder.NameUse{name("select"), name("_1$b$"), name("from"), relation("app", "t")},
+		},
+		{
+			name:    "a PostgreSQL quote after a parameter",
+			dialect: "postgres",
+			body:    "SELECT $1$b$ FROM app.t $b$ AS label",
+			want:    []deporder.NameUse{name("select"), name("as"), name("label")},
 		},
 		{
 			name:    "a ClickHouse name that begins at a sign",

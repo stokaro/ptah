@@ -163,6 +163,23 @@ func NameEnd(text string, pos int) int {
 	return pos
 }
 
+// ParameterEnd returns the offset after the positional parameter that begins
+// at pos, a dollar sign and the digits after it, or pos where text[pos] begins
+// none. It is the rule [Options.DollarParameters] states, and a reader that
+// walks a text byte by byte follows it by skipping the parameter whole: the
+// digits end at the first byte that is not one, so PostgreSQL 19 reads
+// `$1$b$;$b$` as the parameter $1 and the string $b$;$b$.
+func ParameterEnd(text string, pos int) int {
+	if pos+1 >= len(text) || text[pos] != '$' || text[pos+1] < '0' || text[pos+1] > '9' {
+		return pos
+	}
+	end := pos + 1
+	for end < len(text) && '0' <= text[end] && text[end] <= '9' {
+		end++
+	}
+	return end
+}
+
 // allows reports whether b may stand in a tag, first saying it would be the
 // tag's first byte. A character outside ASCII is a run of bytes above 0x7F,
 // so reading bytes is reading characters here.

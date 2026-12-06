@@ -29,7 +29,15 @@ import (
 // Statements written with no semicolon between them stay in one piece, which
 // the server runs as one batch, as sqlcmd sends them. Each piece runs as a
 // batch of its own, and a variable lives in its batch, so cutting them apart
-// would end the scope of a DECLARE before the statement that reads it.
+// would end the scope of a DECLARE before the statement that reads it. For the
+// same reason a DECLARE keeps the statements after it in its piece,
+// semicolons included, through the last one that reads a variable, table
+// variable or cursor it declares (see [lastReader]). A statement in the piece
+// that declares a name read further on extends the piece to that reader. The
+// statements after the last reader are cut as any others, so a statement the
+// server compiles with its batch, such as an UPDATE of a column an ALTER
+// TABLE adds, never shares a batch with that ALTER only because a DECLARE
+// came first (Msg 207).
 //
 // The server reads the rest of a batch as the body of CREATE PROCEDURE,
 // FUNCTION, TRIGGER or VIEW, and as the elements of CREATE SCHEMA, and each
@@ -118,37 +126,91 @@ func transactSQLCuts(text string, batch transactSQLBatch, dialect string, option
 		if err != nil {
 			return append(cuts, compoundCuts(text, start, batch.end, dialect, options, 0)...)
 		}
-		next := batch.end
-		gap := start
-		pending := -1
-		for _, statement := range statements {
-			cuts = append(cuts, semicolonCuts(text, gap, start+statement.Start, options)...)
-			if statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema {
-				if pending >= 0 {
-					cuts = append(cuts, transactSQLCut{end: pending, semicolon: -1})
-				}
-				first := compoundCuts(text, start+statement.Start, batch.end, dialect, options, 1)
-				cuts = append(cuts, first...)
-				if len(first) > 0 {
-					next = first[0].end
-				}
-				gap = next
-				break
-			}
-			gap = start + statement.End
-			if !strings.HasSuffix(statement.SQL, ";") {
-				pending = gap
-				continue
-			}
-			cuts = append(cuts, transactSQLCut{end: gap, semicolon: gap - 1, keep: statement.KeepsSemicolon})
-			pending = -1
+		segment := transactSQLSegment{
+			text: text, start: start, end: batch.end, dialect: dialect, options: options,
+			gap: start, pending: -1, holds: -1,
 		}
-		if gap < next {
-			cuts = append(cuts, semicolonCuts(text, gap, next, options)...)
-		}
-		start = next
+		var read []transactSQLCut
+		read, start = segment.cut(statements)
+		cuts = append(cuts, read...)
 	}
 	return cuts
+}
+
+// transactSQLSegment collects the cuts of the statements one read of
+// text[start:end] returns. gap is where the last statement ended, and pending
+// the end of a statement with no semicolon after it, which a statement that
+// opens its batch cuts after. holds is the index of the last statement the
+// piece being cut has to reach, because it reads a name that a statement in
+// the piece declares (see [lastReader]), or -1.
+type transactSQLSegment struct {
+	text       string
+	start, end int
+	dialect    string
+	options    lexer.Options
+	cuts       []transactSQLCut
+	gap        int
+	pending    int
+	holds      int
+}
+
+// cut returns the cuts of statements and where the segment ends: after the
+// first piece of a statement that must open its batch, or at the end of the
+// batch.
+func (s *transactSQLSegment) cut(statements []sqlserverbatch.Statement) ([]transactSQLCut, int) {
+	names := batchNames(statements, s.options)
+	for i, statement := range statements {
+		if opensBatch(statement) {
+			return s.open(statement)
+		}
+		s.add(statement, i, names)
+	}
+	return append(s.cuts, semicolonCuts(s.text, s.gap, s.end, s.options)...), s.end
+}
+
+// add cuts before and after statement, the statement at index i, which needs
+// no batch of its own; names holds what each statement of the segment
+// declares and reads. A statement before the last one its piece has to reach
+// takes no cut, and neither do the semicolons after it.
+func (s *transactSQLSegment) add(statement sqlserverbatch.Statement, i int, names []transactSQLNames) {
+	if i > s.holds {
+		s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, s.start+statement.Start, s.options)...)
+	}
+	s.gap = s.start + statement.End
+	s.holds = max(s.holds, lastReader(names, i))
+	switch {
+	case !strings.HasSuffix(statement.SQL, ";"):
+		s.pending = s.gap
+	case i < s.holds:
+		s.pending = -1
+	default:
+		s.cuts = append(s.cuts, transactSQLCut{end: s.gap, semicolon: s.gap - 1, keep: statement.KeepsSemicolon})
+		s.pending = -1
+	}
+}
+
+// open cuts before a statement that must open its batch and after its first
+// piece, and returns the cuts and where that piece ends. No statement after
+// it reads a name declared before it (see [batchNames]), so no piece is
+// held open here.
+func (s *transactSQLSegment) open(statement sqlserverbatch.Statement) ([]transactSQLCut, int) {
+	at := s.start + statement.Start
+	s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, at, s.options)...)
+	if s.pending >= 0 {
+		s.cuts = append(s.cuts, transactSQLCut{end: s.pending, semicolon: -1})
+	}
+	first := compoundCuts(s.text, at, s.end, s.dialect, s.options, 1)
+	next := s.end
+	if len(first) > 0 {
+		next = first[0].end
+	}
+	return append(s.cuts, first...), next
+}
+
+// opensBatch reports whether statement must open its batch, so it starts a
+// piece of its own.
+func opensBatch(statement sqlserverbatch.Statement) bool {
+	return statement.Kind == sqlserverbatch.Module || statement.Kind == sqlserverbatch.Schema
 }
 
 // semicolonCuts returns a cut after each semicolon in text[start:end], which

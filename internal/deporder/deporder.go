@@ -1305,10 +1305,8 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			// lexer the splitter uses says where it ends, so an apostrophe
 			// inside it opens no second string that hides the rest.
 			i += lexer.NewLexerWithOptions(body[i:], options).NextToken().End
-		case lexer.NameStart(body[i]):
-			// A name runs whole, so a dollar sign inside it, as in a$b$,
-			// opens no string.
-			for end := lexer.NameEnd(body, i); i < end; i++ {
+		case wordEnd(body, i, lexical) > i:
+			for end := wordEnd(body, i, lexical); i < end; i++ {
 				masks.code[i] = true
 			}
 		case body[i] == '$':
@@ -1330,6 +1328,21 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		}
 	}
 	return masks
+}
+
+// wordEnd returns where the name or positional parameter at offset i of body
+// ends, or i when neither starts there. A name runs whole, so a dollar sign
+// inside it, as in a$b$, opens no string. A positional parameter ends with its
+// digits, so a dollar quote may open right after it, as the lexer reads
+// $1$b$x$b$ on the PostgreSQL family.
+func wordEnd(body string, i int, lexical descriptor.Lexical) int {
+	switch {
+	case lexer.NameStart(body[i]):
+		return lexer.NameEnd(body, i)
+	case lexical.DollarParameters && !lexical.DollarNames:
+		return lexer.ParameterEnd(body, i)
+	}
+	return i
 }
 
 // alternativeQuoteAt reports whether body holds an alternative-quoted

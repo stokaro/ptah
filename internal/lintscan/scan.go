@@ -48,6 +48,12 @@ type Mode struct {
 	// otherwise, as the migrator's lexer reads them.
 	dollarQuotes bool
 	dollarTags   lexer.DollarTagRule
+	// dollarParameters reads a dollar sign followed by a digit as a
+	// positional parameter that ends with its digits, for a dialect whose
+	// descriptor states it (descriptor.Lexical.DollarParameters), as the
+	// migrator's lexer reads it, so `$1$b$;$b$` holds a string with the
+	// semicolon inside it.
+	dollarParameters bool
 	// nestedComments lets block comments nest (PostgreSQL).
 	nestedComments bool
 	// escapeStrings reads E'...' as one string in which a backslash escapes
@@ -101,11 +107,12 @@ type Mode struct {
 func ForDialect(dialect string) Mode {
 	described, _ := platform.Lookup(dialect)
 	mode := Mode{
-		dialect:        dialect,
-		batchSeparator: described.Scripts.BatchSeparator,
-		transactSQL:    sqlserverbatch.Reads(dialect),
-		escapeStrings:  described.Lexical.EscapeStrings,
-		dollarTags:     dialectlexer.DollarTags(described.Lexical),
+		dialect:          dialect,
+		batchSeparator:   described.Scripts.BatchSeparator,
+		transactSQL:      sqlserverbatch.Reads(dialect),
+		escapeStrings:    described.Lexical.EscapeStrings,
+		dollarTags:       dialectlexer.DollarTags(described.Lexical),
+		dollarParameters: described.Lexical.DollarParameters,
 	}
 	switch described.Lint.Scanner {
 	case "hash":
@@ -233,19 +240,32 @@ func nextPunctToken(input string, i int, mode Mode, quotes *lexer.DollarQuotes, 
 		return tokComment, end, execDepth
 	case c == '*' && execDepth > 0 && i+1 < n && input[i+1] == '/':
 		return tokComment, i + 2, execDepth - 1
-	case c == '$' && mode.dollarQuotes:
-		if end, ok := quotes.End(i); ok {
-			return tokString, end, execDepth
-		}
-		// A sign that opens no string begins a name when the bytes after it
-		// continue one, as the migrator's lexer reads `$1$b$x$b$`.
-		if end := lexer.NameEnd(input, i+1); end > i+1 {
-			return tokWord, end, execDepth
-		}
-		return tokOp, i + 1, execDepth
+	case c == '$':
+		kind, end := dollarToken(input, i, mode, quotes)
+		return kind, end, execDepth
 	default:
 		return tokOp, i + 1, execDepth
 	}
+}
+
+// dollarToken reads the token a dollar sign starts: a positional parameter
+// where the engine has them, which ends with its digits, a dollar quote where
+// the engine has them, a name when the bytes after a sign that opens no string
+// continue one, as the migrator's lexer reads `$1$b$x$b$`, or the sign alone.
+func dollarToken(input string, i int, mode Mode, quotes *lexer.DollarQuotes) (lintTokenKind, int) {
+	if end := lexer.ParameterEnd(input, i); mode.dollarParameters && end > i {
+		return tokWord, end
+	}
+	if !mode.dollarQuotes {
+		return tokOp, i + 1
+	}
+	if end, ok := quotes.End(i); ok {
+		return tokString, end
+	}
+	if end := lexer.NameEnd(input, i+1); end > i+1 {
+		return tokWord, end
+	}
+	return tokOp, i + 1
 }
 
 func isSpaceByte(c byte) bool {

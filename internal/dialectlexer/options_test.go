@@ -38,16 +38,21 @@ import (
 // outside ASCII are name characters, and no dollar sign opens a quote. And
 // Oracle differs: its descriptor states alternative quoting, so q'[it's]' is
 // one string, as Oracle Free 23.26 reads it, and a dollar sign as a name
-// character, so the inquiry directive $$PLSQL_UNIT is a word.
+// character, so the inquiry directive $$PLSQL_UNIT is a word. The PostgreSQL
+// family differs too: its descriptors state positional parameters, so `$1`
+// ends with its digits and a dollar quote may open after it.
 var switchAnswers = map[string]lexer.Options{
 	platform.Postgres: {
 		StandardStrings: true, PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true, NestedBlockComments: true,
-		LineCommentsDeclared: true,
+		LineCommentsDeclared: true, DollarParameters: true,
 	},
-	platform.CockroachDB: {StandardStrings: true, PostgreSQLEscapeStrings: true, NestedBlockComments: true, LineCommentsDeclared: true},
+	platform.CockroachDB: {
+		StandardStrings: true, PostgreSQLEscapeStrings: true, NestedBlockComments: true, LineCommentsDeclared: true,
+		DollarParameters: true,
+	},
 	platform.YugabyteDB: {
 		StandardStrings: true, PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true, NestedBlockComments: true,
-		LineCommentsDeclared: true,
+		LineCommentsDeclared: true, DollarParameters: true,
 	},
 	platform.MySQL: {
 		StandardStrings: true, BackslashEscapes: true, LineCommentsDeclared: true, LineComments: []string{"#"},
@@ -117,14 +122,14 @@ func TestFromDescriptor_HappyPath(t *testing.T) {
 			lexical: descriptor.Lexical{
 				BackslashEscapes: true, EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true,
 				DashCommentNeedsSpace: true, ExecutableComments: descriptor.ExecutableCommentsMBang,
-				BracketIdentifiers: true, HashNames: true, AlternativeQuoting: true,
+				BracketIdentifiers: true, HashNames: true, AlternativeQuoting: true, DollarParameters: true,
 			},
 			want: lexer.Options{
 				StandardStrings: true, BackslashEscapes: true,
 				PostgreSQLEscapeStrings: true, PostgreSQLStringConstants: true,
 				RequireWhitespaceAfterDashDash: true, ExecutableComments: lexer.ExecutableCommentsMariaDB,
 				BracketIdentifiers: true, DisableHashComments: true, LineCommentsDeclared: true,
-				AlternativeQuoting: true,
+				AlternativeQuoting: true, DollarParameters: true,
 			},
 		},
 		{

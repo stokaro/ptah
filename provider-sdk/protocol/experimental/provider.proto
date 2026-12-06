@@ -505,6 +505,17 @@ message QueryLexical {
   bool bracket_identifiers = 8;
   // A name may begin with #, so # opens no comment.
   bool hash_names = 9;
+  // A dollar-quoted string is read as a ClickHouse heredoc: its tag may begin
+  // with a digit, so $1abc$ opens one, and a tag that no closing tag follows
+  // opens nothing, so SELECT 1 AS $ab$ names a column. Unset, a tag is
+  // spelled as the PostgreSQL family spells it. Contract 26.1, under
+  // query.lexical-dollars.
+  bool heredoc_dollar_tags = 10;
+  // A dollar sign followed by a digit is a positional parameter that ends
+  // with its digits, so in $1$b$;$b$ a dollar quote opens after $1 and the
+  // semicolon is inside it, as in the PostgreSQL family. Unset, $1$b$ is one
+  // name. Contract 26.1, under query.lexical-dollars.
+  bool dollar_parameters = 11;
 }
 // QueryQuoting is the descriptor's quoting section.
 message QueryQuoting {

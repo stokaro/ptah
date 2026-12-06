@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.0. Each released SDK speaks one contract:
+speaks contract 26.1. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -2035,6 +2035,16 @@ executable comments, bracket identifiers and names that begin with `#`.
   shared grammar at all.
 - The SDK checks the shape. The host refuses an executable comment style it
   does not know.
+
+`QueryLexical.heredoc_dollar_tags` and `QueryLexical.dollar_parameters`
+(contract 26.1, `query.lexical-dollars`) state how a dollar sign opens text.
+The first reads a dollar quote as a ClickHouse heredoc, whose tag may begin
+with a digit and which a tag that is never closed does not open. The second
+reads `$1` as a positional parameter that ends with its digits, so in
+`$1$b$;$b$` a dollar quote opens after `$1`, as the PostgreSQL family reads it.
+The provider and each engine that states either rule list the feature beside
+`query.lexical`. A host that does not list it receives the other lexical rules
+without these two and reads a dollar quote by the PostgreSQL family's tag rule.
 
 The SDK conformance tests in `runtime` read pages and resume them, separate an
 empty table from a missing one, type two spellings into one form, render each

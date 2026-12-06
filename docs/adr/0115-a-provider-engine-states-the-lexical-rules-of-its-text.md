@@ -94,3 +94,20 @@ changes for this.
   `line_comments`, but the `query.lexical` message has no field for it, so a
   provider engine has no `#` comments.
 - An engine with a language of its own keeps `sql.scan`.
+
+## Amendments
+
+Contract 26.1 adds the dollar rules, `heredoc_dollar_tags` and
+`dollar_parameters`, under the two-way feature `query.lexical-dollars`
+(stokaro/ptah#6520). They are the descriptor's fields of the same names. A
+ClickHouse-family engine reads `$1abc$` as a heredoc tag, and a
+PostgreSQL-family engine reads `$1` as a parameter that ends with its digits,
+so a dollar quote may open right after it. Without them the shared lexer reads
+both by the PostgreSQL family's tag rule.
+
+A separate feature keeps a host of contract 26.0 working: it receives the
+other lexical rules without the dollar ones, and the feature is removed from
+the engine. The provider and each engine that states a dollar rule list the
+feature beside `query.lexical`, and the SDK refuses an engine that lists it
+and states no dollar rule, one that states a dollar rule without listing it,
+and one that lists it without the provider's feature.

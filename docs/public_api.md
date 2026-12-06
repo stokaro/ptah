@@ -3132,6 +3132,11 @@ on the database, by its name alone.
 acts on, the column, table or schema the property is on, and the safety report
 names the statement by it; a property on the database has no subject.
 
+`mssqlproperty.IsCommentName` reports a property named MS_Description in any
+case. Ptah models that property as the comment of the object it is on, so the
+owner declares none: the Go directive refuses it, and the SQL reader hands such
+a call to the shared grammar, which reads it as the comment.
+
 `feature/pgextension` owns the PostgreSQL extension model. An extension is a
 database-wide feature object of `ExtensionKind`, identified by its exact name
 through `Ref`; no folding makes two spellings one extension. `DesiredExtension`

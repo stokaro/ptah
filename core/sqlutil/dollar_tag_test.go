@@ -128,3 +128,39 @@ func TestSplitSQLStatementsForDialect_DollarTagRule_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// On the PostgreSQL family a dollar sign followed by a digit is a positional
+// parameter that ends with its digits, so a dollar quote may open right after
+// it: PostgreSQL 19 reads `$1$b$;$b$` as the parameter $1 and the string
+// $b$;$b$, with the semicolon inside the string. The splitter and the client
+// delimiter rewrite read it so. MySQL reads the dollar signs as name
+// characters, and ClickHouse reads `$1$b$`, which nothing closes, as one
+// name, so both cut at the semicolon.
+func TestSplitSQLStatementsForDialect_DollarParameters_HappyPath(t *testing.T) {
+	adjacent := "SELECT $1$b$;$b$;\nSELECT 2;\n"
+	adjacentDelimited := "-- atlas:delimiter |\nSELECT $1$b$x| y$b$|\nSELECT 2|\n"
+	for _, test := range []struct {
+		name    string
+		dialect string
+		script  string
+		want    []string
+	}{
+		{name: "postgres opens a quote after a parameter", dialect: "postgres", script: adjacent,
+			want: []string{"SELECT $1$b$;$b$", "SELECT 2"}},
+		{name: "cockroachdb opens a quote after a parameter", dialect: "cockroachdb", script: adjacent,
+			want: []string{"SELECT $1$b$;$b$", "SELECT 2"}},
+		{name: "yugabytedb opens a quote after a parameter", dialect: "yugabytedb", script: adjacent,
+			want: []string{"SELECT $1$b$;$b$", "SELECT 2"}},
+		{name: "postgres keeps the delimiter inside the quote after a parameter", dialect: "postgres", script: adjacentDelimited,
+			want: []string{"SELECT $1$b$x| y$b$", "SELECT 2"}},
+		{name: "mysql reads the signs as one name", dialect: "mysql", script: adjacent,
+			want: []string{"SELECT $1$b$", "$b$", "SELECT 2"}},
+		{name: "clickhouse reads an unclosed tag as one name", dialect: "clickhouse", script: adjacent,
+			want: []string{"SELECT $1$b$", "$b$", "SELECT 2"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.script, test.dialect), qt.DeepEquals, test.want)
+		})
+	}
+}
