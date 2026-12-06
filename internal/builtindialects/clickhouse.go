@@ -309,7 +309,9 @@ func clickHouse() descriptor.Dialect {
 				ComputedKinds: clickHouseComputedKinds(),
 			},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
-			Statements: descriptor.StatementGrammar{EngineArguments: true},
+			// Measured on ClickHouse 26.11: after USE other, CREATE VIEW t
+			// creates other.t, and a database is the model's schema.
+			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

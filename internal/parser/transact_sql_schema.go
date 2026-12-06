@@ -2,11 +2,13 @@ package parser
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/tableref"
 )
 
 // parseGuardedCreateSchema reads the statement Ptah writes for a schema on SQL
@@ -18,7 +20,7 @@ import (
 //
 // A description of a database writes it, so a schema file reads back what the
 // description says, the guarded comment that may follow it included; see
-// [Parser.parseGuardedSchemaComment]. Any other IF is not schema DDL, and stays
+// [Parser.parseNotExistsGuard]. Any other IF is not schema DDL, and stays
 // refused.
 func (p *Parser) parseGuardedCreateSchema() (ast.Node, error) {
 	unsupported := ptaherr.At(p.current.Start, fmt.Errorf("unsupported SQL statement: IF"))
@@ -27,7 +29,7 @@ func (p *Parser) parseGuardedCreateSchema() (ast.Node, error) {
 	}
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("NOT") {
-		return p.parseGuardedSchemaComment(unsupported)
+		return p.parseNotExistsGuard(unsupported)
 	}
 	if err := p.expectWords("SCHEMA_ID"); err != nil {
 		return nil, unsupported
@@ -66,16 +68,19 @@ func (p *Parser) parenthesizedString() (string, bool) {
 	return text, true
 }
 
-// parseGuardedSchemaComment reads what a description writes for the comment of a
-// schema it may find holding one:
+// parseNotExistsGuard reads the two statements a description guards with IF
+// NOT EXISTS. One is the comment of a schema it may find holding one:
 //
 //	IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 3 AND
 //	    major_id = SCHEMA_ID('app') AND minor_id = 0 AND name = N'MS_Description')
 //	    EXEC sp_addextendedproperty @name = N'MS_Description', ...;
 //
-// Any other condition stays refused, because the comment would then depend on
-// something the model does not hold.
-func (p *Parser) parseGuardedSchemaComment(unsupported error) (ast.Node, error) {
+// The other is an index, which SQL Server cannot create with IF NOT EXISTS;
+// see [Parser.parseGuardedIndex].
+//
+// Any other condition stays refused, because the statement would then depend
+// on something the model does not hold.
+func (p *Parser) parseNotExistsGuard(unsupported error) (ast.Node, error) {
 	if err := p.expectWords("NOT", "EXISTS"); err != nil {
 		return nil, unsupported
 	}
@@ -93,8 +98,12 @@ func (p *Parser) parseGuardedSchemaComment(unsupported error) (ast.Node, error) 
 			depth--
 		}
 	}
-	condition := strings.Join(strings.Fields(p.rawStatementFragment(start, p.previous.Start)), " ")
+	raw := p.rawStatementFragment(start, p.previous.Start)
 	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("CREATE") {
+		return p.parseGuardedIndex(raw, unsupported)
+	}
+	condition := strings.Join(strings.Fields(raw), " ")
 	schema, comment, ok := p.schemaCommentCall()
 	if !ok || condition != schemaCommentAbsent(schema) {
 		return nil, unsupported
@@ -209,4 +218,61 @@ func schemaCommentAbsent(schema string) string {
 // reads the way it reads the PostgreSQL family's.
 func schemaCommentNode(schema, comment string) (ast.Node, error) {
 	return constraintCommentNode("SCHEMA "+bracketed(schema), comment, quotedStringConstant(comment))
+}
+
+// indexAbsent is the condition a description guards an index with, as the
+// SQL Server renderer writes it: the index's name and its table's name as
+// string constants, either one optionally with the N prefix.
+var indexAbsent = regexp.MustCompile(`(?is)^SELECT\s+1\s+FROM\s+sys\s*\.\s*indexes\s+WHERE\s+name\s*=\s*N?'((?:[^']|'')*)'` +
+	`\s+AND\s+object_id\s*=\s*OBJECT_ID\s*\(\s*N?'((?:[^']|'')*)'\s*\)$`)
+
+// parseGuardedIndex reads what a description writes for an index:
+//
+//	IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'child_note' AND object_id = OBJECT_ID('app.child'))
+//	CREATE INDEX [child_note] ON [app].[child] ([note]);
+//
+// SQL Server has no CREATE INDEX IF NOT EXISTS, and keeps an index name
+// unique per table, so the renderer writes the index of a guarded declaration
+// this way, and `schema inspect --format sql` writes every index so. Measured on
+// SQL Server 2025, the statement creates the index, and run again it creates
+// nothing and answers no error. It reads as the index with IF NOT EXISTS.
+//
+// The guard has to ask about the index the statement creates: its name, and
+// its table written with the same parts. A condition about any other index or
+// table stays refused, because the index would then depend on something the
+// model does not hold. So does the statement on a dialect whose scripts are not
+// T-SQL (the descriptor's Scripts.Bodies), where IF opens no statement.
+func (p *Parser) parseGuardedIndex(condition string, unsupported error) (ast.Node, error) {
+	match := indexAbsent.FindStringSubmatch(condition)
+	if match == nil || !p.target.labels {
+		return nil, unsupported
+	}
+	statement, err := p.parseCreateStatement()
+	if err != nil {
+		return nil, err
+	}
+	index, ok := statement.(*ast.IndexNode)
+	if !ok || unquotedNamePart(index.Name) != unescapedStringConstant(match[1]) ||
+		!sameTableReference(index.Table, unescapedStringConstant(match[2])) {
+		return nil, unsupported
+	}
+	index.IfNotExists = true
+	return index, nil
+}
+
+// unescapedStringConstant is the text of a single-quoted constant's body.
+func unescapedStringConstant(body string) string {
+	return strings.ReplaceAll(body, "''", "'")
+}
+
+// sameTableReference reports whether two table names are written with the
+// same parts, quoted or not: [app].[child] and app.child are, and child and
+// dbo.child are not.
+func sameTableReference(a, b string) bool {
+	left, ok := tableref.Parse(a)
+	if !ok {
+		return false
+	}
+	right, ok := tableref.Parse(b)
+	return ok && left == right
 }

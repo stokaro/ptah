@@ -619,6 +619,22 @@ The check runs in these commands:
 connection to the target, so they cannot compare, and the generated migration
 is planned under the dev database's collation.
 
+## Indexes created once
+
+SQL Server has no `CREATE INDEX IF NOT EXISTS`. Where an index is to be created
+only when its table holds none of that name, Ptah writes a guard in front of it,
+and `ptah schema inspect --format sql` writes every index this way:
+
+```sql
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'child_note' AND object_id = OBJECT_ID('app.child'))
+CREATE INDEX [child_note] ON [app].[child] ([note]);
+```
+
+A SQL schema file reads this statement as the index, so the file inspect writes
+reads back. The guard must ask about the index the statement creates and about
+its table, written with the same parts: `OBJECT_ID('child')` in front of an index
+on `app.child` is refused, as is any other `IF`.
+
 ## Filtered indexes
 
 Declare a filtered index with the index annotation's `condition` (or `where`)
@@ -917,6 +933,16 @@ Without the `GO` after it, the trigger above would take every statement after
 it into its body. A migration file of a layout another tool reads, such as
 goose or golang-migrate, takes no `GO`, because such a tool may send the line
 to the server as written.
+
+A schema file may select its database with `USE` before its first object, in
+the batch shape `sqlcmd` reads: `USE [app]` ends at the name, so the batch
+after a `GO` is a statement of its own. The database the URL names receives
+the objects. A `USE` after an object that names another database is refused,
+because the objects after it belong to a database the schema does not hold:
+
+```text
+error: error parsing schema file: read SQL schema file schema.sql:5:1: unsupported feature: USE [other] moves the objects after it into database "other", which the schema of one database does not hold; write the objects of each database in a file of its own
+```
 
 Ptah reads `GO` wherever it reads a SQL Server script: the migrator, the
 schema-file parser and `ptah migrations lint` each end a statement at a `GO`

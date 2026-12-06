@@ -319,7 +319,10 @@ func postgres() descriptor.Dialect {
 			},
 			Indexes:    descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
 			AlterTable: descriptor.AlterTableGrammar{KeyUsingIndex: true, AddNotNull: true},
-			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true},
+			// Measured on PostgreSQL 19: after SET search_path TO a, CREATE
+			// TABLE t creates a.t, and after SET search_path TO missing, b it
+			// creates b.t in the first schema that exists.
+			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
 			Forms:      postgresStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:                   descriptor.RoutineQuotedBody,

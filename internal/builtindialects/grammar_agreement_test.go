@@ -97,7 +97,7 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
-		"GrantOptionPrivilege"),
+		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath"),
 }
 
 var oldParserSwitches = map[string]descriptor.Grammar{
@@ -194,6 +194,10 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 			},
 		},
 		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
+		// The switches read ClickHouse's USE as nothing; the descriptor
+		// selects the database with it, as internal/sqlschema/use_test.go
+		// pins.
+		Statements: descriptor.StatementGrammar{UseSelectsDatabase: true},
 	},
 	platform.SQLite: {
 		Constraints: descriptor.ConstraintGrammar{

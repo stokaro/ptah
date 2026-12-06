@@ -32,7 +32,9 @@ func appendNamespace(database *schemamodel.Database, stmt ast.Node, sourcePlatfo
 		// DATABASE declares one there.
 		if factsOf(sourcePlatform).databaseIsSchema {
 			database.Schemas = append(database.Schemas, schemamodel.Schema{
-				Name: normalizeSQLIdentifier(sourcePlatform, node.Name),
+				Name:    normalizeSQLIdentifier(sourcePlatform, node.Name),
+				Charset: node.Charset,
+				Collate: node.Collate,
 			})
 		}
 		return true

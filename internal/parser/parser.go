@@ -128,9 +128,26 @@ type Parser struct {
 	// midStatement reports that the statement before the cursor ended with no
 	// semicolon, so the word at the cursor is not known to open a statement.
 	midStatement bool
-	// usedDatabase is the database the last MySQL-family USE selected; see
-	// parseUse.
+	// usedDatabase is the schema a name of one part is qualified with: the
+	// database the last USE selected on a dialect whose USE selects one, or
+	// the schema the last SET search_path selected; see [Parser.parseUse],
+	// [Parser.parseSet] and [Parser.inUsedDatabase].
 	usedDatabase string
+	// searchPath reports that a SET search_path made the selection, which the
+	// server follows for every name of one part, the table a REFERENCES
+	// clause names included, and never for the new name ALTER TABLE ...
+	// RENAME TO gives a table.
+	searchPath bool
+	// unfollowed refuses a name of one part after a selection the parser
+	// cannot follow, naming the statement that made it; see
+	// [Parser.inUsedDatabase].
+	unfollowed error
+	// switchedDatabase is the database the last USE selected on a dialect
+	// whose USE switches the database the schema is in, and readStatement
+	// reports that the document read a statement before it; see
+	// [Parser.parseSwitchingUse].
+	switchedDatabase string
+	readStatement    bool
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
@@ -300,6 +317,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		}
 
 		p.recordTableDrops(stmt, start)
+		p.readStatement = p.readStatement || stmt != nil
 		read := len(statements.Statements)
 		if list, ok := stmt.(*ast.StatementList); ok {
 			statements.Statements = append(statements.Statements, list.Statements...)
@@ -364,6 +382,10 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 		return p.parseCommentCall()
 	case "USE":
 		return nil, p.parseUse()
+	case "SET", "RESET", "SELECT":
+		if read, err := p.parseSearchPathStatement(keyword); read || err != nil {
+			return nil, err
+		}
 	}
 	return p.parseOtherStatement(keyword)
 }
@@ -592,7 +614,11 @@ func (p *Parser) parseCreateSchema() (*ast.CreateSchemaNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.CreateSchemaNode{Name: name, IfNotExists: ifNotExists}, nil
+	attributes, err := p.parseSchemaAttributes("CREATE SCHEMA")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CreateSchemaNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}, nil
 }
 
 func (p *Parser) parseCreateDatabase() (*ast.CreateDatabaseNode, error) {
@@ -603,7 +629,11 @@ func (p *Parser) parseCreateDatabase() (*ast.CreateDatabaseNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists}, nil
+	attributes, err := p.parseSchemaAttributes("CREATE DATABASE")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}, nil
 }
 
 // refuseCreateExtension refuses CREATE EXTENSION. The statement reaches the
@@ -871,7 +901,15 @@ func isDoubleQuotedIdentifierToken(tok lexer.Token) bool {
 // moves the tables after it into its database. Without this, t names no
 // database, and the whole-server comparison refuses the file
 // (stokaro/ptah#3926).
+//
+// ClickHouse's USE selects a database the same way: measured on ClickHouse
+// 26.11, `USE other; CREATE VIEW t AS SELECT 1 AS x` creates other.t. A
+// dialect whose USE switches to a database the schema does not hold, as SQL
+// Server's does, is read by [Parser.parseSwitchingUse].
 func (p *Parser) parseUse() error {
+	if p.target.grammar.Statements.UseSwitchesDatabase {
+		return p.parseSwitchingUse()
+	}
 	if !p.target.grammar.Statements.UseSelectsDatabase {
 		p.skipSchemaNeutralStatement()
 		return nil
@@ -882,7 +920,7 @@ func (p *Parser) parseUse() error {
 	if err != nil {
 		return fmt.Errorf("expected database name after USE: %w", err)
 	}
-	p.usedDatabase = name
+	p.selectSchema(name, false)
 	p.skipSchemaNeutralStatement()
 	return nil
 }
@@ -896,11 +934,12 @@ func (p *Parser) parseUse() error {
 // referenced table in the database of the table that holds the key, not in
 // the one USE selected, and the SQL reader resolves it the same way.
 func (p *Parser) parseTableName(label string) (string, error) {
+	start := p.current.Start
 	parts, err := p.parseIdentifierParts(label)
 	if err != nil {
 		return "", err
 	}
-	return p.inUsedDatabase(parts), nil
+	return p.inUsedDatabase(start, parts)
 }
 
 // inUsedDatabase joins the parts of a name, and puts the database a
@@ -911,26 +950,48 @@ func (p *Parser) parseTableName(label string) (string, error) {
 // AS SELECT id FROM t` creates app.v; read without it, the view named no
 // database, and a whole-server plan created it where the session selected
 // none, which the server refuses with Error 1046.
-func (p *Parser) inUsedDatabase(parts []string) string {
+//
+// After a selection the parser cannot follow, a name of one part is refused,
+// and the refusal names the statement that made it; start is where the name
+// begins.
+func (p *Parser) inUsedDatabase(start int, parts []string) (string, error) {
+	if len(parts) == 1 && p.unfollowed != nil {
+		return "", ptaherr.At(start, p.unfollowed)
+	}
 	if p.usedDatabase != "" && len(parts) == 1 {
 		parts = []string{p.usedDatabase, parts[0]}
 	}
-	return strings.Join(parts, ".")
+	return strings.Join(parts, "."), nil
 }
 
 // routineInUsedDatabase puts the database a MySQL-family USE selected in
 // front of the name of a routine node written without one; see
 // [Parser.inUsedDatabase]. A routine grammar keeps the name as written, so the
 // name is split as a table reference is.
+//
+// A function of PostgreSQL's grammar is a CreateFunctionNode, and takes the
+// schema a SET search_path selected the same way.
 func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, error) {
-	routine, isRoutine := node.(*ast.RoutineNode)
-	if err != nil || !isRoutine || p.usedDatabase == "" {
+	if err != nil || (p.usedDatabase == "" && p.unfollowed == nil) {
 		return node, err
 	}
-	if ref, ok := tableref.Parse(routine.Name); ok && !ref.Qualified {
-		routine.Name = p.inUsedDatabase([]string{strings.TrimSpace(routine.Name)})
+	var name *string
+	switch routine := node.(type) {
+	case *ast.RoutineNode:
+		name = &routine.Name
+	case *ast.CreateFunctionNode:
+		name = &routine.Name
+	default:
+		return node, nil
 	}
-	return routine, nil
+	if ref, ok := tableref.Parse(*name); ok && !ref.Qualified {
+		qualified, err := p.inUsedDatabase(p.current.Start, []string{strings.TrimSpace(*name)})
+		if err != nil {
+			return nil, err
+		}
+		*name = qualified
+	}
+	return node, nil
 }
 
 func (p *Parser) parseQualifiedIdentifier(label string) (string, error) {
@@ -2158,9 +2219,16 @@ const (
 // clause is not part of the query: the server stores it apart from the body
 // (information_schema.views.check_option), so a body that kept it would
 // never match the body the server reports.
+//
+// On a dialect with batches the statement also ends at the batch separator
+// line, as a T-SQL client ends it: SQL Server's tools write `CREATE VIEW v AS
+// SELECT id FROM t` and `GO` with no semicolon between them, and the server
+// receives the view without the GO. A body that kept the separator never
+// matches the body the server reports, so every plan creates the view again.
 func (p *Parser) collectViewBody() (string, viewCheck) {
 	var tokens []lexer.Token
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon &&
+		(!p.target.batches || !p.isCurrentSQLServerGoBatchSeparator()) {
 		tokens = append(tokens, p.current)
 		p.advance()
 	}
@@ -5304,7 +5372,7 @@ func (p *Parser) parseForeignKeyReference(localColumns []string, facets *schemae
 	p.skipWhitespace()
 
 	// Get referenced table name
-	tableName, err := p.parseQualifiedIdentifier("table name in REFERENCES")
+	tableName, err := p.parseReferencedTableName()
 	if err != nil {
 		return nil, err
 	}
@@ -7489,7 +7557,7 @@ func (p *Parser) parseRenameOperation() (ast.AlterOperation, error) {
 
 	p.advance()
 	p.skipWhitespace()
-	newName, err := p.parseTableName("new table name")
+	newName, err := p.parseRenamedTableName()
 	if err != nil {
 		return nil, err
 	}
@@ -8594,7 +8662,7 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	// Get type name. A schema-qualified spelling is what Ptah's own renderer
 	// emits whenever a schema is declared, so it has to parse here exactly as
 	// it does for CREATE TABLE (issue #932).
-	typeName, err := p.parseQualifiedIdentifier("type name")
+	typeName, err := p.parseCreatedTypeName()
 	if err != nil {
 		return nil, err
 	}
@@ -8735,16 +8803,19 @@ func (p *Parser) parseCommentStatement() (ast.Node, error) {
 			isAt := p.current.Start
 			p.advance()
 			p.skipWhitespace()
+			target, err := p.commentTargetOnPath(start, strings.TrimSpace(p.input[start:isAt]))
+			if err != nil {
+				return nil, err
+			}
 			if p.current.MatchIdentifierValue("NULL") {
 				p.advance()
-				node, err := constraintCommentNode(strings.TrimSpace(p.input[start:isAt]), "", "NULL")
+				node, err := constraintCommentNode(target, "", "NULL")
 				return node, sourcepos.Shift(err, start)
 			}
 			text, err := p.stringConstant("the comment text")
 			if err != nil {
 				return nil, err
 			}
-			target := strings.TrimSpace(p.input[start:isAt])
 			node, err := constraintCommentNode(target, text, quotedStringConstant(text))
 			return node, sourcepos.Shift(err, start)
 		}

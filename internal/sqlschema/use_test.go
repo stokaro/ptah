@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -57,9 +58,9 @@ func TestRead_UseSelectsTheDatabase(t *testing.T) {
 	}
 }
 
-// TestRead_UseChangesNothingElsewhere is the control: a dialect whose USE
-// selects no database for the schema, and a dialect-neutral document, read a
-// USE as nothing.
+// TestRead_UseChangesNothingElsewhere is the control: a USE before any
+// statement on a dialect whose USE selects no database for the schema, and a
+// dialect-neutral document, read a USE as nothing.
 func TestRead_UseChangesNothingElsewhere(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -156,4 +157,100 @@ func TestRead_UseSelectsTheDatabaseOfASequence(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, want)
 	c.Assert(got.Sequences, qt.HasLen, 2)
+}
+
+// TestRead_UseSwitchingDatabase_HappyPath reads a SQL Server USE that keeps
+// every object in one database as nothing: one before any statement, and one
+// that names the database an earlier USE selected, in any case, since SQL
+// Server compares database names without case under its default collation,
+// measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS. A USE ends
+// with its name, so the batches after one written without semicolons are read.
+func TestRead_UseSwitchingDatabase_HappyPath(t *testing.T) {
+	rows := []struct {
+		name      string
+		document  string
+		qualified string
+	}{
+		{
+			name:      "batches without semicolons",
+			document:  "USE app\nGO\nCREATE TABLE t (id int)\nGO\nCREATE TABLE u (id int)\nGO\n",
+			qualified: "CREATE TABLE t (id int);\nCREATE TABLE u (id int);\n",
+		},
+		{
+			name:      "a USE of the selected database in another spelling",
+			document:  "USE app;\nCREATE TABLE t (id int);\nUSE [APP];\nCREATE TABLE u (id int);\n",
+			qualified: "CREATE TABLE t (id int);\nCREATE TABLE u (id int);\n",
+		},
+		{
+			name:      "two USE statements before any object",
+			document:  "USE master;\nUSE app;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(row.qualified), platform.SQLServer)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.SQLServer)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+			c.Assert(got.Tables, qt.HasLen, len(want.Tables))
+		})
+	}
+}
+
+// TestRead_UseSwitchingDatabase_FailurePath refuses a SQL Server USE that
+// moves the objects after it into another database. Measured on SQL Server
+// 2025: after `CREATE TABLE t (id int)`, `USE other` and `CREATE VIEW t AS
+// SELECT 1 AS x` create the view in other, beside the table. Read as nothing,
+// the USE put both in one schema.
+func TestRead_UseSwitchingDatabase_FailurePath(t *testing.T) {
+	rows := []struct {
+		name     string
+		document string
+		wantErr  string
+	}{
+		{
+			name:     "a USE after an object",
+			document: "CREATE TABLE t (id int);\nUSE other;\nCREATE VIEW t AS SELECT 1 AS x;\n",
+			wantErr:  `(?s).*USE other moves the objects after it into database "other".*`,
+		},
+		{
+			name:     "a USE of another database",
+			document: "USE app;\nCREATE TABLE t (id int);\nUSE [other db];\nCREATE TABLE u (id int);\n",
+			wantErr:  `(?s).*USE \[other db\] moves the objects after it into database "other db".*`,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.SQLServer)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(got.Tables, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestRead_ClickHouseUseSelectsTheDatabase reads a ClickHouse USE as the
+// database the names of one part after it are in. Measured on ClickHouse
+// 26.11: after `USE srb_b_other`, `CREATE VIEW t AS SELECT 1 AS x` creates
+// srb_b_other.t beside the table t of the database selected before. Read as
+// nothing, the USE put the view and the table in one database.
+func TestRead_ClickHouseUseSelectsTheDatabase(t *testing.T) {
+	c := qt.New(t)
+	const table = "CREATE TABLE t (id Int32) ENGINE = MergeTree ORDER BY id;\n"
+	want, _, err := sqlschema.Read([]byte(table+"CREATE VIEW other.t AS SELECT 1 AS x;\n"), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+
+	got, _, err := sqlschema.Read([]byte(table+"USE other;\nCREATE VIEW t AS SELECT 1 AS x;\n"), platform.ClickHouse)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(got.Views, qt.HasLen, 1)
 }

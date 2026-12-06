@@ -193,6 +193,25 @@ func sharedNameObjects(c *qt.C, server mysqlScratch, database string) []string {
 	return held
 }
 
+// TestApplyConvergesOnABatchedSQLServerViewE2E applies, twice, a SQL Server
+// file whose batches end with GO and no semicolon, as SQL Server's tools write
+// them, and reads the view back. The client sends each batch without its GO
+// line; read with the separator in its body, the view never matched the body
+// the server stores, and every apply created it again.
+func TestApplyConvergesOnABatchedSQLServerViewE2E(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
+		"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s", replaceSQLServerDatabase)
+	schema := "CREATE TABLE t (id int)\nGO\nCREATE VIEW v AS SELECT id FROM t\nGO\n"
+
+	applied := runPtahIn(c, sharedNameFile(c, target, schema, "--auto-approve")...)
+	again := runPtahIn(c, sharedNameFile(c, target, schema, "--auto-approve")...)
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+	c.Assert(catalogReadBack(c, target, []string{"SELECT name FROM sys.views"}), qt.DeepEquals, [][]string{{"v"}})
+}
+
 // oracleGuardedBesideAnotherName are files whose second statement is guarded by
 // IF NOT EXISTS and names an object Oracle Free 23.26 keeps apart from the
 // first: a quoted name in another case that is a keyword, starts with an
