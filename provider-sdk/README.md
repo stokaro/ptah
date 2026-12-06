@@ -87,6 +87,7 @@ speaks contract 26.3. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.47.0` | 26.3 |
 | `provider-sdk/v0.46.0` | 26.2 |
 | `provider-sdk/v0.45.1` | 26.0 |
 | `provider-sdk/v0.45.0` | 26.0 |

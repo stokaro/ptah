@@ -348,6 +348,62 @@ func addedIndexTypes(diff *difftypes.SchemaDiff) []string {
 	return types
 }
 
+type statedStorage map[string]string
+
+func (s statedStorage) PrepareTables(_ context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
+	result := schemapreparation.Result{Complete: true, Tables: request.Clone().Tables}
+	for i := range result.Tables {
+		table := &result.Tables[i]
+		table.IndexStorageParameters = map[string]map[string]string{"orders_by": s}
+	}
+	return result, nil
+}
+
+func TestObservedIndexRulesComparePreparedStorageParameters(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		storage     bool
+		held        string
+		replaced    []difftypes.IndexRef
+		addedValues []map[string]string
+	}{
+		{"equivalent spelling", true, "128", nil, nil},
+		{"changed setting", true, "256", []difftypes.IndexRef{{Name: "orders_by", TableName: "orders"}}, []map[string]string{{"ef_construction": "0128"}}},
+		{"no negotiation", false, "256", nil, nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			base, err := engine.New(engine.Provider{ID: "example.org/indexes", Targets: []engine.Target{{
+				Name: "custom", Preparation: statedStorage{"ef_construction": "128"},
+				Comparison: schemacomparison.Rules{Indexes: observedIndexRules{storage: row.storage}},
+			}}})
+			c.Assert(err, qt.IsNil)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Orders", Name: "orders"}},
+				Fields: []schemamodel.Field{{StructName: "Orders", Name: "status", Type: "TEXT", Nullable: true}},
+				Indexes: []schemamodel.Index{{Name: "orders_by", StructName: "Orders", Fields: []string{"status"},
+					StorageParams: map[string]string{"ef_construction": "0128"}}},
+			}
+			current := &catalog.Database{
+				Tables: []catalog.Table{{Name: "orders", Type: "TABLE", Columns: []catalog.Column{
+					{Name: "status", DataType: "TEXT", ColumnType: "TEXT", IsNullable: "YES", OrdinalPosition: 1},
+				}}},
+				Indexes: []catalog.Index{{Name: "orders_by", TableName: "orders", Columns: []string{"status"},
+					StorageParams: map[string]string{"ef_construction": row.held}}},
+			}
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{Dialect: "custom"}, nil, acceptingRuntime{Runtime: base})
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.IndexesRemoved, qt.DeepEquals, row.replaced)
+			c.Assert(diff.IndexesAdded.Refs(), qt.DeepEquals, row.replaced)
+			var values []map[string]string
+			for _, added := range diff.IndexesAdded {
+				values = append(values, added.Index.StorageParams)
+			}
+			c.Assert(values, qt.DeepEquals, row.addedValues)
+		})
+	}
+}
+
 // A reply's prepared kinds are keyed by the declared index's name, and a
 // reply without them states none.
 func TestPreparedIndexMethods(t *testing.T) {
