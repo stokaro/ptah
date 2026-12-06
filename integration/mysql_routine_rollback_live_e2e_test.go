@@ -155,26 +155,20 @@ function "rf" {
 }
 
 // The down migration of a body change to a MySQL or MariaDB routine creates the
-// routine under the sql_mode of the session that runs it, not the mode the
-// routine was created under: the down file writes no mode. A function created
-// without a strict mode returns 127 for a TINYINT value it cannot hold.
-// Created again by the down migration under the server's strict default, the
-// same body fails with error 1264. The definition otherwise comes back as the
-// database held it.
-func TestMigrationsDownMySQLFamilyCreatesAChangedRoutineUnderTheSessionModeLiveE2E(t *testing.T) {
+// routine under the sql_mode the database held for it, whatever the session
+// that runs it: the down file sets that mode around the CREATE. A function
+// created without a strict mode returns 127 for a TINYINT value it cannot
+// hold. Created again under the server's strict default, the same body fails
+// with error 1264, so a down file that wrote no mode would not give back the
+// function the database held. The definition comes back as the database held
+// it.
+func TestMigrationsDownMySQLFamilyCreatesAChangedRoutineUnderItsHeldModeLiveE2E(t *testing.T) {
 	for _, test := range []struct {
-		name    string
-		engine  dbtarget.Engine
-		refusal string
+		name   string
+		engine dbtarget.Engine
 	}{
-		{
-			name: "mysql", engine: dbtarget.MySQLAdmin,
-			refusal: `Error 1264 \(22003\): Out of range value for column 'rm\(\)' at row 1`,
-		},
-		{
-			name: "mariadb", engine: dbtarget.MariaDBAdmin,
-			refusal: `Error 1264 \(22003\): Out of range value for column 'rm\(\)' at row 0`,
-		},
+		{name: "mysql", engine: dbtarget.MySQLAdmin},
+		{name: "mariadb", engine: dbtarget.MariaDBAdmin},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -198,8 +192,6 @@ func TestMigrationsDownMySQLFamilyCreatesAChangedRoutineUnderTheSessionModeLiveE
 			created := showCreateRoutine(c, db, "SHOW CREATE FUNCTION rm")
 			var returned int
 			c.Assert(db.QueryRowContext(ctx, "SELECT rm()").Scan(&returned), qt.IsNil)
-			var serverMode string
-			c.Assert(db.QueryRowContext(ctx, "SELECT @@GLOBAL.sql_mode").Scan(&serverMode), qt.IsNil)
 			generated, err := runPtahNativeWithError("migrations", "generate", "--db-url", url,
 				"--migrations-dir", dir, "--schema-file", desired, "--name", "body")
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", generated))
@@ -216,9 +208,11 @@ func TestMigrationsDownMySQLFamilyCreatesAChangedRoutineUnderTheSessionModeLiveE
 			c.Assert(upErr, qt.IsNil, qt.Commentf("%s", applied))
 			c.Assert(downErr, qt.IsNil, qt.Commentf("%s", rolledBack))
 			c.Assert(routineMigrationNamed(c, dir, "_body.down.sql"), qt.Not(qt.Contains), "empty_rollback")
-			c.Assert(showCreateRoutine(c, db, "SHOW CREATE FUNCTION rm"), qt.Equals,
-				heldRoutine{SQLMode: serverMode, Create: created.Create})
-			c.Assert(callErr, qt.ErrorMatches, test.refusal)
+			c.Assert(routineMigrationNamed(c, dir, "_body.down.sql"), qt.Contains,
+				"SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION';")
+			c.Assert(showCreateRoutine(c, db, "SHOW CREATE FUNCTION rm"), qt.Equals, created)
+			c.Assert(callErr, qt.IsNil)
+			c.Assert(restored, qt.Equals, 127)
 		})
 	}
 }
