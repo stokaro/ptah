@@ -479,7 +479,7 @@ func (p *Planner) modifyExistingColumns(
 ) ([]ast.Node, error) {
 	commentRidesAlong := p.columnCommentRidesWithTheColumn()
 	result, unnamedKeyDropped := p.dropUnnamedPrimaryKey(result, diff, tableDiff, semantics)
-	for _, colDiff := range p.columnsWithoutKeyOwnedChanges(tableDiff.ColumnsModified, unnamedKeyDropped) {
+	for _, colDiff := range p.columnsWithoutKeyOwnedChanges(tableDiff.ColumnsModified, unnamedKeyDropped, removesPrimaryKeyOf(diff, tableDiff.TableName, semantics)) {
 		// A column comment travels with the column on MySQL and MariaDB,
 		// because MODIFY COLUMN restates the whole definition and that
 		// definition carries a COMMENT clause. Oracle has no such clause, so
@@ -754,7 +754,8 @@ func removesMariaDBColumnCheck(dialect string, colDiff difftypes.ColumnDiff) boo
 
 // withoutChangesConstraintsMake leaves out of colDiff what the plan's constraint statements
 // change: a primary key a table-level entry owns, with the NOT NULL that key gives on a
-// target where the key owns it ([Planner.leavesNotNullToAddedKey]), and on SQL Server a
+// target where the key owns it ([Planner.leavesNotNullToAddedKey],
+// [Planner.leavesNotNullToAddedTableKey]), and on SQL Server a
 // uniqueness a UNIQUE over the column owns. suppressPrimary says the first applied, and
 // nothingLeft that the column has no change of its own.
 func (p *Planner) withoutChangesConstraintsMake(
@@ -775,6 +776,9 @@ func (p *Planner) withoutChangesConstraintsMake(
 		if p.leavesNotNullToAddedKey(colDiff) {
 			without("nullable")
 		}
+	}
+	if p.leavesNotNullToAddedTableKey(diff, table.TableName, colDiff, semantics) {
+		without("nullable")
 	}
 	if _, changes := colDiff.Changes["unique"]; changes && marksUniqueFromAnyKey(p.targetDialect()) &&
 		uniqueColumnChangeOwnedByConstraint(diff, table, colDiff.ColumnName, semantics) {

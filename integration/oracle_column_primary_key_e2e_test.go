@@ -115,6 +115,22 @@ var oracleColumnKeyCases = []struct {
 		nullability: []string{"T.A N", "T.B N"},
 	},
 	{
+		name:        "nullable columns gain a table-level key",
+		held:        []string{`CREATE TABLE t (a NUMBER(10), b NUMBER(10))`},
+		declared:    "CREATE TABLE t (a NUMBER(10), b NUMBER(10), CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+		planned:     `ADD CONSTRAINT t_pk PRIMARY KEY \(a, b\)`,
+		keys:        []string{"T P T_PK A,B"},
+		nullability: []string{"T.A N", "T.B N"},
+	},
+	{
+		name:        "nullable columns gain a table-level key and one is declared NOT NULL",
+		held:        []string{`CREATE TABLE t (a NUMBER(10), b NUMBER(10))`},
+		declared:    "CREATE TABLE t (a NUMBER(10) NOT NULL, b NUMBER(10), CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+		planned:     `(?s)MODIFY \(a NUMBER\(10\) NOT NULL\);.*ADD CONSTRAINT t_pk PRIMARY KEY \(a, b\)`,
+		keys:        []string{"T P T_PK A,B"},
+		nullability: []string{"T.A N", "T.B N"},
+	},
+	{
 		name:        "a named key is dropped and its column is declared nullable",
 		held:        []string{`CREATE TABLE t (a NUMBER(10), b NUMBER(10), CONSTRAINT pk_old PRIMARY KEY (a))`},
 		declared:    "CREATE TABLE t (a NUMBER(10), b NUMBER(10));\n",

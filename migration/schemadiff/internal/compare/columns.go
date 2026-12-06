@@ -222,10 +222,15 @@ func tableColumnsWithSemantics(
 	for identity, genCol := range genColumns {
 		if dbCol, exists := dbColumns[identity]; exists {
 			matched++
+			// declaredNullable is the nullability the declaration writes on a
+			// column of a table-level key, before the key's NOT NULL is laid over
+			// it; false for any other column.
+			declaredNullable := false
 			switch {
 			case prepared.ColumnPrimaryKeysPrepared:
 				genCol.Primary = preparedKeys[identity]
 			case columnInTablePrimaryKey(genTable, genCol.Name) || columnInDeclaredPrimaryKey(desired, genTable, genCol.Name):
+				declaredNullable = genCol.Nullable
 				genCol = normalizeTablePrimaryKeyColumn(genCol, dbCol, dialect)
 			}
 			if sqliteKeyColumnImpliesNotNull(dialect, genTable, keyColumns, genCol) {
@@ -257,6 +262,7 @@ func tableColumnsWithSemantics(
 				semantics:            semantics,
 				baseTypes:            baseTypes,
 			})
+			colDiff.DesiredNotNullFromKey = declaredNullable && !genCol.Nullable
 			// A comment-only difference has no entry in Changes, and it is
 			// still a difference: without the second condition a column whose
 			// comment was rewritten in the declaration never reached the

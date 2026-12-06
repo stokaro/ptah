@@ -83,6 +83,42 @@ func (p *Planner) leavesNotNullToAddedKey(column difftypes.ColumnDiff) bool {
 	return keysOwnNotNull.Get(p.targetDialect()) && column.Changes["nullable"] == "true -> false" && !column.DesiredOwnNotNull
 }
 
+// leavesNotNullToAddedTableKey reports whether a column that a table-level
+// primary key the plan adds makes NOT NULL, and that the declaration leaves
+// nullable ([difftypes.ColumnDiff.DesiredNotNullFromKey]), leaves its change
+// from nullable to NOT NULL to that key, on a target whose key owns the NOT
+// NULL it gives ([descriptor.Comparison.KeyOwnsNotNull]).
+//
+// Measured on Oracle Free 23.26.4 over `CREATE TABLE t (a NUMBER(10), b
+// NUMBER(10))`: `ADD CONSTRAINT t_pk PRIMARY KEY (a, b)` alone leaves T_PK as
+// the table's only constraint and both columns not nullable, and `MODIFY (a
+// NOT NULL)` ahead of it leaves a server-named "A" IS NOT NULL check beside
+// the key. A column the declaration writes NOT NULL keeps its own check, as it
+// does in a CREATE TABLE.
+func (p *Planner) leavesNotNullToAddedTableKey(
+	diff *difftypes.SchemaDiff,
+	tableName string,
+	column difftypes.ColumnDiff,
+	semantics identifier.Semantics,
+) bool {
+	return keysOwnNotNull.Get(p.targetDialect()) && column.DesiredNotNullFromKey &&
+		column.Changes["nullable"] == "true -> false" &&
+		slices.ContainsFunc(diff.ConstraintsAdded, func(info difftypes.ConstraintAdditionInfo) bool {
+			return strings.EqualFold(info.Type, "PRIMARY KEY") && objectlookup.Same(tableName, info.TableName, semantics) &&
+				slices.ContainsFunc(info.Columns, func(name string) bool {
+					return semantics.ColumnIdentityKey(name) == semantics.ColumnIdentityKey(column.ColumnName)
+				})
+		})
+}
+
+// removesPrimaryKeyOf reports whether the diff removes the primary key of the
+// table by name.
+func removesPrimaryKeyOf(diff *difftypes.SchemaDiff, tableName string, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(diff.ConstraintsRemoved, func(info difftypes.ConstraintRemovalInfo) bool {
+		return strings.EqualFold(info.Type, "PRIMARY KEY") && objectlookup.Same(tableName, info.TableName, semantics)
+	})
+}
+
 // statesNotNullBeforeKeyLoss answers the statement that gives each column the
 // plan takes a key from, and that is NOT NULL only through the key, a NOT NULL
 // of its own where the declaration wants one.
@@ -137,14 +173,23 @@ func (p *Planner) dropUnnamedPrimaryKey(
 // removal of their key already does: the primary_key entry where the plan drops
 // the key with a statement of its own, and the nullable entry of a column that
 // is NOT NULL through the key alone and is declared nullable, which the removal
-// makes so. MODIFY (id NULL) on it answers ORA-01451 once the key is gone. A
+// makes so. MODIFY (id NULL) on it answers ORA-01451 once the key is gone, and
+// measured on Oracle Free 23.26.4 it answers the same while the key stands. A
 // column with nothing else to change is left out, and one with only a comment
 // change stays for the comment.
-func (p *Planner) columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, keyDropped bool) []difftypes.ColumnDiff {
+//
+// tableKeyRemoved says the plan removes the table's primary key by name. A
+// column of a table-level key reads no primary_key change in a rollback, which
+// reverses a comparison that laid the key's NOT NULL over the column
+// ([difftypes.ColumnDiff.DesiredNotNullFromKey]), so the removal is read from
+// the table.
+func (p *Planner) columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, keyDropped, tableKeyRemoved bool) []difftypes.ColumnDiff {
 	kept := make([]difftypes.ColumnDiff, 0, len(columns))
 	for _, column := range columns {
 		dropKey := keyDropped && losesPrimaryKey(column)
-		dropNullable := p.keyOwnedNotNull(column) && column.Changes["nullable"] == "false -> true"
+		keyOwned := p.keyOwnedNotNull(column) ||
+			keysOwnNotNull.Get(p.targetDialect()) && column.CurrentNotNullFromKey && tableKeyRemoved
+		dropNullable := keyOwned && column.Changes["nullable"] == "false -> true"
 		if !dropKey && !dropNullable {
 			kept = append(kept, column)
 			continue

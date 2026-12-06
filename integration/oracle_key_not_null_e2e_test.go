@@ -14,8 +14,9 @@ import (
 // A primary key makes its columns NOT NULL on Oracle by itself, and a NOT NULL
 // a key column states is a check of its own beside the key. Ptah leaves a key
 // column's NOT NULL to the key, in a CREATE TABLE and in a plan that makes a
-// nullable column the key, so a table holds what one created by hand with
-// `id NUMBER PRIMARY KEY` holds (stokaro/ptah#7053). These tests drive the
+// nullable column the key or adds a table-level key over nullable columns, so
+// a table holds what one created by hand with `id NUMBER PRIMARY KEY` holds
+// (stokaro/ptah#7053, stokaro/ptah#7087). These tests drive the
 // built binary and read the constraints back from the catalog, since only the
 // server says which constraints a statement made.
 
@@ -63,6 +64,27 @@ var oracleKeyNotNullCases = []struct {
 		declared:    "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n",
 		constraints: []string{"T P"},
 		nullability: []string{"T.ID N", "T.N Y"},
+	},
+	{
+		name:        "a table created with a table-level key",
+		held:        make([]string, 0),
+		declared:    "CREATE TABLE t (a NUMBER(10), b NUMBER(10), CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+		constraints: []string{"T P"},
+		nullability: []string{"T.A N", "T.B N"},
+	},
+	{
+		name:        "existing nullable columns become a table-level key",
+		held:        []string{`CREATE TABLE t (a NUMBER(10), b NUMBER(10))`},
+		declared:    "CREATE TABLE t (a NUMBER(10), b NUMBER(10), CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+		constraints: []string{"T P"},
+		nullability: []string{"T.A N", "T.B N"},
+	},
+	{
+		name:        "existing nullable columns become a table-level key and one is declared NOT NULL",
+		held:        []string{`CREATE TABLE t (a NUMBER(10), b NUMBER(10))`},
+		declared:    "CREATE TABLE t (a NUMBER(10) NOT NULL, b NUMBER(10), CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+		constraints: []string{"T C", "T P"},
+		nullability: []string{"T.A N", "T.B N"},
 	},
 }
 
