@@ -30,7 +30,9 @@ func columnsByName(database schemamodel.Database) map[string][]string {
 // `"orders"` stays the table stored as orders, apart from ORDERS, and a key
 // and an index naming its quoted column land on that column. A quoted name in
 // upper case reads as the bare name it equals, and PostgreSQL, which states no
-// such fold, reads every quoted name without its quotes.
+// such fold, reads every quoted name without its quotes. A bare name with a
+// non-ASCII letter reads as Oracle stores it, every letter in upper case, as
+// measured on Oracle Free 23.26 (stokaro/ptah#7123).
 func TestRead_OracleQuotedNames(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -56,10 +58,31 @@ CREATE INDEX "idx_id" ON "orders" ("id");
 			want:    map[string][]string{"ORDERS": {"ID"}},
 		},
 		{
+			name:    "bare names with non-ASCII letters fold as the server stores them",
+			dialect: "oracle",
+			sql: `CREATE TABLE été (ıd NUMBER(10), σς NUMBER(10), straße NUMBER(10));
+CREATE INDEX ix_été ON été (σς);
+`,
+			want:    map[string][]string{"ÉTÉ": {"ID", "ΣΣ", "STRAßE"}},
+			indexed: []string{"ΣΣ"},
+		},
+		{
+			name:    "a quoted name with non-ASCII letters keeps its case",
+			dialect: "oracle",
+			sql:     `CREATE TABLE "été" ("ıd" NUMBER(10));` + "\n",
+			want:    map[string][]string{"été": {"ıd"}},
+		},
+		{
 			name:    "a dialect that states no fold",
 			dialect: "postgres",
 			sql:     `CREATE TABLE "Orders" ("Id" integer PRIMARY KEY);` + "\n",
 			want:    map[string][]string{"Orders": {"Id"}},
+		},
+		{
+			name:    "a dialect that states no fold keeps a bare non-ASCII name",
+			dialect: "postgres",
+			sql:     `CREATE TABLE été (x integer);` + "\n",
+			want:    map[string][]string{"été": {"x"}},
 		},
 	}
 	for _, test := range tests {
@@ -77,4 +100,19 @@ CREATE INDEX "idx_id" ON "orders" ("id");
 			c.Assert(indexed, qt.DeepEquals, append(make([]string, 0), test.indexed...))
 		})
 	}
+}
+
+// TestRead_OracleQuotedNames_FailurePath refuses a file whose two names Oracle
+// stores as one. `été` written bare is stored as ÉTÉ, which `"ÉTÉ"` names too,
+// and Oracle refuses the view with ORA-00955.
+func TestRead_OracleQuotedNames_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	sql := `CREATE TABLE été (x NUMBER);
+CREATE VIEW "ÉTÉ" AS SELECT 1 AS x FROM dual;
+`
+
+	database, _, err := sqlschema.Read([]byte(sql), "oracle")
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*view "ÉTÉ" in the default schema takes the name of table "ÉTÉ".*`)
+	c.Assert(database.Tables, qt.HasLen, 0)
 }
