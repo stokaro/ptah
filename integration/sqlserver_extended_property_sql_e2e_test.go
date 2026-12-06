@@ -56,31 +56,38 @@ func TestSQLServerSchemaInspectSQLReadsExtendedPropertiesBackE2E(t *testing.T) {
 	c.Assert(dropped.Stdout, qt.Not(qt.Contains), "MS_Description")
 }
 
+// sqlServerOrdersComment is the table comment of the orders table, as the
+// server takes it and as a schema file writes it.
+const sqlServerOrdersComment = "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'order rows', " +
+	"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders'"
+
 // sqlServerUndeclaredPropertySchemas are SQL Server schema files that declare
-// no extended property: one with no call at all, and one whose only call is a
-// table comment.
+// no extended property, each with the comment the database holds, which the
+// file states as well: one with no call at all on a table with no comment,
+// and one whose only call is the table comment.
 var sqlServerUndeclaredPropertySchemas = []struct {
-	name   string
-	schema string
+	name    string
+	comment []string
+	schema  string
 }{
 	{
 		name:   "no call",
 		schema: "CREATE TABLE dbo.orders (id int NOT NULL PRIMARY KEY, email nvarchar(100) NULL);\nCREATE VIEW dbo.v_orders AS SELECT id FROM dbo.orders;\n",
 	},
 	{
-		name: "a comment only",
+		name:    "a comment only",
+		comment: []string{sqlServerOrdersComment},
 		schema: "CREATE TABLE dbo.orders (id int NOT NULL PRIMARY KEY, email nvarchar(100) NULL);\nCREATE VIEW dbo.v_orders AS SELECT id FROM dbo.orders;\n" +
-			"EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'order rows', " +
-			"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders';\n",
+			sqlServerOrdersComment + ";\n",
 	},
 }
 
 // TestSQLServerMigrationsPlanLeavesPropertiesASQLSchemaDoesNotDeclareE2E plans
 // each schema file against a database that holds extended properties on the
-// database, a table and a column, the diagram properties SQL Server Management
-// Studio stores on a view, and the table comment. A file that declares no
-// property claims nothing about them, so the plan is empty rather than a drop
-// of each property the database holds.
+// database, a table and a column, and the diagram property SQL Server
+// Management Studio stores on a view. A file that declares no property claims
+// nothing about them, so the plan is empty rather than a drop of each
+// property the database holds.
 func TestSQLServerMigrationsPlanLeavesPropertiesASQLSchemaDoesNotDeclareE2E(t *testing.T) {
 	for _, test := range sqlServerUndeclaredPropertySchemas {
 		t.Run(test.name, func(t *testing.T) {
@@ -96,9 +103,8 @@ func TestSQLServerMigrationsPlanLeavesPropertiesASQLSchemaDoesNotDeclareE2E(t *t
 				"EXEC sp_addextendedproperty @name = N'deployment_tier', @value = N'production'",
 				"EXEC sp_addextendedproperty @name = N'MS_DiagramPaneCount', @value = 1, "+
 					"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'VIEW', @level1name = N'v_orders'",
-				"EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'order rows', "+
-					"@level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders'",
 			)
+			sqlServerExecAll(c, source, test.comment...)
 			file := filepath.Join(c.TempDir(), "schema.sql")
 			c.Assert(os.WriteFile(file, []byte(test.schema), 0o600), qt.IsNil)
 
