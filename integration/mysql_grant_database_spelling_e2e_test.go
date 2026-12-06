@@ -496,7 +496,7 @@ func TestSchemaApplyMySQLFamilyFoldedTableNameE2E_RefusesTwoTablesInTwoCases(t *
 			applied := run.apply(c, declared, "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-			c.Assert(applied.Stderr, qt.Contains, `table "Parts" matches "Parts" and "parts", names that differ only in case`)
+			c.Assert(applied.Stderr, qt.Contains, `table "parts" in the default schema takes the name of table "Parts"`)
 			c.Assert(applied.Stdout, qt.Not(qt.Contains), "CREATE TABLE")
 			var tables int
 			c.Assert(run.scratch.admin.QueryRowContext(c.Context(), `
