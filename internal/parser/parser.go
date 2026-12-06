@@ -8686,7 +8686,7 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	// Get type name. A schema-qualified spelling is what Ptah's own renderer
 	// emits whenever a schema is declared, so it has to parse here exactly as
 	// it does for CREATE TABLE (issue #932).
-	typeName, err := p.parseQualifiedIdentifier("type name")
+	typeName, err := p.parseCreatedTypeName()
 	if err != nil {
 		return nil, err
 	}

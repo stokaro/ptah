@@ -97,6 +97,17 @@ func (p *Parser) parseReferencedTableName() (string, error) {
 	return p.parseTableName("table name in REFERENCES")
 }
 
+// parseCreatedTypeName reads the name CREATE TYPE gives a type. After a SET
+// search_path the server creates it in the selected schema, as it creates a
+// table, so a name of one part takes that schema. A column's type is found
+// along the path, where pg_catalog comes first, and stays as written.
+func (p *Parser) parseCreatedTypeName() (string, error) {
+	if !p.searchPath {
+		return p.parseQualifiedIdentifier("type name")
+	}
+	return p.parseTableName("type name")
+}
+
 // parseSearchPathStatement reads a statement that sets the search path, on a
 // dialect whose SET search_path selects a schema: SET [SESSION | LOCAL]
 // search_path, RESET search_path, RESET ALL, and SELECT [pg_catalog.]

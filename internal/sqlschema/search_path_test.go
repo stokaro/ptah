@@ -54,6 +54,11 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 				"CREATE PROCEDURE a.p() LANGUAGE sql AS $$ SELECT 1 $$;\n",
 		},
 		{
+			name:      "an enum type",
+			document:  "SET search_path TO a;\nCREATE TYPE mood AS ENUM ('x');\nCREATE TABLE t (m mood);\n",
+			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m mood);\n",
+		},
+		{
 			name:      "SESSION and a string constant",
 			document:  "SET SESSION search_path = 'a';\nCREATE TABLE t (id int);\n",
 			qualified: "CREATE TABLE a.t (id int);\n",
