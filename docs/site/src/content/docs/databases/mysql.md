@@ -1371,10 +1371,16 @@ when it creates them. So the plan writes the table's database in front of a
 sequence the default reads by a bare name, and the view's database in front of
 each table a view body reads by a bare name:
 `DEFAULT NEXTVAL(s)` on `app.t` is written ``NEXTVAL(`app`.s)``, and
-`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``. A stored
-function a view body calls by a bare name is not qualified, and such a view
-fails to apply there with Error 1046 on MySQL and Error 1305 on MariaDB;
-write the function's database in the body (stokaro/ptah#7055).
+`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``.
+
+A call by a bare name to a function the schema declares in the view's
+database gets that database too, so `SELECT f(1)` in `app.v` is written
+``SELECT `app`.f(1)``. Nothing else in the text tells a stored function from a
+built-in one, so a function the schema does not declare keeps its bare call,
+and such a view fails to apply there with Error 1046 on MySQL and Error 1305
+on MariaDB. A function named like a built-in one, such as `abs`, keeps its
+bare call too: the server sends a bare call to the built-in, and creating the
+function raises Note 1585 to say so.
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the
