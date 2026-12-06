@@ -1,0 +1,415 @@
+package parser
+
+import (
+	"fmt"
+	"strings"
+
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/lexer"
+)
+
+// selectSchema makes schema the one a name of one part is qualified with, and
+// clears a selection the parser could not follow. searchPath reports that SET
+// search_path made it; an empty schema selects the default again.
+func (p *Parser) selectSchema(schema string, searchPath bool) {
+	p.usedDatabase, p.searchPath, p.unfollowed = schema, searchPath, nil
+}
+
+// unfollow records a selection the parser cannot follow: a name of one part
+// after it is refused with reason, which names the statement.
+func (p *Parser) unfollow(reason string) {
+	p.usedDatabase, p.searchPath = "", true
+	p.unfollowed = fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, reason)
+}
+
+// parseSwitchingUse reads a USE on a dialect whose USE switches the database
+// the objects after it are in, as SQL Server's does, where the schema holds
+// one database.
+//
+// A USE before the document declares anything selects the database the whole
+// document is in, which the schema does not record, and reads as nothing. So
+// does a USE of the database an earlier USE selected; SQL Server compares the
+// names without case under its default collation. Any other USE moves the
+// objects after it into another database, and is refused.
+//
+// Measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS: after
+// `CREATE TABLE t (id int)` in srb_b_main, `USE SRB_B_OTHER` changes the
+// database context to srb_b_other, and `CREATE VIEW t AS SELECT 1 AS x`
+// creates the view there, beside the table in srb_b_main.
+//
+// The statement ends with its name: a T-SQL batch needs no semicolon, and a
+// USE read to the next semicolon stepped over every statement of the batches
+// after it.
+func (p *Parser) parseSwitchingUse() error {
+	start := p.current.Start
+	p.advance()
+	p.skipWhitespace()
+	name, err := p.expectIdentifier()
+	if err != nil {
+		return fmt.Errorf("expected database name after USE: %w", err)
+	}
+	database := unquotedDatabaseName(name)
+	if p.readStatement && !strings.EqualFold(database, p.switchedDatabase) {
+		return ptaherr.At(start, fmt.Errorf("%w: USE %s moves the objects after it into database %q, "+
+			"which the schema of one database does not hold; write the objects of each database in a file of its own",
+			ptaherr.ErrUnsupportedFeature, name, database))
+	}
+	p.switchedDatabase = database
+	return p.endStatement("USE")
+}
+
+// unquotedDatabaseName is a database name as written, without the brackets or
+// the double quotes around it.
+func unquotedDatabaseName(name string) string {
+	switch {
+	case len(name) >= 2 && name[0] == '[' && name[len(name)-1] == ']':
+		return strings.ReplaceAll(name[1:len(name)-1], "]]", "]")
+	case len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"':
+		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	default:
+		return name
+	}
+}
+
+// parseRenamedTableName reads the new name ALTER TABLE ... RENAME TO gives a
+// table. A MySQL-family USE puts its database in front of a name of one part,
+// since the rename moves the table there. PostgreSQL keeps a renamed table in
+// its schema whatever the search path says, so the name stays as written.
+func (p *Parser) parseRenamedTableName() (string, error) {
+	if !p.searchPath {
+		return p.parseTableName("new table name")
+	}
+	return p.parseQualifiedIdentifier("new table name")
+}
+
+// parseReferencedTableName reads the table a REFERENCES clause names. After a
+// SET search_path the server finds it along the path, as it finds every other
+// relation, so a name of one part takes the selected schema. After a
+// MySQL-family USE it stays as written; see [Parser.parseTableName].
+//
+// Measured on PostgreSQL 19: after `SET search_path TO srb_b_b, srb_b_a`,
+// `CREATE TABLE t6 (id int REFERENCES t1 (id))` references srb_b_a.t1, the
+// first table of that name along the path.
+func (p *Parser) parseReferencedTableName() (string, error) {
+	if !p.searchPath {
+		return p.parseQualifiedIdentifier("table name in REFERENCES")
+	}
+	return p.parseTableName("table name in REFERENCES")
+}
+
+// parseSearchPathStatement reads a statement that sets the search path, on a
+// dialect whose SET search_path selects a schema: SET [SESSION | LOCAL]
+// search_path, RESET search_path, RESET ALL, and SELECT [pg_catalog.]
+// set_config('search_path', ...). read reports whether keyword opened one;
+// every other statement is the caller's.
+func (p *Parser) parseSearchPathStatement(keyword string) (read bool, err error) {
+	if !p.target.grammar.Statements.SearchPath {
+		return false, nil
+	}
+	switch keyword {
+	case "SET":
+		return p.parseSetSearchPath()
+	case "RESET":
+		return p.parseResetSearchPath()
+	default:
+		return p.parseSetConfigSearchPath()
+	}
+}
+
+// parseSetSearchPath reads SET [SESSION | LOCAL] search_path {TO | =} value.
+// Any other SET is the caller's.
+//
+// SET LOCAL lasts until its transaction ends, which the parser does not
+// follow, so a name of one part after it is refused. Measured on PostgreSQL
+// 19: SET LOCAL outside a transaction block answers `WARNING: SET LOCAL can
+// only be used in transaction blocks` and changes nothing, and inside BEGIN
+// ... COMMIT it holds until the COMMIT.
+func (p *Parser) parseSetSearchPath() (bool, error) {
+	start := p.current.Start
+	scan := p.words(4)
+	local := false
+	switch {
+	case len(scan) > 1 && strings.EqualFold(scan[1], "SESSION"):
+		scan = scan[1:]
+	case len(scan) > 1 && strings.EqualFold(scan[1], "LOCAL"):
+		scan, local = scan[1:], true
+	}
+	if len(scan) < 2 || !strings.EqualFold(scan[1], "search_path") {
+		return false, nil
+	}
+	values, err := p.readSetValues(start)
+	if err != nil {
+		return true, err
+	}
+	statement := p.rawStatementFragment(start, p.previous.End)
+	if local {
+		p.unfollow(statement+" lasts until its transaction ends, which the reader does not follow; "+
+			"qualify the name, or use SET search_path")
+		return true, p.endStatement("SET")
+	}
+	p.applySearchPath(start, statement, values)
+	return true, p.endStatement("SET")
+}
+
+// pathElement is one schema a search path names, as written.
+type pathElement struct {
+	// written is the element as a name part: a bare name as written, which the
+	// reader folds, or a quoted name in double quotes.
+	written string
+	// name is the schema it names on the server.
+	name string
+}
+
+// readSetValues reads the value list of a SET search_path after its name: TO
+// or =, then DEFAULT, or names and string constants separated by commas. A
+// nil list is DEFAULT.
+//
+// Measured on PostgreSQL 19: `SET search_path = SRB_B_A` names srb_b_a, a
+// quoted name keeps its case, and a string constant is one schema named
+// exactly as written, so `SET search_path = 'srb_b_a, srb_b_b'` names one
+// schema, "srb_b_a, srb_b_b", and `'SRB_B_A'` names SRB_B_A.
+func (p *Parser) readSetValues(start int) ([]pathElement, error) {
+	p.advance() // SET
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("SESSION") || p.current.MatchIdentifierValue("LOCAL") {
+		p.advance()
+		p.skipWhitespace()
+	}
+	p.advance() // search_path
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("TO") && !p.current.MatchOperatorValue("=") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected TO or = after SET search_path, got %s", p.current.Value))
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("DEFAULT") {
+		p.advance()
+		return nil, nil
+	}
+	values := []pathElement{}
+	for {
+		element, err := p.readPathElement(start)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, element)
+		p.skipWhitespace()
+		if !p.current.MatchOperatorValue(",") {
+			return values, nil
+		}
+		p.advance()
+		p.skipWhitespace()
+	}
+}
+
+// readPathElement reads one element of a SET search_path value list.
+func (p *Parser) readPathElement(start int) (pathElement, error) {
+	token := p.current
+	switch {
+	case token.Type == lexer.TokenIdentifier:
+		p.advance()
+		return pathElement{written: token.Value, name: strings.ToLower(token.Value)}, nil
+	case isDoubleQuotedIdentifierToken(token):
+		p.advance()
+		name := strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`)
+		return pathElement{written: token.Value, name: name}, nil
+	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, "'"):
+		p.advance()
+		name := strings.ReplaceAll(token.Value[1:len(token.Value)-1], "''", "'")
+		return pathElement{written: `"` + strings.ReplaceAll(name, `"`, `""`) + `"`, name: name}, nil
+	default:
+		return pathElement{}, ptaherr.At(token.Start, fmt.Errorf("unsupported SET search_path value in %s: %s",
+			p.rawStatementFragment(start, token.End), token.Value))
+	}
+}
+
+// parseResetSearchPath reads RESET search_path and RESET ALL, which select
+// the default path again, measured on PostgreSQL 19. Any other RESET is the
+// caller's.
+func (p *Parser) parseResetSearchPath() (bool, error) {
+	scan := p.words(2)
+	if len(scan) < 2 || (!strings.EqualFold(scan[1], "search_path") && !strings.EqualFold(scan[1], "ALL")) {
+		return false, nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	p.advance()
+	p.selectSchema("", false)
+	return true, p.endStatement("RESET")
+}
+
+// parseSetConfigSearchPath reads SELECT [pg_catalog.]set_config('search_path',
+// value, is_local), where both arguments are constants, as pg_dump writes it
+// at the top of a dump. Any other SELECT is the caller's, and so is a
+// set_config of any other setting. A set_config of search_path written in any
+// other form, such as one computing its value, is read as a selection the
+// parser cannot follow.
+//
+// Measured on PostgreSQL 19: the value is read as a list of names, so
+// 'srb_b_b, srb_b_a' names two schemas and 'SRB_B_A' names srb_b_a, and an
+// is_local of true lasts until the transaction ends, as SET LOCAL does.
+func (p *Parser) parseSetConfigSearchPath() (bool, error) {
+	start := p.current.Start
+	tokens := p.significantTokens(16)
+	call := tokens[1:]
+	if len(call) > 2 && strings.EqualFold(call[0].Value, "pg_catalog") && call[1].Value == "." {
+		call = call[2:]
+	}
+	if len(call) < 3 || !strings.EqualFold(call[0].Value, "set_config") || call[1].Value != "(" ||
+		!strings.EqualFold(call[2].Value, "'search_path'") {
+		return false, nil
+	}
+	p.skipSchemaNeutralStatement()
+	statement := p.rawStatementFragment(start, p.previous.Start)
+	readable := len(call) >= 9 && call[3].Value == "," &&
+		call[4].Type == lexer.TokenString && strings.HasPrefix(call[4].Value, "'") &&
+		call[5].Value == "," && call[7].Value == ")" &&
+		(call[8].Type == lexer.TokenSemicolon || call[8].Type == lexer.TokenEOF)
+	switch {
+	case !readable:
+		p.unfollow(statement+" sets the search path in a form the reader does not read; "+
+			"qualify the name, or use SET search_path")
+	case strings.EqualFold(call[6].Value, "false"):
+		p.applySearchPath(start, statement, splitPathValue(call[4].Value[1:len(call[4].Value)-1]))
+	default:
+		p.unfollow(statement+" lasts until its transaction ends, which the reader does not follow; "+
+			"qualify the name, or use SET search_path")
+	}
+	return true, nil
+}
+
+// splitPathValue reads the value set_config gives search_path as the server
+// reads it: names separated by commas, a bare one folded to lower case and a
+// quoted one kept.
+func splitPathValue(value string) []pathElement {
+	value = strings.ReplaceAll(value, "''", "'")
+	var elements []pathElement
+	var current strings.Builder
+	quoted := false
+	flush := func() {
+		written := strings.TrimSpace(current.String())
+		current.Reset()
+		if written == "" {
+			return
+		}
+		name := strings.ToLower(written)
+		if strings.HasPrefix(written, `"`) && strings.HasSuffix(written, `"`) && len(written) >= 2 {
+			name = strings.ReplaceAll(written[1:len(written)-1], `""`, `"`)
+		}
+		elements = append(elements, pathElement{written: written, name: name})
+	}
+	for _, character := range value {
+		switch {
+		case character == '"':
+			quoted = !quoted
+			current.WriteRune(character)
+		case character == ',' && !quoted:
+			flush()
+		default:
+			current.WriteRune(character)
+		}
+	}
+	flush()
+	if elements == nil {
+		return []pathElement{}
+	}
+	return elements
+}
+
+// applySearchPath selects the schema a name of one part is in after a search
+// path statement, or records why the parser cannot follow it. A nil path is
+// the default.
+//
+// The server creates an object of one name part in the first schema of the
+// path that exists, and finds a name of one part in the first schema along the
+// path that holds it. Measured on PostgreSQL 19:
+//
+//   - An empty name names no schema.
+//   - "$user" names the schema of the role's name, which a document does not
+//     state; the reader takes it as absent, as it does for the default path
+//     "$user", public. After `SET search_path TO "$user", srb_b_a`, CREATE
+//     TABLE t5 creates srb_b_a.t5 for a role with no schema of its name.
+//   - pg_catalog after the schema changes nothing a document creates, and
+//     `SET search_path = public, pg_catalog`, which pg_dump wrote before
+//     version 10.3, reads as the default.
+//   - pg_catalog first makes the server refuse the CREATE: `permission denied
+//     to create "pg_catalog.t10"`. pg_temp first creates a temporary table,
+//     which the schema does not hold.
+//   - An empty path makes the server refuse it: `no schema has been selected
+//     to create in`.
+//   - The default schema alone reads as the default, as with no SET.
+//
+// A path of one schema is followed. A path of two or more is not: a name of
+// one part may be created in the first and found in another, which the
+// parser cannot tell apart, so a name of one part after it is refused.
+func (p *Parser) applySearchPath(start int, statement string, path []pathElement) {
+	if path == nil {
+		p.selectSchema("", false)
+		return
+	}
+	var first *pathElement
+	var schemas []pathElement
+	for i := range path {
+		element := path[i]
+		if element.name == "$user" || element.name == "" {
+			continue
+		}
+		if first == nil {
+			first = &path[i]
+		}
+		if element.name == "pg_catalog" || isTemporarySchema(element.name) {
+			continue
+		}
+		schemas = append(schemas, element)
+	}
+	switch {
+	case first == nil:
+		p.unfollow(statement+" selects no schema, and the server refuses to create an object of one name "+
+			"part after it: no schema has been selected to create in")
+	case first.name == "pg_catalog" || isTemporarySchema(first.name):
+		p.unfollow(fmt.Sprintf("%s creates an object of one name part in %s, which the server refuses "+
+			"or makes temporary; qualify the name", statement, first.name))
+	case len(schemas) > 1:
+		p.unfollow(statement+" names more than one schema, so a name of one part after it may be created "+
+			"in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema")
+	case schemas[0].name == p.target.defaultSchema:
+		p.selectSchema("", false)
+		p.searchPath = true
+	default:
+		p.selectSchema(schemas[0].written, true)
+	}
+}
+
+// isTemporarySchema reports whether name is the session's temporary schema,
+// pg_temp or one of its pg_temp_N spellings.
+func isTemporarySchema(name string) bool {
+	return name == "pg_temp" || strings.HasPrefix(name, "pg_temp_")
+}
+
+// words returns the first n words of the statement at the cursor, without
+// moving it: identifiers and operators as written, whitespace and comments
+// left out.
+func (p *Parser) words(n int) []string {
+	tokens := p.significantTokens(n)
+	words := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		words = append(words, token.Value)
+	}
+	return words
+}
+
+// significantTokens returns up to n tokens of the statement at the cursor,
+// the current one first, without moving it, and stops after a semicolon or the
+// end of the input.
+func (p *Parser) significantTokens(n int) []lexer.Token {
+	tokens := []lexer.Token{p.current}
+	scan := *p.lexer
+	for len(tokens) < n {
+		last := tokens[len(tokens)-1]
+		if last.Type == lexer.TokenSemicolon || last.Type == lexer.TokenEOF {
+			break
+		}
+		tokens = append(tokens, nextSignificantToken(&scan))
+	}
+	return tokens
+}

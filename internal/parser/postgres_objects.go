@@ -33,11 +33,15 @@ func (p *Parser) parseCreateSequence() (*ast.CreateSequenceNode, error) {
 	}
 	p.skipWhitespace()
 
+	start := p.current.Start
 	schema, name, err := p.parseSchemaQualifiedName("sequence name")
 	if err != nil {
 		return nil, err
 	}
 	if schema == "" {
+		if p.unfollowed != nil {
+			return nil, ptaherr.At(start, p.unfollowed)
+		}
 		schema = p.usedDatabase
 	}
 
@@ -893,7 +897,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 	}
 	p.skipWhitespace()
 
-	name, err := p.parseQualifiedIdentifier("materialized view name")
+	name, err := p.parseTableName("materialized view name")
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,209 @@
+package sqlschema_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/sqlschema"
+)
+
+// TestRead_SearchPath_HappyPath reads a PostgreSQL document that sets the
+// search path as the document that writes every name the server would create
+// or find with its schema: each row's document and its qualified spelling
+// read as one schema. Measured on PostgreSQL 19: after `SET search_path TO
+// srb_b_a`, CREATE TABLE t1 creates srb_b_a.t1. Read without the path, every
+// object landed in the default schema.
+func TestRead_SearchPath_HappyPath(t *testing.T) {
+	rows := []struct {
+		name      string
+		document  string
+		qualified string
+	}{
+		{
+			name: "a path of one schema",
+			document: "CREATE SCHEMA a;\nSET search_path TO a;\n" +
+				"CREATE TABLE t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE u (id int PRIMARY KEY, t_id int REFERENCES t (id));\n" +
+				"CREATE INDEX u_t ON u (t_id);\n" +
+				"ALTER TABLE u ADD COLUMN name text;\n" +
+				"CREATE SEQUENCE s;\n" +
+				"CREATE VIEW v AS SELECT 1 AS x;\n" +
+				"CREATE MATERIALIZED VIEW m AS SELECT 1 AS x;\n",
+			qualified: "CREATE SCHEMA a;\n" +
+				"CREATE TABLE a.t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE a.u (id int PRIMARY KEY, t_id int REFERENCES a.t (id));\n" +
+				"CREATE INDEX u_t ON a.u (t_id);\n" +
+				"ALTER TABLE a.u ADD COLUMN name text;\n" +
+				"CREATE SEQUENCE a.s;\n" +
+				"CREATE VIEW a.v AS SELECT 1 AS x;\n" +
+				"CREATE MATERIALIZED VIEW a.m AS SELECT 1 AS x;\n",
+		},
+		{
+			name:      "a function",
+			document:  "SET search_path TO a;\nCREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n",
+			qualified: "CREATE FUNCTION a.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n",
+		},
+		{
+			name: "a replaced function and a procedure",
+			document: "SET search_path TO a;\nCREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n" +
+				"CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$;\n",
+			qualified: "CREATE OR REPLACE FUNCTION a.f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n" +
+				"CREATE PROCEDURE a.p() LANGUAGE sql AS $$ SELECT 1 $$;\n",
+		},
+		{
+			name:      "SESSION and a string constant",
+			document:  "SET SESSION search_path = 'a';\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE a.t (id int);\n",
+		},
+		{
+			name:      "a quoted schema keeps its case",
+			document:  "SET search_path TO \"App\";\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE \"App\".t (id int);\n",
+		},
+		{
+			name:      "$user and a trailing pg_catalog name no schema",
+			document:  "SET search_path TO \"$user\", a, pg_catalog;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE a.t (id int);\n",
+		},
+		{
+			name:      "the default schema alone, as pg_dump wrote it before version 10.3",
+			document:  "SET search_path = public, pg_catalog;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "DEFAULT selects the default path",
+			document:  "SET search_path TO a;\nSET search_path TO DEFAULT;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "RESET selects the default path",
+			document:  "SET search_path TO a;\nRESET search_path;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "RESET ALL selects the default path",
+			document:  "SET search_path TO a;\nRESET ALL;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "a later path replaces an unfollowed one",
+			document:  "SET search_path TO a, b;\nSET search_path TO b;\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE b.t (id int);\n",
+		},
+		{
+			name:      "a set_config value",
+			document:  "SELECT pg_catalog.set_config('search_path', 'A', false);\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE a.t (id int);\n",
+		},
+		{
+			name:      "pg_dump's empty path before qualified names",
+			document:  "SELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE public.t (id int);\n",
+			qualified: "CREATE TABLE public.t (id int);\n",
+		},
+		{
+			name:      "a path of two schemas before qualified names",
+			document:  "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCREATE TABLE b.u (id int);\n",
+			qualified: "CREATE TABLE a.t (id int);\nCREATE TABLE b.u (id int);\n",
+		},
+		{
+			name:      "SET LOCAL before qualified names",
+			document:  "SET LOCAL search_path TO a;\nCREATE TABLE a.t (id int);\n",
+			qualified: "CREATE TABLE a.t (id int);\n",
+		},
+		{
+			name:      "another setting changes nothing",
+			document:  "SET client_encoding = 'UTF8';\nSELECT pg_catalog.set_config('lock_timeout', '0', false);\nCREATE TABLE t (id int);\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(row.qualified), platform.Postgres)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.Postgres)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// TestRead_SearchPath_FailurePath refuses a name of one part after a search
+// path the reader cannot follow, and names the statement that set it. The
+// rows the server refuses were measured on PostgreSQL 19: an empty path
+// answers `no schema has been selected to create in`, and pg_catalog first
+// answers `permission denied to create "pg_catalog.t10"`.
+func TestRead_SearchPath_FailurePath(t *testing.T) {
+	rows := []struct {
+		name     string
+		document string
+		wantErr  string
+	}{
+		{
+			name:     "a path of two schemas",
+			document: "SET search_path TO a, b;\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+		},
+		{
+			name:     "a path whose first schema may not exist",
+			document: "SET search_path TO missing, public;\nCREATE VIEW v AS SELECT 1 AS x;\n",
+			wantErr:  `(?s).*SET search_path TO missing, public names more than one schema.*`,
+		},
+		{
+			name:     "an empty path",
+			document: "SET search_path = '';\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*SET search_path = '' selects no schema.*no schema has been selected to create in.*`,
+		},
+		{
+			name:     "only $user",
+			document: "SET search_path TO \"$user\";\nCREATE SEQUENCE s;\n",
+			wantErr:  `(?s).*selects no schema.*`,
+		},
+		{
+			name:     "pg_catalog first",
+			document: "SET search_path TO pg_catalog, a;\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*SET search_path TO pg_catalog, a creates an object of one name part in pg_catalog.*`,
+		},
+		{
+			name:     "pg_temp first",
+			document: "SET search_path TO pg_temp, a;\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*creates an object of one name part in pg_temp.*`,
+		},
+		{
+			name:     "SET LOCAL",
+			document: "SET LOCAL search_path TO a;\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*SET LOCAL search_path TO a lasts until its transaction ends.*`,
+		},
+		{
+			name:     "a set_config local to its transaction",
+			document: "SELECT set_config('search_path', 'a', true);\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*set_config\('search_path', 'a', true\) lasts until its transaction ends.*`,
+		},
+		{
+			name:     "a set_config that computes its value",
+			document: "SELECT set_config('search_path', 'a' || ',b', false);\nCREATE TABLE t (id int);\n",
+			wantErr:  `(?s).*sets the search path in a form the reader does not read.*`,
+		},
+		{
+			name:     "the table a key references",
+			document: "CREATE TABLE a.t (id int PRIMARY KEY);\nSET search_path TO a, b;\nCREATE TABLE b.u (t_id int REFERENCES t (id));\n",
+			wantErr:  `(?s).*names more than one schema.*`,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.Postgres)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(got.Tables, qt.HasLen, 0)
+		})
+	}
+}

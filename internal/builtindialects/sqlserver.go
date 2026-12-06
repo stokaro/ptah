@@ -301,6 +301,10 @@ END`,
 			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
 			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true},
 			AlterTable: descriptor.AlterTableGrammar{AlterColumnDefinition: true},
+			// Measured on SQL Server 2025: after USE other, CREATE VIEW t
+			// creates the view in the database other, which the schema of the
+			// connection's database does not hold.
+			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true},
 			Forms:      sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:    descriptor.RoutineTransactSQL,

@@ -546,6 +546,18 @@ type StatementGrammar struct {
 	// UseSelectsDatabase reports that USE selects the database an unqualified
 	// table name later in the document is in.
 	UseSelectsDatabase bool `json:"use_selects_database,omitempty"`
+	// UseSwitchesDatabase reports that USE selects another database of the
+	// server, which the schema of one database does not hold, as SQL
+	// Server's does. A USE after the document declared an object, naming a
+	// database other than the one an earlier USE selected, is refused: the
+	// objects after it are in another database.
+	UseSwitchesDatabase bool `json:"use_switches_database,omitempty"`
+	// SearchPath reports that SET search_path selects the schema an
+	// unqualified name later in the document is created in and found in, as
+	// PostgreSQL's does. The parser follows a path whose first schema is the
+	// only one it names, and refuses a name of one part after a path it
+	// cannot follow.
+	SearchPath bool `json:"search_path,omitempty"`
 	// Extensions reports that CREATE EXTENSION creates an object of the
 	// engine's own, which the extension owner reads, so a read that selected
 	// no such owner says it did not. Without it the statement is refused as
