@@ -816,6 +816,13 @@ func functionDefinitions(
 		functionDiff.Changes["data_access"] = fmt.Sprintf("%s -> %s", dbAccess, genAccess)
 	}
 
+	// MySQL and MariaDB run a routine's body under the sql_mode it was created
+	// with. A declaration that states one compares it with the mode the server
+	// holds, and one that states none leaves the held mode alone.
+	if change, differs := sqlModeChange(genFunction.SQLMode, dbFunction.SQLMode); differs {
+		functionDiff.Changes["sql_mode"] = change
+	}
+
 	// Compare the routine's own configuration settings, each read down to what
 	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's
 	// 8MB and a bare `search_path = pg_catalog` the catalog's quoted one. A

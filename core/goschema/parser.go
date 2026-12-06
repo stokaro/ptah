@@ -1622,6 +1622,17 @@ func qualifiedObjectName(kv map[string]string) string {
 	return tableref.Canonical(schema, strings.TrimSpace(kv["name"]))
 }
 
+// statedSQLMode is the sql_mode attribute of a routine or a trigger, and nil
+// where the annotation leaves it out. `sql_mode=""` states a mode, the one
+// that names no mode, so presence decides rather than the value.
+func statedSQLMode(kv map[string]string) *string {
+	mode, ok := kv["sql_mode"]
+	if !ok {
+		return nil
+	}
+	return &mode
+}
+
 func (s *schemaParseState) parseProcedureComment(comment *ast.Comment, structName string) error {
 	// The attributes are validated against the procedure's own directive, so
 	// `returns=` is refused by name rather than accepted and then rejected
@@ -1686,6 +1697,7 @@ func (s *schemaParseState) parseFunctionComment(comment *ast.Comment, structName
 		Security:   kv["security"],
 		Volatility: kv["volatility"],
 		DataAccess: kv["data_access"],
+		SQLMode:    statedSQLMode(kv),
 		Settings:   routinesetting.NormalizeAll(splitRoutineSettings(kv["settings"])),
 		Facets:     facets,
 		Body:       kv["body"],
@@ -2015,6 +2027,7 @@ func (s *schemaParseState) parseTriggerComment(comment *ast.Comment, structName 
 		When:       kv["when"],
 		OldTable:   kv["old_table"],
 		NewTable:   kv["new_table"],
+		SQLMode:    statedSQLMode(kv),
 		Body:       kv["body"],
 		Comment:    kv["comment"],
 		Dialects:   scope,

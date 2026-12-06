@@ -877,6 +877,12 @@ type Function struct {
 	// the target writes for the volatility. Only the MySQL family has the
 	// characteristic.
 	DataAccess string `json:",omitempty"`
+	// SQLMode is the sql_mode the routine runs with, on MySQL and MariaDB,
+	// which keep the mode of the session that created it. Nil states none: a
+	// routine Ptah creates takes the session's mode, and the comparison does
+	// not compare the mode the server holds. An empty string is a mode too,
+	// the one that names no mode.
+	SQLMode *string `json:",omitempty"`
 	// Settings are the routine's own configuration settings, each as
 	// `name=value` with the value in SQL, as a `SET name = value` clause
 	// writes it: `work_mem='8MB'`, `search_path=pg_catalog`.
@@ -1177,6 +1183,12 @@ type Trigger struct {
 	// do. Empty means the trigger runs first, or, where no trigger of the
 	// group names one, that the declaration states no order.
 	Follows string `json:",omitempty"`
+	// SQLMode is the sql_mode the trigger runs with, on MySQL and MariaDB,
+	// which keep the mode of the session that created it. Nil states none: a
+	// trigger Ptah creates takes the session's mode, and the comparison does
+	// not compare the mode the server holds. An empty string is a mode too,
+	// the one that names no mode.
+	SQLMode *string `json:",omitempty"`
 
 	// Dialects scopes this declaration to the named target dialects. See
 	// [ScopeToTarget].

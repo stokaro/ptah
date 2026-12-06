@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlmode"
 	"ptah.run/internal/sqlrunner"
 )
 
@@ -1331,6 +1332,9 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
 		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Kind, fn.Volatility, sqlDataAccess)
+		// The server runs the body under the mode it was created with, so a
+		// routine created again under another mode is another program.
+		fn.SQLMode = new(sqlmode.Held(storedMode))
 		read.functions = append(read.functions, fn)
 		results = append(results, result)
 	}
@@ -1549,6 +1553,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			}
 		}
 		trigger.Body = body.String
+		trigger.SQLMode = new(sqlmode.Held(storedMode))
 		triggers = append(triggers, trigger)
 		orders = append(orders, order)
 	}

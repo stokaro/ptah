@@ -350,6 +350,11 @@ func TriggerDefinitions(
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
 		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
 	}
+	// MySQL and MariaDB run a trigger's body under the sql_mode it was created
+	// with, as they run a routine's.
+	if change, differs := sqlModeChange(genTrigger.SQLMode, dbTrigger.SQLMode); differs {
+		triggerDiff.Changes["sql_mode"] = change
+	}
 
 	// A trigger either carries a body Ptah owns or names a function somebody
 	// else wrote, and the two are compared differently: the body is a copy of

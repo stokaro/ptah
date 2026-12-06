@@ -11,6 +11,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/internal/connector"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlstored"
 	"ptah.run/internal/sqlmode"
 )
@@ -29,13 +30,16 @@ func (Service) StoredValuesBySession() bool { return true }
 
 // KeepStoredValues makes a loose session strict, as [sqlmode.WithStrict]
 // writes the mode, and returns the window that sets the mode it had again. A
-// strict session needs nothing, and the window is nil.
+// strict session needs nothing for that, and its window is nil unless its
+// mode names ANSI_QUOTES or NO_BACKSLASH_ESCAPES; see [sqlModeWindow.StoredWith].
 //
 // The server keeps the sql_mode of the session that creates a trigger, a
 // stored routine, an event or a MariaDB package, and runs the body under it
 // every time. The window gives such a statement the session's own mode, as
 // mysqldump does around each body it writes, so the body does not keep the
 // strict one and fail a later statement of the application's loose session.
+// A routine or a trigger that carries its own mode is created under that one
+// instead, as the plan sets it with [sqlmode.CarriedStatement].
 // It reads each statement with [mysqlstored.Statement] for the server the
 // session reports, so it reads what the server reads, an executable comment
 // the server runs included. That reader takes a statement's bytes as UTF-8,
@@ -50,7 +54,13 @@ func (Service) KeepStoredValues(ctx context.Context, session *sql.Conn) (connect
 		return nil, fmt.Errorf("query sql_mode: %w", err)
 	}
 	if sqlmode.Strict(current) {
-		return nil, nil
+		if sqlmode.ForSession("", current) == "" {
+			return nil, nil
+		}
+		// The session reads a statement's text by a mode a carried mode
+		// would take away, so the window gives it back. It reads no
+		// definition, since the session keeps its own mode for them.
+		return &sqlModeWindow{session: session, own: current, strict: current, server: readFor(current, version)}, nil
 	}
 	if !mysqlstored.UTF8CharacterSet(charset) {
 		return nil, fmt.Errorf("the session's client character set is %q, and the statements are read as UTF-8 "+
@@ -62,7 +72,7 @@ func (Service) KeepStoredValues(ctx context.Context, session *sql.Conn) (connect
 	if _, err := session.ExecContext(ctx, setSQLMode, strict); err != nil {
 		return nil, fmt.Errorf("make sql_mode strict: %w", err)
 	}
-	return sqlModeWindow{
+	return &sqlModeWindow{
 		session: session,
 		own:     current,
 		strict:  strict,
@@ -81,17 +91,24 @@ func readFor(sqlMode, version string) mysqlstored.Server {
 // setSQLMode sets the session's sql_mode to the one argument it binds.
 const setSQLMode = "SET SESSION sql_mode = ?"
 
-// sqlModeWindow is a session KeepStoredValues made strict: own is the mode
-// the session had, strict the one it runs a plan under, and server the
-// server and session its statements are read for.
+// sqlModeWindow is a session KeepStoredValues opened a window on: own is the
+// mode the session had, strict the one it runs a plan under, which is own on
+// a session that was strict already, and server the server and session its
+// statements are read for. carried reports that the last statement that set
+// the session's sql_mode was a [sqlmode.CarriedStatement], so the object the next
+// definition creates keeps that mode.
+//
+// A window belongs to one session, which runs one statement at a time, so
+// carried needs no lock.
 type sqlModeWindow struct {
 	session     *sql.Conn
 	own, strict string
 	server      mysqlstored.Server
+	carried     bool
 }
 
 // Restore sets the mode the session had again.
-func (w sqlModeWindow) Restore(ctx context.Context) error {
+func (w *sqlModeWindow) Restore(ctx context.Context) error {
 	if _, err := w.session.ExecContext(ctx, setSQLMode, w.own); err != nil {
 		return fmt.Errorf("set sql_mode back to %q: %w", w.own, err)
 	}
@@ -104,18 +121,109 @@ func (w sqlModeWindow) Restore(ctx context.Context) error {
 // the strict one after it. A statement holding an executable comment the
 // reader cannot read, and a CREATE or ALTER whose kind of object it cannot
 // read, is refused: either may define such an object.
-func (w sqlModeWindow) StoredWith(statement string) (*connector.StoredSettings, error) {
-	definition, ok, err := mysqlstored.Statement(w.server, statement)
+//
+// A plan that creates a routine or a trigger carrying its own sql_mode sets
+// that mode first with [sqlmode.CarriedStatement], and sets the session's mode
+// again after the definition. The window runs the definition between the two
+// as it is, so the object keeps the carried mode. After the carried mode the
+// window sets the modes of the session's own that decide how the server reads
+// the text, ANSI_QUOTES and NO_BACKSLASH_ESCAPES ([sqlmode.ForSession]): the
+// plan writes the definition in the session's spelling. Any other statement
+// that sets sql_mode ends the carried mode. On a session that was strict
+// already the window reads only those statements.
+func (w *sqlModeWindow) StoredWith(statement string) (*connector.StoredSettings, error) {
+	read, err := w.read(statement)
 	if err != nil {
-		return nil, fmt.Errorf("the strict session cannot tell whether the statement defines a stored body: %w", err)
+		return nil, err
 	}
-	if !ok || !definition.KeepsSessionMode() {
-		return nil, nil
+	if read.setsMode {
+		w.carried = read.carried != nil
 	}
-	return &connector.StoredSettings{
+	return read.settings, nil
+}
+
+// Read reads statement as [sqlModeWindow.StoredWith] does, and records
+// nothing.
+func (w *sqlModeWindow) Read(statement string) error {
+	_, err := w.read(statement)
+	return err
+}
+
+// windowRead is what the window reads of one statement: the settings it runs
+// between, whether it sets the session's sql_mode, and the mode where it is a
+// [sqlmode.CarriedStatement].
+type windowRead struct {
+	settings *connector.StoredSettings
+	setsMode bool
+	carried  *string
+}
+
+// read reads statement for [sqlModeWindow.StoredWith] without recording it.
+func (w *sqlModeWindow) read(statement string) (windowRead, error) {
+	tokens, err := mysqlstored.Tokens(w.server, statement)
+	if err != nil && w.strict == w.own {
+		return windowRead{}, nil
+	}
+	if err != nil {
+		return windowRead{}, fmt.Errorf("the strict session cannot tell whether the statement defines a stored body: %w", err)
+	}
+	if mode, sets := setsSQLMode(tokens, w.server); sets {
+		return windowRead{settings: w.readingModesAfter(mode), setsMode: true, carried: mode}, nil
+	}
+	if w.strict == w.own {
+		return windowRead{}, nil
+	}
+	definition, ok, err := mysqlstored.Read(statement, tokens)
+	if err != nil {
+		return windowRead{}, fmt.Errorf("the strict session cannot tell whether the statement defines a stored body: %w", err)
+	}
+	if !ok || !definition.KeepsSessionMode() || w.carried {
+		return windowRead{}, nil
+	}
+	return windowRead{settings: &connector.StoredSettings{
 		Own:    connector.SessionStatement{SQL: setSQLMode, Args: []any{w.own}},
 		Window: connector.SessionStatement{SQL: setSQLMode, Args: []any{w.strict}},
-	}, nil
+	}}, nil
+}
+
+// readingModesAfter is the statement that gives a carried mode the session's
+// reading modes after the statement that sets it, and nil where the session
+// has none or for a mode the window does not read.
+func (w *sqlModeWindow) readingModesAfter(mode *string) *connector.StoredSettings {
+	if mode == nil {
+		return nil
+	}
+	read := sqlmode.ForSession(*mode, w.own)
+	if read == sqlmode.Held(*mode) {
+		return nil
+	}
+	return &connector.StoredSettings{Window: connector.SessionStatement{SQL: setSQLMode, Args: []any{read}}}
+}
+
+// setsSQLMode reports a statement that sets the session's sql_mode, and the
+// mode where it is a [sqlmode.CarriedStatement]: SET SESSION sql_mode = and one
+// string literal, nothing else. A SET that names sql_mode in another shape,
+// such as one that sets it from a variable, sets it too, to a mode the window
+// does not read.
+func setsSQLMode(tokens []lexer.Token, server mysqlstored.Server) (*string, bool) {
+	if len(tokens) == 0 || !tokens[0].MatchIdentifierValue("SET") {
+		return nil, false
+	}
+	names := slices.IndexFunc(tokens, func(token lexer.Token) bool {
+		return token.Type == lexer.TokenIdentifier && strings.EqualFold(token.Value, "sql_mode")
+	})
+	if names < 0 {
+		return nil, false
+	}
+	if len(tokens) != 5 || names != 2 || !tokens[1].MatchIdentifierValue("SESSION") ||
+		!tokens[3].MatchOperatorValue("=") || tokens[4].Type != lexer.TokenString {
+		return nil, true
+	}
+	mode, ok := lexer.StringValue(tokens[4].Value, mysqlstored.LexerOptions(server))
+	if !ok {
+		return nil, true
+	}
+	return &mode, true
 }
 
 // storedValueErrors are the errors a strict session fails a statement with

@@ -32,6 +32,11 @@ type readingWindow struct {
 
 func (w *readingWindow) Restore(context.Context) error { return nil }
 
+func (w *readingWindow) Read(statement string) error {
+	_, err := w.StoredWith(statement)
+	return err
+}
+
 func (w *readingWindow) StoredWith(statement string) (*connector.StoredSettings, error) {
 	w.asked = append(w.asked, statement)
 	if w.unreadable[statement] {
