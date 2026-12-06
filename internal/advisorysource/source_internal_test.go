@@ -56,7 +56,10 @@ func cachedSource(c *qt.C) ([]byte, Config, string, *atomic.Int32, *atomic.Bool)
 	location, err := ParseLocation(server.URL)
 	c.Assert(err, qt.IsNil)
 	now := cacheClock(c)
-	config := Config{Location: location, CacheDir: c.TempDir(), Now: func() time.Time { return now }}
+	// The cache directory does not exist yet, so the source creates it private
+	// to the user. The one c.TempDir makes is 0777 less the umask, which a
+	// umask of 0002 leaves writable by its group, and the source refuses it.
+	config := Config{Location: location, CacheDir: filepath.Join(c.TempDir(), "advisories"), Now: func() time.Time { return now }}
 	_, origin := New(config).Snapshot(c.Context(), "mysql")
 	c.Assert(origin.Cache, qt.Equals, "fetched")
 	return body, config, New(config).cachePath(origin.URL), requests, failing

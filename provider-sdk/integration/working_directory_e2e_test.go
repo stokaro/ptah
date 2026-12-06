@@ -32,10 +32,8 @@ func TestProviderStartsInTheHostsWorkingDirectory(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	t.Chdir(invocation)
 
-	client, err := transport.Start(c.Context(), transport.Options{Executable: binary, SHA256: hex.EncodeToString(checksum[:]), ProviderID: "example.org/fixture",
+	client := start(c, transport.Options{Executable: binary, SHA256: hex.EncodeToString(checksum[:]), ProviderID: "example.org/fixture",
 		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}})
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(client.Close)
 	session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture",
 		Address: (&url.URL{Scheme: "fixture", Path: "/" + strings.TrimPrefix(filepath.ToSlash(database), "/")}).String()})
 

@@ -126,6 +126,12 @@ func newSource(location *url.URL, cache string, k *clock) *advisorysource.Source
 	return advisorysource.New(advisorysource.Config{Location: location, CacheDir: cache, Now: k.Now})
 }
 
+// cacheDir returns a cache directory that does not exist yet, so the source
+// creates it, private to the user, as it creates the default one. The
+// directory c.TempDir makes is 0777 less the umask: a umask of 0002 leaves it
+// writable by its group, and the source refuses to read or write it.
+func cacheDir(c *qt.C) string { return filepath.Join(c.TempDir(), "advisories") }
+
 // start is the clock every test begins at: within a day after the newest
 // bundled snapshot was retrieved. The tests serve copies dated relative to
 // the bundled snapshots, and the source refuses a copy dated more than
@@ -290,7 +296,7 @@ func TestSource_FetchesARemoteCopy(t *testing.T) {
 	c := qt.New(t)
 	body := newer(c, "mysql")
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, etag: `"v1"`, body: body}})
-	data, origin := newSource(s.location(c), c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "mysql")
+	data, origin := newSource(s.location(c), cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "mysql")
 	c.Assert(data, qt.DeepEquals, body)
 	c.Assert(origin, qt.DeepEquals, vulnerability.Origin{Kind: "remote", URL: s.URL + "/snapshots/mysql.json", FetchedAt: start, Cache: "fetched"})
 	c.Assert(s.seen(), qt.DeepEquals, []string{""})
@@ -306,7 +312,7 @@ func TestSource_EveryBundledEngineIsFetched(t *testing.T) {
 		responses[name] = response{status: http.StatusOK, body: newer(c, product)}
 	}
 	s := newServer(c, responses)
-	source := newSource(s.location(c), c.TempDir(), &clock{now: start})
+	source := newSource(s.location(c), cacheDir(c), &clock{now: start})
 	for _, product := range vulnerability.BundledProducts() {
 		name, _, _ := vulnerability.BundledSnapshot(product)
 		data, origin := source.Snapshot(c.Context(), product)
@@ -360,7 +366,7 @@ func TestSource_FallbackReasons(t *testing.T) {
 			c := qt.New(t)
 			s := newServer(c, map[string]response{"mysql.json": tt.answer})
 			want, _ := bundled(c, "mysql")
-			data, origin := newSource(s.location(c), c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "mysql")
+			data, origin := newSource(s.location(c), cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "mysql")
 			c.Assert(data, qt.DeepEquals, want)
 			c.Assert(origin.Kind, qt.Equals, "bundled")
 			c.Assert(origin.URL, qt.Equals, s.URL+"/snapshots/mysql.json")
@@ -378,7 +384,7 @@ func TestSource_FutureDatedCopyIsNotCached(t *testing.T) {
 	c := qt.New(t)
 	ahead := edited(c, "mysql", map[string]any{"retrieved_at": start.Add(25 * time.Hour).Format(time.RFC3339Nano)})
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: ahead}})
-	cache, k := c.TempDir(), &clock{now: start}
+	cache, k := cacheDir(c), &clock{now: start}
 
 	_, origin := newSource(s.location(c), cache, k).Snapshot(c.Context(), "mysql")
 
@@ -403,7 +409,7 @@ func TestSource_CopyDatedWithinADayIsUsed(t *testing.T) {
 	body := edited(c, "mysql", map[string]any{"retrieved_at": start.Add(23 * time.Hour).Format(time.RFC3339Nano)})
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: body}})
 
-	data, origin := newSource(s.location(c), c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "mysql")
+	data, origin := newSource(s.location(c), cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "mysql")
 
 	c.Assert(origin.Cache, qt.Equals, "fetched", qt.Commentf("%s", origin.Fallback))
 	c.Assert(data, qt.DeepEquals, body)
@@ -447,7 +453,7 @@ func TestSource_StatusLineIsNotPrinted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			_, origin := newSource(rawServer(c, tt.status), c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "mysql")
+			_, origin := newSource(rawServer(c, tt.status), cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "mysql")
 
 			c.Assert(origin.Kind, qt.Equals, "bundled")
 			c.Assert(origin.Fallback, qt.Equals, tt.want)
@@ -463,7 +469,7 @@ func TestSource_UnreachableSourceFallsBack(t *testing.T) {
 	location := s.location(c)
 	s.Close()
 	want, _ := bundled(c, "postgres")
-	data, origin := newSource(location, c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "postgres")
+	data, origin := newSource(location, cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "postgres")
 	c.Assert(data, qt.DeepEquals, want)
 	c.Assert(origin.Kind, qt.Equals, "bundled")
 	c.Assert(origin.Fallback, qt.Matches, `(?s)fetch failed: dial tcp .*`)
@@ -514,7 +520,7 @@ func TestSource_RedirectLeavesHTTPS(t *testing.T) {
 func TestSource_BundledMakesNoRequest(t *testing.T) {
 	c := qt.New(t)
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
-	data, origin := newSource(nil, c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "mysql")
+	data, origin := newSource(nil, cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "mysql")
 	want, _ := bundled(c, "mysql")
 	c.Assert(data, qt.DeepEquals, want)
 	c.Assert(origin, qt.DeepEquals, vulnerability.Origin{Kind: "bundled"})
@@ -527,7 +533,7 @@ func TestSource_BundledMakesNoRequest(t *testing.T) {
 func TestSource_NoBundledSnapshotMakesNoRequest(t *testing.T) {
 	c := qt.New(t)
 	s := newServer(c, map[string]response{"ydb.json": {status: http.StatusOK, body: []byte("{}")}})
-	data, origin := newSource(s.location(c), c.TempDir(), &clock{now: start}).Snapshot(c.Context(), "ydb")
+	data, origin := newSource(s.location(c), cacheDir(c), &clock{now: start}).Snapshot(c.Context(), "ydb")
 	c.Assert(data, qt.IsNil)
 	c.Assert(origin, qt.DeepEquals, vulnerability.Origin{})
 	c.Assert(s.seen(), qt.HasLen, 0)
@@ -552,7 +558,7 @@ func TestSource_OneFetchPerEngine(t *testing.T) {
 // file replaces the copy.
 func TestSource_CacheLifecycle(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	first := newer(c, "mysql")
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, etag: `"v1"`, body: first}})
 	address := s.URL + "/snapshots/mysql.json"
@@ -596,7 +602,7 @@ func TestSource_CacheLifecycle(t *testing.T) {
 // never answers for the other source.
 func TestSource_CacheIsKeptPerSource(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	one := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
 	other := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
@@ -626,7 +632,7 @@ func cachedNewer(c *qt.C, s *server, cache string, k *clock) []byte {
 // the cached copy is read, marked unconfirmed, and the origin says why.
 func TestSource_FailedRevalidationKeepsTheCachedCopy(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	s := newServer(c, make(map[string]response))
 	body := cachedNewer(c, s, cache, k)
@@ -645,7 +651,7 @@ func TestSource_FailedRevalidationKeepsTheCachedCopy(t *testing.T) {
 // source that does not answer at all.
 func TestSource_UnreachableRevalidationKeepsTheCachedCopy(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	s := newServer(c, make(map[string]response))
 	body := cachedNewer(c, s, cache, k)
@@ -667,7 +673,7 @@ func TestSource_UnreachableRevalidationKeepsTheCachedCopy(t *testing.T) {
 // floor: the older copy is refused and the cached one is read.
 func TestSource_OlderCopyThanTheCacheFallsBack(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	_, retrieved := bundled(c, "mysql")
 	cached := edited(c, "mysql", map[string]any{"retrieved_at": retrieved.Add(2 * time.Hour).Format(time.RFC3339Nano)})
@@ -689,7 +695,7 @@ func TestSource_OlderCopyThanTheCacheFallsBack(t *testing.T) {
 // time again under a new ETag: a copy no older than the floor replaces it.
 func TestSource_CopyAsOldAsTheCacheIsUsed(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	s := newServer(c, make(map[string]response))
 	body := cachedNewer(c, s, cache, k)
@@ -708,7 +714,7 @@ func TestSource_CopyAsOldAsTheCacheIsUsed(t *testing.T) {
 // the first run after it asks.
 func TestSource_FailureIsRemembered(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusServiceUnavailable}})
 	want, _ := bundled(c, "mysql")
@@ -734,7 +740,7 @@ func TestSource_FailureIsRemembered(t *testing.T) {
 // canceled request says nothing about the source, so the next run asks.
 func TestSource_CanceledRunIsNotRemembered(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
 	ctx, cancel := context.WithCancel(c.Context())
@@ -755,7 +761,7 @@ func TestSource_CanceledRunIsNotRemembered(t *testing.T) {
 func TestSource_LaterClockTimesAreNotCurrent(t *testing.T) {
 	t.Run("a copy", func(t *testing.T) {
 		c := qt.New(t)
-		cache := c.TempDir()
+		cache := cacheDir(c)
 		k := &clock{now: start.Add(time.Minute)}
 		s := newServer(c, make(map[string]response))
 		cachedNewer(c, s, cache, k)
@@ -768,7 +774,7 @@ func TestSource_LaterClockTimesAreNotCurrent(t *testing.T) {
 	})
 	t.Run("a failure", func(t *testing.T) {
 		c := qt.New(t)
-		cache := c.TempDir()
+		cache := cacheDir(c)
 		k := &clock{now: start.Add(time.Minute)}
 		s := newServer(c, map[string]response{"mysql.json": {status: http.StatusServiceUnavailable}})
 		_, origin := newSource(s.location(c), cache, k).Snapshot(c.Context(), "mysql")
@@ -786,7 +792,7 @@ func TestSource_LaterClockTimesAreNotCurrent(t *testing.T) {
 // bytes that are not one: the next run fetches rather than fails.
 func TestSource_UnreadableCacheIsFetchedAgain(t *testing.T) {
 	c := qt.New(t)
-	cache := c.TempDir()
+	cache := cacheDir(c)
 	k := &clock{now: start}
 	body := newer(c, "mysql")
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, etag: `"v1"`, body: body}})

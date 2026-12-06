@@ -75,7 +75,7 @@ func TestSource_SharedCacheIsNotRead(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			cache := c.TempDir()
+			cache := cacheDir(c)
 			c.Cleanup(func() { _ = os.Chmod(cache, 0o700) })
 
 			requests := fetchTwice(c, cache, func() { c.Assert(os.Chmod(tt.target(cache), tt.mode), qt.IsNil) })
@@ -104,7 +104,7 @@ func TestSource_SharedCacheIsNotWritten(t *testing.T) {
 // refusedCache fetches a copy into a fresh cache, makes the source answer
 // 503, and returns the source, the cache and the clock.
 func refusedCache(c *qt.C) (*server, string, *clock) {
-	cache, k := c.TempDir(), &clock{now: start}
+	cache, k := cacheDir(c), &clock{now: start}
 	s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
 	_, origin := newSource(s.location(c), cache, k).Snapshot(c.Context(), "mysql")
 	c.Assert(origin.Cache, qt.Equals, "fetched")
@@ -161,7 +161,7 @@ func TestSource_RefusedCacheIsNamedInTheFallback(t *testing.T) {
 func TestSource_LinkedCacheIsNotRead(t *testing.T) {
 	t.Run("the directory", func(t *testing.T) {
 		c := qt.New(t)
-		target := c.TempDir()
+		target := cacheDir(c)
 		k := &clock{now: start}
 		s := newServer(c, map[string]response{"mysql.json": {status: http.StatusOK, body: newer(c, "mysql")}})
 		_, origin := newSource(s.location(c), target, k).Snapshot(c.Context(), "mysql")
@@ -176,7 +176,7 @@ func TestSource_LinkedCacheIsNotRead(t *testing.T) {
 	})
 	t.Run("the entry", func(t *testing.T) {
 		c := qt.New(t)
-		cache := c.TempDir()
+		cache := cacheDir(c)
 		requests := fetchTwice(c, cache, func() {
 			entry := onlyEntry(c, cache)
 			moved := filepath.Join(c.TempDir(), "entry.json")
