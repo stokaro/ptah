@@ -13,7 +13,8 @@ type routineSource struct {
 	// routine reports FUNCTION or PROCEDURE in a CREATE statement.
 	routine bool
 	// external reports LANGUAGE and a name other than SQL in a routine,
-	// outside any parenthesis.
+	// outside any parenthesis. A column named language that an AS aliases,
+	// in the body of a routine in SQL, names no language.
 	external bool
 	// depth is how many parentheses are open, so a parameter named language
 	// is not read as the routine's LANGUAGE clause.
@@ -45,7 +46,7 @@ func (s *routineSource) observe(token Token) {
 	case s.create && (token.MatchIdentifierValue("FUNCTION") || token.MatchIdentifierValue("PROCEDURE")):
 		s.routine = true
 	case s.routine && s.depth == 0 && s.previous.MatchIdentifierValue("LANGUAGE") && token.Type == TokenIdentifier &&
-		!token.MatchIdentifierValue("SQL"):
+		!token.MatchIdentifierValue("SQL") && !token.MatchIdentifierValue("AS"):
 		s.external = true
 	}
 	s.previous = token
