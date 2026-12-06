@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -209,4 +210,82 @@ func TestApplyConvergesOnABatchedSQLServerViewE2E(t *testing.T) {
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
 	c.Assert(catalogReadBack(c, target, []string{"SELECT name FROM sys.views"}), qt.DeepEquals, [][]string{{"v"}})
+}
+
+// oracleGuardedBesideAnotherName are files whose second statement is guarded by
+// IF NOT EXISTS and names an object Oracle Free 23.26 keeps apart from the
+// first: a quoted name in another case that is a keyword, starts with an
+// underscore or holds a space. seed creates both objects, and want is what the
+// catalog holds, as `<name> <type>` in byte order.
+var oracleGuardedBesideAnotherName = []struct {
+	name   string
+	seed   []string
+	schema string
+	want   []string
+}{
+	{
+		name:   "a table after a view, the keyword Comment in another case",
+		seed:   []string{`CREATE VIEW "Comment" AS SELECT 1 AS x FROM dual`, `CREATE TABLE "COMMENT" (y NUMBER)`},
+		schema: "CREATE VIEW \"Comment\" AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS \"COMMENT\" (y NUMBER);\n",
+		want:   []string{"COMMENT TABLE", "Comment VIEW"},
+	},
+	{
+		name:   "a table after a view, a leading underscore in another case",
+		seed:   []string{`CREATE VIEW "_a" AS SELECT 1 AS x FROM dual`, `CREATE TABLE "_A" (y NUMBER)`},
+		schema: "CREATE VIEW \"_a\" AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS \"_A\" (y NUMBER);\n",
+		want:   []string{"_A TABLE", "_a VIEW"},
+	},
+	{
+		name:   "a table after a view, a space in another case",
+		seed:   []string{`CREATE VIEW "a b" AS SELECT 1 AS x FROM dual`, `CREATE TABLE "A B" (y NUMBER)`},
+		schema: "CREATE VIEW \"a b\" AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS \"A B\" (y NUMBER);\n",
+		want:   []string{"A B TABLE", "a b VIEW"},
+	},
+}
+
+// TestApplyKeepsAGuardedOracleTableBesideAnotherNameE2E plans each file over
+// an account that holds both objects. The file declares both, so the plan is
+// empty. Taken for one name, the guarded table was skipped, and the plan
+// dropped it with `DROP TABLE ... PURGE`.
+func TestApplyKeepsAGuardedOracleTableBesideAnotherNameE2E(t *testing.T) {
+	for _, test := range oracleGuardedBesideAnotherName {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := oracleDevDatabase(c)
+			for _, statement := range test.seed {
+				_, err := database.conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			planned := runPtahIn(c, sharedNameFile(c, database.url, test.schema, "--dry-run")...)
+
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+			reads := []string{"SELECT object_name || ' ' || object_type FROM user_objects " +
+				"WHERE object_type IN ('TABLE', 'VIEW') AND object_name NOT LIKE 'PTAH%' ORDER BY object_name"}
+			c.Assert(catalogReadBack(c, database.url, reads), qt.DeepEquals, [][]string{test.want})
+		})
+	}
+}
+
+// TestApplyKeepsAGuardedTableAFoldingServerKeepsApartE2E plans a file over a
+// database that holds a view Ა (U+1C90) and a table ა (U+10D0), which MySQL
+// 26.10 under lower_case_table_names 1 keeps apart. The file declares both, the
+// table under IF NOT EXISTS, so the plan is empty. Taken for one name under a
+// fold wider than the server's, the table was skipped, and the plan dropped
+// it.
+func TestApplyKeepsAGuardedTableAFoldingServerKeepsApartE2E(t *testing.T) {
+	c := qt.New(t)
+	server := newMySQLFamilyScratch(c, dbtarget.MySQLFoldedServer)
+	database, url := server.database(c, "fold")
+	for _, statement := range []string{"CREATE VIEW `%s`.`Ა` AS SELECT 1 AS x", "CREATE TABLE `%s`.`ა` (id int)"} {
+		_, err := server.admin.ExecContext(c.Context(), fmt.Sprintf(statement, database))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+
+	planned := runPtahIn(c, sharedNameFile(c, url, "CREATE VIEW Ა AS SELECT 1 AS x;\nCREATE TABLE IF NOT EXISTS ა (id int);\n", "--dry-run")...)
+
+	c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+	c.Assert(sharedNameObjects(c, server, database), qt.DeepEquals, []string{"ა BASE TABLE", "Ა VIEW"})
 }

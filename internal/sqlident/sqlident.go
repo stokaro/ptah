@@ -250,6 +250,34 @@ func CatalogName(dialect, stored string) string {
 	return written.quote(stored)
 }
 
+// StoredName is the inverse of [CatalogName]: the name dialect's catalog
+// records for name, a name as a schema model holds it. A double-quoted name
+// is stored as written inside its quotes. A name [Ident] writes bare is stored
+// as the server stores a bare name, in the case the descriptor's UnquotedFold
+// names. Any other name is stored as it is, because Ident writes it quoted. On
+// a dialect that states no fold, every name is stored as it is.
+//
+// It decides which names are bare with Ident's test, the one CatalogName uses,
+// and it cannot use a test of its own. CatalogName gives a quoted `"_a"`,
+// `"Comment"` or `"a b"` on Oracle as _a, Comment and a b, without quotes,
+// because Ident quotes each of them anyway: _a starts with an underscore,
+// Comment is a keyword, and a b holds a space. A second test that took them
+// for bare names folded them again, to _A, COMMENT and A B, and two tables
+// Oracle keeps apart read as one.
+func StoredName(dialect, name string) string {
+	written := spellingOf(dialect)
+	if written.fold == "" {
+		return name
+	}
+	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
+		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	}
+	if written.ident(name) != name {
+		return name
+	}
+	return foldCase(written.fold, name)
+}
+
 // NamesakeHint explains a reference that reached nothing when the schema
 // declares a quoted namesake of it. On a dialect whose descriptor states an
 // UnquotedFold, `"customers"` and customers are different objects, so a file

@@ -1041,8 +1041,11 @@ Two names are one name where the server compares them as one:
 
 - SQLite folds ASCII letters, so an index `T` is refused beside a table `t`,
   and tables `ä` and `Ä` are two tables.
-- Oracle compares the name it stores, an unquoted name in upper case, so a
-  view `"T"` is refused beside a table `t`, and `"t"` beside `t` is accepted.
+- Oracle compares the name it stores: an unquoted name in upper case, and a
+  quoted one as written. A view `"T"` is refused beside a table `t`, and
+  `"t"` beside `t` is accepted. So are `"Comment"` beside `"COMMENT"`,
+  `"_a"` beside `"_A"` and `"a b"` beside `"A B"`, and a guarded statement
+  over such a name is not skipped.
 - SQL Server ignores trailing spaces under every collation, so `[t ]` is
   refused beside `t`. Whether `T` and `t` are one name depends on the
   database's collation, which the reader does not read, so it keeps them
@@ -1050,14 +1053,17 @@ Two names are one name where the server compares them as one:
   case-insensitive collation the server refuses the second one when the
   file is applied (stokaro/ptah#7107).
 - MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
-  `lower_case_table_names` of 1 or 2, and then they are one name.
+  `lower_case_table_names` of 1 or 2. Then the reader takes two names that
+  differ only in the case of ASCII letters for one name. It takes no other
+  pair for one: the server keeps `ა` and `Ა` apart but refuses `Ä` beside
+  `ä`, and such a file fails when it is applied.
 - ClickHouse and CockroachDB keep `t` and `T` apart.
 
 SQLite keeps indexes apart from tables and views for `IF NOT EXISTS`: a guarded
-index is skipped over an index of its name, and a guarded table or view over a
-table or a view. A guarded table named like an index, or a guarded index named
-like a table or a view, is refused, as SQLite refuses it with `there is already
-an index named i1`.
+index is skipped over an index of its name, and a guarded table over a table or
+a view. A guarded table named like an index, or a guarded index named like a
+table or a view, is refused, as SQLite refuses it with `there is already an
+index named i1`.
 
 A `CREATE OR REPLACE VIEW` replaces a view of its name and is refused over a
 table or a sequence, as these servers refuse it. ClickHouse replaces a table

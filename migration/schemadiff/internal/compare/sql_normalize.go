@@ -201,17 +201,18 @@ func walkSQLQualifiers(value string, quoting normalize.Quoting, keep func(start,
 //
 // A qualifier of a column a folded USING list joins is kept too, wherever it
 // stands: it says which relation's column a reference reads, and the two may
-// hold different values ([joinedColumns]). So is a qualifier that reads a
-// relation of a query around the one it stands in, where the server qualifies
-// every column ([outerQualifiers]): without it, the column reads as one of
-// the query's own relations.
+// hold different values ([joinedColumns]). So is a qualifier that, where the
+// server qualifies every column, reads a relation of a query around the one
+// it stands in, or reads a column whose name the select list gives another
+// expression ([bindingQualifiers]): without it, the column reads as one of
+// the query's own relations, or as that expression.
 func stripSinglePartQualifiers(value string, kept keptQualifiers, dialect string) string {
-	outer := outerQualifiers(value, dialect)
+	binding := bindingQualifiers(value, dialect)
 	return walkSQLQualifiers(value, normalize.QuotingOf(dialect), func(start, dot int, name string) bool {
 		if !canStripSinglePartQualifier(value, start, dot) {
 			return true
 		}
-		if _, used := kept.authored[name]; used || outer[start] {
+		if _, used := kept.authored[name]; used || binding[start] {
 			return true
 		}
 		return kept.joined.keeps(name, identifierAt(value, dot+1))

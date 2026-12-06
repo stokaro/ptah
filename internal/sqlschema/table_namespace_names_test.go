@@ -144,6 +144,36 @@ func TestReadTableNamespaceCase_HappyPath(t *testing.T) {
 			want:    2,
 		},
 		{
+			name:    "oracle: two quoted names with a leading underscore",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"_a\" (x NUMBER(10));\nCREATE VIEW \"_A\" AS SELECT 1 AS x FROM dual;",
+			want:    2,
+		},
+		{
+			name:    "oracle: the keyword Comment quoted in two cases",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Comment\" (x NUMBER(10));\nCREATE TABLE \"COMMENT\" (y NUMBER(10));",
+			want:    2,
+		},
+		{
+			name:    "oracle: the keyword Level quoted in two cases",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Level\" (x NUMBER(10));\nCREATE VIEW \"LEVEL\" AS SELECT 1 AS x FROM dual;",
+			want:    2,
+		},
+		{
+			name:    "oracle: the keyword Size quoted in two cases",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Size\" (x NUMBER(10));\nCREATE SEQUENCE \"SIZE\";",
+			want:    2,
+		},
+		{
+			name:    "oracle: the keyword Table quoted in two cases",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Table\" (x NUMBER(10));\nCREATE VIEW \"TABLE\" AS SELECT 1 AS x FROM dual;",
+			want:    2,
+		},
+		{
 			name:    "sqlserver: a name with an accent beside one without",
 			dialect: platform.SQLServer,
 			sql:     "CREATE TABLE cafe (id INT);\nCREATE VIEW café AS SELECT 1 AS x;",
@@ -184,6 +214,13 @@ func TestReadTableNamespaceCase_HappyPath(t *testing.T) {
 			dialect: platform.MySQL,
 			folding: catalog.NameFoldingExact,
 			sql:     "CREATE TABLE t (id INT);\nCREATE VIEW T AS SELECT 1 AS x;",
+			want:    2,
+		},
+		{
+			name:    "mysql on a server that folds names: a pair outside ASCII",
+			dialect: platform.MySQL,
+			folding: catalog.NameFoldingFolds,
+			sql:     "CREATE TABLE ა (id INT);\nCREATE VIEW Ა AS SELECT 1 AS x;",
 			want:    2,
 		},
 		{
@@ -291,6 +328,76 @@ func TestReadGuardedOverAnotherKind_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			database, err := readFolded(c, test.dialect, test.sql, catalog.NameFoldingUnknown)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(relationNames(database), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestReadGuardedBesideAnotherName_HappyPath holds a CREATE ... IF NOT EXISTS
+// whose name the server keeps apart from an earlier object's, which the server
+// creates. Oracle Free 23.26 keeps each quoted pair below apart, and MySQL
+// 26.10 under lower_case_table_names 1 keeps ა (U+10D0) and Ა (U+1C90) apart.
+// Taken for one name, the second object is skipped, and a plan over a database
+// holding both drops it.
+func TestReadGuardedBesideAnotherName_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		folding catalog.NameFolding
+		sql     string
+		want    []string
+	}{
+		{
+			name:    "oracle: a table after a view, the keyword Comment in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE VIEW \"Comment\" AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS \"COMMENT\" (y NUMBER(10));",
+			want:    []string{"table COMMENT", "view Comment"},
+		},
+		{
+			name:    "oracle: a table after a view, a leading underscore in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE VIEW \"_a\" AS SELECT 1 AS x FROM dual;\nCREATE TABLE IF NOT EXISTS \"_A\" (y NUMBER(10));",
+			want:    []string{"table _A", "view _a"},
+		},
+		{
+			name:    "oracle: a table after a sequence, the keyword Level in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE SEQUENCE \"Level\";\nCREATE TABLE IF NOT EXISTS \"LEVEL\" (y NUMBER(10));",
+			want:    []string{"table LEVEL", "sequence Level"},
+		},
+		{
+			name:    "oracle: a sequence after a table, the keyword Size in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Size\" (x NUMBER(10));\nCREATE SEQUENCE IF NOT EXISTS \"SIZE\";",
+			want:    []string{"table Size", "sequence SIZE"},
+		},
+		{
+			name:    "oracle: a table after a table, a space in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"a b\" (x NUMBER(10));\nCREATE TABLE IF NOT EXISTS \"A B\" (y NUMBER(10));",
+			want:    []string{"table A B", "table a b"},
+		},
+		{
+			name:    "oracle: a table after a table, the keyword Table in another case",
+			dialect: platform.Oracle,
+			sql:     "CREATE TABLE \"Table\" (x NUMBER(10));\nCREATE TABLE IF NOT EXISTS \"TABLE\" (y NUMBER(10));",
+			want:    []string{"table TABLE", "table Table"},
+		},
+		{
+			name:    "mysql on a server that folds names: a table after a view outside ASCII",
+			dialect: platform.MySQL,
+			folding: catalog.NameFoldingFolds,
+			sql:     "CREATE VIEW Ა AS SELECT 1 AS x;\nCREATE TABLE IF NOT EXISTS ა (id INT);",
+			want:    []string{"table ა", "view Ა"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, err := readFolded(c, test.dialect, test.sql, test.folding)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(relationNames(database), qt.DeepEquals, test.want)
