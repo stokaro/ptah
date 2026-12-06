@@ -1462,6 +1462,16 @@ replaced too: the server bound the column to the outer table when it created
 the view, and the same declaration created again reads the subquery's own
 column.
 
+A name the select list gives an expression is read before a column in some
+places: as a whole `ORDER BY` item, anywhere in `HAVING` outside an
+aggregate, and on MariaDB as a whole item of a window's `ORDER BY`. MySQL
+reads the column in a window's `ORDER BY`. Both servers store an `ORDER BY`
+item that names an expression as the expression, so
+`SELECT a AS k FROM t ORDER BY k` is stored with `order by t.a`, and a
+comparison reads the two alike. A table in front of a column in those places
+is part of the query: `ORDER BY t.k` beside `a AS k` orders by the column `k`,
+and `ORDER BY k` orders by `a`, so the two compare as different views.
+
 The server stores some expressions in a spelling of its own too, and a
 comparison reads each the way the server stores it:
 
@@ -1499,8 +1509,9 @@ every apply:
   list, as in `FROM (SELECT a k FROM t) AS d (c)`.
 - An operand MySQL writes in parentheses outside a condition or a whole
   select-list expression: each subtraction of a chain, `a - b - c` as
-  `((a - b) - c)`, and the operands of a `CASE`, as in
-  `sum((case when (a > 1) then (b - x) else 0 end))`.
+  `((a - b) - c)`, the operands of a `CASE`, as in
+  `sum((case when (a > 1) then (b - x) else 0 end))`, and an `ORDER BY`
+  expression, `ORDER BY 1 + id` as `order by (1 + t.id)`.
 - A select list that names another expression after a column of the `USING`
   list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
   `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There
