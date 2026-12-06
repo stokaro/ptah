@@ -1547,7 +1547,12 @@ file, exactly as any other command reaching the same URL would.
   intent. Renderers emit `CREATE OR REPLACE TRIGGER` only when
   `create_or_replace_trigger` is present. PostgreSQL 14+ and MariaDB use
   `CREATE OR REPLACE TRIGGER`; SQL Server uses `CREATE OR ALTER TRIGGER`.
-  Targets without it use an explicit drop/create sequence.
+  Targets without it use an explicit drop/create sequence. MySQL and MariaDB
+  run the triggers of one table, timing and event in a stored order, and a
+  trigger created again runs after the others. Where the desired schema states
+  the order, as a schema read from `ACTION_ORDER` does, a plan writes `FOLLOWS`
+  and creates every later trigger of the group again, in order. The derived
+  rollback does the same for the order before the change.
 - **SQL Server subset (#149).**
   `SQLServer2022()` enables generic constraint drops, enforced CHECK
   constraints, foreign keys, XML, and single-statement trigger replacement. It
