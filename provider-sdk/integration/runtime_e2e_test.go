@@ -273,12 +273,12 @@ func buildFixtureModule(c *qt.C, program, dir, target, sdk string) string {
 }
 
 // fixtureStartupTimeout bounds each start of a fixture provider in this
-// package, in place of the runtime's default of ten seconds. Each test builds
-// its fixture into a new executable, and on windows-latest runners that
-// restored no Go cache, starts of such executables ran past ten seconds while
-// the same starts take about two seconds on a runner that restored one
-// (stokaro/ptah#7029). A host starts an installed provider, so the runtime
-// keeps its default.
+// package, in place of the runtime's default of ten seconds. A fixture start
+// on windows-latest takes under a second, but in about one job in ninety the
+// runner slows for a few minutes and starts run past ten seconds, while the
+// Ubuntu leg of the same run does not slow (stokaro/ptah#7029). A host starts
+// an installed provider, and nothing measured shows one near the default, so
+// the runtime keeps it.
 const fixtureStartupTimeout = time.Minute
 
 // startProvider starts a fixture provider within fixtureStartupTimeout.
