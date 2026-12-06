@@ -298,6 +298,8 @@ var hostFeatures = []string{
 	// claims reaches the provider whole, and the facets it decodes are the
 	// table's; see Host.tableClauseExtension.
 	provider.SQLTableClausesFeature,
+	// A provider decodes the top-level SQL declarations it claims.
+	provider.SQLStatementsFeature,
 	// An engine that reads the shared SQL grammar states how its server
 	// treats a statement servers treat differently, such as DROP VIEW IF
 	// EXISTS of a table's name, and the SQL reader follows it; see
@@ -450,6 +452,10 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 		return nil, fmt.Errorf("%w: %w", provider.ErrProtocol, err)
 	}
 	if err = checkSQLHeaderKinds(host.description); err != nil {
+		client.Close()
+		return nil, err
+	}
+	if err = checkSQLStatementClaims(host.description); err != nil {
 		client.Close()
 		return nil, err
 	}

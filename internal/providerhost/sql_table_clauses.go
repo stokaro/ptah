@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
@@ -44,7 +45,7 @@ func (h *Host) tableClauseExtension(engine *protocol.Engine) (sqlext.Extension, 
 		}
 	}
 	extension.Coverage = func(sqlext.CoverageRequest) (schemaext.Coverage, error) {
-		return h.tableClauseCoverage(engine.GetId(), extension.Facets)
+		return h.sqlClaimCoverage(engine.GetId(), extension.Facets, sqlext.TableOption)
 	}
 	return extension, true
 }
@@ -55,19 +56,31 @@ func tableClausePattern(index int) string {
 	return "table-clause-" + strconv.Itoa(index)
 }
 
-// tableClauseCoverage is the claim a SQL document of engine makes of the
-// models its table clauses declare: each complete for every table, as far as
+// sqlClaimCoverage is the claim a SQL document of engine makes of the
+// models its SQL claims declare: each complete as far as
 // SQL describes the model for every engine of the provider that declares it.
-func (h *Host) tableClauseCoverage(engine string, kinds []schemaext.Kind) (schemaext.Coverage, error) {
+func (h *Host) sqlClaimCoverage(engine string, kinds []schemaext.Kind, site sqlext.Site) (schemaext.Coverage, error) {
 	records := make([]schemaext.KindCoverage, 0, len(kinds))
 	for _, kind := range kinds {
 		contract := h.models[modelKey{kind: kind, representation: schemaext.Desired}]
 		if contract == nil {
-			return schemaext.Coverage{}, fmt.Errorf("%w: table clause model %q is not registered", provider.ErrProtocol, kind)
+			return schemaext.Coverage{}, fmt.Errorf("%w: SQL claim model %q is not registered", provider.ErrProtocol, kind)
+		}
+		knowledge := h.sourceModelKnowledge(engine, contract, protocol.SourceDocument_SQL)
+		domain := schemaext.GlobalKnowledge(knowledge)
+		if site == sqlext.Statement {
+			scoped, err := schemaext.NewScopedKnowledge(schemaext.Knowledge{State: schemaext.Uninspected,
+				Reason: "this SQL document declares objects for " + engine}, schemaext.NamespaceKnowledge{
+				Scope: schemaext.NamespaceScope{Targets: []string{engine}, SubjectKinds: []objectidentity.Kind{objectidentity.Kind(kind)},
+					Parent: &objectidentity.Part{}}, Knowledge: schemaext.Knowledge{State: schemaext.Complete}})
+			if err != nil {
+				return schemaext.Coverage{}, err
+			}
+			domain = scoped
 		}
 		records = append(records, schemaext.KindCoverage{Model: schemaext.CodecIdentity{Owner: h.description.GetProviderId(), Kind: kind,
 			Representation: schemaext.Desired, Version: 1, Definition: contract.signature},
-			Knowledge: schemaext.GlobalKnowledge(h.sourceModelKnowledge(engine, contract, protocol.SourceDocument_SQL))})
+			Knowledge: domain})
 	}
 	return schemaext.NewCoverage(schemaext.Desired, records, nil)
 }
