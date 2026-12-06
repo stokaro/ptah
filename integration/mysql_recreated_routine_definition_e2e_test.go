@@ -14,9 +14,7 @@ import (
 // in parts: a comment, a result and a parameter in a character set other than
 // the database's, and parameter names a statement takes only quoted. Each
 // parameter is written in the spelling the reader writes it in, since SHOW
-// CREATE prints a parameter list as it was written. Each is sent on its own:
-// a routine created in a batch of several statements keeps the semicolon
-// that ends it in its body.
+// CREATE prints a parameter list as it was written.
 var recreatedRoutines = []string{
 	"CREATE FUNCTION f_charset(x varchar(5) charset latin1 collate latin1_bin) " +
 		"RETURNS VARCHAR(10) CHARSET latin1 DETERMINISTIC RETURN CONCAT(x, 'a')",
@@ -120,4 +118,34 @@ func (s mysqlScratch) routineComment(c *qt.C, database, routine string) string {
 		database, routine,
 	).Scan(&comment), qt.IsNil)
 	return comment
+}
+
+// TestSchemaApplyRecreatesARoutineCreatedInABatchE2E creates two routines in
+// one batch of statements, applies them into an empty database from a read of
+// the first, and plans again. MySQL stores the semicolon that ends the first
+// statement in the first routine's body, and the routine Ptah creates is
+// stored without it; read with it, the routine is planned again on every
+// run. MariaDB stores neither semicolon and is the control.
+func TestSchemaApplyRecreatesARoutineCreatedInABatchE2E(t *testing.T) {
+	for _, engine := range storedValueEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			sourceName, source := scratch.database(c, "rbsource")
+			_, target := scratch.database(c, "rbtarget")
+			conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, sourceName)+"?multiStatements=true")
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(conn.Close(), qt.IsNil) }()
+			_, err = conn.ExecContext(c.Context(), "CREATE FUNCTION f1() RETURNS INT DETERMINISTIC RETURN 1;\n"+
+				"CREATE PROCEDURE p1() BEGIN SELECT 1; END;\nCREATE FUNCTION f2() RETURNS INT DETERMINISTIC RETURN 2;\n")
+			c.Assert(err, qt.IsNil)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--to", source, "--auto-approve")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--to", source, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+		})
+	}
 }
