@@ -4,7 +4,6 @@ package dbschema_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,8 +23,9 @@ import (
 )
 
 // TestOracleLiveSynonymLifecycle drives a declared synonym through Oracle the
-// way an apply does: the first plan creates it, the read finds it, the second
-// plan is empty, and a changed target is one retarget the server accepts.
+// way an apply does: the first plan creates it and compiles it if Oracle holds
+// it INVALID, the read finds it, the second plan is empty, and a changed
+// target is one retarget, and its compile, the server accepts.
 //
 // Oracle stores an unquoted name in upper case and records the target with its
 // owner, so the declaration and the read spell the same synonym differently;
@@ -54,7 +54,9 @@ func TestOracleLiveSynonymLifecycle(t *testing.T) {
 
 	declared := oracleSynonymDeclaration("ora_syn_orders")
 	created := oracleSynonymPlan(c, conn, declared)
-	c.Assert(created, qt.DeepEquals, []string{"CREATE SYNONYM ora_syn_alias FOR ora_syn_orders"})
+	c.Assert(created, qt.HasLen, 2)
+	c.Assert(created[0], qt.Equals, "CREATE SYNONYM ora_syn_alias FOR ora_syn_orders")
+	c.Assert(created[1], qt.Contains, "EXECUTE IMMEDIATE 'ALTER SYNONYM ora_syn_alias COMPILE'")
 	oracleApply(c, conn, created)
 
 	c.Assert(oracleReadSynonyms(c, conn), qt.DeepEquals, map[string]string{"ORA_SYN_ALIAS": "ORA_SYN_ORDERS"})
@@ -62,7 +64,7 @@ func TestOracleLiveSynonymLifecycle(t *testing.T) {
 		qt.Commentf("the synonym the first plan created is the one the declaration names"))
 
 	retargeted := oracleSynonymPlan(c, conn, oracleSynonymDeclaration("ora_syn_archive"))
-	c.Assert(retargeted, qt.HasLen, 2)
+	c.Assert(retargeted, qt.HasLen, 3)
 	oracleApply(c, conn, retargeted)
 	c.Assert(oracleReadSynonyms(c, conn), qt.DeepEquals, map[string]string{"ORA_SYN_ALIAS": "ORA_SYN_ARCHIVE"})
 	c.Assert(oracleSynonymPlan(c, conn, oracleSynonymDeclaration("ora_syn_archive")), qt.HasLen, 0)
@@ -102,7 +104,7 @@ func oracleSynonymPlan(c *qt.C, conn *dbschema.DatabaseConnection, declared *sch
 func oracleApply(c *qt.C, conn *dbschema.DatabaseConnection, statements []string) {
 	c.Helper()
 	for _, statement := range statements {
-		c.Assert(conn.SchemaWriter().ExecuteSQL(c.Context(), strings.TrimSuffix(statement, ";")), qt.IsNil, qt.Commentf("%s", statement))
+		c.Assert(conn.SchemaWriter().ExecuteSQL(c.Context(), statement), qt.IsNil, qt.Commentf("%s", statement))
 	}
 }
 

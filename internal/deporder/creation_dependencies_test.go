@@ -25,6 +25,33 @@ func TestCreationDependenciesIn_ResolvesTheCalledObjectKind(t *testing.T) {
 	c.Assert(dependencies, qt.DeepEquals, [][]int{nil, nil, {1}})
 }
 
+// TestCreationDependenciesIn_ReadsABareNameAsACallInPLSQL orders a routine
+// that returns another without parentheses. PL/SQL writes a call with no
+// arguments that way, so on Oracle the caller depends on b_callee and is
+// created after it; created first, Oracle stores it INVALID. A bare name in a
+// MySQL body is a column or a variable, not a call.
+func TestCreationDependenciesIn_ReadsABareNameAsACallInPLSQL(t *testing.T) {
+	for _, row := range []struct {
+		dialect string
+		before  []int
+	}{
+		{dialect: "oracle", before: []int{1}},
+		{dialect: "mysql"},
+	} {
+		t.Run(row.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			objects := []deporder.ViewLike{
+				{Name: "a_caller", Routine: true, Body: "BEGIN RETURN b_callee; END;"},
+				{Name: "b_callee", Routine: true, Body: "BEGIN RETURN 41; END;"},
+			}
+
+			dependencies := deporder.CreationDependenciesIn(objects, row.dialect, identifier.Semantics{})
+
+			c.Assert(dependencies, qt.DeepEquals, [][]int{row.before, nil})
+		})
+	}
+}
+
 func TestCreationDependenciesIn_SeparatesRelationsFromRoutineOperands(t *testing.T) {
 	for _, row := range []struct {
 		name, dialect, body string

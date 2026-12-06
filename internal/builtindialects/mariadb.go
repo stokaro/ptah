@@ -187,33 +187,7 @@ func mariaDB() descriptor.Dialect {
 		// time to the new digits.
 		Rounding: mysqlFamilyRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
-		Comparison: descriptor.Comparison{
-			ColumnCheckDropByModify:        true,
-			TimePrecision:                  descriptor.TimePrecision{Compared: true},
-			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
-			ColumnPrimaryKeyIsTheTablesKey: true,
-			ForeignKeysOutside:             true,
-			ForeignKeyBackingIndex:         true,
-			DefaultGeneratedKind:           "VIRTUAL",
-			DoubleQuotedStrings:            true,
-			RestrictIsNoAction:             true,
-			PrimaryKeyName:                 "PRIMARY",
-			ConstraintComments:             true,
-			RoutineNamesFold:               true,
-			RoutineTypeAliases:             "mysqlroutine",
-			ViewPredicatesAsIntegers:       true,
-			ViewJoinsParenthesized:         true,
-			ViewSQLSecurity:                true,
-			AutoIncrementFlag:              true,
-			// MariaDB 12.3 stores the default (7 % 4 * 2) as (7 MOD 4 * 2)
-			// and a column a as `a`.
-			OperatorPrecedence: "mysql-operators",
-			// A whole server compares its databases too.
-			ServerDatabases: true,
-			// MariaDB 12.3 stores DEFAULT NEXTVAL(s) in app as
-			// nextval(`app`.`s`).
-			QualifiedSequenceReads: true,
-		},
+		Comparison: mariaDBComparison(),
 
 		// As MySQL.
 		Preparation: descriptor.Preparation{
@@ -366,6 +340,39 @@ func mariaDB() descriptor.Dialect {
 		// two tables, a writer to the first inserts at once, and with one
 		// statement for both it waits (1205).
 		ScanLock: descriptor.ScanLock{Table: "{table} WRITE", Tables: "LOCK TABLES {tables}", Release: "UNLOCK TABLES"},
+	}
+}
+
+// mariaDBComparison is what comparing a declaration with a MariaDB catalog
+// reads; see [descriptor.Comparison].
+func mariaDBComparison() descriptor.Comparison {
+	return descriptor.Comparison{
+		ColumnCheckDropByModify:        true,
+		TimePrecision:                  descriptor.TimePrecision{Compared: true},
+		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ColumnPrimaryKeyIsTheTablesKey: true,
+		ForeignKeysOutside:             true,
+		ForeignKeyBackingIndex:         true,
+		DefaultGeneratedKind:           "VIRTUAL",
+		DoubleQuotedStrings:            true,
+		RestrictIsNoAction:             true,
+		PrimaryKeyName:                 "PRIMARY",
+		ConstraintComments:             true,
+		RoutineNamesFold:               true,
+		RoutineTypeAliases:             "mysqlroutine",
+		RoutineCommentCharacteristic:   true,
+		ViewPredicatesAsIntegers:       true,
+		ViewJoinsParenthesized:         true,
+		ViewSQLSecurity:                true,
+		AutoIncrementFlag:              true,
+		// MariaDB 12.3 stores the default (7 % 4 * 2) as (7 MOD 4 * 2)
+		// and a column a as `a`.
+		OperatorPrecedence: "mysql-operators",
+		// A whole server compares its databases too.
+		ServerDatabases: true,
+		// MariaDB 12.3 stores DEFAULT NEXTVAL(s) in app as
+		// nextval(`app`.`s`).
+		QualifiedSequenceReads: true,
 	}
 }
 

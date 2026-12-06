@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dbschema"
+	"ptah.run/internal/deferral"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/sqliterebuild"
@@ -61,11 +62,28 @@ func applyUnits(
 			return err
 		}
 		if len(rescan.Changes) == 0 {
-			return executeUnitBatch(ctx, session, mode, prepared, statements, rescan)
+			return settledUnitBatch(ctx, session, mode, prepared, statements, rescan)
 		}
 		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
-			return executeUnitBatch(ctx, pinned, mode, prepared, statements, rescan)
+			return settledUnitBatch(ctx, pinned, mode, prepared, statements, rescan)
 		})
+	})
+}
+
+// settledUnitBatch is [executeUnitBatch] run as one run of statements: a
+// statement whose outcome a later statement of the batch settles, such as an
+// Oracle routine created before the routine it calls, is judged after the last
+// one, while the session that sent it is still held (see internal/deferral).
+func settledUnitBatch(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	mode migrator.MigrationTxMode,
+	prepared []renderer.Fragment,
+	statements []string,
+	rescan roundingscan.Rescan,
+) error {
+	return deferral.Within(ctx, func(ctx context.Context) error {
+		return executeUnitBatch(ctx, conn, mode, prepared, statements, rescan)
 	})
 }
 

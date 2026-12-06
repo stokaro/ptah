@@ -73,3 +73,34 @@ func TestRowPolicyOperationCodecRefusesIncompleteOperations(t *testing.T) {
 		})
 	}
 }
+
+// TestNewRowPolicy_HappyPath reads the database, table and name of the
+// operation from the policy's identity as the source wrote them: no database
+// where the source left the table in the connection's database.
+func TestNewRowPolicy_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		database string
+		want     *chast.RowPolicy
+	}{
+		{
+			name: "a table in the connection's database",
+			want: &chast.RowPolicy{Table: "orders", Name: "tenant", Change: *chdiff.NewRowPolicy(&chschema.ObservedRowPolicy{}, nil)},
+		},
+		{
+			name:     "a table in a named database",
+			database: "app",
+			want:     &chast.RowPolicy{Database: "app", Table: "orders", Name: "tenant", Change: *chdiff.NewRowPolicy(&chschema.ObservedRowPolicy{}, nil)},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := chast.NewRowPolicy(chschema.RowPolicyRef(test.database, "orders", "tenant"),
+				*chdiff.NewRowPolicy(&chschema.ObservedRowPolicy{}, nil))
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

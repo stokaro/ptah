@@ -127,3 +127,41 @@ func TestDeclarable_KeepsASchemaWithNothingToLeaveOut(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(nothing, qt.IsNil)
 }
+
+// TestOutlived_NamesEachPolicyWhoseTableIsGone returns the policies Without
+// leaves out, each with the statement that drops it, and none for a schema
+// that holds every policy's table or for no schema at all.
+func TestOutlived_NamesEachPolicyWhoseTableIsGone(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema *catalog.Database
+		want   []string
+	}{
+		{
+			name: "a policy whose table is gone",
+			schema: &catalog.Database{Tables: []catalog.Table{{Name: "orders"}},
+				FeatureObjects: must.Must(schemaext.NewObjects(policy("orders", "tenant"), policy("gone", "p")))},
+			want: []string{"ClickHouse row policy \"p\" on table \"gone\": DROP ROW POLICY `p` ON `d1`.`gone`;"},
+		},
+		{
+			name: "every table held",
+			schema: &catalog.Database{Tables: []catalog.Table{{Name: "orders"}},
+				FeatureObjects: must.Must(schemaext.NewObjects(policy("orders", "tenant")))},
+		},
+		{name: "no schema"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			outlived, err := chpolicyexport.Outlived(test.schema)
+
+			c.Assert(err, qt.IsNil)
+			var got []string
+			for _, policy := range outlived {
+				got = append(got, policy.String()+": "+policy.Drop)
+			}
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

@@ -53,7 +53,7 @@ var switchAnswers = map[string]lexer.Options{
 		StandardStrings: true, BackslashEscapes: true, LineCommentsDeclared: true, LineComments: []string{"#"},
 		RequireWhitespaceAfterDashDash: true, ExecutableComments: lexer.ExecutableCommentsMySQL,
 		LineCommentsEndAtLineFeed: true, LiteralBacktickBackslashes: true, DollarNames: true,
-		DigitLeadingNames: true, NonASCIINames: true,
+		RoutineSourceDollarQuotes: true, DigitLeadingNames: true, NonASCIINames: true,
 	},
 	platform.MariaDB: {
 		StandardStrings: true, BackslashEscapes: true, LineCommentsDeclared: true, LineComments: []string{"#"},

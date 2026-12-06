@@ -782,6 +782,17 @@ func functionDefinitions(
 		functionDiff.Changes["language"] = fmt.Sprintf("%s -> %s", dbFunction.Language, genFunction.Language)
 	}
 
+	// Where the comment is a characteristic of the CREATE statement, the
+	// routine is created again to change it, so a comment that differs is a
+	// change of the definition. Without it a declared comment is never
+	// written, and a routine created again for another change loses the one
+	// the server holds.
+	if comparisonOf(dialect).RoutineCommentCharacteristic &&
+		strings.TrimSpace(genFunction.Comment) != strings.TrimSpace(dbFunction.Comment) {
+		functionDiff.Changes["comment"] = fmt.Sprintf("%s -> %s",
+			strings.TrimSpace(dbFunction.Comment), strings.TrimSpace(genFunction.Comment))
+	}
+
 	// Compare security context (DEFINER vs INVOKER)
 	if genFunction.Security != dbFunction.Security {
 		functionDiff.Changes["security"] = fmt.Sprintf("%s -> %s", dbFunction.Security, genFunction.Security)

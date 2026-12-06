@@ -833,15 +833,23 @@ func uniqueColumnChangeOwnedByConstraint(
 // fails with `ERROR 1068 (42000): Multiple primary key defined` -- the migration
 // aborts halfway through. So the question is asked by identity, exactly as the
 // column-definition lookup a few lines above already asks it.
+//
+// The column is compared by identity too. On Oracle a rollback adds back a key
+// Oracle named over the columns the catalog holds, `ID`, while the column
+// change carries the declared `id`; compared as text, the change was not
+// owned and the rollback wrote a MODIFY (ID NUMBER) that changed nothing.
 func primaryKeyColumnChangeOwnedByTableConstraint(
 	diff *difftypes.SchemaDiff,
 	tableName, columnName string,
 	semantics identifier.Semantics,
 ) bool {
+	sameColumn := func(column string) bool {
+		return semantics.ColumnIdentityKey(column) == semantics.ColumnIdentityKey(columnName)
+	}
 	for _, info := range diff.ConstraintsAdded {
 		if strings.EqualFold(info.Type, "PRIMARY KEY") &&
 			objectlookup.Same(tableName, info.TableName, semantics) &&
-			slices.Contains(info.Columns, columnName) {
+			slices.ContainsFunc(info.Columns, sameColumn) {
 			return true
 		}
 	}

@@ -16,9 +16,19 @@ import (
 
 // TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges drives a synonym
 // change through both hosts that have the owner. On Oracle the host plans
-// feature changes for the synonym owner alone; on SQL Server the alias's
+// feature changes for the synonym owner alone, and the retargeted synonym is
+// compiled if Oracle holds it INVALID; on SQL Server the alias's
 // schema is created first, as it is for a table, because CREATE SYNONYM in a
 // schema that does not exist answers Msg 2760.
+// oracleSynonymCompile is the block an Oracle plan writes after the routines
+// for a synonym it creates or retargets: it compiles the synonym only where the
+// catalog holds it INVALID. owner is the SQL that names the synonym's schema.
+func oracleSynonymCompile(owner, name, alias string) string {
+	return "BEGIN\n  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = " + owner + " AND object_name = '" + name +
+		"' AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n    EXECUTE IMMEDIATE 'ALTER SYNONYM " + alias +
+		" COMPILE';\n  END LOOP;\nEND;"
+}
+
 func TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges(t *testing.T) {
 	retarget := &synonym.Change{
 		Before: &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.orders"}},
@@ -32,7 +42,8 @@ func TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges(t *testing.T) {
 		want    []string
 	}{
 		{name: "an Oracle retarget", dialect: platform.Oracle, change: retarget,
-			want: []string{"DROP SYNONYM IF EXISTS app.orders", "CREATE SYNONYM app.orders FOR sales.orders_v2"}},
+			want: []string{"DROP SYNONYM IF EXISTS app.orders", "CREATE SYNONYM app.orders FOR sales.orders_v2",
+				oracleSynonymCompile("'APP'", "ORDERS", "app.orders")}},
 		{name: "a SQL Server synonym in its own schema", dialect: platform.SQLServer, change: created,
 			want: []string{"IF SCHEMA_ID('app') IS NULL\n    EXEC('CREATE SCHEMA [app]')", "CREATE SYNONYM [app].[orders] FOR [sales].[orders_v2]"}},
 	}
@@ -53,7 +64,8 @@ func TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges(t *testing.T) {
 // synonym the plan creates beside a function whose signature names it, and a
 // synonym the plan drops beside a function it drops. On Oracle the synonym is
 // created first and dropped last: Oracle compiles a routine whose signature
-// names a missing synonym INVALID and reports no error.
+// names a missing synonym INVALID and reports no error. The compile after the
+// routine leaves the synonym alone where the routine has validated it.
 func TestGenerateSchemaDiffSQLStatements_OrdersASynonymAgainstARoutine(t *testing.T) {
 	nums := synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}
 	function := difftypes.FunctionChanges{{Function: schemamodel.Function{
@@ -73,6 +85,7 @@ func TestGenerateSchemaDiffSQLStatements_OrdersASynonymAgainstARoutine(t *testin
 			want: []string{
 				"CREATE SYNONYM nums FOR sys.odcinumberlist",
 				"CREATE OR REPLACE FUNCTION first_of(p IN nums) RETURN NUMBER IS\nBEGIN RETURN p(1); END;",
+				oracleSynonymCompile("SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')", "NUMS", "nums"),
 			},
 		},
 		{

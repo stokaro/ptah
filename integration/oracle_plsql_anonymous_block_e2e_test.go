@@ -16,14 +16,17 @@ import (
 
 // TestMigrationsOracleAnonymousBlocksAndInlineCodeE2E applies anonymous
 // blocks, one ended by a `/` line and one with a declaration section ended by
-// its semicolon, and an inline MLE function whose JavaScript holds semicolons
-// and an apostrophe, each followed by a table. Cut at every semicolon, the
-// blocks were refused as statements that control transaction state, and the
-// function was created from its code's first line while the rest failed as
-// SQL. Applied whole, the blocks insert their rows, the tables after them
-// exist, and the server compiles the function from all of its code: the
-// slim image, which has no MLE, reports ORA-00439 for it, and no PLS-00881
-// for a missing closing delimiter.
+// its semicolon, each followed by a table, and in a second migration an
+// inline MLE function whose JavaScript holds semicolons and an apostrophe.
+// Cut at every semicolon, the blocks were refused as statements that control
+// transaction state, and the function was created from its code's first line
+// while the rest failed as SQL. Applied whole, the blocks insert their rows,
+// the table after them exists, and the server compiles the function from all
+// of its code: the slim image, which has no MLE, reports ORA-00439 for it and
+// no PLS-00881 for a missing closing delimiter. On that image the function is
+// INVALID and the second migration fails, as one that leaves any unit INVALID
+// does, so the test asserts what holds on either image: the function exists,
+// and no error of its is a PL/SQL one.
 func TestMigrationsOracleAnonymousBlocksAndInlineCodeE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE, CREATE MLE")
@@ -41,21 +44,24 @@ BEGIN
   INSERT INTO plu_anon VALUES (n);
 END;
 CREATE TABLE after_anon (id NUMBER);
-CREATE OR REPLACE FUNCTION plu_mle RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ let a = 1; /* it's */ return a; }};
-CREATE TABLE after_mle (id NUMBER);
 `)
-	writeRoutineMigration(c, dir, "1700000000_blocks.down.sql",
-		"DROP FUNCTION plu_mle;\nDROP TABLE after_mle;\nDROP TABLE after_anon;\nDROP TABLE plu_anon;\n")
+	writeRoutineMigration(c, dir, "1700000000_blocks.down.sql", "DROP TABLE after_anon;\nDROP TABLE plu_anon;\n")
+	writeRoutineMigration(c, dir, "1700000001_mle.up.sql",
+		"CREATE OR REPLACE FUNCTION plu_mle RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ let a = 1; /* it's */ return a; }};\n")
+	writeRoutineMigration(c, dir, "1700000001_mle.down.sql", "DROP FUNCTION plu_mle;\n")
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
-	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
-	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(id) FROM plu_anon ORDER BY id"), qt.DeepEquals, []string{"1", "2", "3"})
+	c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(id) FROM plu_anon ORDER BY id"), qt.DeepEquals, []string{"1", "2", "3"},
+		qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 	c.Assert(oracleTexts(c, account.owner, "SELECT table_name FROM user_tables WHERE table_name LIKE 'AFTER%' ORDER BY 1"),
-		qt.DeepEquals, []string{"AFTER_ANON", "AFTER_MLE"})
+		qt.DeepEquals, []string{"AFTER_ANON"})
+	c.Assert(oracleTexts(c, account.owner, "SELECT object_name FROM user_objects WHERE object_name = 'PLU_MLE'"),
+		qt.DeepEquals, []string{"PLU_MLE"})
 	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM user_errors WHERE name = 'PLU_MLE' AND text LIKE 'PLS-%'"),
 		qt.DeepEquals, []string{"0"})
+	c.Assert(up.Stderr, qt.Not(qt.Contains), "PLS-00881")
 }
 
 // TestMigrationsOracleRefusesABlockThatCommitsE2E applies an anonymous block

@@ -46,6 +46,15 @@ type Lease struct {
 // a session the guard refuses, such as a MySQL client character set it cannot
 // read statements in, refuses the claim before anything resets the database;
 // see [devclean.NewShadowReplayGuardFor].
+//
+// Last, the claim resets the database with the baseline the release resets it
+// with. On a database the claim accepted the reset finds nothing to drop. It
+// can still refuse what the claim accepts, such as a SQL Server database role
+// the database held, which the cleanup cannot tell from one the replay
+// created. Refused here, nothing has run, and the database keeps only what it
+// held. Without the reset the release refuses it after the replay, its
+// transaction rolls back, and the database keeps what the replay created,
+// which the next claim refuses as not clean.
 func Claim(ctx context.Context, conn *dbschema.DatabaseConnection, trust devclean.ShadowTrust) (*Lease, error) {
 	baseline, err := devclean.Claim(ctx, conn)
 	if notClean, ok := errors.AsType[*migrateclean.NotCleanError](err); ok {
@@ -57,6 +66,9 @@ func Claim(ctx context.Context, conn *dbschema.DatabaseConnection, trust devclea
 	guard, err := replayGuard(ctx, conn, baseline, trust)
 	if err != nil {
 		return nil, err
+	}
+	if err := devclean.Reset(ctx, conn, baseline); err != nil {
+		return nil, fmt.Errorf("empty the database before the replay: %w", err)
 	}
 	return &Lease{conn: conn, baseline: baseline, guard: guard}, nil
 }

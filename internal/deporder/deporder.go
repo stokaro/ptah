@@ -1220,9 +1220,10 @@ var maskFacts = descriptortable.New(func(described descriptor.Dialect) described
 		quoting = normalize.Quoting{EscapeStrings: true}
 	}
 	return describedMasks{
-		lexical:  described.Lexical,
-		quoting:  quoting,
-		brackets: described.Quoting.Style == descriptor.QuoteBracket,
+		lexical:   described.Lexical,
+		quoting:   quoting,
+		brackets:  described.Quoting.Style == descriptor.QuoteBracket,
+		bareCalls: described.Grammar.Routines.Body == descriptor.RoutinePLSQL,
 	}
 })
 
@@ -1231,6 +1232,9 @@ type describedMasks struct {
 	lexical  descriptor.Lexical
 	quoting  normalize.Quoting
 	brackets bool
+	// bareCalls reports that a routine called with no arguments is written
+	// without parentheses, as PL/SQL writes `RETURN b_callee;`.
+	bareCalls bool
 }
 
 // sqlMasksForDialect marks the byte offsets of body that are SQL code:

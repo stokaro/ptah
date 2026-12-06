@@ -15,11 +15,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
+	"ptah.run/core/lintext"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/devsnapshot"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/migrateclean"
@@ -27,6 +30,7 @@ import (
 	"ptah.run/internal/migrationvalidate"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 const (
@@ -63,8 +67,18 @@ func NewMigrateValidateCommand() *cobra.Command {
 	)
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &src.plainHTTP)
 	dbcli.RegisterTrustReplaySQLFlag(cmd.Flags(), &trusted)
+	cmd.Flags().StringVar(&src.txModeFlag, txModeFlag, string(migrator.MigrationTxModeFile),
+		"Transaction mode of the migrations up run the --dev-url replay answers for: file, all, or none. "+
+			"The replay refuses and runs each file as that run does")
+	dbcli.RegisterRunnerFlag(cmd.Flags(), &src.runnerFlag)
+	dbcli.RegisterConfigFlag(cmd.Flags(), &src.configPath)
+	dbcli.RegisterEnvFlag(cmd.Flags(), &src.envName)
 	return cmd
 }
+
+// txModeFlag is the native verb's --tx-mode, spelled as `migrations up`
+// spells it, so that one value answers for both.
+const txModeFlag = "tx-mode"
 
 // NewAtlasMigrateValidateCommand returns migration validation with Atlas CE
 // checksum-mismatch output semantics.
@@ -78,7 +92,10 @@ func NewMigrateValidateCommand() *cobra.Command {
 // puts behavior the compatibility surface may not carry.
 //
 // It takes no --trust-replay-sql for the same reason, and reads
-// PTAH_TRUST_REPLAY_SQL instead.
+// PTAH_TRUST_REPLAY_SQL instead. It takes no --tx-mode or --runner either,
+// and reads neither setting from a project config: the community binary's
+// validation replays a file a transaction refuses without one, and this verb
+// answers as it does.
 func NewAtlasMigrateValidateCommand() *cobra.Command {
 	src := &source{trustReplaySQL: dbcli.TrustReplaySQLDeclared}
 	return newMigrateValidateCommand(src, runAtlasValidate, "Directory containing migration files")
@@ -102,6 +119,24 @@ type source struct {
 	// --dev-url: the native verb reads --trust-replay-sql, and the
 	// compatibility verb, which takes no flag for it, PTAH_TRUST_REPLAY_SQL.
 	trustReplaySQL func(*cobra.Command) error
+	// txModeFlag is the native verb's --tx-mode as written, and txMode what it
+	// resolved to, with migration.tx_mode in the project config under it. The
+	// compatibility verb takes no such flag and leaves txMode empty, which
+	// replays the directory as applied history; see
+	// [migrationvalidate.Options.TxMode].
+	txModeFlag string
+	txMode     migrator.MigrationTxMode
+	// runnerFlag is the native verb's --runner as written, and
+	// ownTransactions whether it resolved, with migration.runner in the
+	// project config under it, to a runner that opens no transaction around a
+	// file. The compatibility verb takes no such flag.
+	runnerFlag      string
+	ownTransactions bool
+	// configPath and envName are the native verb's --config and --env, which
+	// select the project config the run settings above are read from, as they
+	// select it for `migrations up`.
+	configPath string
+	envName    string
 }
 
 // FailAtlasChecksumMismatch writes the Atlas CE checksum-mismatch guidance for
@@ -179,6 +214,11 @@ Run it in CI to guarantee already-committed migrations are never changed.`,
 }
 
 func runNativeValidate(cmd *cobra.Command, src *source) error {
+	// Resolved before the integrity check, so a malformed value fails every
+	// validate, including one with no --dev-url to replay on.
+	if err := resolveRunSettings(cmd, src); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	checked, err := validate(cmd.Context(), src)
 	if err != nil {
 		// Native validation treats missing, unreadable, and malformed sum files
@@ -192,6 +232,30 @@ func runNativeValidate(cmd *cobra.Command, src *source) error {
 	}
 
 	return writeNativeValidationSuccess(cmd, checked)
+}
+
+// resolveRunSettings resolves the settings of the `migrations up` run the
+// native verb's replay answers for, as that command resolves them: a flag set
+// on the command line or through its PTAH_* variable, then the project config
+// --config and --env select, then the flag's default. A value that names no
+// mode or runner is refused, wherever it came from.
+func resolveRunSettings(cmd *cobra.Command, src *source) error {
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, src.configPath)
+	if err != nil {
+		return err
+	}
+	txMode, err := migrateflags.ParseMigrationTxMode(dbcli.EffectiveString(
+		cmd, txModeFlag, src.txModeFlag, projectCfg.StringValue(projectconfig.StringMigrationTxMode)))
+	if err != nil {
+		return err
+	}
+	runner, err := dbcli.ResolveRunner(cmd, src.runnerFlag, projectCfg)
+	if err != nil {
+		return err
+	}
+	src.txMode = txMode
+	src.ownTransactions = runner.TransactionOwner() == lintext.TransactionOwnerFile
+	return nil
 }
 
 func runAtlasValidate(cmd *cobra.Command, src *source) error {
@@ -351,6 +415,8 @@ func validate(ctx context.Context, src *source) (checkedSource, error) {
 		DirFormat:           dirFormat,
 		DevURL:              src.devURL,
 		DevServerDisposable: src.devServerDisposable,
+		TxMode:              src.txMode,
+		OwnTransactions:     src.ownTransactions,
 	})
 	return checkedSource{result: result}, err
 }
@@ -385,6 +451,8 @@ func validateArtifact(ctx context.Context, src *source) (checkedSource, error) {
 		DirFormat:           resolved.DirFormat,
 		DevURL:              src.devURL,
 		DevServerDisposable: src.devServerDisposable,
+		TxMode:              src.txMode,
+		OwnTransactions:     src.ownTransactions,
 	})
 	return checkedSource{result: result, resolved: &resolved}, err
 }

@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/deferral"
+	"ptah.run/internal/oraclecompile"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 )
@@ -55,6 +58,20 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 	}
 	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
 		return fmt.Errorf("oracle: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	}
+	// The server stores a routine, package, type, trigger or forced view that
+	// does not compile and reports success; without this read an apply
+	// finishes with the unit INVALID and nothing can call it.
+	err := oraclecompile.Check(ctx, w.db, sqlExpr)
+	var invalid *oraclecompile.UnitError
+	if run := deferral.From(ctx); run != nil && errors.As(err, &invalid) {
+		// A unit may call one a later statement of the run creates, and it
+		// compiles once that one exists, so the run judges it at its end.
+		pending := deferral.Join(run, w, func() *oraclecompile.Pending { return oraclecompile.NewPending(w.db) })
+		err = pending.Add(ctx, invalid.Unit)
+	}
+	if err != nil {
+		return fmt.Errorf("oracle: %w\nSQL: %s", err, sqlExpr)
 	}
 	return nil
 }

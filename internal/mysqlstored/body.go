@@ -39,7 +39,14 @@ var ErrUnreadableBody = errors.New("a stored body that cannot be read")
 // SHOW CREATE FUNCTION or SHOW CREATE PROCEDURE prints and server is the
 // server that printed it, under the sql_mode the object was stored with; see
 // [ServerFor]. The body is the text after the head, from its first byte that
-// is not whitespace, byte for byte as statement holds it.
+// is not whitespace, byte for byte as statement holds it, up to a semicolon
+// that ends the statement. MySQL stores that semicolon as part of the body
+// when the statement was one of several a client sent in one batch: measured
+// on MySQL 26.10, SHOW CREATE FUNCTION of the first of two functions so
+// created ends in RETURN 1; and the second in RETURN 2. MariaDB 12.3 stores
+// neither. The semicolon ends the statement, not the program, and a body read
+// with it would compare as another program than the same routine created on
+// its own.
 //
 // information_schema reports a body with its string literals rewritten:
 // measured on MySQL 8.0.46, 8.4.13, 9.7.4 and 26.10.0, ACTION_STATEMENT,
@@ -93,11 +100,32 @@ func Body(server Server, statement string) (string, error) {
 	case read.commented[last]:
 		return "", fmt.Errorf("%w: its head ends inside an executable comment", ErrUnreadableBody)
 	}
-	body := strings.TrimLeft(statement[read.tokens[last].End:], " \t\r\n\f\v")
+	body := withoutTerminator(server, strings.TrimLeft(statement[read.tokens[last].End:], " \t\r\n\f\v"))
 	if body == "" {
 		return "", fmt.Errorf("%w: nothing follows its head", ErrUnreadableBody)
 	}
 	return body, nil
+}
+
+// withoutTerminator returns body without the semicolon that ends it, and the
+// whitespace around that semicolon, where nothing but whitespace follows it. A
+// semicolon inside a string, a quoted name or a comment is not one.
+func withoutTerminator(server Server, body string) string {
+	lex := lexer.NewLexerWithOptions(body, LexerOptions(server))
+	end := -1
+	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
+		switch token.Type {
+		case lexer.TokenWhitespace:
+		case lexer.TokenSemicolon:
+			end = token.Start
+		default:
+			end = -1
+		}
+	}
+	if end < 0 {
+		return body
+	}
+	return strings.TrimRight(body[:end], " \t\r\n\f\v")
 }
 
 // headRead is the significant tokens of a definition, as [Tokens] reads

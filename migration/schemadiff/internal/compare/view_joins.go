@@ -44,16 +44,16 @@ import (
 //     select t.id from t left join u on t.id = u.id where t.id is null.
 //     Where the select list names another expression after a column of the
 //     list, a GROUP BY, HAVING or ORDER BY that reads the name may read the
-//     alias instead, and the list is not read; see [aliasShadowsColumn].
+//     alias instead, and the list is not read; see [aliasShadowsColumn];
+//   - an equality of two columns a relation qualifies, in a join's ON
+//     condition, is written with the lower column first, as it reads the
+//     same either way round; see [equalityInOrder].
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
 // read only where the left side is one relation: after a join, the column is
 // that of whichever relation on the left holds it, which a view body does not
-// say. A RIGHT JOIN with a USING list reads as MariaDB stores it, t.a = u.a
-// in the order the declaration names the relations; MySQL writes u.a = t.a.
-// Such a declaration still compares as another body on MySQL
-// (stokaro/ptah#7042).
+// say (stokaro/ptah#7042).
 //
 // It answers the [joinedColumns] of the USING lists it folds too; nil where
 // it folds none.
@@ -123,6 +123,7 @@ var joinFolds = []func(body string, tokens []lexer.Token, index int) (string, bo
 	fromWithoutParentheses,
 	commaAsJoin,
 	rightJoinAsLeft,
+	equalityInOrder,
 }
 
 // foldOneJoin applies the first step of [foldViewJoins] that reaches a token
@@ -722,4 +723,92 @@ func isName(tokens []lexer.Token, index int) bool {
 // isOperator reports whether the token at index is the operator value.
 func isOperator(tokens []lexer.Token, index int, value string) bool {
 	return index >= 0 && index < len(tokens) && tokens[index].MatchOperatorValue(value)
+}
+
+// equalityInOrder is body with the two columns of the equality at index
+// written the lower first, compared in lower case, where each is a column a
+// relation qualifies and the equality is the ON condition of a join or one
+// AND-joined conjunct of it; see [joinConjunct]. An equality reads the same
+// either way round, and the servers write the one a RIGHT JOIN with a USING
+// list joins on in opposite orders: MySQL 26.10 stores `t RIGHT JOIN u USING
+// (id)` as u left join t on u.id = t.id, and MariaDB 12.3 as u left join t on
+// t.id = u.id, which is the order the USING fold writes.
+//
+// A comparison anywhere else is left as written. MySQL stores each
+// comparison in parentheses, so `SELECT u.b = t.a AS flag` is stored as
+// select (u.b = t.a) AS flag; ordered in the stored body alone, the two would
+// differ on every plan.
+func equalityInOrder(body string, tokens []lexer.Token, index int) (string, bool) {
+	if !isOperator(tokens, index, "=") || !qualifiedColumnAt(tokens, index-3) || !qualifiedColumnAt(tokens, index+1) {
+		return body, false
+	}
+	if !joinConjunct(tokens, index-4, index+4) {
+		return body, false
+	}
+	leftStart, leftEnd := tokens[index-3].Start, tokens[index-1].End
+	rightStart, rightEnd := tokens[index+1].Start, tokens[index+3].End
+	left, right := body[leftStart:leftEnd], body[rightStart:rightEnd]
+	if strings.ToLower(left) <= strings.ToLower(right) {
+		return body, false
+	}
+	return body[:leftStart] + right + body[leftEnd:rightStart] + left + body[rightEnd:], true
+}
+
+// qualifiedColumnAt reports whether the tokens from index are a name, a dot
+// and a name.
+func qualifiedColumnAt(tokens []lexer.Token, index int) bool {
+	return isName(tokens, index) && isOperator(tokens, index+1, ".") && isName(tokens, index+2)
+}
+
+// joinConjunct reports whether the tokens between before and after, both
+// left out, are the ON condition of a join or one AND-joined conjunct of it,
+// with any parentheses around them: ON, AND or an opening parenthesis comes
+// before it, AND or the end of the condition after it, and walking left over
+// the conjuncts before it reaches ON ([opensJoinCondition]). Anything else
+// next to it, such as the + of t.a + t.id = u.id, binds tighter than the
+// comparison and takes a column out of it.
+func joinConjunct(tokens []lexer.Token, before, after int) bool {
+	for isOperator(tokens, before, "(") && isOperator(tokens, after, ")") {
+		before, after = before-1, after+1
+	}
+	if !isWord(tokens, before, "on", "and") && !isOperator(tokens, before, "(") {
+		return false
+	}
+	if !isWord(tokens, after, "and") && !endsCondition(tokens, after) {
+		return false
+	}
+	return opensJoinCondition(tokens, before)
+}
+
+// opensJoinCondition reports whether walking left from the token at index
+// reaches the ON of a join over nothing but AND-joined conjuncts and the
+// parentheses that group them. A parenthesis or a CASE expression is passed
+// whole. An opening parenthesis that groups the condition follows ON, AND or
+// another one; after anything else it is a call or a list, and the
+// condition is an argument. OR, XOR and || at the condition's own level make
+// it a disjunct, and a clause word or a comma there places it outside a join
+// condition: in a WHERE clause, a select list, or the branch of a CASE whose
+// END comes after it.
+func opensJoinCondition(tokens []lexer.Token, index int) bool {
+	depth := 0
+	for ; index >= 0; index-- {
+		switch {
+		case isOperator(tokens, index, ")") || isWord(tokens, index, "end"):
+			depth++
+		case depth > 0 && (isOperator(tokens, index, "(") || isWord(tokens, index, "case")):
+			depth--
+		case depth > 0:
+			continue
+		case isWord(tokens, index, "on"):
+			return true
+		case isOperator(tokens, index, "("):
+			if !isWord(tokens, index-1, "on", "and") && !isOperator(tokens, index-1, "(") {
+				return false
+			}
+		case isWord(tokens, index, "or", "xor", "where", "having", "select", "when", "then", "else", "case", "by", "using") ||
+			isOperator(tokens, index, "||") || isOperator(tokens, index, ","):
+			return false
+		}
+	}
+	return false
 }

@@ -158,8 +158,7 @@ func planRowPolicyChange(record schemaext.ChangeRecord, name string) (plangraph.
 	if err := chschema.ValidateRowPolicyRef(record.Subject); err != nil {
 		return plangraph.Step[featureplan.Operation]{}, plan, err
 	}
-	operation := &chast.RowPolicy{Database: chschema.RowPolicyDatabase(record.Subject), Table: record.Subject.Parent.Source,
-		Name: record.Subject.Name.Source, Change: *change}
+	operation := chast.NewRowPolicy(record.Subject, *change)
 	if err := operation.Validate(); err != nil {
 		return plangraph.Step[featureplan.Operation]{}, plan, err
 	}

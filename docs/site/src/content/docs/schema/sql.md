@@ -1187,9 +1187,10 @@ CREATE TABLE "pets" (
   CREATE PROCEDURE bump() SET @counter = @counter + 1
   ```
 
-  Write the body in a form Ptah reads — a `BEGIN ... END` block, or a
-  `RETURN` — or keep the routine out of the desired schema and manage it
-  separately. Carried silently, the routine would be missing from the desired
+  Write the body in a form Ptah reads — a `BEGIN ... END` block, a
+  `RETURN`, or on MySQL the source of a routine in JavaScript after
+  `LANGUAGE JAVASCRIPT ... AS` — or keep the routine out of the desired schema
+  and manage it separately. Carried silently, the routine would be missing from the desired
   schema: a comparison against a database that has it reports no difference,
   and a migration against one that does not plans it out of existence.
 

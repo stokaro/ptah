@@ -185,6 +185,12 @@ type Comparison struct {
 	// synonyms) or "pg-aliases" (the type aliases PostgreSQL accepts and
 	// reports back under another name), or empty for none.
 	RoutineTypeAliases string `json:"routine_type_aliases,omitempty"`
+	// RoutineCommentCharacteristic reports that a routine's comment is a
+	// characteristic of the statement that creates it, as MySQL's COMMENT
+	// is, rather than a statement of its own. A comment that differs is then
+	// a change of the routine's definition, which a plan carries out by
+	// creating the routine again.
+	RoutineCommentCharacteristic bool `json:"routine_comment_characteristic,omitempty"`
 	// ArgumentModeAfterName reports that a routine argument's mode follows
 	// its name, as PL/SQL writes `p IN NUMBER`.
 	ArgumentModeAfterName bool `json:"argument_mode_after_name,omitempty"`
