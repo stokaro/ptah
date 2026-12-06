@@ -89,6 +89,12 @@ func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) 
 			},
 		},
 		{
+			name:    "a procedure whose parameter is named language",
+			dialect: "mysql",
+			script:  "CREATE PROCEDURE p(language INT) SELECT language AS $$;\nSELECT 2;\n",
+			want:    []string{"CREATE PROCEDURE p(language INT) SELECT language AS $$", "SELECT 2"},
+		},
+		{
 			name:    "MariaDB",
 			dialect: "mariadb",
 			script:  "CREATE FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT AS $$ a; b $$;\n",

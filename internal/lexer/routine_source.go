@@ -16,7 +16,7 @@ type routineSource struct {
 	// outside any parenthesis.
 	external bool
 	// depth is how many parentheses are open, so a parameter named language
-	// and a CAST(x AS ...) are not read as the routine's own clauses.
+	// is not read as the routine's LANGUAGE clause.
 	depth int
 	// previous is the last token other than whitespace and comments.
 	previous Token
@@ -53,7 +53,7 @@ func (s *routineSource) observe(token Token) {
 
 // opensSource reports whether a dollar quote at the next token is the source
 // of a routine in another language: the routine named its language, and the
-// last token is an AS outside any parenthesis.
+// last token is AS.
 func (s *routineSource) opensSource() bool {
-	return s.external && s.depth == 0 && s.previous.MatchIdentifierValue("AS")
+	return s.external && s.previous.MatchIdentifierValue("AS")
 }
