@@ -492,9 +492,11 @@ var postgresCatalogNames = []string{
 }
 
 // postgresBuiltIns are the names a PostgreSQL type begins with: the catalog
-// names, and the names the grammar reads unquoted, such as integer, double
-// precision and timestamp with time zone.
+// names, the names the grammar reads unquoted, such as integer, double
+// precision and timestamp with time zone, and the serial types a column
+// declaration may name, which store the integer of their width.
 var postgresBuiltIns = append(append([]string(nil), postgresCatalogNames...),
 	"bigint", "boolean", "character", "dec", "decimal", "double", "float", "int", "integer", "national",
 	"nchar", "real", "smallint",
+	"serial", "serial2", "serial4", "serial8", "smallserial", "bigserial",
 )

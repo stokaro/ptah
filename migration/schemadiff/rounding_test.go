@@ -213,6 +213,8 @@ func TestCompareColumn_NoRoundingWhereEveryDigitStays(t *testing.T) {
 		{"a decimal to a float", "mysql", "decimal(8,3)", "double", false},
 		{"money under its own digits", "postgres", "money", "numeric(12,3)", true},
 		{"a string", "postgres", "character varying(10)", "varchar(3)", true},
+		{"an integer under bigserial", "postgres", "integer", "bigserial", false},
+		{"a smallint under serial", "postgres", "smallint", "serial", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
