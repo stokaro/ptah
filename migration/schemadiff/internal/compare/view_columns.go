@@ -36,7 +36,7 @@ func qualifyViewColumns(body, dialect string, columns relationColumns) string {
 	}
 	tokens := viewTokens(body, dialect)
 	blocks := readQueryBlocks(body, tokens, columns)
-	var edits []bodyEdit
+	edits := blocks.edits
 	for i := range tokens {
 		if !blocks.bareColumn(tokens, i) {
 			continue
@@ -49,11 +49,18 @@ func qualifyViewColumns(body, dialect string, columns relationColumns) string {
 }
 
 // viewQueryBlock is one query block of a view body: the block that holds it,
-// the relations of its FROM clause, and the names its select list gives.
+// the relations of its FROM clause, the names its select list gives, and the
+// relation that gives each column its FROM clause holds, "" where two give
+// it. opaque says a column cannot be read here: the clause joins in a way this
+// does not read, a NATURAL join or a USING list it cannot place. union says
+// the block is a branch of a UNION, EXCEPT or INTERSECT.
 type viewQueryBlock struct {
 	parent    int
 	relations []blockRelation
 	aliases   []string
+	provided  map[string]string
+	opaque    bool
+	union     bool
 }
 
 // blockRelation is one relation of a FROM clause: the name a column of it is
@@ -70,11 +77,15 @@ type blockRelation struct {
 // and whether it names something other than a column: a relation, an alias, a
 // common table expression, a window, or a name of a USING list or of a
 // derived table's column list.
+//
+// edits write a USING list whose join has a join on its left as the ON
+// condition the server stores; see [queryBlocks.joinUsing].
 type queryBlocks struct {
 	blocks []viewQueryBlock
 	of     []int
 	depth  []int
 	named  []bool
+	edits  []bodyEdit
 }
 
 // readQueryBlocks reads the query blocks of body. The top of the body is
@@ -103,7 +114,8 @@ func readQueryBlocks(body string, tokens []lexer.Token, columns relationColumns)
 			stack = stack[:len(stack)-1]
 			q.of[i], q.depth[i] = stack[len(stack)-1].block, stack[len(stack)-1].depth
 		case top.depth == 0 && isWord(tokens, i, "union", "except", "intersect"):
-			q.blocks = append(q.blocks, viewQueryBlock{parent: q.blocks[top.block].parent})
+			q.blocks[top.block].union = true
+			q.blocks = append(q.blocks, viewQueryBlock{parent: q.blocks[top.block].parent, union: true})
 			stack[len(stack)-1].block = len(q.blocks) - 1
 		}
 	}
@@ -187,6 +199,8 @@ func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, co
 			fromAt = i
 		case isWord(tokens, i, "window"):
 			q.markWindows(tokens, i+1)
+		case q.blocks[block].union && (isWord(tokens, i, "order") && isWord(tokens, i+1, "by") || isWord(tokens, i, "limit")):
+			q.markSetOrder(block, i, high)
 		}
 	}
 	if selectAt < 0 {
@@ -204,7 +218,20 @@ func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, co
 		}
 	}
 	if fromAt >= 0 {
-		q.readFrom(tokens, block, fromAt+1, high, columns, ctes)
+		q.readFrom(body, tokens, block, fromAt+1, high, columns, ctes)
+	}
+}
+
+// markSetOrder marks the names of block from index to high: the ORDER BY or
+// LIMIT that ends the last branch of a set operation orders the whole result,
+// and reads the names of its columns, which both servers store without a
+// relation: `... UNION ALL SELECT id FROM u ORDER BY id` is stored with order
+// by id.
+func (q *queryBlocks) markSetOrder(block, index, high int) {
+	for j := index; j < high; j++ {
+		if q.of[j] == block {
+			q.named[j] = true
+		}
 	}
 }
 
@@ -235,10 +262,57 @@ func (q *queryBlocks) markWindowRead(tokens []lexer.Token, index int) {
 	}
 }
 
+// fromChain is the relations of a FROM clause from FROM or a comma that
+// separates relations to the next: each joined to everything before it, as a
+// comma binds looser than JOIN. pending is the relation read last, whose ON
+// or USING has not been read yet, and right says its join is a RIGHT JOIN.
+// nested says the chain holds a group of joins in parentheses.
+type fromChain struct {
+	provided  map[string]string
+	relations int
+	pending   *blockRelation
+	right     bool
+	nested    bool
+}
+
+// commit adds the columns of the pending relation to those the chain gives,
+// each a second relation also gives marked "".
+func (chain *fromChain) commit() {
+	if chain.pending == nil {
+		return
+	}
+	for _, column := range chain.pending.columns {
+		if _, twice := chain.provided[column]; twice {
+			chain.provided[column] = ""
+			continue
+		}
+		chain.provided[column] = chain.pending.qualifier
+	}
+	chain.relations++
+	chain.pending = nil
+}
+
+// endChain adds what chain gives to what the FROM clause of block gives, and
+// starts chain over.
+func (q *queryBlocks) endChain(block int, chain *fromChain) {
+	chain.commit()
+	provided := q.blocks[block].provided
+	for column, qualifier := range chain.provided {
+		if _, twice := provided[column]; twice {
+			qualifier = ""
+		}
+		provided[column] = qualifier
+	}
+	*chain = fromChain{provided: make(map[string]string)}
+}
+
 // readFrom reads the relations of the FROM clause of block from index, up to
 // high or a word that starts another clause at the block's own level. A
 // relation follows FROM, a join keyword, or a comma outside an ON condition.
-func (q *queryBlocks) readFrom(tokens []lexer.Token, block, index, high int, columns relationColumns, ctes []string) {
+func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, high int, columns relationColumns, ctes []string) {
+	q.blocks[block].provided = make(map[string]string)
+	chain := fromChain{provided: make(map[string]string)}
+	defer q.endChain(block, &chain)
 	expectRelation, onDepth := true, -1
 	for i := index; i < high; i++ {
 		if q.of[i] != block {
@@ -248,14 +322,22 @@ func (q *queryBlocks) readFrom(tokens []lexer.Token, block, index, high int, col
 		case q.depth[i] == 0 && isWord(tokens, i, "where", "group", "having", "order", "limit", "window", "union",
 			"except", "intersect", "for", "lock", "into"):
 			return
+		case isWord(tokens, i, "natural"):
+			q.blocks[block].opaque = true
 		case isWord(tokens, i, "using"):
-			i = q.markList(tokens, i+1) - 1
+			end := q.markList(tokens, i+1)
+			q.joinUsing(body, tokens, block, &chain, i, end)
+			i = end - 1
 		case isWord(tokens, i, "on"):
+			chain.commit()
 			expectRelation, onDepth = false, q.depth[i]
 		case isWord(tokens, i, "join", "straight_join"):
+			chain.commit()
+			chain.right = isWord(tokens, i-1, "right") || isWord(tokens, i-1, "outer") && isWord(tokens, i-2, "right")
 			expectRelation, onDepth = true, -1
 		case isOperator(tokens, i, ","):
 			if onDepth < 0 || q.depth[i] <= onDepth {
+				q.endChain(block, &chain)
 				expectRelation, onDepth = true, -1
 			}
 		case isOperator(tokens, i, ")"):
@@ -263,30 +345,93 @@ func (q *queryBlocks) readFrom(tokens []lexer.Token, block, index, high int, col
 				onDepth = -1
 			}
 		case expectRelation && isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with"):
-			i = q.readDerived(tokens, block, i)
+			var relation blockRelation
+			i, relation = q.readDerived(tokens, i)
+			q.addRelation(block, &chain, relation)
 			expectRelation = false
+		case expectRelation && isOperator(tokens, i, "("):
+			chain.nested = true
 		case expectRelation && isName(tokens, i) && !isWord(tokens, i, "lateral"):
-			i = q.readRelation(tokens, block, i, columns, ctes)
+			var relation blockRelation
+			i, relation = q.readRelation(tokens, i, columns, ctes)
+			q.addRelation(block, &chain, relation)
 			expectRelation = false
 		}
 	}
 }
 
+// addRelation adds relation to the relations of block and makes it the one
+// chain reads next.
+func (q *queryBlocks) addRelation(block int, chain *fromChain, relation blockRelation) {
+	chain.commit()
+	q.blocks[block].relations = append(q.blocks[block].relations, relation)
+	chain.pending = &relation
+}
+
+// joinUsing reads the USING list from at to before end as the join of the
+// pending relation of chain to the relations before it, and writes the list
+// as the ON condition the server stores where those are more than one.
+//
+// The column of the left side is the one relation there that gives it: MySQL
+// 26.10 and MariaDB 12.3 store `t JOIN u ON u.id = t.id JOIN w USING (b)`,
+// where only u holds b, as ... join w on u.b = w.b, and `t JOIN u USING (id)
+// JOIN w USING (id)` as ... join w on t.id = w.id, since the first USING
+// list gives id from t. A RIGHT JOIN's list gives the column of its right
+// relation instead, so `t RIGHT JOIN u USING (id) JOIN w USING (id)` is stored
+// with u.id = w.id. Where a side cannot be read, the block is opaque and the
+// list is left as written.
+func (q *queryBlocks) joinUsing(body string, tokens []lexer.Token, block int, chain *fromChain, at, end int) {
+	right := chain.pending
+	chain.pending = nil
+	if right == nil || chain.nested || !right.known || end <= at+1 {
+		q.blocks[block].opaque = true
+		return
+	}
+	listed := usingColumns(body, tokens[at+2:end-1])
+	conditions := make([]string, 0, len(listed))
+	names := make([]string, 0, len(listed))
+	for _, column := range listed {
+		name := strings.ToLower(column)
+		left := chain.provided[name]
+		if left == "" || !slices.Contains(right.columns, name) {
+			q.blocks[block].opaque = true
+			return
+		}
+		conditions = append(conditions, left+"."+column+" = "+right.qualifier+"."+column)
+		names = append(names, name)
+	}
+	if chain.relations > 1 {
+		q.edits = append(q.edits, bodyEdit{start: tokens[at].Start, end: tokens[end-1].End, text: "on " + strings.Join(conditions, " and ")})
+	}
+	for _, column := range right.columns {
+		_, given := chain.provided[column]
+		switch {
+		case slices.Contains(names, column) && chain.right:
+			chain.provided[column] = right.qualifier
+		case slices.Contains(names, column):
+		case given:
+			chain.provided[column] = ""
+		default:
+			chain.provided[column] = right.qualifier
+		}
+	}
+	chain.relations++
+}
+
 // readDerived reads the derived table whose query opens at index, and answers
-// the index of its last token: its alias, or its column list. Its columns are
-// those of the list, and not declared without one.
-func (q *queryBlocks) readDerived(tokens []lexer.Token, block, index int) int {
+// the index of its last token, its alias or its column list, and the
+// relation. Its columns are those of the list, and not declared without one.
+func (q *queryBlocks) readDerived(tokens []lexer.Token, index int) (int, blockRelation) {
 	closing := matchingParenthesis(tokens, index)
 	if closing < 0 {
-		return index
+		return index, blockRelation{}
 	}
 	alias := closing + 1
 	if isWord(tokens, alias, "as") {
 		alias++
 	}
 	if !isName(tokens, alias) || relationFollows(tokens, alias) {
-		q.blocks[block].relations = append(q.blocks[block].relations, blockRelation{})
-		return closing
+		return closing, blockRelation{}
 	}
 	q.named[alias] = true
 	relation := blockRelation{qualifier: strings.ToLower(tokens[alias].Value)}
@@ -299,15 +444,14 @@ func (q *queryBlocks) readDerived(tokens []lexer.Token, block, index int) int {
 		}
 		relation.known = true
 	}
-	q.blocks[block].relations = append(q.blocks[block].relations, relation)
-	return end - 1
+	return end - 1, relation
 }
 
 // readRelation reads the relation named at index and its alias, and answers
-// the index of its last token. The columns of a common table expression, and
-// of a relation another database qualifies without an alias, are not
-// declared here.
-func (q *queryBlocks) readRelation(tokens []lexer.Token, block, index int, columns relationColumns, ctes []string) int {
+// the index of its last token and the relation. The columns of a common table
+// expression, and of a relation another database qualifies without an alias,
+// are not declared here.
+func (q *queryBlocks) readRelation(tokens []lexer.Token, index int, columns relationColumns, ctes []string) (int, blockRelation) {
 	end := index + 1
 	for isOperator(tokens, end, ".") && isName(tokens, end+1) {
 		end += 2
@@ -334,8 +478,7 @@ func (q *queryBlocks) readRelation(tokens []lexer.Token, block, index int, colum
 	case end-index > 1:
 		relation.known = false
 	}
-	q.blocks[block].relations = append(q.blocks[block].relations, relation)
-	return last
+	return last, relation
 }
 
 // relationFollows reports whether the word at index, in the place of a
@@ -371,31 +514,24 @@ func (q queryBlocks) bareColumn(tokens []lexer.Token, index int) bool {
 	return value != "" && (value[0] < '0' || value[0] > '9')
 }
 
-// resolve answers the qualifier of the relation that holds the column named
-// name for a reference in block: the one relation of the block that holds
-// it, or failing that of the block that holds the block, outward. It answers
-// false where a block reached holds a relation whose columns are not declared,
-// where two relations of a block hold the column, and where the select list
-// of the reference's own block gives an expression the name.
+// resolve answers the qualifier of the relation that gives the column named
+// name to a reference in block: the one relation of the block's FROM clause
+// that gives it, a USING list counted as giving it from one side, or failing
+// that the one of the block that holds the block, outward. It answers false
+// where a block reached is opaque or holds a relation whose columns are not
+// declared, where two relations of a block give the column, and where the
+// select list of the reference's own block gives an expression the name.
 func (q queryBlocks) resolve(block int, name string) (string, bool) {
 	if slices.Contains(q.blocks[block].aliases, name) {
 		return "", false
 	}
 	for current := block; current >= 0; current = q.blocks[current].parent {
-		var holders []string
-		for _, relation := range q.blocks[current].relations {
-			if !relation.known {
-				return "", false
-			}
-			if slices.Contains(relation.columns, name) {
-				holders = append(holders, relation.qualifier)
-			}
-		}
-		if len(holders) > 1 {
+		reached := q.blocks[current]
+		if reached.opaque || slices.ContainsFunc(reached.relations, func(relation blockRelation) bool { return !relation.known }) {
 			return "", false
 		}
-		if len(holders) == 1 {
-			return holders[0], true
+		if qualifier, ok := reached.provided[name]; ok {
+			return qualifier, qualifier != ""
 		}
 	}
 	return "", false

@@ -13,17 +13,26 @@ import (
 )
 
 // mysqlViewColumnBodies is [mysqlWholeServerViewBodies] with the tables the
-// bodies read declared in app2: t (id, a, d, s) and u (id, b).
+// bodies read declared in app2: t (id, a, d, s), u (id, a, b) and w (id, b,
+// c).
 func mysqlViewColumnBodies(declared, held string) (*schemamodel.Database, *catalog.Database) {
 	desired, current := mysqlWholeServerViewBodies(declared, held)
-	desired.Tables = []schemamodel.Table{{StructName: "T", Name: "t", Schema: "app2"}, {StructName: "U", Name: "u", Schema: "app2"}}
+	desired.Tables = []schemamodel.Table{
+		{StructName: "T", Name: "t", Schema: "app2"},
+		{StructName: "U", Name: "u", Schema: "app2"},
+		{StructName: "W", Name: "w", Schema: "app2"},
+	}
 	desired.Fields = []schemamodel.Field{
 		{StructName: "T", Name: "id", Type: "INT", Primary: true},
 		{StructName: "T", Name: "a", Type: "INT", Nullable: true},
 		{StructName: "T", Name: "d", Type: "DATE", Nullable: true},
 		{StructName: "T", Name: "s", Type: "VARCHAR(20)", Nullable: true},
 		{StructName: "U", Name: "id", Type: "INT", Primary: true},
+		{StructName: "U", Name: "a", Type: "INT", Nullable: true},
 		{StructName: "U", Name: "b", Type: "INT", Nullable: true},
+		{StructName: "W", Name: "id", Type: "INT", Primary: true},
+		{StructName: "W", Name: "b", Type: "INT", Nullable: true},
+		{StructName: "W", Name: "c", Type: "INT", Nullable: true},
 	}
 	return desired, current
 }
@@ -124,6 +133,144 @@ func TestMySQLViewColumn_FailurePath(t *testing.T) {
 			name: "a derived table's column against the outer one", dialect: "mariadb",
 			declared: "SELECT t.a, (SELECT id FROM (SELECT 1 AS id) AS d) AS x FROM t",
 			held:     "select `app2`.`t`.`a` AS `a`,(select `app2`.`t`.`id` from (select 1 AS `id`) `d`) AS `x` from `app2`.`t`",
+		},
+	} {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, held := mysqlViewColumnBodies(test.declared, test.held)
+
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(test.dialect), must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ViewsModified, qt.HasLen, 1)
+		})
+	}
+}
+
+// A USING list after another join plans nothing when the declaration asks the
+// stored query (stokaro/ptah#7042). The server writes the list as an ON
+// condition with the column of the one relation on the left that gives it: a
+// relation that alone holds it, or the side an earlier USING list gives it
+// from, the left one, or the right one of a RIGHT JOIN. A column of the list
+// the query reads without a table is the column the last such list gives. The
+// held bodies are those MySQL 26.10 and MariaDB 12.3 store for the declared
+// one on a whole server.
+func TestMySQLViewUsingAfterJoin_HappyPath(t *testing.T) {
+	for _, test := range []struct{ name, declared, mysql, mariadb string }{
+		{
+			name:     "a USING list after a join of a USING list",
+			declared: "SELECT t.id FROM t JOIN u USING (id) JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) join `app2`.`w` on((`app2`.`t`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a column of both USING lists read without its table",
+			declared: "SELECT id FROM t JOIN u USING (id) JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) join `app2`.`w` on((`app2`.`t`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a USING list of a column only the middle table holds",
+			declared: "SELECT t.id FROM t JOIN u ON u.id = t.id JOIN w USING (b)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on((`app2`.`u`.`id` = `app2`.`t`.`id`))) join `app2`.`w` on((`app2`.`u`.`b` = `app2`.`w`.`b`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`u`.`id` = `app2`.`t`.`id`)) join `app2`.`w` on(`app2`.`u`.`b` = `app2`.`w`.`b`))",
+		},
+		{
+			name:     "LEFT JOINs with USING lists",
+			declared: "SELECT t.id FROM t LEFT JOIN u USING (id) LEFT JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` left join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) left join `app2`.`w` on((`app2`.`t`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` left join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) left join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "two USING lists of different columns",
+			declared: "SELECT t.id FROM t JOIN u USING (a) JOIN w USING (b)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on((`app2`.`t`.`a` = `app2`.`u`.`a`))) join `app2`.`w` on((`app2`.`u`.`b` = `app2`.`w`.`b`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`a` = `app2`.`u`.`a`)) join `app2`.`w` on(`app2`.`u`.`b` = `app2`.`w`.`b`))",
+		},
+		{
+			name:     "a USING list after a join to an alias",
+			declared: "SELECT t.id FROM t JOIN u AS x USING (id) JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` `x` on((`app2`.`t`.`id` = `x`.`id`))) join `app2`.`w` on((`app2`.`t`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` `x` on(`app2`.`t`.`id` = `x`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a USING list after a RIGHT JOIN with one",
+			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id) JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on((`app2`.`u`.`id` = `app2`.`t`.`id`))) join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`u`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a RIGHT JOIN with a USING list after a join",
+			declared: "SELECT t.id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)",
+			mysql:    "select `app2`.`t`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) on((`app2`.`w`.`id` = `app2`.`t`.`id`)))",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a column read without its table after a RIGHT JOIN's USING list",
+			declared: "SELECT id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)",
+			mysql:    "select `app2`.`w`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) on((`app2`.`w`.`id` = `app2`.`t`.`id`)))",
+			mariadb:  "select `app2`.`w`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name:     "a USING list of two columns after a join",
+			declared: "SELECT id, b FROM t JOIN u USING (id) JOIN w USING (id, b)",
+			mysql:    "select `app2`.`t`.`id` AS `id`,`app2`.`u`.`b` AS `b` from ((`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) join `app2`.`w` on(((`app2`.`t`.`id` = `app2`.`w`.`id`) and (`app2`.`u`.`b` = `app2`.`w`.`b`))))",
+			mariadb:  "select `app2`.`t`.`id` AS `id`,`app2`.`u`.`b` AS `b` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id` and `app2`.`u`.`b` = `app2`.`w`.`b`))",
+		},
+		{
+			name:     "a correlated subquery reading the column of a USING list",
+			declared: "SELECT t.a, (SELECT COUNT(*) FROM w WHERE w.b > id) AS n FROM t JOIN u USING (id)",
+			mysql:    "select `app2`.`t`.`a` AS `a`,(select count(0) from `app2`.`w` where (`app2`.`w`.`b` > `app2`.`w`.`id`)) AS `n` from (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`)))",
+			mariadb:  "select `app2`.`t`.`a` AS `a`,(select count(0) from `app2`.`w` where `app2`.`w`.`b` > `app2`.`w`.`id`) AS `n` from (`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`))",
+		},
+		{
+			name:     "a USING column in one branch of a union ordered by name",
+			declared: "SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM u ORDER BY id",
+			mysql:    "select `app2`.`t`.`id` AS `id` from (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) union all select `app2`.`u`.`id` AS `id` from `app2`.`u` order by `id`",
+			mariadb:  "select `app2`.`t`.`id` AS `id` from (`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) union all select `app2`.`u`.`id` AS `id` from `app2`.`u` order by `id`",
+		},
+	} {
+		for _, engine := range []struct{ dialect, held string }{{"mysql", test.mysql}, {"mariadb", test.mariadb}} {
+			t.Run(engine.dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				desired, held := mysqlViewColumnBodies(test.declared, engine.held)
+
+				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(engine.dialect), must.Must(builtin.New()))
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(diff.ViewsModified, qt.HasLen, 0)
+			})
+		}
+	}
+}
+
+// A USING list after a join that joins another column, or the column of
+// another relation, is still a change. Each held body is the one the server
+// stores for another declaration: an ON condition that reads the middle
+// table's column under a LEFT JOIN, one that reads the left table's column
+// after a RIGHT JOIN's list, a select list that reads the left table's column
+// where a RIGHT JOIN's list gives the right one, and a list of another column.
+func TestMySQLViewUsingAfterJoin_FailurePath(t *testing.T) {
+	for _, test := range []struct{ name, dialect, declared, held string }{
+		{
+			name: "the left table's column against the middle one's", dialect: "mysql",
+			declared: "SELECT t.id FROM t LEFT JOIN u USING (id) LEFT JOIN w USING (id)",
+			held:     "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` left join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) left join `app2`.`w` on((`app2`.`u`.`id` = `app2`.`w`.`id`)))",
+		},
+		{
+			name: "the right table's column of a RIGHT JOIN against the left one's", dialect: "mariadb",
+			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id) LEFT JOIN w USING (id)",
+			held:     "select `app2`.`t`.`id` AS `id` from ((`app2`.`u` left join `app2`.`t` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) left join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
+		},
+		{
+			name: "a column read without its table against the left table's", dialect: "mysql",
+			declared: "SELECT id FROM t JOIN u USING (id) RIGHT JOIN w USING (id)",
+			held:     "select `app2`.`t`.`id` AS `id` from (`app2`.`w` left join (`app2`.`t` join `app2`.`u` on((`app2`.`t`.`id` = `app2`.`u`.`id`))) on((`app2`.`w`.`id` = `app2`.`t`.`id`)))",
+		},
+		{
+			name: "a USING list of another column", dialect: "mariadb",
+			declared: "SELECT t.id FROM t JOIN u USING (id) JOIN w USING (b)",
+			held:     "select `app2`.`t`.`id` AS `id` from ((`app2`.`t` join `app2`.`u` on(`app2`.`t`.`id` = `app2`.`u`.`id`)) join `app2`.`w` on(`app2`.`t`.`id` = `app2`.`w`.`id`))",
 		},
 	} {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
