@@ -17,6 +17,10 @@ func sqlServer() descriptor.Dialect {
 		ConstraintNaming: descriptor.ConstraintNamingServerHash,
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
+			// Measured on SQL Server 2025: a table, a view or a sequence under
+			// a name another of them holds answers Msg 2714. An index name is
+			// unique per table.
+			TableNamespace: descriptor.TableNamespace{Views: true, Sequences: true},
 			IndexNames:     "catalog_unknown",
 			TableNames:     "catalog_unknown",
 			ColumnNames:    "catalog_unknown",

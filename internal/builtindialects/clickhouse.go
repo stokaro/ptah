@@ -15,6 +15,11 @@ func clickHouse() descriptor.Dialect {
 		Aliases:           []string{"ch"},
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
+			// Measured on ClickHouse 26.11: a table, a view or a materialized
+			// view under a name another of them holds answers
+			// TABLE_ALREADY_EXISTS.
+			// CREATE OR REPLACE VIEW over a table leaves a view under the name.
+			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, ReplaceTakesOtherKinds: true},
 			IndexNames:     "exact",
 			TableNames:     "exact",
 			ColumnNames:    "exact",

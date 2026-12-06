@@ -2314,9 +2314,23 @@ type ColumnDiff struct {
 
 	// CurrentNotNullFromKey reports that the NOT NULL of the column the database
 	// holds comes from its primary key alone ([catalog.Column.NotNullFromKey]),
-	// so a plan that takes the key away leaves the column nullable. It is an
-	// operand of the plan like Desired and rides off the wire.
+	// so a plan that takes the key away leaves the column nullable. A rollback
+	// sets it on a column its forward change makes the key from nullable,
+	// since that plan leaves the NOT NULL to the key. A planner reads it only
+	// for a target whose key owns the NOT NULL it gives
+	// ([ptah.run/core/platform/descriptor.Comparison.KeyOwnsNotNull]). It is an operand of the plan
+	// like Desired and rides off the wire.
 	CurrentNotNullFromKey bool `json:"-"`
+
+	// DesiredOwnNotNull reports that the column the change moves to holds a NOT
+	// NULL of its own beside the primary key the change gives it. A plan
+	// otherwise leaves such a column's NOT NULL to the key, on a target whose
+	// key owns the NOT NULL it gives ([ptah.run/core/platform/descriptor.Comparison.KeyOwnsNotNull]).
+	// The schema model cannot say it, so only a rollback sets it: the database
+	// held the constraint before the forward change took the key away, and
+	// adding the key back does not restore it. It is an operand of the plan
+	// like Desired and rides off the wire.
+	DesiredOwnNotNull bool `json:"-"`
 
 	// CurrentSequenceRestart is the value the database's last RESTART of this
 	// Serial column's sequence moved it to, carried with a change to the

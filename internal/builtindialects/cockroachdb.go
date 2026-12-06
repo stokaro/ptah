@@ -21,6 +21,10 @@ func cockroachDB() descriptor.Dialect {
 		DefaultSchema: "public",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
+			// Measured on CockroachDB 26.4: a table, a view, a materialized
+			// view or a sequence under a name another of them holds answers
+			// SQLSTATE 42P07. An index name is unique per table.
+			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, Sequences: true},
 			IndexNames:     "exact",
 			TableNames:     "exact",
 			ColumnNames:    "exact",

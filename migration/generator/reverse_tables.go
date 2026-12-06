@@ -181,10 +181,6 @@ func reverseColumnDiffs(
 				reversedChanges[key] = change
 			}
 		}
-		if keyRestoresNotNull(columnDiff) {
-			delete(reversedChanges, "nullable")
-		}
-
 		desired := priorColumn(prior, tableName, columnDiff.ColumnName, semantics)
 		// A serial column's prior field writes no default, since its type implies
 		// one. The forward plan took that default away, and only the change says
@@ -206,23 +202,37 @@ func reverseColumnDiffs(
 			CurrentSequenceRestart:        columnDiff.CurrentSequenceRestart,
 			NotNullConstraintNameChange:   reverseNotNullConstraintName(tableName, columnDiff),
 			ReleasedNotNullConstraintName: reverseAddedNotNullName(tableName, columnDiff),
+			CurrentNotNullFromKey:         notNullLeftToAddedKey(columnDiff),
+			DesiredOwnNotNull:             ownNotNullTakenWithKey(columnDiff),
 		}
 	}
 	return reversed
 }
 
-// keyRestoresNotNull reports that the forward change took from the column a
-// primary key that was the only reason it was NOT NULL
-// ([difftypes.ColumnDiff.CurrentNotNullFromKey]), and the NOT NULL went with
-// the key. The rollback adds the key back, and the key makes the column NOT
-// NULL by itself, so the reversed change leaves nullability to the key.
+// notNullLeftToAddedKey reports that the forward change makes a nullable column
+// the key. On a target whose key owns the NOT NULL it gives
+// ([ptah.run/core/platform/descriptor.Comparison.KeyOwnsNotNull]) the forward plan leaves the NOT NULL
+// to the key, so the column the rollback starts from is NOT NULL through the
+// key alone, and the rollback's removal of the key makes it nullable again.
+// Measured on Oracle 23.26, MODIFY (id NULL) after that removal answers
+// ORA-01451.
+func notNullLeftToAddedKey(columnDiff difftypes.ColumnDiff) bool {
+	return columnDiff.Changes["primary_key"] == "false -> true" &&
+		columnDiff.Changes["nullable"] == "true -> false"
+}
+
+// ownNotNullTakenWithKey reports that the forward change takes the primary key
+// from a column that held a NOT NULL of its own beside it
+// ([difftypes.ColumnDiff.CurrentNotNullFromKey] is false), and makes the column
+// nullable. The rollback adds the key back, which does not restore that
+// constraint, so the rollback states it.
 //
-// Without this the rollback writes MODIFY (id NOT NULL) before it adds the
-// key. Measured on Oracle 23.26, that MODIFY gives the column a NOT NULL
-// constraint of its own, a server-named "ID" IS NOT NULL check the database
-// did not hold before the forward change, and it stays after the key is back.
-func keyRestoresNotNull(columnDiff difftypes.ColumnDiff) bool {
-	return columnDiff.CurrentNotNullFromKey &&
+// A column that was NOT NULL through the key alone takes the key back with no
+// NOT NULL of its own: measured on Oracle 23.26, MODIFY (id NOT NULL) ahead of
+// the key gives the column a server-named "ID" IS NOT NULL check the database
+// did not hold before the forward change.
+func ownNotNullTakenWithKey(columnDiff difftypes.ColumnDiff) bool {
+	return !columnDiff.CurrentNotNullFromKey &&
 		columnDiff.Changes["primary_key"] == "true -> false" &&
 		columnDiff.Changes["nullable"] == "false -> true"
 }

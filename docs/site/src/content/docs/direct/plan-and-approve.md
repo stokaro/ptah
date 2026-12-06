@@ -294,6 +294,17 @@ membership's `INHERIT` and `SET` options; changing a relevant option makes the
 plan stale. An `ADMIN`-only edge with both options false leaves an unrelated
 plan valid.
 
+`from_fingerprint` leaves out the storage Ptah keeps for itself. On a built-in
+engine that is the tables Ptah keeps its own records in (the native revision
+table and its log, migration tags, the schema apply log and the seed ledger)
+and the table the Oracle lock keeps. On an executable provider it is every name
+the provider's read reserves for its own storage, such as the coordination node
+the YDB provider's lock creates. An apply takes its lock before it checks the
+plan, so on a database that never held the lock the first apply creates that
+object first, and the plan still matches. A desired schema cannot declare an
+object under a reserved name, so no plan statement reads or changes that
+storage.
+
 When an embedding application selects an executable provider, the native JSON
 plan also records `provider`: the provider ID, its release version and the
 major version of the provider contract, plus a digest of the server version,

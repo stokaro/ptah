@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/reservedstorage"
 	"ptah.run/internal/rolegraph"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemafile"
@@ -1275,8 +1276,17 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 
 // planSourceFingerprint is the fingerprint a saved plan records and
 // [VerifyPlanTarget] recomputes: current with server-wide roles and role
-// memberships narrowed to the ones this plan depends on; see
-// [rolegraph.ForPlan] and [rolegraph.ForPlanRoles].
+// memberships narrowed to the ones this plan depends on (see
+// [rolegraph.ForPlan] and [rolegraph.ForPlanRoles]), and without the names a
+// provider reserved for its own storage ([reservedstorage.Without]).
+//
+// The reserved names are left out because the apply creates one of them
+// before it verifies the plan: an executable provider's lock holds an object
+// of its own, such as YDB's coordination node, and the first apply on a
+// database that never held the lock creates it. Counted, the reservation made
+// that apply refuse its own plan as stale. No plan statement can read or
+// change the storage, since the comparison refuses a declaration under a
+// reserved name.
 //
 // The statements are an input because a plan can name a role nothing in the
 // database refers to yet. Both halves read them from the plan itself, which is
@@ -1294,7 +1304,11 @@ func planSourceFingerprint(ctx context.Context,
 	for _, statement := range statements {
 		bodies = append(bodies, sqlutil.StripCommentsForDialect(statement.SQL, info.Dialect))
 	}
-	scoped := *current
+	unreserved, err := reservedstorage.Without(current)
+	if err != nil {
+		return "", err
+	}
+	scoped := *unreserved
 	roleScope := described(info.Dialect).Roles.OutOfScope
 	scoped.RoleMemberships = rolegraph.ForPlan(current, bodies, roleScope, info.Capabilities)
 	scoped.Roles = rolegraph.ForPlanRoles(current, bodies, roleScope, info.Capabilities)

@@ -65,7 +65,7 @@ func TestGetOrderedCreateStatements_AValuedEnumColumnIsBuiltInline(t *testing.T)
 		},
 		{
 			dialect: platform.Oracle,
-			want:    "CREATE TABLE t (\n  id NUMBER(19) NOT NULL PRIMARY KEY,\n  s VARCHAR2(255) CONSTRAINT t_s_check CHECK (s IN ('draft', 'live'))\n);\n",
+			want:    "CREATE TABLE t (\n  id NUMBER(19) PRIMARY KEY,\n  s VARCHAR2(255) CONSTRAINT t_s_check CHECK (s IN ('draft', 'live'))\n);\n",
 		},
 		{
 			dialect: platform.ClickHouse,
