@@ -16,7 +16,8 @@ import (
 // order by `app2`.`t`.`a`, MySQL beside GROUP BY or inside a derived table as
 // order by `id`. Each held body is the one MySQL 26.10 and MariaDB 12.3 store
 // for the declared one on a whole server, and each plans nothing: a name
-// given to a column, a subquery or a sum, a descending item, a name the
+// given to a column, a subquery or a sum, the name in parentheses, a
+// descending item, a name the
 // select list gives a column that another name is given to as well, a second
 // item, a name beside GROUP BY, a derived table's ORDER BY, and a window's,
 // which MySQL reads as the column and MariaDB as the given name. So do a name the select list gives
@@ -45,6 +46,12 @@ func TestMySQLViewSelectAlias_HappyPath(t *testing.T) {
 			declared: "SELECT a + 1 AS id FROM t ORDER BY id",
 			mysql:    "select (`app2`.`t`.`a` + 1) AS `id` from `app2`.`t` order by (`app2`.`t`.`a` + 1)",
 			mariadb:  "select `app2`.`t`.`a` + 1 AS `id` from `app2`.`t` order by `app2`.`t`.`a` + 1",
+		},
+		{
+			name:     "an order by a given name in parentheses",
+			declared: "SELECT a AS id FROM t ORDER BY (id)",
+			mysql:    "select `app2`.`t`.`a` AS `id` from `app2`.`t` order by `app2`.`t`.`a`",
+			mariadb:  "select `app2`.`t`.`a` AS `id` from `app2`.`t` order by `app2`.`t`.`a`",
 		},
 		{
 			name:     "a descending order by a name given to a column",

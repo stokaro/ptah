@@ -671,14 +671,14 @@ func spelling(tokens []lexer.Token, span tokenRange) string {
 }
 
 // orderByGivenNames is body, a canonical view body, with each whole item of
-// an ORDER BY that spells the expression the select list of its query block
-// gives a name written as that name, where dialect's descriptor states
+// an ORDER BY that reads a name the select list of its query block gives
+// written as that name, where dialect's descriptor states
 // [descriptor.Comparison.ViewExpressionsRewritten]. It reads the ORDER BY of
 // a block, and that of a window where the descriptor states
 // [descriptor.Comparison.WindowOrderReadsSelectAliases], the places a bare
-// name reads a given name before a column ([readsSelectAlias]). An item that
-// is itself a given name already reads that name and is left as written, and
-// so is the ORDER BY of a whole UNION, which reads the names of its result.
+// name reads a given name before a column ([readsSelectAlias]); see
+// [queryBlocks.orderName] for the name an item reads. The ORDER BY of a whole
+// UNION reads the names of its result and is left as written.
 //
 // Both servers store an ORDER BY item that names an expression of the select
 // list with the expression: `SELECT a AS k FROM t ORDER BY k` as ... order by
@@ -686,7 +686,7 @@ func spelling(tokens []lexer.Token, span tokenRange) string {
 // order alike, and written as the name on both sides they compare alike.
 func orderByGivenNames(body, dialect string) string {
 	comparison := comparisonOf(dialect)
-	if !comparison.ViewExpressionsRewritten {
+	if !comparison.ViewExpressionsRewritten || !strings.Contains(body, "order by") {
 		return body
 	}
 	tokens := viewTokens(body, dialect)
@@ -700,19 +700,31 @@ func orderByGivenNames(body, dialect string) string {
 			continue
 		}
 		item := tokenRange{start: i, end: orderItemEnd(tokens, i)}
-		written := spelling(tokens, item)
-		block := blocks.of[i]
-		if blocks.gives(block, written) {
-			continue
-		}
-		for _, given := range blocks.blocks[block].given {
-			if given.name != written && spelling(tokens, given.expression) == written {
-				edits = append(edits, bodyEdit{start: tokens[item.start].Start, end: tokens[item.end-1].End, text: tokens[given.at].Value})
-				break
-			}
+		if name, ok := blocks.orderName(tokens, blocks.of[i], spelling(tokens, item)); ok {
+			edits = append(edits, bodyEdit{start: tokens[item.start].Start, end: tokens[item.end-1].End, text: name})
 		}
 	}
 	return applyEdits(body, edits)
+}
+
+// orderName answers the name an ORDER BY item of block reads, spelled as the
+// select list writes it, where the item spells written: the name itself where
+// the select list gives it, in parentheses or not, and otherwise the first
+// name the select list gives the expression the item spells. Both servers
+// read ORDER BY (k) beside a AS k as the name. A name given to another
+// expression than one the item spells is what the item reads, so `a` beside
+// `a AS id, s AS a` reads the name given to s.
+func (q queryBlocks) orderName(tokens []lexer.Token, block int, written string) (string, bool) {
+	given := q.blocks[block].given
+	if at := slices.IndexFunc(given, func(given givenName) bool { return given.name == written }); at >= 0 {
+		return tokens[given[at].at].Value, true
+	}
+	for _, name := range given {
+		if spelling(tokens, name.expression) == written {
+			return tokens[name.at].Value, true
+		}
+	}
+	return "", false
 }
 
 // orderItemEnd answers the index after the ORDER BY item that starts at
