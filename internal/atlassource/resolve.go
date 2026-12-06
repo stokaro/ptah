@@ -553,7 +553,11 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	if err != nil {
 		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+	readCtx := ctx
+	if s.built {
+		readCtx = readscope.Built(ctx)
+	}
+	schema, err := dbschema.ReadSchemaWithSchemasContext(readCtx, conn, names)
 	if err != nil {
 		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
 	}

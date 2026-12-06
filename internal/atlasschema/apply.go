@@ -704,6 +704,10 @@ func computeApplyPlan(
 	// The comparison is told what the diff policy will do to its answer; see
 	// [DiffPolicy.CompareOptions].
 	compareOpts := opts.Policy.CompareOptions()
+	// A plan applied now is written for this server, and a saved plan for a
+	// server nobody knows yet, as its statements are; see
+	// [config.CompareOptions.PlansForConnectedServer].
+	compareOpts.PlansForConnectedServer = !opts.forLater
 	withSecretRotation(compareOpts, opts.Policy)
 	if err := spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), info.Dialect, compareOpts, desired, current); err != nil {
 		return applyComputation{}, err

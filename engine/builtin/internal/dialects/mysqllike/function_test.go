@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
+	"ptah.run/internal/renderdiag"
 )
 
 // newRenderer builds the shared renderer for one member of the family.
@@ -484,6 +485,55 @@ func TestVisitNode_CreateFunctionRefusesValuesItCannotRepresent(t *testing.T) {
 				c.Assert(err, qt.IsNotNil)
 				c.Check(err.Error(), qt.Contains, test.want)
 				c.Check(r.Output(), qt.Equals, "")
+			})
+		}
+	}
+}
+
+// TestVisitNode_CreateFunctionKeepsTheDataAccessTheTargetAccepts writes a NOT
+// DETERMINISTIC function's CONTAINS SQL where the target accepts it, and READS
+// SQL DATA where it is not known to, with a warning before the statement and
+// an omission naming what the function loses. With binary logging on and
+// log_bin_trust_function_creators off, MySQL 26.10 and MariaDB 12.3 refuse the
+// cell with Error 1418, so a plan that dropped the function would lose it.
+func TestVisitNode_CreateFunctionKeepsTheDataAccessTheTargetAccepts(t *testing.T) {
+	tests := []struct {
+		name          string
+		unchecked     bool
+		want          string
+		wantOmissions []renderdiag.Omission
+	}{
+		{name: "accepted", unchecked: true,
+			want: "CREATE FUNCTION `app`.`fn`() RETURNS int NOT DETERMINISTIC CONTAINS SQL RETURN 1;\n"},
+		{name: "not known to be accepted",
+			want: "-- WARNING: function `app`.`fn` is created READS SQL DATA, not NOT DETERMINISTIC CONTAINS SQL: " +
+				"CREATE FUNCTION refuses that data access with Error 1418 unless log_bin is off or " +
+				"log_bin_trust_function_creators is on, and this target is not known to allow it.\n" +
+				"CREATE FUNCTION `app`.`fn`() RETURNS int READS SQL DATA RETURN 1;\n",
+			wantOmissions: []renderdiag.Omission{{
+				Reason: renderdiag.ReasonUnsupported, Kind: "function", Name: "app.fn", Property: "data access",
+				Detail: "NOT DETERMINISTIC CONTAINS SQL", Commented: true,
+				Remedy: "apply to a server with log_bin off or log_bin_trust_function_creators on, or declare the function IMMUTABLE",
+			}}},
+	}
+
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				caps := capability.ForDialect(dialect).With(capability.UncheckedFunctionDataAccess, test.unchecked)
+				r := mysqllike.NewWithCapabilities(dialect, &bufwriter.Writer{}, caps)
+				sink := &renderdiag.Sink{}
+				r.ReportOmissionsTo(sink)
+
+				err := r.VisitNode(&ast.CreateFunctionNode{
+					Name: "app.fn", Kind: "function", Returns: "int", Volatility: "VOLATILE",
+					DataAccess: "CONTAINS SQL", Body: "RETURN 1",
+				})
+
+				c.Assert(err, qt.IsNil)
+				c.Check(r.Output(), qt.Equals, test.want)
+				c.Check(sink.Omissions(), qt.DeepEquals, test.wantOmissions)
 			})
 		}
 	}

@@ -237,6 +237,7 @@ so typos fail fast. Current registry:
 | `trigger_comments` | COMMENT ON TRIGGER, stored where obj_description reads it back |
 | `triggers` | CREATE TRIGGER objects, which the inference outbox mode captures source changes with |
 | `type_comments` | COMMENT ON TYPE for a composite, range or enum type, stored where obj_description reads it back |
+| `unchecked_function_data_access` | the MySQL-family server accepts a NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA: binary logging is off or log_bin_trust_function_creators is on (set from the server, never by a preset) |
 | `unique_constraints` | UNIQUE accepted as a constraint rather than only as a unique index (false on Spanner and ClickHouse) |
 | `unique_index_on_existing_table` | a unique index can be added to a table that already holds rows (not ClickHouse; behind a flag on YDB) |
 | `unique_nulls_distinct_clause` | NULLS [NOT] DISTINCT accepted on a unique constraint or index (PostgreSQL 15+ and YugabyteDB 2025+ only) |
@@ -475,6 +476,7 @@ set that names no mode at all, which only a hand-built set produces and
 | `trigger_comments` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `triggers` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `type_comments` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `unchecked_function_data_access` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `unique_constraints` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `unique_index_on_existing_table` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `unique_nulls_distinct_clause` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -1199,13 +1201,18 @@ file, exactly as any other command reaching the same URL would.
   back beside the deterministic flag, so a routine created again holds the cell
   it was read from. A declaration that states no data access leaves the
   server's: a bare `CREATE PROCEDURE` is stored `CONTAINS SQL`, and HCL carries
-  no data access, so neither is planned again for it. A function keeps one only when it is `DETERMINISTIC`:
-  `NOT DETERMINISTIC CONTAINS SQL` and `NOT DETERMINISTIC MODIFIES SQL DATA`
-  are refused with Error 1418 by a server with binary logging and
-  `log_bin_trust_function_creators` off, so such a function is written
-  `READS SQL DATA` and is not planned again for its data access
-  (stokaro/ptah#7083). A `STABLE` routine with a data access other than `NO SQL`,
-  and a `VOLATILE` one with `NO SQL`, have no such cell and are refused.
+  no data access, so neither is planned again for it. `NOT DETERMINISTIC
+  CONTAINS SQL` and `NOT DETERMINISTIC MODIFIES SQL DATA` are refused with
+  Error 1418 by a server with binary logging on and
+  `log_bin_trust_function_creators` off, for an account with `SUPER` too
+  (measured on MySQL 26.10 and MariaDB 12.3). The connector reads both
+  settings and sets `unchecked_function_data_access` where the server accepts
+  the pair, and a plan applied there creates the function with it. A plan for
+  any other server, and every migration file and saved plan, writes such a
+  function `READS SQL DATA` with a `-- WARNING:` comment and a warning on
+  stderr, and does not plan it again while the server holds `READS SQL DATA`
+  or the stated pair. A `STABLE` routine with a data access other than
+  `NO SQL`, and a `VOLATILE` one with `NO SQL`, have no cell and are refused.
 
   **What cannot be represented is refused, not dropped.** A security mode that
   is neither `DEFINER` nor `INVOKER` used to render no clause at all, so the

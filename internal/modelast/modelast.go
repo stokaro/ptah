@@ -1198,6 +1198,7 @@ func FromFunction(function schemamodel.Function) *ast.CreateFunctionNode {
 		SetSecurity(function.Security).
 		SetVolatility(function.Volatility).
 		SetDataAccess(function.DataAccess).
+		SetSQLMode(function.SQLMode).
 		SetSettings(function.Settings).
 		SetBody(function.Body).
 		SetComment(function.Comment).
@@ -1426,6 +1427,7 @@ func FromTrigger(trigger schemamodel.Trigger) *ast.CreateTriggerNode {
 		SetForEach(trigger.ForEach).
 		SetReferencing(trigger.OldTable, trigger.NewTable).
 		SetFollows(trigger.Follows).
+		SetSQLMode(trigger.SQLMode).
 		SetWhen(trigger.When).
 		SetBody(trigger.Body).
 		SetFunctionName(functionName).

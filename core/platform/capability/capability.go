@@ -1504,6 +1504,24 @@ const (
 	// answers a COLLATE itself.
 	StandardStringSize Capability = "standard_string_size"
 
+	// UncheckedFunctionDataAccess marks a MySQL-family server that accepts a
+	// stored function whose characteristics state NOT DETERMINISTIC with
+	// CONTAINS SQL or MODIFIES SQL DATA: binary logging is off, or
+	// log_bin_trust_function_creators is on. With binary logging on and that
+	// variable off, measured on MySQL 26.10 and MariaDB 12.3, the server
+	// refuses such a CREATE FUNCTION with Error 1418, for an account with
+	// SUPER too. The MySQL-family renderer and comparison read it: on a
+	// target without the key, a function in one of those cells is written as
+	// READS SQL DATA, with a warning in the plan, so a plan never drops a
+	// function it cannot create again.
+	//
+	// No preset holds it. The MySQL-family connector sets it from
+	// @@GLOBAL.log_bin and @@GLOBAL.log_bin_trust_function_creators when it
+	// connects and again on a pinned session; when the read fails the key
+	// stays off. Text written for later -- a migration file, a saved plan --
+	// is written without it, since the server that runs it is not known.
+	UncheckedFunctionDataAccess Capability = "unchecked_function_data_access"
+
 	// CheckConstraints marks a target whose grammar has CHECK at all.
 	//
 	// It is a different question from [CheckConstraintsEnforced], which asks
@@ -2441,6 +2459,9 @@ var registry = map[Capability]spec{
 	StandardStringSize: {
 		doc: "the Oracle database runs with MAX_STRING_SIZE=STANDARD, which refuses a column COLLATE with ORA-43929 (set from the connection, never by a preset)",
 	},
+	UncheckedFunctionDataAccess: {
+		doc: "the MySQL-family server accepts a NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA: binary logging is off or log_bin_trust_function_creators is on (set from the server, never by a preset)",
+	},
 	CheckConstraints: {
 		doc: "the grammar has CHECK constraints at all, enforced or not (not YDB)",
 	},
@@ -2921,6 +2942,7 @@ func buildMySQL84() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            false,
@@ -3271,6 +3293,7 @@ func buildMariaDB1011() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            false,
@@ -3519,6 +3542,7 @@ func buildPostgres16() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            true,
@@ -3912,17 +3936,18 @@ func buildClickHouse24() Capabilities {
 		// Measured on 24.10: MODIFY COLUMN from Nullable(Int32) to Int32 is
 		// accepted and system.columns then reports Int32. ClickHouse2411 turns
 		// it off.
-		AlterColumnSetNotNull:      true,
-		AlterColumnDropNotNull:     true,
-		AlterColumnDefault:         true,
-		AddColumnWithDefault:       true,
-		ExpressionDefaults:         true,
-		NoBackslashEscapes:         false,
-		StandardStringSize:         false,
-		CheckConstraints:           true,
-		CreateIndexStatement:       true,
-		IndexCoveringColumns:       false,
-		UniqueIndexOnExistingTable: false,
+		AlterColumnSetNotNull:       true,
+		AlterColumnDropNotNull:      true,
+		AlterColumnDefault:          true,
+		AddColumnWithDefault:        true,
+		ExpressionDefaults:          true,
+		NoBackslashEscapes:          false,
+		StandardStringSize:          false,
+		UncheckedFunctionDataAccess: false,
+		CheckConstraints:            true,
+		CreateIndexStatement:        true,
+		IndexCoveringColumns:        false,
+		UniqueIndexOnExistingTable:  false,
 		// Decimal(P, S) and Int16 defaults exist; SERIAL does not, and neither
 		// do YDB's wide date types (ClickHouse spells its own DateTime64),
 		// async indexes, JsonDocument or DyNumber.
@@ -4186,17 +4211,18 @@ func buildSQLite3() Capabilities {
 		// accepted, and a NULL insert is refused after the first and accepted
 		// after the second. They arrived in 3.53.0; SQLite352 turns them off
 		// for the lines below.
-		AlterColumnSetNotNull:      true,
-		AlterColumnDropNotNull:     true,
-		AlterColumnDefault:         false,
-		AddColumnWithDefault:       true,
-		ExpressionDefaults:         true,
-		NoBackslashEscapes:         false,
-		StandardStringSize:         false,
-		CheckConstraints:           true,
-		CreateIndexStatement:       true,
-		IndexCoveringColumns:       false,
-		UniqueIndexOnExistingTable: true,
+		AlterColumnSetNotNull:       true,
+		AlterColumnDropNotNull:      true,
+		AlterColumnDefault:          false,
+		AddColumnWithDefault:        true,
+		ExpressionDefaults:          true,
+		NoBackslashEscapes:          false,
+		StandardStringSize:          false,
+		UncheckedFunctionDataAccess: false,
+		CheckConstraints:            true,
+		CreateIndexStatement:        true,
+		IndexCoveringColumns:        false,
+		UniqueIndexOnExistingTable:  true,
 		// SQLite stores any declared type name and keeps only its affinity, so
 		// DECIMAL(10,2) is NUMERIC with the precision ignored and SERIAL is not
 		// a rowid alias: false for both, and the probe declares the type keys
@@ -4533,6 +4559,7 @@ func buildSQLServer2022() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
 		// INCLUDE on an index, rendered, read back from sys.index_columns and
@@ -5186,6 +5213,7 @@ func buildOracle23() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
 		IndexCoveringColumns:        false,

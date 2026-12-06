@@ -1330,7 +1330,10 @@ func (r *Reader) readFunctions(ctx context.Context, dialect, dbName string) (rou
 		fn.Returns = mysqlroutine.NormalizeType(returns.String)
 		fn.Parameters = parameters[routineParameterKey(routineType, fn.Name)]
 		fn.Volatility = mysqlroutine.VolatilityFromCatalog(isDeterministic, sqlDataAccess)
-		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Kind, fn.Volatility, sqlDataAccess)
+		fn.DataAccess = mysqlroutine.KeptDataAccess(fn.Volatility, sqlDataAccess)
+		// The server runs the body under the mode it was created with, so a
+		// routine created again under another mode is another program.
+		fn.SQLMode = heldSQLMode(ctx, storedMode, sessionMode)
 		read.functions = append(read.functions, fn)
 		results = append(results, result)
 	}
@@ -1549,6 +1552,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			}
 		}
 		trigger.Body = body.String
+		trigger.SQLMode = heldSQLMode(ctx, storedMode, sessionMode)
 		triggers = append(triggers, trigger)
 		orders = append(orders, order)
 	}

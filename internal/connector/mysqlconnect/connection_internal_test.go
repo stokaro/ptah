@@ -1,8 +1,9 @@
 package mysqlconnect
 
-// White-box testing required: the DSN go-sql-driver receives, the product a banner names, the session foreign-key policy and the session's sql_mode are computed by unexported helpers, and no exported result reports them without a live server.
+// White-box testing required: the DSN go-sql-driver receives, the product a banner names, the session foreign-key policy, the session's sql_mode and the server's binary-log settings are computed by unexported helpers, and no exported result reports them without a live server.
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"strings"
 	"testing"
@@ -148,6 +149,64 @@ func TestRefineSQLModeCapabilities_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, driver.ErrBadConn)
 	c.Assert(err, qt.ErrorMatches, `query sql_mode: driver: bad connection`)
 	c.Assert(got.Len(), qt.Equals, 0)
+}
+
+// The server's binary-log settings decide whether CREATE FUNCTION refuses a
+// NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA (Error
+// 1418), and the refinement marks the server that accepts one. The rows are
+// the settings MySQL 26.10 and MariaDB 12.3 report: MySQL's defaults, binary
+// logging on and the trust variable off, refuse the cell.
+func TestRefineFunctionDataAccess_HappyPath(t *testing.T) {
+	tests := []struct {
+		name             string
+		logBin, trusted  int64
+		wantUncheckedKey bool
+	}{
+		{name: "binary logging on, creators not trusted", logBin: 1},
+		{name: "binary logging on, creators trusted", logBin: 1, trusted: 1, wantUncheckedKey: true},
+		{name: "binary logging off", wantUncheckedKey: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := refineFunctionDataAccess(capability.MySQL84(), func(destination ...any) error {
+				*destination[0].(*sql.NullInt64) = sql.NullInt64{Int64: test.logBin, Valid: true}
+				*destination[1].(*sql.NullInt64) = sql.NullInt64{Int64: test.trusted, Valid: true}
+				return nil
+			})
+
+			c.Assert(got.Has(capability.UncheckedFunctionDataAccess), qt.Equals, test.wantUncheckedKey)
+			c.Assert(got.Has(capability.ExpressionDefaults), qt.IsTrue)
+		})
+	}
+}
+
+// A server whose settings cannot be read is treated as one that refuses the
+// cell: the key stays off, the connection is not refused, and a function in
+// the cell is written with the data access every server accepts.
+func TestRefineFunctionDataAccess_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		scan func(...any) error
+	}{
+		{name: "the read fails", scan: func(...any) error { return driver.ErrBadConn }},
+		{name: "a setting reads as NULL", scan: func(destination ...any) error {
+			*destination[0].(*sql.NullInt64) = sql.NullInt64{}
+			*destination[1].(*sql.NullInt64) = sql.NullInt64{Int64: 1, Valid: true}
+			return nil
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := refineFunctionDataAccess(capability.MySQL84().With(capability.UncheckedFunctionDataAccess, true), test.scan)
+
+			c.Assert(got.Has(capability.UncheckedFunctionDataAccess), qt.IsFalse)
+			c.Assert(got.Has(capability.ExpressionDefaults), qt.IsTrue)
+		})
+	}
 }
 
 // TestDetectMySQLWireDialect reads the product from the banner alone. The

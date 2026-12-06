@@ -1264,6 +1264,10 @@
               "description": "Routine configuration settings, `name=value`, separated by `;`; pin `search_path` on a DEFINER routine.",
               "type": "string"
             },
+            "sql_mode": {
+              "description": "The sql_mode the function runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
+              "type": "string"
+            },
             "strict": {
               "description": "Marks the function STRICT: it returns NULL without running when any argument is NULL.",
               "enum": [
@@ -1820,6 +1824,10 @@
             },
             "security": {
               "description": "Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle.",
+              "type": "string"
+            },
+            "sql_mode": {
+              "description": "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
               "type": "string"
             },
             "volatility": {
@@ -3008,6 +3016,10 @@
             },
             "old_table": {
               "description": "Transition table holding the rows before the change (REFERENCING OLD TABLE). PostgreSQL family.",
+              "type": "string"
+            },
+            "sql_mode": {
+              "description": "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode.",
               "type": "string"
             },
             "table": {

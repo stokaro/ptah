@@ -155,6 +155,7 @@ func corpus() []Fixture {
 		{Name: "function", Schema: functionFixture()},
 		{Name: "function-planner-properties", Schema: functionPlannerPropertiesFixture()},
 		{Name: "function-data-access", Schema: functionDataAccessFixture()},
+		{Name: "routine-sql-mode", Schema: routineSQLModeFixture()},
 		{Name: "trigger", Schema: triggerFixture()},
 		{Name: "hypertable", Schema: hypertableFixture()},
 		{Name: "continuous-aggregate", Schema: continuousAggregateFixture()},
@@ -1410,6 +1411,23 @@ func functionDataAccessFixture() schemamodel.Database {
 		StructName: "F", Name: "touch", Kind: "procedure", Volatility: "VOLATILE",
 		DataAccess: "MODIFIES SQL DATA", Security: "INVOKER", Body: "UPDATE t SET id = id",
 		Dialects: []string{"mysql", "mariadb"},
+	}}
+	return db
+}
+
+// routineSQLModeFixture declares a MySQL-family procedure and trigger, each
+// with the sql_mode it runs with. Only that family keeps a mode with the
+// object, so it needs its own fixture. The procedure runs as its invoker, for
+// the reason [functionDataAccessFixture] gives.
+func routineSQLModeFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Functions = []schemamodel.Function{{
+		StructName: "F", Name: "touch", Kind: "procedure", Volatility: "VOLATILE", Security: "INVOKER",
+		SQLMode: new("NO_ENGINE_SUBSTITUTION"), Body: "UPDATE t SET id = id", Dialects: []string{"mysql", "mariadb"},
+	}}
+	db.Triggers = []schemamodel.Trigger{{
+		StructName: "TR", Name: "t_mode", Table: "t", Timing: "BEFORE", Event: "INSERT",
+		ForEach: "ROW", Body: "SET @n = 1", SQLMode: new(""), Dialects: []string{"mysql", "mariadb"},
 	}}
 	return db
 }

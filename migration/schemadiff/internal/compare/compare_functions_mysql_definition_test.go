@@ -99,11 +99,12 @@ func TestFunctionDefinitions_MySQLComparesTheReturnedCharacterSet(t *testing.T) 
 // data access differs, where the volatility does not imply it, is a changed
 // routine, and that a declaration spelling it in another case or spacing is
 // the same routine. Compared nowhere, a procedure declared MODIFIES SQL DATA
-// stays READS SQL DATA. A declaration that states none leaves the server's
-// data access, as a bare CREATE PROCEDURE is stored CONTAINS SQL. A NOT
-// DETERMINISTIC function keeps no data access, as
-// a server with binary logging refuses the pair with Error 1418, so its data
-// access is compared nowhere and a plan does not create it again for one.
+// stays READS SQL DATA. A declaration that states no data access leaves the
+// server's alone. A NOT DETERMINISTIC function stating CONTAINS SQL or
+// MODIFIES SQL DATA is written READS SQL DATA for a target not known to
+// accept the pair, which a server with binary logging refuses with Error
+// 1418, so there a function holding READS SQL DATA or the stated cell is not
+// created again for its data access.
 func TestFunctionDefinitions_MySQLComparesTheDataAccess(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -117,8 +118,12 @@ func TestFunctionDefinitions_MySQLComparesTheDataAccess(t *testing.T) {
 		{name: "declared", kind: "procedure", volatility: "VOLATILE", declared: "MODIFIES SQL DATA", read: "", want: map[string]string{"data_access": " -> MODIFIES SQL DATA"}},
 		{name: "stated nowhere in the declaration", kind: "procedure", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: make(map[string]string)},
 		{name: "stated in the declaration only", kind: "procedure", volatility: "VOLATILE", declared: "CONTAINS SQL", read: "MODIFIES SQL DATA", want: map[string]string{"data_access": "MODIFIES SQL DATA -> CONTAINS SQL"}},
+		{name: "stated in the declaration, none held", kind: "procedure", volatility: "VOLATILE", declared: "CONTAINS SQL", read: "", want: map[string]string{"data_access": " -> CONTAINS SQL"}},
 		{name: "a deterministic function", kind: "function", volatility: "IMMUTABLE", declared: "NO SQL", read: "", want: map[string]string{"data_access": " -> NO SQL"}},
-		{name: "a function in an Error 1418 cell", kind: "function", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: make(map[string]string)},
+		{name: "a function held in an Error 1418 cell", kind: "function", volatility: "VOLATILE", declared: "", read: "CONTAINS SQL", want: make(map[string]string)},
+		{name: "a function held in another Error 1418 cell", kind: "function", volatility: "VOLATILE", declared: "MODIFIES SQL DATA", read: "CONTAINS SQL", want: map[string]string{"data_access": "CONTAINS SQL -> "}},
+		{name: "a function declared in an Error 1418 cell", kind: "function", volatility: "VOLATILE", declared: "CONTAINS SQL", read: "", want: make(map[string]string)},
+		{name: "a function held in the Error 1418 cell it declares", kind: "function", volatility: "VOLATILE", declared: "CONTAINS SQL", read: "CONTAINS SQL", want: make(map[string]string)},
 		{name: "a function the implied way", kind: "function", volatility: "VOLATILE", declared: "READS SQL DATA", read: "", want: make(map[string]string)},
 	}
 	for _, test := range tests {

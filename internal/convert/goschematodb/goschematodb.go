@@ -863,6 +863,7 @@ func toDBFunctions(functions []schemamodel.Function) []catalog.Function {
 			Security:   function.Security,
 			Volatility: function.Volatility,
 			DataAccess: function.DataAccess,
+			SQLMode:    function.SQLMode,
 			Settings:   function.Settings,
 			Body:       function.Body,
 			Comment:    function.Comment,
@@ -957,6 +958,7 @@ func toDBTriggers(triggers []schemamodel.Trigger, tables map[string]schemamodel.
 			NewTable:          trigger.NewTable,
 			FunctionArguments: slices.Clone(trigger.FunctionArguments),
 			Follows:           trigger.Follows,
+			SQLMode:           trigger.SQLMode,
 		})
 	}
 	return out

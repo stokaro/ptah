@@ -182,14 +182,23 @@ type StoredValuesWindow interface {
 	// an event. For such a statement it returns the settings to run it
 	// between, and nil for any other. It returns an error for a statement it
 	// cannot read far enough to tell, and the caller sends none of it.
+	//
+	// A window may record what a statement it is asked about sets, such as
+	// the sql_mode a plan gives the object it creates next, so the caller
+	// asks about each statement once, as it sends it, and in order.
 	StoredWith(statement string) (*StoredSettings, error)
+	// Read returns the error StoredWith returns for statement, and records
+	// nothing: it reads a batch before any of it is sent.
+	Read(statement string) error
 }
 
 // StoredSettings are the statements [StoredValuesWindow.StoredWith] has a
 // statement run between, on the same session, so the object it defines
-// keeps the settings the session had before the window.
+// keeps the settings the session had before the window, or the ones the plan
+// set for it.
 type StoredSettings struct {
-	// Own gives the session the settings it had before the window.
+	// Own gives the session the settings it had before the window. An empty
+	// statement sets nothing before the statement.
 	Own SessionStatement
 	// Window sets the window's settings again.
 	Window SessionStatement

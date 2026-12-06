@@ -747,6 +747,7 @@ func functionAnnotation(function schemamodel.Function, owned ...attr) string {
 			attr{name: "security", value: function.Security, set: function.Security != ""},
 			attr{name: "volatility", value: function.Volatility, set: function.Volatility != ""},
 			attr{name: "data_access", value: function.DataAccess, set: function.DataAccess != ""},
+			sqlModeAttr(function.SQLMode),
 			attr{name: "body", value: function.Body, set: true},
 			attr{name: "comment", value: function.Comment, set: function.Comment != ""},
 			dialectsAttr(function.Dialects),
@@ -760,6 +761,7 @@ func functionAnnotation(function schemamodel.Function, owned ...attr) string {
 		{name: "security", value: function.Security, set: function.Security != ""},
 		{name: "volatility", value: function.Volatility, set: function.Volatility != ""},
 		{name: "data_access", value: function.DataAccess, set: function.DataAccess != ""},
+		sqlModeAttr(function.SQLMode),
 		{name: "settings", value: strings.Join(function.Settings, ";"), set: len(function.Settings) > 0},
 		{name: "body", value: function.Body, set: true},
 		{name: "comment", value: function.Comment, set: function.Comment != ""},
@@ -789,6 +791,17 @@ func sequenceAnnotation(sequence schemamodel.Sequence) string {
 		attr{name: "comment", value: sequence.Comment, set: sequence.Comment != ""},
 		dialectsAttr(sequence.Dialects),
 	)
+}
+
+// sqlModeAttr writes the sql_mode a routine or a trigger runs with, and
+// nothing where it states none. An empty mode is written, as `sql_mode=""`:
+// it is the mode that names no mode, and leaving it out would create the
+// object under the session's.
+func sqlModeAttr(mode *string) attr {
+	if mode == nil {
+		return attr{name: "sql_mode"}
+	}
+	return attr{name: "sql_mode", value: *mode, set: true}
 }
 
 // sequenceNumberAttr renders one of the sequence options a declaration may
@@ -824,6 +837,7 @@ func triggerAnnotation(trigger schemamodel.Trigger) string {
 		attr{name: "when", value: trigger.When, set: trigger.When != ""},
 		attr{name: "old_table", value: trigger.OldTable, set: trigger.OldTable != ""},
 		attr{name: "new_table", value: trigger.NewTable, set: trigger.NewTable != ""},
+		sqlModeAttr(trigger.SQLMode),
 		attr{name: "body", value: trigger.Body, set: true},
 		attr{name: "comment", value: trigger.Comment, set: trigger.Comment != ""},
 		dialectsAttr(trigger.Dialects),

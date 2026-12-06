@@ -176,6 +176,10 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		// TimescaleDB converts a table that CREATE TABLE already made.
 		"SELECT CREATE_HYPERTABLE('\"T\"', BY_RANGE('AT'),",
 		"SELECT CREATE_HYPERTABLE('\"T\"', BY_RANGE('AT',",
+		// The session's sql_mode, saved and set around a MySQL-family routine
+		// or trigger that carries its own, which creates no object.
+		"SET @PTAH_SQL_MODE =",
+		"SET SESSION SQL_MODE",
 	})
 }
 

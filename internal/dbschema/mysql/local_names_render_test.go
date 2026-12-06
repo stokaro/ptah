@@ -69,7 +69,8 @@ func renderedCatalog() visibleCatalog {
 // the file is planned against one database and runs on another, as a
 // migration generated from a dev database's replay does, and a derived
 // rollback planned from a shadow database's read runs on the target
-// (stokaro/ptah#6710).
+// (stokaro/ptah#6710). The rows hold the reading session's sql_mode, which the
+// run that built fx gave them, so the rollback states no mode for them.
 func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -9,6 +9,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
@@ -39,6 +40,7 @@ func routineWithBody(body string, spellings map[string]config.RoutineArguments) 
 		}}},
 		diff, platform.CockroachDB, identifier.ForDialect(platform.CockroachDB), spellings,
 		schemacomparison.RoutineDefaults{Security: "INVOKER"},
+		capability.Capabilities{},
 	)
 	return diff
 }

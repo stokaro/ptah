@@ -45,9 +45,11 @@ func (c Constraint) Clone() Constraint {
 	return c
 }
 
-// Clone returns a trigger with an independent function argument list.
+// Clone returns a trigger with an independent function argument list and
+// sql_mode.
 func (t Trigger) Clone() Trigger {
 	t.FunctionArguments = slices.Clone(t.FunctionArguments)
+	t.SQLMode = cloneScalar(t.SQLMode)
 	return t
 }
 

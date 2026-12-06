@@ -37,7 +37,8 @@ func Rewrite(statement, dialect, from, to string) string {
 
 // Positions returns the token indexes that name a schema:
 //
-//   - a qualifier, the head of a dotted object reference (`db`.`users`);
+//   - a qualifier, the head of a dotted object reference (`db`.`users`), but
+//     not the name of a variable (@@SESSION.sql_mode);
 //   - the operand of USE, and of CREATE/DROP/ALTER SCHEMA|DATABASE, which name
 //     a database directly rather than through a dot.
 //
@@ -56,8 +57,10 @@ func Positions(tokens []lexer.Token) []int {
 		if i+1 >= len(tokens) || !tokens[i+1].MatchOperatorValue(".") {
 			continue
 		}
-		// The tail of a longer dotted path names an object, not a schema.
-		if i > 0 && tokens[i-1].MatchOperatorValue(".") {
+		// The tail of a longer dotted path names an object, not a schema,
+		// and a name after @ is a variable: @@SESSION.sql_mode reads the
+		// session's sql_mode, and a user variable's name may hold a dot.
+		if i > 0 && (tokens[i-1].MatchOperatorValue(".") || tokens[i-1].MatchOperatorValue("@")) {
 			continue
 		}
 		positions = append(positions, i)

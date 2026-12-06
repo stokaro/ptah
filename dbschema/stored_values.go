@@ -115,7 +115,7 @@ func (dc *DatabaseConnection) PreflightStoredValues(statements []string) error {
 		return nil
 	}
 	for index, statement := range statements {
-		if _, err := dc.storedValues.StoredWith(statement); err != nil {
+		if err := dc.storedValues.Read(statement); err != nil {
 			return fmt.Errorf("statement %d of %d: %w", index+1, len(statements), unreadableStoredWith(err))
 		}
 	}
@@ -285,8 +285,10 @@ func runInWindow(
 	if settings == nil {
 		return run(ctx)
 	}
-	if err := set(ctx, settings.Own); err != nil {
-		return fmt.Errorf("give the session its own settings for a statement that keeps them: %w", err)
+	if settings.Own.SQL != "" {
+		if err := set(ctx, settings.Own); err != nil {
+			return fmt.Errorf("give the session its own settings for a statement that keeps them: %w", err)
+		}
 	}
 	defer func() {
 		keptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storedValuesRestoreTimeout)

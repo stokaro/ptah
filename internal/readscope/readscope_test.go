@@ -28,6 +28,35 @@ func TestIsAuthored(t *testing.T) {
 	}
 }
 
+func TestIsBuilt(t *testing.T) {
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		wanted bool
+	}{
+		{name: "a run that says nothing", ctx: t.Context(), wanted: false},
+		{name: "a run that names every schema", ctx: readscope.Qualified(t.Context()), wanted: false},
+		{name: "a database the run built", ctx: readscope.Built(t.Context()), wanted: true},
+		{name: "a read of what the run created", ctx: readscope.Authored(t.Context()), wanted: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(readscope.IsBuilt(test.ctx), qt.Equals, test.wanted)
+		})
+	}
+}
+
+// A database the run built is read whole: [readscope.Built] leaves out no
+// kind and keeps every object a selector keeps, where [readscope.Authored]
+// keeps every object.
+func TestBuilt_ReadsTheWholeDatabase(t *testing.T) {
+	c := qt.New(t)
+	ctx := readscope.Built(t.Context())
+	c.Assert(readscope.IsAuthored(ctx), qt.IsFalse)
+	c.Assert(readscope.Needs(ctx, readscope.Events), qt.IsTrue)
+}
+
 func TestIsQualified(t *testing.T) {
 	tests := []struct {
 		name   string

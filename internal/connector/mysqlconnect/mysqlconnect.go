@@ -305,7 +305,9 @@ func (Service) NewWriter(
 }
 
 // Refine reads the sql_mode a session of the connection starts with, which
-// decides how the server reads a backslash in a string literal.
+// decides how the server reads a backslash in a string literal, and the
+// server's binary-log settings, which decide the data access a function can
+// be created with.
 func (Service) Refine(
 	ctx context.Context,
 	opened *connector.Pool,
@@ -313,13 +315,21 @@ func (Service) Refine(
 	_ catalog.ServerInfo,
 	caps capability.Capabilities,
 ) (capability.Capabilities, error) {
-	return refineSQLModeCapabilities(caps, func(destination ...any) error {
+	refined, err := refineSQLModeCapabilities(caps, func(destination ...any) error {
 		return opened.DB.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode").Scan(destination...)
 	})
+	if err != nil {
+		return capability.Capabilities{}, err
+	}
+	return refineFunctionDataAccess(refined, func(destination ...any) error {
+		return opened.DB.QueryRowContext(ctx, functionDataAccessQuery).Scan(destination...)
+	}), nil
 }
 
 // RefineSession reads the foreign-key reference policy and the sql_mode of
-// the pinned session, both of which MySQL lets a session change.
+// the pinned session, both of which MySQL lets a session change, and the
+// server's binary-log settings again, since a global variable may have
+// changed since the connection opened.
 func (Service) RefineSession(
 	ctx context.Context,
 	session *sql.Conn,
@@ -332,9 +342,39 @@ func (Service) RefineSession(
 	if err != nil {
 		return capability.Capabilities{}, err
 	}
-	return refineSQLModeCapabilities(refined, func(destination ...any) error {
+	refined, err = refineSQLModeCapabilities(refined, func(destination ...any) error {
 		return session.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode").Scan(destination...)
 	})
+	if err != nil {
+		return capability.Capabilities{}, err
+	}
+	return refineFunctionDataAccess(refined, func(destination ...any) error {
+		return session.QueryRowContext(ctx, functionDataAccessQuery).Scan(destination...)
+	}), nil
+}
+
+// functionDataAccessQuery reads the two server settings that decide whether
+// CREATE FUNCTION refuses a NOT DETERMINISTIC function with CONTAINS SQL or
+// MODIFIES SQL DATA with Error 1418.
+const functionDataAccessQuery = "SELECT @@GLOBAL.log_bin, @@GLOBAL.log_bin_trust_function_creators"
+
+// refineFunctionDataAccess sets [capability.UncheckedFunctionDataAccess] to
+// whether the settings scan reads let the server accept every data access of
+// a NOT DETERMINISTIC function: binary logging is off, or
+// log_bin_trust_function_creators is on. Measured on MySQL 26.10 and MariaDB
+// 12.3, with binary logging on and the variable off, CREATE FUNCTION refuses
+// NOT DETERMINISTIC CONTAINS SQL and NOT DETERMINISTIC MODIFIES SQL DATA with
+// Error 1418, for an account with SUPER too.
+//
+// A failed read leaves the key off rather than failing the connection: the
+// renderer then writes such a function as READS SQL DATA, which every server
+// accepts, and says so in the plan.
+func refineFunctionDataAccess(caps capability.Capabilities, scan func(...any) error) capability.Capabilities {
+	var logBin, trusted sql.NullInt64
+	if err := scan(&logBin, &trusted); err != nil || !logBin.Valid || !trusted.Valid {
+		return caps.With(capability.UncheckedFunctionDataAccess, false)
+	}
+	return caps.With(capability.UncheckedFunctionDataAccess, logBin.Int64 == 0 || trusted.Int64 != 0)
 }
 
 // refineSQLModeCapabilities sets [capability.NoBackslashEscapes] to whether
