@@ -100,6 +100,12 @@ func TestReadTableNamespaceCase_FailurePath(t *testing.T) {
 			want:    `.*view "t" in schema "dbo" takes the name of table "t ".*`,
 		},
 		{
+			name:    "sqlserver: a schema written in another case",
+			dialect: platform.SQLServer,
+			sql:     "CREATE TABLE dbo.t (id INT);\nCREATE VIEW DBO.t AS SELECT 1 AS x;",
+			want:    `.*view "t" in schema "dbo" takes the name of table "t".*`,
+		},
+		{
 			name:    "mysql on a folding server: a view named like a table in another case",
 			dialect: platform.MySQL,
 			folding: catalog.NameFoldingFolds,
