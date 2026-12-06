@@ -2332,6 +2332,17 @@ type ColumnDiff struct {
 	// like Desired and rides off the wire.
 	DesiredOwnNotNull bool `json:"-"`
 
+	// DesiredNotNullFromKey reports that the column the change moves to is NOT
+	// NULL only because a table-level primary key covers it: the declaration
+	// writes the key apart from the column and leaves the column nullable. A
+	// planner reads it only for a target whose key owns the NOT NULL it gives
+	// ([ptah.run/core/platform/descriptor.Comparison.KeyOwnsNotNull]), where a
+	// plan that adds the key leaves the column's NOT NULL to it, as a CREATE
+	// TABLE does, and a rollback of that plan leaves the column's nullability
+	// to the key's removal. It is an operand of the plan like Desired and
+	// rides off the wire.
+	DesiredNotNullFromKey bool `json:"-"`
+
 	// CurrentSequenceRestart is the value the database's last RESTART of this
 	// Serial column's sequence moved it to, carried with a change to the
 	// sequence's start or increment and empty otherwise. YDB replays that

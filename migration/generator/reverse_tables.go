@@ -210,14 +210,16 @@ func reverseColumnDiffs(
 }
 
 // notNullLeftToAddedKey reports that the forward change makes a nullable column
-// the key. On a target whose key owns the NOT NULL it gives
+// the key, its own or a table-level one that the declaration leaves the
+// column's NOT NULL to ([difftypes.ColumnDiff.DesiredNotNullFromKey]). On a
+// target whose key owns the NOT NULL it gives
 // ([ptah.run/core/platform/descriptor.Comparison.KeyOwnsNotNull]) the forward plan leaves the NOT NULL
 // to the key, so the column the rollback starts from is NOT NULL through the
 // key alone, and the rollback's removal of the key makes it nullable again.
 // Measured on Oracle 23.26, MODIFY (id NULL) after that removal answers
 // ORA-01451.
 func notNullLeftToAddedKey(columnDiff difftypes.ColumnDiff) bool {
-	return columnDiff.Changes["primary_key"] == "false -> true" &&
+	return (columnDiff.Changes["primary_key"] == "false -> true" || columnDiff.DesiredNotNullFromKey) &&
 		columnDiff.Changes["nullable"] == "true -> false"
 }
 
