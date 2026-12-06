@@ -1419,7 +1419,9 @@ way the server stores it:
   `select u.id` over the same join is another query and the view is
   replaced. In a `RIGHT JOIN`, MySQL writes the right table's column first,
   `u.id = t.id`, and MariaDB the left table's. An equality of two columns
-  reads the same either way round, and is compared so.
+  that is a join's `ON` condition, or one `AND`-joined part of it, reads the
+  same either way round, and is compared so. A comparison in the select list
+  or a `WHERE` clause is compared as written.
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
@@ -2101,7 +2103,12 @@ without the grant option gets ERROR 1370 from the revoke, before the `CREATE`
 or after it. The grants on every table stay known. Measured on MySQL 8.4.13
 and MariaDB 11.8.9.
 
-A routine whose body changes is replaced with `DROP` and `CREATE`. Under the
+A routine whose body changes is replaced with `DROP` and `CREATE`, and so is
+one whose `COMMENT` differs. The `CREATE` writes only the comment the
+declaration states, so a `COMMENT` the routine holds and the declaration leaves
+out is removed.
+
+Under the
 default `automatic_sp_privileges=1` the `DROP` deletes every privilege on the
 routine, whoever holds it, measured on MySQL 8.4 and MariaDB 11.8. So the read
 takes the rows of `mysql.procs_priv` for the routines of the databases it

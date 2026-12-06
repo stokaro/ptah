@@ -45,9 +45,9 @@ import (
 //     Where the select list names another expression after a column of the
 //     list, a GROUP BY, HAVING or ORDER BY that reads the name may read the
 //     alias instead, and the list is not read; see [aliasShadowsColumn];
-//   - an equality of two columns a relation qualifies is written with the
-//     lower column first, as it reads the same either way round; see
-//     [equalityInOrder].
+//   - an equality of two columns a relation qualifies, in a join's ON
+//     condition, is written with the lower column first, as it reads the
+//     same either way round; see [equalityInOrder].
 //
 // Without the fold a declared join never reads as the stored one, and every
 // plan replaces a view nobody changed (stokaro/ptah#6757). A USING list is
