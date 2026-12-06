@@ -206,6 +206,7 @@ func NewParser(input string, opts ...Option) *Parser {
 	}
 	options := lexerOptions(p.dialect)
 	p.input, p.origins = normalizeClientDelimiters(input, p.dialect)
+	p.input = unwrapDumpStatements(p.input, p.dialect)
 	normalized := p.input
 	p.target = grammarOf(p.dialect)
 	p.lexer = lexer.NewLexerWithOptions(normalized, options)
@@ -299,6 +300,9 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		// separate question with its own answer; what matters here is that
 		// naming the dialect must not make a dump unreadable.
 		if p.current.Type == lexer.TokenUnknown {
+			if err := p.refuseGatedDumpStatement(p.current); err != nil {
+				return nil, err
+			}
 			p.readGatedSet(p.current)
 			p.advance()
 			continue
@@ -489,7 +493,7 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 	case "FUNCTION", "PROC", "PROCEDURE":
 		return p.parseCreateRoutine(target, statementStart)
 	case "DEFINER":
-		return p.parseCreateDefinerRoutine(statementStart)
+		return p.parseCreateDefinerObject(statementStart)
 	case "TRIGGER":
 		return p.parseCreateTrigger(statementStart)
 	case "INDEX":
@@ -523,6 +527,8 @@ func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Nod
 		return p.parseCreateOrReplaceStatement(statementStart)
 	case "SQL":
 		return p.parseCreateSQLSecurityView()
+	case "ALGORITHM":
+		return p.parseCreateAlgorithmView(statementStart)
 	case "TEMP", "TEMPORARY":
 		return p.parseCreateTemporary(target, statementStart)
 	case "UNIQUE":

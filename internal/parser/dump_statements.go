@@ -1,0 +1,202 @@
+package parser
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"ptah.run/core/ast"
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/lexer"
+	"ptah.run/internal/mysqlstored"
+)
+
+// ErrUnreadGatedStatement is the error the parser wraps for a trigger or a
+// view a dump writes in an executable comment whose effect on the server it
+// cannot tell. Stepped over, the object would be missing from the schema.
+var ErrUnreadGatedStatement = errors.New("a statement in executable comments the reader cannot read as the server runs it")
+
+// dumpStatement is what the server runs of a statement written in executable
+// comments alone that mysqldump and mariadb-dump write for a trigger or a
+// view: CREATE TRIGGER or CREATE VIEW, with the clauses before the object word
+// these dumps write, or DROP VIEW.
+var dumpStatement = regexp.MustCompile("(?is)^\\s*(CREATE\\s+(ALGORITHM\\s*=\\s*\\w+\\s+)?(DEFINER\\s*=\\s*\\S+\\s+)?" +
+	"(SQL\\s+SECURITY\\s+\\w+\\s+)?(TRIGGER|VIEW)\\s|DROP\\s+VIEW\\s)")
+
+// unwrapDumpStatements answers input with the markers of the executable
+// comments a dump writes a trigger or a view in blanked to spaces, so the
+// statement reads as the server runs it and every offset stays where it was.
+// MySQL 26.10 and MariaDB 12.3 write
+//
+//	/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER ... */;;
+//	/*!50001 DROP VIEW IF EXISTS `v`*/;
+//	/*!50001 CREATE ALGORITHM=UNDEFINED */
+//	/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
+//	/*!50001 VIEW `v` AS select ... */;
+//
+// and a stand-in `/*!50001 CREATE VIEW v AS SELECT 1 AS id */` before the
+// view, which the DROP VIEW then drops. A statement-level executable comment
+// is otherwise stepped over whole, so the trigger and the view were missing
+// from the schema, and a plan dropped them from a database that holds them.
+//
+// A comment the server does not run is blanked whole. Only a statement made of
+// executable comments alone, whose text the server runs reads as one of those
+// statements, is unwrapped, and one holding a comment whose effect cannot be
+// told is left as written: [Parser.refuseGatedDumpStatement] refuses it.
+func unwrapDumpStatements(input, dialect string) string {
+	if lexerOptions(dialect).ExecutableComments == lexer.ExecutableCommentsNone {
+		return input
+	}
+	server := mysqlstored.Server{Dialect: dialect}
+	lex := lexer.NewLexerWithOptions(input, lexerOptions(dialect))
+	var out []byte
+	var gates []lexer.Token
+	atStart := true
+	for {
+		token := lex.NextToken()
+		switch {
+		case token.Type == lexer.TokenEOF || token.Type == lexer.TokenSemicolon:
+			out = unwrapGates(out, input, server, gates)
+			gates, atStart = nil, true
+		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
+		case atStart && isVersionGate(token):
+			gates = append(gates, token)
+		default:
+			gates, atStart = nil, false
+		}
+		if token.Type == lexer.TokenEOF {
+			break
+		}
+	}
+	if out == nil {
+		return input
+	}
+	return string(out)
+}
+
+// unwrapGates blanks the markers of gates in out, a copy of input made on
+// first use, where what the server runs of them reads as a dump's statement.
+func unwrapGates(out []byte, input string, server mysqlstored.Server, gates []lexer.Token) []byte {
+	type span struct{ start, end int }
+	var run strings.Builder
+	var blanks []span
+	for _, gate := range gates {
+		tokens, err := mysqlstored.Tokens(server, gate.Value)
+		if err != nil {
+			return out
+		}
+		if len(tokens) == 0 {
+			blanks = append(blanks, span{gate.Start, gate.End})
+			continue
+		}
+		start, end, _ := executableCommentBody(gate.Value)
+		run.WriteString(gate.Value[start:end])
+		run.WriteString(" ")
+		blanks = append(blanks, span{gate.Start, gate.Start + start}, span{gate.Start + end, gate.End})
+	}
+	if !dumpStatement.MatchString(run.String()) {
+		return out
+	}
+	if out == nil {
+		out = []byte(input)
+	}
+	for _, blank := range blanks {
+		for i := blank.start; i < blank.end; i++ {
+			out[i] = ' '
+		}
+	}
+	return out
+}
+
+// refuseGatedDumpStatement refuses a statement-level executable comment left
+// as written whose text reads as a dump's trigger or view statement: one whose
+// effect on the server cannot be told, such as a gate on a version after
+// 50700 where the server's version is not known. Stepped over, the object
+// would be missing from the schema.
+func (p *Parser) refuseGatedDumpStatement(token lexer.Token) error {
+	if !p.readsSessionSQLMode() || !isVersionGate(token) {
+		return nil
+	}
+	start, end, _ := executableCommentBody(token.Value)
+	if !dumpStatement.MatchString(token.Value[start:end] + " ") {
+		return nil
+	}
+	return ptaherr.At(token.Start, fmt.Errorf("%w: the executable comment %q defines a trigger or a view, and whether the "+
+		"server runs it is not known", ErrUnreadGatedStatement, token.Value))
+}
+
+// definerObjectWords are the words after `CREATE DEFINER = account` that name
+// the object; the account comes before the first of them.
+var definerObjectWords = []string{"TRIGGER", "VIEW", "SQL", "FUNCTION", "PROCEDURE", "AGGREGATE", "EVENT"}
+
+// skipDefinerClause steps over `DEFINER = account` before the object word of
+// a trigger or a view, and reports whether one of those follows it; before
+// any other object it leaves the cursor where it is. The account is not
+// modeled for a trigger or a view, as it is not for a routine: a plan creates
+// the object as the account that runs it.
+func (p *Parser) skipDefinerClause() bool {
+	scan := *p.lexer
+	next := p.current
+	for next.Type != lexer.TokenEOF && next.Type != lexer.TokenSemicolon &&
+		!slices.ContainsFunc(definerObjectWords, next.MatchIdentifierValue) {
+		next = nextSignificantToken(&scan)
+	}
+	if !next.MatchIdentifierValue("TRIGGER") && !next.MatchIdentifierValue("VIEW") && !next.MatchIdentifierValue("SQL") {
+		return false
+	}
+	for p.current.Start != next.Start {
+		p.advance()
+	}
+	return true
+}
+
+// parseCreateDefinerObject reads `CREATE DEFINER = account` and the trigger or
+// view after it, or hands a routine to the routine grammar, which reads the
+// DEFINER clause itself.
+func (p *Parser) parseCreateDefinerObject(statementStart int) (ast.Node, error) {
+	if !p.skipDefinerClause() {
+		return p.parseCreateDefinerRoutine(statementStart)
+	}
+	switch {
+	case p.current.MatchIdentifierValue("TRIGGER"):
+		return p.parseCreateTrigger(statementStart)
+	case p.current.MatchIdentifierValue("SQL"):
+		return p.parseCreateSQLSecurityView()
+	default:
+		return p.parseCreateView()
+	}
+}
+
+// parseCreateAlgorithmView reads `CREATE ALGORITHM = UNDEFINED`, as a dump
+// writes it before a view, and the view after it. UNDEFINED lets the server
+// choose, as a view that states no algorithm does. MERGE and TEMPTABLE are
+// refused: the schema model has no place for the algorithm, and dropping it
+// would create the view with another one.
+func (p *Parser) parseCreateAlgorithmView(statementStart int) (ast.Node, error) {
+	if p.target.known && !p.target.viewSQLSecurity {
+		return nil, p.refuseHead(p.current.Start, "CREATE", "ALGORITHM", "unsupported CREATE target: %s")
+	}
+	p.advance()
+	p.skipWhitespace()
+	if !p.current.MatchOperatorValue("=") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected = after CREATE ALGORITHM, got %s", p.current.Value))
+	}
+	p.advance()
+	p.skipWhitespace()
+	algorithm := strings.ToUpper(p.current.Value)
+	if !p.current.MatchIdentifierValue("UNDEFINED") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: a view with ALGORITHM=%s: the schema model keeps no view "+
+			"algorithm, so only UNDEFINED, which lets the server choose, is read", ptaherr.ErrUnsupportedFeature, algorithm))
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("DEFINER") {
+		return p.parseCreateDefinerObject(statementStart)
+	}
+	if p.current.MatchIdentifierValue("SQL") {
+		return p.parseCreateSQLSecurityView()
+	}
+	return p.parseCreateView()
+}
