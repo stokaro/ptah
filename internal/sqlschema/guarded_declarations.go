@@ -2,6 +2,7 @@ package sqlschema
 
 import (
 	"cmp"
+	"context"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -20,15 +21,17 @@ import (
 // its own. Measured on PostgreSQL 15.19 for a table, a sequence, an index, a
 // materialized view, a view, a function, a procedure and a trigger.
 //
-// Whether a name is in use is the server's question, so on a dialect whose
-// namespaces the stored-name pass follows, the PostgreSQL family, the
-// statements it found skipped are the ones the conversion skips
-// ([Document.skips]): a view or a sequence takes a table's name, a serial
-// column takes its sequence's, and an unnamed key takes its index's. Elsewhere
-// the conversion looks for an object it already declared: any table, view,
-// materialized view or sequence of the name where the dialect's descriptor
-// says those share one namespace, as on CockroachDB, and a table or a sequence
-// of the statement's own kind on the other dialects.
+// Whether a name is in use is the server's question, so the statements the
+// stored-name pass found skipped are the ones the conversion skips
+// ([Document.skips]). On a dialect whose namespaces it follows whole, the
+// PostgreSQL family, a view or a sequence takes a table's name, a serial column
+// takes its sequence's, and an unnamed key takes its index's. On the other
+// dialects it follows the kinds that share the tables' namespace
+// ([storedNames.followShared]). The conversion also looks for an object it
+// already declared: any table, view, materialized view or sequence of the name
+// where the dialect's descriptor says those share one namespace, as on
+// CockroachDB, and a table or a sequence of the statement's own kind on the
+// other dialects.
 //
 // The earlier declaration is looked for in the statements of this read and in
 // the earlier files of the document, the files of a schema directory or the
@@ -101,15 +104,48 @@ func appendTrigger(database *schemamodel.Database, document *Document, node *ast
 
 // appendCreateView records the view node declares, in the place of the one it
 // replaces.
-func appendCreateView(database *schemamodel.Database, document *Document, node *ast.CreateViewNode, sourcePlatform string) error {
+//
+// On a server whose CREATE OR REPLACE VIEW replaces an object of another kind
+// ([descriptor.TableNamespace.ReplaceTakesOtherKinds]), the table or the
+// materialized view of the view's name leaves the model first, with what goes
+// with it, as a DROP of it would take it out ([removeReplacedRelation]).
+func appendCreateView(ctx context.Context, database *schemamodel.Database, document *Document, node *ast.CreateViewNode, sourcePlatform string) error {
 	view, err := toView(node, sourcePlatform)
 	if err != nil {
 		return err
+	}
+	if node.Replace && factsOf(sourcePlatform).tableNamespace.ReplaceTakesOtherKinds {
+		if err := removeReplacedRelation(ctx, database, document, node.Name, sourcePlatform); err != nil {
+			return err
+		}
 	}
 	if !node.Replace || !replaceView(declaredIn(database, document), view, sourcePlatform) {
 		database.Views = append(database.Views, view)
 	}
 	return nil
+}
+
+// removeReplacedRelation takes out of the model the table or the materialized
+// view a CREATE OR REPLACE VIEW of written replaces.
+//
+// Measured on ClickHouse 26.11.9.22: after `CREATE TABLE r1 (id Int32) ENGINE =
+// MergeTree ORDER BY id`, three rows inserted and `CREATE OR REPLACE VIEW r1 AS
+// SELECT 1 AS x`, system.tables holds r1 as a View alone, a SELECT from r1 reads
+// the view's one row, and the table and its three rows are in
+// system.dropped_tables, as a DROP TABLE leaves them. A materialized view is
+// replaced the same way, with its inner table. A plan from such a file against
+// a database that holds the table drops the table in a statement of its own,
+// which every apply reports as destructive.
+func removeReplacedRelation(ctx context.Context, database *schemamodel.Database, document *Document, written, sourcePlatform string) error {
+	if _, declared := findAlterTarget(database, document.base, written, sourcePlatform); declared {
+		return applyDropTable(ctx, database, document.base, document, &ast.DropTableNode{Name: written}, sourcePlatform)
+	}
+	declared := declaredViews(declaredIn(database, document), sourcePlatform)
+	index := resolveDeclaredName(sourcePlatform, unqualified(normalizeSQLTableReference(sourcePlatform, written), sourcePlatform), declared.names)
+	if index < 0 || !declared.materialized[index] {
+		return nil
+	}
+	return applyViewDrop(ctx, database, document, viewDrop{statement: "CREATE OR REPLACE VIEW", written: written, materialized: true}, sourcePlatform)
 }
 
 // declaredIn is the models an earlier declaration may sit in: this read's,
@@ -126,9 +162,10 @@ func (d *Document) skips(stmt ast.Node) bool {
 	return d != nil && d.names != nil && d.names.skipped[stmt]
 }
 
-// followsNames reports whether the stored-name pass decides what the server
-// skips for this document. On a server that cuts no names the pass follows only
-// the tables' namespace and decides no skip ([storedNames.followShared]).
+// followsNames reports whether the stored-name pass alone decides what the
+// server skips for this document. On a server that cuts no names the pass
+// follows only the tables' namespace ([storedNames.followShared]), so the
+// conversion looks for an earlier declaration as well.
 func (d *Document) followsNames(sourcePlatform string) bool {
 	return d != nil && d.names != nil && d.names.sourcePlatform == sourcePlatform && !d.names.sharedOnly
 }
