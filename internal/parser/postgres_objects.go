@@ -38,11 +38,8 @@ func (p *Parser) parseCreateSequence() (*ast.CreateSequenceNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	if schema == "" {
-		if p.unfollowed != nil {
-			return nil, ptaherr.At(start, p.unfollowed)
-		}
-		schema = p.usedDatabase
+	if schema, err = p.schemaOnPath(start, schema); err != nil {
+		return nil, err
 	}
 
 	sequence := ast.NewCreateSequence(name).SetSchema(schema)
@@ -160,7 +157,7 @@ func (p *Parser) applySequenceOwnedBy(sequence *ast.CreateSequenceNode) error {
 		return fmt.Errorf("expected BY after OWNED: %w", err)
 	}
 	p.skipWhitespace()
-	owner, err := p.parseQualifiedIdentifier("OWNED BY target")
+	owner, err := p.parseColumnOwner()
 	if err != nil {
 		return err
 	}
@@ -912,11 +909,29 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 		return nil, fmt.Errorf("expected AS after materialized view name: %w", err)
 	}
 
+	bodyStart := p.current.Start
 	body := p.collectStatementBody()
 	if strings.TrimSpace(body) == "" {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected materialized view body after AS"))
 	}
+	if body, err = p.bodyOnPath(bodyStart, body); err != nil {
+		return nil, err
+	}
 	return node.SetBody(body), nil
+}
+
+// schemaOnPath is the schema of a name parseSchemaQualifiedName split, with
+// the schema the path selected for a name written without one; see
+// [Parser.onPath].
+func (p *Parser) schemaOnPath(start int, schema string) (string, error) {
+	if schema != "" {
+		return schema, nil
+	}
+	parts, err := p.onPath(start, []string{""})
+	if err != nil || len(parts) == 1 {
+		return "", err
+	}
+	return parts[0], nil
 }
 
 // parseSchemaQualifiedName splits a possibly qualified name into its schema

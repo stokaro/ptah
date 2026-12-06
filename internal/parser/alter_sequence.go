@@ -26,8 +26,12 @@ func (p *Parser) parseAlterSequence() (ast.Node, error) {
 	}
 	p.advance()
 	p.skipWhitespace()
+	start := p.current.Start
 	schema, name, err := p.parseSchemaQualifiedName("sequence name")
 	if err != nil {
+		return nil, err
+	}
+	if schema, err = p.schemaOnPath(start, schema); err != nil {
 		return nil, err
 	}
 	p.skipWhitespace()
@@ -37,7 +41,7 @@ func (p *Parser) parseAlterSequence() (ast.Node, error) {
 		return nil, fmt.Errorf("expected BY after ALTER SEQUENCE %s OWNED: %w", name, err)
 	}
 	p.skipWhitespace()
-	owner, err := p.parseQualifiedIdentifier("OWNED BY target")
+	owner, err := p.parseColumnOwner()
 	if err != nil {
 		return nil, err
 	}

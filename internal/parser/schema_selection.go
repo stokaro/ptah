@@ -2,11 +2,14 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlqualifier"
 )
 
 // selectSchema makes schema the one a name of one part is qualified with, and
@@ -147,6 +150,40 @@ func (p *Parser) parseGrantObjectName(statement, objectType string) (string, err
 		return p.parseQualifiedIdentifier(statement + " object name")
 	}
 	return p.parseTableName(statement + " object name")
+}
+
+// bodyOnPath is the query of a view or a materialized view as the server
+// binds it after a SET search_path, start where the query begins. PostgreSQL
+// binds each relation the query reads when it creates the view and keeps the
+// relation, not its name, so a relation of one name part is the one the path
+// finds. The plan creates the view in a session that set no path, so each such
+// name is written with the path's schema here, as the server reads it.
+//
+// pg_catalog comes first on every path, and each of its relations begins with
+// pg_, so such a name stays as written and the server finds it there in both
+// sessions. After a path the parser cannot follow, a query that reads a
+// relation of one name part is refused. A query with no such name, the shape
+// pg_dump writes after its empty path, is kept whole.
+//
+// Measured on PostgreSQL 19 with psql: with public.t2 and app.t2 declared,
+// `SET search_path TO app; CREATE VIEW v AS SELECT id FROM t2` creates app.v
+// reading app.t2; created in a session with the default path, the same text
+// reads public.t2, and with no public.t2 it fails with 42P01.
+func (p *Parser) bodyOnPath(start int, body string) (string, error) {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
+		return body, nil
+	}
+	onPath := func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
+	if !slices.ContainsFunc(sqlqualifier.BareRelations(body, p.dialect), onPath) {
+		return body, nil
+	}
+	if p.unfollowed != nil {
+		return "", ptaherr.At(start, p.unfollowed)
+	}
+	if p.usedDatabase == "" {
+		return body, nil
+	}
+	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
 }
 
 // commentTargetOnPath is the object a COMMENT ON names, target as written,
