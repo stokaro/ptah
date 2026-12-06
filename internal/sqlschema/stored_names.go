@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/pgnamespace"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/rundiag"
+	"ptah.run/internal/sqlident"
 )
 
 // ErrStoredNameCollision is the refusal of a file in which two different names
@@ -196,6 +197,11 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //   - Oracle Free 23.26 compares the name it stores exactly, an unquoted name
 //     in upper case: `t` and `"T"` answer ORA-00955, and `t` beside `"t"`,
 //     `"ab"` beside `"Ab"` and `"a b"` beside `"A B"` are accepted.
+//     `"_a"` beside a view `"_A"`, `"Comment"` beside `"COMMENT"` and
+//     `"Table"` beside a view `"TABLE"` are accepted too. The key reads the
+//     name as the read spells it, [sqlident.CatalogName] of the stored name,
+//     and [sqlident.StoredName] takes it back with the same test. A second
+//     test that took _a or Comment for a bare name folded it again.
 //   - SQL Server 2025 under its default collation, SQL_Latin1_General_CP1_CI_AS,
 //     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
 //     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
@@ -204,14 +210,23 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     apart, so it compares the letters exactly and ignores trailing spaces,
 //     which both collations agree on (stokaro/ptah#7107).
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
-//     and `T` apart; a connection that read 1 or 2 compares them without case.
+//     and `T` apart. A connection that read 1 or 2 is compared without the
+//     case of ASCII letters only. Under lower_case_table_names=1 both servers
+//     answer Error 1050 for a view `T` beside a table `t`, and for ä beside
+//     Ä and é beside É, but accept a view Ა (U+1C90) beside a table ა
+//     (U+10D0) and ẞ beside ß. Their fold of the other letters follows
+//     neither Unicode nor a rule this read can state, so it takes no
+//     non-ASCII pair for one name. Where the server folds one, the apply
+//     fails on the second statement. A wider fold refuses a pair the server
+//     keeps apart, and under IF NOT EXISTS it skips the second table, which
+//     the plan then drops.
 //   - ClickHouse 26.11 keeps `t` and `T` apart.
 func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(string) string {
 	semantics := identifier.ForDialect(sourcePlatform)
 	comparison := semantics.TableNames
 	switch {
 	case semantics.UnquotedFold != "":
-		// The stored name is compared exactly; StoredName has folded it.
+		// The stored name is compared exactly.
 		comparison = identifier.ComparisonExact
 	case comparison == identifier.ComparisonCatalogUnknown:
 		// The catalog's collation decides, and the read has none: two names
@@ -223,10 +238,15 @@ func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(stri
 		comparison = identifier.ComparisonExact
 	}
 	if folding == catalog.NameFoldingFolds {
-		comparison = identifier.ComparisonUnicodeInsensitive
+		comparison = identifier.ComparisonASCIIInsensitive
 	}
 	if comparison == identifier.ComparisonExact && !semantics.TrailingSpacesIgnored && semantics.UnquotedFold == "" {
 		return nil
+	}
+	if semantics.UnquotedFold != "" {
+		return func(name string) string {
+			return comparison.IdentityKey(sqlident.StoredName(sourcePlatform, name))
+		}
 	}
 	return func(name string) string {
 		return comparison.IdentityKey(semantics.StoredName(name))

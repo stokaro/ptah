@@ -42,6 +42,53 @@ func TestCatalogName(t *testing.T) {
 	}
 }
 
+// TestStoredName takes a name as CatalogName spells it back to the name the
+// catalog stores: every stored name of TestCatalogName comes back as stored,
+// and a bare spelling of a plain name comes back folded. A name Ident quotes
+// anyway is never folded, whatever its letters.
+func TestStoredName(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		written string
+		want    string
+	}{
+		{name: "oracle quoted lower case", dialect: "oracle", written: `"orders"`, want: "orders"},
+		{name: "oracle quoted mixed case", dialect: "oracle", written: `"Orders"`, want: "Orders"},
+		{name: "oracle bare lower case", dialect: "oracle", written: "orders", want: "ORDERS"},
+		{name: "oracle upper case", dialect: "oracle", written: "ORDERS", want: "ORDERS"},
+		{name: "oracle keyword", dialect: "oracle", written: "Comment", want: "Comment"},
+		{name: "oracle keyword in upper case", dialect: "oracle", written: "COMMENT", want: "COMMENT"},
+		{name: "oracle leading underscore", dialect: "oracle", written: "_a", want: "_a"},
+		{name: "oracle name that is not plain", dialect: "oracle", written: "a b", want: "a b"},
+		{name: "oracle quoted name with a dollar sign", dialect: "oracle", written: `"a$b"`, want: "a$b"},
+		{name: "oracle bare name with a dollar sign", dialect: "oracle", written: "a$b", want: "A$B"},
+		{name: "oracle quote inside a quoted name", dialect: "oracle", written: `"a""b"`, want: `a"b`},
+		{name: "postgres states no fold", dialect: "postgres", written: "Orders", want: "Orders"},
+		{name: "a dialect nothing describes", dialect: "duckdb", written: "orders", want: "orders"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(sqlident.StoredName(test.dialect, test.written), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestStoredName_InvertsCatalogName reads each stored name back through
+// CatalogName and StoredName. A name that came back changed would be read as
+// another object than the one the catalog holds.
+func TestStoredName_InvertsCatalogName(t *testing.T) {
+	for _, stored := range []string{"orders", "Orders", "ORDERS", "size", "SIZE", "Comment", "_a", "_A", "a b", "A B", "a$b", "A#B", "$ab", `a"b`} {
+		t.Run(stored, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(sqlident.StoredName("oracle", sqlident.CatalogName("oracle", stored)), qt.Equals, stored)
+		})
+	}
+}
+
 // TestIdent_OracleBareCharacters writes a name holding $ or # bare on Oracle,
 // as Oracle accepts it unquoted, and quotes the same name on a dialect whose
 // descriptor lists no such character. An Oracle name written bare starts with
