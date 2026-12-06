@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/indexbacking"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/reservedstorage"
 	"ptah.run/internal/uniquename"
 )
 
@@ -124,7 +125,11 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	if err := features.RequireFacetPreservation(dbSchema.FacetSlots(), database.FacetSlots()); err != nil {
 		return nil, err
 	}
-	read, err := withoutReservedSubjects(dbSchema.FeatureCoverage, dbSchema.ReservedNames)
+	// The reserved names do not become declarations, and neither does what the
+	// read records at them. Kept, that knowledge reaches a source's
+	// not-described header as an object of the provider's kind the source left
+	// out, such as a coordination node named atlas_schema_revisions.
+	read, err := reservedstorage.WithoutSubjects(dbSchema.FeatureCoverage, dbSchema.ReservedNames)
 	if err != nil {
 		return nil, err
 	}
@@ -134,30 +139,6 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	}
 	database.FeatureObjects, database.FeatureCoverage = objects, coverage
 	return database, nil
-}
-
-// withoutReservedSubjects is coverage without what it says of a name the read
-// reserved for provider-owned operational storage, such as a revision table
-// or a lock node. The reserved names themselves do not become declarations,
-// and the knowledge a provider records at them, that no object of its kinds
-// can be there, is about that storage, not about anything a declaration
-// manages: the next read reserves the names again. Kept, it reaches a source's
-// not-described header as an object of the provider's kind the source left
-// out, such as a coordination node named atlas_schema_revisions.
-func withoutReservedSubjects(coverage schemaext.Coverage, reserved []catalog.ReservedName) (schemaext.Coverage, error) {
-	if len(reserved) == 0 || coverage.IsZero() {
-		return coverage, nil
-	}
-	names := make(map[objectidentity.Key]bool, len(reserved))
-	for _, name := range reserved {
-		names[name.Identity.Key()] = true
-	}
-	subjects := coverage.SubjectRecords()
-	kept := slices.DeleteFunc(slices.Clone(subjects), func(subject schemaext.SubjectCoverage) bool { return names[subject.Subject.Key()] })
-	if len(kept) == len(subjects) {
-		return coverage, nil
-	}
-	return schemaext.NewCoverage(coverage.Representation(), coverage.KindRecords(), kept)
 }
 
 // Runtime selects the feature conversion and the comparison rules of the
@@ -511,6 +492,7 @@ func convertFunctions(database *schemamodel.Database, dbFunctions []catalog.Func
 			Language:   dbFunction.Language,
 			Security:   dbFunction.Security,
 			Volatility: dbFunction.Volatility,
+			DataAccess: dbFunction.DataAccess,
 			Settings:   dbFunction.Settings,
 			Body:       dbFunction.Body,
 			Comment:    dbFunction.Comment,
@@ -597,6 +579,7 @@ func convertTriggers(database *schemamodel.Database, dbTriggers []catalog.Trigge
 			OldTable:          dbTrigger.OldTable,
 			NewTable:          dbTrigger.NewTable,
 			FunctionArguments: dbTrigger.FunctionArguments,
+			Follows:           dbTrigger.Follows,
 		}
 		trigger.Canonicalize()
 		// A trigger running a function Ptah did NOT generate for it keeps that

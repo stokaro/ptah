@@ -191,6 +191,12 @@ type Comparison struct {
 	// a change of the routine's definition, which a plan carries out by
 	// creating the routine again.
 	RoutineCommentCharacteristic bool `json:"routine_comment_characteristic,omitempty"`
+	// TriggerOrder reports that triggers of one table, timing and event run in
+	// an order the catalog reports and a CREATE TRIGGER states with FOLLOWS or
+	// PRECEDES, as on MySQL and MariaDB. A trigger whose predecessor differs is
+	// then a change, and a plan that creates one trigger of such a group
+	// again creates the ones after it again too, in order.
+	TriggerOrder bool `json:"trigger_order,omitempty"`
 	// ArgumentModeAfterName reports that a routine argument's mode follows
 	// its name, as PL/SQL writes `p IN NUMBER`.
 	ArgumentModeAfterName bool `json:"argument_mode_after_name,omitempty"`
@@ -243,6 +249,14 @@ type Comparison struct {
 	// unless the table's shape says otherwise, so a key does not imply NOT
 	// NULL.
 	PrimaryKeyNullable bool `json:"primary_key_nullable,omitempty"`
+	// KeyOwnsNotNull reports that a primary key makes its columns NOT NULL
+	// without a constraint of their own, and that a NOT NULL a key column
+	// states is a second constraint, which dropping the key leaves in place.
+	// A plan that makes a nullable column the key then leaves the NOT NULL to
+	// the key, and the rollback of that plan leaves the column's nullability
+	// to the key's removal. Without it a plan states the NOT NULL before the
+	// key is added.
+	KeyOwnsNotNull bool `json:"key_owns_not_null,omitempty"`
 	// RowidTables reports that a table has a rowid, whose alias and whose
 	// STRICT and WITHOUT ROWID shapes decide a key column's nullability as
 	// internal/sqlitekey measures it.

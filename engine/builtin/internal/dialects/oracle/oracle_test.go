@@ -51,7 +51,7 @@ func TestCreateTable_IsAcceptedByBothMeasuredLines(t *testing.T) {
 	}
 
 	c.Assert(render(c, capability.Oracle23(), table), qt.Equals, `CREATE TABLE ora_authors (
-  id NUMBER(10) NOT NULL PRIMARY KEY,
+  id NUMBER(10) PRIMARY KEY,
   name VARCHAR2(200) NOT NULL,
   email VARCHAR2(255) NOT NULL UNIQUE,
   bio CLOB,

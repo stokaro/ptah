@@ -92,3 +92,68 @@ func TestRead_UseWithoutADatabase_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s).*expected database name after USE.*`)
 	c.Assert(got.Tables, qt.HasLen, 0)
 }
+
+// useObjectsDocument selects a database with USE and creates a view, routines
+// and a trigger in it with unqualified names, the way the mysql client reads
+// such a file. One view names another database and stays there.
+const useObjectsDocument = "CREATE DATABASE app;\nCREATE DATABASE b;\nUSE app;\n" +
+	"CREATE TABLE t (id int PRIMARY KEY);\n" +
+	"CREATE VIEW v AS SELECT id FROM t;\n" +
+	"CREATE OR REPLACE VIEW `w` AS SELECT 1 AS a;\n" +
+	"CREATE SQL SECURITY INVOKER VIEW x AS SELECT 2 AS a;\n" +
+	"CREATE VIEW b.y AS SELECT 3 AS a;\n" +
+	"CREATE FUNCTION f(x int) RETURNS int DETERMINISTIC RETURN x;\n" +
+	"CREATE DEFINER = CURRENT_USER FUNCTION `g`() RETURNS int DETERMINISTIC RETURN 1;\n" +
+	"CREATE PROCEDURE p() BEGIN SELECT 1; END;\n" +
+	"CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.id = NEW.id;\n"
+
+// qualifiedObjectsDocument is useObjectsDocument with every name written with
+// its database.
+const qualifiedObjectsDocument = "CREATE DATABASE app;\nCREATE DATABASE b;\n" +
+	"CREATE TABLE app.t (id int PRIMARY KEY);\n" +
+	"CREATE VIEW app.v AS SELECT id FROM t;\n" +
+	"CREATE OR REPLACE VIEW app.`w` AS SELECT 1 AS a;\n" +
+	"CREATE SQL SECURITY INVOKER VIEW app.x AS SELECT 2 AS a;\n" +
+	"CREATE VIEW b.y AS SELECT 3 AS a;\n" +
+	"CREATE FUNCTION app.f(x int) RETURNS int DETERMINISTIC RETURN x;\n" +
+	"CREATE DEFINER = CURRENT_USER FUNCTION app.`g`() RETURNS int DETERMINISTIC RETURN 1;\n" +
+	"CREATE PROCEDURE app.p() BEGIN SELECT 1; END;\n" +
+	"CREATE TRIGGER tr BEFORE INSERT ON app.t FOR EACH ROW SET NEW.id = NEW.id;\n"
+
+// TestRead_UseSelectsTheDatabaseOfEveryObject reads the views, routines and
+// trigger a statement after USE creates without a database in the database
+// USE selected, as the server creates them. Read without it, a view and a
+// routine named no database, and a whole-server plan created them where the
+// session selected none, which the server refuses with Error 1046.
+func TestRead_UseSelectsTheDatabaseOfEveryObject(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(qualifiedObjectsDocument), dialect)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(useObjectsDocument), dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+			c.Assert(got.Views, qt.HasLen, 4)
+			c.Assert(got.Functions, qt.HasLen, 3)
+			c.Assert(got.Triggers, qt.HasLen, 1)
+		})
+	}
+}
+
+// TestRead_UseSelectsTheDatabaseOfASequence reads a MariaDB sequence created
+// after USE without a database in the database USE selected. Read without it,
+// the whole-server comparison refused the sequence as naming no database.
+func TestRead_UseSelectsTheDatabaseOfASequence(t *testing.T) {
+	c := qt.New(t)
+	want, _, err := sqlschema.Read([]byte("CREATE DATABASE app;\nCREATE SEQUENCE app.s;\nCREATE SEQUENCE app.`r`;\n"), platform.MariaDB)
+	c.Assert(err, qt.IsNil)
+
+	got, _, err := sqlschema.Read([]byte("CREATE DATABASE app;\nUSE app;\nCREATE SEQUENCE s;\nCREATE SEQUENCE `r`;\n"), platform.MariaDB)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(got.Sequences, qt.HasLen, 2)
+}

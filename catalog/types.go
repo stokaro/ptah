@@ -1664,6 +1664,11 @@ type Function struct {
 	Language   string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
 	Security   string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
 	Volatility string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
+	// DataAccess is the SQL data access the routine states where its
+	// volatility does not imply it: NO SQL, CONTAINS SQL, READS SQL DATA or
+	// MODIFIES SQL DATA. Only the MySQL family reader sets it; empty means the
+	// data access the volatility implies.
+	DataAccess string `json:"data_access,omitempty"`
 	// Settings are the routine's own configuration settings, each `name=value`
 	// with the value in SQL, quoted as pg_get_functiondef prints it:
 	// `work_mem='8MB'`, `search_path='public', 'pg_catalog'`. PostgreSQL keeps
@@ -1842,6 +1847,10 @@ type Trigger struct {
 	ExecuteFunction string `json:"execute_function,omitempty"`
 	// FunctionArguments are the text values stored in pg_trigger.tgargs.
 	FunctionArguments []string `json:"function_arguments,omitempty"`
+	// Follows names the trigger of the same table, timing and event that runs
+	// just before this one, as the MySQL family's ACTION_ORDER reports it.
+	// Empty for the first trigger of its group and on every other engine.
+	Follows string `json:"follows,omitempty"`
 }
 
 // QualifiedTable returns schema.table when Schema is set, or Table otherwise.

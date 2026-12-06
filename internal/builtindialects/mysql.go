@@ -22,6 +22,10 @@ func mysql() descriptor.Dialect {
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
+			// Measured on MySQL 26.10: a table or a view under a name the
+			// other holds answers Error 1050. An index name is unique per
+			// table.
+			TableNamespace: descriptor.TableNamespace{Views: true},
 			IndexNames:     "ascii_folded_non_ascii_unknown",
 			TableNames:     "exact",
 			ColumnNames:    "ascii_folded_non_ascii_unknown",
@@ -705,6 +709,7 @@ func mysqlComparison() descriptor.Comparison {
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
 		RoutineCommentCharacteristic:   true,
+		TriggerOrder:                   true,
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewSQLSecurity:                true,

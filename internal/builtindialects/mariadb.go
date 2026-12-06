@@ -17,6 +17,10 @@ func mariaDB() descriptor.Dialect {
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
+			// Measured on MariaDB 12.3: a table, a view or a sequence under a
+			// name another of them holds answers Error 1050, since a sequence
+			// is a table there. An index name is unique per table.
+			TableNamespace: descriptor.TableNamespace{Views: true, Sequences: true},
 			IndexNames:     "ascii_folded_non_ascii_unknown",
 			TableNames:     "exact",
 			ColumnNames:    "ascii_folded_non_ascii_unknown",
@@ -361,6 +365,7 @@ func mariaDBComparison() descriptor.Comparison {
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
 		RoutineCommentCharacteristic:   true,
+		TriggerOrder:                   true,
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewSQLSecurity:                true,

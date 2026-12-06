@@ -1193,7 +1193,19 @@ file, exactly as any other command reaching the same URL would.
   destructive replacement on every apply, forever. `SQL_DATA_ACCESS` is advisory
   rather than enforced, which is what makes it usable as the encoding channel
   and is also its cost: a `STABLE` routine's catalog row says `NO SQL` whatever
-  its body reads.
+  its body reads. A data access the volatility does not imply, such as
+  `DETERMINISTIC NO SQL` or a procedure's `MODIFIES SQL DATA`, is read into the
+  routine's `DataAccess` (the `data_access` annotation attribute) and written
+  back beside the deterministic flag, so a routine created again holds the cell
+  it was read from. A declaration that states no data access leaves the
+  server's: a bare `CREATE PROCEDURE` is stored `CONTAINS SQL`, and HCL carries
+  no data access, so neither is planned again for it. A function keeps one only when it is `DETERMINISTIC`:
+  `NOT DETERMINISTIC CONTAINS SQL` and `NOT DETERMINISTIC MODIFIES SQL DATA`
+  are refused with Error 1418 by a server with binary logging and
+  `log_bin_trust_function_creators` off, so such a function is written
+  `READS SQL DATA` and is not planned again for its data access
+  (stokaro/ptah#7083). A `STABLE` routine with a data access other than `NO SQL`,
+  and a `VOLATILE` one with `NO SQL`, have no such cell and are refused.
 
   **What cannot be represented is refused, not dropped.** A security mode that
   is neither `DEFINER` nor `INVOKER` used to render no clause at all, so the
@@ -1542,7 +1554,15 @@ file, exactly as any other command reaching the same URL would.
   intent. Renderers emit `CREATE OR REPLACE TRIGGER` only when
   `create_or_replace_trigger` is present. PostgreSQL 14+ and MariaDB use
   `CREATE OR REPLACE TRIGGER`; SQL Server uses `CREATE OR ALTER TRIGGER`.
-  Targets without it use an explicit drop/create sequence.
+  Targets without it use an explicit drop/create sequence. MySQL and MariaDB
+  run the triggers of one table, timing and event in a stored order, and a
+  trigger created again runs after the others. Where the desired schema states
+  the order, as a schema read from `ACTION_ORDER` does, a plan writes `FOLLOWS`
+  and creates every later trigger of the group again, in order. The derived
+  rollback does the same for the order before the change. An SQL schema file
+  states the order of a group it writes `FOLLOWS` or `PRECEDES` in. A trigger
+  follows only a trigger the comparison sees: under `--exclude` or `--include`,
+  the nearest one before it that the selection keeps, or none.
 - **SQL Server subset (#149).**
   `SQLServer2022()` enables generic constraint drops, enforced CHECK
   constraints, foreign keys, XML, and single-statement trigger replacement. It

@@ -1182,6 +1182,13 @@ and holds it until the run ends, so the engine and the provider must list
 `acquire schema apply lock: unsupported feature: the experimental provider contract does not support session locks for the selected engine`.
 A dry run takes no lock.
 
+A lock may keep an object of its own in the database, such as the coordination
+node the YDB provider's lock creates on first use. The provider's read reports
+it as reserved storage with the purpose `LOCK`, and the fingerprint a saved plan
+is checked against leaves every reserved name out. The first apply on a
+database that never held the lock creates the object before it checks the
+plan, and the plan still matches.
+
 A provider can support `--tx-mode file` and `--tx-mode all` by advertising
 transaction sessions for the selected engine and establishing transactional DDL
 on the opened session. Otherwise these modes are refused before rehearsal,

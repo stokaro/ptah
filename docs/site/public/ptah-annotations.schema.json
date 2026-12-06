@@ -1215,6 +1215,10 @@
               "description": "Function comment.",
               "type": "string"
             },
+            "data_access": {
+              "description": "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA; on a function, only when IMMUTABLE. Omitted means the one the volatility implies.",
+              "type": "string"
+            },
             "dialects": {
               "description": "Comma-separated target dialects this object belongs to. Omitted means every dialect; a target the scope excludes leaves the object out of its desired state entirely, so nothing compares or plans it there.",
               "type": "string"
@@ -1788,6 +1792,10 @@
             },
             "comment": {
               "description": "Procedure comment.",
+              "type": "string"
+            },
+            "data_access": {
+              "description": "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA. Omitted means the one the volatility implies.",
               "type": "string"
             },
             "dialects": {

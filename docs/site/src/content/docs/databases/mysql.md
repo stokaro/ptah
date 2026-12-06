@@ -671,9 +671,11 @@ SQL:
   `--dialect mariadb` a schema file drops a table-level check with
   `DROP CONSTRAINT`. A column-level check is changed with `MODIFY COLUMN`:
   MariaDB refuses `DROP CONSTRAINT` for that check.
-- A schema file's `USE app` selects the database the table names after it are
-  in, as the server reads it, so a file for a whole server can write
-  `USE app;` and then unqualified tables. The table a `REFERENCES` clause
+- A schema file's `USE app` selects the database of every object a statement
+  after it creates without a database, as the server reads it: a table, a
+  view, a sequence, a function, a procedure and a trigger's table. So a file
+  for a whole server can write `USE app;` and then unqualified names. The
+  table a `REFERENCES` clause
   names without a database is looked up in the database of the table holding
   the key, which is where the server looks, whatever `USE` selected.
 - A column carrying both a primary key and a `UNIQUE` is written back the way
@@ -1369,10 +1371,16 @@ when it creates them. So the plan writes the table's database in front of a
 sequence the default reads by a bare name, and the view's database in front of
 each table a view body reads by a bare name:
 `DEFAULT NEXTVAL(s)` on `app.t` is written ``NEXTVAL(`app`.s)``, and
-`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``. A stored
-function a view body calls by a bare name is not qualified, and such a view
-fails to apply there with Error 1046 on MySQL and Error 1305 on MariaDB;
-write the function's database in the body (stokaro/ptah#7055).
+`SELECT id FROM t` in `app.v` is written ``SELECT id FROM `app`.t``.
+
+A call by a bare name to a function the schema declares in the view's
+database gets that database too, so `SELECT f(1)` in `app.v` is written
+``SELECT `app`.f(1)``. Nothing else in the text tells a stored function from a
+built-in one, so a function the schema does not declare keeps its bare call,
+and such a view fails to apply there with Error 1046 on MySQL and Error 1305
+on MariaDB. A function named like a built-in one, such as `abs`, keeps its
+bare call too: the server sends a bare call to the built-in, and creating the
+function raises Note 1585 to say so.
 
 A database on the target's server that has the shadow or the dev database's
 name is left alone. A read through a URL that names no database describes the
@@ -2167,9 +2175,10 @@ the migration.
 
 The down file `ptah migrations generate` writes for a body change replaces the
 routine back the same way. It drops the routine the up file created, creates it
-again with the body, the `SQL SECURITY` mode, the volatility and the `COMMENT`
-the database it was planned against held, under the name the schema gives it,
-and grants the same rows of `mysql.procs_priv` again. A parameter or a result
+again with the body, the `SQL SECURITY` mode, the deterministic flag, the data
+access (`NO SQL`, `CONTAINS SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`) and
+the `COMMENT` the database it was planned against held, under the name the
+schema gives it, and grants the same rows of `mysql.procs_priv` again. A parameter or a result
 in another character set or collation than the database's is written with its
 `CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
 reserved word, is written between backquotes. Some of what the routine held
@@ -2177,14 +2186,16 @@ does not come back:
 
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
+- A `NOT DETERMINISTIC` function that held `CONTAINS SQL` or
+  `MODIFIES SQL DATA` comes back `READS SQL DATA`. A server with binary
+  logging and `log_bin_trust_function_creators` off, the defaults of MySQL,
+  refuses the stored pair with error 1418, and the function would be lost
+  (stokaro/ptah#7083). A plan does not create such a function again for its
+  data access alone.
 - The down file writes no `sql_mode`, so the routine runs under the mode of
   the session that runs the down file. A function created without a strict
   mode returns 127 for a `TINYINT` value it cannot hold. Created again under
   the server's strict default, the same body fails with error 1264.
-- The deterministic flag and the data-access characteristic come back as
-  Ptah's volatility writes them: a deterministic routine comes back
-  `DETERMINISTIC` with `CONTAINS SQL`, and one written `MODIFIES SQL DATA`
-  comes back `READS SQL DATA`.
 
 When the up migration also drops a table the old body reads, the down file
 restores the table before the routine. Creation order includes the tables,
@@ -2645,6 +2656,42 @@ UNLOCK TABLES;
 MariaDB replaces a trigger that keeps its name with one
 `CREATE OR REPLACE TRIGGER`, which keeps the old trigger when the server
 refuses the new body and takes no lock. A rename takes the lock there too.
+
+Triggers of one table, timing and event run in an order the server keeps,
+which `information_schema.TRIGGERS` reports as `ACTION_ORDER`. A trigger
+created without `FOLLOWS` or `PRECEDES` runs after the others. Ptah reads the
+order as the trigger each one follows, and a trigger that follows another one
+than the schema states is a change. A plan writes `FOLLOWS` with the trigger
+it runs after, and every trigger after one it creates, or creates again, in
+its group is created again too, in order, because the first trigger of a
+group has none to follow. On MySQL, a changed body of `tr_b`, which runs
+before `tr_c`, plans:
+
+```sql
+-- Writes to these tables wait until their triggers are replaced
+LOCK TABLES `t` WRITE;
+DROP TRIGGER IF EXISTS `tr_b`;
+CREATE TRIGGER `tr_b` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.n = 20;
+DROP TRIGGER IF EXISTS `tr_c`;
+CREATE TRIGGER `tr_c` BEFORE INSERT ON `t` FOR EACH ROW FOLLOWS `tr_b` SET NEW.n = 3;
+UNLOCK TABLES;
+```
+
+The rollback of a migration restores the order the database had the same
+way. A schema read from a database states the order, and
+`ptah schema inspect --format sql` writes it as `FOLLOWS`, each trigger after
+the one it follows. An SQL schema file states the order of a group in which a
+trigger is written with `FOLLOWS` or `PRECEDES`: each trigger is placed where
+the server places it when the statements run in the file's order. A trigger
+declared with a Go annotation or in YAML, or in a group of an SQL file that no
+clause orders, states no order: a plan that creates it again puts it after the
+other triggers of its group (stokaro/ptah#7080).
+
+A trigger follows only a trigger the comparison sees. Where `--exclude` or
+`--include` leaves out the trigger it follows on the source, it follows the
+nearest trigger before it that the selection keeps, or none. `FOLLOWS` naming
+a trigger the target does not hold is refused with error 3011 on MySQL and
+4031 on MariaDB, after the plan has dropped the trigger it creates again.
 
 The plan check rates the `DROP TRIGGER` of a trigger the block creates again as
 the change it is, a warning, so `--check-destructive` passes a changed

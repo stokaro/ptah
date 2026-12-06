@@ -30,6 +30,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             "mysqlroutine",
 		RoutineCommentCharacteristic:   true,
+		TriggerOrder:                   true,
 		OperatorPrecedence:             "mysql-operators",
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
@@ -153,6 +154,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			// read carries the key the server named only on the column.
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			GeneratedKeyIsColumnFlag:       true,
+			KeyOwnsNotNull:                 true,
 			RoutineNamesFold:               true,
 			ArgumentModeAfterName:          true,
 			MapsDeclaredTypes:              true,

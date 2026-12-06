@@ -37,6 +37,9 @@ func (p *Parser) parseCreateSequence() (*ast.CreateSequenceNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	if schema == "" {
+		schema = p.usedDatabase
+	}
 
 	sequence := ast.NewCreateSequence(name).SetSchema(schema)
 	if ifNotExists {

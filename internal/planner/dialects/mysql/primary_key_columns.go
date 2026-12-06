@@ -27,6 +27,11 @@ var primaryKeysDroppedFirst = descriptortable.New(func(described descriptor.Dial
 	return described.Grammar.Constraints.PrimaryKeyDroppedFirst
 })
 
+// keysOwnNotNull holds each descriptor's Comparison.KeyOwnsNotNull.
+var keysOwnNotNull = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Comparison.KeyOwnsNotNull
+})
+
 // losesPrimaryKey reports whether the change takes the primary key away from
 // its column.
 func losesPrimaryKey(column difftypes.ColumnDiff) bool {
@@ -52,10 +57,30 @@ func (p *Planner) losesUnnamedPrimaryKey(diff *difftypes.SchemaDiff, tableDiff *
 }
 
 // keyOwnedNotNull reports whether the column loses a primary key that is the
-// only reason it is NOT NULL ([difftypes.ColumnDiff.CurrentNotNullFromKey]).
-// The key's removal then decides the column's nullability by itself.
-func keyOwnedNotNull(column difftypes.ColumnDiff) bool {
-	return column.CurrentNotNullFromKey && losesPrimaryKey(column)
+// only reason it is NOT NULL ([difftypes.ColumnDiff.CurrentNotNullFromKey]),
+// on a target whose key owns the NOT NULL it gives
+// ([descriptor.Comparison.KeyOwnsNotNull]). The key's removal then decides the
+// column's nullability by itself. On any other target a dropped key leaves
+// the column as it was, and the mark says nothing.
+func (p *Planner) keyOwnedNotNull(column difftypes.ColumnDiff) bool {
+	return keysOwnNotNull.Get(p.targetDialect()) && column.CurrentNotNullFromKey && losesPrimaryKey(column)
+}
+
+// leavesNotNullToAddedKey reports whether a column that gains a primary key the
+// plan adds with a statement of its own leaves its change from nullable to NOT
+// NULL to that key, on a target whose key owns the NOT NULL it gives
+// ([descriptor.Comparison.KeyOwnsNotNull]). The key makes the column NOT NULL,
+// so the column needs no NOT NULL of its own:
+// measured on Oracle Free 23.26.3, `MODIFY (id NOT NULL)` ahead of `ADD
+// PRIMARY KEY (id)` leaves a server-named check beside the key, and the ADD
+// alone holds the key and leaves ID not nullable.
+//
+// The schema model does not tell a column declared `NOT NULL PRIMARY KEY` from
+// one declared `PRIMARY KEY`, so both are planned the same way, as the Oracle
+// renderer writes both in a CREATE TABLE. A rollback that gives back the NOT
+// NULL a column held of its own says so ([difftypes.ColumnDiff.DesiredOwnNotNull]).
+func (p *Planner) leavesNotNullToAddedKey(column difftypes.ColumnDiff) bool {
+	return keysOwnNotNull.Get(p.targetDialect()) && column.Changes["nullable"] == "true -> false" && !column.DesiredOwnNotNull
 }
 
 // statesNotNullBeforeKeyLoss answers the statement that gives each column the
@@ -73,7 +98,7 @@ func keyOwnedNotNull(column difftypes.ColumnDiff) bool {
 func (p *Planner) statesNotNullBeforeKeyLoss(tableDiff *difftypes.TableDiff, diff *difftypes.SchemaDiff) []ast.Node {
 	var statements []ast.Node
 	for _, column := range tableDiff.ColumnsModified {
-		if !keyOwnedNotNull(column) || column.Desired.Nullable || column.Desired.Name == "" {
+		if !p.keyOwnedNotNull(column) || column.Desired.Nullable || column.Desired.Name == "" {
 			continue
 		}
 		field := column.Desired
@@ -115,11 +140,11 @@ func (p *Planner) dropUnnamedPrimaryKey(
 // makes so. MODIFY (id NULL) on it answers ORA-01451 once the key is gone. A
 // column with nothing else to change is left out, and one with only a comment
 // change stays for the comment.
-func columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, keyDropped bool) []difftypes.ColumnDiff {
+func (p *Planner) columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, keyDropped bool) []difftypes.ColumnDiff {
 	kept := make([]difftypes.ColumnDiff, 0, len(columns))
 	for _, column := range columns {
 		dropKey := keyDropped && losesPrimaryKey(column)
-		dropNullable := keyOwnedNotNull(column) && column.Changes["nullable"] == "false -> true"
+		dropNullable := p.keyOwnedNotNull(column) && column.Changes["nullable"] == "false -> true"
 		if !dropKey && !dropNullable {
 			kept = append(kept, column)
 			continue
