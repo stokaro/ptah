@@ -29,6 +29,22 @@ type RowPolicy struct {
 	Change   chdiff.RowPolicy `json:"change"`
 }
 
+// NewRowPolicy returns the operation that carries change for the policy
+// subject names, with the database, table and name read from subject as a
+// source wrote them: Database is empty where subject's database is the
+// connection's default. A plan, a schema read that reports how to drop a
+// policy it leaves out, and a table that owns its policies all build the
+// operation here, so one policy renders to one text whichever of them asks.
+// It does not validate subject or change; [RowPolicy.Validate] does.
+func NewRowPolicy(subject objectidentity.ID, change chdiff.RowPolicy) *RowPolicy {
+	return &RowPolicy{
+		Database: chschema.RowPolicyDatabase(subject),
+		Table:    subject.Parent.Source,
+		Name:     subject.Name.Source,
+		Change:   change,
+	}
+}
+
 // Kind returns the stable operation identity.
 func (*RowPolicy) Kind() schemaext.Kind { return RowPolicyKind }
 

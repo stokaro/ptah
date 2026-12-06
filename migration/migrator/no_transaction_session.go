@@ -430,23 +430,35 @@ func wordsResumeAction(statement string, grammar bodyGrammar) noTransactionPrefi
 }
 
 func (m *Migrator) validateNoTransactionSQL(migration *Migration, direction MigrationDirection) error {
-	if m.grammar().hasUnits() {
+	return noTransactionRefusal(m.conn, migration, direction, m.versionText(migration.Version))
+}
+
+// noTransactionRefusal refuses the body of direction a run on conn sends
+// without a transaction when a statement of it controls the transaction
+// state; version names the migration in the refusal.
+func noTransactionRefusal(
+	conn *dbschema.DatabaseConnection,
+	migration *Migration,
+	direction MigrationDirection,
+	version versionText,
+) error {
+	if grammarFor(conn).hasUnits() {
 		// A unit carries the definitions of the statements before it, and the
 		// split refuses transaction control itself, before a run or a resume
 		// touches anything (see [bodyGrammar.refuse]).
 		return nil
 	}
 	sqlText := migrationSQLForDirection(migration, direction)
-	statements := splitSQLStatementsForConnection(m.conn, sqlText)
+	statements := splitSQLStatementsForConnection(conn, sqlText)
 	for i, statement := range statements {
 		statement = strings.TrimSpace(statement)
-		if statement == "" || !txcontrol.Controls(statement, m.connectionDialect()) {
+		if statement == "" || !txcontrol.Controls(statement, databaseConnectionDialect(conn)) {
 			continue
 		}
 		return fmt.Errorf(
 			"migration %d cannot run %s statement %d without a transaction because %q controls transaction state; "+
 				"remove the transaction control and let Ptah checkpoint each statement independently",
-			m.versionText(migration.Version),
+			version,
 			direction,
 			i+1,
 			statement,

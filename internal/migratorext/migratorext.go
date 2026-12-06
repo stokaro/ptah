@@ -145,6 +145,34 @@ type RollbackSurvivors interface {
 	Kept(ctx context.Context, q Queryer, evidence RollbackEvidence) (kept int, known bool)
 }
 
+// RollbackResidue puts back what a rollback does not undo of a body that ran
+// on one session, such as a sequence value or a statement the session
+// prepared. A replay that runs a body again without a transaction, after the
+// server refused a statement of it for running inside one, needs the second
+// run to start where the first one did.
+type RollbackResidue interface {
+	// Capture reads session, the session a body is about to run on, before the
+	// body runs, and reads only what scope says the replay owns. The function
+	// it returns, called on the same session after the body's transaction
+	// rolled back, puts back what the body changed there that the rollback did
+	// not undo.
+	Capture(ctx context.Context, session Queryer, scope ResidueScope) (restore func(context.Context) error, err error)
+}
+
+// ResidueScope is what a replay owns of the database its session is on, and
+// so what a [RollbackResidue] may read and put back. Another session may use
+// the rest of the database while a body runs, and putting back what that
+// session changed would undo its work.
+type ResidueScope struct {
+	// Schemas are the schemas the replay owns, the one a dev database URL
+	// selects. Empty means every schema of the database, as on a dev database
+	// whose URL selects none and whose reset empties every schema.
+	Schemas []string
+	// ServerVersion is the server's version banner, as the connection read
+	// it, which tells an engine which reads the server has.
+	ServerVersion string
+}
+
 // Services is what one engine gives the migrator. A nil service, or a false
 // flag, takes the generic behavior the field names.
 type Services struct {
@@ -214,6 +242,9 @@ type Services struct {
 	// RollbackSurvivors reads what stays of a body after its transaction rolled
 	// back. Nil means the rollback takes the whole body.
 	RollbackSurvivors RollbackSurvivors
+	// RollbackResidue puts back what a rollback leaves of a body that a replay
+	// runs again without a transaction. Nil puts nothing back.
+	RollbackResidue RollbackResidue
 }
 
 // ContainsIdentifierSequence reports whether source holds the identifiers of
