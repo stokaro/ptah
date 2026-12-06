@@ -87,3 +87,24 @@ func TestSchemaApplyRefusesADecimalUnderANarrowFloatE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaApplyWidensAFloatOfDigitsE2E converts two FLOAT(10,2) columns
+// holding 12.5, one to DOUBLE and one to FLOAT(12,2). The server stores a
+// FLOAT(10,2) as a 24-bit float already rounded to two digits, and each new
+// type keeps every such value, so the apply runs and the values stay. Read as
+// a type no condition reads, each change was refused.
+func TestSchemaApplyWidensAFloatOfDigitsE2E(t *testing.T) {
+	for _, engine := range mysqlFamily {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, "CREATE TABLE prices (id INT PRIMARY KEY, wide FLOAT(10,2), more FLOAT(10,2))",
+				"INSERT INTO prices VALUES (1, 12.5, 12.5)")
+			desired := "CREATE TABLE prices (id INT PRIMARY KEY, wide DOUBLE, more FLOAT(12,2));\n"
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+			c.Assert(read(c, target, "SELECT CONCAT(wide, '|', more) FROM prices"), qt.Equals, "12.5|12.50")
+		})
+	}
+}

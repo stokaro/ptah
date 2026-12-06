@@ -555,6 +555,9 @@ func domain(rules descriptor.Rounding, typ string) string {
 	if slices.Contains(rules.Wrappers, key) && args != "" && strings.TrimSpace(rest) == "" {
 		return domain(rules, strings.TrimSpace(args[1:len(args)-1]))
 	}
+	if key == "float" && doublePrecisionFloat(args) {
+		key = "double"
+	}
 	if spelling, ok := rules.Domains[key]; ok {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
 	}

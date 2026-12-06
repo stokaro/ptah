@@ -19,6 +19,8 @@ func TestEngineConversion_HappyPath(t *testing.T) {
 	}{
 		{"a lower scale", mysqlEngine, "decimal(10,3)", "decimal(10,2)", typechange.LossFraction},
 		{"a decimal under a bare DOUBLE", mysqlEngine, "decimal(30,3)", "double", typechange.LossSignificantDigits},
+		{"a DOUBLE of digits under a decimal", mysqlEngine, "double(10,3)", "decimal(10,2)", typechange.LossFixedPoint},
+		{"a DOUBLE of digits under FLOAT", mysqlEngine, "double(20,3)", "float", typechange.LossSignificantDigits},
 		{"a ClickHouse tuple reordered by name", clickHouseEngine, "Tuple(a Decimal(8, 3), b Decimal(8, 1))",
 			"Tuple(b Decimal(8, 3), a Decimal(8, 1))", typechange.LossFraction},
 		{"a ClickHouse tuple of other names, by position", clickHouseEngine, "Tuple(a Decimal(8, 3), b String)",
@@ -81,9 +83,10 @@ func TestEngineConversion_ClickHouseUnread(t *testing.T) {
 
 // TestEngineConversion_Unread answers no loss and unread for a conversion
 // between a type that holds digits and one this package reads no values of.
-// MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) are such types: the server
-// rounds a value to D digits on every write, and no CAST reads that, so a
-// conversion that ends in one is refused rather than read as a lower scale.
+// MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) are such types where declared:
+// the server rounds a value to D digits on every write, and no CAST reads that,
+// so a conversion that ends in one is refused rather than read as a lower
+// scale, unless it ends in one stored the same way that keeps every value.
 func TestEngineConversion_Unread(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -93,7 +96,8 @@ func TestEngineConversion_Unread(t *testing.T) {
 		{"a decimal under FLOAT of digits", "decimal(10,3)", "FLOAT(10,2)"},
 		{"a decimal under REAL of digits", "decimal(10,3)", "REAL(10,2)"},
 		{"a DOUBLE of digits under fewer digits", "double(10,3)", "double(10,2)"},
-		{"a DOUBLE of digits under a decimal", "double(10,3)", "decimal(10,2)"},
+		{"a FLOAT of digits under fewer digits before the point", "float(10,2)", "float(10,3)"},
+		{"a FLOAT of digits under a DOUBLE of digits", "float(10,2)", "double(12,2)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -125,6 +129,34 @@ func TestEngineConversion_ClickHouseKeeps(t *testing.T) {
 			c := qt.New(t)
 
 			loss, loses, unread := clickHouseEngine.Conversion(nil, test.held, test.declared)
+
+			c.Assert(unread, qt.IsFalse)
+			c.Assert(loses, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
+}
+
+// TestEngineConversion_FloatOfDigitsKeeps answers no loss and nothing unread
+// for a MySQL float of digits under a type that keeps every value it holds:
+// the float it is stored as, a wider float, and a float of digits stored the
+// same way with no fewer digits on either side of the point.
+func TestEngineConversion_FloatOfDigitsKeeps(t *testing.T) {
+	tests := []struct {
+		name           string
+		held, declared string
+	}{
+		{"a FLOAT of digits under DOUBLE", "float(10,2)", "double"},
+		{"a FLOAT of digits under FLOAT", "FLOAT(10,2)", "FLOAT"},
+		{"a FLOAT of digits under a wider one", "float(10,2)", "float(12,2)"},
+		{"a DOUBLE of digits under more digits", "double(10,2)", "double(12,4)"},
+		{"a REAL of digits under DOUBLE", "real(10,2)", "double"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses, unread := mysqlEngine.Conversion(nil, test.held, test.declared)
 
 			c.Assert(unread, qt.IsFalse)
 			c.Assert(loses, qt.IsFalse)

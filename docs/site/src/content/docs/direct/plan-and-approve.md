@@ -506,10 +506,13 @@ domain whose base type Ptah knows: a name such as `number` or `datetime` is not 
 Oracle's or MySQL's type of that name, and a quoted `"float"` names a type of the
 user's, while `"numeric"` and `"float8"` are PostgreSQL's types. A domain whose base
 type neither the database nor the declared schema holds, such as one in a schema the
-apply does not read, is refused the same way. MySQL's `FLOAT(M,D)`, `DOUBLE(M,D)` and
-`REAL(M,D)` round a value on every write, and no `CAST` reads them, so a conversion to
-or from one is refused too. Declare a type Ptah reads, or ask for the change with
-`--allow-value-rounding`.
+apply does not read, is refused the same way. So is a domain named without its schema
+where the search path cannot say which one the server finds: the first schema of the
+path that holds the name is the one the server converts into, and a schema before it
+that the apply did not read may hold a type of that name. MySQL's `FLOAT(M,D)`,
+`DOUBLE(M,D)` and `REAL(M,D)` round a value on every write, and no `CAST` reads them,
+so a conversion to one is refused too, unless it keeps every value. Declare a type Ptah
+reads, or ask for the change with `--allow-value-rounding`.
 
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
 saved plan against the database, and again after the confirmation prompt, since a row
@@ -936,8 +939,10 @@ by name, as the server converts them, so reordered elements are paired by their 
 Any other two are read by position, as the server converts them. Two read by name whose
 names differ, or two of another number of elements, are refused unread where either
 holds numbers or times. MySQL's
-`FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no condition, so a conversion to or
-from one is refused unread. A change an engine states no condition for is refused rather than
+`FLOAT(M,D)`, `DOUBLE(M,D)` and `REAL(M,D)` have no condition. A conversion out of one
+is read as one of the float the server stores it as, and a conversion to one is refused
+unread, except to one stored the same way with no fewer digits on either side of the
+point. A change an engine states no condition for is refused rather than
 converted unread, such as a change of a type a ClickHouse `Variant` holds, which the
 server refuses to convert.
 

@@ -13,6 +13,9 @@ import (
 // reads no values of ([Engine.Reads]) or is not one of the dialect's own, or
 // the two are ClickHouse composites whose elements the server converts by a
 // rule this package does not read, such as Tuples whose names differ.
+// MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) are read where they are held,
+// as the float the server stores, and are unread where declared, except under
+// one stored the same way that keeps every value.
 //
 // builtIns are the names the dialect's own types begin with
 // ([descriptor.Rounding.BuiltIns]); empty reads every name as the dialect's
@@ -23,6 +26,12 @@ import (
 // declared schema with a database read every conversion through this one
 // function, so the two cannot answer one conversion differently.
 func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss, loses, unread bool) {
+	if digitFloatHolds(held, declared) {
+		return Loss{}, false, false
+	}
+	if _, declaredDigits := digitFloatOf(declared); !declaredDigits {
+		held = storedFloat(held)
+	}
 	heldOwn, declaredOwn := ownType(builtIns, held), ownType(builtIns, declared)
 	read := heldOwn && declaredOwn && e.Reads(held) && e.Reads(declared) && !convertsUnread(held, declared)
 	if read {

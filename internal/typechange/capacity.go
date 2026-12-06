@@ -238,6 +238,45 @@ func floatOfDigits(s spec) bool {
 	return (s.name == "float" || s.name == "double" || s.name == "real") && len(s.args) == 2
 }
 
+// digitFloatOf reads typ as a float of digits ([floatOfDigits]), outside an
+// array.
+func digitFloatOf(typ string) (spec, bool) {
+	element, array := unwrappedType(typ)
+	if array {
+		return spec{}, false
+	}
+	s := parseSpec(element)
+	return s, floatOfDigits(s)
+}
+
+// storedFloat is typ as the server stores a float of digits: a FLOAT(M,D) as a
+// 24-bit float, and a DOUBLE(M,D) or REAL(M,D) as a 53-bit double. The value a
+// column holds is already rounded to D digits, so a conversion out of one reads
+// as a conversion of the float it is stored as. typ is returned as written
+// where it is no float of digits.
+func storedFloat(typ string) string {
+	s, ok := digitFloatOf(typ)
+	switch {
+	case !ok:
+		return typ
+	case s.name == "float":
+		return "float"
+	default:
+		return "double"
+	}
+}
+
+// digitFloatHolds reports a float of digits under one stored the same way that
+// keeps every value: no fewer digits after the point, and no fewer before it.
+// Measured on MySQL 26.10 and MariaDB 12.3, 12.5 of a FLOAT(10,2) stays 12.5
+// under FLOAT(12,2).
+func digitFloatHolds(held, declared string) bool {
+	old, oldOK := digitFloatOf(held)
+	updated, newOK := digitFloatOf(declared)
+	return oldOK && newOK && storedFloat(held) == storedFloat(declared) &&
+		updated.args[1] >= old.args[1] && updated.args[0]-updated.args[1] >= old.args[0]-old.args[1]
+}
+
 // isUnsigned reports MySQL's unsigned integer, which normalizeName takes off the name.
 func isUnsigned(raw string) bool {
 	lower := strings.ToLower(raw)
