@@ -226,6 +226,11 @@ func TestMySQLViewExpression_FailurePath(t *testing.T) {
 			held:     "select extract(year from `t`.`d`) AS `y` from `t`",
 		},
 		{
+			name: "a column named COUNT(*) against one named count(0)", dialect: "mysql",
+			declared: "SELECT a AS `COUNT(*)` FROM t",
+			held:     "select `t`.`a` AS `count(0)` from `t`",
+		},
+		{
 			name: "a decimal whose whole part the declaration writes elsewhere", dialect: "mysql",
 			declared: "SELECT 3.5 AS x, 5 AS y FROM t",
 			held:     "select 3.5 AS `x`,1.5 AS `y` from `t`",

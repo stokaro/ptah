@@ -18,8 +18,8 @@ import (
 // derived table's column list as `d`(`c`). The fold is applied to the declared
 // and the stored body alike, and each step keeps the query the body asks:
 //
-//   - a unary minus before a number or a column in parentheses is written
-//     without them, -(3) as -3, and without a space after it; see
+//   - a minus before a number or a column in parentheses is written without
+//     them, -(3) as -3, and without a space after it; see
 //     [unaryMinusOperand];
 //   - COUNT(*) is count(0), which counts the same rows;
 //   - the parentheses around a whole WHERE, HAVING or ON condition are left
@@ -80,15 +80,14 @@ func foldOneExpression(body string, tokens []lexer.Token) (string, bool) {
 	return body, false
 }
 
-// unaryMinusOperand is body with the unary minus at index written next to
-// its operand: without the parentheses around a number or a column, as
-// MySQL 26.10 stores ABS(-3) as abs(-(3)) and -id as -(`t`.`id`), and
-// without the space before any other operand, which reads as one token
-// either way. A minus that has an operand on its left subtracts and is left
-// as written, and so is one before another minus, which written next to it
-// would open a comment.
+// unaryMinusOperand is body with the minus at index written next to its
+// operand: without the parentheses around a number or a column, as MySQL
+// 26.10 stores ABS(-3) as abs(-(3)) and -id as -(`t`.`id`), and without the
+// space before any other operand, which reads as one token either way. Both
+// read alike after a minus that subtracts too. A minus before another minus
+// keeps the space, which written next to it would open a comment.
 func unaryMinusOperand(body string, tokens []lexer.Token, index int) (string, bool) {
-	if !isOperator(tokens, index, "-") || !unaryMinusAt(tokens, index) {
+	if !isOperator(tokens, index, "-") {
 		return body, false
 	}
 	if isOperator(tokens, index+1, "(") {
@@ -102,29 +101,6 @@ func unaryMinusOperand(body string, tokens []lexer.Token, index int) (string, bo
 		return body[:tokens[index].End] + body[tokens[index+1].Start:], true
 	}
 	return body, false
-}
-
-// unaryContextWords are the words after which a minus negates rather than
-// subtracts: each is followed by an operand, never ends one.
-var unaryContextWords = []string{
-	"select", "distinct", "all", "where", "having", "on", "and", "or", "xor", "not", "when", "then", "else", "case",
-	"by", "between", "like", "in", "is", "return", "div", "mod", "regexp", "rlike", "escape", "interval", "limit",
-}
-
-// unaryMinusAt reports whether the minus at index negates: nothing comes
-// before it, or an operator other than a closing parenthesis does, or a word
-// [unaryContextWords] holds.
-func unaryMinusAt(tokens []lexer.Token, index int) bool {
-	if index == 0 {
-		return true
-	}
-	switch previous := tokens[index-1]; previous.Type {
-	case lexer.TokenOperator:
-		return !previous.MatchOperatorValue(")")
-	case lexer.TokenIdentifier:
-		return isWord(tokens, index-1, unaryContextWords...)
-	}
-	return false
 }
 
 // singleOperand reports whether the tokens from low to before high are one
