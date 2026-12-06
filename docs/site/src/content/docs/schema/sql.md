@@ -779,7 +779,9 @@ error: error parsing schema file: read SQL schema file schema.sql:3:14: unsuppor
 ```
 
 A file that writes every name with its schema reads after any of these, so a
-`pg_dump` file reads as it is. The selection lasts to the end of the file that
+`pg_dump` file reads as it is. The name of a schema is not in a schema, so
+`ALTER SCHEMA app OWNER TO ...`, which `pg_dump` writes after the empty path,
+reads too. The selection lasts to the end of the file that
 makes it: a file an `atlas:import` comment pulls in starts from the default.
 
 On SQL Server, `USE` selects a database of the server, and the objects after
