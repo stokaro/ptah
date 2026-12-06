@@ -1,6 +1,7 @@
 package sqlschema_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -51,12 +52,10 @@ func TestRead_RoleMembership_HappyPath(t *testing.T) {
 			database, _, err := sqlschema.Read([]byte(test.sql), test.dialect)
 
 			c.Assert(err, qt.IsNil)
-			roles := map[string]schemamodel.Role{}
-			for _, role := range database.Roles {
-				roles[role.Name] = role
-			}
-			c.Assert(roles[test.member].MemberOf, qt.DeepEquals, test.memberOf)
-			c.Assert(roles[test.member].MemberOptions, qt.DeepEquals, test.options)
+			member := slices.IndexFunc(database.Roles, func(role schemamodel.Role) bool { return role.Name == test.member })
+			c.Assert(member, qt.Not(qt.Equals), -1)
+			c.Assert(database.Roles[member].MemberOf, qt.DeepEquals, test.memberOf)
+			c.Assert(database.Roles[member].MemberOptions, qt.DeepEquals, test.options)
 		})
 	}
 }
