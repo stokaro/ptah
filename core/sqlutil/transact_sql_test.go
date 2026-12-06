@@ -180,6 +180,16 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t
 			want:   []string{"DECLARE @a int = 1;\nDECLARE @b int = @a;\nSELECT 2;\nSELECT @b", "SELECT 3"},
 		},
 		{
+			name:   "a reader read sooner does not shorten the piece",
+			script: "DECLARE @a int = 1;\nDECLARE @b int = 2;\nSELECT @b;\nSELECT @a;\nSELECT 3;\n",
+			want:   []string{"DECLARE @a int = 1;\nDECLARE @b int = 2;\nSELECT @b;\nSELECT @a", "SELECT 3"},
+		},
+		{
+			name:   "a comma inside parentheses starts no declaration",
+			script: "DECLARE @a int = 1;\nDECLARE @b int = COALESCE(NULL, @a);\nSELECT 2;\n",
+			want:   []string{"DECLARE @a int = 1;\nDECLARE @b int = COALESCE(NULL, @a)", "SELECT 2"},
+		},
+		{
 			name:   "every name of one DECLARE counts",
 			script: "DECLARE @a int = 1, @b int = 2;\nSELECT @b;\nSELECT 3;\n",
 			want:   []string{"DECLARE @a int = 1, @b int = 2;\nSELECT @b", "SELECT 3"},
@@ -190,6 +200,11 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t
 				"BEGIN\n  DECLARE @x int = 2;\n  INSERT INTO dbo.r VALUES (@x);\nEND;\n",
 			want: []string{"CREATE TABLE dbo.r (v int)", "BEGIN\n  DECLARE @x int = 1;\n  INSERT INTO dbo.r VALUES (@x);\nEND",
 				"BEGIN\n  DECLARE @x int = 2;\n  INSERT INTO dbo.r VALUES (@x);\nEND"},
+		},
+		{
+			name:   "a name declared again is read from the new declaration",
+			script: "BEGIN DECLARE @x int = 1; SELECT @x; END;\nBEGIN DECLARE @x int = 2; END;\nSELECT @x;\n",
+			want:   []string{"BEGIN DECLARE @x int = 1; SELECT @x; END", "BEGIN DECLARE @x int = 2; END;\nSELECT @x"},
 		},
 		{
 			name:   "a DECLARE inside a block keeps the statement that reads it",
@@ -247,8 +262,13 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t
 		},
 		{
 			name:   "a cursor keeps the statements that use it",
-			script: "DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c;\nCLOSE c;\nSELECT 2;\n",
-			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c;\nCLOSE c", "SELECT 2"},
+			script: "DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c;\nSELECT 2;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nOPEN c;\nFETCH NEXT FROM c", "SELECT 2"},
+		},
+		{
+			name:   "a cursor closed after another statement",
+			script: "DECLARE c CURSOR FOR SELECT 1;\nSELECT 2;\nCLOSE c;\nSELECT 3;\n",
+			want:   []string{"DECLARE c CURSOR FOR SELECT 1;\nSELECT 2;\nCLOSE c", "SELECT 3"},
 		},
 		{
 			name:   "a cursor used by CURRENT OF",
