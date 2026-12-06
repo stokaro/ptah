@@ -42,10 +42,8 @@ func validateInspectedIndexes(description *protocol.Description, engine *protoco
 			return err
 		}
 		if storage {
-			for _, index := range table.GetIndexes() {
-				if err := validateStorageParameters(index.GetName(), index.GetStorageParameters()); err != nil {
-					return err
-				}
+			if err := validateInspectedIndexStorage(table); err != nil {
+				return err
 			}
 		}
 		for _, index := range table.GetIndexes() {
@@ -55,6 +53,15 @@ func validateInspectedIndexes(description *protocol.Description, engine *protoco
 			if err := validateInspectedIndexFacets(table, index); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func validateInspectedIndexStorage(table *protocol.Table) error {
+	for _, index := range table.GetIndexes() {
+		if err := validateStorageParameters(index.GetName(), index.GetStorageParameters()); err != nil {
+			return err
 		}
 	}
 	return nil
