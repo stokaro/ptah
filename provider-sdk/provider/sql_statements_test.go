@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/protobuf/proto"
+
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -20,7 +21,7 @@ func sqlStatementExchange() (*protocol.Description, *protocol.DecodeSourceReques
 	claim := &protocol.SQLStatementClaim{Words: []string{"CREATE", "TOPIC"}, Selector: "topic", Models: []string{model.GetKind()}}
 	engine.SqlSchema = &protocol.SQLSchemaDeclaration{Mode: protocol.SQLSchemaDeclaration_FRAGMENTS, Statements: []*protocol.SQLStatementClaim{claim}}
 	document := request.Documents[0]
-	text := "create /* owner /* nested */ note */ topic events"
+	const text = "create /* owner /* nested */ note */ topic events"
 	document.Format, document.File, document.Bindings = protocol.SourceDocument_SQL, "schema.sql", nil
 	document.Models, document.ByteLength = []*protocol.ValueModel{proto.CloneOf(model)}, uint64(len(text))
 	document.Fragments[0] = &protocol.SourceFragment{Id: "topic", Selector: "topic", SqlStatement: proto.CloneOf(claim),
