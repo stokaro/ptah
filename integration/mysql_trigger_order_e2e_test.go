@@ -141,10 +141,11 @@ func TestSchemaApplyFollowsATriggerInScopeE2E(t *testing.T) {
 
 // TestMigrationRollbackRestoresTheTriggerOrderE2E generates a migration that
 // changes the body of the trigger that runs first, from a schema file that
-// states no order, and rolls it back. The change creates the trigger again,
-// which puts it after the others; the rollback puts the order the database had
-// back. Without the rollback creating the later triggers again, each after
-// the one before it, the restored trigger stayed last.
+// states no order, applies it and rolls it back. Each direction creates that
+// trigger again, which puts it after the others, and creates the later
+// triggers again, each after the one before it, so the order the database had
+// holds after both. Without the rollback doing so, the restored trigger stayed
+// last.
 func TestMigrationRollbackRestoresTheTriggerOrderE2E(t *testing.T) {
 	const changed = "CREATE TABLE t (id int PRIMARY KEY, n int);\n" +
 		"CREATE TRIGGER tr_a BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1;\n" +
@@ -161,12 +162,65 @@ func TestMigrationRollbackRestoresTheTriggerOrderE2E(t *testing.T) {
 			c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
 			up := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir, "--allow-destructive")
 			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+			c.Assert(scratch.triggerOrder(c, database), qt.DeepEquals, []string{"tr_b", "tr_c", "tr_a"})
 
 			down := runPtahIn(c, "migrations", "down", "--db-url", url, "--migrations-dir", dir, "--target", "0", "--confirm")
 
 			c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
 			c.Assert(scratch.triggerOrder(c, database), qt.DeepEquals, []string{"tr_b", "tr_c", "tr_a"})
 		})
+	}
+}
+
+// TestSchemaApplyKeepsTheHeldOrderOfAnUnorderedGroupE2E applies a schema file
+// that states no trigger order over a database that runs its triggers tr_b,
+// tr_c, tr_a, and plans again. Where the file changes a trigger's body, the
+// plan creates it again and creates the triggers after it again, each after
+// the one before it, so the database keeps its order; a trigger the database
+// does not hold comes last. Created again without FOLLOWS, a changed tr_b
+// moved to the end of the group on MySQL 26.10 and MariaDB 12.3, and the next
+// plan reported nothing.
+func TestSchemaApplyKeepsTheHeldOrderOfAnUnorderedGroupE2E(t *testing.T) {
+	tests := []struct {
+		name string
+		file string
+		want []string
+	}{
+		{
+			name: "the first trigger changed",
+			file: "CREATE TABLE t (id int PRIMARY KEY, n int);\n" +
+				"CREATE TRIGGER tr_a BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1;\n" +
+				"CREATE TRIGGER tr_b BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 20;\n" +
+				"CREATE TRIGGER tr_c BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 3;\n",
+			want: []string{"tr_b", "tr_c", "tr_a"},
+		},
+		{
+			name: "the middle trigger changed and one added first",
+			file: "CREATE TABLE t (id int PRIMARY KEY, n int);\n" +
+				"CREATE TRIGGER tr_new BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 9;\n" +
+				"CREATE TRIGGER tr_a BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1;\n" +
+				"CREATE TRIGGER tr_b BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 2;\n" +
+				"CREATE TRIGGER tr_c BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 30;\n",
+			want: []string{"tr_b", "tr_c", "tr_a", "tr_new"},
+		},
+	}
+	for _, engine := range storedValueEngines {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				scratch := newMySQLFamilyScratch(c, engine.engine)
+				database, target := scratch.builtOneByOne(c, "heldorder", orderedTriggers...)
+				file := quotedTextSchemaFile(c, test.file)
+
+				applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+				planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+				c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
+				c.Assert(scratch.triggerOrder(c, database), qt.DeepEquals, test.want)
+			})
+		}
 	}
 }
 

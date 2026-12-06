@@ -10,7 +10,9 @@
 // exist, so every trigger after the first one a plan creates is created again
 // too, each after the one before it. The comparison applies the rule to the
 // desired schema, and the rollback a migration writes applies it to the
-// schema before the change, so both directions keep the order.
+// schema before the change, so both directions keep the order. A group whose
+// declaration states no order takes the one the target runs it in first
+// ([Held]), so a plan keeps that order too.
 package triggerorder
 
 import (
@@ -50,12 +52,92 @@ func Recreated(triggers []schemamodel.Trigger, key func(string) string, changed 
 	return recreated
 }
 
-// groups returns the indexes of the triggers of each group that states an
-// order, in the order the groups first appear.
-func groups(triggers []schemamodel.Trigger, key func(string) string) [][]int {
+// Held returns triggers with an order for each group in which no trigger
+// states one, taken from held, the triggers the target holds, and the indexes
+// of the triggers it gave an order. matched[i] is the index in held of the
+// trigger triggers[i] is, or -1 where the target holds none. key folds a
+// trigger or table name the way the target compares it. triggers is not
+// changed.
+//
+// A trigger created without FOLLOWS or PRECEDES runs after every trigger of
+// its group, so a plan that creates one trigger of a group again moves it to
+// the end: on MySQL 26.10 and MariaDB 12.3 a group created as tr_a, tr_b,
+// tr_c ran tr_b, tr_c, tr_a after a plan changed tr_a's body. A declaration
+// that states no order does not ask for that move. So the triggers the target
+// holds in the group's table, timing and event keep the order the target runs
+// them in, and the declared triggers the target does not hold there come after
+// them, in the order they are declared. Each then follows the one before it,
+// and [Recreated] creates again the triggers after one a plan creates. A group
+// with one trigger, or none the target holds, has nothing to keep and is left
+// as it is.
+func Held(triggers, held []schemamodel.Trigger, matched []int, key func(string) string) ([]schemamodel.Trigger, []int) {
+	rank := heldRanks(held, key)
+	ordered := slices.Clone(triggers)
+	var given []int
+	for _, members := range allGroups(triggers, key) {
+		if len(members) < 2 || statesOrder(triggers, members) {
+			continue
+		}
+		// The pairing found each held trigger on the declared table, which
+		// the two sides may spell differently, so the timing and the event
+		// say whether it runs in this group.
+		kept, added := splitBy(members, func(index int) bool {
+			return matched[index] >= 0 && sameRun(held[matched[index]], triggers[index])
+		})
+		if len(kept) == 0 {
+			continue
+		}
+		slices.SortStableFunc(kept, func(a, b int) int { return rank[matched[a]] - rank[matched[b]] })
+		order := slices.Concat(kept, added)
+		for at, index := range order {
+			ordered[index].Follows = ""
+			if at > 0 {
+				ordered[index].Follows = triggers[order[at-1]].Name
+			}
+			given = append(given, index)
+		}
+	}
+	slices.Sort(given)
+	return ordered, given
+}
+
+// sameRun reports whether two triggers fire at the same timing and on the same
+// event, whatever the spelling of their tables.
+func sameRun(a, b schemamodel.Trigger) bool {
+	return strings.EqualFold(strings.TrimSpace(a.Timing), strings.TrimSpace(b.Timing)) &&
+		schemamodel.CanonicalTriggerEvent(a.Event) == schemamodel.CanonicalTriggerEvent(b.Event)
+}
+
+// splitBy returns the members keep reports true for and the rest, each in the
+// order they are in.
+func splitBy(members []int, keep func(int) bool) (kept, rest []int) {
+	for _, index := range members {
+		if keep(index) {
+			kept = append(kept, index)
+			continue
+		}
+		rest = append(rest, index)
+	}
+	return kept, rest
+}
+
+// heldRanks returns, for each trigger of held, its place in the order its
+// group runs in, which each trigger's Follows states.
+func heldRanks(held []schemamodel.Trigger, key func(string) string) []int {
+	rank := make([]int, len(held))
+	for _, members := range allGroups(held, key) {
+		for at, index := range chain(held, members, key) {
+			rank[index] = at
+		}
+	}
+	return rank
+}
+
+// allGroups returns the indexes of the triggers of each group, in the order
+// the groups first appear.
+func allGroups(triggers []schemamodel.Trigger, key func(string) string) [][]int {
 	positions := make(map[group]int)
 	var members [][]int
-	stated := make(map[group]bool)
 	for index, trigger := range triggers {
 		g := groupOf(trigger, key)
 		position, ok := positions[g]
@@ -65,17 +147,28 @@ func groups(triggers []schemamodel.Trigger, key func(string) string) [][]int {
 			members = append(members, nil)
 		}
 		members[position] = append(members[position], index)
-		if strings.TrimSpace(trigger.Follows) != "" {
-			stated[g] = true
-		}
 	}
-	result := make([][]int, 0, len(members))
-	for _, indexes := range members {
-		if stated[groupOf(triggers[indexes[0]], key)] {
-			result = append(result, indexes)
+	return members
+}
+
+// groups returns the indexes of the triggers of each group that states an
+// order, in the order the groups first appear.
+func groups(triggers []schemamodel.Trigger, key func(string) string) [][]int {
+	var result [][]int
+	for _, members := range allGroups(triggers, key) {
+		if statesOrder(triggers, members) {
+			result = append(result, members)
 		}
 	}
 	return result
+}
+
+// statesOrder reports whether a trigger among members states the trigger it
+// follows.
+func statesOrder(triggers []schemamodel.Trigger, members []int) bool {
+	return slices.ContainsFunc(members, func(index int) bool {
+		return strings.TrimSpace(triggers[index].Follows) != ""
+	})
 }
 
 // chain returns members in the order their Follows states: a trigger that

@@ -86,8 +86,10 @@ func TriggersWithSemanticsAndConditions(
 	// three tiers. This applies the same ones.
 	matched, paired := pairTriggers(desired, database, semantics)
 	ordered := comparisonOf(dialect).TriggerOrder
+	var heldOrder map[int]bool
 	if ordered {
 		desired = followingDeclared(desired, semantics)
+		desired, heldOrder = followingHeld(desired, database, matched, semantics)
 	}
 	modifiedAt := make(map[int]int)
 	created := make(map[int]bool)
@@ -114,7 +116,7 @@ func TriggersWithSemanticsAndConditions(
 		if !readsConditions {
 			delete(triggerDiff.Changes, "when")
 		}
-		if ordered && canonical.Follows != "" && semantics.TableIdentityKey(canonical.Follows) !=
+		if ordered && canonical.Follows != "" && !heldOrder[position] && semantics.TableIdentityKey(canonical.Follows) !=
 			semantics.TableIdentityKey(strings.TrimSpace(database.Triggers[index].Follows)) {
 			triggerDiff.Changes["follows"] = fmt.Sprintf("%s -> %s",
 				strings.TrimSpace(database.Triggers[index].Follows), canonical.Follows)
@@ -190,6 +192,39 @@ func followingDeclared(desired *schemamodel.Database, semantics identifier.Seman
 		return desired
 	}
 	return scoped
+}
+
+// followingHeld returns desired with the order the target runs its triggers in
+// for each group that states none ([triggerorder.Held]), and the positions of
+// the triggers that took it. Such a trigger follows what the target runs
+// before it, or the nearest trigger before that one the schema declares, so
+// its Follows is not a change: comparing it with the one the target holds
+// would create it again because the plan drops a trigger between the two.
+// desired is returned itself where no group takes an order.
+func followingHeld(
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	matched []int,
+	semantics identifier.Semantics,
+) (*schemamodel.Database, map[int]bool) {
+	held := make([]schemamodel.Trigger, len(database.Triggers))
+	for index, trigger := range database.Triggers {
+		held[index] = schemamodel.Trigger{
+			Name: trigger.Name, Table: trigger.QualifiedTable(),
+			Timing: trigger.Timing, Event: trigger.Event, Follows: trigger.Follows,
+		}
+	}
+	triggers, given := triggerorder.Held(desired.Triggers, held, matched, semantics.TableIdentityKey)
+	if len(given) == 0 {
+		return desired, nil
+	}
+	shallow := *desired
+	shallow.Triggers = triggers
+	heldOrder := make(map[int]bool, len(given))
+	for _, position := range given {
+		heldOrder[position] = true
+	}
+	return &shallow, heldOrder
 }
 
 // recreateAfter adds to diff every declared trigger that runs after one the

@@ -2820,8 +2820,14 @@ the one it follows. An SQL schema file states the order of a group in which a
 trigger is written with `FOLLOWS` or `PRECEDES`: each trigger is placed where
 the server places it when the statements run in the file's order. A trigger
 declared with a Go annotation or in YAML, or in a group of an SQL file that no
-clause orders, states no order: a plan that creates it again puts it after the
-other triggers of its group (stokaro/ptah#7080).
+clause orders, states no order, and its group keeps the order the target runs
+it in. A plan that creates one of its triggers again, for a body change,
+creates the triggers after it again too, each `FOLLOWS` the one before it, as
+above, and a trigger the target does not hold comes after the ones it holds.
+Created again without `FOLLOWS`, a trigger runs after every other trigger of
+its group: measured on MySQL 26.10.0 and MariaDB 12.3.4, a group created as
+`tr_a`, `tr_b`, `tr_c` runs `tr_b`, `tr_c`, `tr_a` after `CREATE OR REPLACE
+TRIGGER tr_a` or `DROP TRIGGER` and `CREATE TRIGGER`.
 
 A trigger follows only a trigger the comparison sees. Where `--exclude` or
 `--include` leaves out the trigger it follows on the source, it follows the
