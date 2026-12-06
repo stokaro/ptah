@@ -136,6 +136,25 @@ func TestNewRegistry_TriggerGrammar_HappyPath(t *testing.T) {
 	}
 }
 
+// TestNewRegistry_ExternalRoutineLanguages_HappyPath pins that the
+// compound-statement routine grammar names languages other than SQL, which a
+// registry keeps as stated.
+func TestNewRegistry_ExternalRoutineLanguages_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	described := head("alpha")
+	described.Grammar.Routines = descriptor.RoutineGrammar{
+		Body:              descriptor.RoutineCompoundStatement,
+		ExternalLanguages: []string{"javascript", "wasm"},
+	}
+
+	registry, err := descriptor.NewRegistry(described)
+
+	c.Assert(err, qt.IsNil)
+	got, found := registry.Lookup("alpha")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(got.Grammar.Routines.ExternalLanguages, qt.DeepEquals, []string{"javascript", "wasm"})
+}
+
 func TestNewRegistry_Grammar_FailurePath(t *testing.T) {
 	with := func(change func(*descriptor.Grammar)) descriptor.Dialect {
 		described := head("alpha")
@@ -441,6 +460,44 @@ func TestNewRegistry_Grammar_FailurePath(t *testing.T) {
 				g.Routines = descriptor.RoutineGrammar{Body: descriptor.RoutineQuotedBody, DefaultDoBlockLanguage: "pl alpha"}
 			}),
 			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: default DO-block language "pl alpha" is not one lower-case word`,
+		},
+		{
+			name: "an external routine language with a grammar that names none",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Routines = descriptor.RoutineGrammar{Body: descriptor.RoutineQuotedBody, ExternalLanguages: []string{"javascript"}}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: external routine languages \["javascript"\] are stated, ` +
+				`and routine grammar "quoted-body" names no language`,
+		},
+		{
+			name: "an upper-case external routine language",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Routines = descriptor.RoutineGrammar{Body: descriptor.RoutineCompoundStatement, ExternalLanguages: []string{"JavaScript"}}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: external routine language "JavaScript" is not one lower-case word`,
+		},
+		{
+			name: "an empty external routine language",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Routines = descriptor.RoutineGrammar{Body: descriptor.RoutineCompoundStatement, ExternalLanguages: []string{""}}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: external routine language "" is not one lower-case word`,
+		},
+		{
+			name: "SQL as an external routine language",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Routines = descriptor.RoutineGrammar{Body: descriptor.RoutineCompoundStatement, ExternalLanguages: []string{"sql"}}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: external routine language "sql" is stated, and every routine runs SQL`,
+		},
+		{
+			name: "an external routine language stated twice",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Routines = descriptor.RoutineGrammar{
+					Body: descriptor.RoutineCompoundStatement, ExternalLanguages: []string{"javascript", "javascript"},
+				}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: external routine language "javascript" is stated twice`,
 		},
 		{
 			name:    "an undeclared trigger grammar",

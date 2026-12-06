@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -392,14 +394,16 @@ func TestSchemaApplyMySQLFamilyRevokeUnderADeclaredDatabaseGrantE2E(t *testing.T
 	}
 }
 
-// A declared grant on a database other than the one the connection selected
-// gives the role nothing on a table of the selected one, so a revoke on the
-// table is planned and takes the table's grant. Measured on MySQL 8.4.13 and
-// MariaDB 11.8.9 with an unqualified table matched against a grant on any
-// database: the apply refuses the revoke, naming the grant on the other
-// database, and the role keeps SELECT on t3.
+// A declared grant on a database other than the table's gives the role
+// nothing on the table, so a revoke on the table is planned and takes the
+// table's grant. A URL naming one database refuses a grant on another, so the
+// run reaches both databases through a URL naming the whole server. Read as
+// reaching a table in any database, the declared grant keeps the privilege
+// the revoke takes: the apply refuses the revoke, naming the grant on the
+// other database, and the role keeps SELECT on t3.
 func TestSchemaApplyMySQLFamilyRevokeBesideAGrantOnAnotherDatabaseE2E(t *testing.T) {
-	const declared = "CREATE TABLE t1 (id INT PRIMARY KEY);\nCREATE TABLE t3 (id INT PRIMARY KEY);\nCREATE ROLE %[1]s;\nREVOKE SELECT ON t3 FROM %[1]s;\n"
+	const declared = "CREATE TABLE %[2]s.t1 (id INT PRIMARY KEY);\nCREATE TABLE %[2]s.t3 (id INT PRIMARY KEY);\n" +
+		"CREATE ROLE %[1]s;\nREVOKE SELECT ON %[2]s.t3 FROM %[1]s;\n"
 	for _, engine := range mysqlServerEngines {
 		t.Run(engine.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -408,11 +412,17 @@ func TestSchemaApplyMySQLFamilyRevokeBesideAGrantOnAnotherDatabaseE2E(t *testing
 			other := run.database + "_o"
 			createMySQLDatabase(c, c.Context(), run.scratch.admin, other)
 			c.Cleanup(func() { dropMySQLDatabase(c, context.Background(), run.scratch.admin, other) })
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, fmt.Appendf(nil, declared, run.role, run.database), 0o600), qt.IsNil)
 			grants := filepath.Join(c.TempDir(), "grants.yaml")
 			c.Assert(os.WriteFile(grants, fmt.Appendf(nil,
 				"grants:\n  elsewhere:\n    role: %s\n    privileges: [SELECT]\n    on_schema: %s\n", run.role, other), 0o600), qt.IsNil)
+			server, err := atlasurl.WithDatabaseName(run.url, "")
+			c.Assert(err, qt.IsNil)
 
-			applied := run.apply(c, declared, "--auto-approve", "--schema-file", grants)
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+				"schema", "apply", "--db-url", server, "--schema-file", schema, "--schema-file", grants,
+				"--schemas", run.database+","+other, "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 			c.Assert(run.privileges(c), qt.IsNil)

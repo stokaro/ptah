@@ -23,8 +23,8 @@ const atlasCheckScanEnvVar = "PTAH_SKIP_CHECK_SCAN"
 var atlasCheckScan = envbool.New(atlasCheckScanEnvVar, false, envbool.Gated)
 
 // atlasValueRoundingEnvVar asks two kinds of verb of this surface to convert a
-// column to a type that keeps fewer digits after the point without reading the
-// values its table holds. A verb that plans a schema change refuses such a plan
+// column to a type that rounds or cuts the values it converts without reading
+// the values its table holds. A verb that plans a schema change refuses such a plan
 // while a row holds a value the conversion would round or cut, and `migrate
 // apply` and `migrate down` refuse a migration whose check of kind
 // rounded-values finds such a row; with the variable the plan reads no rows

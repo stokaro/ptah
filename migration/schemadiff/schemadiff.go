@@ -717,8 +717,8 @@ func comparesServerDatabases(dialect string) bool {
 	return comparisons.Get(dialect).ServerDatabases
 }
 
-// compareSchemaContainers compares whole-server databases before their
-// contents, then adds declared schemas or namespaces as the target's rules
+// compareSchemaContainers compares whole-server databases, or the attributes
+// of the one database a connection selected, before their contents, then adds declared schemas or namespaces as the target's rules
 // require. A database drop that would remove an object the selection left out,
 // or a table in heldDatabases, is recorded as blocked rather than planned.
 func compareSchemaContainers(
@@ -731,8 +731,12 @@ func compareSchemaContainers(
 	semantics identifier.Semantics,
 	rules schemacomparison.Rules,
 ) {
-	if opts.ServerSchemas && comparesServerDatabases(opts.Dialect) {
-		compare.ServerSchemas(diff, desired, database.Schemas, semantics, cov, database.SchemaRemovalBlockers, heldDatabases)
+	switch {
+	case !comparesServerDatabases(opts.Dialect):
+	case opts.ServerSchemas:
+		compare.ServerSchemas(diff, desired, database, opts.Dialect, semantics, cov, heldDatabases)
+	default:
+		compare.CurrentDatabase(diff, desired, database, opts.Dialect, semantics)
 	}
 	if comparisons.Get(opts.Dialect).DeclaredSchemas {
 		compare.DeclaredSchemas(diff, desired, database.Schemas, cov, semantics)

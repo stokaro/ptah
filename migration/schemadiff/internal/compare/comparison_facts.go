@@ -18,6 +18,9 @@ var (
 	comparisons = descriptortable.New(func(described descriptor.Dialect) descriptor.Comparison {
 		return described.Comparison
 	})
+	roundingBuiltIns = descriptortable.New(func(described descriptor.Dialect) []string {
+		return described.Rounding.BuiltIns
+	})
 	columnFacts = descriptortable.New(func(described descriptor.Dialect) descriptor.Columns {
 		return described.Columns
 	})
@@ -48,6 +51,9 @@ var (
 	checkWordFolds               = descriptortable.New(checkWordFold)
 	storedViewBodiesNameDatabase = descriptortable.New(func(described descriptor.Dialect) bool {
 		return described.Schemas.StoredViewBodyNamesDatabase
+	})
+	externalRoutineLanguages = descriptortable.New(func(described descriptor.Dialect) []string {
+		return described.Grammar.Routines.ExternalLanguages
 	})
 )
 

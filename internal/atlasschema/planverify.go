@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/tableref"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrator"
 )
@@ -325,8 +327,10 @@ func VerifyAppliedPlanState(
 // while a row holds a value one would change, and warns of each instead where
 // policy asks for the changes ([DiffPolicy.AllowValueRounding]). It plans no
 // statement of its own: the comparison is read for these changes alone. It
-// returns plan with the changes in [PlanFile.Roundings], so that
-// [PlanFile.Execute] reads them again before the first statement.
+// returns plan with the changes in [PlanFile.Roundings] beside the ones
+// already there, which [VerifyPlanTarget] or [ReadPlanStatements] read from
+// the plan's statements, so that [PlanFile.Execute] reads each again before
+// the first statement.
 func ReviewPlanRoundings(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -365,14 +369,43 @@ func ReviewPlanRoundings(
 	if err != nil {
 		return PlanFile{}, fmt.Errorf("read the type changes of the plan: %w", err)
 	}
-	plan.Roundings, err = planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
+	compared, err := planRoundings(computation.roundings, conn.Info().Dialect, computation.executedSQL())
 	if err != nil {
 		return PlanFile{}, err
 	}
-	if err := validateTargetPlanRoundings(plan, conn); err != nil {
+	unread := unreadRoundings(plan.Roundings, compared)
+	if err := validateTargetPlanRoundings(PlanFile{Dialect: plan.Dialect, Roundings: unread, Statements: plan.Statements}, conn); err != nil {
 		return PlanFile{}, err
 	}
+	plan.Roundings = slices.Concat(plan.Roundings, unread)
 	return plan, nil
+}
+
+// unreadRoundings is each record of compared whose column no record of read
+// names, the names compared without regard to case as [roundingscan.HeldColumn]
+// matches them, and a table's schema only where both records name one. A record
+// read from the statements holds the type the catalog holds and one record for
+// each conversion that changes a value, so it is the one kept. A record left is
+// a change the comparison finds and the statements were not read to make, which
+// [validatePlanRoundings] holds to the statements.
+func unreadRoundings(read, compared []PlanRounding) []PlanRounding {
+	var unread []PlanRounding
+	for _, record := range compared {
+		if !slices.ContainsFunc(read, func(kept PlanRounding) bool { return sameRoundingColumn(kept, record) }) {
+			unread = append(unread, record)
+		}
+	}
+	return unread
+}
+
+// sameRoundingColumn reports whether two records name one column, as
+// [unreadRoundings] compares them.
+func sameRoundingColumn(left, right PlanRounding) bool {
+	leftTable, leftOK := tableref.Parse(left.Table)
+	rightTable, rightOK := tableref.Parse(right.Table)
+	return leftOK && rightOK && strings.EqualFold(left.Column, right.Column) &&
+		strings.EqualFold(leftTable.Name, rightTable.Name) &&
+		(!leftTable.Qualified || !rightTable.Qualified || strings.EqualFold(leftTable.Schema, rightTable.Schema))
 }
 
 // NewEphemeralSQLiteDev creates a throwaway SQLite dev database for plan

@@ -33,14 +33,20 @@ Keys:
 | `kind` | no | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check. Any other value is refused. |
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
-  direction whose column type change keeps fewer digits after the point. A run
+  direction whose column type change rounds or cuts the values it converts:
+  fewer digits after the point, including a float under a decimal or an
+  integer, fewer significant digits under a floating-point type, no time of day
+  under a date, or an array of these. Its assertion reads a value converted to
+  or from a float, a value under a date, or an array back in the type the
+  column holds. A run
   asked to round the values (`--allow-value-rounding` on `ptah migrations up` or
   `ptah migrations down`, `PTAH_ALLOW_VALUE_ROUNDING=1` on `ptah-compat migrate apply`
   or `ptah-compat migrate down`) skips this kind and `time-zone-loss`
   and warns once for each check skipped; `--skip-checks` skips it with
   every other check and warns the same way. The kind refuses `phase=after`.
 - `kind=time-zone-loss` requires a column losing its time zone or offset to
-  hold no non-NULL value, even when fractional precision stays unchanged.
+  hold no non-NULL value, or for an array no non-NULL element, even when
+  fractional precision stays unchanged.
   Generated down files carry it when their up files add a zone. The same
   explicit opt-in permits this information loss, with a warning naming it.
   This kind also refuses `phase=after`.
@@ -102,10 +108,30 @@ and refuses before changing the column. Shadow rollback verification uses the
 same rounding choice as the target, including on both compatibility output
 paths. A down file with no check gains none at execution. A rollback derived
 with `--plan` executes no down file; it reads the rows of each column it
-narrows before it shows the plan and again right before the statements, and
-refuses while a row would change, under the same rounding choice.
+narrows before it shows the plan and again right before the statement that
+converts it, and refuses while a row would change, under the same rounding
+choice.
 
-A failed precondition writes **no revision row**. Checks run before the migration's
+A check of kind `rounded-values` or `time-zone-loss` is evaluated a second time
+where the body converts the column it names, under a table lock that keeps
+writers out until the conversion has run, so a row written after the first
+evaluation cannot reach the conversion unread. Each engine holds it its own way:
+
+- PostgreSQL and SQL Server take the lock at the start of the migration's
+  transaction, or in a transaction of the converting statement's own when the
+  file runs without one. On SQL Server an exclusive application lock comes
+  first, so a second run that converts a column in the same database waits for
+  the first.
+- MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
+  statement alone, on every table it converts in one statement, since a second
+  `LOCK TABLES` releases the locks of the first.
+- CockroachDB, YugabyteDB and ClickHouse have no such lock: the check is
+  evaluated again right before the statement without one, and the run warns,
+  naming each table and the reason.
+
+A failed precondition writes **no revision row**, unless it fails only at the
+second evaluation above, which runs with the body and is recorded as a failed
+migration. Checks run before the migration's
 bookkeeping row is created, so a blocked migration is recorded as never
 started rather than as dirty: the revision table is left byte-identical, and
 `migrations status` keeps reporting the previous version with the blocked

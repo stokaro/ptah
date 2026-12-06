@@ -139,7 +139,7 @@ table "c" {
 				qt.Commentf("an empty plan cannot show the fingerprints disagreeing"))
 			c.Assert(plan.SchemasBeyondURL, qt.DeepEquals, test.wantBeyondURL)
 
-			c.Assert(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())), qt.IsNil)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))), qt.IsNil)
 		})
 	}
 }
@@ -214,14 +214,20 @@ func TestPlanLive_SavedPlanIsStaleAfterTheTargetMoves(t *testing.T) {
 				ToURLs:  []string{"file://" + path},
 				Runtime: must.Must(builtin.New())})
 			c.Assert(err, qt.IsNil)
-			c.Assert(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())), qt.IsNil,
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))), qt.IsNil,
 				qt.Commentf("a plan stale before the drift cannot show the drift being seen"))
 
 			_, err = conn.ExecContext(ctx, test.drift)
 			c.Assert(err, qt.IsNil)
 
 			var stale *atlasschema.StalePlanError
-			c.Assert(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New())), qt.ErrorAs, &stale)
+			c.Assert(targetErr(atlasschema.VerifyPlanTarget(ctx, conn, plan, must.Must(builtin.New()))), qt.ErrorAs, &stale)
 		})
 	}
+}
+
+// targetErr keeps the error of a plan's target verification, for a test that
+// asserts only whether the target matched the plan.
+func targetErr(_ atlasschema.PlanFile, err error) error {
+	return err
 }

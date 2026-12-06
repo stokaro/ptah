@@ -41,6 +41,7 @@ import (
 	"ptah.run/internal/sequenceref"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlitekey"
+	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/typechange"
 	"ptah.run/migration/internal/generatedschema"
@@ -237,7 +238,7 @@ func tableColumnsWithSemantics(
 			colDiff := columnsWithDesiredDomains(genCol, dbCol, dialect, desiredDomains, columnContext{
 				schema:               genTable.Schema,
 				table:                genTable.Name,
-				heldSchema:           cmp.Or(dbTable.Schema, semantics.DefaultSchema),
+				heldSchema:           cmp.Or(dbTable.Schema, spellings.currentDatabase, semantics.DefaultSchema),
 				generatedExpressions: spellings.Generated,
 				columnSpellings:      spellings.Columns,
 				defaultIntSize:       spellings.DefaultIntSize,
@@ -473,7 +474,9 @@ type columnContext struct {
 	// Oracle account names the account's tables without it, so there it is
 	// the connection's schema: Oracle stores the reference qualified with the
 	// account, and without it a declared seq.NEXTVAL differs from the stored
-	// "APP"."SEQ"."NEXTVAL" on every apply.
+	// "APP"."SEQ"."NEXTVAL" on every apply. A read of one MySQL or MariaDB
+	// database names its tables without a schema too, and there it is that
+	// database.
 	heldSchema string
 	// semantics compares the schema and sequence names a sequence reference
 	// in a default spells, as the server compares them. The zero value
@@ -589,7 +592,7 @@ func columnsWithDesiredDomains(
 		colDiff.CharsetChange = columnCharsetChange(genCol, dbCol, dialect, ctx.inheritedCollation, ctx.charsetAliases, ctx.charsetDefaults)
 	}
 	if receipt, owned := ctx.receipts[schemacomparison.ColumnType]; owned {
-		applyColumnDifference(colDiff.Changes, "type", receipt.Difference)
+		applyColumnTypeReceipt(&colDiff, receipt.Difference, dialect)
 	} else if change := columnTypeChange(declared, dbCol, dbRawType, dialect, desiredDomains, ctx.rules); change != "" && !sameType &&
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
@@ -1131,6 +1134,16 @@ func sameColumnDefault(genCol schemamodel.Field, genDefault, dbDefault, genType,
 		genDefault = withoutSchemaOnCalls(genDefault, ctx.heldSchema, dialect)
 		dbDefault = withoutSchemaOnCalls(dbDefault, ctx.heldSchema, dialect)
 	}
+	// A sequence the default reads in the table's own database is that
+	// sequence unqualified ([descriptor.Comparison.QualifiedSequenceReads]):
+	// MariaDB 12.3 stores DEFAULT NEXTVAL(s) and DEFAULT NEXTVAL(app.s) in app
+	// alike, as nextval(`app`.`s`), and a one-database read takes app off it.
+	// Compared as written, a declaration that names app planned the default
+	// again on every apply.
+	if comparisonOf(dialect).QualifiedSequenceReads && !declaresLiteral(genCol) {
+		genDefault = sqlqualifier.Expression(genDefault, dialect, ctx.heldSchema)
+		dbDefault = sqlqualifier.Expression(dbDefault, dialect, ctx.heldSchema)
+	}
 	declared, reported := comparableExpressionDefaults(genCol, genDefault, dbDefault, genType, dialect)
 	declaredIsExpression := genCol.Default == "" && genCol.DefaultExpr != ""
 	if same, recognized := compareSequenceReferences(declared, reported, dialect, ctx.heldSchema, ctx.semantics, declaredIsExpression); recognized {
@@ -1634,9 +1647,11 @@ func columnTypeChange(
 // storedAs reports whether the current column's type is the type the target
 // stores the declared column as. A read of a server reports that type, and a
 // side projected from a document reports the declared one, so the comparison
-// accepts either.
+// accepts either. The two are one type where they read as one size, or where
+// they are spelled alike to the byte: the values of an ENUM or SET list are
+// compared as written, since a value whose case changed is another value.
 func storedAs(stored, current, dialect string) bool {
-	return stored != "" && typeEngineOf(dialect).Same(current, stored)
+	return stored != "" && (stored == strings.TrimSpace(current) || typeEngineOf(dialect).Same(current, stored))
 }
 
 // nationalCharMatchesCatalog recognizes the fixed-width CHAR column a server
@@ -1754,19 +1769,26 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 // typeChangeRounding reads the same type operands as typeChangeNarrows and
 // records the rounding in each direction. A generated rollback needs the
 // reverse answer because values can be inserted after the forward change.
+// The forward conversion is read as a saved plan's statements are
+// ([typechange.Engine.Conversion]): one this build cannot answer for, such as
+// a PostgreSQL domain over a decimal, is recorded Unread, and the apply
+// refuses it rather than let the server convert values nobody read.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
-	return roundingForTypes(before, after, dialect), roundingForTypes(after, before, dialect)
+	forward = roundingForTypes(before, after, dialect)
+	if _, _, unread := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after); unread && forward == nil {
+		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
+	}
+	return forward, roundingForTypes(after, before, dialect)
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
-	rounding, rounds := typeEngineOf(dialect).Rounds(before, after)
-	dropsZone := typechange.DropsTimeZone(before, after)
-	if !rounds && !dropsZone {
+	loss, loses, _ := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after)
+	if !loses {
 		return nil
 	}
 	return &difftypes.Rounding{
-		Temporal:     rounding.Temporal || dropsZone,
+		Temporal:     loss.Temporal,
 		HeldType:     strings.TrimSpace(before),
 		DeclaredType: strings.TrimSpace(after),
 	}
@@ -2624,6 +2646,19 @@ func gainedKeyNames(
 		names[column] = name
 	}
 	return names
+}
+
+// applyColumnTypeReceipt records the type change an owner answers, and the
+// rounding of each direction. The owner's spellings are the types its engine
+// holds and receives, so they are what a change that rounds the values is read
+// from; without the rounding a provider's type change never reached the value
+// scan, and its server rounded every value unread.
+func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacomparison.ColumnDifference, dialect string) {
+	applyColumnDifference(colDiff.Changes, "type", difference)
+	if difference.Relation == schemacomparison.ColumnChanged {
+		colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
+		colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	}
 }
 
 func applyColumnDifference(changes map[string]string, key string, difference *schemacomparison.ColumnDifference) {

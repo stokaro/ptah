@@ -175,6 +175,13 @@ rather than a namespace — MySQL, MariaDB, and ClickHouse — a plan carrying t
 target's schema name is re-scoped onto the dev database before it is rehearsed,
 and a statement naming some third database is refused instead of run.
 
+On MySQL and MariaDB the rehearsal does not run an `ALTER DATABASE` that only
+changes the target's default character set or collation. Those defaults are
+what a table created later takes when it names none, and the dev database keeps
+its own defaults either way. Run there, the statement would change the
+defaults of the dev database after the run ends, since no cleanup restores
+them. The apply to the target runs it.
+
 `mysql://`, `mariadb://` and `maria://` open one driver, and the server's
 version banner, not the scheme, says which engine answers. A dev URL may spell
 the family differently from its target, and two spellings of one database are

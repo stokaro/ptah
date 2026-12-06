@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
@@ -137,6 +138,86 @@ func TestVisitNode_CreateFunctionLanguageDecidesWhetherTheBodyCanRun(t *testing.
 				c.Check(r.Output(), qt.Not(qt.Contains), "not supported in")
 			})
 		}
+	}
+}
+
+// TestVisitNode_CreateFunctionInJavaScript pins how a routine in JavaScript is
+// written. MySQL runs it, so its LANGUAGE clause is written and its source
+// becomes a string literal, which MySQL 26.10.0 stores as the source; a
+// semicolon in the source stays inside the literal, where a script splitter
+// cannot end the statement. Without the clause the source was written as an
+// SQL body, and MySQL refused it with Error 1064. MariaDB runs no JavaScript,
+// so the routine is named and skipped there, as a routine in any other
+// language is.
+func TestVisitNode_CreateFunctionInJavaScript(t *testing.T) {
+	for _, test := range []struct {
+		dialect string
+		node    ast.CreateFunctionNode
+		want    string
+	}{
+		{
+			dialect: "mysql",
+			node: ast.CreateFunctionNode{
+				Name: "fn", Parameters: "x int", Returns: "int", Volatility: "IMMUTABLE",
+				Language: "javascript", Body: `let y = x; return y + 1 /* it's \n */;`,
+			},
+			want: "CREATE FUNCTION `fn`(x int) RETURNS int DETERMINISTIC LANGUAGE JAVASCRIPT " +
+				`AS 'let y = x; return y + 1 /* it''s \\n */;';`,
+		},
+		{
+			dialect: "mysql",
+			node: ast.CreateFunctionNode{
+				Name: "p", Kind: "procedure", Parameters: "IN x int", Volatility: "VOLATILE",
+				Security: "INVOKER", Language: "JavaScript", Body: "console.log(x)",
+			},
+			want: "CREATE PROCEDURE `p`(IN x int) READS SQL DATA SQL SECURITY INVOKER " +
+				"LANGUAGE JAVASCRIPT AS 'console.log(x)';",
+		},
+		{
+			dialect: "mariadb",
+			node: ast.CreateFunctionNode{
+				Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Language: "javascript", Body: "return 1",
+			},
+			want: "CREATE FUNCTION `fn` declares language javascript, which this target does not run; skipped.",
+		},
+	} {
+		t.Run(test.dialect+"/"+test.node.Name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRenderer(test.dialect)
+
+			err := r.VisitNode(&test.node)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.Output(), qt.Contains, test.want)
+		})
+	}
+}
+
+// TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer refuses a routine
+// in JavaScript on a MySQL server that has no LANGUAGE clause, as the 8.0
+// presets resolve, before anything is written: 8.0.46 refuses the statement
+// with Error 1064, and each statement of the plan before it has already
+// committed. The control renders the same routine on 8.4.
+func TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer(t *testing.T) {
+	routines := []ast.CreateFunctionNode{
+		{Name: "fn", Returns: "int", Volatility: "IMMUTABLE", Language: "javascript", Body: "return 1"},
+		{Name: "p", Kind: "procedure", Volatility: "VOLATILE", Language: "JavaScript", Body: "console.log(1)"},
+	}
+	for _, node := range routines {
+		t.Run(node.Name, func(t *testing.T) {
+			c := qt.New(t)
+			older := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL8029())
+			current := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL84())
+
+			err := older.VisitNode(&node)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, "(?s).*declares language javascript, which the target server does not store: "+
+				"MySQL stores a routine in a language other than SQL from 8.4.*")
+			c.Assert(older.Output(), qt.Equals, "")
+			c.Assert(current.VisitNode(&node), qt.IsNil)
+			c.Assert(current.Output(), qt.Contains, "LANGUAGE JAVASCRIPT AS")
+		})
 	}
 }
 

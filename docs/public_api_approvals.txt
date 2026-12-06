@@ -1078,6 +1078,23 @@ v0.37.1 ptah.run/core/difftypes
 # rows written since, and the list carried no record of that conversion, so a
 # caller could not read those rows again right before the statements ran and
 # the server rounded them (stokaro/ptah#6672). The plan carries the
-# conversions and reads their rows through RefuseRoundedValues. Pre-v1, so no
+# conversions and runs the statements through Apply, which reads those rows
+# again under a table lock right before each conversion. Pre-v1, so no
 # compatibility is owed.
 v0.37.1 ptah.run/migration/shadow
+
+# A dialect's routine grammar names the languages other than SQL its server
+# runs a routine in (RoutineGrammar.ExternalLanguages), which is what lets a
+# MySQL routine in JavaScript be read and written as JavaScript rather than
+# as an SQL routine whose body is JavaScript (stokaro/ptah#6690). The slice
+# field makes RoutineGrammar no longer comparable with ==, as the grammar's
+# other sections that hold lists already are; nothing in Ptah compares it by
+# value. Pre-v1, so no compatibility is owed.
+v0.38.0 ptah.run/core/platform/descriptor
+
+# DynamicRollbackPlan.RefuseRoundedValues is removed. Apply reads the rows a
+# conversion would change right before each converting statement, under the
+# table lock where the engine has one, so a separate read the caller had to
+# call first was a second copy of that check (stokaro/ptah#6672). Pre-v1, so
+# no compatibility is owed.
+v0.38.0 ptah.run/migration/shadow

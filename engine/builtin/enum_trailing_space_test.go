@@ -32,7 +32,7 @@ func enumColumnDatabase(field schemamodel.Field, enums ...schemamodel.Enum) *sch
 // keepsTheSpace is the end of every refusal: where the binary character set
 // counts, which keeps the space.
 const keepsTheSpace = `, or name the binary character set on the column or its table; ` +
-	`a binary schema default does not count (stokaro/ptah#6665)`
+	`a binary schema default does not count, as a table that exists keeps its own character set`
 
 // binaryCharset is the column settings that give a column the binary
 // character set.
@@ -258,9 +258,10 @@ func TestValidateEnumTrailingSpace_FailurePath(t *testing.T) {
 				`of an ENUM value, so the column would never match its declaration: declare "ok"` + keepsTheSpace,
 		},
 		{
-			// A plan creates the table in an existing schema without changing
-			// its default (stokaro/ptah#6665), so a binary schema default does
-			// not say what the column takes.
+			// A table that exists keeps its own character set when its
+			// schema's default changes, and the declaration does not say
+			// whether the table exists, so a binary schema default does not
+			// say what the column takes.
 			name:    "a column in a binary schema",
 			dialect: platform.MariaDB,
 			database: binaryDefaultDatabase(schemamodel.Table{Schema: "s"},

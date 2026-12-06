@@ -181,7 +181,7 @@ own measurement conditions.
 | [A backslash on a `NO_BACKSLASH_ESCAPES` session](#a-backslash-on-a-no_backslash_escapes-session) | writes a literal for the session that runs it, so the server stores the declared value | stores four backslashes where the declaration holds one |
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
-| [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that keeps fewer digits after the point while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
+| [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
 
 ## A `--config` selection naming more than one file
 
@@ -1594,7 +1594,8 @@ limits `schema apply` and `schema diff` to it, and on the native surface `ptah
 schema compare`, `ptah schema drift`, `ptah migrations generate` and `ptah
 migrations plan` too. A document that declares another database, or puts a table,
 view, routine, sequence or trigger in one, is refused by name before anything is
-planned.
+planned. On MySQL and MariaDB so is a grant or a revoke on another database or
+on one of its objects: the read of one database reads no grant there.
 
 Measured on 2026-09-28 against MySQL 8.4.11, with the URL naming `app`:
 
@@ -2479,16 +2480,23 @@ says. The strict session refuses `VARCHAR(20000)` in a `utf8mb4` table with erro
 
 **Type.** Divergence: a defect not copied
 
-**Current boundary.** A decimal with a lower scale or declared as an integer, or
-a temporal type with a lower fractional-second precision, keeps fewer digits after
-the point, and the server rounds or cuts each stored value without an error.
-`ptah-compat schema apply` and `schema plan new` count the rows whose value the
-server's `CAST` to the declared type changes, and refuse while any row would. The
-refusal names each column, both types and the count, and the table is unchanged.
-An empty table, and values whose extra digits are zero, plan as usual.
+**Current boundary.** A decimal with a lower scale or declared as an integer, a
+temporal type with a lower fractional-second precision, a number declared as a
+floating-point type with fewer significant digits, a float declared as a decimal or
+an integer, a timestamp declared as a date, and on the PostgreSQL family and
+ClickHouse an array of these, and on ClickHouse a Map or a Tuple of them, keeps
+less of a value, and the server rounds or cuts each stored value
+without an error. `ptah-compat schema apply` and `schema plan new` count the rows
+whose value the server's `CAST` to the declared type changes, read back in the held
+type for a change to or from a float, to a date, of an array, or inside a Map or a
+Tuple, and refuse while any row would.
+
+The refusal names each column, both types and the count, and the table is
+unchanged. An empty table, and values whose extra digits are zero, plan as usual.
 
 A `.plan.hcl` records no such change, so `schema apply --plan` reads them from the
-`--to` state and counts the rows before it runs.
+`--to` state and from the plan's own statements, and counts the rows before it runs.
+A plan another tool wrote is read the same way.
 
 `migrate apply` and `migrate down` read the rows only where the file asks them to.
 Each generated direction that converts such a column carries a
@@ -2570,6 +2578,39 @@ to keep; exclude the whole table or database instead.
 
 **Evidence.** `integration/excludedschema/blocked_removal_e2e_test.go` and
 `integration/excludedschema/mysql_e2e_test.go`
+
+## A MariaDB system-versioned table
+
+**Type.** Deliberate divergence
+
+**Current boundary.** Ptah does not model MariaDB system versioning. A read of
+a database that holds a table created `WITH SYSTEM VERSIONING` refuses that
+table by name, so `schema inspect`, `schema diff` and `schema apply` exit `1`
+before anything is planned. `PTAH_ATLAS_STRICT_COMPAT=1` does not change this.
+A run that leaves the table out with `--exclude` reads the rest of the database,
+and the table keeps its rows and its history.
+
+Measured on 2026-12-05 against MariaDB 12.3.4, with the URL naming `app`, which
+holds the system-versioned table `sv` with one row and the base table `plain`.
+The file declares `plain` and `sv` as `CREATE TABLE` statements:
+
+| Command | Pinned community binary v1.4.0 | `ptah-compat` |
+| --- | --- | --- |
+| `schema inspect` | exit `0`, describes `plain` alone | exit `1`, `table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude` |
+| `schema apply --dry-run` with the file | exit `0`, plans `CREATE TABLE sv` | exit `1`, the same refusal |
+| `schema apply --auto-approve` with the file | exit `1`, `Error 1050 (42S01): Table 'sv' already exists` | exit `1`, the same refusal |
+| `schema inspect --exclude sv` | not run | exit `0`, describes `plain` |
+
+The binary leaves the table out of what it reads without a word. A description
+it writes lacks the table, so a database built from that description lacks the
+table and its history, and a plan for a file that declares the table creates
+it again and fails at apply. Refusing by name costs the run that keeps the
+table; `--exclude` restores the rest of it. No variable restores the silent
+omission, because the omission loses a table the database holds.
+
+**Evidence.** `integration/mariadb_system_versioned_table_e2e_test.go`
+
+**Tracking.** [`stokaro/ptah#6680`](https://github.com/stokaro/ptah/issues/6680)
 
 ## Not on this page
 

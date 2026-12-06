@@ -198,7 +198,7 @@ table "c" {
 // keepsTheSpace is the end of every trailing-space refusal: where the binary
 // character set counts, which keeps the space.
 const keepsTheSpace = `, or name the binary character set on the column or its table; ` +
-	`a binary schema default does not count (stokaro/ptah#6665)`
+	`a binary schema default does not count, as a table that exists keeps its own character set`
 
 // TestEnumTrailingSpaceE2E_FailurePath declares 'ok ' beside the column the
 // server built from ENUM('happy', ' sad', 'ok ') and holds as
@@ -236,9 +236,9 @@ func TestEnumTrailingSpaceE2E_FailurePath(t *testing.T) {
 			table: func(schema string) string { return schema + ".c" },
 		},
 		{
-			// A plan does not change the default of an existing schema
-			// (stokaro/ptah#6665), so the column keeps its table's utf8mb4
-			// and the server removes the space.
+			// The table exists, and a table keeps its own character set
+			// when its schema's default changes, so the column keeps its
+			// table's utf8mb4 and the server removes the space.
 			name: "HCL in a binary schema", file: "schema.hcl",
 			document: func(schema string) string {
 				return strings.Replace(enumTrailingSpaceHCLDocument(schema, `"happy", " sad", "ok "`),

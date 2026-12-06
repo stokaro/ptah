@@ -76,7 +76,7 @@ func ValidateRoutineDefinerReplacements(
 		// with no DROP, so nothing is replaced. The targets with the
 		// capability are the MySQL family, whose plan decides this with
 		// mysqlroutine.RunsLanguage.
-		if !mysqlroutine.RunsLanguage(desired.Language) {
+		if !mysqlroutine.RunsLanguage(desired.Language, externalRoutineLanguages.Get(dialect)) {
 			continue
 		}
 		if !strings.EqualFold(current.Security, "DEFINER") || desired.Security != "DEFINER" {

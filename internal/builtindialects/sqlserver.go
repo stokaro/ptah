@@ -182,13 +182,27 @@ END`,
 		// family, datetime2 for datetime and smalldatetime. A conversion removing
 		// an offset is checked separately by counting non-NULL values, since
 		// retaining the clock time does not retain its source offset.
+		//
+		// Measured on SQL Server 2025, a decimal under float or real and an
+		// integer under real are stored as the nearest float, 1234567890.123456789
+		// reading back 1234567890.123456717 under float, and a datetime2 under
+		// date keeps its date. A round trip reads the value back in the type the
+		// column holds; an integer and money are read back as a decimal wide
+		// enough for the float, since a BIGINT or money cast from a float above
+		// its range fails with an overflow.
 		Rounding: descriptor.Rounding{
-			Decimal:  "{column} <> CAST({column} AS {type})",
-			Temporal: "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			Decimal:   "{column} <> CAST({column} AS {type})",
+			Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			RoundTrip: "CAST({column} AS {held}) <> CAST(CAST({column} AS {type}) AS {held})",
 			Domains: map[string]string{
 				"datetime2": "datetime2(7)", "datetimeoffset": "datetimeoffset(7)", "time": "time(7)",
 				"datetime": "datetime2(7)", "smalldatetime": "datetime2(7)",
+				"decimal": "decimal{args}", "numeric": "numeric{args}", "money": "decimal(19,4)", "smallmoney": "decimal(10,4)",
+				"tinyint": "decimal(38,0)", "smallint": "decimal(38,0)", "int": "decimal(38,0)", "bigint": "decimal(38,0)",
 			},
+			// Measured on SQL Server 2025, dec(8,1) stores decimal(8,1), double
+			// precision float(53) and integer int.
+			Synonyms: map[string]string{"dec": "decimal", "double precision": "float", "integer": "int"},
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so
@@ -310,6 +324,25 @@ END`,
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVE TRANSACTION", Rollback: "ROLLBACK TRANSACTION"},
+		// SQL Server has no LOCK TABLE. Measured on SQL Server 2025 with
+		// READ_COMMITTED_SNAPSHOT off: TABLOCK with HOLDLOCK takes a shared
+		// lock on the table, held to the end of the transaction, even where
+		// the SELECT reads no row; an INSERT waits (1222 under LOCK_TIMEOUT),
+		// a SELECT reads, and ALTER COLUMN in the same transaction runs over
+		// it. A second run takes the same shared lock, so two runs that
+		// convert a column of one table each wait for the other's lock, and
+		// the server ends one as a deadlock victim (1205). No table hint keeps
+		// a second holder out and lets readers in: UPDLOCK or TABLOCKX with
+		// TABLOCK takes an exclusive lock that keeps readers out too, and
+		// UPDLOCK alone locks rows and lets an INSERT in. So the lock first
+		// takes an exclusive application lock the transaction owns, which only
+		// another run asks for: a second run waits there, before its shared
+		// lock, until the first commits. The resource names the database, not
+		// the table, so a table name needs no quoting inside a string literal.
+		ScanLock: descriptor.ScanLock{Table: "DECLARE @granted int; " +
+			"EXEC @granted = sys.sp_getapplock @Resource = N'ptah value scan', @LockMode = N'Exclusive', @LockOwner = N'Transaction'; " +
+			"IF @granted < 0 THROW 51000, N'the value scan lock was not granted', 1; " +
+			"SELECT TOP (1) 1 FROM {table} WITH (TABLOCK, HOLDLOCK)"},
 	}
 }
 

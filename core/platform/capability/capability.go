@@ -1039,6 +1039,17 @@ const (
 	// the server can grant it (stokaro/ptah#916 item 3).
 	ShowRoutinePrivilege Capability = "show_routine_privilege"
 
+	// ExternalRoutineLanguages marks a server that stores a routine written in
+	// a language other than SQL, one of the ExternalLanguages of the dialect's
+	// routine grammar: `CREATE FUNCTION f(x INT) RETURNS INT DETERMINISTIC
+	// LANGUAGE JAVASCRIPT AS 'return x + 1'`. Measured on MySQL 8.4.0, 8.4.11,
+	// 8.4.13 and 26.10.0, which store the routine and report JAVASCRIPT in
+	// information_schema.ROUTINES; 8.0.46 refuses the LANGUAGE clause with
+	// Error 1064. A target without it refuses such a routine before the plan
+	// runs, rather than failing partway through an apply that commits each
+	// statement on its own.
+	ExternalRoutineLanguages Capability = "external_routine_languages"
+
 	// RenameColumnClause marks support for renaming a column in place with
 	// ALTER TABLE ... RENAME COLUMN <old> TO <new>.
 	//
@@ -2318,6 +2329,10 @@ var registry = map[Capability]spec{
 	ShowRoutinePrivilege: {
 		doc: "routine metadata requires the global SHOW_ROUTINE privilege (MySQL 8.0.20+)",
 	},
+	ExternalRoutineLanguages: {
+		doc:      "a routine may be written in a language other than SQL, JavaScript on MySQL (8.4+)",
+		requires: []Capability{Functions},
+	},
 	RenameColumnClause: {
 		doc: "ALTER TABLE ... RENAME COLUMN renames a column in place (SQLite 3.25+)",
 	},
@@ -2872,6 +2887,7 @@ func buildMySQL84() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            true,
+		ExternalRoutineLanguages:        true,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
@@ -2992,6 +3008,9 @@ func buildMySQL8019() Capabilities {
 		With(ForeignKeysRequireIndexedReference, true).
 		// SHOW_ROUTINE arrived in 8.0.20, one patch above this arm.
 		With(ShowRoutinePrivilege, false).
+		// 8.0.46 refuses LANGUAGE JAVASCRIPT with Error 1064, and every 8.0
+		// arm derives from this one; 8.4.0 stores the routine.
+		With(ExternalRoutineLanguages, false).
 		// A column placed before existing ones became instant in 8.0.29;
 		// [MySQL8029] restores the key for the arm that has it.
 		With(InstantAddColumnAnyPosition, false)
@@ -3205,6 +3224,7 @@ func buildMariaDB1011() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: true,
@@ -3452,6 +3472,7 @@ func buildPostgres16() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
@@ -3848,6 +3869,7 @@ func buildClickHouse24() Capabilities {
 		StoredNullSafeComparison:        false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     false,
 		CatalogCheckConstraintTableName: false,
@@ -4117,6 +4139,7 @@ func buildSQLite3() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
@@ -4457,6 +4480,7 @@ func buildSQLServer2022() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              false,
 		RenameTable:                     false,
 		CatalogCheckConstraintTableName: false,
@@ -5110,6 +5134,7 @@ func buildOracle23() Capabilities {
 		StoredNullSafeComparison:        true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
+		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,

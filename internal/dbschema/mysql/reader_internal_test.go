@@ -425,7 +425,7 @@ func TestReadFunctionsCarriesReplacementOwnershipFacts(t *testing.T) {
 	db := functionOwnershipDB(c)
 	reader := NewMySQLReader(db.SQL, "app")
 
-	read, err := reader.readFunctions(t.Context(), "app")
+	read, err := reader.readFunctions(t.Context(), "mysql", "app")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.functions, qt.HasLen, 1)
@@ -449,10 +449,11 @@ func functionOwnershipDB(c *qt.C) *dbtest.DB {
 					"ROUTINE_NAME", "DTD_IDENTIFIER", "IS_DETERMINISTIC",
 					"SQL_DATA_ACCESS", "SECURITY_TYPE", "DEFINER", "CURRENT_USER()",
 					"ROUTINE_DEFINITION", "ROUTINE_COMMENT", "ROUTINE_TYPE", "SQL_MODE", "@@SESSION.sql_mode",
+					"EXTERNAL_LANGUAGE",
 				},
 				Rows: [][]driver.Value{{
 					"f", "int", "YES", "NO SQL", "DEFINER", "owner_a@%",
-					"migrator_a@%", "RETURN 1", "owned function", "FUNCTION", "", "",
+					"migrator_a@%", "RETURN 1", "owned function", "FUNCTION", "", "", "SQL",
 				}},
 			}, nil
 		default:

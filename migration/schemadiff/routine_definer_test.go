@@ -96,6 +96,28 @@ func TestCompareWithDatabaseInfoRefusesAForeignDefinerReplacement(t *testing.T) 
 	}
 }
 
+// TestCompareWithDatabaseInfoRefusesAForeignDefinerJavaScriptReplacement
+// replaces a definer function written in JavaScript on MySQL, which runs it,
+// so the replacement drops it and creates it as the connected account. A
+// routine whose definer is another account is refused, as one in SQL is.
+// Checked as a routine in a language MySQL does not run, it was replaced with
+// no refusal.
+func TestCompareWithDatabaseInfoRefusesAForeignDefinerJavaScriptReplacement(t *testing.T) {
+	c := qt.New(t)
+	desired := mysqlDefinerDesired("return 2;", "DEFINER")
+	desired.Functions[0].Language = "javascript"
+	current := mysqlDefinerCurrent("return 1;", "DEFINER", "owner_a@%", "migrator_a@%")
+	current.Functions[0].Language = "javascript"
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(
+		t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()),
+	)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace.*function "f".*definer "owner_a@%".*`)
+	c.Assert(diff, qt.IsNil)
+}
+
 // TestCompareWithDatabaseInfoNamesTheKindOfARefusedReplacement replaces a
 // definer procedure whose definer is another account. The refusal calls it a
 // procedure, which is what the operator declared and what the server holds.

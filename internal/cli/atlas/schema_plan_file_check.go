@@ -120,9 +120,11 @@ func verifyAtlasSchemaPlanFile(
 	// checked; an HCL plan only when its recorded fingerprint is one Ptah can
 	// recompute, and the replay below covers the rest either way.
 	if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
-		if err := atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, runtime); err != nil {
+		verified, err := atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, runtime)
+		if err != nil {
 			return verifiedAtlasSchemaPlan{}, err
 		}
+		plan = verified
 	}
 
 	// Use the saved units and their owner requirements throughout rehearsal.

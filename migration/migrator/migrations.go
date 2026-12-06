@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
@@ -1597,7 +1598,18 @@ func (e *StatementObservationError) Unwrap() error {
 // executeSQLOn uses the selected execution handle. Native providers expose
 // receipts rather than database/sql results; transaction and dry-run executors
 // must remain selected for both SQL-backed and native connections.
+//
+// A statement that converts a column a value-loss check of the running
+// migration names runs under the table lock the guard ctx carries, after the
+// check is evaluated again; see [valueLossGuard.run].
 func executeSQLOn(ctx context.Context, conn *dbschema.DatabaseConnection, sql string, args ...any) error {
+	if guard := valueLossGuardFrom(ctx); guard != nil {
+		if checks := guard.converting(sql); len(checks) > 0 {
+			return guard.run(ctx, conn, checks, func(exec catalog.SchemaExecutor) error {
+				return exec.ExecuteSQL(ctx, sql, args...)
+			})
+		}
+	}
 	return conn.Writer().ExecuteSQL(ctx, sql, args...)
 }
 

@@ -35,7 +35,7 @@ func (s *blockSizeServer) answer(query string, _ []driver.NamedValue) (dbtest.Qu
 		return dbtest.QueryResult{Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{"app"}}}, nil
 	case strings.TrimSpace(query) == "SELECT VERSION()":
 		return dbtest.QueryResult{Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{dbtest.MariaDBVersion}}}, nil
-	case strings.Contains(query, "TABLE_TYPE = 'BASE TABLE'"):
+	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		return dbtest.QueryResult{
 			Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"},
 			Rows: [][]driver.Value{
