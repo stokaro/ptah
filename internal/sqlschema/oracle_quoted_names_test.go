@@ -67,6 +67,15 @@ CREATE INDEX ix_été ON été (σς);
 			indexed: []string{"ΣΣ"},
 		},
 		{
+			name:    "bare names holding a number sign or a dollar sign",
+			dialect: "oracle",
+			sql: `CREATE TABLE a#b (c# NUMBER(10), d$e# NUMBER(10));
+CREATE INDEX ix#1 ON a#b (c#);
+`,
+			want:    map[string][]string{"a#b": {"c#", "d$e#"}},
+			indexed: []string{"c#"},
+		},
+		{
 			name:    "a quoted name with non-ASCII letters keeps its case",
 			dialect: "oracle",
 			sql:     `CREATE TABLE "été" ("ıd" NUMBER(10));` + "\n",
@@ -106,13 +115,41 @@ CREATE INDEX ix_été ON été (σς);
 // stores as one. `été` written bare is stored as ÉTÉ, which `"ÉTÉ"` names too,
 // and Oracle refuses the view with ORA-00955.
 func TestRead_OracleQuotedNames_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	sql := `CREATE TABLE été (x NUMBER);
+	tests := []struct {
+		name    string
+		sql     string
+		wantErr string
+	}{
+		{
+			name: "a bare non-ASCII name beside its stored spelling",
+			sql: `CREATE TABLE été (x NUMBER);
 CREATE VIEW "ÉTÉ" AS SELECT 1 AS x FROM dual;
-`
+`,
+			wantErr: `(?s).*view "ÉTÉ" in the default schema takes the name of table "ÉTÉ".*`,
+		},
+		{
+			// Oracle Free 23.26.4 answers ORA-00955 for the view.
+			name: "a bare name with a number sign beside its stored spelling",
+			sql: `CREATE TABLE a#b (x NUMBER);
+CREATE VIEW "A#B" AS SELECT 1 AS x FROM dual;
+`,
+			wantErr: `(?s).*view "A#B" in the default schema takes the name of table "a#b".*`,
+		},
+		{
+			// Oracle Free 23.26.4 answers ORA-00911 for #g.
+			name:    "a number sign first",
+			sql:     "CREATE TABLE #g (x NUMBER);\n",
+			wantErr: `(?s).*expected table name: expected identifier, got Operator.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	database, _, err := sqlschema.Read([]byte(sql), "oracle")
+			database, _, err := sqlschema.Read([]byte(test.sql), "oracle")
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*view "ÉTÉ" in the default schema takes the name of table "ÉTÉ".*`)
-	c.Assert(database.Tables, qt.HasLen, 0)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(database.Tables, qt.HasLen, 0)
+		})
+	}
 }

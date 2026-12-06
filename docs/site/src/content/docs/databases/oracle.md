@@ -70,7 +70,8 @@ both sides instead, so the two still agree.
 
 A plain name is written bare. It starts with a letter, and after that it may
 hold digits, the underscore, `$` and `#`, as Oracle allows, so `a$b` is
-written bare and stored as `A$B`. A name that starts with any other character,
+written bare and stored as `A$B`. A SQL schema file may write such a name bare
+too: `CREATE TABLE a#b` declares the table stored as `A#B`. A name that starts with any other character,
 such as `_a`, is written quoted, since Oracle refuses it bare with ORA-00911.
 
 Oracle folds every letter of an unquoted name, not only ASCII ones. In an
