@@ -233,16 +233,17 @@ no ClickHouse driver and writes no scan, so the strict profile refuses the varia
 ## `PTAH_ALLOW_VALUE_ROUNDING`
 
 By default, `ptah-compat schema apply` and `schema plan new` read each column whose
-type change rounds or cuts its values, such as a decimal with a lower scale, a
-temporal type with a lower fractional-second precision, a decimal under a
-floating-point type, a float under a decimal or an integer, or a timestamp under a
-date, and refuse the plan while a row holds a value the server would round or cut.
+type change rounds, cuts or replaces its values, such as a decimal with a lower
+scale, a temporal type with a lower fractional-second precision, a decimal under a
+floating-point type, a float under a decimal or an integer, a timestamp under a
+date or a time of day, or an integer under a narrower one, and refuse the plan while
+a row holds a value the server would change.
 `schema apply --plan` reads them from the `--to` state for a `.plan.hcl` file, which
 records none. The refusal names each column and this variable. An empty table, and
 values whose extra digits are zero, plan as usual.
 
 Set it to `1` and the plan reads no rows. The run warns once for each column, and the
-server rounds or cuts each value to what the new type keeps. See
+server converts each value to what the new type keeps. See
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 
 `ptah-compat migrate apply` and `ptah-compat migrate down` evaluate the

@@ -766,7 +766,8 @@ ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1);
 The assertion compares the server's own `CAST` with the stored value. For a change
 to or from a float, to a date, or of an array, it reads the converted value back in
 the type the column holds, and the comment names what the change takes: fewer
-digits after the point, fewer significant digits or the time of day. With
+digits after the point, fewer significant digits, the time of day, the date, or a
+value outside the range of the new type. With
 `--replay`, generation scans forward conversions on the dev database the directory
 was replayed on, which holds only the rows the migrations insert. Each direction's
 check reads the database the file runs on.
@@ -775,9 +776,9 @@ written after the file was generated stops the migration with nothing applied:
 
 ```text
 error: pre-migration check prices.amount for migration 1795620874 was not satisfied:
-the migration converts a column to a type that keeps fewer digits or no time of day
-while the table holds a value the server would round or cut without an error; store
-values the new type keeps, or ask for the change with --allow-value-rounding
+the migration converts a column to a type that would change a value the table
+holds, which the server rounds, cuts or replaces without an error; store values the
+new type keeps, or ask for the change with --allow-value-rounding
 (assert: SELECT CASE WHEN EXISTS ...)
 ```
 

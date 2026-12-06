@@ -23,12 +23,14 @@
 package roundingscan
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -412,7 +414,7 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if loss.Kind == typechange.LossTimeZone {
+	if countsEveryValue(loss) {
 		if loss.Array {
 			return strings.ReplaceAll(condition, descriptor.RoundingColumn, quotedColumn), nil
 		}
@@ -437,14 +439,22 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 	return strings.NewReplacer(replacements...).Replace(condition), nil
 }
 
+// countsEveryValue reports a loss that takes something from every value it
+// converts: a removed time zone or offset, and a removed date. No comparison
+// of the converted value can tell such a value apart from one that kept it,
+// so every non-NULL value counts.
+func countsEveryValue(loss typechange.Loss) bool {
+	return loss.Kind == typechange.LossTimeZone || loss.Kind == typechange.LossDate
+}
+
 // template is the condition rules state for what a change takes from a value.
 // An array is read only where rules state a condition for arrays: one that
-// removes a zone counts the rows that condition holds for, and any other is
-// read element by element through the round trip. A removed zone counts every
-// non-NULL value, on an engine that reads temporal values at all. A change
-// inside a composite is read through the round trip where rules list the
-// composite ([descriptor.Rounding.Composites]), and not at all where they do
-// not.
+// removes a zone or a date counts the rows that condition holds for, and any
+// other is read element by element through the round trip. A removed zone or
+// date counts every non-NULL value, on an engine that reads temporal values at
+// all. A change inside a composite is read through the round trip where rules
+// list the composite ([descriptor.Rounding.Composites]), and not at all where
+// they do not.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
 	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
@@ -453,10 +463,10 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return rules.RoundTrip
 	case loss.Array && rules.Arrays == "":
 		return ""
-	case loss.Array && loss.Kind == typechange.LossTimeZone:
+	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
 	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
-		loss.Kind == typechange.LossFixedPoint:
+		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -497,6 +507,9 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
+	if key == "float" && doublePrecisionFloat(args) {
+		key = "double"
+	}
 	if spelling, ok := rules.CastTypes[key+" unsigned"]; ok && hasWord(rest, "unsigned") {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args), nil
 	}
@@ -506,14 +519,27 @@ func CastType(rules descriptor.Rounding, typ string) (string, error) {
 	return typ, nil
 }
 
+// doublePrecisionFloat reports the arguments of FLOAT(p) with p from 25 to 53,
+// which SQL's grammar and every engine that takes the spelling store as the
+// 53-bit float: a CAST lists it as the rules list a double. MariaDB's CAST takes
+// no FLOAT(p), and a cast to FLOAT keeps 24 bits, so 12345678.125 under
+// FLOAT(30) would read as 12345678 although MySQL and MariaDB keep it.
+func doublePrecisionFloat(args string) bool {
+	inner, found := strings.CutPrefix(strings.TrimSpace(args), "(")
+	if !found {
+		return false
+	}
+	bits, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(inner, ")")))
+	return err == nil && bits > 24 && bits <= 53
+}
+
 // domain is the type a condition compares typ in, for a type the grammar took:
 // the domain of the type a wrapper [descriptor.Rounding.Wrappers] lists holds,
 // the spelling [descriptor.Rounding.Domains] lists for its name, with {args}
 // standing for what its parentheses hold, or the type with its parenthesized
 // lists taken out. An array compares in the array of its element's domain
-// ([elementDomain]). A composite the rules list compares in itself: the server
-// compares it element by element in the type it holds, and the domain of an
-// element such as FixedString(8) would lose the length the element needs.
+// ([elementDomain]). A composite the rules list compares in the composite of
+// its members' domains ([memberDomain]).
 func domain(rules descriptor.Rounding, typ string) string {
 	if element, isArray := strings.CutSuffix(typ, "[]"); isArray {
 		return elementDomain(rules, strings.TrimSpace(element)) + "[]"
@@ -521,13 +547,16 @@ func domain(rules descriptor.Rounding, typ string) string {
 	if name, element, isArray := arrayOf(typ); isArray {
 		return name + "(" + elementDomain(rules, element) + ")"
 	}
-	if _, _, listed := compositeOf(rules, typ); listed {
-		return typ
+	if name, elements, listed := compositeOf(rules, typ); listed {
+		return compositeDomain(rules, name, elements)
 	}
 	name, args, rest := splitType(typ)
 	key := strings.ToLower(name)
 	if slices.Contains(rules.Wrappers, key) && args != "" && strings.TrimSpace(rest) == "" {
 		return domain(rules, strings.TrimSpace(args[1:len(args)-1]))
+	}
+	if key == "float" && doublePrecisionFloat(args) {
+		key = "double"
 	}
 	if spelling, ok := rules.Domains[key]; ok {
 		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
@@ -550,6 +579,40 @@ func elementDomain(rules descriptor.Rounding, typ string) string {
 	return domain(rules, typ)
 }
 
+// compositeDomain is the composite name of elements compares in: each element
+// keeps its name and compares in its [memberDomain].
+func compositeDomain(rules descriptor.Rounding, name string, elements []typechange.Element) string {
+	members := make([]string, len(elements))
+	for i, element := range elements {
+		members[i] = strings.TrimSpace(element.Name + " " + memberDomain(rules, element.Type))
+	}
+	return name + "(" + strings.Join(members, ", ") + ")"
+}
+
+// memberDomain is the domain a member of a composite compares in. The server
+// compares a composite member by member in the types it holds, so a member
+// keeps its type, its wrappers and its arguments, as FixedString(8) needs its
+// length, except that a name the rules list a domain for
+// ([descriptor.Rounding.Domains]) is that domain: an Int32 member read back as
+// an Int32 would read -5 stored as 18446744073709551611 under UInt64 as -5.
+func memberDomain(rules descriptor.Rounding, typ string) string {
+	if name, element, isArray := arrayOf(typ); isArray {
+		return name + "(" + memberDomain(rules, element) + ")"
+	}
+	if name, elements, listed := compositeOf(rules, typ); listed {
+		return compositeDomain(rules, name, elements)
+	}
+	name, args, rest := splitType(typ)
+	key := strings.ToLower(name)
+	if slices.Contains(rules.Wrappers, key) && args != "" && strings.TrimSpace(rest) == "" {
+		return name + "(" + memberDomain(rules, strings.TrimSpace(args[1:len(args)-1])) + ")"
+	}
+	if spelling, ok := rules.Domains[key]; ok {
+		return strings.ReplaceAll(spelling, descriptor.RoundingArguments, args)
+	}
+	return typ
+}
+
 // compositeOf reads typ as a composite the rules list
 // ([descriptor.Rounding.Composites]), with nothing wrapping it: its name as
 // written and its elements.
@@ -563,15 +626,24 @@ func compositeOf(rules descriptor.Rounding, typ string) (string, []typechange.El
 }
 
 // arrayOf reads typ as ClickHouse spells an array, Array(Decimal(8, 3)): it
-// returns the name as written and the element type. The bracket spelling of
-// the PostgreSQL family, numeric(8,3)[], is read where the callers cut the
-// brackets. typechange reads the same two spellings as an array.
+// returns the name as written and the element type. ClickHouse's Nested(a
+// Decimal(8, 3)) is read as the Array(Tuple(a Decimal(8, 3))) it holds, which a
+// CAST from and to the column takes. The bracket spelling of the PostgreSQL
+// family, numeric(8,3)[], is read where the callers cut the brackets.
+// typechange reads the same spellings as an array.
 func arrayOf(typ string) (name, element string, isArray bool) {
 	name, args, rest := splitType(typ)
-	if !strings.EqualFold(name, "array") || args == "" || strings.TrimSpace(rest) != "" {
+	if args == "" || strings.TrimSpace(rest) != "" {
 		return "", "", false
 	}
-	return name, strings.TrimSpace(args[1 : len(args)-1]), true
+	switch {
+	case strings.EqualFold(name, "array"):
+		return name, strings.TrimSpace(args[1 : len(args)-1]), true
+	case strings.EqualFold(name, "nested"):
+		return "Array", "Tuple" + args, true
+	default:
+		return "", "", false
+	}
 }
 
 // splitType parts typ into its name, what its parentheses hold with them, and
@@ -692,7 +764,11 @@ func unreadConversions(changes []Change, request string) error {
 			Table: change.Table, Column: change.Column,
 			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
 		})
-		described = append(described, fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType))
+		line := fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType)
+		if reason := typechange.UnreadReason(change.HeldType, change.DeclaredType); reason != "" {
+			line += " (" + reason + ")"
+		}
+		described = append(described, line)
 	}
 	if len(refused) == 0 {
 		return nil
@@ -703,8 +779,9 @@ func unreadConversions(changes []Change, request string) error {
 	}
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
 		"refusing a type change from or to a type Ptah reads no values of: %s. One of the two types holds "+
-			"numbers or times, so Ptah cannot tell whether a row holds a value the server would round or cut "+
-			"without an error. %s", strings.Join(described, "; "), how)}
+			"numbers or times, and the other has no rule of Ptah's or is a domain whose base type neither the "+
+			"database nor the declared schema holds, so Ptah cannot tell whether a row holds a value the server "+
+			"would round or cut without an error. %s", strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.
@@ -859,7 +936,7 @@ func refusedValue(change Change, rows int64, unconvertible string) planrefusal.R
 func refusal(dialect string, refused []planrefusal.RoundedValue, request string) error {
 	described := make([]string, len(refused))
 	rounding := false
-	dropsZone := false
+	keep := ""
 	losses := make(map[string]bool)
 	for i, value := range refused {
 		change := Change{Table: value.Table, Column: value.Column, HeldType: value.HeldType, DeclaredType: value.DeclaredType}
@@ -876,15 +953,15 @@ func refusal(dialect string, refused []planrefusal.RoundedValue, request string)
 		if value.Rows == 1 {
 			noun = "row holds a value"
 		}
-		dropsZone = dropsZone || words.Zone
+		keep = cmp.Or(keep, words.Keep)
 		described[i] = fmt.Sprintf("%s from %s to %s, where %d %s %s", name, value.HeldType, value.DeclaredType, value.Rows, noun, words.Values)
 	}
 	how := "store values the new type keeps"
 	if rounding && request != "" {
 		how += ", or ask for the change with " + request
 	}
-	if dropsZone {
-		how = "keep a zoned type or explicitly convert the values in a reviewed migration"
+	if keep != "" {
+		how = keep + " or explicitly convert the values in a reviewed migration"
 		if request != "" {
 			how += ", or ask for the change with " + request
 		}
@@ -912,6 +989,10 @@ type Wording struct {
 	Refused string
 	// Zone reports a removed time zone or offset.
 	Zone bool
+	// Keep is the type a refusal asks to keep, for a change that takes
+	// something from every non-NULL value, where no value the new type keeps
+	// can be stored instead: "keep a zoned type". Empty for any other change.
+	Keep string
 }
 
 // WordingOf is how a message names what change takes from a value on dialect
@@ -930,7 +1011,7 @@ func WordingOf(dialect string, change Change) Wording {
 		return Wording{
 			Loss: "removes a time zone or offset", Values: "whose time zone or offset the new type removes",
 			Result: "removes the zone or offset from every non-NULL value", Refused: "the column holds a non-NULL value",
-			Zone: true,
+			Zone: true, Keep: "keep a zoned type",
 		}
 	case typechange.LossSignificantDigits:
 		return Wording{
@@ -945,6 +1026,19 @@ func WordingOf(dialect string, change Change) Wording {
 			Values:  "with a time of day other than midnight, which the server removes without an error",
 			Result:  "removes the time of day from each value",
 			Refused: "a row holds a time of day other than midnight",
+		}
+	case typechange.LossDate:
+		return Wording{
+			Loss: "removes the date", Values: "whose date the new type removes",
+			Result: "removes the date from every non-NULL value", Refused: "the column holds a non-NULL value",
+			Keep: "keep a type that holds the date",
+		}
+	case typechange.LossRange:
+		return Wording{
+			Loss:    "holds fewer values than the type the column holds",
+			Values:  "outside the range of the new type, which the server stores as another value without an error",
+			Result:  "stores each value outside the range of the new type as another value",
+			Refused: "a row holds a value outside the range of the new type",
 		}
 	default:
 		return Wording{

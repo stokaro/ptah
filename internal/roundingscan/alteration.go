@@ -3,6 +3,7 @@ package roundingscan
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlserverbatch"
+	"ptah.run/internal/tableref"
 )
 
 // conversions lists the column type conversions statement makes, in source
@@ -94,8 +96,8 @@ func readAlteration(dialect, statement string) (alteration, bool) {
 	switch {
 	case keyword(tokens, i) == "nowait":
 		i++
-	case keyword(tokens, i) == "wait" && isNumber(tokens, i+1):
-		i += 2
+	case keyword(tokens, i) == "wait" && numberEnd(tokens, i+1) > i+1:
+		i = numberEnd(tokens, i+1)
 	}
 	return alteration{table: table, operations: splitOperations(tokens[min(i, len(tokens)):])}, true
 }
@@ -164,6 +166,47 @@ func ifNotExists(tokens []lexer.Token, i int) bool {
 var addedObjects = []string{
 	"constraint", "index", "key", "primary", "unique", "foreign", "check", "fulltext", "spatial", "partition",
 	"projection", "statistics", "period", "system", "exclude",
+}
+
+// domainClauses are the words that end the type of a CREATE DOMAIN.
+var domainClauses = []string{"collate", "default", "constraint", "not", "null", "check"}
+
+// createdDomain reads statement as CREATE DOMAIN: the domain's name, with the
+// schema where the statement writes one, and its base type as written.
+func createdDomain(dialect, statement string) (tableref.Ref, string, bool) {
+	tokens := words(dialect, statement)
+	if keyword(tokens, 0) != "create" || keyword(tokens, 1) != "domain" {
+		return tableref.Ref{}, "", false
+	}
+	end := nameEnd(dialect, tokens, 2)
+	ref, placed := writtenTable(dialect, statementText(statement, tokens, 2, end))
+	if end == 2 || !placed {
+		return tableref.Ref{}, "", false
+	}
+	if keyword(tokens, end) == "as" {
+		end++
+	}
+	start, depth := end, 0
+	for ; end < len(tokens); end++ {
+		switch {
+		case operator(tokens, end, "(") || tokens[end].Value == "(":
+			depth++
+		case operator(tokens, end, ")") || tokens[end].Value == ")":
+			depth--
+		case depth == 0 && (slices.Contains(domainClauses, keyword(tokens, end)) || tokens[end].Value == ";"):
+			return ref, statementText(statement, tokens, start, end), end > start
+		}
+	}
+	return ref, statementText(statement, tokens, start, end), end > start
+}
+
+// statementText is the text of statement that tokens[from:to] span, and empty
+// where they span none.
+func statementText(statement string, tokens []lexer.Token, from, to int) string {
+	if from >= to || to > len(tokens) {
+		return ""
+	}
+	return statement[tokens[from].Start:tokens[to-1].End]
 }
 
 // createdTable is the table a CREATE [modifiers] TABLE [IF NOT EXISTS] name
@@ -391,6 +434,26 @@ func sized(tokens []lexer.Token, i int) bool {
 }
 
 // isNumber reports whether the token at i is an unsigned integer.
+// numericLiteral is a number as MariaDB spells one: digits with a point, an
+// exponent or both, or 0x and hexadecimal digits. MariaDB takes each after
+// WAIT: measured on 12.3, WAIT 1.5, WAIT 0x5, WAIT 1e1 and WAIT .5 run the
+// operations after them.
+var numericLiteral = regexp.MustCompile(`^(?:(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|0[xX][0-9a-fA-F]+)$`)
+
+// numberEnd is the index past the longest numeric literal ([numericLiteral])
+// that begins at i, and i where none does. The lexer reads 0x5 and .5 as two
+// tokens, so the literal is read from tokens with nothing between them.
+func numberEnd(tokens []lexer.Token, i int) int {
+	end, text := i, ""
+	for k := i; k < len(tokens) && (k == i || tokens[k].Start == tokens[k-1].End); k++ {
+		text += tokens[k].Value
+		if numericLiteral.MatchString(text) {
+			end = k + 1
+		}
+	}
+	return end
+}
+
 func isNumber(tokens []lexer.Token, i int) bool {
 	return i < len(tokens) && tokens[i].Value != "" && strings.Trim(tokens[i].Value, "0123456789") == ""
 }

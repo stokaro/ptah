@@ -31,6 +31,8 @@ func TestCheckStatements_HappyPath(t *testing.T) {
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "TIMESTAMP (3) WITH TIME ZONE"}},
 		{"SQL Server ALTER after a SET", "sqlserver", "SET NOCOUNT ON\nALTER TABLE prices ALTER COLUMN amount decimal(8,1)",
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "decimal(8,1)"}},
+		{"a domain the database holds, recorded by its base type", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE public.mydec;",
+			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "numeric(8,1)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -64,6 +66,8 @@ func TestCheckStatements_FailurePath(t *testing.T) {
 		{"unsupported candidate syntax", "postgres", []string{"ALTER TABLE sales.prices ALTER COLUMN amount TYPE numeric(8,1) FROBNICATE;"}, "numeric(8,1)", "cannot read the type applied.*"},
 		{"a MODIFY the dialect has no form for", "postgres", []string{"ALTER TABLE sales.prices MODIFY COLUMN amount numeric(8,1);"}, "numeric(8,1)", "no statement of the plan changes the type.*"},
 		{"no statements", "postgres", nil, "numeric(8,1)", "no statement of the plan changes the type.*"},
+		{"a domain the plan creates over another base type", "postgres", []string{"CREATE DOMAIN narrow AS numeric(8,2);",
+			"ALTER TABLE sales.prices ALTER COLUMN amount TYPE narrow;"}, "numeric(8,1)", `.*declared type "numeric\(8,1\)" differs from the statement's type "numeric\(8,2\)".*`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

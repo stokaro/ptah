@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableidentity"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/typechange"
 )
 
 // TablesAndColumns performs comprehensive table and column comparison between generated and database schemas.
@@ -150,6 +151,10 @@ type TableContext struct {
 	// read of one MySQL or MariaDB database names its tables in, with no
 	// schema of their own.
 	currentDatabase string
+	// heldDomains are the domains of the database compared, each with the
+	// base type the catalog reads for it, which
+	// [TablesAndColumnsWithTableContext] sets.
+	heldDomains typechange.Domains
 }
 
 // TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
@@ -181,6 +186,9 @@ func TablesAndColumnsWithTableContext(
 	spellings.charsetAliases = database.CharsetAliases
 	spellings.currentDatabase = database.CurrentDatabase
 	spellings.charsetDefaults = database.CharsetDefaultCollations
+	spellings.heldDomains = typechange.HeldDomains(schemaext.DefinedTypes(database.FeatureObjects), typechange.Session{
+		DefaultSchema: semantics.DefaultSchema, SearchPath: semantics.SearchPath, Read: readSchemaNames(database.Schemas),
+	})
 
 	// Find added and removed tables.
 	//
@@ -412,4 +420,13 @@ func tableCreationName(creation difftypes.TableCreation) string { return creatio
 
 func tableRemovalSchemaOnly(removal difftypes.TableRemoval) (string, []string) {
 	return tableSchemaOnly(removal.Name)
+}
+
+// readSchemaNames are the names of the schemas a database read covers.
+func readSchemaNames(schemas []catalog.Schema) []string {
+	names := make([]string, 0, len(schemas))
+	for _, schema := range schemas {
+		names = append(names, schema.Name)
+	}
+	return names
 }

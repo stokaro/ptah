@@ -221,7 +221,8 @@ func atlasPlanTestSchemaResolver(ctx context.Context, dir string, owners yamlext
 //
 // Only a plan carrying Ptah's own sha256 fingerprint is verified. An
 // Atlas-authored plan's hashes have no local recipe, so there is nothing to
-// compare and the case runs on its assertions alone.
+// compare; its statements are still read for the column type changes they
+// make, and the case fails while a row holds a value one would round.
 //
 // The statements are the plan's own, never replanned: a plan file that stopped
 // matching what the planner now produces is the failure this verb exists to
@@ -239,10 +240,16 @@ func atlasPlanTestPlanApplier(
 		if err != nil {
 			return err
 		}
+		// A plan whose fingerprint cannot be recomputed still runs its own
+		// statements, so the type changes they make are read from them, as
+		// schema apply reads them.
 		if atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
-			if plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, runtime); err != nil {
-				return err
-			}
+			plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, runtime)
+		} else {
+			plan, err = atlasschema.ReadPlanStatements(ctx, conn, plan, runtime)
+		}
+		if err != nil {
+			return err
 		}
 		statements := plan.StatementSQL()
 		if len(statements) == 0 {

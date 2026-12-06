@@ -159,6 +159,17 @@ func rebuildApply(c *qt.C, url, declaration string, extraArgs ...string) clirun.
 		append([]string{"schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve"}, extraArgs...)...)
 }
 
+// narrowedVerTable holds a ver of 300, which UInt8 cannot hold.
+var narrowedVerTable = []string{
+	"CREATE TABLE t (id UInt64, ver Int64) ENGINE = MergeTree ORDER BY id",
+	"INSERT INTO t VALUES (1, 5), (2, 300)",
+}
+
+// narrowedVerDeclaration rebuilds t on ReplacingMergeTree(ver) with ver
+// narrowed to UInt8.
+const narrowedVerDeclaration = "tables:\n  t:\n    platform:\n      clickhouse:\n        engine: ReplacingMergeTree(ver)\n" +
+	"        order_by: id\n    columns:\n      id: {type: UInt64, not_null: true}\n      ver: {type: UInt8, not_null: true}\n"
+
 func rebuildDeclaration(properties string) string {
 	return "tables:\n  t:\n    platform:\n      clickhouse:\n" + properties + rebuildFixtureColumns
 }
@@ -323,19 +334,32 @@ func TestClickHouseTableRebuild_FailurePath(t *testing.T) {
 		c.Assert(rebuildTables(c, conn), qt.DeepEquals, []string{"t"})
 	})
 
-	// The conversion is checked while the copy is written, and the table is
-	// not touched until the swap. The next plan finds the copy's name taken
-	// and says the table holds every row.
+	// The plan reads the rows of a conversion to a narrower integer first, so
+	// a value outside the new type's range refuses it before the copy exists.
+	t.Run("a value the new type cannot hold is refused before the copy", func(t *testing.T) {
+		c := qt.New(t)
+		url, conn := rebuildScratch(c)
+		rebuildExec(c, conn, narrowedVerTable...)
+
+		applied := rebuildApply(c, url, narrowedVerDeclaration, "--allow-table-rebuild")
+
+		c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+		c.Assert(applied.Stderr, qt.Contains, `column "ver" of table "t" from Int64 to UInt8, where 1 row holds a value outside the range of the new type`)
+		c.Assert(rebuildDefinition(c, conn)[0], qt.Equals, "MergeTree")
+		c.Assert(rebuildRows(c, conn, "ver"), qt.DeepEquals, [][2]string{{"1", "5"}, {"2", "300"}})
+		c.Assert(rebuildTables(c, conn), qt.DeepEquals, []string{"t"})
+	})
+
+	// Asked to convert the values unread, the conversion is checked while the
+	// copy is written, and the table is not touched until the swap. The next
+	// plan finds the copy's name taken and says the table holds every row.
 	t.Run("a value the new type cannot hold stops the rebuild with the table untouched", func(t *testing.T) {
 		c := qt.New(t)
 		url, conn := rebuildScratch(c)
-		rebuildExec(c, conn,
-			"CREATE TABLE t (id UInt64, ver Int64) ENGINE = MergeTree ORDER BY id",
-			"INSERT INTO t VALUES (1, 5), (2, 300)")
-		declaration := "tables:\n  t:\n    platform:\n      clickhouse:\n        engine: ReplacingMergeTree(ver)\n        order_by: id\n" +
-			"    columns:\n      id: {type: UInt64, not_null: true}\n      ver: {type: UInt8, not_null: true}\n"
+		rebuildExec(c, conn, narrowedVerTable...)
+		declaration := narrowedVerDeclaration
 
-		applied := rebuildApply(c, url, declaration, "--allow-table-rebuild")
+		applied := rebuildApply(c, url, declaration, "--allow-table-rebuild", "--allow-value-rounding")
 
 		c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 		c.Assert(applied.Stderr, qt.Contains, "cannot be safely converted into type UInt8")
@@ -343,7 +367,7 @@ func TestClickHouseTableRebuild_FailurePath(t *testing.T) {
 		c.Assert(rebuildRows(c, conn, "ver"), qt.DeepEquals, [][2]string{{"1", "5"}, {"2", "300"}})
 		c.Assert(rebuildTables(c, conn), qt.DeepEquals, []string{"ptah_rebuild_t", "t"})
 
-		again := rebuildApply(c, url, declaration, "--allow-table-rebuild")
+		again := rebuildApply(c, url, declaration, "--allow-table-rebuild", "--allow-value-rounding")
 
 		c.Assert(again.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 		c.Assert(again.Stderr, qt.Contains, "the database holds a table named ptah_rebuild_t, the name the new table takes until the swap. "+
