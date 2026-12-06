@@ -17,7 +17,7 @@ var (
 	mysqlEngine     = typechange.Engine{Bare: descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53}}
 	sqlServerEngine = typechange.Engine{TimeDigits: 7, Bare: descriptor.BareTypes{
 		Stated: true, DecimalPrecision: 18, VariableLength: 1, FloatBits: 53, RealBits: 24,
-	}}
+	}, BitStoresBoolean: true}
 	oracleEngine = typechange.Engine{TimeDigits: 6, Bare: descriptor.BareTypes{
 		Stated: true, FloatBits: 126, FloatKeepsPrecision: true, IntervalLeading: 2,
 	}}

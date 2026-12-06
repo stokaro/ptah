@@ -128,8 +128,8 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 // TestEngineLoses_HappyPath holds the one recognition of a change that alters a
 // stored value to each of its kinds: fewer digits after the point, fewer
 // significant digits, the time of day, a time zone removed even where the
-// digits stay, and a float under a fixed scale. An array is read by its
-// elements, on every kind.
+// digits stay, a float under a fixed scale, the date, and a value outside the
+// new type's range. An array is read by its elements, on every kind.
 func TestEngineLoses_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -216,6 +216,8 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 
 		{"the values of a ClickHouse map", clickHouseEngine, "Map(String, Decimal(8, 3))", "Map(String, Decimal(8, 1))",
 			typechange.Loss{Kind: typechange.LossFraction, Composite: "map"}},
+		{"an element of a ClickHouse Nested", clickHouseEngine, "Nested(a Decimal(8, 3), b String)", "Nested(a Decimal(8, 1), b String)",
+			typechange.Loss{Kind: typechange.LossFraction, Array: true, Composite: "tuple"}},
 		{"the Nullable values of a ClickHouse map", clickHouseEngine, "Map(String, Nullable(Decimal(8, 3)))",
 			"Map(String, Nullable(Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Composite: "map"}},
 		{"the keys of a ClickHouse map", clickHouseEngine, "Map(DateTime64(6), String)", "Map(DateTime64(3), String)",
@@ -224,6 +226,10 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
 		{"a named element of a ClickHouse tuple", clickHouseEngine, "Tuple(a String, b Decimal(20, 9))",
 			"Tuple(a String, b Float64)", typechange.Loss{Kind: typechange.LossSignificantDigits, Composite: "tuple"}},
+		{"a ClickHouse tuple's elements reordered, paired by name", clickHouseEngine, "Tuple(a Decimal(8, 3), b Decimal(8, 1))",
+			"Tuple(b Decimal(8, 3), a Decimal(8, 1))", typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
+		{"a ClickHouse tuple of other names, paired by position", clickHouseEngine, "Tuple(a Decimal(8, 3))",
+			"Tuple(b Decimal(8, 1))", typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
 		{"an array in a ClickHouse tuple", clickHouseEngine, "Tuple(Array(Decimal(8, 3)))", "Tuple(Array(Decimal(8, 1)))",
 			typechange.Loss{Kind: typechange.LossFraction, Array: true, Composite: "tuple"}},
 		{"a map in a ClickHouse array", clickHouseEngine, "Array(Map(String, Decimal(8, 3)))",
@@ -232,6 +238,32 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			"Tuple(Map(String, Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
 		{"a type of a ClickHouse variant", clickHouseEngine, "Variant(Decimal(8, 3), String)", "Variant(Decimal(8, 1), String)",
 			typechange.Loss{Kind: typechange.LossFraction, Composite: "variant"}},
+
+		{"a timestamp under a time", postgresEngine, "timestamp(6) without time zone", "time(6)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"a zoned timestamp under a zoned time", postgresEngine, "timestamp with time zone", "timetz",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"MySQL's datetime under a time", mysqlEngine, "datetime(6)", "time(6)", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"MySQL's date under a time", mysqlEngine, "date", "time", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"SQL Server's datetime2 under a time", sqlServerEngine, "datetime2(7)", "time(7)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"ClickHouse's DateTime under Time", clickHouseEngine, "DateTime", "Time", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"ClickHouse's DateTime64 under Time64", clickHouseEngine, "DateTime64(3)", "Time64(3)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"an array of timestamps under times", postgresEngine, "timestamp[]", "time[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate, Array: true}},
+
+		{"ClickHouse's Int64 under Int8", clickHouseEngine, "Int64", "Int8", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's Int64 under UInt64", clickHouseEngine, "Int64", "UInt64", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's UInt64 under Int64", clickHouseEngine, "UInt64", "Int64", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's Nullable Int32 under Nullable UInt64", clickHouseEngine, "Nullable(Int32)", "Nullable(UInt64)",
+			typechange.Loss{Kind: typechange.LossRange}},
+		{"a ClickHouse array of Int64 under Int8", clickHouseEngine, "Array(Int64)", "Array(Int8)",
+			typechange.Loss{Kind: typechange.LossRange, Array: true}},
+		{"a ClickHouse tuple of Int64 under Int8", clickHouseEngine, "Tuple(Int64, String)", "Tuple(Int8, String)",
+			typechange.Loss{Kind: typechange.LossRange, Composite: "tuple"}},
+		{"SQL Server's int under bit", sqlServerEngine, "int", "bit", typechange.Loss{Kind: typechange.LossRange}},
+		{"SQL Server's decimal under bit", sqlServerEngine, "decimal(8,3)", "bit", typechange.Loss{Kind: typechange.LossRange}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -276,9 +308,19 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"a ClickHouse map whose values keep their digits", clickHouseEngine, "Map(String, Decimal(8, 1))",
 			"Map(String, Decimal(8, 3))"},
 		{"a ClickHouse tuple of more elements", clickHouseEngine, "Tuple(Decimal(8, 3))", "Tuple(Decimal(8, 1), String)"},
+		{"a ClickHouse tuple's elements reordered by name, each keeping its type", clickHouseEngine,
+			"Tuple(a Decimal(8, 3), b Decimal(8, 1))", "Tuple(b Decimal(8, 1), a Decimal(8, 3))"},
+		{"a ClickHouse tuple sharing one name of two", clickHouseEngine, "Tuple(a Decimal(8, 3), b Decimal(8, 3))",
+			"Tuple(a Decimal(8, 3), c Decimal(8, 1))"},
 		{"a ClickHouse tuple under a map", clickHouseEngine, "Tuple(String, Decimal(8, 3))", "Map(String, Decimal(8, 1))"},
 		{"a ClickHouse variant extended", clickHouseEngine, "Variant(Decimal(8, 3), String)",
 			"Variant(Decimal(8, 3), String, Int64)"},
+		{"a time under a timestamp", postgresEngine, "time", "timestamp"},
+		{"ClickHouse's Int8 under Int64", clickHouseEngine, "Int8", "Int64"},
+		{"ClickHouse's UInt32 under Int64", clickHouseEngine, "UInt32", "Int64"},
+		{"PostgreSQL's bigint under integer, which the server refuses out of range", postgresEngine, "bigint", "integer"},
+		{"MySQL's int under bit, which the server refuses out of range", mysqlEngine, "int", "bit"},
+		{"SQL Server's bit under int", sqlServerEngine, "bit", "int"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -336,8 +378,9 @@ func TestEngineReads_HappyPath(t *testing.T) {
 // TestEngineReads_FailurePath reads no values of a type this package has no
 // rule for, so a change from or to one is not taken for a change that keeps
 // every value: a boolean, a float of a size the engine does not state, a type
-// ClickHouse holds values of any type in, and a composite with such an element,
-// which still holds digits where another element does.
+// ClickHouse holds values of any type in, a composite with such an element,
+// which still holds digits where another element does, and MySQL's float of
+// digits, which no CAST reads.
 func TestEngineReads_FailurePath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -352,6 +395,9 @@ func TestEngineReads_FailurePath(t *testing.T) {
 		{"ClickHouse's Dynamic", clickHouseEngine, "Dynamic", false},
 		{"ClickHouse's Bool", clickHouseEngine, "Bool", false},
 		{"a ClickHouse tuple with a Dynamic element", clickHouseEngine, "Tuple(Decimal(8, 3), Dynamic)", true},
+		{"MySQL's DOUBLE of digits", mysqlEngine, "DOUBLE(10,2)", true},
+		{"MySQL's FLOAT of digits", mysqlEngine, "float(10, 2)", true},
+		{"MySQL's REAL of digits", mysqlEngine, "REAL(10,2)", true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

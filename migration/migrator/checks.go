@@ -303,8 +303,8 @@ func (e *CheckFailedError) Error() string {
 			how += ", or ask for the change with " + e.request
 		}
 		return fmt.Sprintf("%s %s for migration %d was not satisfied: the migration converts a column to a type that "+
-			"keeps fewer digits or no time of day while the table holds a value the server would round or cut without "+
-			"an error; %s (assert: %s)",
+			"would change a value the table holds, which the server rounds, cuts or replaces without an error; %s "+
+			"(assert: %s)",
 			kind, label, versionText{number: e.Version, label: e.versionLabel}, how, e.Assert)
 	}
 	return fmt.Sprintf("%s %s for migration %d was not satisfied (assert: %s)",

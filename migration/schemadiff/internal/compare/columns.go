@@ -189,6 +189,10 @@ func tableColumnsWithSemantics(
 	keyColumns := sqlitekey.KeyColumns(genTable, genFields)
 
 	desiredDomains := desiredDomainIdentities(desired, semantics)
+	baseTypes := columnBaseTypes{held: spellings.heldDomains}
+	if desired != nil {
+		baseTypes.declared = typechange.DomainsOf(schemaext.DefinedTypes(desired.FeatureObjects)).Merge(spellings.heldDomains)
+	}
 
 	// Find added and removed columns. The added ones keep the order the
 	// declaration gives them: it is the order a table created from it holds
@@ -251,6 +255,7 @@ func tableColumnsWithSemantics(
 				charsetAliases:       spellings.charsetAliases,
 				charsetDefaults:      spellings.charsetDefaults,
 				semantics:            semantics,
+				baseTypes:            baseTypes,
 			})
 			// A comment-only difference has no entry in Changes, and it is
 			// still a difference: without the second condition a column whose
@@ -465,6 +470,9 @@ func ColumnsWithRules(genCol schemamodel.Field, dbCol catalog.Column, dialect st
 // column's qualified name, so a comparison that knows the map and not the table
 // can look nothing up.
 type columnContext struct {
+	// baseTypes read a domain a column holds or is declared with as its base
+	// type, for the conversion's rounding.
+	baseTypes columnBaseTypes
 	// schema and table qualify the column for
 	// [config.CompareOptions.GeneratedExpressions].
 	schema string
@@ -597,7 +605,8 @@ func columnsWithDesiredDomains(
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
 		colDiff.TypeNarrows = typeChangeNarrows(change, dbRawType, renderedDeclaredType(declared, dialect), dialect)
-		colDiff.Rounding, colDiff.ReverseRounding = typeChangeRounding(change, dbRawType, renderedDeclaredType(declared, dialect), dialect)
+		colDiff.Rounding, colDiff.ReverseRounding = typeChangeRounding(change, dbRawType, renderedDeclaredType(declared, dialect), dialect,
+			ctx.baseTypes)
 		colDiff.PreviousType = strings.TrimSpace(dbRawType)
 	}
 
@@ -1766,15 +1775,28 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 	return typeEngineOf(dialect).Narrows(before, after)
 }
 
+// columnBaseTypes are the domains a column's two types are read through
+// ([typechange.Domains.Resolve]): held, the database's, for the type the
+// column holds, and declared, the desired schema's with the database's
+// beside them, for the type it is declared with.
+type columnBaseTypes struct {
+	held, declared typechange.Domains
+}
+
 // typeChangeRounding reads the same type operands as typeChangeNarrows and
 // records the rounding in each direction. A generated rollback needs the
 // reverse answer because values can be inserted after the forward change.
-// The forward conversion is read as a saved plan's statements are
-// ([typechange.Engine.Conversion]): one this build cannot answer for, such as
-// a PostgreSQL domain over a decimal, is recorded Unread, and the apply
-// refuses it rather than let the server convert values nobody read.
-func typeChangeRounding(change, dbRawType, renderedType, dialect string) (forward, reverse *difftypes.Rounding) {
+// A domain on either side is read as its base type, the one the database
+// holds for the held type and the one the desired schema declares for the
+// declared type, so the records name the base types. The forward conversion
+// is read as a saved plan's statements are ([typechange.Engine.Conversion]):
+// one this build cannot answer for, such as one into a domain whose base type
+// neither schema declares, is recorded Unread, and the apply refuses it rather
+// than let the server convert values nobody read.
+func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
+	before = baseTypes.held.Resolve(roundingBuiltIns.Get(dialect), before)
+	after = baseTypes.declared.Resolve(roundingBuiltIns.Get(dialect), after)
 	forward = roundingForTypes(before, after, dialect)
 	if _, _, unread := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after); unread && forward == nil {
 		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}

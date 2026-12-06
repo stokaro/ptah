@@ -264,9 +264,7 @@ func (p PlanFile) ExecutionPlan(ctx context.Context, conn *dbschema.DatabaseConn
 		target: info.Dialect, capabilities: info.Capabilities, provider: p.Provider,
 		units: units, transactions: transactions, annotations: slices.Clone(p.Annotations),
 	}
-	if !p.ValueRoundingAllowed {
-		execution.roundings = roundingChanges(p.Roundings)
-	}
+	execution.roundings = p.rescanned()
 	return execution, nil
 }
 

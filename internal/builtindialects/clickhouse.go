@@ -182,10 +182,22 @@ func clickHouse() descriptor.Dialect {
 			// on 26.11, [1234.567, 1.5] under Array(Decimal(8, 1)) compares
 			// unequal, and [1.5, NULL] equal.
 			Arrays: "arrayExists(x -> isNotNull(x), {column})",
+			// An integer is read back as an Int256, which holds every value of
+			// the others and compares with each by value. Measured on 26.11,
+			// MODIFY COLUMN stores -5 as 18446744073709551611 under UInt64, and
+			// read back as an Int32 that value is -5 again, which would read
+			// the change as one that keeps it. A UInt256 at or above 2^255
+			// reads back negative, which counts the row it does not fit. A
+			// signed integer under UInt256 is the one change this cannot read,
+			// since a negative value reads back as itself, so it is refused
+			// unread.
 			Domains: map[string]string{
 				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
 				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
 				"datetime": "DateTime{args}", "datetime64": "DateTime64{args}",
+				"int8": "Int256", "int16": "Int256", "int32": "Int256", "int64": "Int256", "int128": "Int256",
+				"int256": "Int256", "uint8": "Int256", "uint16": "Int256", "uint32": "Int256", "uint64": "Int256",
+				"uint128": "Int256", "uint256": "Int256",
 			},
 			Wrappers: []string{"nullable", "lowcardinality"},
 			// A Map and a Tuple compare element by element, and a NULL element

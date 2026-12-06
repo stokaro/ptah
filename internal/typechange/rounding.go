@@ -1,6 +1,7 @@
 package typechange
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/internal/normalize"
@@ -99,6 +100,16 @@ const (
 	// numeric(20,9) or 1.5 under an integer, so whether a value changes
 	// depends on the value rather than on the two types.
 	LossFixedPoint
+	// LossRange is a value outside the range of the new type, which the
+	// server stores as another value: an integer under a fixed-width integer
+	// of fewer values or of the other sign ([Engine.Narrows]), which
+	// ClickHouse wraps, and a number under a boolean BIT
+	// ([Engine.BitStoresBoolean]), which stores every value other than 0 as
+	// 1.
+	LossRange
+	// LossDate is a timestamp, a datetime or a date under a time of day, which
+	// removes the date from every value.
+	LossDate
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -117,22 +128,25 @@ type Loss struct {
 	// Composite is the name, in lower case, of the outermost Map, Tuple or
 	// Variant the changed values sit in, and empty where they sit in none.
 	// Both types are that composite, with as many elements, and an element of
-	// one changes by Kind under the element of the other at its position.
+	// one changes by Kind under the element of the other it pairs with: the
+	// element of its name in a named Tuple, and of its position otherwise.
 	Composite string
 }
 
 // Loses reports whether converting a column of oldType to newType changes a value
 // it holds without an error, as this engine reads the two types, and what it
 // takes from the value: digits after the point ([Engine.Rounds]), significant
-// digits, the time of day, a time zone or offset ([DropsTimeZone]), or the
-// digits a fixed scale has no room for under a floating-point type. A change
+// digits, the time of day, the date, a time zone or offset ([DropsTimeZone]),
+// the digits a fixed scale has no room for under a floating-point type, or a
+// value outside the range of the new type ([LossRange]). A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
 // types are arrays to the same depth: Array(Array(Decimal(8, 3))) under
 // Array(Array(Decimal(8, 1))) loses what its innermost elements lose. A
 // ClickHouse Map, Tuple or Variant is read element by element too, where both
 // types are the same composite with as many elements: Map(String, Decimal(8,
-// 3)) under Map(String, Decimal(8, 1)) loses what its values lose.
+// 3)) under Map(String, Decimal(8, 1)) loses what its values lose. A named
+// Tuple's elements pair by name, as the server converts them.
 //
 // It is the one recognition of such a change. The comparison records what it
 // answers, a saved plan's record is held to it, and a saved plan's statements
@@ -164,25 +178,175 @@ func (e Engine) Loses(oldType, newType string) (Loss, bool) {
 }
 
 // losesComposite reads two types as a ClickHouse composite, element by
-// element, and reports whether oldType is one. Two composites of different
-// names or element counts change no value by a kind this package reads: the
-// server converts neither to the other, or converts by a rule of its own.
+// element as [compositePairs] pairs them, and reports whether oldType is one.
+// Two composites whose elements do not pair change no value by a kind this
+// package reads: the server converts them by a rule of its own, which
+// [Engine.Conversion] reads as unread where either type holds digits.
 func (e Engine) losesComposite(oldType, newType string) (loss Loss, loses, composite bool) {
-	name, oldElements, ok := compositeOf(oldType)
-	if !ok {
-		return Loss{}, false, false
+	pairing, composite := compositePairs(oldType, newType)
+	if !composite || !pairing.paired {
+		return Loss{}, false, composite
 	}
-	newName, newElements, newOK := compositeOf(newType)
-	if !newOK || newName != name || len(newElements) != len(oldElements) {
-		return Loss{}, false, true
-	}
-	for i := range oldElements {
-		if loss, loses := e.Loses(oldElements[i], newElements[i]); loses {
-			loss.Composite = name
+	for _, pair := range pairing.pairs {
+		if loss, loses := e.Loses(pair.old, pair.updated); loses {
+			loss.Composite = pairing.name
 			return loss, true, true
 		}
 	}
 	return Loss{}, false, true
+}
+
+// memberPair is an element of an old composite and the element of the new
+// one the server converts it to.
+type memberPair struct {
+	old, updated string
+}
+
+// pairing is how [compositePairs] pairs the elements of two composites.
+type pairing struct {
+	// name is the old composite's name, in lower case.
+	name string
+	// pairs are its elements, each with the new element it converts to.
+	pairs []memberPair
+	// paired is false where the server converts the elements by a rule this
+	// package does not read, and pairs is then empty.
+	paired bool
+}
+
+// compositePairs reads oldType as a ClickHouse composite and pairs its
+// elements with those of newType as the server converts them. Two Tuples that
+// both name their elements and share a name pair them by name, since
+// ClickHouse converts such Tuples by name: measured on 26.11, MODIFY COLUMN and
+// CAST both store (1.234, 5.6) of Tuple(a Decimal(8, 3), b Decimal(8, 1)) as
+// (5.6, 1.2) under Tuple(b Decimal(8, 3), a Decimal(8, 1)). Any other two
+// composites pair them by position, as the server converts Tuples where either
+// names none or the two share no name: measured on 26.11, (7, 'x') of
+// Tuple(a Int32, b String) stays (7, 'x') under Tuple(x Int32, y String), and
+// under Tuple(Int64, String). paired is false where the server converts by a
+// rule this package does not read: a composite of another name or none, a
+// different number of elements, or Tuples paired by name whose names differ,
+// where the server drops an element the new type does not name and gives one
+// the old type lacks its default, so Tuple(a Decimal(8, 3)) under
+// Tuple(a Decimal(8, 1), b String) stores (1.234) as 1.2 and an empty string.
+// The second result is false where oldType is no composite.
+func compositePairs(oldType, newType string) (pairing, bool) {
+	oldName, oldElements, ok := Composite(oldType)
+	if !ok {
+		return pairing{}, false
+	}
+	unpaired := pairing{name: strings.ToLower(oldName)}
+	newName, newElements, newOK := Composite(newType)
+	if !newOK || !strings.EqualFold(newName, oldName) || len(newElements) != len(oldElements) {
+		return unpaired, true
+	}
+	if unpaired.name != "tuple" || !allNamed(oldElements) || !allNamed(newElements) || !sharesName(oldElements, newElements) {
+		positional := pairing{name: unpaired.name, paired: true}
+		for i := range oldElements {
+			positional.pairs = append(positional.pairs, memberPair{old: oldElements[i].Type, updated: newElements[i].Type})
+		}
+		return positional, true
+	}
+	named := pairing{name: unpaired.name, paired: true}
+	for _, element := range oldElements {
+		i := slices.IndexFunc(newElements, func(updated Element) bool { return updated.Name == element.Name })
+		if i < 0 {
+			return unpaired, true
+		}
+		named.pairs = append(named.pairs, memberPair{old: element.Type, updated: newElements[i].Type})
+	}
+	return named, true
+}
+
+// sharesName reports whether an element of old carries the name of an element
+// of updated.
+func sharesName(old, updated []Element) bool {
+	return slices.ContainsFunc(old, func(element Element) bool {
+		return slices.ContainsFunc(updated, func(other Element) bool { return other.Name == element.Name })
+	})
+}
+
+// allNamed reports whether every element carries a name.
+func allNamed(elements []Element) bool {
+	return !slices.ContainsFunc(elements, func(element Element) bool { return element.Name == "" })
+}
+
+// The reasons [UnreadReason] names.
+const (
+	unpairedTuples = "the server converts Tuples whose element names do not match by a rule Ptah does not read"
+	signedUInt256  = "a negative value stored under UInt256 reads back as itself, so no condition can count it"
+	declaredDigits = "MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"
+	noUnreadReason = ""
+)
+
+// convertsUnread reports two types whose values the server converts by a rule
+// this package does not read, or that no condition can read ([unreadShape]).
+func convertsUnread(oldType, newType string) bool {
+	return unreadShape(oldType, newType) != noUnreadReason
+}
+
+// UnreadReason names why [Engine.Conversion] answers a conversion from held to
+// declared unread, where the reason is the shape of the two types: ClickHouse
+// Tuples whose elements do not pair, a signed integer under UInt256, or a MySQL
+// float of digits declared. It is empty for any other conversion, such as one
+// from or to a type the dialect does not know.
+func UnreadReason(held, declared string) string {
+	if reason := unreadShape(held, declared); reason != noUnreadReason {
+		return reason
+	}
+	if _, digits := digitFloatOf(declared); digits && !digitFloatHolds(held, declared) {
+		return declaredDigits
+	}
+	return noUnreadReason
+}
+
+// unreadShape names two types whose values the server converts by a rule this
+// package does not read, or that no condition can read: two composites, at one
+// depth of arrays, the old one a Tuple whose elements do not pair
+// ([compositePairs]), or whose paired elements are such types in turn; and a
+// signed integer under UInt256 ([signedUnderUInt256]). A Variant of other
+// members is not one: the server keeps each value under the member of its
+// type, or refuses it. It is empty for any other two types.
+func unreadShape(oldType, newType string) string {
+	for {
+		oldElement, oldArray := arrayElementOf(oldType)
+		newElement, newArray := arrayElementOf(newType)
+		if oldArray != newArray {
+			return noUnreadReason
+		}
+		if !oldArray {
+			break
+		}
+		oldType, newType = oldElement, newElement
+	}
+	if signedUnderUInt256(oldType, newType) {
+		return signedUInt256
+	}
+	if _, _, newComposite := Composite(newType); !newComposite {
+		return noUnreadReason
+	}
+	paired, composite := compositePairs(oldType, newType)
+	if !composite || !paired.paired {
+		if composite && paired.name == "tuple" {
+			return unpairedTuples
+		}
+		return noUnreadReason
+	}
+	for _, pair := range paired.pairs {
+		if reason := unreadShape(pair.old, pair.updated); reason != noUnreadReason {
+			return reason
+		}
+	}
+	return noUnreadReason
+}
+
+// signedUnderUInt256 reports a signed ClickHouse integer under UInt256, which
+// the round trip cannot read: the integer is read back as an Int256, and a
+// negative value stored as a UInt256 reads back as the same negative value.
+// Measured on 26.11, MODIFY COLUMN stores -1 of an Int256 as 2^256 - 1 under
+// UInt256 without an error, and CAST(CAST(-1 AS UInt256) AS Int256) is -1.
+func signedUnderUInt256(oldType, newType string) bool {
+	oldInt, newInt, ok := fixedWidthIntegers(oldType, newType)
+	return ok && !oldInt.unsigned && newInt.unsigned && newInt.bits == 256
 }
 
 func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
@@ -195,6 +359,12 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if dropsTimeOfDay(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeOfDay}, true
 	}
+	if dropsDate(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossDate}, true
+	}
+	if e.outOfRange(oldType, newType) {
+		return Loss{Kind: LossRange}, true
+	}
 	if e.fewerSignificantDigits(oldType, newType) {
 		return Loss{Kind: LossSignificantDigits}, true
 	}
@@ -205,11 +375,15 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 }
 
 // arrayElementOf is the element type of an array spelled with brackets or as
-// ClickHouse's Array, and raw itself for any other type.
+// ClickHouse's Array, the Tuple of ClickHouse's Nested ([nestedElement]), and
+// raw itself for any other type.
 func arrayElementOf(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if hasWrapper(trimmed, "array(") {
 		return strings.TrimSpace(trimmed[len("array(") : len(trimmed)-1]), true
+	}
+	if hasWrapper(trimmed, "nested(") {
+		return nestedElement(trimmed), true
 	}
 	return normalize.ArrayElement(trimmed)
 }
@@ -225,6 +399,40 @@ func dropsTimeOfDay(oldType, newType string) bool {
 	updated, newOK := parseTemporal(newType)
 	return oldOK && newOK && !old.array && !updated.array && old.family == familyDateTime &&
 		updated.family == familyDate && !old.holdsTimeZone()
+}
+
+// dropsDate reports a timestamp, a datetime or a date under a time of day,
+// with or without a zone. Measured on PostgreSQL 19 (time(6)), MySQL 26.10
+// and MariaDB 12.3 (TIME(6)), SQL Server 2025 (time(7)) and ClickHouse 26.11
+// (Time64(3)), the conversion keeps '10:00:00.5' of '2024-01-01 10:00:00.5'
+// without an error, and MySQL and MariaDB store a date as 00:00:00 under
+// TIME. PostgreSQL and SQL Server refuse a date under a time.
+func dropsDate(oldType, newType string) bool {
+	old, oldOK := parseTemporal(oldType)
+	updated, newOK := parseTemporal(newType)
+	return oldOK && newOK && !old.array && !updated.array &&
+		(old.family == familyDateTime || old.family == familyDate) && updated.family == familyTime
+}
+
+// outOfRange reports an integer under a fixed-width integer that does not
+// hold every value of the integer's type, and a number under a BIT that holds
+// a boolean. Measured on ClickHouse 26.11, MODIFY COLUMN stores 300 as 44
+// under Int8 without an error, and on SQL Server 2025 ALTER COLUMN stores 5
+// as 1 under bit. The other engines refuse an integer out of range with an
+// error, so a narrowing of their integers is no change of this kind.
+func (e Engine) outOfRange(oldType, newType string) bool {
+	if oldInt, newInt, ok := fixedWidthIntegers(oldType, newType); ok {
+		return fixedWidthNarrows(oldInt, newInt)
+	}
+	if !e.BitStoresBoolean {
+		return false
+	}
+	pair, ok := elementSpecs(oldType, newType)
+	if !ok || pair.updated.name != "bit" || !pair.updated.bare() {
+		return false
+	}
+	_, number := numericOf(pair.oldRaw, pair.old, &e)
+	return number
 }
 
 // fewerSignificantDigits reports a number under a floating-point type whose

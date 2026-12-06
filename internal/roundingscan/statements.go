@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/typechange"
 )
 
 // CheckStatements refuses a rounding record unless an ALTER TABLE in statements
@@ -17,10 +20,20 @@ import (
 // establishes no conversion. Type keywords ignore case and whitespace, while
 // quoted type arguments keep their bytes. A statement that may name the change
 // but cannot be parsed is refused. An empty statement list is refused too.
+//
+// A statement's domain is read as the base type a CREATE DOMAIN earlier in
+// statements declares ([StatementType]). A type that is none of the dialect's
+// own and that no such statement declares is a domain the database holds,
+// which a record names by its base type: no file says which that is, so the
+// record is not held to it here, and the apply reads the statement against the
+// catalog instead.
 func CheckStatements(dialect string, statements []string, change Change) error {
-	target, err := StatementType(dialect, statements, change)
+	target, err := StatementType(dialect, statements, change, typechange.Domains{})
 	if err != nil {
 		return err
+	}
+	if rules := roundingRules(dialect); !typechange.OwnType(rules.BuiltIns, target) {
+		return nil
 	}
 	if typeTokens(dialect, target) != typeTokens(dialect, change.DeclaredType) {
 		return fmt.Errorf("%s declared type %q differs from the statement's type %q; generate and review a new plan",
@@ -34,10 +47,18 @@ func CheckStatements(dialect string, statements []string, change Change) error {
 // runs from one ([statementsOf]). Multiple conversions must name the same type.
 // Missing, conflicting or unparseable conversions return an error. Plan
 // generation uses this spelling for its scan, since a comparison can resolve
-// an alias such as INT to int8 while the rendered statement keeps INT.
-func StatementType(dialect string, statements []string, change Change) (string, error) {
+// an alias such as INT to int8 while the rendered statement keeps INT. A
+// domain is returned as its base type, the one a CREATE DOMAIN earlier in
+// statements declares or else the one domains holds
+// ([typechange.Domains.Resolve]).
+func StatementType(dialect string, statements []string, change Change, domains typechange.Domains) (string, error) {
 	target := ""
+	rules := roundingRules(dialect)
 	for _, statement := range statements {
+		if ref, base, created := createdDomain(dialect, statement); created {
+			domains = domains.Declare(ref.Schema, ref.Name, declaredType(dialect, rules, base))
+			continue
+		}
 		if !Names(dialect, statement, change) {
 			continue
 		}
@@ -50,16 +71,24 @@ func StatementType(dialect string, statements []string, change Change) (string, 
 			if !ok || name != change.Column || !sameTable(dialect, converted.Table, change.Table) {
 				continue
 			}
-			if target != "" && typeTokens(dialect, converted.Type) != typeTokens(dialect, target) {
-				return "", fmt.Errorf("statements apply different types %q and %q to %s", target, converted.Type, column(change))
+			convertedType := domains.Resolve(rules.BuiltIns, converted.Type)
+			if target != "" && typeTokens(dialect, convertedType) != typeTokens(dialect, target) {
+				return "", fmt.Errorf("statements apply different types %q and %q to %s", target, convertedType, column(change))
 			}
-			target = converted.Type
+			target = convertedType
 		}
 	}
 	if target == "" {
 		return "", fmt.Errorf("no statement of the plan changes the type of column %q of table %q", change.Column, change.Table)
 	}
 	return target, nil
+}
+
+// roundingRules are dialect's rounding rules, and none for a dialect nobody
+// registered.
+func roundingRules(dialect string) descriptor.Rounding {
+	described, _ := platform.Lookup(dialect)
+	return described.Rounding
 }
 
 // sameTable compares parsed names without folding their case: a record names the
