@@ -605,13 +605,15 @@ OK: migrations directory matches ptah.sum
 OK: migration SQL validated on dev database
 ```
 
+In a project whose config names them, `--dir`, `--dir-format` and `--dev-url`
+default to `migration.dir`, `migration.format` and `dev`. So a bare
+`ptah migrations validate` checks the directory a bare `ptah migrations up`
+applies, and replays it on that dev database.
+
 Replay runs the directory as `migrations up` runs it on an empty database.
 It reads the same `--tx-mode` and `--runner`, with the same defaults, and
 `migration.tx_mode` and `migration.runner` from the project config when no flag
-sets them. In the same way, `--dir`, `--dir-format` and `--dev-url` default to
-`migration.dir`, `migration.format` and `dev`, so in a project whose config
-names them a bare `ptah migrations validate` checks the directory a bare
-`ptah migrations up` applies, and replays it on that dev database. Under the default, `--tx-mode file`, each file runs in a transaction
+sets them. Under the default, `--tx-mode file`, each file runs in a transaction
 of its own unless it opts out with `-- +ptah no_transaction` or
 `-- atlas:txmode none`. So a statement whose meaning depends on the
 transaction, such as `SET LOCAL lock_timeout`, means the same thing in both.
