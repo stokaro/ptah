@@ -108,6 +108,26 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 				"group by `u`.`id`",
 		},
 		{
+			name: "mysql a comparison of two columns in the select list, which MySQL writes in parentheses", dialect: "mysql",
+			declared: "SELECT u.b = t.a AS flag FROM t JOIN u ON u.id = t.id",
+			held:     "select (`u`.`b` = `t`.`a`) AS `flag` from (`t` join `u` on((`u`.`id` = `t`.`id`)))",
+		},
+		{
+			name: "mysql a comparison of two columns after another select item, over an outer join", dialect: "mysql",
+			declared: "SELECT t.id, u.b = t.a AS flag FROM t LEFT JOIN u ON u.id = t.id",
+			held:     "select `t`.`id` AS `id`,(`u`.`b` = `t`.`a`) AS `flag` from (`t` left join `u` on((`u`.`id` = `t`.`id`)))",
+		},
+		{
+			name: "mysql a comparison of two columns in the WHERE clause", dialect: "mysql",
+			declared: "SELECT t.id FROM t JOIN u ON u.id = t.id WHERE u.b = t.a",
+			held:     "select `t`.`id` AS `id` from (`t` join `u` on((`u`.`id` = `t`.`id`))) where (`u`.`b` = `t`.`a`)",
+		},
+		{
+			name: "mysql a right join with a USING list of two columns", dialect: "mysql",
+			declared: "SELECT t.id FROM t RIGHT JOIN u USING (id, b)",
+			held: "select `t`.`id` AS `id` from (`u` left join `t` on(((`u`.`id` = `t`.`id`) and (`u`.`b` = `t`.`b`))))",
+		},
+		{
 			name: "a subquery that joins", dialect: "mysql",
 			declared: "SELECT s.a FROM (SELECT t.id AS a FROM t JOIN u ON u.id = t.id) s",
 			held:     "select `s`.`a` AS `a` from (select `t`.`id` AS `a` from (`t` join `u` on((`u`.`id` = `t`.`id`)))) `s`",
