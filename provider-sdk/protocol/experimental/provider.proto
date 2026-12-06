@@ -560,6 +560,21 @@ message SQLSchemaDeclaration {
   // engine lists source.sql-statement-facts, and sent only to a host that
   // lists it. Contract 25.33.
   bool drop_view_if_exists_skips_other_kinds = 4;
+  // Top-level object declarations a FRAGMENTS engine reads itself. Sent only
+  // when both sides list source.sql-statements. Contract 26.2.
+  repeated SQLStatementClaim statements = 5;
+}
+// SQLStatementClaim identifies a top-level declaration the shared SQL reader
+// captures through the end of the statement. Its fragment carries the text,
+// opening words included. The provider returns standalone desired objects.
+message SQLStatementClaim {
+  // At least two ASCII words in upper case. No claim may open with all the
+  // words of another claim of its engine.
+  repeated string words = 1;
+  string selector = 2;
+  // The SQL desired models returned by this declaration. A document of the
+  // engine states every claimed model, including an empty set of objects.
+  repeated string models = 3;
 }
 // SQLTableClause is a FRAGMENTS engine's claim on a clause of CREATE TABLE,
 // such as a row deletion policy. In a SQL document of the engine the host
@@ -1441,6 +1456,9 @@ message SourceFragment {
   // binding is the table the clause belongs to and its subject that table.
   // Contract 25.29, under source.sql-table-clauses.
   SQLTableClause sql_table_clause = 14;
+  // Frozen negotiated claim of a top-level SQL declaration. The fragment
+  // holds only its text and span, with no inherited attributes or binding.
+  SQLStatementClaim sql_statement = 15;
   string id = 1;
   string selector = 2;
   // The shared frontend's attachment context, if already known. An owner may

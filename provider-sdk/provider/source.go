@@ -172,6 +172,9 @@ func foreignGrammarClaim(format protocol.SourceDocument_Format, fragment *protoc
 	if fragment.GetSqlTableClause() != nil && (format != protocol.SourceDocument_SQL || fragment.GetIndexKind() != nil) {
 		return sourceError("a table-clause claim outside a SQL document or beside another claim")
 	}
+	if fragment.GetSqlStatement() != nil && (format != protocol.SourceDocument_SQL || fragment.GetSqlTableClause() != nil) {
+		return sourceError("a statement claim outside a SQL document or beside another claim")
+	}
 	return nil
 }
 
