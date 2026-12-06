@@ -270,19 +270,48 @@ func allNamed(elements []Element) bool {
 	return !slices.ContainsFunc(elements, func(element Element) bool { return element.Name == "" })
 }
 
+// The reasons [UnreadReason] names.
+const (
+	unpairedTuples = "the server converts Tuples whose element names do not match by a rule Ptah does not read"
+	signedUInt256  = "a negative value stored under UInt256 reads back as itself, so no condition can count it"
+	declaredDigits = "MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"
+	noUnreadReason = ""
+)
+
 // convertsUnread reports two types whose values the server converts by a rule
-// this package does not read, or that no condition can read: two composites,
-// at one depth of arrays, the old one a Tuple whose elements do not pair
+// this package does not read, or that no condition can read ([unreadShape]).
+func convertsUnread(oldType, newType string) bool {
+	return unreadShape(oldType, newType) != noUnreadReason
+}
+
+// UnreadReason names why [Engine.Conversion] answers a conversion from held to
+// declared unread, where the reason is the shape of the two types: ClickHouse
+// Tuples whose elements do not pair, a signed integer under UInt256, or a MySQL
+// float of digits declared. It is empty for any other conversion, such as one
+// from or to a type the dialect does not know.
+func UnreadReason(held, declared string) string {
+	if reason := unreadShape(held, declared); reason != noUnreadReason {
+		return reason
+	}
+	if _, digits := digitFloatOf(declared); digits && !digitFloatHolds(held, declared) {
+		return declaredDigits
+	}
+	return noUnreadReason
+}
+
+// unreadShape names two types whose values the server converts by a rule this
+// package does not read, or that no condition can read: two composites, at one
+// depth of arrays, the old one a Tuple whose elements do not pair
 // ([compositePairs]), or whose paired elements are such types in turn; and a
 // signed integer under UInt256 ([signedUnderUInt256]). A Variant of other
 // members is not one: the server keeps each value under the member of its
-// type, or refuses it.
-func convertsUnread(oldType, newType string) bool {
+// type, or refuses it. It is empty for any other two types.
+func unreadShape(oldType, newType string) string {
 	for {
 		oldElement, oldArray := arrayElementOf(oldType)
 		newElement, newArray := arrayElementOf(newType)
 		if oldArray != newArray {
-			return false
+			return noUnreadReason
 		}
 		if !oldArray {
 			break
@@ -290,18 +319,24 @@ func convertsUnread(oldType, newType string) bool {
 		oldType, newType = oldElement, newElement
 	}
 	if signedUnderUInt256(oldType, newType) {
-		return true
+		return signedUInt256
 	}
 	if _, _, newComposite := Composite(newType); !newComposite {
-		return false
+		return noUnreadReason
 	}
 	paired, composite := compositePairs(oldType, newType)
 	if !composite || !paired.paired {
-		return composite && paired.name == "tuple"
+		if composite && paired.name == "tuple" {
+			return unpairedTuples
+		}
+		return noUnreadReason
 	}
-	return slices.ContainsFunc(paired.pairs, func(pair memberPair) bool {
-		return convertsUnread(pair.old, pair.updated)
-	})
+	for _, pair := range paired.pairs {
+		if reason := unreadShape(pair.old, pair.updated); reason != noUnreadReason {
+			return reason
+		}
+	}
+	return noUnreadReason
 }
 
 // signedUnderUInt256 reports a signed ClickHouse integer under UInt256, which

@@ -764,7 +764,11 @@ func unreadConversions(changes []Change, request string) error {
 			Table: change.Table, Column: change.Column,
 			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
 		})
-		described = append(described, fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType))
+		line := fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType)
+		if reason := typechange.UnreadReason(change.HeldType, change.DeclaredType); reason != "" {
+			line += " (" + reason + ")"
+		}
+		described = append(described, line)
 	}
 	if len(refused) == 0 {
 		return nil

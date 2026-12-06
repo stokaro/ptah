@@ -164,6 +164,7 @@ func TestSchemaApplyRefusesASignedIntegerUnderUInt256UnreadE2E(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
 	c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
-	c.Assert(applied.Stderr, qt.Contains, `column "big" of table "prices" from Int256 to UInt256`)
+	c.Assert(applied.Stderr, qt.Contains, `column "big" of table "prices" from Int256 to UInt256 `+
+		`(a negative value stored under UInt256 reads back as itself, so no condition can count it)`)
 	c.Assert(read(c, target, "SELECT toString(big) || '|' || toTypeName(big) FROM prices"), qt.Equals, "-1|Int256")
 }

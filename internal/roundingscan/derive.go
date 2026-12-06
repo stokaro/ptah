@@ -207,6 +207,10 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		}
 		d.converted[match] = declared
 		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
+		if reason := typechange.UnreadReason(heldType, declared); unread && reason != "" {
+			return fmt.Errorf("converts column %s of table %s from %s to %s, and %s, so it cannot tell whether "+
+				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared, reason)
+		}
 		if unread {
 			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
 				"or a domain whose base type neither the database nor the plan declares, so it cannot tell whether "+

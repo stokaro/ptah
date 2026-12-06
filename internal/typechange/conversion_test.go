@@ -164,3 +164,43 @@ func TestEngineConversion_FloatOfDigitsKeeps(t *testing.T) {
 		})
 	}
 }
+
+// TestUnreadReason_HappyPath names why a conversion is unread where the shape
+// of the two types decides it.
+func TestUnreadReason_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, held, declared, want string
+	}{
+		{"tuples sharing one name of two", "Tuple(a Decimal(8, 3), b String)", "Tuple(a Decimal(8, 1), c String)",
+			"the server converts Tuples whose element names do not match by a rule Ptah does not read"},
+		{"a signed integer under UInt256 in an array", "Array(Int64)", "Array(UInt256)",
+			"a negative value stored under UInt256 reads back as itself, so no condition can count it"},
+		{"a decimal under a FLOAT of digits", "decimal(10,3)", "FLOAT(10,2)",
+			"MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestUnreadReason_FailurePath names no reason for a conversion whose shape
+// does not decide it: one into a type no rule knows, such as a domain, and one
+// into a float of digits that keeps every value.
+func TestUnreadReason_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, held, declared string
+	}{
+		{"a domain", "numeric(8,3)", "billing.amount"},
+		{"a FLOAT of digits under a wider one", "float(10,2)", "float(12,2)"},
+		{"tuples paired by position", "Tuple(a Int32)", "Tuple(x Int64)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, "")
+		})
+	}
+}
