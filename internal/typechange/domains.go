@@ -69,7 +69,7 @@ func DomainsOf(defined []schemaext.DefinedType) Domains {
 // states no default schema, a type named without one is left out.
 func HeldDomains(defined []schemaext.DefinedType, session Session) Domains {
 	placed := foldName(session.DefaultSchema)
-	domains := Domains{read: map[string]bool{}}
+	domains := Domains{read: make(map[string]bool, len(session.Read))}
 	for _, schema := range session.SearchPath {
 		domains.path = append(domains.path, foldName(schema))
 	}
@@ -116,7 +116,8 @@ func (d Domains) with(entry declaredDomain) Domains {
 			declared = append(declared, held)
 		}
 	}
-	d.declared = append(declared, entry)
+	declared = append(declared, entry)
+	d.declared = declared
 	return d
 }
 
