@@ -99,6 +99,16 @@ const (
 	// numeric(20,9) or 1.5 under an integer, so whether a value changes
 	// depends on the value rather than on the two types.
 	LossFixedPoint
+	// LossRange is a value outside the range of the new type, which the
+	// server stores as another value: an integer under a fixed-width integer
+	// of fewer values or of the other sign ([Engine.Narrows]), which
+	// ClickHouse wraps, and a number under a boolean BIT
+	// ([Engine.BitStoresBoolean]), which stores every value other than 0 as
+	// 1.
+	LossRange
+	// LossDate is a timestamp, a datetime or a date under a time of day, which
+	// removes the date from every value.
+	LossDate
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -124,8 +134,9 @@ type Loss struct {
 // Loses reports whether converting a column of oldType to newType changes a value
 // it holds without an error, as this engine reads the two types, and what it
 // takes from the value: digits after the point ([Engine.Rounds]), significant
-// digits, the time of day, a time zone or offset ([DropsTimeZone]), or the
-// digits a fixed scale has no room for under a floating-point type. A change
+// digits, the time of day, the date, a time zone or offset ([DropsTimeZone]),
+// the digits a fixed scale has no room for under a floating-point type, or a
+// value outside the range of the new type ([LossRange]). A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
 // types are arrays to the same depth: Array(Array(Decimal(8, 3))) under
@@ -195,6 +206,12 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if dropsTimeOfDay(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeOfDay}, true
 	}
+	if dropsDate(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossDate}, true
+	}
+	if e.outOfRange(oldType, newType) {
+		return Loss{Kind: LossRange}, true
+	}
 	if e.fewerSignificantDigits(oldType, newType) {
 		return Loss{Kind: LossSignificantDigits}, true
 	}
@@ -225,6 +242,40 @@ func dropsTimeOfDay(oldType, newType string) bool {
 	updated, newOK := parseTemporal(newType)
 	return oldOK && newOK && !old.array && !updated.array && old.family == familyDateTime &&
 		updated.family == familyDate && !old.holdsTimeZone()
+}
+
+// dropsDate reports a timestamp, a datetime or a date under a time of day,
+// with or without a zone. Measured on PostgreSQL 19 (time(6)), MySQL 26.10
+// and MariaDB 12.3 (TIME(6)), SQL Server 2025 (time(7)) and ClickHouse 26.11
+// (Time64(3)), the conversion keeps '10:00:00.5' of '2024-01-01 10:00:00.5'
+// without an error, and MySQL and MariaDB store a date as 00:00:00 under
+// TIME. PostgreSQL and SQL Server refuse a date under a time.
+func dropsDate(oldType, newType string) bool {
+	old, oldOK := parseTemporal(oldType)
+	updated, newOK := parseTemporal(newType)
+	return oldOK && newOK && !old.array && !updated.array &&
+		(old.family == familyDateTime || old.family == familyDate) && updated.family == familyTime
+}
+
+// outOfRange reports an integer under a fixed-width integer that does not
+// hold every value of the integer's type, and a number under a BIT that holds
+// a boolean. Measured on ClickHouse 26.11, MODIFY COLUMN stores 300 as 44
+// under Int8 without an error, and on SQL Server 2025 ALTER COLUMN stores 5
+// as 1 under bit. The other engines refuse an integer out of range with an
+// error, so a narrowing of their integers is no change of this kind.
+func (e Engine) outOfRange(oldType, newType string) bool {
+	if oldInt, newInt, ok := fixedWidthIntegers(oldType, newType); ok {
+		return fixedWidthNarrows(oldInt, newInt)
+	}
+	if !e.BitStoresBoolean {
+		return false
+	}
+	pair, ok := elementSpecs(oldType, newType)
+	if !ok || pair.updated.name != "bit" || !pair.updated.bare() {
+		return false
+	}
+	_, number := numericOf(pair.oldRaw, pair.old, &e)
+	return number
 }
 
 // fewerSignificantDigits reports a number under a floating-point type whose

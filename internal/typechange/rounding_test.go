@@ -128,8 +128,8 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 // TestEngineLoses_HappyPath holds the one recognition of a change that alters a
 // stored value to each of its kinds: fewer digits after the point, fewer
 // significant digits, the time of day, a time zone removed even where the
-// digits stay, and a float under a fixed scale. An array is read by its
-// elements, on every kind.
+// digits stay, a float under a fixed scale, the date, and a value outside the
+// new type's range. An array is read by its elements, on every kind.
 func TestEngineLoses_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -232,6 +232,32 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			"Tuple(Map(String, Decimal(8, 1)))", typechange.Loss{Kind: typechange.LossFraction, Composite: "tuple"}},
 		{"a type of a ClickHouse variant", clickHouseEngine, "Variant(Decimal(8, 3), String)", "Variant(Decimal(8, 1), String)",
 			typechange.Loss{Kind: typechange.LossFraction, Composite: "variant"}},
+
+		{"a timestamp under a time", postgresEngine, "timestamp(6) without time zone", "time(6)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"a zoned timestamp under a zoned time", postgresEngine, "timestamp with time zone", "timetz",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"MySQL's datetime under a time", mysqlEngine, "datetime(6)", "time(6)", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"MySQL's date under a time", mysqlEngine, "date", "time", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"SQL Server's datetime2 under a time", sqlServerEngine, "datetime2(7)", "time(7)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"ClickHouse's DateTime under Time", clickHouseEngine, "DateTime", "Time", typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"ClickHouse's DateTime64 under Time64", clickHouseEngine, "DateTime64(3)", "Time64(3)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate}},
+		{"an array of timestamps under times", postgresEngine, "timestamp[]", "time[]",
+			typechange.Loss{Temporal: true, Kind: typechange.LossDate, Array: true}},
+
+		{"ClickHouse's Int64 under Int8", clickHouseEngine, "Int64", "Int8", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's Int64 under UInt64", clickHouseEngine, "Int64", "UInt64", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's UInt64 under Int64", clickHouseEngine, "UInt64", "Int64", typechange.Loss{Kind: typechange.LossRange}},
+		{"ClickHouse's Nullable Int32 under Nullable UInt64", clickHouseEngine, "Nullable(Int32)", "Nullable(UInt64)",
+			typechange.Loss{Kind: typechange.LossRange}},
+		{"a ClickHouse array of Int64 under Int8", clickHouseEngine, "Array(Int64)", "Array(Int8)",
+			typechange.Loss{Kind: typechange.LossRange, Array: true}},
+		{"a ClickHouse tuple of Int64 under Int8", clickHouseEngine, "Tuple(Int64, String)", "Tuple(Int8, String)",
+			typechange.Loss{Kind: typechange.LossRange, Composite: "tuple"}},
+		{"SQL Server's int under bit", sqlServerEngine, "int", "bit", typechange.Loss{Kind: typechange.LossRange}},
+		{"SQL Server's decimal under bit", sqlServerEngine, "decimal(8,3)", "bit", typechange.Loss{Kind: typechange.LossRange}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -279,6 +305,12 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"a ClickHouse tuple under a map", clickHouseEngine, "Tuple(String, Decimal(8, 3))", "Map(String, Decimal(8, 1))"},
 		{"a ClickHouse variant extended", clickHouseEngine, "Variant(Decimal(8, 3), String)",
 			"Variant(Decimal(8, 3), String, Int64)"},
+		{"a time under a timestamp", postgresEngine, "time", "timestamp"},
+		{"ClickHouse's Int8 under Int64", clickHouseEngine, "Int8", "Int64"},
+		{"ClickHouse's UInt32 under Int64", clickHouseEngine, "UInt32", "Int64"},
+		{"PostgreSQL's bigint under integer, which the server refuses out of range", postgresEngine, "bigint", "integer"},
+		{"MySQL's int under bit, which the server refuses out of range", mysqlEngine, "int", "bit"},
+		{"SQL Server's bit under int", sqlServerEngine, "bit", "int"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

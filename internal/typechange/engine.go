@@ -16,14 +16,21 @@ type Engine struct {
 	TimeDigits int
 	// Bare is what the engine's descriptor says about every other type.
 	Bare descriptor.BareTypes
+	// BitStoresBoolean reports an engine whose bare BIT holds a boolean, and
+	// stores every number other than 0 under it as 1
+	// ([descriptor.Comparison.BitStoresBoolean]).
+	BitStoresBoolean bool
 }
 
 // EngineOf is the engine a dialect descriptor's comparison states: the digits of a
-// temporal type that declares none, and what every other bare type holds. The
-// comparison and a plan file's rounding records read a transition through it, so the
-// two cannot answer one transition differently.
+// temporal type that declares none, what every other bare type holds, and whether a
+// bare BIT holds a boolean. The comparison and a plan file's rounding records read a
+// transition through it, so the two cannot answer one transition differently.
 func EngineOf(comparison descriptor.Comparison) Engine {
-	return Engine{TimeDigits: comparison.TimePrecision.Default, Bare: comparison.BareTypes}
+	return Engine{
+		TimeDigits: comparison.TimePrecision.Default, Bare: comparison.BareTypes,
+		BitStoresBoolean: comparison.BitStoresBoolean,
+	}
 }
 
 // Narrows is [IsNarrowing], as the engine reads a type that declares no size. It also
