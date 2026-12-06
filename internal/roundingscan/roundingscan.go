@@ -81,12 +81,11 @@ func (c Change) DropsTimeZone() bool {
 
 // Loss is what change takes from the values it converts on dialect, as
 // [typechange.Engine.Loses] reads its two types with the engine's descriptor,
-// and false where it takes nothing or dialect is not registered.
+// and false where it takes nothing. A dialect that is not registered, such as a
+// provider's engine, is read with no descriptor, as the comparison that records
+// the change reads it, so the loss it names is the one the comparison found.
 func Loss(dialect string, change Change) (typechange.Loss, bool) {
-	described, found := platform.Lookup(dialect)
-	if !found {
-		return typechange.Loss{}, false
-	}
+	described, _ := platform.Lookup(dialect)
 	return typechange.EngineOf(described.Comparison).Loses(change.HeldType, change.DeclaredType)
 }
 

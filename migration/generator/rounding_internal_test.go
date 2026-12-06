@@ -216,7 +216,38 @@ func TestPlanGeneratedMigrationSpecs_AllowedRollbackRoundingWritesANote(t *testi
 	c.Assert(spec.DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE`)
 }
 
+// TestPlanGeneratedMigrationSpecs_UnreadRollbackWritesANote is a widening whose
+// rollback this build cannot read the values of, which a type change on a
+// provider's engine is, since the engine has no descriptor to write the check
+// from. The up file changes no value, so it is written without the opt-in, and
+// the down file says that no check reads the rows in place of the check.
+func TestPlanGeneratedMigrationSpecs_UnreadRollbackWritesANote(t *testing.T) {
+	c := qt.New(t)
+	desired, current, diff := wideningDiff(c)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified[0].ReverseRounding, qt.IsNotNil)
+	diff.TablesModified[0].ColumnsModified[0].ReverseRounding.Unread = true
+
+	spec := planSpecsOf(c, diff, desired, current, DiffPolicy{}, atlasmigrate.Qualifier{})
+
+	c.Assert(spec.UpSQL, qt.Not(qt.Contains), "+ptah check")
+	c.Assert(spec.DownSQL, qt.Not(qt.Contains), "+ptah check")
+	c.Assert(spec.DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), `+
+		`which keeps fewer digits after the point; this build cannot read the values of such a change on postgres, `+
+		`so no check reads the rows and the server rounds or cuts each value to the new digits`)
+	c.Assert(spec.DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1)`)
+}
+
 func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualifier) generatedMigrationSpec {
+	c.Helper()
+	desired, current, diff := wideningDiff(c)
+	return planSpecsOf(c, diff, desired, current, policy, qualifier)
+}
+
+// wideningDiff declares prices.amount as numeric(8,3) over a read holding
+// numeric(8,1), and compares them: a change whose rollback keeps fewer digits.
+func wideningDiff(c *qt.C) (*schemamodel.Database, *catalog.Database, *difftypes.SchemaDiff) {
 	c.Helper()
 	desired := roundingDeclaration()
 	desired.Fields[0].Type = "numeric(8,3)"
@@ -225,6 +256,14 @@ func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualif
 	current.Tables[0].Columns[0].ColumnType = "numeric(8,1)"
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
+	return desired, current, diff
+}
+
+func planSpecsOf(
+	c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database,
+	policy DiffPolicy, qualifier atlasmigrate.Qualifier,
+) generatedMigrationSpec {
+	c.Helper()
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", policy, qualifier,
 	)

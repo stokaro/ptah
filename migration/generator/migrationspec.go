@@ -227,10 +227,13 @@ type generatedMigrationSpecOptions struct {
 
 // roundingBlock is what a migration carries before its statements for
 // each column type change of diff that keeps fewer digits after
-// the point: a check that reads the rows on the database the file runs on, or
-// with the rounding allowed a note that none does. A table the qualifier
-// moves is read in the schema the statements name.
-func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDiff) (string, error) {
+// the point: what guard writes for the changes, which for the up file is
+// [roundingcheck.Checked] and for the down file [roundingcheck.Rollback], or
+// with the rounding allowed a note that no check reads the rows. A table the
+// qualifier moves is read in the schema the statements name.
+func (opts generatedMigrationSpecOptions) roundingBlock(
+	diff *difftypes.SchemaDiff, guard func(string, []roundingscan.Change) (string, error),
+) (string, error) {
 	changes := roundingscan.Changes(diff, opts.Plan.Dialect)
 	if !opts.Qualifier.IsZero() {
 		for i := range changes {
@@ -242,7 +245,7 @@ func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDi
 	if opts.AllowValueRounding {
 		return roundingcheck.Allowed(opts.Plan.Dialect, changes), nil
 	}
-	return roundingcheck.Checked(opts.Plan.Dialect, changes)
+	return guard(opts.Plan.Dialect, changes)
 }
 
 func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts generatedMigrationSpecOptions) (generatedMigrationSpec, []safety.StatementAssessment, error) {
@@ -262,7 +265,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 	if err != nil {
 		return generatedMigrationSpec{}, nil, fmt.Errorf("error assessing migration safety: %w", err)
 	}
-	rounding, err := opts.roundingBlock(opts.Plan.Forward.Diff)
+	rounding, err := opts.roundingBlock(opts.Plan.Forward.Diff, roundingcheck.Checked)
 	if err != nil {
 		return generatedMigrationSpec{}, nil, err
 	}
@@ -289,7 +292,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 		upSQL = withNoTransactionDirective(upSQL)
 	}
 
-	reverseRounding, err := opts.roundingBlock(opts.Plan.Reverse.Diff)
+	reverseRounding, err := opts.roundingBlock(opts.Plan.Reverse.Diff, roundingcheck.Rollback)
 	if err != nil {
 		return generatedMigrationSpec{}, nil, err
 	}
