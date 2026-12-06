@@ -523,8 +523,8 @@ func (m *Migrator) warnWaivedChecks(ctx context.Context, migration *Migration, d
 			continue
 		}
 		line := fmt.Sprintf("pre-migration check %s of migration %d is skipped, so migration %d converts a column to a "+
-			"type that keeps fewer digits after the point without a scan of the values the table holds: the server rounds "+
-			"or cuts each value to the new digits", check.Name, version, version)
+			"type that keeps fewer digits or no time of day without a scan of the values the table holds: the server "+
+			"rounds or cuts each value to what the new type keeps", check.Name, version, version)
 		if check.Kind == CheckKindTimeZoneLoss {
 			line = fmt.Sprintf("pre-migration check %s of migration %d is skipped, so migration %d removes a time zone "+
 				"or offset without a scan of the values the column holds", check.Name, version, version)
@@ -3406,7 +3406,14 @@ func (m *Migrator) applyUpMigrationObserved(
 		if err != nil {
 			return false, err
 		}
-	} else {
+	}
+	// A resumed attempt evaluates no precondition, and its value-loss checks
+	// still read the rows of a conversion it has yet to run, under the lock.
+	ctx, err = m.withValueLossGuard(ctx, migration, MigrationDirectionUp)
+	if err != nil {
+		return false, err
+	}
+	if plan.resumeFrom > 1 {
 		m.logger.Info(
 			"Skipping pre-migration checks for partially applied migration",
 			"version", m.logVersion(migration.Version),
@@ -3892,6 +3899,10 @@ func (m *Migrator) rollbackMigrationObserved(ctx context.Context, migration *Mig
 	m.warnWaivedChecks(ctx, migration, MigrationDirectionDown)
 	if err := m.runMigrationChecks(ctx, m.conn, migration, MigrationDirectionDown, CheckPhaseBefore); err != nil {
 		return fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
+	}
+	ctx, err = m.withValueLossGuard(ctx, migration, MigrationDirectionDown)
+	if err != nil {
+		return err
 	}
 	txMode, err := m.resolveDownMigrationTxMode(migration)
 	if err != nil {

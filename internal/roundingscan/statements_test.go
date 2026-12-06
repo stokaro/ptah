@@ -29,6 +29,8 @@ func TestCheckStatements_HappyPath(t *testing.T) {
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "DateTime64(3,'Asia/Kolkata')"}},
 		{"time zone qualifier", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(3) with time zone;",
 			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "TIMESTAMP (3) WITH TIME ZONE"}},
+		{"SQL Server ALTER after a SET", "sqlserver", "SET NOCOUNT ON\nALTER TABLE prices ALTER COLUMN amount decimal(8,1)",
+			roundingscan.Change{Table: "prices", Column: "amount", DeclaredType: "decimal(8,1)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -59,7 +61,8 @@ func TestCheckStatements_FailurePath(t *testing.T) {
 		{"another quoted column", "postgres", []string{`ALTER TABLE sales.prices ALTER COLUMN "Amount" TYPE numeric(8,1);`}, "numeric(8,1)", "no statement of the plan changes the type.*"},
 		{"a column name in a using expression", "postgres", []string{"ALTER TABLE sales.prices ALTER COLUMN other TYPE numeric(8,1) USING amount;"}, "numeric(8,1)", "no statement of the plan changes the type.*"},
 		{"only a default changes", "postgres", []string{"ALTER TABLE sales.prices ALTER COLUMN amount SET DEFAULT CAST(1 AS numeric(8,1));"}, "numeric(8,1)", "no statement of the plan changes the type.*"},
-		{"unsupported candidate syntax", "postgres", []string{"ALTER TABLE sales.prices MODIFY COLUMN amount numeric(8,1);"}, "numeric(8,1)", "cannot read the type applied.*"},
+		{"unsupported candidate syntax", "postgres", []string{"ALTER TABLE sales.prices ALTER COLUMN amount TYPE numeric(8,1) FROBNICATE;"}, "numeric(8,1)", "cannot read the type applied.*"},
+		{"a MODIFY the dialect has no form for", "postgres", []string{"ALTER TABLE sales.prices MODIFY COLUMN amount numeric(8,1);"}, "numeric(8,1)", "no statement of the plan changes the type.*"},
 		{"no statements", "postgres", nil, "numeric(8,1)", "no statement of the plan changes the type.*"},
 	}
 	for _, row := range rows {

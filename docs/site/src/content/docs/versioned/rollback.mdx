@@ -328,19 +328,12 @@ error: error registering migrations: incomplete migrations found (missing up or 
 
 ### Values written after a widening
 
-A generated down file checks values before a conversion that keeps fewer
-digits after the point. Widening `numeric(8,1)` to `numeric(8,3)` needs no up
-check; a later value of `1.567` stops its rollback and stays unchanged.
-
-`--allow-value-rounding` on `ptah migrations down` waives only these checks,
-warns for each, and lets PostgreSQL round that value to `1.6`. Ordinary checks
-still run. `ptah-compat migrate down` uses `PTAH_ALLOW_VALUE_ROUNDING=1`, with
-or without `--format`. Shadow verification uses the same choice.
-
-A down file with no check gains none at execution. `--plan` runs no down file,
-so it reads the rows itself, before the prompt and again under the lock. See
-[Generated checks](../integrity-and-safety/#a-check-a-generated-file-carries)
-for the generation opt-in and check limits.
+A generated down file checks values before a conversion that rounds or cuts
+them. Widening `numeric(8,1)` to `numeric(8,3)` or `date` to `timestamp` needs no
+up check, so a later `1.567` or time of day stops the rollback.
+`--allow-value-rounding` waives only these checks.
+[A check a generated file carries](../integrity-and-safety/#a-check-a-generated-file-carries)
+describes the checks, the opt-in, and how `--plan` reads the rows itself.
 
 ### A down file with no statements
 

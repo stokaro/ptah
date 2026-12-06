@@ -217,13 +217,12 @@ func validatePlanNative(plan PlanFile, statement PlanStatement) error {
 // executes. Native operations are decoded through the runtime's codecs, so the
 // selected provider must own the same operation definitions the plan was
 // written with. The plan's provider binding is the apply plan's, so preflight
-// refuses a connection served by anything else.
+// refuses a connection served by anything else. The rows of each record of
+// [PlanFile.Roundings] are read again before execution, as [PlanFile.Execute]
+// reads them.
 func (p PlanFile) ExecutionPlan(ctx context.Context, conn *dbschema.DatabaseConnection, runtime schemaext.ModelRuntime) (ApplyPlan, error) {
 	if conn == nil {
 		return ApplyPlan{}, errors.New("schema apply execution requires database connection")
-	}
-	if err := validateTargetPlanRoundings(p, conn); err != nil {
-		return ApplyPlan{}, err
 	}
 	if err := renderer.ValidateAnnotations(p.Annotations, len(p.Statements)); err != nil {
 		return ApplyPlan{}, err
@@ -261,11 +260,14 @@ func (p PlanFile) ExecutionPlan(ctx context.Context, conn *dbschema.DatabaseConn
 	for i, statement := range p.Statements {
 		transactions[i] = slices.Clone(statement.Transactions)
 	}
-	return ApplyPlan{
+	execution := ApplyPlan{
 		target: info.Dialect, capabilities: info.Capabilities, provider: p.Provider,
 		units: units, transactions: transactions, annotations: slices.Clone(p.Annotations),
-		roundings: roundingChanges(p.Roundings),
-	}, nil
+	}
+	if !p.ValueRoundingAllowed {
+		execution.roundings = roundingChanges(p.Roundings)
+	}
+	return execution, nil
 }
 
 // ExecuteUnits runs a saved plan that holds native operations, in statement

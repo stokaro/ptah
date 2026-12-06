@@ -330,8 +330,8 @@ type Dialect struct {
 	// Comparison states facts about the engine that comparing a declaration
 	// with a catalog depends on.
 	Comparison Comparison `json:"comparison,omitzero"`
-	// Rounding states how a plan reads whether a type change that keeps fewer
-	// digits after the point would change a value the column holds.
+	// Rounding states how a plan reads whether a type change that rounds or
+	// cuts values without an error would change a value the column holds.
 	Rounding Rounding `json:"rounding,omitzero"`
 
 	// Preparation states how a declared schema is prepared for the engine
@@ -396,6 +396,11 @@ type Dialect struct {
 	// Savepoint is how the engine spells a savepoint inside a transaction;
 	// see savepoint.go. The zero value is an engine with no savepoint.
 	Savepoint Savepoint `json:"savepoint,omitzero"`
+
+	// ScanLock is how the engine keeps writers out of a table between the
+	// last read of its rows for a [Rounding] change and the statement that
+	// converts the column; see scanlock.go. internal/roundingscan reads it.
+	ScanLock ScanLock `json:"scan_lock,omitzero"`
 }
 
 // DevRealm states how Ptah names the dev database a connection selected and
@@ -628,6 +633,7 @@ func (d Dialect) validate() error {
 		d.validateRevisionTable,
 		d.validateAllPrivileges,
 		d.validateRounding,
+		d.validateScanLock,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {

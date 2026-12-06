@@ -139,7 +139,7 @@ func yugabyteDB() descriptor.Dialect {
 		// covers fails at CREATE TABLE, indexed or not, as on PostgreSQL.
 		ForeignKeyReferencesCheckedAtCreate: true,
 		// The PostgreSQL conversion, which rounds, and the PostgreSQL functions.
-		Rounding: postgresFamilyRounding,
+		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			// A bare name folds to lower case and a quoted one keeps its case,
@@ -255,5 +255,9 @@ func yugabyteDB() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// YugabyteDB's LOCK takes ACCESS SHARE alone unless a cluster enables
+		// table-level locks (enable_object_locking_for_table_locks), which is
+		// off by default; no mode it takes keeps a writer out.
+		ScanLock: descriptor.ScanLock{Absent: "YugabyteDB takes no table lock that keeps writers out unless the cluster enables table-level locks"},
 	}
 }

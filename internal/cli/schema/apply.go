@@ -926,7 +926,8 @@ func runSchemaApplyPlanFileOnLockedSession(
 	txMode migrator.MigrationTxMode,
 	run *applyRun,
 ) (atlasschema.ApplyOutcome, error) {
-	if err := atlasschema.VerifyPlanTarget(ctx, conn, plan, opts.runtime); err != nil {
+	plan, err := atlasschema.VerifyPlanTarget(ctx, conn, plan, opts.runtime)
+	if err != nil {
 		return "", err
 	}
 	// The plan step warned about these; a run that applies the saved file warns

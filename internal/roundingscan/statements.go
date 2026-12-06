@@ -29,8 +29,9 @@ func CheckStatements(dialect string, statements []string, change Change) error {
 	return nil
 }
 
-// StatementType returns the type the parsed ALTER TABLE statements apply to
-// change's table and column. Multiple conversions must name the same type.
+// StatementType returns the type the ALTER TABLE statements apply to change's
+// table and column, as [conversions] reads them in each statement the server
+// runs from one ([statementsOf]). Multiple conversions must name the same type.
 // Missing, conflicting or unparseable conversions return an error. Plan
 // generation uses this spelling for its scan, since a comparison can resolve
 // an alias such as INT to int8 while the rendered statement keeps INT.
@@ -40,7 +41,7 @@ func StatementType(dialect string, statements []string, change Change) (string, 
 		if !Names(dialect, statement, change) {
 			continue
 		}
-		changes, err := parser.ReadColumnTypeChanges(statement, parser.WithDialect(dialect))
+		changes, err := statementConversions(dialect, statement)
 		if err != nil {
 			return "", fmt.Errorf("cannot read the type applied to %s: %w", column(change), err)
 		}
@@ -69,6 +70,16 @@ func sameTable(dialect, statement, recorded string) bool {
 	right, rightOK := tableref.Parse(recorded)
 	return leftOK && rightOK && left.Name == right.Name &&
 		(!left.Qualified || !right.Qualified || left.Schema == right.Schema)
+}
+
+// sameTableFolded is [sameTable] with names compared without regard to case,
+// as a server that folds a name written without quotes may compare them, and
+// with a three-part name read as its last two parts ([writtenTable]).
+func sameTableFolded(dialect, statement, recorded string) bool {
+	left, leftOK := writtenTable(dialect, statement)
+	right, rightOK := tableref.Parse(recorded)
+	return leftOK && rightOK && strings.EqualFold(left.Name, right.Name) &&
+		(!left.Qualified || !right.Qualified || strings.EqualFold(left.Schema, right.Schema))
 }
 
 func statementTable(dialect, written string) (tableref.Ref, bool) {
@@ -106,4 +117,22 @@ func typeTokens(dialect, typ string) string {
 		normalized.WriteByte(0)
 	}
 	return normalized.String()
+}
+
+// statementConversions lists the conversions of each statement the server runs
+// from statement ([statementsOf]), in order.
+func statementConversions(dialect, statement string) ([]parser.ColumnTypeChange, error) {
+	parts, err := statementsOf(dialect, statement)
+	if err != nil {
+		return nil, err
+	}
+	var all []parser.ColumnTypeChange
+	for _, part := range parts {
+		changes, err := conversions(dialect, part)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, changes...)
+	}
+	return all, nil
 }

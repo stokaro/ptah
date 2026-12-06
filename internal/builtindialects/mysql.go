@@ -203,35 +203,9 @@ func mysql() descriptor.Dialect {
 		// decimal, a decimal under an integer, and a datetime, timestamp or time to
 		// the new digits, with a note at most.
 		Rounding: mysqlFamilyRounding,
-		// Comparison: what comparing a declaration with a catalog reads.
-		// MySQL creates an index for every foreign key unasked, and a
-		// database is the schema, so a key into another database is accepted
-		// and read back with that database's name (stokaro/ptah#3891).
-		Comparison: descriptor.Comparison{
-			TimePrecision:                  descriptor.TimePrecision{Compared: true},
-			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
-			ColumnPrimaryKeyIsTheTablesKey: true,
-			ForeignKeysOutside:             true,
-			ForeignKeyBackingIndex:         true,
-			DefaultGeneratedKind:           "VIRTUAL",
-			DoubleQuotedStrings:            true,
-			RestrictIsNoAction:             true,
-			PrimaryKeyName:                 "PRIMARY",
-			ConstraintComments:             true,
-			RoutineNamesFold:               true,
-			RoutineTypeAliases:             "mysqlroutine",
-			ViewPredicatesAsIntegers:       true,
-			ViewJoinsParenthesized:         true,
-			ViewSQLSecurity:                true,
-			AutoIncrementFlag:              true,
-			// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
-			OperatorPrecedence: "mysql-operators",
-			// A whole server compares its databases too.
-			ServerDatabases: true,
-			// A mysql:// URL may name a MariaDB server, which stores
-			// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
-			QualifiedSequenceReads: true,
-		},
+		// Comparison: what comparing a declaration with a catalog reads; see
+		// mysqlComparison.
+		Comparison: mysqlComparison(),
 
 		// An enum column is the ENUM column type, and a serial type is the
 		// integer with AUTO_INCREMENT: written as INT alone, a SERIAL key took
@@ -374,6 +348,16 @@ func mysql() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// Measured on MySQL 26.10 and MariaDB 12.3: LOCK TABLES ... WRITE
+		// makes an INSERT and a SELECT of another session wait (1205 under
+		// lock_wait_timeout), ALTER TABLE of the locked table runs and the lock
+		// holds after it, and the session can reach no other table (1100) until
+		// UNLOCK TABLES. DDL commits implicitly, so no transaction holds a lock.
+		// LOCK TABLES releases every lock the session held before it, so one
+		// statement locks every table: on both, with a statement for each of
+		// two tables, a writer to the first inserts at once, and with one
+		// statement for both it waits (1205).
+		ScanLock: descriptor.ScanLock{Table: "{table} WRITE", Tables: "LOCK TABLES {tables}", Release: "UNLOCK TABLES"},
 	}
 }
 
@@ -657,9 +641,21 @@ func mysqlFamilyQuery() descriptor.Query {
 // so a timestamp is converted as a DATETIME of its digits and an integer as SIGNED or
 // UNSIGNED, which rounds a decimal as MODIFY COLUMN does. SERIAL is BIGINT UNSIGNED. A CAST in a SELECT cuts a value that overflows
 // the decimal with a warning where the strict ALTER fails, which counts the row too.
+//
+// A number under a floating-point type and a timestamp under a date are read back
+// in the type the column holds. Measured on MySQL 26.10 and MariaDB 12.3,
+// 1234567890.123456789 reads 1234567890.1234567 under DOUBLE, 16777217 reads
+// 16777216 under FLOAT, and a DATETIME keeps only its date under DATE, with
+// MySQL rounding the fraction first: '2024-01-01 23:59:59.5' becomes 2024-01-02.
+// An integer is read back as DECIMAL(65,0): MySQL refuses a DOUBLE above the
+// BIGINT range under SIGNED, and MariaDB cuts it to the largest BIGINT, which
+// would read the largest BIGINT as unchanged. MariaDB's CAST takes neither REAL
+// nor FLOAT(p), so REAL, which is DOUBLE without REAL_AS_FLOAT, is cast as
+// DOUBLE and FLOAT(p) as FLOAT, which counts a row FLOAT(p) above 24 keeps.
 var mysqlFamilyRounding = descriptor.Rounding{
-	Decimal:  "{column} <> CAST({column} AS {type})",
-	Temporal: "{column} <> CAST({column} AS {type})",
+	Decimal:   "{column} <> CAST({column} AS {type})",
+	Temporal:  "{column} <> CAST({column} AS {type})",
+	RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 	CastTypes: map[string]string{
 		"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
 		"bigint": "SIGNED", "serial": "UNSIGNED",
@@ -667,5 +663,55 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"int unsigned": "UNSIGNED", "integer unsigned": "UNSIGNED", "bigint unsigned": "UNSIGNED",
 		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
 		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
+		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
 	},
+	Domains: map[string]string{
+		"tinyint": "DECIMAL(65,0)", "smallint": "DECIMAL(65,0)", "mediumint": "DECIMAL(65,0)", "int": "DECIMAL(65,0)",
+		"integer": "DECIMAL(65,0)", "bigint": "DECIMAL(65,0)", "serial": "DECIMAL(65,0)",
+		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
+		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
+		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}",
+	},
+	// Measured on MySQL 26.10 and MariaDB 12.3 under the default sql_mode, each
+	// of these names stores the type it maps to: DEC(8,1) and FIXED(8,1) as
+	// decimal(8,1), MIDDLEINT as mediumint, BOOL as tinyint(1), REAL as double.
+	Synonyms: map[string]string{
+		"dec": "decimal", "fixed": "decimal", "numeric": "decimal",
+		"int1": "tinyint", "bool": "tinyint", "boolean": "tinyint", "int2": "smallint",
+		"int3": "mediumint", "middleint": "mediumint", "int4": "int", "integer": "int", "int8": "bigint",
+		"serial": "bigint unsigned", "float4": "float", "float8": "double", "real": "double",
+		"double precision": "double", "long": "mediumtext",
+	},
+}
+
+// mysqlComparison is what comparing a declaration with a catalog reads.
+// MySQL creates an index for every foreign key unasked, and a
+// database is the schema, so a key into another database is accepted
+// and read back with that database's name (stokaro/ptah#3891).
+func mysqlComparison() descriptor.Comparison {
+	return descriptor.Comparison{
+		TimePrecision:                  descriptor.TimePrecision{Compared: true},
+		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ColumnPrimaryKeyIsTheTablesKey: true,
+		ForeignKeysOutside:             true,
+		ForeignKeyBackingIndex:         true,
+		DefaultGeneratedKind:           "VIRTUAL",
+		DoubleQuotedStrings:            true,
+		RestrictIsNoAction:             true,
+		PrimaryKeyName:                 "PRIMARY",
+		ConstraintComments:             true,
+		RoutineNamesFold:               true,
+		RoutineTypeAliases:             "mysqlroutine",
+		ViewPredicatesAsIntegers:       true,
+		ViewJoinsParenthesized:         true,
+		ViewSQLSecurity:                true,
+		AutoIncrementFlag:              true,
+		// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
+		OperatorPrecedence: "mysql-operators",
+		// A whole server compares its databases too.
+		ServerDatabases: true,
+		// A mysql:// URL may name a MariaDB server, which stores
+		// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
+		QualifiedSequenceReads: true,
+	}
 }

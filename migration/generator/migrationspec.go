@@ -240,7 +240,7 @@ func (opts generatedMigrationSpecOptions) roundingBlock(diff *difftypes.SchemaDi
 		}
 	}
 	if opts.AllowValueRounding {
-		return roundingcheck.Allowed(changes), nil
+		return roundingcheck.Allowed(opts.Plan.Dialect, changes), nil
 	}
 	return roundingcheck.Checked(opts.Plan.Dialect, changes)
 }

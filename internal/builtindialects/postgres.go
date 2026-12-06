@@ -188,7 +188,7 @@ func postgres() descriptor.Dialect {
 		// Measured on PostgreSQL 18.6: ALTER COLUMN TYPE rounds numeric, money,
 		// timestamp, timestamptz, time, timetz and interval to the new digits, and
 		// numeric under an integer, and succeeds.
-		Rounding: postgresFamilyRounding,
+		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			// A bare name folds to lower case and a quoted one keeps its case,
@@ -372,6 +372,11 @@ func postgres() descriptor.Dialect {
 
 		// Transactions: what migration/seeder and internal/schemaclean read.
 		Savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT", Release: "RELEASE SAVEPOINT"},
+		// Measured on PostgreSQL 19: SHARE ROW EXCLUSIVE makes an INSERT wait
+		// and lets a SELECT through, and conflicts with itself, so a second
+		// run waits rather than deadlocks when the ALTER asks for ACCESS
+		// EXCLUSIVE. LOCK TABLE outside a transaction block is refused.
+		ScanLock: descriptor.ScanLock{Table: "LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"},
 	}
 }
 
@@ -431,12 +436,67 @@ const postgresFamilySharedSequenceSeed = "SELECT setval('" + descriptor.SeedSequ
 // An interval compares with no field limit, so a coarser last field reads as
 // a change. A conversion removing a zone is checked separately by counting
 // non-NULL values: a clock time does not preserve its offset or instant.
+//
+// A number under a floating-point type, a timestamp under a date and an array
+// are read back in the type the column holds with no size. Measured on
+// PostgreSQL 19 and YugabyteDB 2026.1, the server stores 1234567890.123456789
+// as 1234567890.1234567 under double precision and 16777217 as 16777216 under
+// real, and CAST reads a double back as a numeric of 15 significant digits and
+// a real of 6, so a decimal is counted where it has more digits than that. A
+// BIGINT whose double lies above the BIGINT range fails to read back, and the
+// row is refused with the server's error. CockroachDB 26.4 keeps a FLOAT4 as
+// eight bytes, so 16777217 reads back unchanged and no row is counted. Each
+// engine keeps a timestamp's date under date, and converts an array element by
+// element, numeric(8,3)[] to numeric(8,1)[] reading {1.234} back as {1.2}. An
+// array that removes a zone counts the rows with an element that is not NULL.
 var postgresFamilyRounding = descriptor.Rounding{
-	Decimal:  "CAST({column} AS numeric) IS DISTINCT FROM CAST({column} AS {type})",
-	Temporal: "CAST({column} AS {domain}) IS DISTINCT FROM CAST({column} AS {type})",
+	Decimal:   "CAST({column} AS numeric) IS DISTINCT FROM CAST({column} AS {type})",
+	Temporal:  "CAST({column} AS {domain}) IS DISTINCT FROM CAST({column} AS {type})",
+	RoundTrip: "CAST({column} AS {held}) IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+	Arrays:    "cardinality(array_remove({column}, NULL)) > 0",
 	CastTypes: map[string]string{
 		"serial": "integer", "serial4": "integer", "bigserial": "bigint", "serial8": "bigint",
 		"smallserial": "smallint", "serial2": "smallint",
 	},
 	Domains: map[string]string{"interval": "interval"},
+	// Measured on PostgreSQL 19, dec(8,1) stores numeric(8,1).
+	Synonyms: map[string]string{"dec": "numeric"},
 }
+
+// postgresRounding is postgresFamilyRounding with PostgreSQL's own type
+// names. A domain can take any name, Oracle's number or MySQL's datetime
+// among them, so a type outside these names is the user's, and a conversion
+// from or to one that holds digits is refused rather than read by the
+// built-in it is named like. Measured on PostgreSQL 19, ALTER COLUMN amount
+// TYPE number over a domain number AS numeric(8,1) stores 1234.567 as 1234.6.
+// CockroachDB names its types differently (STRING, BYTES, and a built-in
+// GEOMETRY) and keeps the family rules without the list.
+var postgresRounding = func() descriptor.Rounding {
+	rounding := postgresFamilyRounding
+	rounding.BuiltIns = postgresBuiltIns
+	rounding.CatalogNames = postgresCatalogNames
+	return rounding
+}()
+
+// postgresCatalogNames are the names pg_type holds for PostgreSQL's built-in
+// types, which a quoted type name may be.
+var postgresCatalogNames = []string{
+	"bool", "bytea", "char", "name", "int8", "int2", "int4", "text", "oid", "json", "xml", "point", "lseg",
+	"path", "box", "polygon", "line", "float4", "float8", "circle", "money", "macaddr", "macaddr8", "inet",
+	"cidr", "bpchar", "varchar", "date", "time", "timestamp", "timestamptz", "interval", "timetz", "bit",
+	"varbit", "numeric", "uuid", "tsvector", "tsquery", "jsonb", "jsonpath", "pg_lsn", "pg_snapshot",
+	"txid_snapshot", "int4range", "numrange", "tsrange", "tstzrange", "daterange", "int8range",
+	"int4multirange", "nummultirange", "tsmultirange", "tstzmultirange", "datemultirange", "int8multirange",
+	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator", "regconfig", "regdictionary",
+	"regnamespace", "regrole", "regcollation", "xid", "xid8", "cid", "tid",
+}
+
+// postgresBuiltIns are the names a PostgreSQL type begins with: the catalog
+// names, the names the grammar reads unquoted, such as integer, double
+// precision and timestamp with time zone, and the serial types a column
+// declaration may name, which store the integer of their width.
+var postgresBuiltIns = append(append([]string(nil), postgresCatalogNames...),
+	"bigint", "boolean", "character", "dec", "decimal", "double", "float", "int", "integer", "national",
+	"nchar", "real", "smallint",
+	"serial", "serial2", "serial4", "serial8", "smallserial", "bigserial",
+)

@@ -2172,12 +2172,15 @@ func (d *TableDiff) HasChanges() bool {
 		len(d.FeatureChanges) > 0)
 }
 
-// Rounding describes a column conversion that can lose fractional digits or
-// remove a time zone or offset; see [ColumnDiff.Rounding]. The type pair
-// identifies the loss, including when fractional precision stays unchanged.
+// Rounding describes a column conversion that can round or cut the values it
+// converts or remove their time zone or offset; see [ColumnDiff.Rounding]. The
+// type pair identifies the loss, including when fractional precision stays
+// unchanged, and which kind it is: fewer digits after the point, fewer
+// significant digits, no time of day, or no zone.
 type Rounding struct {
-	// Temporal reports a temporal type. False reports a decimal, under a
-	// decimal or an integer.
+	// Temporal reports a temporal type, or an array of one. False reports a
+	// number: a decimal under a decimal, an integer or a floating-point type,
+	// or an integer or floating-point type under a floating-point type.
 	Temporal bool `json:"temporal,omitempty"`
 	// HeldType is the type held before this conversion: the catalog spelling
 	// for a forward change, or the forward plan's type for its rollback.
@@ -2185,6 +2188,11 @@ type Rounding struct {
 	// DeclaredType is the type the plan converts the column to, as the plan's
 	// statement spells it.
 	DeclaredType string `json:"declared_type"`
+	// Unread reports a conversion whose values Ptah cannot read: one type
+	// holds numbers or times and the other is a type Ptah reads no values of,
+	// such as a PostgreSQL domain. Whether it rounds or cuts a value is not
+	// known, so a plan refuses it unless the rounding was asked for.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // ColumnDiff represents specific property changes within a database column.
@@ -2238,16 +2246,23 @@ type ColumnDiff struct {
 	// displayed transition only when no such answer is available.
 	PreviousType string `json:"previous_type,omitempty"`
 
-	// Rounding is set when the column's new type keeps fewer fractional digits
-	// or removes a time zone or offset. Fractional loss includes a lower
-	// decimal scale, a decimal under an integer, lower fractional-second
-	// precision and an interval ending at a coarser field. A zone-free type
-	// loses an offset or the unambiguous instant a zoned type holds even when
-	// its digits fit. It is nil for other changes and arrays.
+	// Rounding is set when the column's new type changes a value it converts
+	// without an error, or removes a time zone or offset. Such a type keeps
+	// fewer fractional digits (a lower decimal scale, a decimal under an
+	// integer, lower fractional-second precision, an interval ending at a
+	// coarser field), fewer significant digits (a number under a
+	// floating-point type whose mantissa is shorter than the number's
+	// digits, or a floating-point number under a decimal or an integer), or
+	// no time of day (a zone-free timestamp under a date). A
+	// zone-free type loses an offset or the unambiguous instant a zoned type
+	// holds even when its digits fit. An array whose element type changes
+	// this way is set too, on an engine whose arrays have element types, and
+	// so is a ClickHouse Map, Tuple or Variant one of whose element types
+	// does. It is nil for other changes.
 	Rounding *Rounding `json:"rounding,omitempty"`
 
 	// ReverseRounding describes the same conversion in the rollback direction
-	// when it loses fractional digits or removes a time zone or offset. A
+	// when it changes a value as Rounding describes. A
 	// widening or adding a zone can have no Rounding and still need this check
 	// once the column holds new values. It is nil when neither loss applies.
 	ReverseRounding *Rounding `json:"reverse_rounding,omitempty"`
