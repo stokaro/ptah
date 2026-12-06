@@ -2187,11 +2187,10 @@ does not come back:
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
 - A `NOT DETERMINISTIC` function that held `CONTAINS SQL` or
-  `MODIFIES SQL DATA` comes back `READS SQL DATA`. A server with binary
-  logging and `log_bin_trust_function_creators` off, the defaults of MySQL,
-  refuses the stored pair with error 1418, and the function would be lost
-  (stokaro/ptah#7083). A plan does not create such a function again for its
-  data access alone.
+  `MODIFIES SQL DATA` comes back `READS SQL DATA`, with a warning. A server
+  with binary logging on and `log_bin_trust_function_creators` off, the
+  defaults of MySQL, refuses the stored pair with error 1418, and a down file
+  is written for a server whose settings it does not know.
 
 When the up migration also drops a table the old body reads, the down file
 restores the table before the routine. Creation order includes the tables,
@@ -2206,6 +2205,18 @@ is written. That happens when the read holds no routine of the name, the kind
 ```text
 invalid schema diff: cannot plan the rollback of changing rt(): the database read holds no such routine to restore
 ```
+
+A function stated `NOT DETERMINISTIC` with `CONTAINS SQL` or
+`MODIFIES SQL DATA` keeps that data access only in a plan applied now to a
+server with binary logging off or `log_bin_trust_function_creators` on. Ptah
+reads both settings when it connects. Every other plan, migration file and
+saved plan creates the function `READS SQL DATA`, which every server accepts,
+with a `-- WARNING:` comment above the statement and a warning on stderr. A
+server with binary logging on and the variable off, the defaults of MySQL,
+refuses the stated pair with error 1418, for an account with `SUPER` too, and
+a plan that dropped the function to create it again would lose it. A function
+the server holds as `READS SQL DATA` or with the stated pair is not created
+again for its data access.
 
 Measured on MySQL 26.10.0 and MariaDB 12.3.3.
 
