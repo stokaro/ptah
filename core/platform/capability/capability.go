@@ -1042,12 +1042,14 @@ const (
 	// ExternalRoutineLanguages marks a server that stores a routine written in
 	// a language other than SQL, one of the ExternalLanguages of the dialect's
 	// routine grammar: `CREATE FUNCTION f(x INT) RETURNS INT DETERMINISTIC
-	// LANGUAGE JAVASCRIPT AS 'return x + 1'`. Measured on MySQL 8.4.0, 8.4.11,
-	// 8.4.13 and 26.10.0, which store the routine and report JAVASCRIPT in
-	// information_schema.ROUTINES; 8.0.46 refuses the LANGUAGE clause with
-	// Error 1064. A target without it refuses such a routine before the plan
-	// runs, rather than failing partway through an apply that commits each
-	// statement on its own.
+	// LANGUAGE JAVASCRIPT AS 'return x + 1'`. Measured on MySQL 8.2.0, 8.3.0,
+	// 8.4.0, 8.4.11, 8.4.13 and 26.10.0, which store the routine and report
+	// JAVASCRIPT in information_schema.ROUTINES; 8.1.0 refuses it with Error
+	// 6001 (no language component) and 8.0.46 refuses the LANGUAGE clause with
+	// Error 1064. A community server stores the routine and refuses to call it
+	// with Error 6001. A target without the key refuses such a routine before
+	// the plan runs, rather than failing partway through an apply that
+	// commits each statement on its own.
 	ExternalRoutineLanguages Capability = "external_routine_languages"
 
 	// RenameColumnClause marks support for renaming a column in place with
@@ -2330,7 +2332,7 @@ var registry = map[Capability]spec{
 		doc: "routine metadata requires the global SHOW_ROUTINE privilege (MySQL 8.0.20+)",
 	},
 	ExternalRoutineLanguages: {
-		doc:      "a routine may be written in a language other than SQL, JavaScript on MySQL (8.4+)",
+		doc:      "a routine may be written in a language other than SQL, JavaScript on MySQL (8.2+)",
 		requires: []Capability{Functions},
 	},
 	RenameColumnClause: {
@@ -3008,8 +3010,9 @@ func buildMySQL8019() Capabilities {
 		With(ForeignKeysRequireIndexedReference, true).
 		// SHOW_ROUTINE arrived in 8.0.20, one patch above this arm.
 		With(ShowRoutinePrivilege, false).
-		// 8.0.46 refuses LANGUAGE JAVASCRIPT with Error 1064, and every 8.0
-		// arm derives from this one; 8.4.0 stores the routine.
+		// 8.0.46 refuses LANGUAGE JAVASCRIPT with Error 1064 and 8.1.0 with
+		// Error 6001, and every arm below 8.2 derives from this one; 8.2.0
+		// stores the routine ([MySQL82]).
 		With(ExternalRoutineLanguages, false).
 		// A column placed before existing ones became instant in 8.0.29;
 		// [MySQL8029] restores the key for the arm that has it.
@@ -3029,7 +3032,7 @@ func buildMySQL8020() Capabilities {
 	return MySQL8019().With(ShowRoutinePrivilege, true)
 }
 
-// MySQL8029 is the preset for MySQL 8.0.29 through 8.3: [MySQL8020] plus a
+// MySQL8029 is the preset for MySQL 8.0.29 through 8.1: [MySQL8020] plus a
 // column added before existing ones as an instant change, which MySQL 8.0.28
 // refuses with ALGORITHM=INSTANT and 8.0.29 accepts
 // ([InstantAddColumnAnyPosition]).
@@ -3040,6 +3043,18 @@ var presetMySQL8029 = sync.OnceValue(buildMySQL8029)
 // buildMySQL8029 builds the [MySQL8029] set; the preset builds it once and shares it.
 func buildMySQL8029() Capabilities {
 	return MySQL8020().With(InstantAddColumnAnyPosition, true)
+}
+
+// MySQL82 is the preset for MySQL 8.2 and 8.3: [MySQL8029] plus a routine
+// written in JavaScript ([ExternalRoutineLanguages]), which MySQL 8.2.0 and
+// 8.3.0 store and 8.1.0 refuses with Error 6001.
+func MySQL82() Capabilities { return presetMySQL82() }
+
+var presetMySQL82 = sync.OnceValue(buildMySQL82)
+
+// buildMySQL82 builds the [MySQL82] set; the preset builds it once and shares it.
+func buildMySQL82() Capabilities {
+	return MySQL8029().With(ExternalRoutineLanguages, true)
 }
 
 // MySQL8016 is the preset for MySQL 8.0.16–8.0.18: CHECK constraints are
@@ -5315,6 +5330,7 @@ func NamedPresets() []NamedPreset {
 		{"MySQL8019", MySQL8019()},
 		{"MySQL8020", MySQL8020()},
 		{"MySQL8029", MySQL8029()},
+		{"MySQL82", MySQL82()},
 		{"MySQL84", MySQL84()},
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},

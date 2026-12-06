@@ -104,6 +104,43 @@ func TestLanguageFromCatalog_FailurePath(t *testing.T) {
 	}
 }
 
+// TestLanguageFromCharacteristics_HappyPath reads the language a routine's
+// characteristics name, as the SQL reader collects them: the last LANGUAGE
+// clause, with a comment inside it, and SQL where none names one.
+func TestLanguageFromCharacteristics_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		characteristics []string
+		want            string
+	}{
+		{name: "none", characteristics: []string{"DETERMINISTIC"}, want: "sql"},
+		{name: "SQL", characteristics: []string{"LANGUAGE SQL", "NO SQL"}, want: "sql"},
+		{name: "JavaScript", characteristics: []string{"DETERMINISTIC", "LANGUAGE JAVASCRIPT"}, want: "javascript"},
+		{name: "a comment inside the clause", characteristics: []string{"LANGUAGE /* js */ javascript"}, want: "javascript"},
+		{name: "the last clause", characteristics: []string{"LANGUAGE JAVASCRIPT", "LANGUAGE SQL"}, want: "sql"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := mysqlroutine.LanguageFromCharacteristics(test.characteristics, []string{"javascript"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestLanguageFromCharacteristics_FailurePath refuses by name a language the
+// target does not list, as MariaDB lists none.
+func TestLanguageFromCharacteristics_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	got, err := mysqlroutine.LanguageFromCharacteristics([]string{"LANGUAGE JAVASCRIPT"}, nil)
+
+	c.Assert(err, qt.ErrorMatches, "it is written in language JAVASCRIPT, which Ptah does not model on this target")
+	c.Assert(got, qt.Equals, "")
+}
+
 // TestQuotedBody_HappyPath takes the source of a routine in another language
 // out of the dollar quotes SHOW CREATE prints around it, as MySQL 26.10.0
 // prints them, and keeps every byte between them.

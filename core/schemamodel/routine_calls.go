@@ -78,6 +78,7 @@ var mysqlQuoting = lexer.Options{
 	LineCommentsEndAtLineFeed:      true,
 	LiteralBacktickBackslashes:     true,
 	DollarNames:                    true,
+	RoutineSourceDollarQuotes:      true,
 	DigitLeadingNames:              true,
 	NonASCIINames:                  true,
 }

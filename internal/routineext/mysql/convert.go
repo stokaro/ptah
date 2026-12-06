@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/routineext"
 )
@@ -17,6 +18,13 @@ func Services() routineext.Services {
 
 type converter struct{}
 
+// externalLanguages is each dialect's routine languages other than SQL, the
+// ExternalLanguages of its [descriptor.RoutineGrammar], which the database
+// reader and the renderer read too.
+var externalLanguages = descriptortable.New(func(described descriptor.Dialect) []string {
+	return described.Grammar.Routines.ExternalLanguages
+})
+
 // Convert converts a routine the compound-statement routine grammar
 // read.
 //
@@ -25,7 +33,9 @@ type converter struct{}
 // written in SQL
 // states what the same routine read back from the server reports. A mode or a
 // volatility the statement does not write stays empty, and the target's own
-// applies.
+// applies. They carry the language too: a routine in a language the dialect
+// runs besides SQL has its source as the body, and one in a language it does
+// not run is refused.
 func (converter) Convert(request routineext.Request) (schemamodel.Function, error) {
 	node := request.Node
 	characteristics := make([]string, 0, len(node.Options))
@@ -33,18 +43,32 @@ func (converter) Convert(request routineext.Request) (schemamodel.Function, erro
 		characteristics = append(characteristics, option.Text)
 	}
 	security, volatility := mysqlroutine.FromCharacteristics(characteristics)
+	language, err := mysqlroutine.LanguageFromCharacteristics(characteristics, externalLanguages.Get(node.Dialect))
+	if err != nil {
+		return schemamodel.Function{}, err
+	}
 	function := schemamodel.Function{
 		Name:       request.Name,
 		Kind:       string(node.Kind),
 		Parameters: node.Parameters,
 		Returns:    node.Returns,
-		// The body is in the MySQL family's one routine language.
-		Language:   mysqlroutine.Language,
+		Language:   language,
 		Security:   security,
 		Volatility: volatility,
-		Body:       strings.TrimSpace(node.Body.SQL),
+		Body:       body(node.Body.SQL, language),
 		Comment:    node.Comment,
 	}
 	function.Canonicalize()
 	return function, nil
+}
+
+// body is the body a routine in language stores: an SQL body without the
+// space around it, and the source of a routine in another language as
+// written, since the server keeps that source byte for byte and reads it back
+// with its spaces.
+func body(text, language string) string {
+	if mysqlroutine.External(language) {
+		return text
+	}
+	return strings.TrimSpace(text)
 }
