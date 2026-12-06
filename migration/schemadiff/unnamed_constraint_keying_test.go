@@ -35,8 +35,7 @@ func unnamedChecksDesired(checks ...string) *schemamodel.Database {
 	return desired
 }
 
-// namedChecksCurrent is table d holding CHECKs under the names a server gave
-// them.
+// namedChecksCurrent is table d holding CHECKs under the names given.
 func namedChecksCurrent(names, clauses []string) *catalog.Database {
 	current := &catalog.Database{
 		Tables: []catalog.Table{{Name: "d", Columns: []catalog.Column{
@@ -53,10 +52,13 @@ func namedChecksCurrent(names, clauses []string) *catalog.Database {
 }
 
 // TestCompare_EveryUnnamedCheckIsPlanned plans a table whose two CHECKs carry
-// no name against a database holding the same two under the names its server
-// gave them. Keyed by the empty name, the two would be one: the plan would drop
-// both of the server's CHECKs and add back only the later one, and a declared
-// CHECK would be gone after apply (stokaro/ptah#3729).
+// no name against a database holding the same two under names an author chose,
+// which no unnamed declaration pairs with. Keyed by the empty name, the two
+// would be one: the plan would drop both held CHECKs and add back only the
+// later one, and a declared CHECK would be gone after apply
+// (stokaro/ptah#3729). Under the names the server gives them, the two pair
+// with the declarations and nothing is planned
+// (TestCompare_ServerNamedCheck_HappyPath).
 //
 // The plan is asserted, not the diff: a CHECK the planner never renders is lost
 // as surely as one the comparison never reports.
@@ -68,12 +70,12 @@ func TestCompare_EveryUnnamedCheckIsPlanned(t *testing.T) {
 	}{
 		{
 			dialect: platform.Postgres,
-			names:   []string{"d_check", "d_hi_check"},
+			names:   []string{"lo_below_hi", "hi_positive"},
 			clauses: []string{"((lo < hi))", "((hi > 0))"},
 		},
 		{
 			dialect: platform.MySQL,
-			names:   []string{"d_chk_1", "d_chk_2"},
+			names:   []string{"lo_below_hi", "hi_positive"},
 			clauses: []string{"(`lo` < `hi`)", "(`hi` > 0)"},
 		},
 	}
