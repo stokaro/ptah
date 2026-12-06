@@ -39,6 +39,15 @@ func TestNativeTargetRefusesCommonSchemaServices(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 }
 
+func TestProviderTargetCarriesSequenceStartSemantics(t *testing.T) {
+	c := qt.New(t)
+	selected := &target{
+		engine: &protocol.Engine{Id: "fixture", Features: []string{sequenceStartIsNextValueFeature}},
+		host:   &Host{description: &protocol.Description{Features: []string{sequenceStartIsNextValueFeature}}},
+	}
+	c.Assert(selected.registration().Comparison.SequenceStartIsNextValue, qt.IsTrue)
+}
+
 func TestCommonTableRenderingRequiresEngineContract(t *testing.T) {
 	for _, row := range []struct {
 		name string

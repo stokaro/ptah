@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/coverage"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/rolepassword"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -40,6 +41,15 @@ func passwordInput(role string) *protocol.ExecutionInput {
 var everyCommonKind = []protocol.CommonObjectSupport_Kind{
 	protocol.CommonObjectSupport_VIEW, protocol.CommonObjectSupport_MATERIALIZED_VIEW, protocol.CommonObjectSupport_SEQUENCE,
 	protocol.CommonObjectSupport_ROLE, protocol.CommonObjectSupport_GRANT, protocol.CommonObjectSupport_COMMENT,
+}
+
+type sequenceSetting struct{}
+
+func (*sequenceSetting) Kind() schemaext.Kind   { return "example.com/fixture/sequence-setting" }
+func (*sequenceSetting) Clone() schemaext.Value { return &sequenceSetting{} }
+func (*sequenceSetting) Equal(other schemaext.Value) bool {
+	_, ok := other.(*sequenceSetting)
+	return ok
 }
 
 func ref(kind, schema, name string, path ...string) *protocol.Reference {
@@ -196,6 +206,7 @@ func TestDeclaredCommonObjects_HappyPath(t *testing.T) {
 	source := &schemamodel.Database{
 		Views:             []schemamodel.View{{Name: "app.recent", Body: "SELECT 1", Comment: "recent"}},
 		MaterializedViews: []schemamodel.MaterializedView{{Name: "totals", Body: "SELECT 2"}},
+		Sequences:         []schemamodel.Sequence{{Name: "counter", Start: new(int64(1)), IfNotExists: true}},
 		Roles:             []schemamodel.Role{{Name: "reader", Login: true, Password: "secret", MemberOf: []string{"readers"}}},
 		Grants:            []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "app.items", Columns: []string{"id"}}},
 		RevokedGrants:     []schemamodel.Grant{{Role: "reader", Privileges: []string{"USAGE"}, OnSchema: "app"}},
@@ -205,8 +216,9 @@ func TestDeclaredCommonObjects_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(declared, qt.CmpEquals(protocmp.Transform()), &protocol.DeclaredCommonObjects{
-		Views: []*protocol.SQLView{{Schema: "app", Name: "recent", Body: "SELECT 1", Comment: "recent"}, {Name: "totals", Body: "SELECT 2", Materialized: true}},
-		Roles: []*protocol.SQLRole{{Name: "reader", Login: true, MemberOf: []string{"readers"}, PasswordDeclared: true}},
+		Views:     []*protocol.SQLView{{Schema: "app", Name: "recent", Body: "SELECT 1", Comment: "recent"}, {Name: "totals", Body: "SELECT 2", Materialized: true}},
+		Sequences: []*protocol.SQLSequence{{Name: "counter", Start: new(int64(1))}},
+		Roles:     []*protocol.SQLRole{{Name: "reader", Login: true, MemberOf: []string{"readers"}, PasswordDeclared: true}},
 		Grants: []*protocol.SQLGrant{
 			{Role: "reader", Privileges: []string{"SELECT"}, Target: ref("table", "app", "items"), Columns: []string{"id"}},
 			{Role: "reader", Privileges: []string{"USAGE"}, Target: ref("schema", "", "app"), Revoked: true},
@@ -218,6 +230,9 @@ func TestDeclaredCommonObjects_HappyPath(t *testing.T) {
 // does not carry, and a comment on an object of a kind it does carry when it
 // carries no comments.
 func TestDeclaredCommonObjects_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	settings, err := schemaext.NewFacets(&sequenceSetting{})
+	c.Assert(err, qt.IsNil)
 	tests := []struct {
 		name    string
 		kinds   []protocol.CommonObjectSupport_Kind
@@ -239,6 +254,9 @@ func TestDeclaredCommonObjects_FailurePath(t *testing.T) {
 		{name: "a materialized view with storage parameters", kinds: everyCommonKind,
 			source:  &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "totals", Body: "SELECT 2", Options: []string{"fillfactor=70"}}}},
 			wantErr: `.*the storage parameters fillfactor=70 of materialized view "totals"`},
+		{name: "a sequence with provider settings", kinds: everyCommonKind,
+			source:  &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "counter", Facets: settings}}},
+			wantErr: `.*settings of sequence "counter"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

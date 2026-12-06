@@ -26,10 +26,14 @@ func TestSchemaValidationCaptureRetainsContextAndSource(t *testing.T) {
 	c := qt.New(t)
 	capture := validationCapture()
 	source := validationSchema()
+	// This flag is comparison metadata that remains in the host. It must not
+	// make a desired declaration unrepresentable on the provider wire.
+	source.Fields[0].ForeignKeyNameDerived = true
 	captured, err := capture.validation(source)
 	c.Assert(err, qt.IsNil)
 	c.Assert(captured.Tables, qt.HasLen, 1)
 	c.Assert(captured.Tables[0].Declaration.Columns[0].Comment, qt.Equals, "retained")
+	c.Assert(captured.Tables[0].Declaration.Columns[0].ForeignKeyName, qt.Equals, "")
 	c.Assert(captured.Namespaces[0].Comment, qt.Equals, "namespace comment")
 	c.Assert(captured.NotDescribed[0].Kind, qt.Equals, "role")
 	c.Assert(captured.Dependencies["app.records"].Tables, qt.DeepEquals, []string{"app.parent"})

@@ -2375,7 +2375,9 @@ validates, spells and renders:
   password is declared without carrying it, and `SQLGrant.columns` limits a
   grant to columns of its table. A comment stays in the `comment` field of its
   object. `ValidateSchemaRequest.common_objects` and
-  `PlanFeaturesRequest.desired_common` carry them.
+  `PlanFeaturesRequest.desired_common` carry them. A sequence's `IF NOT EXISTS`
+  clause controls source execution, not desired state, so the host does not
+  carry it on this wire.
 - **Observed** objects are `ObservedCommonObjects`, in
   `Schema.common_objects` and `PlanFeaturesRequest.current_common`: views and
   sequences by `Reference`, roles with their password state, one privilege per
@@ -2384,7 +2386,9 @@ validates, spells and renders:
   engine carries has exactly one `CommonObjectCoverage`, `COMPLETE` or
   `UNINSPECTED` with a reason, and an object appears only for a kind the read
   covered completely. `roles_out_of_scope` names the roles the server holds
-  that the read does not describe.
+  that the read does not describe. An engine whose observed sequence start is
+  the counter's next value lists `schema.sequence-start-is-next-value`. The
+  host then treats a declared start the counter has reached as unchanged.
 - **`PrepareCommonObjects`** is offline. It returns the declaration in the
   engine's spelling, such as a view body as the server stores it or a
   privilege by its permission name, with every collection of the request's

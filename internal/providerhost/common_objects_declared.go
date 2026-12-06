@@ -115,8 +115,8 @@ func (t *target) declaredCommonObjects(source *schemamodel.Database) (*protocol.
 	}
 	declared := &protocol.DeclaredCommonObjects{Views: views}
 	for _, sequence := range source.Sequences {
-		if !sequence.Facets.IsZero() || sequence.IfNotExists {
-			return nil, unsupported(fmt.Sprintf("settings or IF NOT EXISTS of sequence %q", sequence.Name))
+		if !sequence.Facets.IsZero() {
+			return nil, unsupported(fmt.Sprintf("settings of sequence %q", sequence.Name))
 		}
 		declared.Sequences = append(declared.Sequences, declaredSequence(sequence))
 	}

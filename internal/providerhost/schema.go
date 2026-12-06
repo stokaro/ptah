@@ -120,6 +120,7 @@ func (t *target) registration() engine.Target {
 	if t.offers(provider.ViewQueryEquivalenceFeature) {
 		result.Comparison.ViewQueries = viewQueryService{target: t}
 	}
+	result.Comparison.SequenceStartIsNextValue = t.offers(sequenceStartIsNextValueFeature)
 	if t.offers(provider.ObservedConstraintsFeature) {
 		result.Constraints = constraintProjection{}
 	}
