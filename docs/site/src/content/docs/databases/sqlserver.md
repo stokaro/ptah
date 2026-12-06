@@ -396,6 +396,15 @@ their names as one. Under a case-sensitive collation a synonym in `[B]` and one
 in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
 `[b].[t]`.
 
+A selection keeps an extended property with the table it is on, and reads
+that table's name under the same snapshot. On a case-insensitive database
+that holds `[b].[t]`, `--schemas b` or `--include b.t` keeps a property the
+document declares with `table = "T"`, and the plan pairs it with the property
+on `[t]`. Under a case-sensitive collation `[T]` is another table. A selection
+that would keep a table of that name keeps the property, so the plan adds it
+on `[T]` as a run without a selection does, and the server refuses a property
+on a table that does not exist (`Msg 15135`).
+
 A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
 [APP]` would fail with error 15023. On a
