@@ -1413,22 +1413,31 @@ way the server stores it:
   USING (id)` is `select t.id`. The table stays part of the comparison: under
   a `LEFT JOIN`, `u.id` is NULL where `u` has no row, so a stored
   `select u.id` over the same join is another query and the view is
-  replaced.
+  replaced. In a `RIGHT JOIN`, MySQL writes the right table's column first,
+  `u.id = t.id`, and MariaDB the left table's. An equality of two columns
+  reads the same either way round, and is compared so.
 - `FROM t, u` is stored as `from t join u`. A comma binds looser than
   `JOIN`, so `FROM t, u JOIN w ON c` is `from t join (u join w on c)`.
 
-Some declarations still compare as another body, so the view is replaced on
-every apply. One is a `USING` list after another join, as in
-`t JOIN u USING (id) JOIN w USING (id)`: the server qualifies the column
-with whichever table on the left holds it, and the view body does not say
-which one that is. Another is a `RIGHT JOIN` with a `USING` list on
-MySQL, which writes the right table's column first. MariaDB writes the left
-table's column first, and that form is read (stokaro/ptah#7042). A third is a
-select list that names another expression after a column of the `USING` list
-and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
-`SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There the
-name may stand for the alias, and the two servers store it differently, so
-the list is not read.
+These declarations still compare as another body, so the view is replaced on
+every apply:
+
+- A `USING` list after another join, as in
+  `t JOIN u USING (id) JOIN w USING (id)`. The server qualifies the column
+  with whichever table on the left holds it, and the view body does not say
+  which one that is (stokaro/ptah#7042).
+- A column of a `USING` list that another query block reads without a table:
+  a later `UNION` branch or a subquery, as in
+  `SELECT id FROM t JOIN u USING (id) UNION ALL SELECT id FROM u`, a
+  correlated subquery, and an `ORDER BY id` of the whole union, which both
+  servers store without a table. The comparison keeps the table in front of
+  such a column across the whole body, not only in the query block that
+  joins (stokaro/ptah#7042).
+- A select list that names another expression after a column of the `USING`
+  list and reads the name in `GROUP BY`, `HAVING` or `ORDER BY`, as in
+  `SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b`. There
+  the name may stand for the alias, and the two servers store it differently,
+  so the list is not read.
 
 `migrations drift` and `migrations up --check-drift` replay the applied history in a
 shadow database and compare it with the target. A view, a routine, or on MariaDB a
