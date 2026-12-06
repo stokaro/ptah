@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -147,4 +148,122 @@ func TestSchemaApplyRefusesAMismatchedSavedPlanRoundingTypePostgresE2E(t *testin
 	c.Assert(applied.Stderr, qt.Contains, `declared type "numeric(8,2)" differs from the statement's type "numeric(8,1)"`)
 	c.Assert(read(c, target, "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'prices'::regclass AND attname = 'amount'"), qt.Equals, "numeric(8,3)")
 	c.Assert(read(c, target, "SELECT string_agg(amount::text, ',' ORDER BY id) FROM prices"), qt.Equals, "1234.550,1.500")
+}
+
+// dropKey removes key from the saved plan, as an edit of the file does.
+func dropKey(c *qt.C, plan, key string) {
+	c.Helper()
+	contents, err := os.ReadFile(plan)
+	c.Assert(err, qt.IsNil)
+	var document map[string]any
+	c.Assert(json.Unmarshal(contents, &document), qt.IsNil)
+	_, held := document[key]
+	c.Assert(held, qt.IsTrue, qt.Commentf("the plan has no %q to remove", key))
+	delete(document, key)
+	edited, err := json.Marshal(document)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(plan, edited, 0o600), qt.IsNil)
+}
+
+// planOf saves the plan that converts engine's table to its desired types.
+func planOf(c *qt.C, engine roundingEngine, target string, extra ...string) string {
+	c.Helper()
+	plan := filepath.Join(c.TempDir(), "rounding.plan.json")
+	args := append([]string{"schema", "plan", "--db-url", target, "--schema-file", schemaFile(c, engine.desired),
+		"--save", "--output", plan}, extra...)
+	planned := ptah(c, args...)
+	c.Assert(planned.ExitCode, qt.Equals, 0, outcome(planned))
+	return plan
+}
+
+// TestSchemaApplyReadsTheStatementsOfAPlanWithoutRecordsE2E saves a plan while
+// the table holds a row that fits, removes its rounding records, and replaces
+// the row with rows that have digits past the new types. The apply reads the
+// plan's statements for its type changes, refuses, names each column, and the
+// values read back as they were. Without the read, the missing records read as
+// a plan saved with the request to round, and the server rounded every value.
+func TestSchemaApplyReadsTheStatementsOfAPlanWithoutRecordsE2E(t *testing.T) {
+	for _, engine := range roundingEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, engine.table, engine.fits)
+			plan := planOf(c, engine, target)
+			dropKey(c, plan, "roundings")
+			run(c, target, "DELETE FROM prices WHERE id = 4")
+			run(c, target, engine.digits)
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+			for _, refused := range engine.refused {
+				column, _, _ := strings.Cut(refused, " from ")
+				c.Assert(applied.Stderr, qt.Contains, column)
+			}
+			c.Assert(read(c, target, engine.readBack), qt.Equals, engine.held)
+		})
+	}
+}
+
+// TestSchemaApplyRoundsWithAPlanSavedOnRequestE2E saves a plan with the request
+// to round, over rows with digits past the new types. The plan records the
+// request, and applying it reads no row, warns of each column and rounds.
+func TestSchemaApplyRoundsWithAPlanSavedOnRequestE2E(t *testing.T) {
+	for _, engine := range roundingEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, engine.table, engine.digits)
+			plan := planOf(c, engine, target, "--allow-value-rounding")
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+			c.Assert(applied.Stderr, qt.Contains, "without a scan of the values the table holds")
+			c.Assert(read(c, target, engine.readBack), qt.Equals, engine.rounded)
+		})
+	}
+}
+
+// TestSchemaApplyRefusesAPlanWhoseRequestWasRemovedE2E is the control for the
+// request: the same plan with the request removed from the file reads the rows,
+// refuses, and the values read back as they were.
+func TestSchemaApplyRefusesAPlanWhoseRequestWasRemovedE2E(t *testing.T) {
+	c := qt.New(t)
+	engine := engineNamed(c, "postgres")
+	target := engine.server.scratch(c, engine.table, engine.digits)
+	plan := planOf(c, engine, target, "--allow-value-rounding")
+	dropKey(c, plan, "value_rounding_allowed")
+
+	applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+	c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "public.prices"`)
+	c.Assert(read(c, target, engine.readBack), qt.Equals, engine.held)
+}
+
+// TestSchemaApplyReadsTheRecordsOfASavedPlanAgainE2E saves a plan, with its
+// rounding records, while the table holds a row that fits, and replaces the row
+// with rows that have digits past the new types. The apply reads the rows of
+// each record again, refuses, and the values read back as they were. On
+// ClickHouse a Nullable column's record names the type with its wrapper, which
+// the record's type grammar refused, so the plan could not be saved.
+func TestSchemaApplyReadsTheRecordsOfASavedPlanAgainE2E(t *testing.T) {
+	for _, engine := range roundingEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, engine.table, engine.fits)
+			plan := planOf(c, engine, target)
+			run(c, target, "DELETE FROM prices WHERE id = 4")
+			run(c, target, engine.digits)
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--plan", plan, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
+			c.Assert(applied.Stderr, qt.Contains, "The plan found no such value when it read the table")
+			for _, refused := range engine.refused {
+				column, _, _ := strings.Cut(refused, " from ")
+				c.Assert(applied.Stderr, qt.Contains, column)
+			}
+			c.Assert(read(c, target, engine.readBack), qt.Equals, engine.held)
+		})
+	}
 }

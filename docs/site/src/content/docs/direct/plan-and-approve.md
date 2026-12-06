@@ -246,14 +246,16 @@ themselves are not written into the plan file. A plan that declares no rows
 carries neither field, and the Atlas `.plan.hcl` format, which has no place for
 them, refuses a plan that does.
 
-A plan that gives a column fewer digits after the point records `roundings`, each
+A plan with a type change that rounds or cuts stored values records `roundings`, each
 column with the type the database held and the type the plan converts it to.
 Applying the plan reads those columns again and refuses while a row holds a value
 the change would round; see
 [A change that rounds stored values](#a-change-that-rounds-stored-values). That read
 runs before the confirmation prompt and on `--dry-run`. Reading the file refuses a
-record whose types are not type names, whose conversion keeps every digit, or whose
-table, column and declared type disagree with the parsed `ALTER TABLE`.
+record whose types are not type names, whose conversion changes no value, or whose
+table, column and declared type disagree with the parsed `ALTER TABLE`. A plan saved
+with `--allow-value-rounding` records `"value_rounding_allowed": true` in place of the
+records, and only that field lets the plan convert the values unread.
 
 Case and whitespace in type keywords do not matter; precision, scale, signedness
 and time-zone arguments must agree. A mismatch names both types and refuses before
@@ -263,7 +265,10 @@ such as `INT` whose width depends on the database session.
 
 The `.plan.hcl` format has no field for these records. Applying such a file reads
 the changes from the desired schema that `--to` names and checks them against the
-plan's SQL before allowing the saved statements to run.
+plan's SQL before allowing the saved statements to run. It also reads the plan's
+own statements, as the next section describes, including in a plan another tool
+wrote, so a plan whose statements narrow a column and widen it back is read as it
+narrows the column, though `--to` shows no change.
 
 `from_fingerprint` also covers the role memberships the plan depends on, and no
 others. A membership counts when it connects to one of these roles, directly or
@@ -412,14 +417,53 @@ the digits `lc_monetary` gives it, two in the usual locales. Oracle refuses the 
 itself while a row exists, and SQLite stores the declaration without reading it, as
 the section above says.
 
+A floating-point column declared as a decimal or an integer is converted the same
+way. The float states no digits after the point, so the change lowers no scale, and
+the declared type keeps only its own. A float holding `2.75` reads `2.8` under
+`numeric(8,1)`, and `1.5` reads `2` under an integer. SQL Server and ClickHouse cut
+instead: `1.5` reads `1` on both, and `2.75` reads `2.7` on ClickHouse. PostgreSQL and
+YugabyteDB keep 15 significant digits of a `double precision` declared `numeric` with
+no size, so `0.12345678901234568` reads `0.123456789012346`; CockroachDB keeps every
+digit.
+
+Two more kinds of change keep the digits after the point and still change values.
+A number declared as a floating-point type keeps the significant digits the float
+has room for: about 15 in `double precision`, 6 in `real`, so a decimal or a
+`bigint` can lose digits. A timestamp declared as a date keeps only its date. With
+`1234567890.123456789` held in a decimal and `2024-01-01 23:59:59.5` in a
+timestamp:
+
+| Engine | Under a double-precision float | Under a date |
+| --- | --- | --- |
+| PostgreSQL, YugabyteDB, CockroachDB | `1234567890.1234567` | `2024-01-01` |
+| MySQL | `1234567890.1234567` | `2024-01-02` |
+| MariaDB | `1234567890.1234567` | `2024-01-01` |
+| SQL Server | `1234567890.1234567` | `2024-01-01` |
+| ClickHouse | `1234567890.1234567` | `2024-01-01`; a date before 1970 becomes `2149-06-06` |
+
+MySQL rounds the fraction of a second before it drops the time of day. On
+PostgreSQL, CockroachDB, YugabyteDB and ClickHouse an array is converted element by
+element, so `numeric(8,3)[]` declared `numeric(8,1)[]` rounds each element,
+`timestamp[]` declared `date[]` drops each element's time of day, and ClickHouse's
+`Array(Decimal(8, 3))` declared `Array(Decimal(8, 1))` cuts each element, at any
+depth of nested arrays.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
-A temporal value is compared with its conversion in the declared type: `timetz` declared
-`time(0)`, `timestamptz` declared `timestamp(0)` and `datetimeoffset` declared
-`datetime2(0)` keep the time of day and drop the zone or the offset, so only the digits
-count. When any row would change, the command refuses with exit code `2`, names each
-column with both types and the count, and changes nothing:
+For a change to or from a floating-point type, to a date, or of an array, the value
+is converted to the declared type and read back in the type the column holds, and the
+row counts when that differs from the stored value.
+
+So the count is the server's answer. PostgreSQL reads a `double precision` back as 15
+significant digits and SQL Server at the scale the column held, so
+`12345678.123456789` in a `numeric(20,9)` counts on PostgreSQL and not on SQL Server.
+CockroachDB keeps a `FLOAT4` in eight bytes, so `16777217` keeps its value there.
+Midnight keeps its date and does not count.
+
+When any row would change, the command refuses with exit code `2`, names each column
+with both types, the count and what the change takes from the values, and changes
+nothing:
 
 ```text
 error: refusing a type change that keeps fewer digits after the point while the
@@ -435,10 +479,41 @@ table, and a table whose values already fit, such as `1.500` under `DECIMAL(8,1)
 plan as usual. Under `--json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
+A conversion from or to a type Ptah reads no values of, where the other type holds
+numbers or times, is refused before any row is read, whether it fits or not. On
+PostgreSQL this covers a domain and any type whose name is not one of PostgreSQL's
+own: a domain named `number` or `datetime` is not read as Oracle's or MySQL's type of
+that name, and a quoted `"float"` names a type of the user's, while `"numeric"` and
+`"float8"` are PostgreSQL's types. Declare the domain's base type in the column, or
+ask for the change with `--allow-value-rounding`.
+
 `ptah schema apply` reads each such table in full twice: when it plans, or checks a
-saved plan against the database, and again right before the first statement runs,
-after the confirmation prompt, since a row written in between can hold a value the
-change would round.
+saved plan against the database, and again after the confirmation prompt, since a row
+written in between can hold a value the change would round. The second read runs under
+a table lock that keeps writers out until the statement that converts the column has
+run, so no row the read did not see reaches the conversion:
+
+| Engine | Lock | Held |
+| --- | --- | --- |
+| PostgreSQL | `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` | From the start of the apply transaction to its end. Readers are not blocked. |
+| SQL Server | An exclusive application lock (`sp_getapplock`), then `SELECT TOP (1) 1 FROM ... WITH (TABLOCK, HOLDLOCK)` | From the start of the apply transaction to its end. Readers are not blocked. Another run that converts a column in the same database waits for the first to commit. |
+| MySQL, MariaDB | `LOCK TABLES ... WRITE`, one statement for every table, since a second one releases the first | From right before the statement that converts the column to right after it. Readers wait too, and the session reaches no other table meanwhile. |
+| CockroachDB, YugabyteDB, ClickHouse | None | The run warns. |
+
+`LOCK TABLES` needs the `LOCK TABLES` privilege on the table's database, beside
+`SELECT` on the table; without it the apply fails before the conversion runs.
+On a large table the lock keeps writers waiting for one full read of the table, and
+on MySQL and MariaDB readers wait for that read and the conversion as well.
+
+With `--tx-mode none`, PostgreSQL and SQL Server run each converting statement in a
+transaction of its own that takes the lock and reads the rows first. CockroachDB has no
+`LOCK TABLE` and converts a column after its transaction commits; YugabyteDB keeps
+writers out of a table only on a cluster that enables table-level locks; ClickHouse
+has no table lock. On those engines the second read takes no lock, and the run warns
+for each table that a value written between the read and the change is converted
+without being read. A plan of provider operations warns the same way, since no lock
+statement can stand between them. Stop writes to the table for the apply there when
+every stored value has to be kept.
 
 To round the values, pass `--allow-value-rounding` to `ptah schema plan` or
 `ptah schema apply`. The command reads no rows, warns once for each column, and the
@@ -455,10 +530,12 @@ The apply or rollback evaluates it on the database the file runs on; see
 [a check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
 
 Removing a time zone or offset is also refused while the column holds a non-NULL
-value, even when both types keep the same fractional digits. This covers scalar
-`timetz` or `timestamptz` becoming a zone-free temporal type on PostgreSQL,
-CockroachDB and YugabyteDB, and SQL Server `datetimeoffset` becoming a zone-free
-temporal type. Empty columns and columns holding only NULL can be converted.
+value, even when both types keep the same fractional digits. This covers
+`timetz` or `timestamptz` becoming a zone-free temporal type, or an array of one
+becoming an array of a zone-free type, on PostgreSQL, CockroachDB and YugabyteDB,
+and SQL Server `datetimeoffset` becoming a zone-free temporal type. A
+`timestamptz` declared `date` is refused this way too. Empty columns, columns
+holding only NULL and arrays holding only NULL elements can be converted.
 Adding a zone and retaining the same zoned type do not trigger this refusal.
 
 A `timetz` or `datetimeoffset` conversion discards the stored offset. PostgreSQL
@@ -770,19 +847,70 @@ plan, so this control is worth what review of that file is worth.
 
 ### Rounding checks
 
-A saved plan scans only the conversions its `roundings` records describe. A plan
-created with `--allow-value-rounding` carries none. Validation does not derive
-missing records from SQL, so removing records also removes those scans.
-A provider-native operation without SQL cannot establish the target type for a
-rounding record and is refused if paired with one. Provider operations without
-rounding records get no such scan (stokaro/ptah#6672).
+A saved plan scans the type changes its own `ALTER TABLE` statements make, not the
+columns its `roundings` records name: each statement's type is compared with the type
+the database holds when the plan is applied. A plan whose records were removed or
+edited is therefore scanned as the statements run. Only `value_rounding_allowed`
+skips the scan. The statements are read under these rules:
 
-The scan checks fractional digits and scalar time-zone removal. It does not
-cover every change in value, including a decimal converted to floating point,
-a zone-free timestamp converted to a date, or array elements (stokaro/ptah#6672).
-The scan also holds no table lock through the `ALTER`, so a concurrent write after
-the final scan can still introduce a value the conversion changes. Stop writes
-for the scan and apply when preserving every stored value is required.
+- An `ALTER TABLE` is read one operation at a time, so an operation that changes no
+  type, such as a ClickHouse TTL, codec or `AFTER` position, or a PostgreSQL
+  identity, is not mistaken for one that does.
+- A type is read as the server stores it. A type name in quotes or brackets is read
+  without them, and a synonym as the type it names: MySQL's `DEC` and `FIXED` as
+  `DECIMAL`, PostgreSQL's `dec` as `numeric`, ClickHouse's `DOUBLE PRECISION` as
+  `Float64`. A PostgreSQL array written with `ARRAY` or a size is read as `[]`.
+- An operation that changes a type in a form this build cannot read refuses the
+  plan, and so does a conversion from or to a type Ptah reads no values of, such as
+  a boolean, ClickHouse's `Dynamic` or a PostgreSQL domain, where either type holds
+  numbers or times.
+- A SQL Server statement is read as the T-SQL batch the server runs: an `ALTER`
+  after `SET NOCOUNT ON`, inside `IF`, `WHILE` or `BEGIN TRY`, or in an `EXEC` of a
+  string literal is read, and a batch whose statements cannot be told apart
+  refuses the plan.
+- A MySQL or MariaDB executable comment is read as the SQL it holds, whatever
+  server version it names, since the plan may run on a server that runs it. A
+  `/*M!` comment is read on MariaDB only, as MySQL skips it.
+- A conversion of a column the database does not hold refuses the plan, unless an
+  earlier statement creates the table or adds the column. A table or column created
+  `IF NOT EXISTS` that the database already holds keeps its values, so a later
+  conversion of it is read.
+- A name matches each column whose name differs from it only in letter case, since
+  engines fold a name written without quotes differently.
+- SQL edited with `--edit` before it runs is read the same way, since the plan's own
+  reading describes the statements before the edit.
+- A conversion that only runs inside other SQL, such as a PostgreSQL `DO` block or a
+  statement a function builds and executes, is not read. Do not edit one into a plan
+  that must keep its values.
+
+A provider-native operation without SQL cannot establish the target type for a
+rounding record and is refused if paired with one. For an engine an executable
+provider serves, the decision is made when the plan is computed, as the next
+paragraph describes, since no statement of a native operation can be read.
+
+On an engine an [executable provider](../../extend/executable-providers/) serves,
+Ptah has no condition that reads the values. A type change the comparison recognizes
+as one that rounds or removes a time zone is refused without reading any row, even
+on an empty table, with each column and both types named and the same refusal code; `--allow-value-rounding`
+converts the values unread, with the same warning. Ptah recognizes the change from
+the type names the provider answers with, such as `Decimal(22,9)` declared
+`Decimal(22,2)`. A temporal type name of the provider's own that no built-in engine
+uses, such as `Timestamp64(3)`, is not recognized.
+
+The scan checks fractional digits, including a float under a decimal or an
+integer, significant digits under a floating-point type, the time of day under a
+date and time-zone removal, and on the PostgreSQL family and ClickHouse each of
+them in an array, and on ClickHouse in a `Map` or a `Tuple`. MySQL's `FLOAT(M,D)`
+and `DOUBLE(M,D)` are not covered. A change an engine states no condition for is
+refused rather than converted unread, such as a change of a type a ClickHouse
+`Variant` holds, which the server refuses to convert.
+
+The final scan runs under the table lock the engine has, as
+[A change that rounds stored values](#a-change-that-rounds-stored-values) describes.
+Where the engine has none, or the plan holds provider operations, the run warns, and a
+concurrent write after the final scan can still introduce a value the conversion
+changes. Stop writes for the scan and apply there when preserving every stored value
+is required.
 
 ## Next steps
 

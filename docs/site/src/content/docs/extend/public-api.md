@@ -1052,8 +1052,10 @@ on the target.
 
 `PlanDynamicRollback` reads the rows of each column the derived rollback gives fewer digits after
 the point and refuses while one would change, unless `ValueRounding` allows the
-change; the returned plan's `RefuseRoundedValues` reads them again right before
-the statements run.
+change. It returns a `DynamicRollbackPlan`, and `DynamicRollbackPlan.Apply` runs
+its statements, reading those rows again right before the statement that converts
+each column. Where the engine has a table lock that keeps writers out, the read
+and the statement run under it.
 
 When candidate or baseline shadow verification fails,
 `generator.PlanMigration`, `generator.GenerateMigration`, and

@@ -162,9 +162,18 @@ type PlanFile struct {
 	// computed with the request to round values records none. That read runs
 	// before the plan is approved, so [ReadPlanFile] refuses a record the
 	// plan's comparison could not have written; see validatePlanRoundings.
-	Roundings   []PlanRounding  `json:"roundings,omitempty"`
-	Destructive bool            `json:"destructive"`
-	Statements  []PlanStatement `json:"statements"`
+	//
+	// The records are not the whole scan. [VerifyPlanTarget] also reads the
+	// plan's statements with the dialect's parser and adds each column type
+	// change they make that would alter a value the column holds, so a plan
+	// whose records were removed is read as it will run.
+	Roundings []PlanRounding `json:"roundings,omitempty"`
+	// ValueRoundingAllowed records that the plan was computed with the request
+	// to round stored values. Applying it reads no row for its column type
+	// changes, and warns of each one its statements make.
+	ValueRoundingAllowed bool            `json:"value_rounding_allowed,omitempty"`
+	Destructive          bool            `json:"destructive"`
+	Statements           []PlanStatement `json:"statements"`
 	// Annotations are ordered display notes. They are not statements and do
 	// not contribute to schema fingerprints or execution requirements.
 	Annotations []renderer.Annotation `json:"annotations,omitempty"`
@@ -476,10 +485,14 @@ func PreparePlanFileReportingUndecided(
 		ManagedRows:      computation.rowSets,
 		RowsFingerprint:  rowsFingerprint,
 		Roundings:        roundings,
-		Destructive:      destructive,
-		Statements:       statements,
-		Annotations:      computation.executionAnnotations(),
-		Omissions:        slices.Clone(computation.omissions),
+		// A plan computed with the request records no rounding, so the request
+		// itself is recorded: without it the plan reads its statements' type
+		// changes as unscanned and refuses them while a row would change.
+		ValueRoundingAllowed: opts.Policy.AllowValueRounding,
+		Destructive:          destructive,
+		Statements:           statements,
+		Annotations:          computation.executionAnnotations(),
+		Omissions:            slices.Clone(computation.omissions),
 	}, computation.undecided, nil
 }
 
@@ -1123,36 +1136,40 @@ func decodePlanJSON(contents []byte, path string) (PlanFile, error) {
 // selection leaves out is refused even when the filtered fingerprint is
 // unchanged.
 // A fingerprint mismatch returns *StalePlanError.
-func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) error {
+//
+// It returns plan with the column type changes its statements make added to
+// [PlanFile.Roundings] (see [PlanFile.withStatementRoundings]), which the
+// caller runs, so that execution reads the rows of each again.
+func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) (PlanFile, error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if conn == nil {
-		return errors.New("plan verification requires database connection")
+		return PlanFile{}, errors.New("plan verification requires database connection")
 	}
 	if err := verifyPlanProvider(plan.Provider, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	// Atlas-format plan files carry no dialect field; for those the rehearsal
 	// and desired-state verification pin the semantics instead.
 	if plan.Dialect != "" && !planDialectsCompatible(plan.Dialect, conn.Info().Dialect) {
-		return fmt.Errorf("plan file targets dialect %q, but the --url database dialect is %q",
+		return PlanFile{}, fmt.Errorf("plan file targets dialect %q, but the --url database dialect is %q",
 			plan.Dialect, conn.Info().Dialect)
 	}
 	if err := refusePlanAcrossBackslashModes(plan, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 
 	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
 	if err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if err := schemaremoval.RefuseStatements(plan.StatementSQL(), current, conn.Info()); err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	fingerprint, err := planSourceFingerprint(ctx, current, conn.Info(), plan.Statements, runtime)
 	if err != nil {
-		return fmt.Errorf("fingerprint current schema: %w", err)
+		return PlanFile{}, fmt.Errorf("fingerprint current schema: %w", err)
 	}
 	if fingerprint != plan.FromFingerprint {
 		stale := &StalePlanError{
@@ -1167,31 +1184,77 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 			stale.PlanScope = plan.Scope.describe(dialect)
 			stale.DatabaseScope = planScopeOf(conn.Info()).describe(dialect)
 		}
-		return stale
+		return PlanFile{}, stale
 	}
 	rows, err := managedRowsFingerprint(ctx, conn, plan.ManagedRows)
 	if err != nil {
-		return err
+		return PlanFile{}, err
 	}
 	if rows != plan.RowsFingerprint {
-		return &StalePlanError{
+		return PlanFile{}, &StalePlanError{
 			PlanFingerprint:     plan.RowsFingerprint,
 			DatabaseFingerprint: rows,
 			Rows:                true,
 		}
 	}
-	// A row written after planning can hold digits the plan's type change has
-	// no room for, which the fingerprints above do not read.
-	return plan.refuseRoundedValues(ctx, conn)
+	return plan.readStatementRoundings(ctx, conn, current)
+}
+
+// ReadPlanStatements reads the column type changes the statements of plan
+// make against the schema conn holds, and refuses the plan while a row holds a
+// value one would change, as [VerifyPlanTarget] does once the plan's
+// fingerprint matches. It is for a plan whose fingerprint cannot be computed
+// again, as an Atlas .plan.hcl another tool wrote carries: its statements are
+// what runs, whatever comparison the plan was computed from. It returns plan
+// with the changes in [PlanFile.Roundings], which execution reads again.
+func ReadPlanStatements(ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile, runtime PlanTargetRuntime) (PlanFile, error) {
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return PlanFile{}, err
+	}
+	if conn == nil {
+		return PlanFile{}, errors.New("reading the statements of a plan requires a database connection")
+	}
+	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
+	if err != nil {
+		return PlanFile{}, err
+	}
+	return plan.readStatementRoundings(ctx, conn, current)
+}
+
+// readStatementRoundings puts the column type changes the plan's statements
+// make in Roundings ([PlanFile.withStatementRoundings]) and reads their rows.
+// A row written after planning can hold digits the plan's type change has no
+// room for, which a fingerprint does not read.
+func (p PlanFile) readStatementRoundings(ctx context.Context, conn *dbschema.DatabaseConnection, current *catalog.Database) (PlanFile, error) {
+	p, err := p.withStatementRoundings(ctx, current, conn.Info())
+	if err != nil {
+		return PlanFile{}, err
+	}
+	if err := p.refuseRoundedValues(ctx, conn); err != nil {
+		return PlanFile{}, err
+	}
+	return p, nil
 }
 
 // refuseRoundedValues reads the rows of the plan's Roundings again, and
-// refuses the plan while one holds a value its type change would alter.
+// refuses the plan while one holds a value its type change would alter. A plan
+// computed with the request to round values reads none. The changes are the
+// ones the statements make ([PlanFile.withStatementRoundings]), so each is
+// held to the type grammar the scan's SQL is built from ([roundingscan.Check])
+// and not to the statements it was read from: a column converted twice, as a
+// plan that widens it and then narrows it does, is read as it is narrowed.
 func (p PlanFile) refuseRoundedValues(ctx context.Context, conn *dbschema.DatabaseConnection) error {
-	if err := validateTargetPlanRoundings(p, conn); err != nil {
-		return err
+	if p.ValueRoundingAllowed {
+		return nil
 	}
-	if err := roundingscan.Refuse(ctx, conn, roundingChanges(p.Roundings), ""); err != nil {
+	changes := roundingChanges(p.Roundings)
+	for i, change := range changes {
+		if err := roundingscan.Check(conn.Info().Dialect, change); err != nil {
+			return fmt.Errorf("plan statements convert column %q of table %q in a form Ptah cannot read: %w",
+				p.Roundings[i].Column, p.Roundings[i].Table, err)
+		}
+	}
+	if err := roundingscan.Refuse(ctx, conn, changes, ""); err != nil {
 		return fmt.Errorf("%w. The plan found no such value when it read the table; compute it again, with the request "+
 			"to round them if they should change", err)
 	}
@@ -1310,11 +1373,13 @@ type PlanRounding struct {
 	Column string `json:"column"`
 	// HeldType is the type the database held, as its catalog spells it, and
 	// DeclaredType the type the plan converts the column to, as the plan's
-	// statement spells it. A fractional scan converts each value to DeclaredType;
-	// a time-zone-loss scan counts non-NULL values without converting them.
+	// statement spells it. A fractional scan converts each value to DeclaredType,
+	// and a scan of another loss of digits or of the time of day reads the
+	// converted value back in HeldType; a time-zone-loss scan counts non-NULL
+	// values without converting them. The two types say which scan runs.
 	HeldType     string `json:"held_type"`
 	DeclaredType string `json:"declared_type"`
-	// Temporal reports a temporal type; false reports a decimal.
+	// Temporal reports a temporal type; false reports a number.
 	Temporal bool `json:"temporal,omitempty"`
 }
 

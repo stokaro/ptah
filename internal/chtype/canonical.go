@@ -1,6 +1,7 @@
 package chtype
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,6 +199,13 @@ var aliases = map[string]string{
 	"INT UNSIGNED": "UInt32", "INTEGER UNSIGNED": "UInt32", "MEDIUMINT UNSIGNED": "UInt32",
 	"BIGINT UNSIGNED": "UInt64", "BIT": "UInt64", "SET": "UInt64", "UNSIGNED": "UInt64",
 	"INT1 UNSIGNED": "UInt8", "TINYINT UNSIGNED": "UInt8",
+}
+
+// Aliases returns ClickHouse's own type aliases, keyed by their upper-case
+// spelling, each with the name of the type the server stores for it: DEC is
+// Decimal and DOUBLE PRECISION is Float64. The map is a copy the caller owns.
+func Aliases() map[string]string {
+	return maps.Clone(aliases)
 }
 
 // caseInsensitiveFamilies are the type families ClickHouse reads in any case

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
@@ -95,9 +96,9 @@ type DynamicRollbackOptions struct {
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
 	// ValueRounding is how the planning treats a column type change of the
-	// rollback that keeps fewer digits after the point or removes a time
-	// zone: a narrowing back over a widening, after which rows can hold
-	// digits the target version has no room for. The zero value reads the
+	// rollback that rounds or cuts a value or removes a time zone: a
+	// narrowing back over a widening, after which rows can hold values the
+	// target version has no room for. The zero value reads the
 	// rows of each such change on the live database and refuses while a row
 	// holds a value the server would round, cut or strip of its zone, with an
 	// error that names each column and [migrator.ValueRounding.Request].
@@ -110,8 +111,8 @@ type DynamicRollbackPlan struct {
 	// Statements take the live database to the schema of the target version,
 	// in the order they run.
 	Statements []string
-	// roundings are the column type changes of Statements that keep fewer
-	// digits after the point or remove a time zone, whose rows the planning
+	// roundings are the column type changes of Statements that round or cut
+	// a value or remove a time zone, whose rows the planning
 	// read and found no value they would change.
 	roundings []roundingscan.Change
 	// roundingRequest is how the caller asks for those changes without the
@@ -119,20 +120,50 @@ type DynamicRollbackPlan struct {
 	roundingRequest string
 }
 
-// RefuseRoundedValues reads the rows of each column type change of the plan
-// that keeps fewer digits after the point or removes a time zone again, on
-// conn, and refuses while a row holds a value the change would round, cut or
-// strip of its zone, with an error that names each such column. The planning
-// found no such value, and a row written since can hold one, so a caller runs
-// it on the connection the statements run on, right before the first of them.
-// It reads nothing for the zero plan, for a plan without such a change, and
-// for one derived with [DynamicRollbackOptions.ValueRounding] allowing the
-// changes.
-func (p DynamicRollbackPlan) RefuseRoundedValues(ctx context.Context, conn *dbschema.DatabaseConnection) error {
-	if err := roundingscan.Refuse(ctx, conn, p.roundings, p.roundingRequest); err != nil {
-		return fmt.Errorf("%w. The rollback found no such value when it was derived; a row written since holds one", err)
+// Apply runs the plan's statements on conn in order, each on its own, and
+// stops at the first that fails. They run on one session that refuses a
+// statement that would change a value to fit its column
+// ([dbschema.DatabaseConnection.WithStoredValuesKept]).
+//
+// The planning read the rows of each column type change of the plan that
+// rounds or cuts a value or removes a time zone, and found no value it would
+// change; a row written since can hold one. So right before the statement
+// that converts such a column, Apply reads its rows again and refuses while one
+// holds a value the change would round, cut or strip of its zone, with an error
+// that names each such column. Where the engine has a table lock that keeps
+// writers out, the read and the statement run under it, so no row the read did
+// not see reaches the statement: on PostgreSQL and SQL Server in a transaction
+// of the statement's own, on MySQL and MariaDB with LOCK TABLES around the
+// statement. On an engine without one the read runs before the first statement
+// and the run warns, naming each table and why. It reads nothing for the zero
+// plan, for a plan without such a change, and for one derived with
+// [DynamicRollbackOptions.ValueRounding] allowing the changes.
+func (p DynamicRollbackPlan) Apply(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	statements := p.Statements
+	rescan := roundingscan.Rescan{
+		Changes: p.roundings,
+		Request: p.roundingRequest,
+		Since:   "The rollback found no such value when it was derived; a row written since holds one",
 	}
-	return nil
+	run := func(ctx context.Context, exec catalog.SchemaExecutor, from, to int) error {
+		for _, statement := range statements[from:to] {
+			if err := exec.ExecuteSQL(ctx, statement); err != nil {
+				return fmt.Errorf("apply derived rollback statement %q: %w", statement, err)
+			}
+		}
+		return nil
+	}
+	return conn.WithStoredValuesKept(ctx, func(session *dbschema.DatabaseConnection) error {
+		if err := session.PreflightStoredValues(statements); err != nil {
+			return fmt.Errorf("apply derived rollback statements: %w", err)
+		}
+		if len(rescan.Changes) == 0 {
+			return rescan.Run(ctx, session, nil, statements, len(statements), run)
+		}
+		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
+			return rescan.Run(ctx, pinned, nil, statements, len(statements), run)
+		})
+	})
 }
 
 // PlanDynamicRollback computes the statements that take the live database back
@@ -175,8 +206,8 @@ func (p DynamicRollbackPlan) RefuseRoundedValues(ctx context.Context, conn *dbsc
 // room for, and most servers convert them without an error. Unless
 // [DynamicRollbackOptions.ValueRounding] allows it, the planning reads the
 // rows of each such change and refuses while one would change; the plan
-// reads them again with [DynamicRollbackPlan.RefuseRoundedValues], which a
-// caller runs right before the statements.
+// reads them again with [DynamicRollbackPlan.Apply], right before the
+// statement that converts the column and under the engine's table lock.
 //
 // # Errors
 //
@@ -296,7 +327,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		atlasschema.ReportRollbackUnmanagedDenies(opts.Diagnostics, structural.UnmanagedDenies)
 	}
 	// A narrowing back over a widening runs over the rows written since the
-	// widening, and the comparison marks each one that keeps fewer digits.
+	// widening, and the comparison marks each one that keeps less of a value.
 	// Without this read the derived ALTER rounds them, and the rollback
 	// reports success.
 	rounding := roundingscan.Policy{Allowed: opts.ValueRounding.Allowed, Request: opts.ValueRounding.Request}

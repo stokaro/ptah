@@ -592,7 +592,7 @@ func columnsWithDesiredDomains(
 		colDiff.CharsetChange = columnCharsetChange(genCol, dbCol, dialect, ctx.inheritedCollation, ctx.charsetAliases, ctx.charsetDefaults)
 	}
 	if receipt, owned := ctx.receipts[schemacomparison.ColumnType]; owned {
-		applyColumnDifference(colDiff.Changes, "type", receipt.Difference)
+		applyColumnTypeReceipt(&colDiff, receipt.Difference, dialect)
 	} else if change := columnTypeChange(declared, dbCol, dbRawType, dialect, desiredDomains, ctx.rules); change != "" && !sameType &&
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
@@ -1769,19 +1769,26 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 // typeChangeRounding reads the same type operands as typeChangeNarrows and
 // records the rounding in each direction. A generated rollback needs the
 // reverse answer because values can be inserted after the forward change.
+// The forward conversion is read as a saved plan's statements are
+// ([typechange.Engine.Conversion]): one this build cannot answer for, such as
+// a PostgreSQL domain over a decimal, is recorded Unread, and the apply
+// refuses it rather than let the server convert values nobody read.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
-	return roundingForTypes(before, after, dialect), roundingForTypes(after, before, dialect)
+	forward = roundingForTypes(before, after, dialect)
+	if _, _, unread := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after); unread && forward == nil {
+		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
+	}
+	return forward, roundingForTypes(after, before, dialect)
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
-	rounding, rounds := typeEngineOf(dialect).Rounds(before, after)
-	dropsZone := typechange.DropsTimeZone(before, after)
-	if !rounds && !dropsZone {
+	loss, loses, _ := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after)
+	if !loses {
 		return nil
 	}
 	return &difftypes.Rounding{
-		Temporal:     rounding.Temporal || dropsZone,
+		Temporal:     loss.Temporal,
 		HeldType:     strings.TrimSpace(before),
 		DeclaredType: strings.TrimSpace(after),
 	}
@@ -2639,6 +2646,19 @@ func gainedKeyNames(
 		names[column] = name
 	}
 	return names
+}
+
+// applyColumnTypeReceipt records the type change an owner answers, and the
+// rounding of each direction. The owner's spellings are the types its engine
+// holds and receives, so they are what a change that rounds the values is read
+// from; without the rounding a provider's type change never reached the value
+// scan, and its server rounded every value unread.
+func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacomparison.ColumnDifference, dialect string) {
+	applyColumnDifference(colDiff.Changes, "type", difference)
+	if difference.Relation == schemacomparison.ColumnChanged {
+		colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
+		colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	}
 }
 
 func applyColumnDifference(changes map[string]string, key string, difference *schemacomparison.ColumnDifference) {

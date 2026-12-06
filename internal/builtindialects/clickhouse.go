@@ -161,9 +161,45 @@ func clickHouse() descriptor.Dialect {
 		// CAST reads back what it stores. assumeNotNull lets the CAST read a NULL,
 		// which it refuses to convert to a type that is not Nullable; the comparison
 		// with the NULL is NULL, so the row is not counted.
+		//
+		// Measured on 26.11, a Decimal under Float64 and an integer under a float
+		// are stored as the nearest float, 1234567890.123456789 reading back
+		// 1234567890.123456768, and a DateTime64 under Date keeps its date, with
+		// 1969-12-31 23:59:59 stored as 2149-06-06. A round trip reads the value
+		// back in the type the column holds, with its arguments; an integer the
+		// float rounds past its range wraps there, which counts the row too.
+		//
+		// A Nullable or LowCardinality column is read back in the type it wraps.
+		// Measured on 24.10 and 26.11, Nullable(Decimal) is Decimal(10, 0), so
+		// reading 1.5 back in it counts a row the change keeps, and a bare
+		// Nullable is no type at all.
 		Rounding: descriptor.Rounding{
-			Decimal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
-			Temporal: "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Decimal:   "{column} != CAST(assumeNotNull({column}) AS {type})",
+			Temporal:  "{column} != CAST(assumeNotNull({column}) AS {type})",
+			RoundTrip: "{column} != CAST(CAST(assumeNotNull({column}) AS {type}) AS {held})",
+			// An array compares element by element, and a NULL element equals
+			// a NULL element, so RoundTrip reads an array as it stands: measured
+			// on 26.11, [1234.567, 1.5] under Array(Decimal(8, 1)) compares
+			// unequal, and [1.5, NULL] equal.
+			Arrays: "arrayExists(x -> isNotNull(x), {column})",
+			Domains: map[string]string{
+				"decimal": "Decimal{args}", "decimal32": "Decimal32{args}", "decimal64": "Decimal64{args}",
+				"decimal128": "Decimal128{args}", "decimal256": "Decimal256{args}",
+				"datetime": "DateTime{args}", "datetime64": "DateTime64{args}",
+			},
+			Wrappers: []string{"nullable", "lowcardinality"},
+			// A Map and a Tuple compare element by element, and a NULL element
+			// compares as NULL: measured on 24.10 and 26.11, map('a', 1.234)
+			// under Map(String, Decimal(8, 1)) and (1.234, 'a') under
+			// Tuple(Decimal(8, 1), String) read back unequal in the held type,
+			// named tuple elements and Nullable values included, and MODIFY
+			// COLUMN cuts both as it cuts a Decimal. A Variant is left out: the
+			// server refuses to convert one to a Variant of other types, with
+			// code 70, rather than read the values.
+			Composites: []string{"map", "tuple"},
+			// The server's own aliases, which name the type it stores: DEC(8,1)
+			// is Decimal(8, 1) and DOUBLE PRECISION is Float64.
+			Synonyms: clickHouseSynonyms,
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
@@ -273,6 +309,10 @@ func clickHouse() descriptor.Dialect {
 		// Migrations: the engine's reading decides a migration file's
 		// directives when its dialect is unknown.
 		Migration: descriptor.Migration{DirectivesWithoutDialect: true},
+
+		// Measured on ClickHouse 26.11: LOCK is not a statement it parses, and
+		// it has no transaction that a lock could last to the end of.
+		ScanLock: descriptor.ScanLock{Absent: "ClickHouse has no table lock"},
 	}
 }
 
@@ -373,4 +413,40 @@ SETTINGS mutations_sync = 1`,
 		DerivedTableAs:    " AS",
 		JSONAsText:        true,
 	}
+}
+
+// clickHouseSynonyms are ClickHouse's own type aliases, each with the type the
+// server stores for it, as system.data_type_families lists them (alias_to) on
+// 24.10 and 26.9, keyed in lower case. internal/chtype reads the same aliases
+// to compare a declared type with the catalog, and this package cannot import
+// it, since it imports only the descriptor contract;
+// TestRoundingSynonyms_AreTheAliasesTheComparisonReads holds the two equal.
+var clickHouseSynonyms = map[string]string{
+	"bool": "Bool", "boolean": "Bool",
+	"timestamp": "DateTime",
+	"dec":       "Decimal", "fixed": "Decimal", "numeric": "Decimal",
+	"enum":   "Enum",
+	"binary": "FixedString",
+	"float":  "Float32", "real": "Float32", "single": "Float32",
+	"double": "Float64", "double precision": "Float64",
+	"inet4":    "IPv4",
+	"inet6":    "IPv6",
+	"smallint": "Int16", "smallint signed": "Int16",
+	"int": "Int32", "int signed": "Int32", "integer": "Int32", "integer signed": "Int32", "mediumint": "Int32",
+	"mediumint signed": "Int32",
+	"bigint":           "Int64", "bigint signed": "Int64", "signed": "Int64",
+	"byte": "Int8", "int1": "Int8", "int1 signed": "Int8", "tinyint": "Int8", "tinyint signed": "Int8",
+	"binary large object": "String", "binary varying": "String", "blob": "String", "bytea": "String",
+	"char": "String", "char large object": "String", "char varying": "String", "character": "String",
+	"character large object": "String", "character varying": "String", "clob": "String", "longblob": "String",
+	"longtext": "String", "mediumblob": "String", "mediumtext": "String", "national char": "String",
+	"national char varying": "String", "national character": "String",
+	"national character large object": "String", "national character varying": "String", "nchar": "String",
+	"nchar large object": "String", "nchar varying": "String", "nvarchar": "String", "text": "String",
+	"tinyblob": "String", "tinytext": "String", "varbinary": "String", "varchar": "String",
+	"varchar2":          "String",
+	"smallint unsigned": "UInt16", "year": "UInt16",
+	"int unsigned": "UInt32", "integer unsigned": "UInt32", "mediumint unsigned": "UInt32",
+	"bigint unsigned": "UInt64", "bit": "UInt64", "set": "UInt64", "unsigned": "UInt64",
+	"int1 unsigned": "UInt8", "tinyint unsigned": "UInt8",
 }
