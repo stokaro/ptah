@@ -176,35 +176,11 @@ func (q *queryBlocks) markList(tokens []lexer.Token, index int) int {
 
 // readBlock reads the select list, the FROM clause and the windows of block.
 func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, columns relationColumns, ctes []string) {
-	low, high := -1, -1
-	for i := range tokens {
-		if q.of[i] == block {
-			high = i + 1
-			if low < 0 {
-				low = i
-			}
-		}
-	}
+	low, high := q.blockRange(block)
 	if low < 0 {
 		return
 	}
-	selectAt, fromAt := -1, -1
-	for i := low; i < high; i++ {
-		switch {
-		case q.of[i] != block:
-		case isWord(tokens, i, "over"):
-			q.markWindowRead(tokens, i)
-		case q.depth[i] != 0:
-		case selectAt < 0 && isWord(tokens, i, "select"):
-			selectAt = i
-		case selectAt >= 0 && fromAt < 0 && isWord(tokens, i, "from"):
-			fromAt = i
-		case isWord(tokens, i, "window"):
-			q.markWindows(tokens, i+1)
-		case q.blocks[block].union && (isWord(tokens, i, "order") && isWord(tokens, i+1, "by") || isWord(tokens, i, "limit")):
-			q.markSetOrder(block, i, high)
-		}
-	}
+	selectAt, fromAt := q.readClauses(tokens, block, low, high)
 	if selectAt < 0 {
 		return
 	}
@@ -222,6 +198,45 @@ func (q *queryBlocks) readBlock(body string, tokens []lexer.Token, block int, co
 	if fromAt >= 0 {
 		q.readFrom(body, tokens, block, fromAt+1, high, columns, ctes)
 	}
+}
+
+// blockRange answers the index of the first token of block and the index
+// after its last, or -1 for both where it has none.
+func (q *queryBlocks) blockRange(block int) (low, high int) {
+	low, high = -1, -1
+	for i, of := range q.of {
+		if of == block {
+			high = i + 1
+			if low < 0 {
+				low = i
+			}
+		}
+	}
+	return low, high
+}
+
+// readClauses answers the index of the SELECT and the FROM of block from low
+// to before high, -1 where there is none, and marks the names its windows and
+// the ORDER BY of a set operation read.
+func (q *queryBlocks) readClauses(tokens []lexer.Token, block, low, high int) (selectAt, fromAt int) {
+	selectAt, fromAt = -1, -1
+	for i := low; i < high; i++ {
+		switch {
+		case q.of[i] != block:
+		case isWord(tokens, i, "over"):
+			q.markWindowRead(tokens, i)
+		case q.depth[i] != 0:
+		case selectAt < 0 && isWord(tokens, i, "select"):
+			selectAt = i
+		case selectAt >= 0 && fromAt < 0 && isWord(tokens, i, "from"):
+			fromAt = i
+		case isWord(tokens, i, "window"):
+			q.markWindows(tokens, i+1)
+		case q.blocks[block].union && (isWord(tokens, i, "order") && isWord(tokens, i+1, "by") || isWord(tokens, i, "limit")):
+			q.markSetOrder(block, i, high)
+		}
+	}
+	return selectAt, fromAt
 }
 
 // markSetOrder marks the names of block from index to high: the ORDER BY or
@@ -279,18 +294,18 @@ type fromChain struct {
 
 // commit adds the columns of the pending relation to those the chain gives,
 // each a second relation also gives marked "".
-func (chain *fromChain) commit() {
-	if chain.pending == nil {
+func (c *fromChain) commit() {
+	if c.pending == nil {
 		return
 	}
-	for _, column := range chain.pending.columns {
-		if _, twice := chain.provided[column]; twice {
-			chain.provided[column] = ""
+	for _, column := range c.pending.columns {
+		if _, twice := c.provided[column]; twice {
+			c.provided[column] = ""
 			continue
 		}
-		chain.provided[column] = chain.pending.qualifier
+		c.provided[column] = c.pending.qualifier
 	}
-	chain.pending = nil
+	c.pending = nil
 }
 
 // endChain adds what chain gives to what the FROM clause of block gives, and
@@ -320,8 +335,7 @@ func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, 
 			continue
 		}
 		switch {
-		case q.depth[i] == 0 && isWord(tokens, i, "where", "group", "having", "order", "limit", "window", "union",
-			"except", "intersect", "for", "lock", "into"):
+		case q.endsFrom(tokens, i):
 			return
 		case isWord(tokens, i, "using"):
 			end := q.markList(tokens, i+1)
@@ -343,7 +357,7 @@ func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, 
 			if q.depth[i] < onDepth {
 				onDepth = -1
 			}
-		case expectRelation && isOperator(tokens, i, "(") && isWord(tokens, i+1, "select", "with"):
+		case expectRelation && opensQuery(tokens, i):
 			var relation blockRelation
 			i, relation = q.readDerived(tokens, i)
 			q.addRelation(block, &chain, relation)
@@ -355,6 +369,19 @@ func (q *queryBlocks) readFrom(body string, tokens []lexer.Token, block, index, 
 			expectRelation = false
 		}
 	}
+}
+
+// endsFrom reports whether the token at index starts a clause after the FROM
+// clause of its block.
+func (q *queryBlocks) endsFrom(tokens []lexer.Token, index int) bool {
+	return q.depth[index] == 0 && isWord(tokens, index, "where", "group", "having", "order", "limit", "window", "union",
+		"except", "intersect", "for", "lock", "into")
+}
+
+// opensQuery reports whether the token at index is a parenthesis that opens a
+// query.
+func opensQuery(tokens []lexer.Token, index int) bool {
+	return isOperator(tokens, index, "(") && isWord(tokens, index+1, "select", "with")
 }
 
 // addRelation adds relation to the relations of block and makes it the one

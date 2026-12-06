@@ -171,3 +171,101 @@ func TestSchemaApplyViewOfMixedQualifiersOnAWholeServerConvergesE2E(t *testing.T
 		})
 	}
 }
+
+// mysqlUsingAfterJoinTables are the tables the USING views read: b is a
+// column of u and w alone, a of t and u.
+const mysqlUsingAfterJoinTables = `CREATE TABLE t (id int PRIMARY KEY, a int);
+CREATE TABLE u (id int PRIMARY KEY, a int, b int);
+CREATE TABLE w (id int PRIMARY KEY, b int, c int);
+`
+
+// TestSchemaApplyViewWithAUsingListAfterAJoinConvergesE2E applies views with a
+// USING list after another join, and a RIGHT JOIN with a USING list, then
+// plans the same file again (stokaro/ptah#7042). The server writes each list
+// as an ON condition with the column of the relation on the left that gives
+// it, and the comparison reads the declared columns to say which relation that
+// is, so the second plan is empty. The views read back the rows their joins
+// give.
+func TestSchemaApplyViewWithAUsingListAfterAJoinConvergesE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "using_after_join")
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte(mysqlUsingAfterJoinTables+`CREATE SQL SECURITY INVOKER VIEW j1 AS SELECT t.id FROM t JOIN u USING (id) JOIN w USING (id);
+CREATE SQL SECURITY INVOKER VIEW j2 AS SELECT id FROM t LEFT JOIN u USING (id) LEFT JOIN w USING (id);
+CREATE SQL SECURITY INVOKER VIEW j3 AS SELECT t.id FROM t JOIN u USING (a) JOIN w USING (b);
+CREATE SQL SECURITY INVOKER VIEW j4 AS SELECT t.id FROM t RIGHT JOIN u USING (id) JOIN w USING (id);
+CREATE SQL SECURITY INVOKER VIEW j5 AS SELECT id FROM t JOIN u USING (id) RIGHT JOIN w USING (id);
+CREATE SQL SECURITY INVOKER VIEW j6 AS SELECT id, b FROM t JOIN u USING (id) JOIN w USING (id, b);
+CREATE SQL SECURITY INVOKER VIEW r1 AS SELECT t.id, u.id AS uid FROM t RIGHT JOIN u USING (id);
+`), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			database := sqlident.Quote("mysql", name)
+			for _, insert := range []string{
+				"INSERT INTO %s.t VALUES (1, 10), (2, 20)",
+				"INSERT INTO %s.u VALUES (1, 10, 5), (3, 30, 6)",
+				"INSERT INTO %s.w VALUES (1, 5, 0), (4, 6, 0)",
+			} {
+				_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf(insert, database))
+				c.Assert(err, qt.IsNil)
+			}
+			var rows string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf("SELECT CONCAT_WS(' ', "+
+				"(SELECT GROUP_CONCAT(id ORDER BY id) FROM %[1]s.j1), (SELECT GROUP_CONCAT(id ORDER BY id) FROM %[1]s.j2), "+
+				"(SELECT GROUP_CONCAT(id ORDER BY id) FROM %[1]s.j3), (SELECT COUNT(*) FROM %[1]s.j4), "+
+				"(SELECT GROUP_CONCAT(id ORDER BY id) FROM %[1]s.j5), (SELECT GROUP_CONCAT(CONCAT(id, ':', b)) FROM %[1]s.j6), "+
+				"(SELECT GROUP_CONCAT(CONCAT(COALESCE(id, '-'), uid) ORDER BY uid) FROM %[1]s.r1))", database)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, "1 1,2 1 1 1,4 1:5 11,-3")
+		})
+	}
+}
+
+// TestSchemaApplyViewReplacesAUsingListOfAnotherColumnE2E applies a view
+// with a USING list after a join, then a file whose list joins another
+// column. The apply replaces the view, and it returns the rows of the second
+// file. Read alike, the apply would report the schema synced.
+func TestSchemaApplyViewReplacesAUsingListOfAnotherColumnE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, target := scratch.database(c, "using_change")
+			dir := c.TempDir()
+			before := filepath.Join(dir, "before.sql")
+			c.Assert(os.WriteFile(before, []byte(mysqlUsingAfterJoinTables+
+				"CREATE SQL SECURITY INVOKER VIEW j1 AS SELECT t.id FROM t LEFT JOIN u USING (id) LEFT JOIN w USING (id) WHERE w.c IS NOT NULL;\n"), 0o600), qt.IsNil)
+			after := filepath.Join(dir, "after.sql")
+			c.Assert(os.WriteFile(after, []byte(mysqlUsingAfterJoinTables+
+				"CREATE SQL SECURITY INVOKER VIEW j1 AS SELECT t.id FROM t LEFT JOIN u USING (id) LEFT JOIN w USING (b) WHERE w.c IS NOT NULL;\n"), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", before, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", after, "--auto-approve")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			database := sqlident.Quote("mysql", name)
+			for _, insert := range []string{
+				"INSERT INTO %s.t VALUES (1, 10), (2, 20)",
+				"INSERT INTO %s.u VALUES (1, 10, 5), (2, 20, 6)",
+				"INSERT INTO %s.w VALUES (1, 6, 0), (2, 7, 0)",
+			} {
+				_, err := scratch.admin.ExecContext(c.Context(), fmt.Sprintf(insert, database))
+				c.Assert(err, qt.IsNil)
+			}
+			var rows string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), fmt.Sprintf(
+				"SELECT GROUP_CONCAT(id ORDER BY id) FROM %s.j1", database)).Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, "2")
+		})
+	}
+}
