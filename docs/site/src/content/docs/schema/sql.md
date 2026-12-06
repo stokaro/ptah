@@ -573,6 +573,29 @@ file order, and each needs its role declared before it. `ALTER ROLE ... IN
 DATABASE`, `ALTER ROLE ALL`, `SET ... FROM CURRENT` and `RESET ALL` are refused.
 See [Role settings](../../databases/postgresql/#role-settings).
 
+## Role memberships
+
+A schema file makes one role a member of another with `GRANT role TO member`,
+the statement `ptah db read` prints for a membership:
+
+```sql
+CREATE ROLE app_reader;
+CREATE ROLE app;
+GRANT app_reader TO app WITH ADMIN OPTION;
+```
+
+The statement declares the membership on the member, as `member_of` does in
+the other schema sources, so the member needs its `CREATE ROLE` before the
+`GRANT`. The role granted need not be declared. `WITH ADMIN OPTION`, and on
+PostgreSQL 16 and later a list such as `WITH ADMIN TRUE, INHERIT FALSE, SET
+TRUE`, state the membership's options. A target that holds fewer options
+refuses the others when it plans them. `GRANTED BY` is refused.
+
+A role that a `GRANT` makes a member owns its memberships: a membership the
+server holds in another declared role, and that no `GRANT` states, is revoked.
+A role no `GRANT` names keeps every membership the server holds, because a SQL
+file has no statement that says a role belongs to no role.
+
 ## Declare a partition
 
 On PostgreSQL and YugabyteDB, `CREATE TABLE ... PARTITION OF` declares a partition of

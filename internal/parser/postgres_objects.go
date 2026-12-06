@@ -325,12 +325,16 @@ func (p *Parser) applyRolePassword(role *ast.CreateRoleNode) error {
 
 // parseGrantStatement parses GRANT priv[, ...] ON [objtype] name[, ...] TO role[, ...]
 // [WITH GRANT OPTION], where a routine target carries its argument types:
-// ON FUNCTION name(argtypes).
+// ON FUNCTION name(argtypes). A GRANT that names no object grants a role; see
+// [Parser.parseGrantRoleMembership].
 func (p *Parser) parseGrantStatement() (ast.Node, error) {
 	if err := p.expect(lexer.TokenIdentifier, "GRANT"); err != nil {
 		return nil, err
 	}
 	p.skipWhitespace()
+	if p.grantsRoleMembership() {
+		return p.parseGrantRoleMembership()
+	}
 	privileges, columns, err := p.parseObjectPrivileges("GRANT")
 	if err != nil {
 		return nil, err

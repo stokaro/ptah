@@ -686,6 +686,8 @@ func appendStatement(
 		return appendSequence(database, document, node, sourcePlatform)
 	case *ast.CreateRoleNode:
 		return appendCreateRole(database, document, node, sourcePlatform)
+	case *ast.GrantRoleMembershipNode:
+		return appendRoleMembership(database, document, node, sourcePlatform)
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
