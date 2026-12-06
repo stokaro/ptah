@@ -176,6 +176,43 @@ func TestMySQLViewColumn_FailurePath(t *testing.T) {
 	}
 }
 
+// Where two databases declare a table of one name, a body that names it
+// without its database does not say which one's columns a bare column reads,
+// so the column is left as written. Here app2.u holds b and crm2.u does not:
+// read with crm2.u's columns, the bare b of the subquery would be the outer
+// t.b, and the declaration would compare equal to a stored body that reads
+// t.b, while the server reads app2.u.b.
+func TestMySQLViewColumnOfATableTwoDatabasesDeclare_FailurePath(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired, held := mysqlWholeServerViewBodies(
+				"SELECT (SELECT COUNT(*) FROM u WHERE u.k = b) AS n FROM t",
+				"select (select count(0) from `app2`.`u` where (`app2`.`u`.`k` = `app2`.`t`.`b`)) AS `n` from `app2`.`t`",
+			)
+			desired.Tables = []schemamodel.Table{
+				{StructName: "T", Name: "t", Schema: "app2"},
+				{StructName: "U", Name: "u", Schema: "app2"},
+				{StructName: "U2", Name: "u", Schema: "crm2"},
+			}
+			desired.Fields = []schemamodel.Field{
+				{StructName: "T", Name: "id", Type: "INT", Primary: true},
+				{StructName: "T", Name: "b", Type: "INT", Nullable: true},
+				{StructName: "U", Name: "id", Type: "INT", Primary: true},
+				{StructName: "U", Name: "k", Type: "INT", Nullable: true},
+				{StructName: "U", Name: "b", Type: "INT", Nullable: true},
+				{StructName: "U2", Name: "id", Type: "INT", Primary: true},
+				{StructName: "U2", Name: "k", Type: "INT", Nullable: true},
+			}
+
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(dialect), must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ViewsModified, qt.HasLen, 1)
+		})
+	}
+}
+
 // A USING list after another join plans nothing when the declaration asks the
 // stored query (stokaro/ptah#7042). The server writes the list as an ON
 // condition with the column of the one relation on the left that gives it: a
