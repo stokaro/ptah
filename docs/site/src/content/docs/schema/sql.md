@@ -521,6 +521,12 @@ After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
 along the path, as the server finds it; see
 [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
+On the PostgreSQL family a constraint is also found by the name the server
+gives it: `users_pkey` for the primary key of `users`, and `users_n_check`,
+`users_e_key` or `orders_user_id_fkey` for a CHECK, UNIQUE or foreign key
+written on a column. Such a column constraint is then declared on the table,
+under that name, so that it carries the comment.
+
 `IS NULL` clears a declared object's comment; `'NULL'` sets the text `NULL`.
 
 A statement that cannot be applied is refused by name, with the file it came
