@@ -472,6 +472,15 @@ type Options struct {
 	// project's to state, and the rules carry none of their own.
 	Naming *NamingConfig
 
+	// Complexity is the most each measure of a routine body may reach,
+	// normally the `complexity` section of .ptah-lint.yaml. Nil leaves the
+	// complexity rules and coverage/unmeasured-routine out of the run: a limit
+	// is the project's to state. The bodies are read through the runtime's
+	// routine body reader when it serves one (ReadRoutineBodies, as
+	// *ptah.run/engine.Runtime does); without one every routine is reported as
+	// unmeasured.
+	Complexity *ComplexityConfig
+
 	// Target is the server the analyzed migrations will run against, resolved
 	// through [ResolveTarget] from a declared version or from the dev database
 	// a run connected to. Every analyzed [File] and [Statement] carries it, so
@@ -1116,6 +1125,7 @@ func onlineRuleSelected(name string, opts Options) bool {
 // skips a read for a rule it then runs (stokaro/ptah#1632).
 func ruleRunsOnFile(rule Rule, file *File, opts Options) bool {
 	return onlineRuleSelected(rule.Name, opts) &&
+		complexityRuleSelected(rule.Name, opts) &&
 		!ruleDisabled(rule.Name, opts.Disabled) &&
 		!fileSuppressesRule(file, rule.Name) &&
 		ruleAppliesToDialect(rule, opts.Dialect) &&

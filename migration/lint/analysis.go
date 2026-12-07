@@ -327,6 +327,11 @@ type File struct {
 	// naming is the project's naming convention, compiled, or nil when the
 	// run configured none.
 	naming *namingPolicy
+	// complexity is the project's routine complexity limits, nil when the run
+	// configured none, and routines are what each routine an up file defines
+	// measures; see [measureRoutines].
+	complexity *ComplexityConfig
+	routines   []routineMeasure
 	// extensions are the dev database's answers to the run's extension
 	// requests, nil when the run read none; see [Options.Extensions].
 	extensions *ExtensionAssessments
@@ -511,6 +516,7 @@ func cloneFile(file File) File {
 	file.changed = slices.Clone(file.changed)
 	file.contract = slices.Clone(file.contract)
 	file.judged = slices.Clone(file.judged)
+	file.routines = slices.Clone(file.routines)
 	statements := file.Statements
 	file.Statements = make([]Statement, len(statements))
 	for i := range statements {
@@ -573,6 +579,9 @@ func validateOptions(runtime lintext.Runtime, opts Options) (migrationfile.DirFo
 		return "", nil, err
 	}
 	if _, err := compileNamingConfig(opts.Naming); err != nil {
+		return "", nil, err
+	}
+	if err := validateComplexityConfig(opts.Complexity); err != nil {
 		return "", nil, err
 	}
 	dirFormat, parseErr := migrationfile.ParseDirFormat(string(opts.DirFormat))
@@ -670,6 +679,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 			return Analysis{}, err
 		}
 		file.transactionOwner = opts.TransactionOwner
+		file.complexity = opts.Complexity
 		file.generatedAtStart = generatedAtStart[file.Version]
 		file.extensions = opts.Extensions
 		files = append(files, file)
@@ -684,6 +694,9 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		return Analysis{}, err
 	}
 	markAloneOutsideATransaction(files, opts)
+	if err := measureRoutines(ctx, runtime, files, opts); err != nil {
+		return Analysis{}, err
+	}
 	owners, err := checkOwnedRules(ctx, runtime, files, rules, opts, target)
 	if err != nil {
 		return Analysis{}, err

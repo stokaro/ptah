@@ -133,7 +133,7 @@ func TestSet_Resolve_FailurePath(t *testing.T) {
 		},
 		{
 			name: "a category that is not declared", selector: "lockin/",
-			wantErr: `"lockin/" is not a rule category; the categories are capability, correctness, .*`,
+			wantErr: `"lockin/" is not a rule category; the categories are capability, complexity, correctness, .*`,
 		},
 		{
 			name: "a declared category the set has no rule in", selector: "naming",

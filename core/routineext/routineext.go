@@ -90,6 +90,14 @@ type Statement struct {
 	// split. Its Statements are empty, and a host reports what the contents
 	// do as unknown rather than as nothing.
 	Opaque bool `json:"opaque,omitempty"`
+	// Conditions is the number of conditions a control statement tests to
+	// decide what it runs, those of the statements it carries left out: one
+	// for an IF and one more for each ELSIF, one for each WHEN of a CASE or
+	// of an exception section, one for a loop. Zero says the statement only
+	// groups what it runs, as a nested block does. Only a control statement
+	// carries any. A host that measures how many paths a body has adds them
+	// up, so an owner that splits a control statement states them.
+	Conditions int `json:"conditions,omitempty"`
 }
 
 // Reading is an owner's answer about one body.
@@ -101,6 +109,12 @@ type Reading struct {
 	// of the same name, so a host may attribute column reads to the body. An
 	// engine that resolves such a name to the variable leaves it false.
 	ColumnReads bool `json:"column_reads,omitempty"`
+	// Unsplit reports that the owner does not read the language the body is
+	// written in, so Statements holds the body's whole text as one
+	// statement. A host still reads that text as SQL, as it reads any plain
+	// statement, but a host that measures the body's structure reports the
+	// body as unmeasured rather than as one statement long.
+	Unsplit bool `json:"unsplit,omitempty"`
 }
 
 // ReadResult answers a [ReadRequest].
@@ -120,14 +134,18 @@ type Reader interface {
 
 // ValidateRead reports a result that does not answer request: a reading count
 // other than the request's body count, a statement of a kind this package does
-// not define, statements or Opaque on a statement that is not a control
-// statement, and an Opaque statement that carries statements. Each failure
+// not define, statements, Opaque or Conditions on a statement that is not a
+// control statement, a negative Conditions, an Opaque statement that carries
+// statements, and an Unsplit reading of more than one statement. Each failure
 // wraps [ErrInvalid].
 func ValidateRead(request ReadRequest, result ReadResult) error {
 	if len(result.Bodies) != len(request.Bodies) {
 		return fmt.Errorf("%w: a reading of %d bodies returned %d", ErrInvalid, len(request.Bodies), len(result.Bodies))
 	}
 	for i, reading := range result.Bodies {
+		if reading.Unsplit && len(reading.Statements) > 1 {
+			return fmt.Errorf("%w: body %d is unsplit and carries %d statements", ErrInvalid, i, len(reading.Statements))
+		}
 		if err := validateStatements(reading.Statements); err != nil {
 			return fmt.Errorf("body %d: %w", i, err)
 		}
@@ -141,8 +159,10 @@ func validateStatements(statements []Statement) error {
 		switch {
 		case !slices.Contains(statementKinds, statement.Kind):
 			return fmt.Errorf("%w: statement %d has unknown kind %q", ErrInvalid, i, statement.Kind)
-		case statement.Kind != StatementControl && (len(statement.Statements) > 0 || statement.Opaque):
+		case statement.Kind != StatementControl && (len(statement.Statements) > 0 || statement.Opaque || statement.Conditions != 0):
 			return fmt.Errorf("%w: statement %d of kind %q carries contents", ErrInvalid, i, statement.Kind)
+		case statement.Conditions < 0:
+			return fmt.Errorf("%w: statement %d tests %d conditions", ErrInvalid, i, statement.Conditions)
 		case statement.Opaque && len(statement.Statements) > 0:
 			return fmt.Errorf("%w: statement %d is opaque and carries statements", ErrInvalid, i)
 		}

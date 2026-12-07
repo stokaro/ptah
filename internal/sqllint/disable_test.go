@@ -218,7 +218,7 @@ func TestDisableRefusesAnUnknownName(t *testing.T) {
 		{
 			name:     "a category that is not declared",
 			disabled: "desig/",
-			wantErr:  `--disable "desig/" is not a rule category; the categories are capability, correctness, .*`,
+			wantErr:  `--disable "desig/" is not a rule category; the categories are capability, complexity, correctness, .*`,
 		},
 		{
 			name:     "a category this linter has no rule in",

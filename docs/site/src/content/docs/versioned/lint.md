@@ -247,6 +247,10 @@ rules:
   cannot prove takes no blocking lock and refuses the apply. See
   [The online mode](../online-mode/).
 
+- `naming` and `complexity` turn on rules that are silent without them. See
+  [Enforce a naming convention](#enforce-a-naming-convention) and [Limit
+  routine complexity](#limit-routine-complexity).
+
 Configuration decoding is strict. Unknown keys, misspelled keys such as
 `severty`, selectors written as codes, whitespace-padded selectors, selectors that match
 no registered rule, unsupported dialects or severities, empty or malformed
@@ -321,6 +325,54 @@ env "local" {
 
 The block applies under `--env local`. A `.ptah-lint.yaml` `naming` section
 takes precedence over it, the way `rules` entries do.
+
+## Limit routine complexity
+
+A `complexity` section sets the most each measure of a function, procedure or
+trigger function body may reach. Each limit turns on the rule named for it;
+a measure without a limit is not checked, and without the section no rule
+runs.
+
+```yaml
+complexity:
+  control-flow: 10
+  nesting-depth: 3
+  statement-count: 40
+  parameter-count: 6
+```
+
+- `control-flow` limits `complexity/control-flow`: one, plus one for each IF
+  and ELSIF condition, each WHEN of a CASE statement or of an exception
+  section, and each loop.
+- `nesting-depth` limits `complexity/nesting-depth`: how many of those
+  statements one statement sits inside. A block that only groups statements
+  adds none.
+- `statement-count` limits `complexity/statement-count`: every statement of the
+  body, wherever it is nested. A control statement counts as one, and in
+  PL/pgSQL so do the DECLARE section and an EXCEPTION section.
+- `parameter-count` limits `complexity/parameter-count`.
+
+A comment, a string and the text an `EXECUTE` runs are never counted as
+control flow. A routine the directory defines for the first time is reported
+when a measure is above its limit. A routine an earlier migration already
+defines is reported only when a measure above its limit grew, compared with
+the last earlier definition in the order the migrator runs the files; the
+finding names that file and its value. The findings are warnings by default,
+and a `rules` entry sets their severity, as for any rule.
+
+PL/pgSQL is measured in full. A MySQL, MariaDB or SQL Server body is measured
+when it holds no IF, CASE, loop or handler, because Ptah does not split those
+statements in these languages. Every body that is not measured is reported
+under `coverage/unmeasured-routine` at `info`: a body in another language,
+such as `LANGUAGE sql`, a statement Ptah could not split, a routine the parser
+could not read, and a trigger whose body is written inside `CREATE TRIGGER`.
+The rules read the body, so a run needs `--dialect`, a `dialect` key or a dev
+URL; without one the run names them as missing that input. A limit below the
+measure's smallest value, and a section with no limit, fail config parsing.
+
+`ptah-compat migrate lint` reads the same section from `.ptah-lint.yaml`. No
+Atlas check maps these rules, so it reports their findings under the Ptah
+rule names, and `PTAH_ATLAS_STRICT_COMPAT=1` leaves them out.
 
 ## Declare a rule of your own
 
