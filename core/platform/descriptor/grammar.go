@@ -647,6 +647,13 @@ type StatementForms struct {
 	// the name of a role it grants; quoted, it is a role's name. ALL is
 	// refused there on every target and need not be listed.
 	PrivilegeKeywords []string `json:"privilege_keywords,omitempty"`
+	// AccountGrantees reports that GRANT and REVOKE may name a grantee as an
+	// account, user@host, as MySQL writes 'u'@'%': each part a name or a
+	// string, with nothing between the @ and the host. An account on host %
+	// is the principal its user names, as a grantee written without a host
+	// is, and an account on another host is refused, since a declaration
+	// names a principal by its name alone.
+	AccountGrantees bool `json:"account_grantees,omitempty"`
 	// GrantClasses are the object kinds GRANT and REVOKE may name as a class
 	// before `::`, in upper case, as T-SQL names SCHEMA in `ON SCHEMA::app`.
 	// Another kind is not followed by `::`.
