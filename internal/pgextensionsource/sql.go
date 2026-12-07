@@ -1,6 +1,7 @@
 package pgextensionsource
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgextension"
+	"ptah.run/feature/pgextension/extensionrender"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -125,12 +127,13 @@ func skippedRepeat(known map[string]schemaext.Object, object schemaext.Object) b
 // statementTokens is a claimed statement as the frontend's lexer reads it for
 // the document's target, positioned against the document.
 type statementTokens struct {
-	target  string
-	options lexer.Options
-	offset  int
-	end     int
-	tokens  []lexer.Token
-	pos     int
+	target    string
+	options   lexer.Options
+	offset    int
+	end       int
+	tokens    []lexer.Token
+	pos       int
+	selection sqlext.Selection
 }
 
 func newStatementTokens(target string, claim sqlext.Claim) *statementTokens {
@@ -140,7 +143,7 @@ func newStatementTokens(target string, claim sqlext.Claim) *statementTokens {
 		options = dialectlexer.Options(target)
 	}
 	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	tokens := &statementTokens{target: target, options: options, offset: claim.Offset, end: len(claim.Text)}
+	tokens := &statementTokens{target: target, options: options, offset: claim.Offset, end: len(claim.Text), selection: claim.Selection}
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
 		switch token.Type {
 		case lexer.TokenWhitespace, lexer.TokenComment:
@@ -253,6 +256,9 @@ func (t *statementTokens) create() (sqlext.Value, error) {
 	if err := t.createOptions(&declared); err != nil {
 		return sqlext.Value{}, err
 	}
+	if err := t.installedOnPath(name, declared.Schema); err != nil {
+		return sqlext.Value{}, err
+	}
 	object, err := Declare(name, declared)
 	if err != nil {
 		return sqlext.Value{}, err
@@ -260,6 +266,43 @@ func (t *statementTokens) create() (sqlext.Value, error) {
 	operation := &pgextension.Operation{Name: name, Action: pgextension.Create,
 		Schema: declared.Schema, Version: declared.Version, IfNotExists: declared.IfNotExists}
 	return sqlext.Value{Statement: operation, Objects: []schemaext.Object{object}}, nil
+}
+
+// installedOnPath refuses CREATE EXTENSION name without WITH SCHEMA after a
+// search path that names a schema, on a target that installs an extension in
+// a schema; schema is the one the statement names. The server installs such
+// an extension in the first schema of the path that exists, and creates its
+// types and functions there. The reader does not know which those are, so it
+// cannot write the schema in front of a name that uses one, and a plan that
+// creates the extension in a session with the default path puts it, and every
+// name that uses it, somewhere else. With no path, or with the default path,
+// the statement reads as written.
+//
+// Measured on PostgreSQL 19 with psql: after `SET search_path TO app`, `CREATE
+// EXTENSION citext` installs citext in app, and after `SET search_path TO
+// nosuch, app, public`, `CREATE EXTENSION hstore` installs hstore in app: the
+// first schema of the path that exists, which [sqlext.Selection.Created]
+// names where the document shows it.
+// CockroachDB installs an extension in no schema and refuses WITH SCHEMA, so
+// the statement reads as written there.
+func (t *statementTokens) installedOnPath(name, schema string) error {
+	if schema != "" || !extensionrender.HostsAlterations(t.target) {
+		return nil
+	}
+	start := t.offset
+	selected := cmp.Or(t.selection.Written, t.selection.Created)
+	switch {
+	case selected != "":
+		return ptaherr.At(start, fmt.Errorf("%w: CREATE EXTENSION %s names no schema after a search path that selects %s; "+
+			"the server installs the extension there, and the reader cannot follow the types and functions it creates; "+
+			"add WITH SCHEMA %s", ptaherr.ErrUnsupportedFeature, name, selected, selected))
+	case t.selection.Refusal != nil:
+		return ptaherr.At(start, fmt.Errorf("%w: CREATE EXTENSION %s names no schema after a search path the reader does not "+
+			"follow; the server installs the extension in the first schema of the path that exists, and the reader cannot "+
+			"follow the types and functions it creates; add WITH SCHEMA <schema>", ptaherr.ErrUnsupportedFeature, name))
+	default:
+		return nil
+	}
 }
 
 // createOptions reads SCHEMA and VERSION, each at most once.

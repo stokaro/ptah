@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
@@ -35,15 +36,18 @@ func validateIndexBlockSize(dialect, name string, size uint64) error {
 	}
 }
 
-// validatePrimaryKeyOptions is for the table's MySQL-family index metadata.
-// A Constraint.Comment can also name a PostgreSQL object comment, and is
-// validated separately by its existing path.
+// validatePrimaryKeyOptions is for the table's MySQL-family index metadata
+// and the primary key's comment. The MySQL family writes the comment on the
+// index, and a target that stores a constraint's comment writes COMMENT ON
+// CONSTRAINT; any other refuses it. A Constraint.Comment can also name a
+// PostgreSQL object comment, and is validated separately by its existing path.
 func validatePrimaryKeyOptions(dialect, table, comment string, size uint64) error {
 	if err := validateIndexBlockSize(dialect, table, size); err != nil {
 		return err
 	}
 	normalized := platform.NormalizeDialect(dialect)
-	if comment != "" && normalized != platform.MySQL && normalized != platform.MariaDB {
+	if comment != "" && normalized != platform.MySQL && normalized != platform.MariaDB &&
+		!capability.ForDialect(normalized).Has(capability.ConstraintComments) {
 		return fmt.Errorf("%w: primary key of %q declares an index COMMENT, which %s does not support", ptaherr.ErrUnsupportedFeature, table, normalized)
 	}
 	return nil

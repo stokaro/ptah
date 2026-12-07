@@ -329,7 +329,7 @@ func TestRead_SearchPath_PostgresFamily_FailurePath(t *testing.T) {
 		{
 			name: "a CockroachDB function body after a path of two schemas", dialect: platform.CockroachDB,
 			document: "SET search_path TO a, b;\nCREATE FUNCTION a.g() RETURNS INT LANGUAGE SQL AS $$ SELECT count(*) FROM t2 $$;\n",
-			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+			wantErr:  `(?s).*t2 is found along the path SET search_path TO a, b sets, and the file declares no relation of that name.*`,
 		},
 		{
 			name: "a YugabyteDB LANGUAGE sql body", dialect: platform.YugabyteDB,
@@ -362,14 +362,16 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 		wantErr  string
 	}{
 		{
-			name:     "a path of two schemas",
+			name:     "a path of two schemas whose first the file does not create",
 			document: "SET search_path TO a, b;\nCREATE TABLE t (id int);\n",
-			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+			wantErr: `line 2, column 14: unsupported feature: t is created in the first schema of the path SET search_path TO a, b ` +
+				`sets that exists; the file does not create a before this statement, so the reader does not know whether the ` +
+				`server holds it; create the schema in the file first, or qualify the name`,
 		},
 		{
 			name:     "a path whose first schema may not exist",
 			document: "SET search_path TO missing, public;\nCREATE VIEW v AS SELECT 1 AS x;\n",
-			wantErr:  `(?s).*SET search_path TO missing, public names more than one schema.*`,
+			wantErr:  `(?s).*v is created in the first schema of the path SET search_path TO missing, public sets that exists.*`,
 		},
 		{
 			name:     "an empty path",
@@ -412,26 +414,6 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 			wantErr:  `(?s).*sets the search path in a form the reader does not read.*`,
 		},
 		{
-			name:     "the table a grant names",
-			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nGRANT SELECT ON t TO r;\n",
-			wantErr:  `(?s).*names more than one schema.*`,
-		},
-		{
-			name:     "the table a comment names",
-			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCOMMENT ON TABLE t IS 'x';\n",
-			wantErr:  `(?s).*names more than one schema.*`,
-		},
-		{
-			name:     "the table a column comment names",
-			document: "SET search_path TO a, b;\nCREATE TABLE a.t (id int);\nCOMMENT ON COLUMN t.id IS 'x';\n",
-			wantErr:  `(?s).*names more than one schema.*`,
-		},
-		{
-			name:     "the table a key references",
-			document: "CREATE TABLE a.t (id int PRIMARY KEY);\nSET search_path TO a, b;\nCREATE TABLE b.u (t_id int REFERENCES t (id));\n",
-			wantErr:  `(?s).*names more than one schema.*`,
-		},
-		{
 			name:     "a LANGUAGE sql body that reads the path's table by one part",
 			document: "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t $$;\n",
 			wantErr:  `(?s).*the LANGUAGE sql body of a\.g names t by a name of one part after the search path selected a.*`,
@@ -444,7 +426,9 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 		{
 			name:     "a view body after a path of two schemas",
 			document: "SET search_path TO a, b;\nCREATE VIEW a.v AS SELECT id FROM t;\n",
-			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+			wantErr: `line 2, column 19: unsupported feature: t is found along the path SET search_path TO a, b sets, and the ` +
+				`file declares no relation of that name in any schema of it; the server takes the first schema of the path ` +
+				`that holds one, which the reader does not know; qualify the name`,
 		},
 		{
 			name:     "ALTER SEQUENCE after a path of two schemas",

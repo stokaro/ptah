@@ -537,6 +537,12 @@ After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
 along the path, as the server finds it; see
 [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
+On the PostgreSQL family a constraint is also found by the name the server
+gives it: `users_pkey` for the primary key of `users`, and `users_n_check`,
+`users_e_key` or `orders_user_id_fkey` for a CHECK, UNIQUE or foreign key
+written on a column. Such a column constraint is then declared on the table,
+under that name, so that it carries the comment.
+
 `IS NULL` clears a declared object's comment; `'NULL'` sets the text `NULL`.
 
 A statement that cannot be applied is refused by name, with the file it came
@@ -802,10 +808,11 @@ reader follows the path for these names of one part:
   PostgreSQL binds both when it creates the object that names them:
   `DEFAULT 'x'::mood` after `SET search_path TO app` is read as
   `DEFAULT 'x'::app.mood`. A built-in function or type, and any name the file
-  does not declare in that schema, stays as written. A function the file
-  declares with a built-in function's name and argument types is read with
-  the path's schema, where PostgreSQL binds the built-in
-  (stokaro/ptah#7165).
+  does not declare in that schema, stays as written. A call by one part of a
+  function the file declares there under the name of a function `pg_catalog`
+  holds, such as `lower`, is refused: PostgreSQL searches `pg_catalog` first,
+  and the types of the call's arguments decide which function binds. Write
+  `app.lower(...)` or `pg_catalog.lower(...)`.
 
 On PostgreSQL and YugabyteDB, a `LANGUAGE sql` function or procedure body
 that reads or writes a relation of one name part after a path that names a
@@ -821,13 +828,36 @@ front of each name. The reader does the same: after `SET search_path TO app`,
 `INSERT INTO t2 VALUES (3)` in a procedure body is read as
 `INSERT INTO "app".t2 VALUES (3)`.
 
-`CREATE EXTENSION` without `WITH SCHEMA` does not follow the path: the
-extension is created in the schema the plan's session creates in. The reader
-does not know which types and functions an extension creates, so it cannot
-write the path's schema in front of a name that uses one, and those names are
-found where the extension is. Write `WITH SCHEMA app` to put an extension in
-`app`, and qualify the names that use it
-(stokaro/ptah#7164).
+A path of several schemas is followed by looking each name up along it, over
+what the file declares:
+
+```sql
+CREATE SCHEMA app;
+CREATE TABLE users (id integer PRIMARY KEY);
+SET search_path TO app, public;
+CREATE TABLE orders (id integer PRIMARY KEY, user_id integer REFERENCES users (id));
+```
+
+The server creates a name of one part in the first schema of the path that
+exists, so `orders` is a table of `app`. The reader takes the first schema
+when the file creates it or declares an object in it before the statement,
+or when it is the default schema. It finds a name of one part in the first
+schema of the path where the file declares an object of that name, so the
+key references `public.users`; once the file declares `app.users`, the same
+key references `app.users`. A function or an enum that an expression names
+is found the same way, and one the file declares in no schema of the path
+stays as written. A relation the file declares in no schema of the path is
+refused, because another schema of the path may hold it on the server.
+
+On PostgreSQL and YugabyteDB, `CREATE EXTENSION` without `WITH SCHEMA` after
+a path that names a schema is refused, and the error says to add
+`WITH SCHEMA`. The server installs such an extension in the first schema of
+the path that exists, with its types and functions. The reader does not know
+which types and functions an extension creates, so it cannot write the
+schema in front of a name that uses one. Write `WITH SCHEMA app` to put an
+extension in `app`, and qualify the names that use it. With no path, or with
+the default path, the statement reads as written. CockroachDB installs an
+extension in no schema, so the statement reads as written there.
 
 The reader reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
 `RESET search_path`, `RESET ALL`, and
@@ -839,9 +869,15 @@ connection resolves as it resolves a run with no `SET`.
 A name of one part after a path the reader cannot follow is refused, and the
 error names the statement that set the path. The reader cannot follow:
 
-- a path of more than one schema, because a name may be created in one and
-  found in another; this includes `SET search_path TO missing, public`, which
-  creates in the first schema that exists;
+- a name created after a path of several schemas whose first schema the file
+  does not create before the statement, such as
+  `SET search_path TO missing, public`: the server creates the name in
+  `missing` where it exists, and in `public` where it does not;
+- a relation found after a path of several schemas that the file declares in
+  none of them, and every name of one part in a statement the reader does not
+  look up along such a path: `ALTER SEQUENCE`, `ALTER INDEX`, `DROP`,
+  `GRANT ... ON ROUTINE`, and the table of `CREATE POLICY`, of
+  `CREATE PUBLICATION` and of a `COMMENT ON DOMAIN`;
 - a path that names `"$user"` beside any schema but the default one, because
   the server creates in the schema named after the role when one exists;
 - a path that selects no schema, such as the empty path `pg_dump` writes,
@@ -853,7 +889,7 @@ error names the statement that set the path. The reader cannot follow:
 - a `set_config` call whose value is not a string constant.
 
 ```text
-error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: SET search_path TO a, b names more than one schema, so a name of one part after it may be created in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema
+error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: t is created in the first schema of the path SET search_path TO a, b sets that exists; the file does not create a before this statement, so the reader does not know whether the server holds it; create the schema in the file first, or qualify the name
 ```
 
 A database built from a file with `SET search_path TO app` by a reader that

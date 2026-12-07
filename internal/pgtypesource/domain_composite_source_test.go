@@ -70,7 +70,9 @@ func TestDomainCompositeSourcesKeepDefinitions(t *testing.T) {
 func TestDomainSQLRefusesUnrepresentedClauses(t *testing.T) {
 	for _, test := range []struct{ sql, want string }{
 		{sql: `CREATE DOMAIN d text COLLATE "C";`, want: `.*unsupported domain clause "COLLATE".*`},
-		{sql: `CREATE DOMAIN d integer CONSTRAINT positive CHECK (VALUE > 0);`, want: `.*unsupported domain clause "CONSTRAINT".*`},
+		{sql: `CREATE DOMAIN d integer CONSTRAINT nn NOT NULL;`, want: `.*domain d: the NOT NULL constraint name "nn" is not represented; only "d_not_null", the name the server assigns, is read.*`},
+		{sql: `CREATE DOMAIN d integer CONSTRAINT c DEFAULT 1;`, want: `.*expected CHECK or NOT NULL after domain constraint name "c".*`},
+		{sql: `CREATE DOMAIN d integer CONSTRAINT a CHECK (VALUE > 0) CONSTRAINT b CHECK (VALUE < 10);`, want: `.*declares CHECK more than once.*`},
 		{sql: `CREATE DOMAIN d integer CHECK (VALUE > 0) CHECK (VALUE < 10);`, want: `.*declares CHECK more than once.*`},
 		{sql: `CREATE DOMAIN d integer NOT NULL NULL;`, want: `.*declares NULL more than once.*`},
 		{sql: `CREATE DOMAIN d numeric(4,2;`, want: `.*expected a complete domain type or default.*`},
@@ -84,4 +86,59 @@ func TestDomainSQLRefusesUnrepresentedClauses(t *testing.T) {
 			c.Assert(got, qt.DeepEquals, schemamodel.Database{})
 		})
 	}
+}
+
+// TestDomainSQLKeepsCheckName_HappyPath reads the forms pg_dump writes for a
+// domain's constraints. A CHECK keeps a name the declaration gives; the name
+// the server assigns, <domain>_check or <domain>_not_null, reads as none, so
+// a dump compares equal to the unnamed declaration it came from.
+func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name, sql string
+		want      *pgtype.DesiredDomain
+	}{
+		{name: "a named CHECK as pg_dump writes it", sql: "CREATE DOMAIN app.d AS integer\n\tCONSTRAINT positive CHECK ((VALUE > 0));",
+			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)", CheckName: "positive"}},
+		{name: "a quoted CHECK name", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT "Positive" CHECK (VALUE > 0);`,
+			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: "Positive"}},
+		{name: "the CHECK name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_check CHECK ((VALUE > 0));`,
+			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)"}},
+		{name: "the NOT NULL name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_not_null NOT NULL CONSTRAINT positive CHECK (VALUE > 0);`,
+			want: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Check: "VALUE > 0", CheckName: "positive"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, _, err := sqlschema.ReadWith(c.Context(), []byte("CREATE SCHEMA app; "+test.sql), "postgres", nil,
+				sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+			c.Assert(err, qt.IsNil)
+			object, found, err := got.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, "app", "d"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(object.Value, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestDomainCheckName_FailurePath pins the formats that cannot spell a CHECK
+// name: each refuses the domain rather than write it without the name.
+func TestDomainCheckName_FailurePath(t *testing.T) {
+	runtime := builtintest.Runtime()
+	read, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE DOMAIN d AS integer CONSTRAINT positive CHECK (VALUE > 0);"), "postgres", nil,
+		sqlschema.Options{Owners: runtime.SQL()})
+	qt.New(t).Assert(err, qt.IsNil)
+
+	t.Run("HCL", func(t *testing.T) {
+		c := qt.New(t)
+		got, err := atlashclrender.Render(&read, atlashclrender.Options{HCL: runtime.HCL()})
+		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+		c.Assert(err, qt.ErrorMatches, `.*domain d: a CHECK named "positive" has no spelling in HCL; the name would be lost.*`)
+		c.Assert(got.Data, qt.IsNil)
+	})
+	t.Run("Go annotations", func(t *testing.T) {
+		c := qt.New(t)
+		files, err := goschematogo.Render(c.Context(), &read, goschematogo.Options{Annotations: runtime.Annotations(), SingleFile: true})
+		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+		c.Assert(err, qt.ErrorMatches, `.*domain d: a CHECK named "positive" has no spelling in a Go annotation; the name would be lost.*`)
+		c.Assert(files, qt.IsNil)
+	})
 }

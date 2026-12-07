@@ -1,6 +1,9 @@
 package pglint
 
 import (
+	"cmp"
+	"slices"
+
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
 )
@@ -31,7 +34,13 @@ func setNotNullConsequence(dialect string) string {
 }
 
 // setNotNullRule (locking/set-not-null) reads the statement text: SET NOT NULL says what
-// it does, and the row that decides the outcome is not in the schema.
+// it does, and the row that decides the outcome is not in the schema. The
+// columns a statement sets NOT NULL are its subjects, in the order the
+// statement writes them. On the compatibility surface, which reports each
+// column on its own, a statement that sets several asks for the state its
+// version starts from, and its columns follow the table's order there; see
+// [catalogOrder]. The native surface reports the statement once and asks for
+// nothing.
 func setNotNullRule() lintkit.Rule {
 	return lintkit.Rule{
 		Rule: lintext.Rule{
@@ -39,6 +48,20 @@ func setNotNullRule() lintkit.Rule {
 			Title:    "not-null validation scans existing rows",
 			Severity: lintext.Warning,
 			Targets:  pgWireFamily,
+			Input:    lintext.InputBaselineRefinement,
+		},
+		BaselineSubjects: func(file *lintkit.File) []int {
+			if file.Compatibility != atlasCompatibility {
+				return nil
+			}
+			var statements []int
+			for index := range file.Statements {
+				stmt := &file.Statements[index]
+				if lintkit.IsAlterTable(stmt.Words) && len(lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords)) > 1 {
+					statements = append(statements, index)
+				}
+			}
+			return statements
 		},
 		File: func(file *lintkit.File) []lintext.Violation {
 			var findings []lintext.Violation
@@ -49,7 +72,7 @@ func setNotNullRule() lintkit.Rule {
 				}
 				table := lintkit.AlterTableReference(stmt.Words, stmt.SourceWords)
 				var subjects []lintext.Subject
-				for _, column := range lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords) {
+				for _, column := range catalogOrder(file, table.Normalized, lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords)) {
 					subjects = append(subjects, lintext.Subject{Kind: lintext.SubjectColumn, Name: column, Parent: table.Name})
 				}
 				findings = append(findings, lintext.Violation{
@@ -59,4 +82,41 @@ func setNotNullRule() lintkit.Rule {
 			return findings
 		},
 	}
+}
+
+// catalogOrder is columns, names of table's columns as a statement writes
+// them, in the order the table holds them in the state the file's version
+// starts from. A column that state does not hold, such as one an earlier
+// statement of the version adds, follows the ones it holds, in the order the
+// statement writes them, and a state that does not hold the table leaves the
+// order as written.
+//
+// The order is the one the community Atlas binary reports the columns in,
+// one warning each. Measured on v1.4.1 against PostgreSQL 17: on `t (id, c,
+// d)`, `ALTER TABLE t ALTER COLUMN d SET NOT NULL, ALTER id SET NOT NULL,
+// ALTER c SET NOT NULL` warns for id, c and d in that order, and on `t (mid,
+// zeta, alpha)` the same statement shape warns for mid, zeta and alpha.
+func catalogOrder(file *lintkit.File, table string, columns []string) []string {
+	held := file.Baseline.TableColumns(table)
+	if len(held) == 0 || len(columns) < 2 {
+		return columns
+	}
+	position := make(map[string]int, len(held))
+	for i, column := range held {
+		position[lintkit.NormalizeIdent(column.Name)] = i
+	}
+	ordered := slices.Clone(columns)
+	slices.SortStableFunc(ordered, func(a, b string) int {
+		left, leftHeld := position[lintkit.NormalizeIdent(a)]
+		right, rightHeld := position[lintkit.NormalizeIdent(b)]
+		switch {
+		case leftHeld && rightHeld:
+			return cmp.Compare(left, right)
+		case leftHeld != rightHeld:
+			return map[bool]int{true: -1, false: 1}[leftHeld]
+		default:
+			return 0
+		}
+	})
+	return ordered
 }

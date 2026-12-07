@@ -31,12 +31,12 @@ var (
 	indexTC    = lint.Subject{Kind: lint.SubjectIndex, Name: "public.t_c", Parent: "public.t"}
 )
 
-// TestStrictFinding_Kept pins the findings the strict policy reports and how
+// TestStrictFindings_Kept pins the findings the strict policy reports and how
 // it reports them, each measured against the community binary v1.3.0 on
 // PostgreSQL 17: a dropped foreign key is a CD101 warning, a dropped schema a
 // DS101 error, both in the community wording. A dropped constraint the dev database could not type keeps Ptah's rule and
 // its error, so the run fails rather than passing in silence.
-func TestStrictFinding_Kept(t *testing.T) {
+func TestStrictFindings_Kept(t *testing.T) {
 	tests := []struct {
 		name    string
 		finding lint.Finding
@@ -119,19 +119,18 @@ func TestStrictFinding_Kept(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, kept := atlascodes.StrictFinding(test.finding, "postgres")
+			got := atlascodes.StrictFindings(test.finding, "postgres")
 
-			c.Assert(kept, qt.IsTrue)
-			c.Assert(got, qt.DeepEquals, test.want)
+			c.Assert(got, qt.DeepEquals, []lint.Finding{test.want})
 		})
 	}
 }
 
-// TestStrictFinding_LeftOut pins the findings the strict policy leaves out:
+// TestStrictFindings_LeftOut pins the findings the strict policy leaves out:
 // the community binary prints nothing for a dropped check, primary key or
 // unique constraint, for an index built without CONCURRENTLY, or for the lock
 // a unique constraint takes, and has no check for a dropped function.
-func TestStrictFinding_LeftOut(t *testing.T) {
+func TestStrictFindings_LeftOut(t *testing.T) {
 	tests := []struct {
 		name    string
 		finding lint.Finding
@@ -147,9 +146,32 @@ func TestStrictFinding_LeftOut(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			_, kept := atlascodes.StrictFinding(test.finding, "postgres")
+			got := atlascodes.StrictFindings(test.finding, "postgres")
 
-			c.Assert(kept, qt.IsFalse)
+			c.Assert(got, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestStrictFindings_OnePerColumn pins the MF104 finding of a statement that
+// sets several columns NOT NULL, which the community binary reports once per
+// column. Measured on v1.4.1 against PostgreSQL 17: `ALTER TABLE t ALTER
+// COLUMN c SET NOT NULL, ALTER id SET NOT NULL` prints one warning for "id"
+// and one for "c", each for the same line; the rule names the columns in the
+// order the warnings follow.
+func TestStrictFindings_OnePerColumn(t *testing.T) {
+	c := qt.New(t)
+	finding := strictFinding("locking/set-not-null", columnD, columnC)
+	finding.Line, finding.Context.StatementIndex = 3, 2
+
+	got := atlascodes.StrictFindings(finding, "postgres")
+
+	c.Assert(got, qt.DeepEquals, []lint.Finding{
+		{Rule: "data-dependent/set-not-null", Severity: lint.SeverityWarning, Line: 3,
+			Message: `Modifying nullable column "d" to non-nullable might fail in case it contains NULL values`,
+			Context: &lint.FindingContext{StatementIndex: 2, Subjects: []lint.Subject{columnD}}},
+		{Rule: "data-dependent/set-not-null", Severity: lint.SeverityWarning, Line: 3,
+			Message: `Modifying nullable column "c" to non-nullable might fail in case it contains NULL values`,
+			Context: &lint.FindingContext{StatementIndex: 2, Subjects: []lint.Subject{columnC}}},
+	})
 }

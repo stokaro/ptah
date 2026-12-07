@@ -194,10 +194,10 @@ func TestDroppedObject_OtherDropsCarryNoSubject(t *testing.T) {
 // unconfigured takes the policy's severity, and a finding the policy refuses
 // is gone.
 func TestFindingPolicy_ConfiguredSeverityStays(t *testing.T) {
-	policy := func(finding lint.Finding, _ string) (lint.Finding, bool) {
+	policy := func(finding lint.Finding, _ string) []lint.Finding {
 		finding.Severity = lint.SeverityInfo
 		finding.Message = "rewritten"
-		return finding, finding.Rule != "destructive/drop-column"
+		return map[bool][]lint.Finding{true: {finding}}[finding.Rule != "destructive/drop-column"]
 	}
 	tests := []struct {
 		name    string
@@ -233,6 +233,52 @@ func TestFindingPolicy_ConfiguredSeverityStays(t *testing.T) {
 			// way; the drops are what the configuration names.
 			got := findingLines(analysis.Findings(), "destructive/drop-table", "destructive/drop-column")
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestFindingPolicy_ReportsOneFindingAsSeveral pins a policy that reports one
+// finding as two: both are reported in its place, in the order the policy
+// returns them, and a severity the configuration sets for the rule stays on
+// each.
+func TestFindingPolicy_ReportsOneFindingAsSeveral(t *testing.T) {
+	policy := func(finding lint.Finding, _ string) []lint.Finding {
+		first, second := finding, finding
+		first.Severity, first.Message = lint.SeverityInfo, "first"
+		second.Severity, second.Message = lint.SeverityInfo, "second"
+		return []lint.Finding{first, second}
+	}
+	tests := []struct {
+		name    string
+		configs map[string]lint.RuleConfig
+		want    []string
+	}{
+		{
+			name: "unconfigured",
+			want: []string{"destructive/drop-table:info:first", "destructive/drop-table:info:second"},
+		},
+		{
+			name:    "configured",
+			configs: map[string]lint.RuleConfig{"destructive/drop-table": {Severity: lint.SeverityWarning}},
+			want:    []string{"destructive/drop-table:warning:first", "destructive/drop-table:warning:second"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"1_base.sql":   "CREATE TABLE b (id int);",
+				"2_change.sql": "DROP TABLE b;",
+			}), lint.Options{
+				Dialect:       "postgres",
+				DirFormat:     migrationfile.DirFormatAtlas,
+				Selection:     lint.VersionSelection{Versions: []int64{2}, Restricted: true},
+				RuleConfigs:   test.configs,
+				FindingPolicy: policy,
+			})
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(findingLines(analysis.Findings(), "destructive/drop-table"), qt.DeepEquals, test.want)
 		})
 	}
 }

@@ -27,6 +27,9 @@ type DesiredDomain struct {
 	DefaultExpr string `json:"default_expr,omitempty"`
 	// Check is the expression of a CHECK, which names the value VALUE.
 	Check string `json:"check,omitempty"`
+	// CheckName is the name the declaration gives its CHECK, empty for the
+	// one the server assigns. It requires Check.
+	CheckName string `json:"check_name,omitempty"`
 	// Comment is the domain's comment, empty for none.
 	Comment string `json:"comment,omitempty"`
 	// StructName preserves the Go struct a declaration was read from. It has
@@ -134,7 +137,7 @@ func (v *DesiredDomain) Equal(other schemaext.Value) bool {
 		return ok && v == nil && w == nil
 	}
 	return v.BaseType == w.BaseType && v.NotNull == w.NotNull && v.Default == w.Default && v.DefaultExpr == w.DefaultExpr &&
-		v.Check == w.Check && v.Comment == w.Comment && v.StructName == w.StructName &&
+		v.Check == w.Check && v.CheckName == w.CheckName && v.Comment == w.Comment && v.StructName == w.StructName &&
 		equalNormalized(v.Normalized, w.Normalized)
 }
 
@@ -178,8 +181,8 @@ func (v *ObservedDomain) Desired() *DesiredDomain {
 // NULL, the default it writes, which is the expression where it states one,
 // and its CHECK. The CHECK and the default are in the server's spelling where
 // [DesiredDomain.Normalized] holds one, since that is what the catalog
-// reports, and as written otherwise. It names no CHECK constraint, because
-// only the server names one.
+// reports, and as written otherwise. It names the CHECK constraint only where
+// [DesiredDomain.CheckName] does, because otherwise only the server names one.
 func (v *DesiredDomain) Observed() *ObservedDomain {
 	if v == nil {
 		return nil
@@ -191,11 +194,15 @@ func (v *DesiredDomain) Observed() *ObservedDomain {
 	if v.Normalized != nil {
 		defaultValue, check = cmp.Or(v.Normalized.Default, defaultValue), cmp.Or(v.Normalized.Check, check)
 	}
-	return &ObservedDomain{BaseType: v.BaseType, NotNull: v.NotNull, Default: defaultValue, Check: check, Comment: v.Comment}
+	observed := &ObservedDomain{BaseType: v.BaseType, NotNull: v.NotNull, Default: defaultValue, Check: check, Comment: v.Comment}
+	if v.CheckName != "" && check != "" {
+		observed.Checks = []DomainCheck{{Name: v.CheckName, Expression: check}}
+	}
+	return observed
 }
 
 // ValidateDesiredDomain checks representation invariants: a base type is
-// required, and every text is representable.
+// required, a CHECK name requires a CHECK, and every text is representable.
 func ValidateDesiredDomain(v *DesiredDomain) error {
 	if v == nil {
 		return modelError(DomainKind, schemaext.Desired, fmt.Errorf("%w: nil domain declaration", schemaext.ErrInvalidValue))
@@ -203,12 +210,15 @@ func ValidateDesiredDomain(v *DesiredDomain) error {
 	if strings.TrimSpace(v.BaseType) == "" {
 		return modelError(DomainKind, schemaext.Desired, fmt.Errorf("%w: a domain requires a base type", schemaext.ErrInvalidValue))
 	}
+	if v.CheckName != "" && v.Check == "" {
+		return modelError(DomainKind, schemaext.Desired, fmt.Errorf("%w: a domain CHECK name requires a CHECK", schemaext.ErrInvalidValue))
+	}
 	normalizedCheck, normalizedDefault := "", ""
 	if v.Normalized != nil {
 		normalizedCheck, normalizedDefault = v.Normalized.Check, v.Normalized.Default
 	}
 	if err := validTexts("domain", "base type", v.BaseType, "default", v.Default, "default expression", v.DefaultExpr,
-		"check", v.Check, "comment", v.Comment, "struct name", v.StructName,
+		"check", v.Check, "check name", v.CheckName, "comment", v.Comment, "struct name", v.StructName,
 		"normalized check", normalizedCheck, "normalized default", normalizedDefault); err != nil {
 		return modelError(DomainKind, schemaext.Desired, err)
 	}

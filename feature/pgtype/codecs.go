@@ -14,8 +14,8 @@ const (
 
 	desiredDomainDefinition = `{"type":"object","required":["base_type"],"additionalProperties":false,"properties":{` +
 		`"base_type":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
-		`"default_expr":` + textDefinition + `,"check":` + textDefinition + `,"comment":` + textDefinition + `,` +
-		`"struct_name":` + textDefinition + `,"normalized":{"type":"object","additionalProperties":false,"properties":{` +
+		`"default_expr":` + textDefinition + `,"check":` + textDefinition + `,"check_name":` + textDefinition + `,` +
+		`"comment":` + textDefinition + `,"struct_name":` + textDefinition + `,"normalized":{"type":"object","additionalProperties":false,"properties":{` +
 		`"check":` + textDefinition + `,"default":` + textDefinition + `}}}}`
 	observedDomainDefinition = `{"type":"object","required":["base_type"],"additionalProperties":false,"properties":{` +
 		`"base_type":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
@@ -40,9 +40,9 @@ const (
 // NonEmpty, unless it holds a pointer, whose empty value is a value.
 var (
 	desiredDomainShape = schemaext.ObjectShape{Name: "domain",
-		Allowed:  []string{"base_type", "not_null", "default", "default_expr", "check", "comment", "struct_name", "normalized"},
+		Allowed:  []string{"base_type", "not_null", "default", "default_expr", "check", "check_name", "comment", "struct_name", "normalized"},
 		Required: []string{"base_type"},
-		NonEmpty: []string{"base_type", "not_null", "default", "default_expr", "check", "comment", "struct_name"}}
+		NonEmpty: []string{"base_type", "not_null", "default", "default_expr", "check", "check_name", "comment", "struct_name"}}
 	normalizedDomainShape = schemaext.ObjectShape{Name: "normalized domain",
 		Allowed: []string{"check", "default"}, NonEmpty: []string{"check", "default"}}
 	observedDomainShape = schemaext.ObjectShape{Name: "domain",

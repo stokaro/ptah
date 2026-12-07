@@ -376,7 +376,11 @@ func tableMemberCommentTarget(
 	}
 	written := memberName(normalizeSQLTableReference(sourcePlatform, statement.table),
 		normalizeSQLIdentifier(sourcePlatform, statement.name))
-	return resolvedCommentTarget(sourcePlatform, written, targets, names)
+	target, found := resolvedCommentTarget(sourcePlatform, written, targets, names)
+	if !found && statement.kind == "CONSTRAINT" {
+		return inlineConstraintCommentTarget(databases, statement, sourcePlatform)
+	}
+	return target, found
 }
 
 // memberName spells an object scoped to a table as one name the resolver can

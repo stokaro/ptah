@@ -71,10 +71,10 @@ func identifier(target, value string) string {
 }
 
 // renderCreateDomain writes CREATE DOMAIN with NOT NULL, the default and the
-// CHECK in that order. A default expression is written as it is, and a
+// CHECK, under its name where the creation gives one, in that order. A default expression is written as it is, and a
 // literal one in the form the base type takes: bare for a number or a
 // boolean, quoted otherwise.
-func renderCreateDomain(_ renderer.ExtensionContext, value *pgtype.CreateDomain) ([]string, error) {
+func renderCreateDomain(ctx renderer.ExtensionContext, value *pgtype.CreateDomain) ([]string, error) {
 	statement := "CREATE DOMAIN " + name(value.Target) + " AS " + value.BaseType
 	if value.NotNull {
 		statement += " NOT NULL"
@@ -84,6 +84,9 @@ func renderCreateDomain(_ renderer.ExtensionContext, value *pgtype.CreateDomain)
 		statement += " DEFAULT " + value.DefaultExpr
 	case value.Default != "":
 		statement += " DEFAULT " + defaultlit.Typed(value.BaseType, value.Default, sqlident.StringLiteral)
+	}
+	if value.CheckName != "" {
+		statement += " CONSTRAINT " + identifier(ctx.Target, value.CheckName)
 	}
 	if value.Check != "" {
 		statement += " CHECK (" + value.Check + ")"
