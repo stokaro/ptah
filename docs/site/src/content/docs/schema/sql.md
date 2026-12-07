@@ -373,6 +373,11 @@ a materialized view in the schema the name spells, and a bare name means the
 default schema, so `DROP INDEX app.items_idx` and `DROP INDEX items_idx` name
 two indexes.
 
+On SQLite, `DROP INDEX` finds an index the way SQLite compares index names:
+ASCII letters match in either case, quoted or not, so `DROP INDEX IX` drops
+the index `ix`. A non-ASCII letter in another case names another index, and
+the statement is refused, as SQLite refuses it with `no such index`.
+
 These operations are read:
 
 - `ADD COLUMN`, `ADD PRIMARY KEY` and `ADD CONSTRAINT` (`UNIQUE`, `CHECK`,
@@ -1251,6 +1256,26 @@ CREATE TABLE "pets" (
   ```text
   schema.sql:1:42: unexpected NO after a table element: expected ',' or ')'
   ```
+- An index on a view is refused where the server indexes no view: SQLite,
+  PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
+  indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on
+  any other view is refused there:
+
+  ```text
+  schema.sql:3:1: CREATE INDEX i ON v: v is a view, and the server indexes no view
+  ```
+
+- A temporary table or view is refused. It belongs to the session that
+  creates it, and the server keeps it apart from the schema, so it has no
+  place in a schema file. Leaving it out would put a later statement on the
+  wrong object, such as an index SQLite puts on the temporary table:
+
+  ```text
+  schema.sql:1:13: CREATE TEMP TABLE: a temporary table belongs to the session
+  that creates it, and the server keeps it apart from the schema a file
+  declares; leave it out of the schema file
+  ```
+
 - A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,
   `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY` where the dialect's grammar
   takes one; the last two are read as the table constraint they describe, which
