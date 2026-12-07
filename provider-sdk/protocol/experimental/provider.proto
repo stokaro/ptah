@@ -516,6 +516,12 @@ message QueryLexical {
   // semicolon is inside it, as in the PostgreSQL family. Unset, $1$b$ is one
   // name. Contract 26.1, under query.lexical-dollars.
   bool dollar_parameters = 11;
+  // A backslash escapes the next character inside a quoted identifier too,
+  // as it does in a string literal under backslash_escapes, so the host
+  // doubles a backslash in every name it quotes and reads \` as a backtick
+  // inside a backquoted name. Unset, a backslash in a quoted name is itself.
+  // Contract 26.4, under query.lexical-identifier-escapes.
+  bool identifier_backslash_escapes = 12;
 }
 // QueryQuoting is the descriptor's quoting section.
 message QueryQuoting {
