@@ -48,6 +48,12 @@ type DefaultValue struct {
 	// UUID(). It is emitted as written and is never quoted, so it has to be
 	// valid SQL on the target.
 	Expression string
+	// ConstraintName names the default, where the target keeps a default as a
+	// constraint of its own: SQL Server writes CONSTRAINT name DEFAULT ... in
+	// a column definition and ADD CONSTRAINT name DEFAULT ... FOR in an ALTER
+	// TABLE. Empty leaves the name to the server. A renderer for a target
+	// that keeps no such name ignores it.
+	ConstraintName string
 }
 
 // HasLiteral reports whether the default is a literal value, including an

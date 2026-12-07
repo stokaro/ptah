@@ -1112,3 +1112,12 @@ v0.39.0 ptah.run/migration/lint
 # so a catalog read takes it for no name and a Go or HCL export can describe
 # the domain; the fixed name it used before could not be spelled there.
 v0.39.0 ptah.run/feature/pgtype
+
+# A dialect's statement grammar names the words its CREATE VIEW takes in a
+# WITH clause (StatementGrammar.ViewAttributes): SQL Server's SCHEMABINDING
+# and VIEW_METADATA, which an indexed view needs and keeps
+# (stokaro/ptah#7170). The slice field makes StatementGrammar no longer
+# comparable with ==, as the grammar's other sections that hold lists already
+# are; nothing in Ptah compares it by value. Pre-v1, so no compatibility is
+# owed.
+v0.39.0 ptah.run/core/platform/descriptor

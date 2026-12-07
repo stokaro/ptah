@@ -1364,7 +1364,7 @@ CREATE TABLE "pets" (
 - An index on a view is refused where the server indexes no view: SQLite,
   PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
   indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on
-  any other view is refused there:
+  such a view is read and an index on any other view is refused there:
 
   ```text
   schema.sql:3:1: CREATE INDEX i ON v: v is a view, and the server indexes no view
@@ -1399,11 +1399,13 @@ CREATE TABLE "pets" (
   it apart from the schema a file declares; leave it out of the schema file
   ```
 
-- A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,
-  `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY` where the dialect's grammar
-  takes one; the last two are read as the table constraint they describe, which
-  is the level a name lives at. A default has no such level and no engine Ptah
-  supports records one:
+- A constraint name on `DEFAULT` is refused everywhere but SQL Server. Ptah
+  keeps a name on `NOT NULL`, `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY`
+  where the dialect's grammar takes one; the last two are read as the table
+  constraint they describe, which is the level a name lives at. A default has
+  no such level, and SQL Server is the one engine Ptah supports that records a
+  name for it (see [Column defaults](../../databases/sqlserver/#column-defaults)).
+  On every other engine:
 
   ```sql
   CREATE TABLE t (b INTEGER CONSTRAINT c_x DEFAULT 1);

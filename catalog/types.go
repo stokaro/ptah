@@ -788,6 +788,16 @@ type Column struct {
 	// silently lose a supplied name that happens to use the same pattern
 	// (stokaro/ptah#2161).
 	NotNullConstraintName string `json:"not_null_constraint_name,omitempty"`
+	// DefaultConstraintName is the name a statement gave this column's
+	// default, where the target keeps a default as a named constraint.
+	//
+	// SQL Server lists a default in sys.default_constraints, under the name
+	// CREATE TABLE or ADD CONSTRAINT gave it, or under a name the server made
+	// up (DF__table__column__hash) when none was given, which is_system_named
+	// marks. The reader leaves a name the server made up out, so a default
+	// nobody named reads as unnamed. A reader for another engine leaves it
+	// empty.
+	DefaultConstraintName string `json:"default_constraint_name,omitempty"`
 	NumericPrecision      *int   `json:"numeric_precision"` // For DECIMAL, etc.
 	NumericScale          *int   `json:"numeric_scale"`     // For DECIMAL, etc.
 	// DatetimePrecision is the fractional-seconds precision of a timestamp,

@@ -171,7 +171,7 @@ func declaredIdentities(
 	if desired == nil {
 		return nil
 	}
-	owners := schemamodel.ResolveIndexOwners(desired.Indexes, desired.Tables, desired.MaterializedViews)
+	owners := desired.IndexOwners()
 	identities := make(map[difftypes.IndexRef]struct{})
 	for position, index := range desired.Indexes {
 		if !index.Concurrently {

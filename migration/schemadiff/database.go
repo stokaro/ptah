@@ -1211,7 +1211,7 @@ func resolveIndexExpressions(
 	// index declaration does not always carry its table: `TableName` is the
 	// cross-table override and is empty for the ordinary case, where the owner
 	// comes from the struct or block the index was declared inside.
-	owners := schemamodel.ResolveIndexOwners(desired.Indexes, desired.Tables, desired.MaterializedViews)
+	owners := desired.IndexOwners()
 
 	probes := make([]dbexprprobe.IndexExpressionProbe, 0, len(desired.Indexes))
 	for position, index := range desired.Indexes {

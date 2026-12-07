@@ -262,6 +262,8 @@ func compareReportingUndecidedAdditions(
 		caps: caps, rules: rules, changes: comparisonChanges(featureResult)}); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	// An index of a view whose query changes, where that change drops it.
+	compare.IndexesOfChangedViews(desired, database, diff, opts.Dialect, identifierSemantics)
 	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions, caps)
 
 	// Compare RLS policies (PostgreSQL-specific feature)

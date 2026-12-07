@@ -43,13 +43,24 @@ func dropDefaultBatch(table []string, column string) string {
 }
 
 // AddDefault renders the statement that gives column on table the default
-// expression, which is written as the server reads it. A column holds one
-// default at most, so the statement answers Msg 1781, "Column already has a
-// DEFAULT bound to it", unless the column's default was dropped first; a
-// replacement is therefore DefaultConstraintBatch(table, column,
-// AddDefault(table, column, expression)).
-func AddDefault(table []string, column, expression string) string {
-	return "ALTER TABLE " + QuoteQualifiedName(table) + " ADD DEFAULT " + expression + " FOR " + QuoteName(column) + ";"
+// expression, which is written as the server reads it, under name, or under a
+// name the server makes up when name is empty. A column holds one default at
+// most, so the statement answers Msg 1781, "Column already has a DEFAULT bound
+// to it", unless the column's default was dropped first; a replacement is
+// therefore DefaultConstraintBatch(table, column, AddDefault(table, column,
+// name, expression)).
+func AddDefault(table []string, column, name, expression string) string {
+	return "ALTER TABLE " + QuoteQualifiedName(table) + addDefaultClause(name) + expression + " FOR " + QuoteName(column) + ";"
+}
+
+// addDefaultClause is the text AddDefault writes between the table and the
+// expression: ADD DEFAULT, with CONSTRAINT and name in between when the
+// default has a name.
+func addDefaultClause(name string) string {
+	if name == "" {
+		return " ADD DEFAULT "
+	}
+	return " ADD CONSTRAINT " + QuoteName(name) + " DEFAULT "
 }
 
 // DefaultDrop is the column whose default a [DefaultConstraintBatch] with
@@ -83,6 +94,9 @@ type DefaultReplace struct {
 	Table []string
 	// Column is the column's name, without quotes.
 	Column string
+	// Name is the new default's name, without quotes, and empty for a default
+	// the batch leaves to the server to name.
+	Name string
 	// Expression is the new default, as the batch writes it. It is text the
 	// server reads as SQL, and nothing here reads what it does.
 	Expression string
@@ -105,12 +119,38 @@ func ReadDefaultReplace(stmt string) (DefaultReplace, bool) {
 	if !found {
 		return DefaultReplace{}, false
 	}
-	expression, prefixed := strings.CutPrefix(add, "ALTER TABLE "+QuoteQualifiedName(drop.Table)+" ADD DEFAULT ")
+	name, rest, named := readDefaultName(add, "ALTER TABLE "+QuoteQualifiedName(drop.Table)+" ADD CONSTRAINT ")
+	if !named {
+		rest = add
+	}
+	expression, prefixed := strings.CutPrefix(rest, "ALTER TABLE "+QuoteQualifiedName(drop.Table)+addDefaultClause(name))
 	expression, suffixed := strings.CutSuffix(expression, " FOR "+QuoteName(drop.Column)+";")
 	if !prefixed || !suffixed || expression == "" {
 		return DefaultReplace{}, false
 	}
-	return DefaultReplace{Table: drop.Table, Column: drop.Column, Expression: expression}, true
+	return DefaultReplace{Table: drop.Table, Column: drop.Column, Name: name, Expression: expression}, true
+}
+
+// readDefaultName reads the name an [AddDefault] statement gives its default,
+// when add begins with prefix and a bracketed name. rest is add again, for the
+// caller to compare whole against the text AddDefault writes for that name:
+// a name that reads back differently fails that comparison.
+func readDefaultName(add, prefix string) (name, rest string, ok bool) {
+	quoted, found := strings.CutPrefix(add, prefix)
+	if !found || !strings.HasPrefix(quoted, "[") {
+		return "", "", false
+	}
+	for i := 1; i < len(quoted); i++ {
+		if quoted[i] != ']' {
+			continue
+		}
+		if i+1 < len(quoted) && quoted[i+1] == ']' {
+			i++
+			continue
+		}
+		return strings.ReplaceAll(quoted[1:i], "]]", "]"), add, true
+	}
+	return "", "", false
 }
 
 // readDefaultBatch reads the batch an EXEC sp_executesql of one Unicode

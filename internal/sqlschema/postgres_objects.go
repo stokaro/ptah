@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -108,6 +109,7 @@ func toView(node *ast.CreateViewNode, sourcePlatform string) (schemamodel.View, 
 		Security:   node.Security,
 		Comment:    node.Comment,
 		Options:    options,
+		Attributes: slices.Clone(node.Attributes),
 	}, nil
 }
 
