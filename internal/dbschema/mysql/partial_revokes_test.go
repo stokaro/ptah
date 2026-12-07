@@ -58,7 +58,7 @@ func partiallyRevoked(next dbtest.QueryHandler) dbtest.QueryHandler {
 		{marker: "FROM mysql.role_edges", result: dbtest.QueryResult{
 			Columns: []string{"role_name", "role_host", "member_name", "member_host", "admin_option"},
 		}},
-		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user"}, Rows: [][]driver.Value{{"pv2"}, {"pvo"}, {"pvu"}}}},
+		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user", "host"}, Rows: [][]driver.Value{{"pv2", "%"}, {"pvo", "%"}, {"pvu", "%"}}}},
 	}
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		for _, answer := range answers {
@@ -165,7 +165,7 @@ func rowInAnotherCase(next dbtest.QueryHandler) dbtest.QueryHandler {
 		{marker: "FROM mysql.role_edges", result: dbtest.QueryResult{
 			Columns: []string{"role_name", "role_host", "member_name", "member_host", "admin_option"},
 		}},
-		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user"}, Rows: [][]driver.Value{{"pwc"}, {"pwo"}}}},
+		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user", "host"}, Rows: [][]driver.Value{{"pwc", "%"}, {"pwo", "%"}}}},
 	}
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		for _, answer := range answers {

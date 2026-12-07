@@ -3,6 +3,7 @@ package entities
 import "time"
 
 //ptah:schema:table name="products"
+//ptah:schema:index table="products" name="idx_products_name" columns="name"
 type Product struct {
 	//ptah:schema:field name="id" type="SERIAL" primary="true"
 	ID int64
@@ -19,5 +20,3 @@ type Product struct {
 	//ptah:schema:field name="updated_at" type="TIMESTAMP" not_null="true" default_expr="CURRENT_TIMESTAMP"
 	UpdatedAt time.Time
 }
-
-//ptah:schema:index table="products" name="idx_products_name" columns="name"

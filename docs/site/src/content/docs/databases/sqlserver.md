@@ -672,6 +672,13 @@ carries, so a database built from the file holds the same name, and a later
 named is written without a name, as its declaration was: the server marks it
 `is_system_named`, and a database built from the file names it `<table>_pkey`.
 
+A schema that names a primary key differently from the key the database holds, over
+the same columns, plans a rename: `EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk',
+N'OBJECT';`. The key keeps its columns, the index that backs it takes the new name,
+and a foreign key over it has nothing to do. A schema that names no key keeps the name
+the database holds, and so does a key the server named itself: that name is not one
+anybody declared, and a description of the database writes the key as `<table>_pkey`.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes

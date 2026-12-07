@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pgname"
 )
 
 func (t *rangeTokens) createDomain() (sqlext.Value, error) {
@@ -83,6 +84,20 @@ func (t *rangeTokens) domainClause(value *pgtype.DesiredDomain) error {
 	}
 }
 
+// serverConstraintName is the name PostgreSQL gives a constraint of the domain
+// ref names that the declaration leaves unnamed, label "check" or "not_null":
+// `<domain>_<label>`, the domain name cut so the whole fits in 63 bytes. The
+// SQL reader reads that name as no name, and a format that cannot spell a
+// CHECK name leaves it out, so the two agree on which names the server gives.
+//
+// Measured on PostgreSQL 19.0: the 59-byte domain
+// a_domain_name_that_is_rather_long_and_goes_past_the_limit_x stores its CHECK
+// as a_domain_name_that_is_rather_long_and_goes_past_the_limit_check and its
+// NOT NULL as a_domain_name_that_is_rather_long_and_goes_past_the_li_not_null.
+func serverConstraintName(ref objectidentity.ID, label string) string {
+	return pgname.Object(ref.Name.Source, "", label)
+}
+
 // domainConstraintName reads the optional CONSTRAINT name in front of a
 // domain clause and returns the name the declaration keeps, empty where the
 // clause names none or names the one the server assigns. A CHECK keeps its
@@ -108,15 +123,15 @@ func (t *rangeTokens) domainConstraintName(ref objectidentity.ID) (string, error
 		return "", err
 	}
 	switch {
-	case t.keyword("CHECK") && constraint == ref.Name.Source+"_check":
+	case t.keyword("CHECK") && constraint == serverConstraintName(ref, "check"):
 		return "", nil
 	case t.keyword("CHECK"):
 		return constraint, nil
-	case t.keyword("NOT") && constraint == ref.Name.Source+"_not_null":
+	case t.keyword("NOT") && constraint == serverConstraintName(ref, "not_null"):
 		return "", nil
 	case t.keyword("NOT"):
 		return "", ptaherr.At(start, fmt.Errorf("domain %s: the NOT NULL constraint name %q is not represented; only %q, the name the server assigns, is read",
-			pgtype.QualifiedName(ref), constraint, ref.Name.Source+"_not_null"))
+			pgtype.QualifiedName(ref), constraint, serverConstraintName(ref, "not_null")))
 	default:
 		return "", ptaherr.At(t.offset+t.current().Start, fmt.Errorf("expected CHECK or NOT NULL after domain constraint name %q", constraint))
 	}

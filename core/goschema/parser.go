@@ -1403,7 +1403,7 @@ func (s *schemaParseState) processFileAST(f *ast.File) error {
 		return err
 	}
 
-	// Process all file comments for RLS annotations that might not be associated with struct declarations
+	// Read the comments no struct and no field owns.
 	return s.processAllFileComments(f)
 }
 
@@ -1479,8 +1479,9 @@ func (s *schemaParseState) processDeclaration(structDecl structDeclaration) erro
 	return s.processFieldComments(structDecl)
 }
 
-// processAllFileComments scans comments for RLS annotations that are separated
-// from struct declarations by blank lines.
+// processAllFileComments reads the comments no struct and no field owns: the
+// RLS annotations written apart from a struct, and the refusal of every other
+// directive there ([schemaParseState.refuseDetachedDirective]).
 func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 	placements := annotationmeta.CommentPlacements(f)
 
@@ -1489,12 +1490,59 @@ func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 			if placements[comment].Scope != annotationmeta.ScopeFile {
 				continue
 			}
+			directive, ok := s.catalog.MatchCommentDirective(comment.Text)
+			if ok && !annotationmeta.AllowsScope(directive, annotationmeta.ScopeFile) {
+				return s.refuseDetachedDirective(f, comment, directive)
+			}
 			if err := s.parseFileScopedRLSComment(comment); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// refuseDetachedDirective refuses a directive written in a comment no struct
+// and no field owns, when the directive is not read at file level, naming
+// where it belongs. Such a comment is one a blank line separates from the
+// field below it, a comment after a field on its line, a comment in a struct
+// nested in a field, or one outside any declaration. Read nowhere, it
+// declares nothing: an index or a trigger written there was left out of the
+// model, and a plan against a database that held the object dropped it.
+func (s *schemaParseState) refuseDetachedDirective(
+	f *ast.File,
+	comment *ast.Comment,
+	directive annotationmeta.Directive,
+) error {
+	ctx := s.annotationContext(comment, "//"+directive.Name, "")
+	belongs := make([]string, 0, len(directive.Scopes))
+	for _, allowed := range directive.Scopes {
+		belongs = append(belongs, scopePlace(allowed))
+	}
+	place := "outside any struct"
+	if name, inside := enclosingStruct(f, comment.Pos()); inside {
+		place = fmt.Sprintf("inside struct %s, where no field owns it (a blank line between a comment and "+
+			"the field below it leaves the comment to no field)", name)
+	}
+	return &ptaherr.ParseError{
+		File:      ctx.file,
+		Line:      ctx.line,
+		Directive: directive.Name,
+		Err:       ptaherr.ErrMisplacedDirective,
+		Message: fmt.Sprintf("annotation directive %q at %s:%d is in a comment %s, and is not read there; write it %s",
+			"//"+directive.Name, ctx.file, ctx.line, place, strings.Join(belongs, " or ")),
+	}
+}
+
+// enclosingStruct names the struct type declared in f whose braces hold pos.
+func enclosingStruct(f *ast.File, pos token.Pos) (string, bool) {
+	for _, structDecl := range collectStructDeclarations(f) {
+		fields := structDecl.structType.Fields
+		if fields != nil && fields.Opening < pos && pos < fields.Closing {
+			return structDecl.name, true
+		}
+	}
+	return "", false
 }
 
 func (s *schemaParseState) parseFileScopedRLSComment(comment *ast.Comment) error {

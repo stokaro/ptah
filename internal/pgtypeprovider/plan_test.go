@@ -121,7 +121,7 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 		{name: "a domain's CHECK, default and NOT NULL changed in place", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
 			Before: checked, After: everything, Differs: []string{pgtype.DiffCheck, pgtype.DiffDefault, pgtype.DiffNotNull}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"},
-				AddCheck: "VALUE > ''", CheckName: "ptah_check", SetDefault: "'it''s'", NotNull: new(true)}, Phase: typePhase, Effect: plangraph.Alter}}},
+				AddCheck: "VALUE > ''", CheckName: "t_check", SetDefault: "'it''s'", NotNull: new(true)}, Phase: typePhase, Effect: plangraph.Alter}}},
 		{name: "a CHECK under the name the declaration gives", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
 			Before: checked, After: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE > ''", CheckName: "filled"}, Differs: []string{pgtype.DiffCheck}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"},

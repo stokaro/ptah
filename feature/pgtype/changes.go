@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/pgname"
 )
 
 // The attributes a change names as different, as the comparison established
@@ -520,16 +521,19 @@ func (v *RangeChange) RebuildsType() bool {
 	return v != nil && v.Before != nil && v.After != nil && slices.ContainsFunc(v.Differs, func(name string) bool { return name != DiffComment })
 }
 
-// ReplacementCheck names the CHECK an in-place domain change adds. A name the
-// declaration gives wins. Otherwise reusing a sole constraint's name preserves
-// its identity, and replacing a set, or adding the first constraint, uses a
-// fixed name local to this domain. The reverse plan uses the same answer
-// before it can inspect the changed catalog.
-func (v *DomainChange) ReplacementCheck() DomainCheck {
+// ReplacementCheck names the CHECK an in-place change of the domain named
+// domain adds. A name the declaration gives wins. Otherwise reusing a sole
+// constraint's name preserves its identity, and replacing a set, or adding the
+// first constraint, uses the name PostgreSQL gives an unnamed CHECK of the
+// domain, `<domain>_check` cut to 63 bytes. A read of the catalog takes that
+// name for no name, so a format that cannot spell a CHECK name still describes
+// the domain. The reverse plan uses the same answer before it can inspect the
+// changed catalog.
+func (v *DomainChange) ReplacementCheck(domain string) DomainCheck {
 	if v.After == nil || v.After.Check == "" {
 		return DomainCheck{}
 	}
-	name := "ptah_check"
+	name := pgname.Object(domain, "", "check")
 	switch {
 	case v.After.CheckName != "":
 		name = v.After.CheckName

@@ -344,19 +344,13 @@ var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"oracle", "sqlserver", "yugabytedb"},
+		Dialects:   []string{"oracle", "yugabytedb"},
 		Directions: nil,
 		Reason:     gapToCatalog,
 	},
 	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
 		Dialects:   []string{"cockroachdb", "postgres", "sqlite"},
-		Directions: []Direction{FromCatalog},
-		Reason:     gapFromCatalog,
-	},
-	{
-		Field:      "pgtype.DesiredDomain.CheckName",
-		Dialects:   []string{"postgres", "yugabytedb"},
 		Directions: []Direction{FromCatalog},
 		Reason:     gapFromCatalog,
 	},

@@ -135,6 +135,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			StoredGeneratedKind:            "PERSISTED",
 			GeneratedColumnTypesDerived:    true,
 			RespelledIndexReplaced:         true,
+			PrimaryKeyRenames:              true,
 			SharedObjectNamespace: descriptor.ObjectNamespace{
 				Tables: true, Views: true, Routines: true, Sequences: true, Constraints: true, Triggers: true,
 			},

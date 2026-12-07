@@ -10,8 +10,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/cli/schema"
-	"ptah.run/internal/goannotationcleanup"
 	"ptah.run/internal/goannotationexport"
 )
 
@@ -170,10 +170,10 @@ type User struct{}
 		"--cleanup-go-annotations",
 	)
 
-	c.Assert(err, qt.ErrorIs, goannotationcleanup.ErrUnexportedAnnotation)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrMisplacedDirective)
 	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, "ptah:schema:role")
-	c.Assert(stderr, qt.Contains, "has file scope")
+	c.Assert(stderr, qt.Contains, `"//ptah:schema:role" at `)
+	c.Assert(stderr, qt.Contains, "is in a comment outside any struct")
 	content, readErr := os.ReadFile(modelPath)
 	c.Assert(readErr, qt.IsNil)
 	c.Assert(string(content), qt.Equals, source)

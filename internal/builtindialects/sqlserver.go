@@ -15,6 +15,10 @@ func sqlServer() descriptor.Dialect {
 		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql"},
 		DefaultSchema:    "dbo",
 		ConstraintNaming: descriptor.ConstraintNamingServerHash,
+		// Measured on SQL Server 2025: CREATE TABLE #t, dbo.#t2, [#q] and ##g
+		// each create the table in tempdb rather than the connected database,
+		// and an index on #t is the temporary table's.
+		TemporaryTablePrefix: "#",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
 			// Measured on SQL Server 2025: a table, a view or a sequence under
@@ -248,6 +252,11 @@ END`,
 			GeneratedColumnTypesDerived: true,
 			// An index renamed only in case is rebuilt under the declared spelling.
 			RespelledIndexReplaced: true,
+			// Measured on SQL Server 2025: EXEC sp_rename N'[dbo].[rich_pkey]',
+			// N'rich_pk', N'OBJECT' renames the key and the index that backs
+			// it, and the key keeps its columns. A server-named key renamed
+			// that way reads is_system_named 0.
+			PrimaryKeyRenames: true,
 			// sys.objects holds every one of these kinds in one namespace per
 			// schema. Measured on SQL Server 2022 and 2025: CREATE TABLE beside
 			// a view of that name fails with error 2714, and CREATE OR ALTER

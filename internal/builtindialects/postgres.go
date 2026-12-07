@@ -14,8 +14,13 @@ func postgres() descriptor.Dialect {
 		// Measured on PostgreSQL 18.7: CREATE TABLE, CREATE VIEW and CREATE
 		// SEQUENCE in pg_temp create the object in the session's pg_temp_N
 		// schema with relpersistence t, and so does an index on such a table.
-		// A schema named temp is an ordinary schema.
-		TemporarySchema: "pg_temp",
+		// A schema named temp is an ordinary schema. The same statements in
+		// the session's own pg_temp_9 create temporary objects too, and in
+		// pg_temp_8, which no session holds, answer "cannot create relations
+		// in temporary schemas of other sessions". CREATE SCHEMA refuses a
+		// name that begins with pg_, so no ordinary schema has the prefix.
+		TemporarySchema:       "pg_temp",
+		TemporarySchemaPrefix: "pg_temp_",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			IndexNames:     "exact",
@@ -75,17 +80,8 @@ func postgres() descriptor.Dialect {
 		DDLTransactions: "transactional",
 		RevisionTable:   postgresFamilyRevisionTable(),
 
-		Schemas: descriptor.Schemas{
-			Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
-			// Measured on PostgreSQL 19: the table keeps its row in the
-			// schema it moves to, and none is left under the old name.
-			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
-			// Measured on PostgreSQL 18: a quoted "Users" renamed to users
-			// keeps its rows, and so does a column renamed the same way.
-			RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
-			RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
-		},
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		Schemas: postgresSchemas(),
+		Roles:   descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp
@@ -189,13 +185,7 @@ func postgres() descriptor.Dialect {
 		},
 
 		// Dev databases.
-		DevRealm: descriptor.DevRealm{
-			Identity:        "query",
-			Query:           "SELECT current_database()",
-			ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
-			ScratchDatabase: true,
-			DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
-		},
+		DevRealm: postgresDevRealm,
 
 		// How the common model is lowered for the engine.
 		GeneratedTimeouts:      descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"},
@@ -412,6 +402,17 @@ func postgres() descriptor.Dialect {
 // expression; they reach the binary through sql(). internal/atlashclrender
 // says why a list that is too short is safe and one that is too long is not,
 // and the Atlas CE oracle job re-measures every entry.
+// postgresDevRealm is how a PostgreSQL dev database is identified, scratched
+// and cleaned: by its database name, inside the cluster pg_control_system
+// identifies, with a scratch database of its own.
+var postgresDevRealm = descriptor.DevRealm{
+	Identity:        "query",
+	Query:           "SELECT current_database()",
+	ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
+	ScratchDatabase: true,
+	DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
+}
+
 func postgresAtlasColumnTypes() []string {
 	return []string{
 		"bigint", "bigserial", "bit", "bool", "boolean", "box", "bytea", "char", "character", "cidr",
@@ -510,6 +511,21 @@ var postgresCatalogNames = []string{
 	"int4multirange", "nummultirange", "tsmultirange", "tstzmultirange", "datemultirange", "int8multirange",
 	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator", "regconfig", "regdictionary",
 	"regnamespace", "regrole", "regcollation", "xid", "xid8", "cid", "tid",
+}
+
+// postgresSchemas is how PostgreSQL selects schemas and the statements that move
+// or rename a table or column inside them.
+func postgresSchemas() descriptor.Schemas {
+	return descriptor.Schemas{
+		Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
+		// Measured on PostgreSQL 19: the table keeps its row in the
+		// schema it moves to, and none is left under the old name.
+		MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
+		// Measured on PostgreSQL 18: a quoted "Users" renamed to users
+		// keeps its rows, and so does a column renamed the same way.
+		RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
+		RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
+	}
 }
 
 // postgresBuiltIns are the names a PostgreSQL type begins with: the catalog

@@ -3388,7 +3388,8 @@ rebuilt are refused.
 `feature/pgtype/typereverse` drops what the forward plan created, creates
 again what it dropped, and returns a surviving type to its observation. A
 domain CHECK the forward plan adds in place carries a name the plan chose, the
-sole constraint's own or `ptah_check`, so the reversal drops it by that name. `feature/pgtype/typereport` counts the three kinds under
+sole constraint's own or `<domain>_check`, the name PostgreSQL gives an
+unnamed one, so the reversal drops it by that name. `feature/pgtype/typereport` counts the three kinds under
 `domains`, `composite_types` and `range_types`.
 
 `feature/synonym` owns synonyms, the aliases SQL Server and Oracle resolve to
@@ -5621,7 +5622,13 @@ in place of a dialect's name:
 - `TemporarySchema`: the schema whose objects the server makes temporary,
   `temp` on SQLite and `pg_temp` on PostgreSQL. A schema file that names an
   object in it is refused, as `CREATE TEMP TABLE` is. Empty means no schema
-  name makes an object temporary.
+  name makes an object temporary. `TemporarySchemaPrefix` begins the name of
+  the schema the server gives one session, `pg_temp_` on PostgreSQL, and
+  `TemporaryTablePrefix` begins the name of a table the server makes
+  temporary, `#` on SQL Server.
+- `Identifiers.Triggers`: where the server keeps trigger names, per table or
+  per schema, and how it compares them. A schema file that declares a second
+  trigger under a name the namespace holds is refused.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
 - `Query`: how `core/query` spells what engines spell differently.
@@ -6028,6 +6035,11 @@ schema, which is also its table's schema. The parser reads a table named
 without a schema in that schema and refuses a table in another one. Without
 the field, a schema on a trigger's name is refused. MySQL, MariaDB and SQLite
 state it.
+
+`Grammar.Indexes.NameSchema` reports that the name in CREATE INDEX may carry a
+schema, which is also its table's schema. The parser reads a table named
+without a schema in that schema and refuses a table that names one. Without
+the field, a schema on an index's name is refused. SQLite states it.
 
 
 ### Enum column flag

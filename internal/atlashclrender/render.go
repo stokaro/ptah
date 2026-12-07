@@ -243,7 +243,7 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 		return Result{}, err
 	}
 
-	documented, err := documentedLimits(db.NotDescribed, opts.CoverageVocabulary)
+	documented, err := DocumentedLimits(db.NotDescribed, opts.CoverageVocabulary)
 	if err != nil {
 		return Result{}, err
 	}
@@ -334,7 +334,7 @@ type renderer struct {
 	// afterwards by [renderer.referencedSchemas].
 	schemaRefs map[string]bool
 	// documented is the description's own record of what it does not
-	// describe, as the document carries it; see [documentedLimits].
+	// describe, as the document carries it; see [DocumentedLimits].
 	documented coverage.Set
 	// owners are the feature owners whose objects this render writes,
 	// ownerBlocks the blocks they wrote, ownerHeader the lines they write in

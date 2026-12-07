@@ -185,7 +185,7 @@ func writeLiveTestEnum(c *qt.C, dir string) {
 	content := `package models
 
 //ptah:schema:enum name="status_type" values="draft,published"
-type Status string
+type Status struct{}
 `
 	c.Assert(os.WriteFile(filepath.Join(dir, "enum.go"), []byte(content), 0o600), qt.IsNil)
 }

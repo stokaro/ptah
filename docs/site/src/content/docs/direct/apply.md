@@ -716,9 +716,9 @@ them as one: on Oracle the quoted `"été"` and the unquoted `été`, which Orac
 stores as `ÉTÉ`, and on PostgreSQL the quoted `"Users"` and the unquoted
 `users`. A desired schema that spells a table the other way would make the plan
 create the new table empty and drop the one the database holds, with its rows.
-The same holds for a column of one table. `schema plan` and `schema apply`
-refuse such a plan before any statement runs, and the error names the statement
-that renames the object on the engine:
+The same holds for a column of one table. The commands that refuse a moved
+table refuse such a plan too, before any statement runs, and the error names the
+statement that renames the object on the engine:
 
 ```text
 error: ... table or column dropped and created again: the plan drops table PTAH.été and creates table PTAH.ÉTÉ, whose names differ only in case, and the rows of PTAH.été would be lost; the comparison reads the two spellings as two tables. To keep the rows, rename the table before the plan runs: ALTER TABLE PTAH."été" RENAME TO "ÉTÉ". To drop the table and create the new one, pass --recreate-moved-tables
