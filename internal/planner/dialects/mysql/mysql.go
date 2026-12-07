@@ -2829,6 +2829,19 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 			continue
 		}
+		// The key holds its columns already, so the name is all that moves, and
+		// a foreign key over it has nothing to do. A dialect whose descriptor
+		// renames a key in place ([descriptor.Comparison.PrimaryKeyRenames]) gets
+		// the addition marked, and [Planner.removeConstraints] leaves the old
+		// name's removal to this step.
+		if add.RenamedFrom != "" {
+			result = append(result, &ast.AlterTableNode{
+				Name:       add.TableName,
+				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
+			})
+			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			continue
+		}
 		// The deferral rides with the key: Oracle, which this planner also
 		// serves, defers a key (stokaro/ptah#3824). So does the access method,
 		// which MariaDB keeps (stokaro/ptah#3853), and so do the settings
@@ -3258,6 +3271,7 @@ func (p *Planner) removeConstraints(
 		droppedTables[semantics.QualifiedTableIdentityKey(t)] = struct{}{}
 	}
 
+	renamed := renamedPrimaryKeys(diff, semantics)
 	dropped := make(map[constraintHostKey]struct{})
 	for _, info := range foreignKeysFirst(diff.ConstraintsRemoved) {
 		if info.TableName == "" {
@@ -3269,6 +3283,10 @@ func (p *Planner) removeConstraints(
 		key := info.Identity
 		if _, modified := modifyHosts[key]; modified {
 			// addNewConstraints owns this host's DROP-then-ADD; do not re-drop.
+			continue
+		}
+		if _, moved := renamed[key]; moved {
+			// The key addition step renamed it.
 			continue
 		}
 		if _, preDropped := bracketDropped[key]; preDropped {
@@ -3290,6 +3308,24 @@ func (p *Planner) removeConstraints(
 		result = p.appendScopedDrop(result, info, dropped, semantics)
 	}
 	return result
+}
+
+// renamedPrimaryKeys answers the removed primary keys an addition renames in place
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The comparison keeps each in
+// the removals, because a rollback reads it there to rename the key back, so the
+// removal step has to leave it alone: after the rename the old name is gone, and on
+// SQL Server its drop answers Msg 3728, `'rich_pkey' is not a constraint`.
+func renamedPrimaryKeys(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[constraintHostKey]struct{} {
+	renamed := make(map[constraintHostKey]struct{})
+	for _, add := range diff.ConstraintsAdded {
+		if add.RenamedFrom == "" {
+			continue
+		}
+		old := add.Identity
+		old.Name = semantics.IndexIdentityKey(add.RenamedFrom)
+		renamed[old] = struct{}{}
+	}
+	return renamed
 }
 
 // foreignKeysFirst returns removals with the foreign keys ahead of the others, each

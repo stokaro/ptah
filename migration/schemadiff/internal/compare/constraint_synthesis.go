@@ -360,12 +360,13 @@ func tablePrimaryKeyConstraintName(
 	dialect string,
 	semantics identifier.Semantics,
 ) string {
-	if declaresKeyName(table, dialect) {
+	wanted := newQualifiedTableIdentity(table.QualifiedName(), semantics)
+	live, found := livePrimaryKey(dbConstraints, wanted, semantics)
+	if declaresKeyName(table, dialect) && !live.GeneratedName {
 		return table.PrimaryKeyName
 	}
-	wanted := newQualifiedTableIdentity(table.QualifiedName(), semantics)
-	if name, found := livePrimaryKeyName(dbConstraints, wanted, semantics); found {
-		return name
+	if found {
+		return live.Name
 	}
 
 	if name := comparisonOf(dialect).PrimaryKeyName; name != "" {
@@ -379,7 +380,11 @@ func tablePrimaryKeyConstraintName(
 
 // declaresKeyName reports a primary key name the table declares, on a dialect that
 // compares it with the live key's name. Without it a declared name over the columns
-// the key holds reads as synced, and the two names stay apart for good.
+// the key holds reads as synced, and the two names stay apart for good. A live key
+// the server named itself ([catalog.Constraint.GeneratedName]) keeps its name all
+// the same: a description declares that key without a name, the renderer writes it
+// as table_pkey, and a rename would plan sp_rename against the very database the
+// description came from.
 func declaresKeyName(table schemamodel.Table, dialect string) bool {
 	return table.PrimaryKeyName != "" && comparisonOf(dialect).PrimaryKeyRenames
 }
@@ -408,22 +413,22 @@ func addedPrimaryKeyNamed(
 	return constraint
 }
 
-// livePrimaryKeyName answers the name of the primary key the database holds on
-// the table, and false where it holds none.
-func livePrimaryKeyName(
+// livePrimaryKey answers the primary key the database holds on the table, and
+// false where it holds none.
+func livePrimaryKey(
 	dbConstraints []catalog.Constraint,
 	table tableIdentity,
 	semantics identifier.Semantics,
-) (string, bool) {
+) (catalog.Constraint, bool) {
 	for _, constraint := range dbConstraints {
 		if constraint.Type != "PRIMARY KEY" {
 			continue
 		}
 		if newQualifiedTableIdentity(constraint.QualifiedTableName(), semantics) == table {
-			return constraint.Name, true
+			return constraint, true
 		}
 	}
-	return "", false
+	return catalog.Constraint{}, false
 }
 
 // synthesizeFieldLevelForeignKeyConstraints turns each field-level `foreign=`

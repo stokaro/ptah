@@ -80,17 +80,8 @@ func postgres() descriptor.Dialect {
 		DDLTransactions: "transactional",
 		RevisionTable:   postgresFamilyRevisionTable(),
 
-		Schemas: descriptor.Schemas{
-			Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
-			// Measured on PostgreSQL 19: the table keeps its row in the
-			// schema it moves to, and none is left under the old name.
-			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
-			// Measured on PostgreSQL 18: a quoted "Users" renamed to users
-			// keeps its rows, and so does a column renamed the same way.
-			RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
-			RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
-		},
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		Schemas: postgresSchemas(),
+		Roles:   descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp
@@ -520,6 +511,21 @@ var postgresCatalogNames = []string{
 	"int4multirange", "nummultirange", "tsmultirange", "tstzmultirange", "datemultirange", "int8multirange",
 	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator", "regconfig", "regdictionary",
 	"regnamespace", "regrole", "regcollation", "xid", "xid8", "cid", "tid",
+}
+
+// postgresSchemas is how PostgreSQL selects schemas and the statements that move
+// or rename a table or column inside them.
+func postgresSchemas() descriptor.Schemas {
+	return descriptor.Schemas{
+		Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
+		// Measured on PostgreSQL 19: the table keeps its row in the
+		// schema it moves to, and none is left under the old name.
+		MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
+		// Measured on PostgreSQL 18: a quoted "Users" renamed to users
+		// keeps its rows, and so does a column renamed the same way.
+		RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
+		RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
+	}
 }
 
 // postgresBuiltIns are the names a PostgreSQL type begins with: the catalog

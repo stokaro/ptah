@@ -344,7 +344,7 @@ var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"oracle", "sqlserver", "yugabytedb"},
+		Dialects:   []string{"oracle", "yugabytedb"},
 		Directions: nil,
 		Reason:     gapToCatalog,
 	},

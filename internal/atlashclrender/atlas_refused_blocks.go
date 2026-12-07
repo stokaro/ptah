@@ -202,7 +202,7 @@ func (r *renderer) notDescribed() coverage.Set {
 	return set
 }
 
-// documentedLimits is the description's own record of what it does not
+// DocumentedLimits is the description's own record of what it does not
 // describe, as the document carries it. A read records what it met and did
 // not describe -- a YDB changefeed, a Spanner change stream, a role catalog it
 // was refused -- and an export that left the record out would hand the next
@@ -213,7 +213,7 @@ func (r *renderer) notDescribed() coverage.Set {
 // not know at all is refused rather than left out, since leaving it out is
 // that silence: a render given no vocabulary, or the wrong one, fails rather
 // than under-claims.
-func documentedLimits(set coverage.Set, vocabulary coverage.Vocabulary) (coverage.Set, error) {
+func DocumentedLimits(set coverage.Set, vocabulary coverage.Vocabulary) (coverage.Set, error) {
 	var documented coverage.Set
 	for _, object := range set.Objects {
 		// The reader makes a materialized view's record itself, for every
