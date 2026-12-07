@@ -1,54 +1,24 @@
-From 5ec5e90237a6f364d60ad44d2f2d9c08597b8a8e Mon Sep 17 00:00:00 2001
+From 72349a7eee6ca520070f0ba07512719ebcd1bd39 Mon Sep 17 00:00:00 2001
 From: Chris Fink <chris@cxjxf.com>
 Date: Mon, 07 Sep 2026 07:44:09 -0400
 Subject: [PATCH] runtime: size the Windows exception stack reserve from the host
 
-Windows delivers exceptions on the faulting goroutine's own stack. Before
-any handler runs, the kernel pushes an EXCEPTION_RECORD and a CONTEXT
-below the faulting SP, and ntdll's dispatcher and sigtramp then run on
-that same stack until sigtrampgo switches to g0. stackSystem reserves
-4096 bytes below every goroutine stack for all of that.
+Windows dispatches an exception on the faulting goroutine's stack: the
+kernel pushes an EXCEPTION_RECORD and a CONTEXT below SP, and ntdll and
+sigtramp run there until sigtrampgo switches to g0. stackSystem reserves
+4 KiB for this. But the CONTEXT holds the extended CPU state the OS
+enabled: 1.6 KiB on most CPUs, 3.2 KiB with AVX-512 and 11.3 KiB with
+AMX. On AMX hosts the frame overruns the stack and corrupts the
+heap.
 
-The CONTEXT is not a fixed size. It carries the extended register state
-(XSTATE) of every feature the OS enabled at boot, laid out even for
-threads that never use it: about 1.7 KiB on a typical CPU, 3.4 KiB with
-AVX-512, and 11.7 KiB on Intel Xeons with AMX, whose tile state alone is
-8 KiB. On those hosts the frame overruns the bottom of the goroutine
-stack by several KiB and corrupts whatever the heap put there; CL 824724
-turns that into a throw, but the reserve is still too small.
+Make stackSystem, stackGuard and fixedStack variables. On Windows,
+osinit sets stackSystem to the CONTEXT size InitializeContext reports
+plus 2 KiB for the rest of the dispatch, and never below the old 4 KiB.
+Assembly can only read constants, so the code that sets up g0 reads
+stackGuardStatic, which has the old stackGuard value. The assembled code
+does not change.
 
-Measure the reserve at startup instead of fixing it. InitializeContext
-reports the size the kernel will push for this host, so osinit reserves
-that plus 2048 bytes for the exception record, the kernel's alignment,
-and the dispatcher frames below the CONTEXT (up to 1087 bytes measured,
-on arm64). The minimum stack allocation and a Go-computed guard distance
-move with the reserve. The compile-time stackGuard still applies where
-the assembly bootstraps g0 before mstart0 and minit replace its guard,
-and in the linker's nosplit check, which assumes only that floor. Hosts
-whose need is below the floor are unchanged; AVX-512 hosts keep 8 KiB
-minimum stacks with a larger guard; AMX hosts get 16 KiB minimum stacks.
-
-The frame size is a property of the boot-time XSTATE mask: measured on
-the affected hosts, a hardware fault's frame already includes the AMX
-area before EnableProcessOptionalXStateFeatures and is unchanged after
-it, so a startup measurement holds for the life of the process.
-
-shrinkstack also needs the reserve: its quarter-full rule decides from
-the live frames and the nosplit margin alone, and stackMinAlloc only
-guarantees room for the reserve on a nearly empty stack. A goroutine
-with more live frames than that could be shrunk to a stack with less
-headroom below SP than the reserve promises, and resume there into an
-exception before its next stack check. shrinkstack now also refuses a
-shrink that would leave less than the reserve plus the nosplit margin
-below the live frames.
-
-Two runtime tests exercise this end to end, each re-running the test
-binary in a subprocess since a too-small reserve crashes the process:
-one recovers a real hardware fault after a goroutine's stack grows and
-the GC shrinks it, on whatever reserve the host actually has; the other
-forces a reserve and checks shrinkstack never leaves less than it below
-SP, so that coverage does not depend on the builder's CPU having AMX.
-Both fail if no shrink happened, rather than passing vacuously.
+shrinkstack also refuses to leave less than stackSystem below SP.
 
 Fixes #81238
 
@@ -56,7 +26,7 @@ Change-Id: I46051a7d94205f85193615c2e37a29d5c025f67a
 ---
 
 diff --git a/src/internal/runtime/syscall/windows/defs_windows.go b/src/internal/runtime/syscall/windows/defs_windows.go
-index 4170784..b6fa1bb 100644
+index 4d8ccac..ddc236d 100644
 --- a/src/internal/runtime/syscall/windows/defs_windows.go
 +++ b/src/internal/runtime/syscall/windows/defs_windows.go
 @@ -60,7 +60,10 @@
@@ -72,7 +42,7 @@ index 4170784..b6fa1bb 100644
  
  const (
 diff --git a/src/internal/runtime/syscall/windows/defs_windows_386.go b/src/internal/runtime/syscall/windows/defs_windows_386.go
-index 6c2271e..051a961 100644
+index 9cc3b37..bdc5745 100644
 --- a/src/internal/runtime/syscall/windows/defs_windows_386.go
 +++ b/src/internal/runtime/syscall/windows/defs_windows_386.go
 @@ -9,7 +9,11 @@
@@ -89,7 +59,7 @@ index 6c2271e..051a961 100644
  type FloatingSaveArea struct {
  	ControlWord   uint32
 diff --git a/src/internal/runtime/syscall/windows/defs_windows_amd64.go b/src/internal/runtime/syscall/windows/defs_windows_amd64.go
-index 0181244..0b120b4 100644
+index 05cfbab..01836a3 100644
 --- a/src/internal/runtime/syscall/windows/defs_windows_amd64.go
 +++ b/src/internal/runtime/syscall/windows/defs_windows_amd64.go
 @@ -9,7 +9,11 @@
@@ -106,7 +76,7 @@ index 0181244..0b120b4 100644
  type M128 struct {
  	Low  uint64
 diff --git a/src/internal/runtime/syscall/windows/defs_windows_arm64.go b/src/internal/runtime/syscall/windows/defs_windows_arm64.go
-index c05573a..2e6f32f 100644
+index e87da79..73b0827 100644
 --- a/src/internal/runtime/syscall/windows/defs_windows_arm64.go
 +++ b/src/internal/runtime/syscall/windows/defs_windows_arm64.go
 @@ -15,7 +15,11 @@
@@ -122,56 +92,150 @@ index c05573a..2e6f32f 100644
  
  type Neon128 struct {
  	Low  uint64
-diff --git a/src/runtime/cgocall.go b/src/runtime/cgocall.go
-index fab3984..b30e277 100644
---- a/src/runtime/cgocall.go
-+++ b/src/runtime/cgocall.go
-@@ -301,7 +301,7 @@
- 			mp.g0StackAccurate = true
- 		}
- 	}
--	g0.stackguard0 = g0.stack.lo + stackGuard
-+	g0.stackguard0 = g0.stack.lo + stackGuardSize
- 	g0.stackguard1 = g0.stackguard0
- }
+diff --git a/src/runtime/asm_386.s b/src/runtime/asm_386.s
+index f3dc478..7d3968a 100644
+--- a/src/runtime/asm_386.s
++++ b/src/runtime/asm_386.s
+@@ -150,7 +150,7 @@
+ 	// update stackguard after _cgo_init
+ 	MOVL	$runtime·g0(SB), CX
+ 	MOVL	(g_stack+stack_lo)(CX), AX
+-	ADDL	$const_stackGuard, AX
++	ADDL	$const_stackGuardStatic, AX
+ 	MOVL	AX, g_stackguard0(CX)
+ 	MOVL	AX, g_stackguard1(CX)
  
-@@ -380,7 +380,7 @@
+diff --git a/src/runtime/asm_amd64.s b/src/runtime/asm_amd64.s
+index 1c7b51e..1f16c31 100644
+--- a/src/runtime/asm_amd64.s
++++ b/src/runtime/asm_amd64.s
+@@ -204,7 +204,7 @@
+ 	// update stackguard after _cgo_init
+ 	MOVQ	$runtime·g0(SB), CX
+ 	MOVQ	(g_stack+stack_lo)(CX), AX
+-	ADDQ	$const_stackGuard, AX
++	ADDQ	$const_stackGuardStatic, AX
+ 	MOVQ	AX, g_stackguard0(CX)
+ 	MOVQ	AX, g_stackguard1(CX)
  
- 	// Restore the old g0 stack bounds
- 	gp.m.g0.stack = oldStack
--	gp.m.g0.stackguard0 = oldStack.lo + stackGuard
-+	gp.m.g0.stackguard0 = oldStack.lo + stackGuardSize
- 	gp.m.g0.stackguard1 = gp.m.g0.stackguard0
- 	gp.m.g0StackAccurate = oldAccurate
- }
-diff --git a/src/runtime/export_test.go b/src/runtime/export_test.go
-index 1bd2a22..cc33ab2 100644
---- a/src/runtime/export_test.go
-+++ b/src/runtime/export_test.go
-@@ -627,8 +627,8 @@
- 		// The stack bounds for g0 stack is not always precise.
- 		// Use an artificially small stack, to trigger a stack overflow
- 		// without actually run out of the system stack (which may seg fault).
--		g0.stack.lo = sp - 4096 - stackSystem
--		g0.stackguard0 = g0.stack.lo + stackGuard
-+		g0.stack.lo = sp - 4096 - stackSystemReserve
-+		g0.stackguard0 = g0.stack.lo + stackGuardSize
- 		g0.stackguard1 = g0.stackguard0
+diff --git a/src/runtime/asm_arm.s b/src/runtime/asm_arm.s
+index 8d5d666..e9299a7 100644
+--- a/src/runtime/asm_arm.s
++++ b/src/runtime/asm_arm.s
+@@ -135,7 +135,7 @@
  
- 		stackOverflow(nil)
+ 	// update stackguard after _cgo_init
+ 	MOVW	(g_stack+stack_lo)(g), R0
+-	ADD	$const_stackGuard, R0
++	ADD	$const_stackGuardStatic, R0
+ 	MOVW	R0, g_stackguard0(g)
+ 	MOVW	R0, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_arm64.s b/src/runtime/asm_arm64.s
+index 43d1912..986d0fc 100644
+--- a/src/runtime/asm_arm64.s
++++ b/src/runtime/asm_arm64.s
+@@ -141,7 +141,7 @@
+ 	BL	runtime·save_g(SB)
+ 	// update stackguard after _cgo_init
+ 	MOVD	(g_stack+stack_lo)(g), R0
+-	ADD	$const_stackGuard, R0
++	ADD	$const_stackGuardStatic, R0
+ 	MOVD	R0, g_stackguard0(g)
+ 	MOVD	R0, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_loong64.s b/src/runtime/asm_loong64.s
+index 195b5a5..f63f5ce 100644
+--- a/src/runtime/asm_loong64.s
++++ b/src/runtime/asm_loong64.s
+@@ -73,7 +73,7 @@
+ 	JAL	runtime·save_g(SB)
+ 	// update stackguard after _cgo_init
+ 	MOVV	(g_stack+stack_lo)(g), R19
+-	ADDV	$const_stackGuard, R19
++	ADDV	$const_stackGuardStatic, R19
+ 	MOVV	R19, g_stackguard0(g)
+ 	MOVV	R19, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_mips64x.s b/src/runtime/asm_mips64x.s
+index 93d7eb0..0bd3070 100644
+--- a/src/runtime/asm_mips64x.s
++++ b/src/runtime/asm_mips64x.s
+@@ -41,7 +41,7 @@
+ nocgo:
+ 	// update stackguard after _cgo_init
+ 	MOVV	(g_stack+stack_lo)(g), R1
+-	ADDV	$const_stackGuard, R1
++	ADDV	$const_stackGuardStatic, R1
+ 	MOVV	R1, g_stackguard0(g)
+ 	MOVV	R1, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_mipsx.s b/src/runtime/asm_mipsx.s
+index 3b7f07a..a30e472 100644
+--- a/src/runtime/asm_mipsx.s
++++ b/src/runtime/asm_mipsx.s
+@@ -42,7 +42,7 @@
+ nocgo:
+ 	// update stackguard after _cgo_init
+ 	MOVW	(g_stack+stack_lo)(g), R1
+-	ADD	$const_stackGuard, R1
++	ADD	$const_stackGuardStatic, R1
+ 	MOVW	R1, g_stackguard0(g)
+ 	MOVW	R1, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_ppc64x.s b/src/runtime/asm_ppc64x.s
+index bad15ec..17205ff 100644
+--- a/src/runtime/asm_ppc64x.s
++++ b/src/runtime/asm_ppc64x.s
+@@ -120,7 +120,7 @@
+ nocgo:
+ 	// update stackguard after _cgo_init
+ 	MOVD	(g_stack+stack_lo)(g), R3
+-	ADD	$const_stackGuard, R3
++	ADD	$const_stackGuardStatic, R3
+ 	MOVD	R3, g_stackguard0(g)
+ 	MOVD	R3, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_riscv64.s b/src/runtime/asm_riscv64.s
+index 8f6d519..76f15c0 100644
+--- a/src/runtime/asm_riscv64.s
++++ b/src/runtime/asm_riscv64.s
+@@ -73,7 +73,7 @@
+ nocgo:
+ 	// update stackguard after _cgo_init
+ 	MOV	(g_stack+stack_lo)(g), T0
+-	ADD	$const_stackGuard, T0
++	ADD	$const_stackGuardStatic, T0
+ 	MOV	T0, g_stackguard0(g)
+ 	MOV	T0, g_stackguard1(g)
+ 
+diff --git a/src/runtime/asm_s390x.s b/src/runtime/asm_s390x.s
+index c91a1f3..2c22ef9 100644
+--- a/src/runtime/asm_s390x.s
++++ b/src/runtime/asm_s390x.s
+@@ -110,7 +110,7 @@
+ nocgo:
+ 	// update stackguard after _cgo_init
+ 	MOVD	(g_stack+stack_lo)(g), R2
+-	ADD	$const_stackGuard, R2
++	ADD	$const_stackGuardStatic, R2
+ 	MOVD	R2, g_stackguard0(g)
+ 	MOVD	R2, g_stackguard1(g)
+ 
 diff --git a/src/runtime/export_windows_test.go b/src/runtime/export_windows_test.go
-index f44e24b..d043622 100644
+index f44e24b..dce3434 100644
 --- a/src/runtime/export_windows_test.go
 +++ b/src/runtime/export_windows_test.go
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,8 @@
  package runtime
  
  import (
++	"internal/abi"
 +	"internal/runtime/sys"
  	"internal/runtime/syscall/windows"
  	"unsafe"
  )
-@@ -25,3 +26,39 @@
+@@ -25,3 +27,41 @@
  func GetCallerFp() uintptr {
  	return getcallerfp()
  }
@@ -185,26 +249,28 @@ index f44e24b..d043622 100644
 +	ErrorInsufficientBuffer = windows.ERROR_INSUFFICIENT_BUFFER
 +)
 +
-+func StackSystemReserve() uintptr { return stackSystemReserve }
-+func StackGuardSize() uintptr     { return stackGuardSize }
-+func StackMinAlloc() uintptr      { return uintptr(stackMinAlloc) }
++func StackSystem() uintptr { return stackSystem }
++func StackGuard() uintptr  { return stackGuard }
++func FixedStack() uintptr  { return uintptr(fixedStack) }
 +
-+// SetStackSystemReserve raises the OS stack reserve for the rest of the
-+// process; it never lowers it. See setStackSystemReserve.
-+func SetStackSystemReserve(n uintptr) { setStackSystemReserve(n) }
++// SetStackSystem changes stackSystem and stackGuard in a running process.
++// Unlike setStackSystem it leaves fixedStack alone: the stack pools are
++// sized by it, so it must not change once stacks exist.
++func SetStackSystem(n uintptr) {
++	stackSystem = n
++	stackGuard = stackNosplit + n + abi.StackSmall
++}
 +
-+// StackHeadroom reports how many bytes lie between the calling goroutine's
-+// stack pointer and the bottom of its stack. It is nosplit so that calling
-+// it does not itself pass a stack check, which could grow an undersized
-+// stack before the measurement is taken.
++// StackHeadroom returns the bytes between the caller's SP and the bottom
++// of its stack. It is nosplit so that calling it cannot grow the stack.
 +//
 +//go:nosplit
 +func StackHeadroom() uintptr {
 +	return sys.GetCallerSP() - getg().stack.lo
 +}
 +
-+// StackSize reports the size of the calling goroutine's stack allocation.
-+// It is nosplit for the same reason as StackHeadroom.
++// StackSize returns the size of the caller's stack. It is nosplit for the
++// same reason as StackHeadroom.
 +//
 +//go:nosplit
 +func StackSize() uintptr {
@@ -212,7 +278,7 @@ index f44e24b..d043622 100644
 +	return gp.stack.hi - gp.stack.lo
 +}
 diff --git a/src/runtime/os_windows.go b/src/runtime/os_windows.go
-index 59ca989..f21e6fe 100644
+index 59ca989..19124e8 100644
 --- a/src/runtime/os_windows.go
 +++ b/src/runtime/os_windows.go
 @@ -39,6 +39,7 @@
@@ -231,69 +297,39 @@ index 59ca989..f21e6fe 100644
  	_IsProcessorFeaturePresent,
  	_SetThreadContext,
  	_LoadLibraryExW,
-@@ -485,6 +487,7 @@
+@@ -485,6 +487,8 @@
  	preventErrorDialogs()
  
  	initExceptionHandler()
-+	setStackSystemReserve(exceptionStackReserve())
++	// Never below the static reserve, so hosts that need less are unchanged.
++	setStackSystem(max(exceptionStackReserve(), stackSystemStatic))
  
  	initHighResTimer()
  	timeBeginPeriodRetValue = osRelax(false)
-@@ -503,6 +506,80 @@
+@@ -503,6 +507,46 @@
  	stdcall(_SetProcessPriorityBoost, windows.CurrentProcess, 1)
  }
  
-+// exceptionStackReserve reports how many bytes below a goroutine's stack
-+// pointer Windows may write while dispatching an exception on it.
-+//
-+// Windows has no alternate signal stack. The kernel pushes an EXCEPTION_RECORD
-+// and a CONTEXT onto the faulting thread's stack, and ntdll's dispatcher and
-+// the runtime's vectored handler (sigtramp) then run on that same stack until
-+// sigtrampgo switches to g0. The CONTEXT is not a fixed size: it carries the
-+// extended register state (XSTATE) of every CPU feature the OS has enabled,
-+// which is under 2 KiB on a typical client CPU but over 11 KiB on Intel Xeons
-+// with AMX, whose 8 KiB tile state is laid out even for threads that never
-+// use it. stackSystem's 4 KiB floor was sized for the former. See #81238.
++// exceptionStackReserve returns how many bytes Windows may write below a
++// goroutine's stack pointer when it dispatches an exception on that stack.
++// Windows has no alternate signal stack, and the CONTEXT it pushes grows
++// with the extended CPU state the OS enabled: under 2 KiB on most CPUs,
++// over 11 KiB with AMX. See issue 81238.
 +func exceptionStackReserve() uintptr {
-+	// Everything on the stack beyond what InitializeContext counts: the
-+	// EXCEPTION_RECORD (152 bytes on amd64 and arm64, 80 on 386), the
-+	// alignment the kernel adds to a hardware exception's frame, and the
-+	// frames that run below the CONTEXT before sigtrampgo switches to g0
-+	// (KiUserExceptionDispatcher, RtlDispatchException,
-+	// RtlpCallVectoredHandlers, sigtramp, sigtrampgo). Measured from a real
-+	// hardware fault's SP to a local in the first vectored handler, which
-+	// stands where sigtramp does, the part beyond the InitializeContext
-+	// figure is up to 913 bytes on amd64 (Windows Server 2022 and 2025,
-+	// with and without AMX), up to 1087 bytes on arm64 (Windows 11 24H2 on
-+	// a Cobalt 100 with SVE enabled), and 309 bytes on 386. A fault at the
-+	// bottom of a nosplit chain has exactly the reserve to spare, so this
-+	// must cover the worst case: 2048 leaves at least 960 bytes for
-+	// sigtramp's and sigtrampgo's own frames on each of the three, and
-+	// rounds up for other ntdll builds.
++	// The EXCEPTION_RECORD, the kernel's alignment, and the frames below
++	// the CONTEXT until sigtrampgo switches to g0. Before sigtramp these
++	// measure up to 913 bytes on amd64, 1087 on arm64 and 309 on 386.
 +	const dispatchOverhead = 2048
 +
-+	// With a nil buffer InitializeContext fails with ERROR_INSUFFICIENT_BUFFER
-+	// and stores the size the current CPU's full context needs, XSTATE
-+	// included, in n; that is the size the kernel will push. Any other
-+	// outcome leaves n undefined, so it must not be trusted.
-+	//
-+	// Two failures mean that this host has no extended state to push, so the
-+	// legacy flags, which every supported Windows version accepts, report the
-+	// right size: ERROR_NOT_SUPPORTED, when the kernel defines CONTEXT_XSTATE
-+	// but cannot provide it (observed for a defined-but-unavailable flag bit
-+	// on amd64); and, on arm64 only, ERROR_INVALID_PARAMETER, because kernels
-+	// before Windows 11 24H2 do not define CONTEXT_ARM64_XSTATE at all and
-+	// reject the bit the way they reject any undefined one (observed for an
-+	// undefined bit on both architectures). On amd64 and 386 the bit has
-+	// been defined for as long as Go has run there, so ERROR_INVALID_PARAMETER
-+	// can only mean a bug. Anything else is unexpected and fatal, rather than
-+	// silently keeping the compile-time floor on a host where it may not be
-+	// enough.
 +	n, errno := initializeContextSize(windows.CONTEXT_ALL | windows.CONTEXT_XSTATE)
 +	switch {
-+	case errno == 0:
-+	case errno == windows.ERROR_NOT_SUPPORTED,
-+		errno == windows.ERROR_INVALID_PARAMETER && GOARCH == "arm64":
++	case errno == windows.ERROR_INVALID_PARAMETER && GOARCH == "arm64":
++		// CONTEXT_XSTATE is not defined on this Windows version. All
++		// supported versions of Windows for 386 and amd64 define it, but
++		// arm64 doesn't until Windows 11 24H2.
++		fallthrough
++	case errno == windows.ERROR_NOT_SUPPORTED:
++		// No extended state.
 +		n, errno = initializeContextSize(windows.CONTEXT_ALL)
 +	}
 +	if errno != 0 {
@@ -303,13 +339,10 @@ index 59ca989..f21e6fe 100644
 +	return uintptr(n) + dispatchOverhead
 +}
 +
-+// initializeContextSize calls InitializeContext with a nil buffer to learn
-+// how many bytes a CONTEXT with the given flags needs. Per its documented
-+// contract, that succeeds only in the sense of failing with
-+// ERROR_INSUFFICIENT_BUFFER and reporting the size; any other outcome
-+// leaves the size undefined, so this reports it as an error instead of
-+// guessing.
++// initializeContextSize returns the size of a CONTEXT with the given flags.
 +func initializeContextSize(contextFlags uint32) (n uint32, errno uint32) {
++	// With a nil buffer, InitializeContext fails with
++	// ERROR_INSUFFICIENT_BUFFER and returns the size of the CONTEXT.
 +	stdcall(_InitializeContext, 0, uintptr(contextFlags), 0, uintptr(unsafe.Pointer(&n)))
 +	if errno = getlasterror(); errno != windows.ERROR_INSUFFICIENT_BUFFER {
 +		return 0, errno
@@ -320,135 +353,34 @@ index 59ca989..f21e6fe 100644
  //go:nosplit
  func readRandom(r []byte) int {
  	n := 0
-@@ -980,7 +1057,7 @@
- 		throw("bad g0 stack")
- 	}
- 	g0.stack.lo = base
--	g0.stackguard0 = g0.stack.lo + stackGuard
-+	g0.stackguard0 = g0.stack.lo + stackGuardSize
- 	g0.stackguard1 = g0.stackguard0
- 	// Sanity check the SP.
- 	stackcheck()
-diff --git a/src/runtime/preempt.go b/src/runtime/preempt.go
-index 2d23c15..25cde3b 100644
---- a/src/runtime/preempt.go
-+++ b/src/runtime/preempt.go
-@@ -174,7 +174,7 @@
- 			// _Gscan bit and thus own the stack.
- 			gp.preemptStop = false
- 			gp.preempt = false
--			gp.stackguard0 = gp.stack.lo + stackGuard
-+			gp.stackguard0 = gp.stack.lo + stackGuardSize
- 
- 			// The goroutine was already at a safe-point
- 			// and we've now locked that in.
 diff --git a/src/runtime/proc.go b/src/runtime/proc.go
-index cfa68d3..616398b 100644
+index 26d6307..1fc8cb6 100644
 --- a/src/runtime/proc.go
 +++ b/src/runtime/proc.go
-@@ -1029,7 +1029,7 @@
- 
- 	mpreinit(mp)
- 	if mp.gsignal != nil {
--		mp.gsignal.stackguard1 = mp.gsignal.stack.lo + stackGuard
-+		mp.gsignal.stackguard1 = mp.gsignal.stack.lo + stackGuardSize
- 	}
- 
- 	// Add to allm so garbage collector doesn't free g->m
-@@ -1883,7 +1883,7 @@
- 	}
- 	// Initialize stack guard so that we can start calling regular
- 	// Go code.
--	gp.stackguard0 = gp.stack.lo + stackGuard
-+	gp.stackguard0 = gp.stack.lo + stackGuardSize
- 	// This is the g0, so we can also call go:systemstack
- 	// functions, which check stackguard1.
- 	gp.stackguard1 = gp.stackguard0
-@@ -3354,7 +3354,7 @@
- 	casgstatus(gp, _Grunnable, _Grunning)
- 	gp.waitsince = 0
- 	gp.preempt = false
--	gp.stackguard0 = gp.stack.lo + stackGuard
-+	gp.stackguard0 = gp.stack.lo + stackGuardSize
- 	if !inheritTime {
- 		mp.p.ptr().schedtick++
- 	}
-@@ -5041,8 +5041,8 @@
- 			// Restore the preemption request in case we cleared it in newstack.
- 			gp.stackguard0 = stackPreempt
- 		} else {
--			// Otherwise restore the real stackGuard, we clobbered it in entersyscall/entersyscallblock.
--			gp.stackguard0 = gp.stack.lo + stackGuard
-+			// Otherwise restore the real stackGuardSize, we clobbered it in entersyscall/entersyscallblock.
-+			gp.stackguard0 = gp.stack.lo + stackGuardSize
- 		}
- 		gp.throwsplit = false
- 
-@@ -5240,7 +5240,7 @@
- 	gp := getg().m.curg
- 
- 	// See the comments in beforefork.
--	gp.stackguard0 = gp.stack.lo + stackGuard
-+	gp.stackguard0 = gp.stack.lo + stackGuardSize
- 
- 	msigrestore(gp.m.sigmask)
- 
-@@ -5318,14 +5318,14 @@
- func malg(stacksize int32) *g {
- 	newg := new(g)
+@@ -5359,7 +5359,7 @@
+ 	// which it keeps for its lifetime, including on free lists.
+ 	wasmContAlloc(newg)
  	if stacksize >= 0 {
 -		stacksize = round2(stackSystem + stacksize)
-+		stacksize = round2(int32(stackSystemReserve) + stacksize)
++		stacksize = round2(int32(stackSystem) + stacksize)
  		systemstack(func() {
  			newg.stack = stackalloc(uint32(stacksize))
  			if valgrindenabled {
- 				newg.valgrindStackID = valgrindRegisterStack(unsafe.Pointer(newg.stack.lo), unsafe.Pointer(newg.stack.hi))
- 			}
- 		})
--		newg.stackguard0 = newg.stack.lo + stackGuard
-+		newg.stackguard0 = newg.stack.lo + stackGuardSize
- 		newg.stackguard1 = ^uintptr(0)
- 		// Clear the bottom word of the stack. We record g
- 		// there on gsignal stack during VDSO on ARM and ARM64.
-@@ -5607,7 +5607,7 @@
- 				gp.valgrindStackID = valgrindRegisterStack(unsafe.Pointer(gp.stack.lo), unsafe.Pointer(gp.stack.hi))
- 			}
- 		})
--		gp.stackguard0 = gp.stack.lo + stackGuard
-+		gp.stackguard0 = gp.stack.lo + stackGuardSize
- 	} else {
- 		if raceenabled {
- 			racemalloc(unsafe.Pointer(gp.stack.lo), gp.stack.hi-gp.stack.lo)
-diff --git a/src/runtime/signal_unix.go b/src/runtime/signal_unix.go
-index bb8edae..ed1cec5 100644
---- a/src/runtime/signal_unix.go
-+++ b/src/runtime/signal_unix.go
-@@ -1442,8 +1442,8 @@
- 	stsp := uintptr(unsafe.Pointer(st.ss_sp))
- 	gp.m.gsignal.stack.lo = stsp
- 	gp.m.gsignal.stack.hi = stsp + st.ss_size
--	gp.m.gsignal.stackguard0 = stsp + stackGuard
--	gp.m.gsignal.stackguard1 = stsp + stackGuard
-+	gp.m.gsignal.stackguard0 = stsp + stackGuardSize
-+	gp.m.gsignal.stackguard1 = stsp + stackGuardSize
+diff --git a/src/runtime/runtime1.go b/src/runtime/runtime1.go
+index 93eb698..1dbff79 100644
+--- a/src/runtime/runtime1.go
++++ b/src/runtime/runtime1.go
+@@ -285,7 +285,7 @@
+ 
+ 	testAtomic64()
+ 
+-	if fixedStack != round2(fixedStack) {
++	if fixedStack != uint32(round2(int32(fixedStack))) {
+ 		throw("FixedStack is not power-of-2")
+ 	}
  }
- 
- // restoreGsignalStack restores the gsignal stack to the value it had
-diff --git a/src/runtime/signal_windows.go b/src/runtime/signal_windows.go
-index c8e6bb3..746df67 100644
---- a/src/runtime/signal_windows.go
-+++ b/src/runtime/signal_windows.go
-@@ -336,7 +336,7 @@
- 	// g0 stack bounds so we have room to print the traceback. If
- 	// this somehow overflows the stack, the OS will trap it.
- 	g0.stack.lo = 0
--	g0.stackguard0 = g0.stack.lo + stackGuard
-+	g0.stackguard0 = g0.stack.lo + stackGuardSize
- 	g0.stackguard1 = g0.stackguard0
- 
- 	print("Exception ", hex(info.ExceptionCode), " ", hex(info.ExceptionInformation[0]), " ", hex(info.ExceptionInformation[1]), " ", hex(r.PC()), "\n")
 diff --git a/src/runtime/signal_windows_test.go b/src/runtime/signal_windows_test.go
-index 96e4748..6316719 100644
+index 96e4748..7beaa1dd 100644
 --- a/src/runtime/signal_windows_test.go
 +++ b/src/runtime/signal_windows_test.go
 @@ -9,12 +9,15 @@
@@ -467,7 +399,7 @@ index 96e4748..6316719 100644
  )
  
  func TestVectoredHandlerExceptionInNonGoThread(t *testing.T) {
-@@ -311,3 +314,232 @@
+@@ -311,3 +314,199 @@
  		t.Fatalf("failed: %s\n%s", err, out)
  	}
  }
@@ -485,8 +417,7 @@ index 96e4748..6316719 100644
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	// Ask the kernel the same question osinit asked, with the same errno
-+	// handling (see exceptionStackReserve).
++	// Same query and error handling as exceptionStackReserve.
 +	contextSize := func(flags uintptr) (n uint32, errno syscall.Errno) {
 +		_, _, e := initializeContext.Call(0, flags, 0, uintptr(unsafe.Pointer(&n)))
 +		if errno = e.(syscall.Errno); errno != runtime.ErrorInsufficientBuffer {
@@ -497,39 +428,39 @@ index 96e4748..6316719 100644
 +	flags := uintptr(runtime.ContextAllXState)
 +	n, errno := contextSize(flags)
 +	switch {
-+	case errno == 0:
-+	case errno == runtime.ErrorNotSupported,
-+		errno == runtime.ErrorInvalidParameter && runtime.GOARCH == "arm64":
++	case errno == runtime.ErrorInvalidParameter && runtime.GOARCH == "arm64":
++		fallthrough
++	case errno == runtime.ErrorNotSupported:
 +		flags = runtime.ContextAll
 +		n, errno = contextSize(flags)
 +	}
 +	if errno != 0 {
 +		t.Fatalf("InitializeContext(%#x): %v", flags, errno)
 +	}
-+	exceptionRecord := uintptr(152) // EXCEPTION_RECORD on amd64 and arm64
++	exceptionRecord := uintptr(152)
 +	if runtime.GOARCH == "386" {
 +		exceptionRecord = 80
 +	}
-+	reserve := runtime.StackSystemReserve()
-+	t.Logf("InitializeContext(%#x) = %d bytes; reserve = %d, guard = %d, minimum stack = %d",
-+		flags, n, reserve, runtime.StackGuardSize(), runtime.StackMinAlloc())
-+	if reserve < uintptr(n)+exceptionRecord {
-+		t.Errorf("stack reserve %d cannot hold a %d-byte CONTEXT plus a %d-byte EXCEPTION_RECORD", reserve, n, exceptionRecord)
++	system, guard, fixed := runtime.StackSystem(), runtime.StackGuard(), runtime.FixedStack()
++	t.Logf("InitializeContext(%#x) = %d bytes; stackSystem = %d, stackGuard = %d, fixedStack = %d",
++		flags, n, system, guard, fixed)
++	if system < uintptr(n)+exceptionRecord {
++		t.Errorf("stackSystem %d cannot hold a %d-byte CONTEXT and a %d-byte EXCEPTION_RECORD", system, n, exceptionRecord)
 +	}
-+	if runtime.StackGuardSize() < reserve {
-+		t.Errorf("stack guard %d is below the reserve %d", runtime.StackGuardSize(), reserve)
++	if system < 4096 {
++		t.Errorf("stackSystem %d is below the 4096-byte floor", system)
 +	}
-+	if min := runtime.StackMinAlloc(); min <= runtime.StackGuardSize() {
-+		t.Errorf("minimum stack %d leaves no room above the guard %d", min, runtime.StackGuardSize())
++	if guard < system {
++		t.Errorf("stackGuard %d is below stackSystem %d", guard, system)
++	}
++	if fixed <= guard {
++		t.Errorf("fixedStack %d is not above stackGuard %d", fixed, guard)
 +	}
 +}
 +
-+// TestExceptionAfterStackGrowShrink exercises a real, recovered hardware
-+// fault on a goroutine whose stack grew deep and was then shrunk by the
-+// garbage collector, on whatever OS exception reserve this host actually
-+// has. The work runs in a re-executed copy of the test binary, because a
-+// reserve that turns out to be too small crashes the process (see
-+// signal_windows.go's dispatch-below-stack-bottom throw). See issue 81238.
++// TestExceptionAfterStackGrowShrink recovers a hardware fault on a goroutine
++// whose stack the GC has just shrunk, with this host's stackSystem. It runs
++// in a subprocess because too small a reserve crashes the process.
 +func TestExceptionAfterStackGrowShrink(t *testing.T) {
 +	if os.Getenv("TEST_EXCEPTION_AFTER_STACK_GROW_SHRINK") != "1" {
 +		runSelfInSubprocess(t, "TestExceptionAfterStackGrowShrink", "TEST_EXCEPTION_AFTER_STACK_GROW_SHRINK")
@@ -548,10 +479,8 @@ index 96e4748..6316719 100644
 +	}
 +}
 +
-+// stackSizes records a goroutine's stack allocation before it parks and
-+// right after it resumes, so a test can tell whether the GC actually
-+// shrank the stack in between. Without that check, both subprocess tests
-+// would pass vacuously if shrinking never happened.
++// stackSizes holds a goroutine's stack size when it parks and when it
++// resumes, so a test can fail if the GC did not shrink the stack.
 +type stackSizes struct {
 +	parked, resumed uintptr
 +}
@@ -564,31 +493,22 @@ index 96e4748..6316719 100644
 +	}
 +}
 +
-+// TestExceptionReserveSurvivesShrink is TestExceptionAfterStackGrowShrink's
-+// counterpart that exercises the shrink-time accounting directly, so the
-+// coverage does not depend on the builder's CPU having AMX or another large
-+// XSTATE area: it forces an OS reserve, then checks that shrinkstack never
-+// leaves less than that reserve below SP. It also runs in a re-executed
-+// copy of the test binary, since the forced reserve is irreversible for
-+// the life of the process.
++// TestExceptionReserveSurvivesShrink checks that shrinkstack leaves at least
++// stackSystem below SP, with stackSystem forced large so that the test does
++// not depend on the CPU. It runs in a subprocess because the change is
++// permanent.
 +func TestExceptionReserveSurvivesShrink(t *testing.T) {
 +	if os.Getenv("TEST_EXCEPTION_RESERVE_SURVIVES_SHRINK") != "1" {
 +		runSelfInSubprocess(t, "TestExceptionReserveSurvivesShrink", "TEST_EXCEPTION_RESERVE_SURVIVES_SHRINK")
 +		return
 +	}
-+	// 30000 rather than a round number: stackMinAlloc rounds stackMin+
-+	// reserve up to the next power of two, so a reserve that is itself
-+	// close to a power of two gives the floor far more slack than the
-+	// reserve alone needs and never lets a stack get close enough to
-+	// shrinkstack's limits to exercise the bug. This value keeps them
-+	// close, the way the real AMX figures in issue 81238 happen to.
++	// Halving the parked stack from 64 KiB to 32 KiB would leave less
++	// than this below SP.
 +	const reserve = 30000
-+	runtime.SetStackSystemReserve(reserve)
++	runtime.SetStackSystem(reserve)
 +
-+	// Grow well past any stack size this is likely to end up at, then
-+	// return to a point 7 frames deep (about 8 KiB live), so the
-+	// allocation is far larger than its live content and a shrink is
-+	// attempted, the same shape as issue 81238's shrink example.
++	// Grow deep, then park 7 frames (about 8 KiB) down, so the stack is
++	// much larger than what is live and the GC tries to shrink it.
 +	const deepTo = 80
 +	const parkAt = 6
 +	var headroom uintptr
@@ -602,8 +522,8 @@ index 96e4748..6316719 100644
 +	}
 +}
 +
-+// runSelfInSubprocess re-executes the test binary to run just test, with
-+// env set to 1, and fails if that run does.
++// runSelfInSubprocess runs test in a new copy of the test binary with env
++// set to 1, and fails if that run fails.
 +func runSelfInSubprocess(t *testing.T, test, env string) {
 +	t.Helper()
 +	cmd := testenv.CleanCmdEnv(testenv.Command(t, testenv.Executable(t), "-test.run=^"+test+"$", "-test.v"))
@@ -614,12 +534,9 @@ index 96e4748..6316719 100644
 +	}
 +}
 +
-+// runParkedUnderGC runs goroutine on its own goroutine, waits for it to
-+// report (via the ready channel it's given) that it has parked, then gives
-+// the GC repeated chances to scan and shrink its stack before closing
-+// resume and waiting for it to finish. Waiting for ready first matters:
-+// without it, the GC loop could run and return before the new goroutine
-+// has even started, scanning nothing worth shrinking.
++// runParkedUnderGC runs goroutine, waits until it has parked, runs the GC
++// several times so that it can shrink the parked stack, then resumes it
++// and waits for it to finish.
 +func runParkedUnderGC(goroutine func(ready chan<- struct{}, resume <-chan struct{})) {
 +	ready := make(chan struct{})
 +	resume := make(chan struct{})
@@ -636,22 +553,11 @@ index 96e4748..6316719 100644
 +	<-done
 +}
 +
-+// growDeepReturnToParkPoint recurses down to deepTo, growing the stack
-+// allocation, then unwinds back up to parkAt and blocks there on resume.
-+// Frames parkAt+1..deepTo have already returned by the time it blocks, but
-+// frames 0..parkAt are still live below the blocked call, so this leaves a
-+// controlled, nonzero amount of live stack (about parkAt KiB) inside a
-+// stack allocation sized for the much deeper descent.
-+//
-+// *headroom is filled in with the distance from SP to the stack's bottom
-+// immediately on resume, by calling the nosplit runtime.StackHeadroom
-+// directly rather than through another function: calling anything else
-+// first (even a tiny closure) would pass through that function's own
-+// entry stack check, which would grow the stack back if it turned out to
-+// be undersized and silently repair exactly the bug this measures. That
-+// is the scenario from issue 81238: a goroutine resuming at a faulting
-+// instruction without first encountering a stack check. The stack sizes
-+// around the park are recorded the same way, for the same reason.
++// growDeepReturnToParkPoint recurses to depth deepTo, returns to depth
++// parkAt and parks there, leaving about parkAt KiB live in a much larger
++// stack. On resume it records the headroom below SP before calling anything
++// with a stack check, since that check would grow an undersized stack and
++// hide the bug.
 +//
 +//go:noinline
 +func growDeepReturnToParkPoint(cur, deepTo, parkAt int, ballast [1024]byte, ready chan<- struct{}, resume <-chan struct{}, headroom *uintptr, sizes *stackSizes) {
@@ -667,15 +573,8 @@ index 96e4748..6316719 100644
 +	}
 +}
 +
-+// faultAfterParkPoint is growDeepReturnToParkPoint's counterpart for a real
-+// hardware fault instead of a headroom measurement: debug.SetPanicOnFault
-+// and the deferred recover are both armed before blocking, so the only
-+// things that run between resume unblocking and the fault are the nosplit
-+// stack size read and the faulting read itself, inline, with nothing else
-+// entered in between. Calling a separate probe function after resume would
-+// have the problem described at growDeepReturnToParkPoint: its entry check
-+// would run first and could repair an undersized stack before the fault
-+// had the chance to land.
++// faultAfterParkPoint is like growDeepReturnToParkPoint, but on resume it
++// takes a hardware fault inline, before any stack check, and recovers it.
 +//
 +//go:noinline
 +//go:nocheckptr
@@ -701,98 +600,132 @@ index 96e4748..6316719 100644
 +	return faulted
 +}
 diff --git a/src/runtime/stack.go b/src/runtime/stack.go
-index 097b207..0d3c6dc 100644
+index 2d5b87c..aefccff6 100644
 --- a/src/runtime/stack.go
 +++ b/src/runtime/stack.go
-@@ -102,6 +102,51 @@
- 	stackGuard = stackNosplit + stackSystem + abi.StackSmall
- )
+@@ -68,40 +68,63 @@
+ */
  
-+// The OS reserve below every goroutine stack, the stack guard distance and
-+// the minimum stack allocation, in force.
-+//
-+// They start at the compile-time floors (stackSystem, stackGuard and
-+// fixedStack) and may be raised once, before any goroutine stack is
-+// allocated, by setStackSystemReserve: some systems need more room below a
-+// goroutine's stack than stackSystem grants, and how much is only known at
-+// run time. Windows is one: the kernel dispatches every exception on the
-+// faulting goroutine's own stack, pushing a CONTEXT whose size depends on
-+// the CPU's extended register state (see exceptionStackReserve in
-+// os_windows.go).
-+//
-+// The compile-time stackGuard still applies in two places. The assembly
-+// that bootstraps g0 (rt0_go and the thread entry points) sets its guard
-+// from const_stackGuard before mstart0 and minit replace it with
-+// stackGuardSize, so no architecture's assembly changes for a Windows-only
-+// need. And the linker's nosplit check assumes only the floor, which stays
-+// valid because stackGuardSize never falls below it.
-+var (
-+	stackSystemReserve uintptr = stackSystem
-+	stackGuardSize     uintptr = stackGuard
-+	stackMinAlloc      uint32  = fixedStack
+ const (
+-	// stackSystem is a number of additional bytes to add
+-	// to each stack below the usual guard area for OS-specific
+-	// purposes like signal handling. Used on Windows, Plan 9,
+-	// and iOS because they do not use a separate stack.
+-	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
++	// stackSystemStatic is the part of stackSystem known at compile time.
++	// On Windows it is a floor: osinit may raise stackSystem above it.
++	stackSystemStatic = goos.IsWindows*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
+ 
+ 	// The minimum size of stack used by Go code
+ 	stackMin = 2048
+ 
+-	// The minimum stack size to allocate.
++	// The initial fixedStack.
+ 	// The hackery here rounds fixedStack0 up to a power of 2.
+-	fixedStack0 = stackMin + stackSystem
++	fixedStack0 = stackMin + stackSystemStatic
+ 	fixedStack1 = fixedStack0 - 1
+ 	fixedStack2 = fixedStack1 | (fixedStack1 >> 1)
+ 	fixedStack3 = fixedStack2 | (fixedStack2 >> 2)
+ 	fixedStack4 = fixedStack3 | (fixedStack3 >> 4)
+ 	fixedStack5 = fixedStack4 | (fixedStack4 >> 8)
+ 	fixedStack6 = fixedStack5 | (fixedStack5 >> 16)
+-	fixedStack  = fixedStack6 + 1
+ 
+ 	// stackNosplit is the maximum number of bytes that a chain of NOSPLIT
+ 	// functions can use.
+ 	// This arithmetic must match that in cmd/internal/objabi/stack.go:StackNosplit.
+ 	stackNosplit = abi.StackNosplitBase * sys.StackGuardMultiplier
+ 
++	// stackGuardStatic is stackGuard for stackSystemStatic. Assembly that
++	// sets up g0 uses it until mstart0 or minit sets the guard.
++	stackGuardStatic = stackNosplit + stackSystemStatic + abi.StackSmall
 +)
 +
-+// setStackSystemReserve raises the per-stack OS reserve to n bytes, and with
-+// it the stack guard distance and the minimum stack allocation. It must be
-+// called from osinit, before the first goroutine stack is allocated, and
-+// only raises. Later calls are test-only: they rely on every reader
-+// re-deriving its value from the new ones (the next execute resets each
-+// goroutine's guard, gfget drops cached stacks of the old size, and the
-+// prologue check grows a stack that is now undersized), and on the new
-+// reserve being harmless for stacks allocated under the old one.
-+func setStackSystemReserve(n uintptr) {
-+	n = alignUp(n, 16)
-+	if n <= stackSystemReserve {
-+		return
-+	}
-+	stackSystemReserve = n
-+	stackGuardSize = stackNosplit + n + abi.StackSmall
-+	// Same shape as fixedStack: the smallest power of two that holds the
-+	// reserve plus stackMin bytes of Go frames.
-+	stackMinAlloc = uint32(round2(int32(stackMin + n)))
-+	startingStackSize = stackMinAlloc
++var (
++	// stackSystem is a number of additional bytes to add
++	// to each stack below the usual guard area for OS-specific
++	// purposes like signal handling. Used on Windows, Plan 9,
++	// and iOS because they do not use a separate stack.
++	// On Windows, osinit sets it.
++	stackSystem uintptr = stackSystemStatic
++
++	// The minimum stack size to allocate: stackMin + stackSystem,
++	// rounded up to a power of 2.
++	fixedStack uint32 = fixedStack6 + 1
++
+ 	// The stack guard is a pointer this many bytes above the
+ 	// bottom of the stack.
+ 	//
+ 	// The guard leaves enough room for a stackNosplit chain of NOSPLIT calls
+ 	// plus one stackSmall frame plus stackSystem bytes for the OS.
+ 	// This arithmetic must match that in cmd/internal/objabi/stack.go:StackLimit.
+-	stackGuard = stackNosplit + stackSystem + abi.StackSmall
++	stackGuard uintptr = stackGuardStatic
+ )
+ 
++// setStackSystem sets stackSystem, and stackGuard and fixedStack with it.
++// It must be called before any goroutine stack is allocated.
++func setStackSystem(n uintptr) {
++	stackSystem = n
++	stackGuard = stackNosplit + n + abi.StackSmall
++	fixedStack = uint32(round2(int32(stackMin + n)))
++	startingStackSize = fixedStack
 +}
 +
  const (
  	// stackDebug == 0: no logging
  	//            == 1: logging of per-stack operations
-@@ -996,7 +1041,7 @@
- 
- 	// Swap out old stack for new one
- 	gp.stack = new
--	gp.stackguard0 = new.lo + stackGuard // NOTE: might clobber a preempt request
-+	gp.stackguard0 = new.lo + stackGuardSize // NOTE: might clobber a preempt request
- 	gp.sched.sp = new.hi - used
- 	gp.stktopsp += adjinfo.delta
- 
-@@ -1124,7 +1169,7 @@
- 		if !canPreemptM(thisg.m) {
- 			// Let the goroutine keep running for now.
- 			// gp->preempt is set, so it will be preempted next time.
--			gp.stackguard0 = gp.stack.lo + stackGuard
-+			gp.stackguard0 = gp.stack.lo + stackGuardSize
- 			gogo(&gp.sched) // never return
+@@ -208,7 +231,7 @@
+ 			throw("bad manualFreeList")
  		}
+ 		osStackAlloc(s)
+-		s.elemsize = fixedStack << order
++		s.elemsize = uintptr(fixedStack) << order
+ 		for i := uintptr(0); i < _StackCacheSize; i += s.elemsize {
+ 			x := gclinkptr(s.base() + i)
+ 			if valgrindenabled {
+@@ -290,7 +313,7 @@
+ 		x := stackpoolalloc(order)
+ 		x.ptr().next = list
+ 		list = x
+-		size += fixedStack << order
++		size += uintptr(fixedStack) << order
  	}
-@@ -1183,7 +1228,7 @@
- 	// recheck the bounds on return.)
- 	if f := findfunc(gp.sched.pc); f.valid() {
- 		max := uintptr(funcMaxSPDelta(f))
--		needed := max + stackGuard
-+		needed := max + stackGuardSize
- 		used := gp.stack.hi - gp.sched.sp
- 		for newsize-used < needed {
- 			newsize *= 2
-@@ -1314,7 +1359,7 @@
+ 	unlock(&stackpool[order].item.mu)
+ 	c.stackcache[order].list = list
+@@ -309,7 +332,7 @@
+ 		y := x.ptr().next
+ 		stackpoolfree(x, order)
+ 		x = y
+-		size -= fixedStack << order
++		size -= uintptr(fixedStack) << order
+ 	}
+ 	unlock(&stackpool[order].item.mu)
+ 	c.stackcache[order].list = x
+@@ -498,10 +521,10 @@
+ 	if valgrindenabled {
+ 		valgrindFree(v)
+ 	}
+-	if n < fixedStack<<_NumStackOrders && n < _StackCacheSize {
++	if n < uintptr(fixedStack)<<_NumStackOrders && n < _StackCacheSize {
+ 		order := uint8(0)
+ 		n2 := n
+-		for n2 > fixedStack {
++		for n2 > uintptr(fixedStack) {
+ 			order++
+ 			n2 >>= 1
+ 		}
+@@ -1339,7 +1362,7 @@
  	newsize := oldsize / 2
  	// Don't shrink the allocation below the minimum-sized stack
  	// allocation.
 -	if newsize < fixedStack {
-+	if newsize < uintptr(stackMinAlloc) {
++	if newsize < uintptr(fixedStack) {
  		return
  	}
  	// Compute how much of the stack is currently in use and only
-@@ -1323,7 +1368,16 @@
+@@ -1348,7 +1371,13 @@
  	// down to the SP plus the stack guard space that ensures
  	// there's room for nosplit functions.
  	avail := gp.stack.hi - gp.stack.lo
@@ -801,44 +734,101 @@ index 097b207..0d3c6dc 100644
 +	if used+stackNosplit >= avail/4 {
 +		return
 +	}
-+	// The OS reserve must also still fit below the live frames on the
-+	// smaller stack. stackMinAlloc only guarantees that for a nearly empty
-+	// stack; a goroutine shrunk with more live frames than that could
-+	// resume with less headroom than the reserve promises and take an
-+	// exception before its next stack check. See #81238.
-+	if newsize-used < stackNosplit+stackSystemReserve {
++	// The OS may also write stackSystem bytes below SP before the
++	// goroutine's next stack check. See issue 81238.
++	if newsize-used < stackNosplit+stackSystem {
  		return
  	}
  
-@@ -1413,7 +1467,7 @@
- }
- 
- // startingStackSize is the amount of stack that new goroutines start with.
--// It is a power of 2, and between fixedStack and maxstacksize, inclusive.
-+// It is a power of 2, and between stackMinAlloc and maxstacksize, inclusive.
+@@ -1441,7 +1470,7 @@
+ // It is a power of 2, and between fixedStack and maxstacksize, inclusive.
  // startingStackSize is updated every GC by tracking the average size of
  // stacks scanned during the GC.
- var startingStackSize uint32 = fixedStack
-@@ -1442,17 +1496,17 @@
- 		p.scannedStacks = 0
- 	}
- 	if scannedStacks == 0 {
--		startingStackSize = fixedStack
-+		startingStackSize = stackMinAlloc
+-var startingStackSize uint32 = fixedStack
++var startingStackSize uint32 = fixedStack6 + 1
+ 
+ func gcComputeStartingStackSize() {
+ 	if debug.adaptivestackstart == 0 {
+@@ -1470,14 +1499,14 @@
+ 		startingStackSize = fixedStack
  		return
  	}
 -	avg := scannedStackSize/scannedStacks + stackGuard
--	// Note: we add stackGuard to ensure that a goroutine that
-+	avg := scannedStackSize/scannedStacks + uint64(stackGuardSize)
-+	// Note: we add stackGuardSize to ensure that a goroutine that
++	avg := scannedStackSize/scannedStacks + uint64(stackGuard)
+ 	// Note: we add stackGuard to ensure that a goroutine that
  	// uses the average space will not trigger a growth.
  	if avg > uint64(maxstacksize) {
  		avg = uint64(maxstacksize)
  	}
 -	if avg < fixedStack {
 -		avg = fixedStack
-+	if avg < uint64(stackMinAlloc) {
-+		avg = uint64(stackMinAlloc)
++	if avg < uint64(fixedStack) {
++		avg = uint64(fixedStack)
  	}
  	// Note: maxstacksize fits in 30 bits, so avg also does.
  	startingStackSize = uint32(round2(int32(avg)))
+diff --git a/src/runtime/sys_aix_ppc64.s b/src/runtime/sys_aix_ppc64.s
+index 5825702..cbe0de2 100644
+--- a/src/runtime/sys_aix_ppc64.s
++++ b/src/runtime/sys_aix_ppc64.s
+@@ -224,7 +224,7 @@
+ 	MOVD	R4, R3
+ 	SUB	$(const_threadStackSize), R3		// stack size
+ 	MOVD	R3, (g_stack+stack_lo)(g)
+-	ADD	$const_stackGuard, R3
++	ADD	$const_stackGuardStatic, R3
+ 	MOVD	R3, g_stackguard0(g)
+ 	MOVD	R3, g_stackguard1(g)
+ 
+diff --git a/src/runtime/sys_solaris_amd64.s b/src/runtime/sys_solaris_amd64.s
+index 9235cad..70cbbd5 100644
+--- a/src/runtime/sys_solaris_amd64.s
++++ b/src/runtime/sys_solaris_amd64.s
+@@ -105,7 +105,7 @@
+ 	MOVQ	AX, (g_stack+stack_hi)(DX)
+ 	SUBQ	$(0x100000), AX		// stack size
+ 	MOVQ	AX, (g_stack+stack_lo)(DX)
+-	ADDQ	$const_stackGuard, AX
++	ADDQ	$const_stackGuardStatic, AX
+ 	MOVQ	AX, g_stackguard0(DX)
+ 	MOVQ	AX, g_stackguard1(DX)
+ 
+diff --git a/src/runtime/sys_windows_386.s b/src/runtime/sys_windows_386.s
+index 0f1fa62..84687fa 100644
+--- a/src/runtime/sys_windows_386.s
++++ b/src/runtime/sys_windows_386.s
+@@ -136,7 +136,7 @@
+ 	MOVL	AX, (g_stack+stack_hi)(DX)
+ 	SUBL	$(64*1024), AX		// initial stack size (adjusted later)
+ 	MOVL	AX, (g_stack+stack_lo)(DX)
+-	ADDL	$const_stackGuard, AX
++	ADDL	$const_stackGuardStatic, AX
+ 	MOVL	AX, g_stackguard0(DX)
+ 	MOVL	AX, g_stackguard1(DX)
+ 
+diff --git a/src/runtime/sys_windows_amd64.s b/src/runtime/sys_windows_amd64.s
+index 7092c60..e2979d4 100644
+--- a/src/runtime/sys_windows_amd64.s
++++ b/src/runtime/sys_windows_amd64.s
+@@ -176,7 +176,7 @@
+ 	MOVQ	AX, (g_stack+stack_hi)(DX)
+ 	SUBQ	$(64*1024), AX		// initial stack size (adjusted later)
+ 	MOVQ	AX, (g_stack+stack_lo)(DX)
+-	ADDQ	$const_stackGuard, AX
++	ADDQ	$const_stackGuardStatic, AX
+ 	MOVQ	AX, g_stackguard0(DX)
+ 	MOVQ	AX, g_stackguard1(DX)
+ 
+diff --git a/src/runtime/traceallocfree.go b/src/runtime/traceallocfree.go
+index b1b6c63..50e8564 100644
+--- a/src/runtime/traceallocfree.go
++++ b/src/runtime/traceallocfree.go
+@@ -152,7 +152,7 @@
+ 
+ // traceGoroutineStackID creates a trace ID for the goroutine stack from its base address.
+ func traceGoroutineStackID(base uintptr) traceArg {
+-	return traceArg(uint64(base)-trace.minPageHeapAddr) / fixedStack
++	return traceArg(uint64(base)-trace.minPageHeapAddr) / traceArg(fixedStack)
+ }
+ 
+ // traceCompressStackSize assumes size is a power of 2 and returns log2(size).
