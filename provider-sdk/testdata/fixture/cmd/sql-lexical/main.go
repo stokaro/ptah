@@ -4,7 +4,11 @@
 // of a PostgreSQL-family engine: escape strings, continued and Unicode
 // strings and nested block comments. With FIXTURE_LEXICAL=none it declares
 // the same query dialect without the rules, as a provider of contract 25.33
-// does.
+// does. With FIXTURE_LEXICAL=clickhouse it states a ClickHouse-family
+// engine's rules, backslash escapes and heredoc dollar tags, under
+// query.lexical-dollars of contract 26.1, and with
+// FIXTURE_LEXICAL=dollar-parameters a PostgreSQL-family engine's rules with a
+// $1 that ends with its digits.
 package main
 
 import (
@@ -45,10 +49,28 @@ func description() *protocol.Description {
 	engine.Features = append(engine.Features, provider.LocksFeature)
 	engine.SqlSchema = &protocol.SQLSchemaDeclaration{Mode: protocol.SQLSchemaDeclaration_FRAGMENTS}
 	engine.QueryDialect = data.QueryDialect()
-	if os.Getenv("FIXTURE_LEXICAL") != "none" {
-		description.Features = append(description.Features, provider.QueryLexicalFeature)
-		engine.Features = append(engine.Features, provider.QueryLexicalFeature)
-		engine.QueryDialect.Lexical = &protocol.QueryLexical{EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true}
+	lexical, stated := lexicalRules[os.Getenv("FIXTURE_LEXICAL")]
+	if !stated {
+		lexical = lexicalRules["postgres"]
+	}
+	if lexical == nil {
+		return description
+	}
+	description.Features = append(description.Features, provider.QueryLexicalFeature)
+	engine.Features = append(engine.Features, provider.QueryLexicalFeature)
+	engine.QueryDialect.Lexical = lexical
+	if lexical.GetHeredocDollarTags() || lexical.GetDollarParameters() {
+		description.Features = append(description.Features, provider.QueryLexicalDollarsFeature)
+		engine.Features = append(engine.Features, provider.QueryLexicalDollarsFeature)
 	}
 	return description
+}
+
+// lexicalRules are the rules each FIXTURE_LEXICAL value states; any other
+// value states the PostgreSQL family's.
+var lexicalRules = map[string]*protocol.QueryLexical{
+	"none":              nil,
+	"postgres":          {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
+	"clickhouse":        {BackslashEscapes: true, HeredocDollarTags: true},
+	"dollar-parameters": {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true, DollarParameters: true},
 }

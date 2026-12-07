@@ -87,6 +87,8 @@ func lexicalRules(declared *protocol.QueryLexical) descriptor.Lexical {
 		ExecutableComments:    descriptor.ExecutableComments(declared.GetExecutableComments()),
 		BracketIdentifiers:    declared.GetBracketIdentifiers(),
 		HashNames:             declared.GetHashNames(),
+		HeredocDollarTags:     declared.GetHeredocDollarTags(),
+		DollarParameters:      declared.GetDollarParameters(),
 	}
 }
 
