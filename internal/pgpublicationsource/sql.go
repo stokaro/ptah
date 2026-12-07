@@ -102,11 +102,13 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 // statementTokens is a claimed statement as the frontend's lexer reads it for
 // the document's target, positioned against the document.
 type statementTokens struct {
-	lexing lexer.Options
-	offset int
-	end    int
-	tokens []lexer.Token
-	pos    int
+	target    string
+	lexing    lexer.Options
+	offset    int
+	end       int
+	selection sqlext.Selection
+	tokens    []lexer.Token
+	pos       int
 }
 
 func newStatementTokens(target string, claim sqlext.Claim) *statementTokens {
@@ -115,7 +117,7 @@ func newStatementTokens(target string, claim sqlext.Claim) *statementTokens {
 		options = lexer.Options{BackslashEscapes: true}
 	}
 	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	tokens := &statementTokens{lexing: options, offset: claim.Offset, end: len(claim.Text)}
+	tokens := &statementTokens{target: target, lexing: options, offset: claim.Offset, end: len(claim.Text), selection: claim.Selection}
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
 		switch token.Type {
 		case lexer.TokenWhitespace, lexer.TokenComment:
@@ -175,14 +177,30 @@ func (t *statementTokens) name(what string) (string, error) {
 	}
 }
 
-// table reads a table name, qualified by its schema or not.
+// table reads a table name, qualified by its schema or not. A name of one
+// part names a table of the schema the document selected before the
+// statement, and is refused after a selection the reader cannot follow.
+//
+// Measured on PostgreSQL 19 with psql: after `SET search_path TO app`,
+// `CREATE PUBLICATION pub FOR TABLE t` publishes app.t.
 func (t *statementTokens) table() (pgpublication.Member, error) {
+	start := t.offset + t.current().Start
 	first, err := t.name("table name")
 	if err != nil {
 		return pgpublication.Member{}, err
 	}
 	if !t.operator(".") {
-		return pgpublication.Member{Table: first}, nil
+		if t.selection.Refusal != nil {
+			return pgpublication.Member{}, ptaherr.At(start, t.selection.Refusal)
+		}
+		if t.selection.Written == "" {
+			return pgpublication.Member{Table: first}, nil
+		}
+		schema, err := newStatementTokens(t.target, sqlext.Claim{Text: t.selection.Written, Offset: start}).name("selected schema")
+		if err != nil {
+			return pgpublication.Member{}, err
+		}
+		return pgpublication.Member{Schema: schema, Table: first}, nil
 	}
 	t.pos++
 	second, err := t.name("table name")

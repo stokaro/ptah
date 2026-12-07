@@ -174,6 +174,29 @@ type Claim struct {
 	// owner that records where a span stands, rather than refusing it, reads
 	// it here.
 	Written Position
+	// Selection is the schema the document selected where the span stands.
+	// An owner reads a name of one part in the span as a name in that
+	// schema, and refuses one with Selection.Refusal, as the reader of the
+	// document does for the names it reads itself.
+	Selection Selection
+}
+
+// Selection is the schema a document selected for the names of one part
+// after the statement that selected it: a SET search_path on a target that
+// follows the path, or a USE on a target whose USE selects a database.
+type Selection struct {
+	// Written is the selected schema as the document spells it, such as app
+	// or "App". An owner reads it as it reads a schema name in its own span,
+	// with the same case folding and unquoting. It is empty where the
+	// document selected no schema, and a name of one part then names an
+	// object of the target's default schema.
+	Written string
+	// Refusal refuses a name of one part after a selection the reader
+	// cannot follow, such as a search path of two schemas, and names the
+	// statement that made it. It wraps
+	// [ptah.run/core/ptaherr.ErrUnsupportedFeature]. It is nil otherwise,
+	// and Written is empty where it is set.
+	Refusal error
 }
 
 // Position is a place in a document as its author wrote it: the byte offset,
