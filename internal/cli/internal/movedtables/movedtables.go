@@ -21,8 +21,9 @@ import (
 const FlagName = "recreate-moved-tables"
 
 const usage = "Plan a table declared in another schema than the one the database holds it in, under the same name, " +
-	"as a drop of the held table and a creation of the declared one. The rows of the dropped table are lost; without " +
-	"the flag the plan is refused and names the statement that moves the table"
+	"or a table or column declared in another case, as a drop of the held object and a creation of the declared one. " +
+	"The rows or values of the dropped object are lost; without the flag the plan is refused and names the statement " +
+	"that moves or renames the object"
 
 // Register adds the flag to cmd, with no environment binding.
 func Register(cmd *cobra.Command) {

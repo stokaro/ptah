@@ -3373,8 +3373,11 @@ gate. Reconciliation is deliberately conservative:
 - A SQL file's `CONSTRAINT <name> CHECK`, as `pg_dump` writes it, keeps the
   name: the creation writes it, and another name in the catalog plans the
   drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check` is
-  the name the server assigns and reads as none. HCL and Go annotations have
-  no spelling for the name, so converting such a domain to either is refused.
+  the name the server assigns and reads as none. A read of the database keeps
+  the name too, so a down migration that creates the domain again writes it.
+  HCL and Go annotations have no spelling for the name, so converting a domain
+  that carries one to either is refused; the server's own name is left out of
+  both, since the server gives it again.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
   PostgreSQL refuses the drop while a column uses the domain. A domain's

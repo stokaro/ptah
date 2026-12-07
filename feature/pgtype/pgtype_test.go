@@ -155,6 +155,34 @@ func TestRepresentations_RoundTrip(t *testing.T) {
 	c.Assert(composite, qt.DeepEquals, &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "int"}}})
 }
 
+// TestObservedDomain_DesiredKeepsTheCheckName pins that the declaration a
+// read converts back to names a domain's one CHECK as the catalog does, so a
+// down migration that creates the domain again keeps the name. Several CHECKs
+// and a read that could not enumerate them name none.
+func TestObservedDomain_DesiredKeepsTheCheckName(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		observed *pgtype.ObservedDomain
+		want     string
+	}{
+		{name: "one named CHECK", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)",
+			Checks: []pgtype.DomainCheck{{Name: "positive", Expression: "(VALUE > 0)"}}}, want: "positive"},
+		{name: "the name the server gives", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)",
+			Checks: []pgtype.DomainCheck{{Name: "grade_check", Expression: "(VALUE > 0)"}}}, want: "grade_check"},
+		{name: "two CHECKs", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0) AND (VALUE < 9)",
+			Checks: []pgtype.DomainCheck{{Name: "low", Expression: "(VALUE > 0)"}, {Name: "high", Expression: "(VALUE < 9)"}}}},
+		{name: "CHECKs not enumerated", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := test.observed.Desired()
+			c.Assert(got.CheckName, qt.Equals, test.want)
+			c.Assert(got.Check, qt.Equals, test.observed.Check)
+			c.Assert(pgtype.ValidateDesiredDomain(got), qt.IsNil)
+		})
+	}
+}
+
 // TestDesiredDomain_PredictsTheServersSpelling pins that a declaration a
 // server spelled predicts the observation in that spelling, which is what the
 // catalog reports: a declaration compared with its own prediction then agrees,
