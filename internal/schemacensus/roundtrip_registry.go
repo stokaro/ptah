@@ -350,6 +350,12 @@ var roundTripGaps = []Unreached{
 		Reason:     gapFromCatalog,
 	},
 	{
+		Field:      "pgtype.DesiredDomain.CheckName",
+		Dialects:   []string{"postgres", "yugabytedb"},
+		Directions: []Direction{FromCatalog},
+		Reason:     gapFromCatalog,
+	},
+	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
 		Dialects:   []string{"sqlite"},
 		Directions: []Direction{ToCatalog},

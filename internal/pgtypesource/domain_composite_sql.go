@@ -31,6 +31,10 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 	value := &pgtype.DesiredDomain{BaseType: base}
 	seen := make(map[string]bool)
 	for t.current().Type != lexer.TokenEOF {
+		constraint, err := t.domainConstraintName(ref)
+		if err != nil {
+			return sqlext.Value{}, err
+		}
 		clause := strings.ToUpper(t.current().Value)
 		if t.keyword("NOT") {
 			clause = "NULL"
@@ -41,6 +45,9 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 		seen[clause] = true
 		if err := t.domainClause(value); err != nil {
 			return sqlext.Value{}, err
+		}
+		if clause == "CHECK" {
+			value.CheckName = constraint
 		}
 	}
 	object, err := pgtype.DesiredObject(ref, value)
@@ -73,6 +80,45 @@ func (t *rangeTokens) domainClause(value *pgtype.DesiredDomain) error {
 		return err
 	default:
 		return ptaherr.At(t.offset+t.current().Start, fmt.Errorf("unsupported domain clause %q", t.current().Value))
+	}
+}
+
+// domainConstraintName reads the optional CONSTRAINT name in front of a
+// domain clause and returns the name the declaration keeps, empty where the
+// clause names none or names the one the server assigns. A CHECK keeps its
+// name; <domain>_check, the name pg_dump writes for an unnamed one, is the
+// server's and reads as no name. NOT NULL keeps none, so a name on it is read
+// only where it is the server's, <domain>_not_null; any other is refused
+// rather than dropped. A name on NULL or DEFAULT is refused, as PostgreSQL
+// refuses it.
+//
+// Measured on PostgreSQL 19: `CREATE DOMAIN d AS int CONSTRAINT positive
+// CHECK (VALUE > 0)` stores the check as positive, an unnamed one as d_check,
+// and pg_dump writes each as `CONSTRAINT <name> CHECK ((VALUE > 0))`. An
+// unnamed NOT NULL is stored as d_not_null and dumped without a name; a named
+// one is dumped as `CONSTRAINT nn NOT NULL`.
+func (t *rangeTokens) domainConstraintName(ref objectidentity.ID) (string, error) {
+	if !t.keyword("CONSTRAINT") {
+		return "", nil
+	}
+	t.pos++
+	start := t.offset + t.current().Start
+	constraint, err := t.name("domain constraint name")
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case t.keyword("CHECK") && constraint == ref.Name.Source+"_check":
+		return "", nil
+	case t.keyword("CHECK"):
+		return constraint, nil
+	case t.keyword("NOT") && constraint == ref.Name.Source+"_not_null":
+		return "", nil
+	case t.keyword("NOT"):
+		return "", ptaherr.At(start, fmt.Errorf("domain %s: the NOT NULL constraint name %q is not represented; only %q, the name the server assigns, is read",
+			pgtype.QualifiedName(ref), constraint, ref.Name.Source+"_not_null"))
+	default:
+		return "", ptaherr.At(t.offset+t.current().Start, fmt.Errorf("expected CHECK or NOT NULL after domain constraint name %q", constraint))
 	}
 }
 

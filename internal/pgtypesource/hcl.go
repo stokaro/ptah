@@ -74,6 +74,9 @@ func typeBlock(object schemaext.Object) (hclext.EncodedBlock, error) {
 	switch value := object.Value.(type) {
 	case *pgtype.DesiredDomain:
 		block.Type = "domain"
+		if value.CheckName != "" {
+			return hclext.EncodedBlock{}, unwrittenCheckName(object.Ref, value, "HCL")
+		}
 		block.Attributes, err = domainAttributes(value)
 	case *pgtype.DesiredComposite:
 		block.Type = "composite"

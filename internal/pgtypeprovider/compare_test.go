@@ -36,6 +36,12 @@ func TestCompareTypes_LeavesWhatAgrees(t *testing.T) {
 		{name: "a CHECK in the server's spelling", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''",
 			Normalized: &pgtype.NormalizedDomain{Check: check}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check, Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: check}}}},
+		{name: "a named CHECK under its name", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled",
+			Normalized: &pgtype.NormalizedDomain{Check: check}},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check, Checks: []pgtype.DomainCheck{{Name: "filled", Expression: check}}}},
+		{name: "a named CHECK, the constraints not listed", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''",
+			CheckName: "filled", Normalized: &pgtype.NormalizedDomain{Check: check}},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check}},
 		{name: "a CHECK in the server's spelling, the constraints not listed", declaration: &pgtype.DesiredDomain{BaseType: "text",
 			Check: "VALUE <> ''", Normalized: &pgtype.NormalizedDomain{Check: check}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check}},
@@ -87,6 +93,8 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 	integer := &pgtype.DesiredDomain{BaseType: "integer"}
 	notNull := &pgtype.DesiredDomain{BaseType: "text", NotNull: true}
 	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> 'a'", Normalized: &pgtype.NormalizedDomain{Check: "(VALUE <> 'a'::text)"}}
+	renamedCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled", Normalized: &pgtype.NormalizedDomain{Check: check}}
+	renamedUnspelled := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled"}
 	sameCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", Normalized: &pgtype.NormalizedDomain{Check: check}}
 	joined := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> '' AND VALUE <> 'x'",
 		Normalized: &pgtype.NormalizedDomain{Check: twoChecks.Check}}
@@ -125,6 +133,10 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 			want: &pgtype.DomainChange{Before: text, After: notNull, Differs: []string{pgtype.DiffNotNull}}},
 		{name: "a domain's CHECK in the server's spelling", declarations: values(otherCheck), observations: values(checked),
 			want: &pgtype.DomainChange{Before: checked, After: otherCheck, Differs: []string{pgtype.DiffCheck}}},
+		{name: "a domain CHECK under another name", declarations: values(renamedCheck), observations: values(checked),
+			want: &pgtype.DomainChange{Before: checked, After: renamedCheck, Differs: []string{pgtype.DiffCheck}}},
+		{name: "a domain CHECK under another name, no server spelling", declarations: values(renamedUnspelled), observations: values(checked),
+			want: &pgtype.DomainChange{Before: checked, After: renamedUnspelled, Differs: []string{pgtype.DiffCheck}}},
 		{name: "a domain CHECK against two constraints", declarations: values(sameCheck), observations: values(twoChecks),
 			want: &pgtype.DomainChange{Before: twoChecks, After: sameCheck, Differs: []string{pgtype.DiffCheck}}},
 		{name: "a CHECK spelled as two constraints joined", declarations: values(joined), observations: values(twoChecks),

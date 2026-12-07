@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ptah.run/core/annotation"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgtype"
@@ -109,6 +110,14 @@ func annotationFields(text string) ([]pgtype.Attribute, error) {
 	return result, nil
 }
 
+// unwrittenCheckName refuses a domain whose CHECK carries a name, which the
+// format has no spelling for: writing the domain without it would drop the
+// name the declaration gives.
+func unwrittenCheckName(ref objectidentity.ID, domain *pgtype.DesiredDomain, format string) error {
+	return fmt.Errorf("%w: domain %s: a CHECK named %q has no spelling in %s; the name would be lost",
+		schemaext.ErrInvalidValue, pgtype.QualifiedName(ref), domain.CheckName, format)
+}
+
 func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective, error) {
 	if _, err := pgtype.DesiredObject(object.Ref, object.Value); err != nil {
 		return annotation.EncodedDirective{}, err
@@ -126,6 +135,9 @@ func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective,
 	switch value := object.Value.(type) {
 	case *pgtype.DesiredDomain:
 		directive, comment = domainDirective, value.Comment
+		if value.CheckName != "" {
+			return annotation.EncodedDirective{}, unwrittenCheckName(object.Ref, value, "a Go annotation")
+		}
 		appendValue("type", value.BaseType)
 		if value.NotNull {
 			appendValue("not_null", "true")

@@ -82,12 +82,14 @@ type CreateDomain struct {
 	Default     string `json:"default"`
 	DefaultExpr string `json:"default_expr"`
 	Check       string `json:"check"`
+	// CheckName names the CHECK, empty for the name the server assigns.
+	CheckName string `json:"check_name"`
 }
 
 // CreateDomainOf is the creation of the domain declared at ref.
 func CreateDomainOf(ref objectidentity.ID, domain *DesiredDomain) *CreateDomain {
 	return &CreateDomain{Target: TargetOf(ref), BaseType: domain.BaseType, NotNull: domain.NotNull, Default: domain.Default,
-		DefaultExpr: domain.DefaultExpr, Check: domain.Check}
+		DefaultExpr: domain.DefaultExpr, Check: domain.Check, CheckName: domain.CheckName}
 }
 
 // AlterDomain writes ALTER DOMAIN for the changes a surviving domain takes in
@@ -301,7 +303,11 @@ func (v *CreateDomain) Validate() error {
 	if strings.TrimSpace(v.BaseType) == "" {
 		return fmt.Errorf("%w: a domain creation names a base type", schemaext.ErrInvalidValue)
 	}
-	return validTexts("domain", "base type", v.BaseType, "default", v.Default, "default expression", v.DefaultExpr, "check", v.Check)
+	if v.CheckName != "" && v.Check == "" {
+		return fmt.Errorf("%w: a domain creation names a CHECK it does not write", schemaext.ErrInvalidValue)
+	}
+	return validTexts("domain", "base type", v.BaseType, "default", v.Default, "default expression", v.DefaultExpr, "check", v.Check,
+		"check name", v.CheckName)
 }
 
 // Validate refuses a target that is not a domain, an alteration that changes
@@ -550,8 +556,8 @@ var (
 	targetShape = schemaext.ObjectShape{Name: "type target",
 		Allowed: []string{"kind", "schema", "name"}, Required: []string{"kind", "schema", "name"}}
 	createDomainShape = schemaext.ObjectShape{Name: "domain creation",
-		Allowed:  []string{"target", "base_type", "not_null", "default", "default_expr", "check"},
-		Required: []string{"target", "base_type", "not_null", "default", "default_expr", "check"}}
+		Allowed:  []string{"target", "base_type", "not_null", "default", "default_expr", "check", "check_name"},
+		Required: []string{"target", "base_type", "not_null", "default", "default_expr", "check", "check_name"}}
 	alterDomainShape = schemaext.ObjectShape{Name: "domain alteration",
 		Allowed:  []string{"target", "drop_checks", "add_check", "check_name", "set_default", "drop_default", "not_null"},
 		Required: []string{"target", "drop_checks", "add_check", "check_name", "set_default", "drop_default", "not_null"}, Nullable: []string{"drop_checks", "not_null"}}
@@ -582,7 +588,7 @@ func OperationCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		operationCodec(&CreateDomain{}, createDomainShape, (*CreateDomain).Validate, (*CreateDomain).Copy, nil,
 			`"base_type":`+textDefinition+`,"not_null":{"type":"boolean"},"default":{"type":"string"},`+
-				`"default_expr":{"type":"string"},"check":{"type":"string"}`, nil),
+				`"default_expr":{"type":"string"},"check":{"type":"string"},"check_name":{"type":"string"}`, nil),
 		operationCodec(&AlterDomain{}, alterDomainShape, (*AlterDomain).Validate, (*AlterDomain).Copy, canonicalAlterDomain,
 			`"drop_checks":`+nullableNames+`,"add_check":{"type":"string"},"check_name":{"type":"string"},"set_default":{"type":"string"},"drop_default":{"type":"boolean"},`+
 				`"not_null":{"anyOf":[{"type":"null"},{"type":"boolean"}]}`, nil),

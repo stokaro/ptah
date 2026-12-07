@@ -122,6 +122,14 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 			Before: checked, After: everything, Differs: []string{pgtype.DiffCheck, pgtype.DiffDefault, pgtype.DiffNotNull}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"},
 				AddCheck: "VALUE > ''", CheckName: "ptah_check", SetDefault: "'it''s'", NotNull: new(true)}, Phase: typePhase, Effect: plangraph.Alter}}},
+		{name: "a CHECK under the name the declaration gives", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
+			Before: checked, After: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE > ''", CheckName: "filled"}, Differs: []string{pgtype.DiffCheck}}),
+			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"},
+				AddCheck: "VALUE > ''", CheckName: "filled"}, Phase: typePhase, Effect: plangraph.Alter}}},
+		{name: "a domain created with a named CHECK", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
+			After: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE > ''", CheckName: "filled"}}),
+			want: []planned{{Subject: "domain t", Payload: &pgtype.CreateDomain{Target: domainTarget, BaseType: "text", Check: "VALUE > ''",
+				CheckName: "filled"}, Phase: typePhase, Effect: plangraph.Create}}},
 		{name: "a CHECK changed to none beside NOT NULL drops the constraints", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
 			Before: checked, After: &pgtype.DesiredDomain{BaseType: "text", NotNull: true}, Differs: []string{pgtype.DiffCheck, pgtype.DiffNotNull}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"}, NotNull: new(true)}, Phase: typePhase,

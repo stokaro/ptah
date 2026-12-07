@@ -37,7 +37,7 @@ func TestOperationCodecs_HappyPath(t *testing.T) {
 	}{
 		{name: "a domain creation", operation: &pgtype.CreateDomain{Target: target(pgtype.DomainKind, "app", "qty"), BaseType: "int", NotNull: true},
 			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"app","name":"qty"},"base_type":"int","not_null":true,` +
-				`"default":"","default_expr":"","check":""}`},
+				`"default":"","default_expr":"","check":"","check_name":""}`},
 		{name: "a domain alteration, its empty list written null",
 			operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "qty"), DropChecks: make([]string, 0), AddCheck: "VALUE = 1"},
 			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"qty"},"drop_checks":null,"add_check":"VALUE = 1","check_name":"",` +
