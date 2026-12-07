@@ -26,13 +26,15 @@ const (
 	plLoop        plKind = "loop"
 )
 
-// plStatement is one statement of a PL/pgSQL body: its kind, its text, and the
-// statements a control-flow statement carries. The text of a control-flow
-// statement is all of it, its own END included.
+// plStatement is one statement of a PL/pgSQL body: its kind, its text, the
+// statements a control-flow statement carries, and the conditions it tests to
+// choose among them. The text of a control-flow statement is all of it, its own
+// END included.
 type plStatement struct {
 	kind       plKind
 	sql        string
 	statements []plStatement
+	conditions int
 }
 
 // parsePLpgSQL splits a PL/pgSQL body into its statements: an optional
@@ -81,21 +83,25 @@ func (p bodyParser) parseOuterBlockStatements(beginIdx int) []plStatement {
 	if endIdx == -1 {
 		return []plStatement{p.statement(beginIdx, len(p.tokens)-1)}
 	}
-	return p.parseStatementRange(beginIdx+1, endIdx)
+	statements, _ := p.parseStatementRange(beginIdx+1, endIdx)
+	return statements
 }
 
-// parseStatementRange splits the tokens in [fromIdx, toIdx) into statements.
+// parseStatementRange splits the tokens in [fromIdx, toIdx) into statements,
+// and counts the branch keywords between them that carry a condition: each
+// ELSIF and each WHEN. An ELSE carries none.
 //
 // It is the block loop, taken out of [parseOuterBlockStatements] so that the
 // statements a control-flow statement carries are split by the same code that
 // splits the body they sit in. A second splitter would answer the same question
 // differently on the first edit (stokaro/ptah#2393).
-func (p bodyParser) parseStatementRange(fromIdx, toIdx int) []plStatement {
+func (p bodyParser) parseStatementRange(fromIdx, toIdx int) ([]plStatement, int) {
 	statements := make([]plStatement, 0)
 	statementStartIdx := -1
 	depth := 0
 	caseDepth := 0
 	pendingEndTrailer := false
+	branches := 0
 
 	for i := fromIdx; i < toIdx; i++ {
 		tok := p.tokens[i]
@@ -108,21 +114,28 @@ func (p bodyParser) parseStatementRange(fromIdx, toIdx int) []plStatement {
 			// what runs in the branch is invisible -- the same blindness one
 			// level down that nesting exists to remove (stokaro/ptah#2393).
 			if resume, branch := p.skipBranchKeyword(i, toIdx); branch {
+				if !tok.MatchIdentifierValue("ELSE") {
+					branches++
+				}
 				i = resume
 				continue
 			}
 			statementStartIdx = i
 		}
 
-		if tok.MatchIdentifierValue("EXCEPTION") && depth == 0 && caseDepth == 0 {
-			if statementStartIdx != -1 && statementStartIdx != i {
-				statements = append(statements, p.statement(statementStartIdx, i))
-			}
+		// EXCEPTION opens the section only where it begins a statement. Inside
+		// one, as in RAISE EXCEPTION 'message', it is a word of that statement,
+		// and reading it as the section cut the RAISE in two and hid every
+		// statement after it in an opaque section.
+		if tok.MatchIdentifierValue("EXCEPTION") && statementStartIdx == i && depth == 0 && caseDepth == 0 {
+			handlers, conditions := p.parseStatementRange(i+1, toIdx)
 			statements = append(statements, plStatement{
-				kind: plException,
-				sql:  p.rawTokenRange(i, p.tokens[toIdx].Start),
+				kind:       plException,
+				sql:        p.rawTokenRange(i, p.tokens[toIdx].Start),
+				statements: handlers,
+				conditions: conditions,
 			})
-			return statements
+			return statements, branches
 		}
 
 		if tok.Type == lexer.TokenIdentifier {
@@ -143,7 +156,7 @@ func (p bodyParser) parseStatementRange(fromIdx, toIdx int) []plStatement {
 	if statementStartIdx != -1 {
 		statements = append(statements, p.statement(statementStartIdx, toIdx))
 	}
-	return statements
+	return statements, branches
 }
 
 func (p bodyParser) statement(startIdx, endIdx int) plStatement {
@@ -158,10 +171,30 @@ func (p bodyParser) statement(startIdx, endIdx int) plStatement {
 		kind: p.classifyStatement(startIdx),
 		sql:  strings.TrimSpace(p.rawFragment(p.tokens[startIdx].Start, end)),
 	}
+	branches := 0
 	if from, to, ok := p.nestedRange(startIdx, endIdx); ok {
-		statement.statements = p.parseStatementRange(from, to)
+		statement.statements, branches = p.parseStatementRange(from, to)
 	}
+	statement.conditions = conditionsOf(statement.kind, branches)
 	return statement
+}
+
+// conditionsOf is the number of conditions a statement of kind tests, given the
+// branch keywords that carry one found inside it.
+//
+// An IF tests its own condition and one per ELSIF. A CASE's first WHEN stands
+// before the THEN its contents start after, so it is counted here and the rest
+// are the branches. A loop tests one, whether it is FOR, WHILE, FOREACH or a bare
+// LOOP left by EXIT. A block tests none.
+func conditionsOf(kind plKind, branches int) int {
+	switch kind {
+	case plIf, plCase:
+		return 1 + branches
+	case plLoop:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // skipBranchKeyword reports whether the token at idx opens a branch of the

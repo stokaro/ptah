@@ -604,17 +604,19 @@ body and the owner that reads it. A body is written in the engine's own
 language, so a host hands the owner every body of one document in one
 `Reader.ReadBodies` call and reads back each body's statements as data: the
 text of each, and whether it runs as written, writes no table, composes SQL at
-run time, or steers others, with the statements a control statement runs. A
-`Reading` also says whether a name in the body that names a column is that
-column. `ValidateRead` refuses a reply that does not answer its request,
-wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
+run time, or steers others, with the statements a control statement runs and
+the number of conditions it tests. A `Reading` also says whether a name in the
+body that names a column is that column, and whether the owner left the body
+unsplit because it does not read the body's language. `ValidateRead` refuses a
+reply that does not answer its request, wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
 reader, and `engine.Runtime.ReadRoutineBodies` asks it under the target's
 canonical name; a target without one wraps `ptaherr.ErrUnsupportedDialect`.
 
 `dialect/postgres/pgroutine` is the PostgreSQL owner's routine body reader.
 `Reader` splits a PL/pgSQL body into the statements of its outer block, each
 IF, CASE, loop, nested block and EXCEPTION section carrying the statements it
-runs, and reads a body in any other language as one statement. The bundled
+runs and the conditions it tests, and reads a body in any other language as one
+unsplit statement. The bundled
 runtime registers it on every target of the PostgreSQL family. `Language` is
 the language of a PostgreSQL routine that declares none, plpgsql, and
 `Security` the mode one that states none runs with, INVOKER.

@@ -47,7 +47,7 @@ func (Reader) ReadBodies(ctx context.Context, request routineext.ReadRequest) (r
 	}
 	result := routineext.ReadResult{Bodies: make([]routineext.Reading, 0, len(request.Bodies))}
 	for _, body := range request.Bodies {
-		result.Bodies = append(result.Bodies, routineext.Reading{Statements: read(body), ColumnReads: true})
+		result.Bodies = append(result.Bodies, read(body))
 	}
 	if err := ctx.Err(); err != nil {
 		return routineext.ReadResult{}, err
@@ -56,15 +56,17 @@ func (Reader) ReadBodies(ctx context.Context, request routineext.ReadRequest) (r
 }
 
 // read splits one body: a PL/pgSQL body into its statements, and a body in any
-// other language into one statement holding all of it.
-func read(body routineext.Body) []routineext.Statement {
+// other language into one statement holding all of it, which the reading
+// states as unsplit.
+func read(body routineext.Body) routineext.Reading {
 	if strings.EqualFold(body.Language, "plpgsql") {
-		return contract(parsePLpgSQL(body.SQL))
+		return routineext.Reading{Statements: contract(parsePLpgSQL(body.SQL)), ColumnReads: true}
 	}
+	reading := routineext.Reading{ColumnReads: true, Unsplit: true}
 	if sql := strings.TrimSpace(body.SQL); sql != "" {
-		return []routineext.Statement{{Kind: routineext.StatementSQL, Label: string(plRaw), SQL: sql}}
+		reading.Statements = []routineext.Statement{{Kind: routineext.StatementSQL, Label: string(plRaw), SQL: sql}}
 	}
-	return nil
+	return reading
 }
 
 // contract states PL/pgSQL statements in the contract's terms.
@@ -81,6 +83,7 @@ func contract(parsed []plStatement) []routineext.Statement {
 		switch statement.kind {
 		case plBlock, plException, plIf, plCase, plLoop:
 			converted.Kind = routineext.StatementControl
+			converted.Conditions = statement.conditions
 			converted.Opaque = len(statement.statements) == 0
 			if !converted.Opaque {
 				converted.Statements = contract(statement.statements)
