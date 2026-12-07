@@ -666,6 +666,12 @@ other database answers that it is not a constraint. So Ptah writes the name:
 within the server's limit of 128 characters, the name is the table's cut short with a
 hash of the whole name in front of the suffix.
 
+`ptah schema inspect --format sql` and `ptah db read` write the name a primary key
+carries, so a database built from the file holds the same name, and a later
+`DROP CONSTRAINT` written against one database runs on the other. A key the server
+named is written without a name, as its declaration was: the server marks it
+`is_system_named`, and a database built from the file names it `<table>_pkey`.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
