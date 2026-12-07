@@ -39,8 +39,10 @@ func TestApplySQLServerNumberDefaultE2E(t *testing.T) {
 		below string
 		want  []string
 	}{
-		{below: "-1", want: []string{"above ((5))", "below ((-1))", "code ('007')", "price ((-1.50))"}},
-		{below: "-2", want: []string{"above ((5))", "below ((-2))", "code ('007')", "price ((-1.50))"}},
+		// code is NVARCHAR, so its default is written, and stored, as a
+		// Unicode constant.
+		{below: "-1", want: []string{"above ((5))", "below ((-1))", "code (N'007')", "price ((-1.50))"}},
+		{below: "-2", want: []string{"above ((5))", "below ((-2))", "code (N'007')", "price ((-1.50))"}},
 	}
 	for _, step := range steps {
 		schema := filepath.Join(c.TempDir(), "schema.sql")

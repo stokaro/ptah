@@ -210,9 +210,13 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
 //     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
 //     Under Latin1_General_CS_AS `t` beside `T` is accepted and `[t ]` beside
-//     `t` still answers Msg 2714; the read has no collation to tell the two
+//     `t` still answers Msg 2714. The read has no collation to tell the two
 //     apart, so it compares the letters exactly and ignores trailing spaces,
-//     which both collations agree on (stokaro/ptah#7107).
+//     which both collations agree on. The comparison of a connection asks the
+//     server which names are one under COLLATE CATALOG_DEFAULT (the SQL Server
+//     connector's ResolveIdentifierSemantics) and refuses `t` beside `T` on a
+//     case-insensitive database before any statement runs, so the collision
+//     is refused once, where the collation is known.
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
 //     and `T` apart. A connection that read 1 or 2 is compared without the
 //     case of ASCII letters only. Under lower_case_table_names=1 both servers
@@ -237,8 +241,9 @@ func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(stri
 		// in two cases are one name under a case-insensitive collation and
 		// two under a case-sensitive one. Compared exactly, the read refuses
 		// only what every collation refuses, such as a trailing space, and a
-		// file a case-sensitive database accepts is not refused
-		// (stokaro/ptah#7107).
+		// file a case-sensitive database accepts is not refused. The
+		// comparison of a connection refuses the pair a case-insensitive
+		// collation reads as one.
 		comparison = identifier.ComparisonExact
 	}
 	if folding == catalog.NameFoldingFolds {

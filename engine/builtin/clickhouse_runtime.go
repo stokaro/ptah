@@ -53,7 +53,9 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 		{Target: name, Format: schemaext.IndexPlatformProperties, Definitions: chsource.IndexDefinitions(), Service: chsource.IndexService{}},
 	}
 	provider.Conversions = []engine.Conversion{{Target: name,
-		Kinds: []schemaext.Kind{chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.RowPolicyKind, chschema.ColumnKind}, Service: chconvert.Service{}}}
+		Kinds: []schemaext.Kind{
+			chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.ViewStorageKind, chschema.RowPolicyKind, chschema.ColumnKind,
+		}, Service: chconvert.Service{}}}
 	provider.Comparisons = []engine.ObjectComparison{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
 		ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}}}
 	provider.Normalizations = []engine.Normalization{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind}, Service: chprobe.Service{}}}
@@ -113,6 +115,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			engine.Reporting{Representation: representation, Definitions: chreport.Definitions(), Service: chreport.Service{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.IndexDefinitions(), Service: chreport.IndexService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RefreshDefinitions(), Service: chreport.RefreshService{}},
+			engine.Reporting{Representation: representation, Definitions: chreport.ViewStorageDefinitions(), Service: chreport.ViewStorageService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RowPolicyDefinitions(), Service: chreport.RowPolicyService{}},
 		)
 	}

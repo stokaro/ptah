@@ -1208,7 +1208,8 @@ type Constraint struct {
 	// because its declaration gave none, as Oracle names an unnamed CHECK
 	// SYS_C008933. A comparison pairs such a CHECK with an unnamed declared
 	// CHECK on the same table whose condition is the same, so the declaration
-	// that created it plans nothing on the next run. The Oracle reader sets it.
+	// that created it plans nothing on the next run. The Oracle reader sets it,
+	// and the SQL Server reader sets it on a primary key the server named.
 	GeneratedName bool `json:"generated_name,omitempty"`
 	// Initially is the default timing of a deferrable check -- "deferred" or
 	// "immediate" -- read from pg_constraint.condeferred. It is empty for a
@@ -1451,6 +1452,19 @@ type ServerInfo struct {
 	// regard to case, because the plan for the pair depends on the setting;
 	// every other name compares as bytes. Other dialects do not read it.
 	NameFolding NameFolding `json:"name_folding,omitempty"`
+
+	// ConnectionCharacterSet is the session's character_set_connection, read
+	// when a MySQL or MariaDB connection is made. The server stores a view's
+	// CAST to CHAR that names no character set with this one named, so a
+	// comparison reads it to know what the session that applies a plan would
+	// store. It is empty where the dialect has no such setting and in a
+	// ServerInfo built without a connection.
+	ConnectionCharacterSet string `json:"connection_character_set,omitempty"`
+	// ConnectionCollation is the session's collation_connection, read beside
+	// [ServerInfo.ConnectionCharacterSet] and empty where it is. MariaDB adds
+	// BINARY to the character set it names in a CAST to CHAR when this is a
+	// binary collation.
+	ConnectionCollation string `json:"connection_collation,omitempty"`
 
 	// DefaultIntSize is the width in bytes CockroachDB gives a column
 	// declared INT or INTEGER without one, read from the session's

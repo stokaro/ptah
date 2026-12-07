@@ -38,6 +38,8 @@ func TestOutside_HappyPath(t *testing.T) {
 		{name: "postgres", dialect: "postgres", reference: "crm.customers", schema: "crm"},
 		{name: "cockroachdb", dialect: "cockroachdb", reference: "crm.customers", schema: "crm"},
 		{name: "oracle", dialect: "oracle", reference: "crm.customers", schema: "crm"},
+		{name: "sqlserver", dialect: "sqlserver", reference: "crm.customers", schema: "crm"},
+		{name: "sqlserver, a bracketed schema", dialect: "sqlserver", reference: "[crm].customers", schema: "crm"},
 		{name: "mysql, public is a database like any other", dialect: "mysql", reference: "public.customers", schema: "public"},
 		{name: "mysql compares a database name exactly", dialect: "mysql", reference: "AUDIT.customers", schema: "AUDIT"},
 		// Oracle Free 23.26.4, with an account created as "audit": "AUDIT".t
@@ -80,7 +82,8 @@ func TestOutside_FailurePath(t *testing.T) {
 		{name: "public beside an unqualified table", dialect: "postgres", reference: "public.customers"},
 		{name: "public beside an unqualified table on cockroachdb", dialect: "cockroachdb", reference: "public.customers"},
 		{name: "yugabytedb", dialect: "yugabytedb", reference: "crm.customers"},
-		{name: "sqlserver", dialect: "sqlserver", reference: "crm.customers"},
+		{name: "sqlserver, a described schema", dialect: "sqlserver", reference: "audit.customers"},
+		{name: "sqlserver, dbo beside an unqualified table", dialect: "sqlserver", reference: "dbo.customers"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

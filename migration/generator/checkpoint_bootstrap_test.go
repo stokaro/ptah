@@ -109,6 +109,24 @@ func TestCheckpointBootstrapRefusesAnUnusableTable(t *testing.T) {
 	}
 }
 
+// A key over two columns reaches the shadow read as a key of the table rather
+// than as a flag on a column. The checkpoint keys the rows on it, and carries
+// them.
+func TestCheckpointBootstrapKeysATableLevelPrimaryKey(t *testing.T) {
+	c := qt.New(t)
+	history := c.TempDir()
+	writeFile(c, filepath.Join(history, "0000000001_rates.up.sql"),
+		"CREATE TABLE rates (region TEXT NOT NULL, tier TEXT NOT NULL, amount INTEGER NOT NULL, PRIMARY KEY (region, tier));\n"+
+			"INSERT INTO rates (region, tier, amount) VALUES ('NO', 'standard', 7);\n"+
+			"INSERT INTO rates (region, tier, amount) VALUES ('NO', 'premium', 11);\n")
+	writeFile(c, filepath.Join(history, "0000000001_rates.down.sql"), "DROP TABLE rates;\n")
+
+	upSQL, _ := generateSQLiteCheckpoint(c, history, "rates")
+
+	c.Assert(upSQL, qt.Contains, generator.BootstrapDataMarker+" rates rows=2")
+	c.Assert(upSQL, qt.Contains, `INSERT INTO "rates"`)
+}
+
 type appliedDatabase struct {
 	regions []map[string]any
 	columns []string

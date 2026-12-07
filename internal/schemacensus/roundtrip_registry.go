@@ -116,6 +116,11 @@ const (
 		"key and pg_opclass is empty, also for an index built with gin_trgm_ops"
 	exemptCockroachIndexStorage = "CockroachDB accepts WITH (fillfactor = 70) on CREATE INDEX and stores nothing: " +
 		"pg_class.reloptions stays empty on v26.3.2"
+	exemptViewTargetMove = "ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv " +
+		"MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, " +
+		"rather than replacing the view to move its rows"
+	exemptViewTargetRequired = "a target names a table, and a view without TO carries no value of the kind: a cleared " +
+		"target is refused where it is rendered, which is the comparison reading it"
 	exemptYugabyteIndexStorage = "YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor " +
 		"and deduplicate_items are unrecognized, ybgin does not support fastupdate, and BRIN, which pages_per_range " +
 		"belongs to, is not supported"
@@ -402,6 +407,9 @@ var roundTripExemptions = []Unreached{
 	{Field: "chschema.GranularitySetting.State", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledGranularity},
 	{Field: "chschema.RoleSelection.All", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledRoleSelection},
 	{Field: "chschema.Setting.State", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledSetting},
+	{Field: "chschema.DesiredViewStorage.ViewTarget", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetRequired},
+	{Field: "chschema.ViewTarget.Schema", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
+	{Field: "chschema.ViewTarget.Table", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
 	{Field: "pgrole.Setting.Reset", Dialects: []string{"postgres"}, Reason: exemptCoupledRoleReset},
 	{Field: "coverage.Object.Kind", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},
 	{Field: "coverage.Object.Name", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},

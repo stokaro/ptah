@@ -666,6 +666,12 @@ other database answers that it is not a constraint. So Ptah writes the name:
 within the server's limit of 128 characters, the name is the table's cut short with a
 hash of the whole name in front of the suffix.
 
+`ptah schema inspect --format sql` and `ptah db read` write the name a primary key
+carries, so a database built from the file holds the same name, and a later
+`DROP CONSTRAINT` written against one database runs on the other. A key the server
+named is written without a name, as its declaration was: the server marks it
+`is_system_named`, and a database built from the file names it `<table>_pkey`.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
@@ -717,6 +723,15 @@ and a variable does not outlive its batch. A removed default is the same
 statement without the `ADD DEFAULT`. The safety report treats the drop as a
 default change rather than as the removal of a constraint that protects data:
 a removed default is a warning, and a replaced one is safe.
+
+Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
+Ptah writes a string default as a Unicode constant, `N'active'`, in
+`CREATE TABLE` and in `ADD DEFAULT` alike. Without the `N` the server reads the
+constant in the code page of the database collation when it creates the
+default: measured on SQL Server 2025 under `SQL_Latin1_General_CP1_CI_AS`,
+`DEFAULT '日本'` on an `NVARCHAR(5)` column is stored as `('??')`. A schema
+file may write `DEFAULT N'日本'`. The `N` is upper case and stands directly
+before the quote, as SQL Server requires.
 
 The statement is an `EXEC`, which the
 [dev replay guard](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)

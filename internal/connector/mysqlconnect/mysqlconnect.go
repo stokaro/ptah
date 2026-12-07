@@ -174,6 +174,12 @@ func (Service) Describe(
 	if folds {
 		info.NameFolding = catalog.NameFoldingFolds
 	}
+	// Every session of the pool opens with the URL's charset and collation
+	// parameters, so the first one answers for all of them.
+	if err := opened.DB.QueryRowContext(ctx, "SELECT @@character_set_connection, @@collation_connection").
+		Scan(&info.ConnectionCharacterSet, &info.ConnectionCollation); err != nil {
+		return info, fmt.Errorf("failed to read the MySQL/MariaDB connection character set: %w", err)
+	}
 
 	// The database the URL names. None is a whole-server connection, which
 	// only dbschema.ConnectToServer opens: the session selects no database,

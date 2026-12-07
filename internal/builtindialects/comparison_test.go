@@ -44,6 +44,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	mariaDB := mysqlFamily
 	mariaDB.ColumnCheckDropByModify = true
 	mariaDB.WindowOrderReadsSelectAliases = true
+	mariaDB.ViewCastBinaryCollation = true
 	postgresFloats := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24}
 	postgresMoney := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2}
 	want := map[string]descriptor.Comparison{
@@ -119,6 +120,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			CollatedKeysRespelled:          true,
 		},
 		"sqlserver": {
+			ForeignKeysOutside:             true,
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 7},
 			TemporalDefaultFunctions:       true,
 			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 18, VariableLength: 1, FloatBits: 53, RealBits: 24},

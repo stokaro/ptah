@@ -308,8 +308,8 @@ func TestViewLikes_CountsTheViewsBothSidesHold(t *testing.T) {
 			name: "by identity",
 			compare: func(diff *difftypes.SchemaDiff) {
 				semantics := identifier.ForDialect("postgres")
-				compare.ViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, nil)
-				compare.MaterializedViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, nil)
+				compare.ViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, compare.ViewSession{}, nil)
+				compare.MaterializedViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, compare.ViewSession{}, nil)
 			},
 		},
 	}

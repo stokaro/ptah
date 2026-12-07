@@ -110,9 +110,10 @@ func TestMSSQL_AlterColumnDefault_FailurePath(t *testing.T) {
 
 // CREATE TABLE and ADD DEFAULT spell a default through one function, so a
 // default a migration sets reads back the way one created with the table does.
-// A string literal the declaration leaves unquoted is quoted in both, and a
-// number beside a number type is bare in both: ADD DEFAULT names no type, so
-// the planner hands it the number as an expression.
+// A string literal the declaration leaves unquoted is quoted in both, as a
+// Unicode constant beside NVARCHAR, and a number beside a number type is bare
+// in both: ADD DEFAULT names no type, so the planner hands it the constant or
+// the number as an expression.
 func TestMSSQL_AlterColumnDefault_SpellsTheDefaultLikeCreateTable(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -124,9 +125,9 @@ func TestMSSQL_AlterColumnDefault_SpellsTheDefaultLikeCreateTable(t *testing.T) 
 		{
 			name:        "a string",
 			column:      ast.NewColumn("n", "NVARCHAR(10)").SetDefault("active"),
-			set:         &ast.DefaultValue{Value: "active"},
-			wantCreated: "[n] NVARCHAR(10) DEFAULT 'active'",
-			wantAltered: "ADD DEFAULT ''active'' FOR [n];",
+			set:         &ast.DefaultValue{Expression: "N'active'"},
+			wantCreated: "[n] NVARCHAR(10) DEFAULT N'active'",
+			wantAltered: "ADD DEFAULT N''active'' FOR [n];",
 		},
 		{
 			name:        "a number",
@@ -169,7 +170,7 @@ func TestMSSQL_NumberDefault_HappyPath(t *testing.T) {
 		{name: "a positive integer", column: ast.NewColumn("n", "BIGINT").SetDefault("5"), want: "[n] BIGINT DEFAULT 5"},
 		{name: "a decimal", column: ast.NewColumn("n", "DECIMAL(5,2)").SetDefault("-1.50"), want: "[n] DECIMAL(5,2) DEFAULT -1.50"},
 		{name: "a number already quoted", column: ast.NewColumn("n", "INT").SetDefault("'5'"), want: "[n] INT DEFAULT '5'"},
-		{name: "a number beside a string type", column: ast.NewColumn("n", "NVARCHAR(10)").SetDefault("007"), want: "[n] NVARCHAR(10) DEFAULT '007'"},
+		{name: "a number beside a string type", column: ast.NewColumn("n", "NVARCHAR(10)").SetDefault("007"), want: "[n] NVARCHAR(10) DEFAULT N'007'"},
 		{name: "a word beside a number type", column: ast.NewColumn("n", "INT").SetDefault("NaN"), want: "[n] INT DEFAULT 'NaN'"},
 	}
 	for _, test := range tests {
@@ -182,4 +183,43 @@ func TestMSSQL_NumberDefault_HappyPath(t *testing.T) {
 			c.Assert(created, qt.Contains, test.want)
 		})
 	}
+}
+
+// TestMSSQL_StringDefault_HappyPath writes a string default beside a Unicode
+// character type as a Unicode constant, N'x', and beside any other type as
+// 'x'. Measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS,
+// DEFAULT '日本' on an NVARCHAR(5) column is stored as ('??'), and an insert
+// that takes the default stores two question marks (stokaro/ptah#7113).
+func TestMSSQL_StringDefault_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		column *ast.ColumnNode
+		want   string
+	}{
+		{name: "NVARCHAR", column: ast.NewColumn("n", "NVARCHAR(5)").SetDefault("日本"), want: "[n] NVARCHAR(5) DEFAULT N'日本'"},
+		{name: "NCHAR, quoted", column: ast.NewColumn("n", "NCHAR(2)").SetDefault("'日本'"), want: "[n] NCHAR(2) DEFAULT N'日本'"},
+		{name: "NTEXT", column: ast.NewColumn("n", "NTEXT").SetDefault("it's"), want: "[n] NTEXT DEFAULT N'it''s'"},
+		{name: "SYSNAME", column: ast.NewColumn("n", "sysname").SetDefault("dbo"), want: "[n] sysname DEFAULT N'dbo'"},
+		{name: "portable TEXT", column: ast.NewColumn("n", "TEXT").SetDefault("日本"), want: "[n] NVARCHAR(MAX) DEFAULT N'日本'"},
+		{name: "portable VARCHAR", column: ast.NewColumn("n", "VARCHAR(5)").SetDefault("日本"), want: "[n] NVARCHAR(5) DEFAULT N'日本'"},
+		{name: "VARCHAR named for SQL Server", column: verbatim(ast.NewColumn("n", "varchar(5)").SetDefault("ab")), want: "[n] varchar(5) DEFAULT 'ab'"},
+		{name: "DATE", column: ast.NewColumn("n", "DATE").SetDefault("2026-01-01"), want: "[n] DATE DEFAULT '2026-01-01'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			created, err := mssql.New().Render(&ast.CreateTableNode{Name: "dbo.t", Columns: []*ast.ColumnNode{test.column}})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(created, qt.Contains, test.want)
+		})
+	}
+}
+
+// verbatim marks a column's type as named for this target, as a catalog read
+// names it.
+func verbatim(column *ast.ColumnNode) *ast.ColumnNode {
+	column.TypeRawSQL = true
+	return column
 }

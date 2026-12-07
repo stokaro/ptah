@@ -148,15 +148,17 @@ func TestSQLServerLiveColumnDefaultChangesApply(t *testing.T) {
 	statements, assessments := applyDeclared(c, conn, after, schemaName)
 
 	c.Assert(statements, qt.Not(qt.HasLen), 0)
+	// status, note and label are NVARCHAR, so their defaults are written, and
+	// stored, as Unicode constants.
 	c.Assert(storedDefaults(c, conn, quoted), qt.DeepEquals, map[string]string{
 		"id":     "none",
-		"status": "('active')",
-		"note":   "('none')",
+		"status": "(N'active')",
+		"note":   "(N'none')",
 		"flag":   "none",
 		"stamp":  "(getdate())",
 		"code":   "((7))",
 		"legacy": "none",
-		"label":  "('x')",
+		"label":  "(N'x')",
 		"level":  "((1))",
 	})
 	_, err = conn.ExecContext(c.Context(), "INSERT INTO "+quoted+".[t] (id) VALUES (1)")
