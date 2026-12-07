@@ -309,7 +309,7 @@ func spaceKey(space, owner string) string { return space + ":" + owner }
 
 func scopeLabel(space, owner string) string {
 	switch space {
-	case relationSpace:
+	case relationSpace, triggerSchemaSpace:
 		if owner == "" {
 			return "the default schema"
 		}
@@ -423,9 +423,9 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 		names = make(map[string]storedEntry)
 		s.spaces[key] = names
 	}
-	previous, found := names[s.nameKey(written)]
+	previous, found := names[s.keyIn(space, written)]
 	if !found {
-		names[s.nameKey(written)] = storedEntry{kind: kind, written: written, file: s.file}
+		names[s.keyIn(space, written)] = storedEntry{kind: kind, written: written, file: s.file}
 		return false, nil
 	}
 	if previous.written != written {
@@ -505,7 +505,7 @@ func (s *storedNames) setOwner(space, owner, raw string, owned ownership) {
 		return
 	}
 	key := spaceKey(space, owner)
-	stored := s.nameKey(foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(raw)))
+	stored := s.keyIn(space, foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(raw)))
 	if entry, found := s.spaces[key][stored]; found {
 		entry.ownership = owned
 		s.spaces[key][stored] = entry
@@ -609,6 +609,12 @@ func (s *storedNames) dropTable(table relation) {
 	for _, space := range []string{constraintSpace, columnSpace, triggerSpace} {
 		delete(s.spaces, spaceKey(space, table.tableKey()))
 	}
+	triggers := s.spaces[spaceKey(triggerSchemaSpace, table.schema)]
+	for name, entry := range triggers {
+		if entry.table == table.tableKey() {
+			delete(triggers, name)
+		}
+	}
 }
 
 // dropColumn forgets a column of table and the names the server drops with
@@ -680,9 +686,7 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 	case *ast.RoutineNode:
 		return true, s.routine(strings.ToLower(string(node.Kind)), node.Name, node.Parameters, node.Replace)
 	case *ast.CreateTriggerNode:
-		table := s.relation(node.Table)
-		_, err := s.declare(triggerSpace, table.tableKey(), "trigger", node.Name, existingRule[node.Replace])
-		return true, err
+		return true, s.trigger(node)
 	case *ast.DropTableNode:
 		for _, name := range append([]string{node.Name}, node.Names...) {
 			if strings.TrimSpace(name) != "" {
@@ -745,6 +749,8 @@ func (s *storedNames) followShared(statement ast.Node) (declares bool, err error
 		table := s.relation(node.Table)
 		rule := s.guardRule(node.IfNotExists)
 		return true, s.skipIfExisted(node, rule)(s.declareOwned(relationSpace, table.schema, indexKind, node.Name, rule, ownership{table: table.tableKey()}))
+	case *ast.CreateTriggerNode:
+		return true, s.trigger(node)
 	case *ast.DropTableNode:
 		for _, name := range append([]string{node.Name}, node.Names...) {
 			if strings.TrimSpace(name) != "" {
@@ -1449,7 +1455,7 @@ func tableNameOf(base *schemamodel.Database, structName string) string {
 func (d *Document) followStoredNames(
 	statements *ast.StatementList, dialect string, folding catalog.NameFolding, notice func(StoredName),
 ) (pending, err error) {
-	if statements == nil || (!cutsNames(dialect) && !sharesTableNames(dialect)) {
+	if statements == nil || (!cutsNames(dialect) && !sharesTableNames(dialect) && !followsTriggers(dialect)) {
 		return nil, nil
 	}
 	if d.names == nil || d.names.sourcePlatform != dialect {

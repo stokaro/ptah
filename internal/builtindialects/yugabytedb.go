@@ -18,6 +18,10 @@ func yugabyteDB() descriptor.Dialect {
 			IndexNames:     "exact",
 			TableNames:     "exact",
 			ColumnNames:    "exact",
+			// Measured on YugabyteDB 2026.1.2.0: a trigger h on u beside a
+			// trigger h on t is created, and a second trigger h on t answers
+			// `trigger "h" for relation "t" already exists`.
+			Triggers: descriptor.TriggerNames{Namespace: "table"},
 		},
 		Placeholder: descriptor.PlaceholderDollar,
 

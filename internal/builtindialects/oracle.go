@@ -46,6 +46,10 @@ func oracle() descriptor.Dialect {
 			UnquotedFold:   "upper",
 			BareChars:      "$#",
 			LetterFirst:    true,
+			// Measured on Oracle Free 23.26: CREATE TRIGGER h on u after a
+			// trigger h on t answers ORA-04081, a trigger "h" beside it and a
+			// trigger t beside a table t are created.
+			Triggers: descriptor.TriggerNames{Namespace: "schema"},
 		},
 		Placeholder: descriptor.PlaceholderColon,
 		// Measured on 23.26 with the AL32UTF8 character set: a table named
