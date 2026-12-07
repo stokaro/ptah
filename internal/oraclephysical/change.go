@@ -101,9 +101,14 @@ func ChangeCodec() schemaext.Codec {
 }
 
 // Reorganize is the statement that rewrites one table or index with the
-// attributes Change declares. Index names the index in the table the
-// containing ALTER TABLE names, and is empty for the table itself.
+// attributes Change declares. For a table it is an operation of the ALTER
+// TABLE that names the table, and Index and Schema are empty. For an index it
+// is a statement of its own: Index names the index as the declaration spells
+// it, and Schema the schema the declaration qualifies it with, empty for the
+// connection's schema. An Oracle index is named in its schema, so `ALTER
+// INDEX` needs no table.
 type Reorganize struct {
+	Schema string `json:"schema,omitempty"`
 	Index  string `json:"index,omitempty"`
 	Change Change `json:"change"`
 }
@@ -133,21 +138,26 @@ func (op *Reorganize) Note() string {
 	return "MOVE ONLINE rewrites every block of the table with the new PCTFREE and INITRANS; on a large table this takes time and space"
 }
 
-// ValidateReorganize refuses nil and an invalid change.
+// ValidateReorganize refuses nil, a schema without an index, and an invalid
+// change.
 func ValidateReorganize(op *Reorganize) error {
 	if op == nil {
 		return fmt.Errorf("%w: nil Oracle reorganize operation", schemaext.ErrInvalidValue)
 	}
+	if op.Schema != "" && op.Index == "" {
+		return fmt.Errorf("%w: an Oracle reorganize operation names schema %q and no index", schemaext.ErrInvalidValue, op.Schema)
+	}
 	return ValidateChange(&op.Change)
 }
 
-var reorganizeShape = schemaext.ObjectShape{Name: "Oracle reorganize operation", Allowed: []string{"index", "change"}, Required: []string{"change"}, NonEmpty: []string{"index"}}
+var reorganizeShape = schemaext.ObjectShape{Name: "Oracle reorganize operation", Allowed: []string{"schema", "index", "change"},
+	Required: []string{"change"}, NonEmpty: []string{"schema", "index"}}
 
 // OperationCodec returns the strict version-one operation codec.
 func OperationCodec() schemaext.Codec {
 	return schemaext.ModelCodec[*Reorganize]{Prototype: &Reorganize{}, Representation: schemaext.Operation, Version: 1,
 		Definition: json.RawMessage(`{"type":"object","required":["change"],"additionalProperties":false,` +
-			`"properties":{"index":{"type":"string"},"change":` + changeDefinition + `}}`),
+			`"properties":{"schema":{"type":"string"},"index":{"type":"string"},"change":` + changeDefinition + `}}`),
 		Shape: func(data json.RawMessage) error {
 			fields, err := schemaext.DecodeObject(data, reorganizeShape)
 			if err != nil {
@@ -164,21 +174,31 @@ func Clause(attributes Attributes) string {
 	return fmt.Sprintf("PCTFREE %d INITRANS %d", attributes.PctFree, attributes.IniTrans)
 }
 
-// Handler registers the Reorganize operation in an ALTER TABLE for the Oracle
-// renderer, which writes the statement with its own identifier quoting. The
-// handler refuses another target and an invalid operation.
-func Handler(render func(renderer.ExtensionContext, *Reorganize) ([]string, error)) renderer.ExtensionHandler {
-	return renderer.TypedHandler(&Reorganize{}, ast.AlterExtension, validateRender, render)
+// Handlers register the Reorganize operation for the Oracle renderer, which
+// writes the statement with its own identifier quoting: a table's in an ALTER
+// TABLE, and an index's as a statement of its own. Each refuses another
+// target, an invalid operation, and an operation in the other position.
+func Handlers(render func(renderer.ExtensionContext, *Reorganize) ([]string, error)) []renderer.ExtensionHandler {
+	return []renderer.ExtensionHandler{
+		renderer.TypedHandler(&Reorganize{}, ast.AlterExtension, validateRender(ast.AlterExtension), render),
+		renderer.TypedHandler(&Reorganize{}, ast.StatementExtension, validateRender(ast.StatementExtension), render),
+	}
 }
 
-func validateRender(ctx renderer.ExtensionContext, op *Reorganize) error {
-	if platform.NormalizeDialect(ctx.Target) != platform.Oracle {
-		return renderer.UnsupportedExtension(ctx.Target, OperationKind, ast.AlterExtension)
+func validateRender(role ast.ExtensionRole) func(renderer.ExtensionContext, *Reorganize) error {
+	return func(ctx renderer.ExtensionContext, op *Reorganize) error {
+		if platform.NormalizeDialect(ctx.Target) != platform.Oracle {
+			return renderer.UnsupportedExtension(ctx.Target, OperationKind, role)
+		}
+		err := ValidateReorganize(op)
+		if err == nil && (op.Index == "") != (role == ast.AlterExtension) {
+			err = fmt.Errorf("%w: an Oracle reorganize operation of a table belongs in an ALTER TABLE, and one of an index stands alone", schemaext.ErrInvalidValue)
+		}
+		if err != nil {
+			return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff, Message: err.Error()}
+		}
+		return nil
 	}
-	if err := ValidateReorganize(op); err != nil {
-		return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff, Message: err.Error()}
-	}
-	return nil
 }
 
 // ValidateFacets refuses a facet of a kind the Oracle renderer does not write,

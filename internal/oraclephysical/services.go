@@ -232,39 +232,47 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, posi
 	if err := ValidateChange(change); err != nil {
 		return contribution, plan, err
 	}
-	table, err := capturedTable(request, record.Subject)
+	table, captured, err := capturedTable(request, record.Subject)
 	if err != nil {
 		return contribution, plan, err
 	}
-	if table.Action == featureplan.RebuildTable {
+	if captured && table.Action == featureplan.RebuildTable {
 		plan.Strategy = "the rebuilt table and its indexes are created with their declared physical attributes"
 		return contribution, plan, nil
 	}
 	operation := &Reorganize{Change: *change.Copy()}
-	effects := []plangraph.Effect{{Subject: table.Subject, Action: plangraph.Read}}
-	plan.Strategy = "move the table online with its declared physical attributes"
+	payload := featureplan.Operation{Role: ast.AlterExtension, Payload: operation}
+	var effects []plangraph.Effect
 	if record.Subject.Kind == objectidentity.KindIndex {
-		switch recreated, err := commonRecreates(request, record.Subject); {
-		case err != nil:
+		recreated, err := commonRecreates(request, record.Subject)
+		if err != nil {
 			return contribution, plan, err
-		case recreated:
+		}
+		if recreated {
 			plan.Strategy = "the common plan creates the index again with its declared physical attributes"
 			return contribution, plan, nil
 		}
-		operation.Index = record.Subject.Name.Source
-		effects = append(effects, plangraph.Effect{Subject: record.Subject, Action: plangraph.Alter})
+		// An Oracle index is named in its schema, so ALTER INDEX stands
+		// alone and needs no captured table.
+		operation.Schema, operation.Index = record.Subject.Schema.Authored(), record.Subject.Name.Source
+		payload.Role = ast.StatementExtension
+		effects = []plangraph.Effect{{Subject: record.Subject, Action: plangraph.Alter}}
 		plan.Strategy = "rebuild the index online with its declared physical attributes"
 	} else {
+		if !captured {
+			return contribution, plan, fmt.Errorf("%w: an Oracle physical attributes change of %s requires captured parent state", schemaext.ErrInvalidValue, record.Subject)
+		}
 		attributes := table.Subject
 		attributes.Kind = objectidentity.Kind(Kind)
-		effects = append(effects, plangraph.Effect{Subject: attributes, Action: plangraph.Alter})
+		payload.Parent = table.Subject
+		effects = []plangraph.Effect{{Subject: table.Subject, Action: plangraph.Read}, {Subject: attributes, Action: plangraph.Alter}}
+		plan.Strategy = "move the table online with its declared physical attributes"
 	}
+	payload.Notes = []string{operation.Note()}
 	contribution.Owner = Owner
 	id := plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("physical-attributes/%06d", position)}
 	contribution.Steps = []plangraph.Step[featureplan.Operation]{{
-		ID:      id,
-		Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: table.Subject, Payload: operation, Notes: []string{operation.Note()}},
-		Effects: effects,
+		ID: id, Payload: payload, Effects: effects,
 		// Oracle commits each DDL statement on its own, as it commits the
 		// common statements around it.
 		Transaction: plangraph.TransactionAllowed, Impact: operation.Effect(),
@@ -273,11 +281,11 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, posi
 	return contribution, plan, nil
 }
 
-// capturedTable finds the captured table that is subject or holds it, and
-// requires it to survive with both captures. An index identity names no
-// table, so the table that holds an index is the one whose declaration
-// declares it.
-func capturedTable(request featureplan.Request, subject objectidentity.ID) (featureplan.Table, error) {
+// capturedTable finds the captured table that is subject or declares it, and
+// reports whether there is one. A captured table must survive with both
+// captures. A table's change requires one; an index's does not, because the
+// host captures its table only when something else of the table changes too.
+func capturedTable(request featureplan.Request, subject objectidentity.ID) (featureplan.Table, bool, error) {
 	builder := objectidentity.NewBuilder(request.Identifiers)
 	position := slices.IndexFunc(request.Tables, func(table featureplan.Table) bool {
 		if subject.Kind == objectidentity.KindTable {
@@ -288,16 +296,16 @@ func capturedTable(request featureplan.Request, subject objectidentity.ID) (feat
 		})
 	})
 	if position < 0 {
-		return featureplan.Table{}, fmt.Errorf("%w: an Oracle physical attributes change of %s requires captured parent state", schemaext.ErrInvalidValue, subject)
+		return featureplan.Table{}, false, nil
 	}
 	table := request.Tables[position]
 	if table.Action != "" && table.Action != featureplan.AlterTable && table.Action != featureplan.RebuildTable {
-		return featureplan.Table{}, fmt.Errorf("%w: an Oracle physical attributes change of %s requires a surviving table", schemaext.ErrInvalidValue, subject)
+		return featureplan.Table{}, false, fmt.Errorf("%w: an Oracle physical attributes change of %s requires a surviving table", schemaext.ErrInvalidValue, subject)
 	}
 	if !table.Desired.HasTable() || !table.Current.HasTable() {
-		return featureplan.Table{}, fmt.Errorf("%w: an Oracle physical attributes change of %s requires both captures of its table", schemaext.ErrInvalidValue, subject)
+		return featureplan.Table{}, false, fmt.Errorf("%w: an Oracle physical attributes change of %s requires both captures of its table", schemaext.ErrInvalidValue, subject)
 	}
-	return table, nil
+	return table, true, nil
 }
 
 // commonRecreates reports whether a common step drops the index and another

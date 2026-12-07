@@ -3,7 +3,6 @@ package oracle
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
@@ -18,27 +17,27 @@ import (
 // or an index with new physical attributes, which belongs to an ALTER TABLE.
 func Registry() (renderer.Extensions, error) {
 	return renderer.NewExtensions(slices.Concat(synonym.Handlers(), oratype.Handlers(),
-		[]renderer.ExtensionHandler{oraclephysical.Handler(RenderReorganize)})...)
+		oraclephysical.Handlers(RenderReorganize))...)
 }
 
 // RenderReorganize writes the statement that rewrites a table, `ALTER TABLE t
-// MOVE ONLINE PCTFREE n INITRANS m`, or one of its indexes, `ALTER INDEX i
-// REBUILD ONLINE PCTFREE n INITRANS m`. An index is in its table's schema, so
-// a qualified table qualifies the index with the same schema.
+// MOVE ONLINE PCTFREE n INITRANS m` in the ALTER TABLE that names it, or an
+// index, `ALTER INDEX i REBUILD ONLINE PCTFREE n INITRANS m`, qualified with
+// the schema the operation names.
 func RenderReorganize(ctx renderer.ExtensionContext, op *oraclephysical.Reorganize) ([]string, error) {
+	clause := oraclephysical.Clause(op.Change.After)
+	if op.Index != "" {
+		index := escapeIdentifier(op.Index)
+		if op.Schema != "" {
+			index = escapeIdentifier(op.Schema) + "." + index
+		}
+		return []string{fmt.Sprintf("ALTER INDEX %s REBUILD ONLINE %s;", index, clause)}, nil
+	}
 	if ctx.Parent == nil {
 		return nil, &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff,
-			Message: fmt.Sprintf("extension %q requires an ALTER TABLE parent", op.Kind())}
+			Message: fmt.Sprintf("extension %q of a table requires an ALTER TABLE parent", op.Kind())}
 	}
-	clause := oraclephysical.Clause(op.Change.After)
-	if op.Index == "" {
-		return []string{fmt.Sprintf("ALTER TABLE %s MOVE ONLINE %s;", escapeQualifiedIdentifier(ctx.Parent.Name), clause)}, nil
-	}
-	index := escapeIdentifier(op.Index)
-	if parts := splitQualifiedIdentifier(ctx.Parent.Name); len(parts) > 1 {
-		index = escapeQualifiedIdentifier(strings.Join(parts[:len(parts)-1], ".")) + "." + index
-	}
-	return []string{fmt.Sprintf("ALTER INDEX %s REBUILD ONLINE %s;", index, clause)}, nil
+	return []string{fmt.Sprintf("ALTER TABLE %s MOVE ONLINE %s;", escapeQualifiedIdentifier(ctx.Parent.Name), clause)}, nil
 }
 
 // prepareAlterExtensions checks every owned operation of an ALTER before any
