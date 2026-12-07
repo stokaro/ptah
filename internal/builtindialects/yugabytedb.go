@@ -13,6 +13,13 @@ func yugabyteDB() descriptor.Dialect {
 		Aliases:       []string{"yugabyte", "ysql"},
 		Family:        "postgres",
 		DefaultSchema: "public",
+		// Measured on YugabyteDB 2026.1.2.0: CREATE TABLE, CREATE VIEW and
+		// CREATE SEQUENCE in pg_temp, and in the session's own
+		// pg_temp_<uuid>_2, create the object there with relpersistence t,
+		// and so does an index on such a table. CREATE SCHEMA refuses a name
+		// that begins with pg_.
+		TemporarySchema:       "pg_temp",
+		TemporarySchemaPrefix: "pg_temp_",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			IndexNames:     "exact",

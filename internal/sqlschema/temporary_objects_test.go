@@ -15,11 +15,14 @@ const temporaryReason = `belongs to the session that creates it, and the server 
 
 // TestRead_TemporaryObject_FailurePath reads statements that create an object
 // in the schema the server keeps temporary objects in, or a trigger CREATE
-// TEMP makes temporary. Measured on sqlite3 3.54.0, each leaves sqlite_schema
-// without the object and puts it in sqlite_temp_schema; PostgreSQL 18.7
-// creates each in the session's pg_temp_N schema with relpersistence t.
-// Without the refusal each is read as an object of the schema, and a plan
-// leaves the database without it.
+// TEMP makes temporary, or a table whose name makes it temporary. Measured on
+// sqlite3 3.54.0, each leaves sqlite_schema without the object and puts it in
+// sqlite_temp_schema; PostgreSQL 18.7 creates each in the session's pg_temp_N
+// schema with relpersistence t, and refuses one in another session's
+// pg_temp_N. YugabyteDB 2026.1.2 and CockroachDB v26.4.2 name the session's
+// schema pg_temp_<uuid>_2 and pg_temp_<session>_1. SQL Server 2025 creates
+// #t, ##g and [#q] in tempdb. Without the refusal each is read as an object
+// of the schema, and a plan leaves the database without it.
 func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -102,6 +105,66 @@ func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 			sql:     "CREATE TABLE t (a int);\nCREATE INDEX i ON pg_temp.t (a);",
 			wantErr: `line 2, column 1: CREATE INDEX i ON pg_temp.t, in the temporary schema pg_temp: a temporary index ` + temporaryReason,
 		},
+		{
+			name: "PostgreSQL, a table in a session's pg_temp_3", dialect: "postgres",
+			sql:     "CREATE TABLE pg_temp_3.t (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE pg_temp_3.t, in the temporary schema pg_temp_3: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "PostgreSQL, a view in an unquoted PG_TEMP_3", dialect: "postgres",
+			sql:     "CREATE VIEW PG_TEMP_3.v AS SELECT 1 AS x;",
+			wantErr: `line 1, column 1: CREATE VIEW PG_TEMP_3.v, in the temporary schema PG_TEMP_3: a temporary view ` + temporaryReason,
+		},
+		{
+			name: "PostgreSQL, a sequence in pg_temp_3", dialect: "postgres",
+			sql:     "CREATE SEQUENCE pg_temp_3.s;",
+			wantErr: `line 1, column 1: CREATE SEQUENCE pg_temp_3.s, in the temporary schema pg_temp_3: a temporary sequence ` + temporaryReason,
+		},
+		{
+			name: "PostgreSQL, an index on a table in pg_temp_3", dialect: "postgres",
+			sql:     "CREATE TABLE t (a int);\nCREATE INDEX i ON pg_temp_3.t (a);",
+			wantErr: `line 2, column 1: CREATE INDEX i ON pg_temp_3.t, in the temporary schema pg_temp_3: a temporary index ` + temporaryReason,
+		},
+		{
+			name: "YugabyteDB, a table in pg_temp", dialect: "yugabytedb",
+			sql:     "CREATE TABLE pg_temp.t (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE pg_temp.t, in the temporary schema pg_temp: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "YugabyteDB, a view in a session's schema", dialect: "yugabytedb",
+			sql:     "CREATE VIEW pg_temp_e8e8898b1b7f4b77b27afdaf60a4d437_2.v AS SELECT 1 AS x;",
+			wantErr: `line 1, column 1: CREATE VIEW pg_temp_e8e8898b1b7f4b77b27afdaf60a4d437_2.v, in the temporary schema pg_temp_e8e8898b1b7f4b77b27afdaf60a4d437_2: a temporary view ` + temporaryReason,
+		},
+		{
+			name: "CockroachDB, a sequence in pg_temp", dialect: "cockroachdb",
+			sql:     "CREATE SEQUENCE pg_temp.s;",
+			wantErr: `line 1, column 1: CREATE SEQUENCE pg_temp.s, in the temporary schema pg_temp: a temporary sequence ` + temporaryReason,
+		},
+		{
+			name: "CockroachDB, a table in a session's schema", dialect: "cockroachdb",
+			sql:     "CREATE TABLE pg_temp_1796627498815921053_1.t (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE pg_temp_1796627498815921053_1.t, in the temporary schema pg_temp_1796627498815921053_1: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a local temporary table", dialect: "sqlserver",
+			sql:     "CREATE TABLE #t (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE #t: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a global temporary table", dialect: "sqlserver",
+			sql:     "CREATE TABLE ##g (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE ##g: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a bracketed temporary table in dbo", dialect: "sqlserver",
+			sql:     "CREATE TABLE dbo.[#q] (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE dbo.\[#q\]: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, an index on a temporary table", dialect: "sqlserver",
+			sql:     "CREATE TABLE t (a int);\nCREATE INDEX i ON #t (a);",
+			wantErr: `line 2, column 1: CREATE INDEX i ON #t: a temporary index ` + temporaryReason,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -118,9 +181,11 @@ func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 
 // TestRead_TemporaryObject_HappyPath is the control set: a schema of another
 // name is read as declared. SQLite's main is its default schema, and on
-// PostgreSQL a schema named temp, or a quoted "PG_TEMP", is an ordinary schema:
-// measured on PostgreSQL 18.7, `CREATE SCHEMA temp; CREATE TABLE temp.tt (a
-// int)` creates a table with relpersistence p.
+// PostgreSQL a schema named temp, or a quoted "PG_TEMP" or "PG_TEMP_3", is an
+// ordinary schema: measured on PostgreSQL 18.7, `CREATE SCHEMA temp; CREATE
+// TABLE temp.tt (a int)` creates a table with relpersistence p. A number sign
+// makes a table temporary only at the start of its name, and only on SQL
+// Server: sqlite3 3.54.0 keeps a table "#t" in sqlite_schema.
 func TestRead_TemporaryObject_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -147,6 +212,21 @@ func TestRead_TemporaryObject_HappyPath(t *testing.T) {
 			name: "MySQL, a table in a database named temp", dialect: "mysql",
 			sql:  "CREATE DATABASE temp;\nCREATE TABLE temp.t (a int);",
 			want: []string{"temp.t"},
+		},
+		{
+			name: "PostgreSQL, a table in a quoted PG_TEMP_3", dialect: "postgres",
+			sql:  "CREATE SCHEMA \"PG_TEMP_3\";\nCREATE TABLE \"PG_TEMP_3\".t (a int);",
+			want: []string{"PG_TEMP_3.t"},
+		},
+		{
+			name: "SQL Server, a table whose name holds a number sign", dialect: "sqlserver",
+			sql:  "CREATE TABLE [t#1] (a int);",
+			want: []string{"t#1"},
+		},
+		{
+			name: "SQLite, a table whose name begins with a number sign", dialect: "sqlite",
+			sql:  "CREATE TABLE \"#t\" (a INTEGER);",
+			want: []string{"#t"},
 		},
 	}
 	for _, test := range tests {

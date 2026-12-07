@@ -14,8 +14,13 @@ func postgres() descriptor.Dialect {
 		// Measured on PostgreSQL 18.7: CREATE TABLE, CREATE VIEW and CREATE
 		// SEQUENCE in pg_temp create the object in the session's pg_temp_N
 		// schema with relpersistence t, and so does an index on such a table.
-		// A schema named temp is an ordinary schema.
-		TemporarySchema: "pg_temp",
+		// A schema named temp is an ordinary schema. The same statements in
+		// the session's own pg_temp_9 create temporary objects too, and in
+		// pg_temp_8, which no session holds, answer "cannot create relations
+		// in temporary schemas of other sessions". CREATE SCHEMA refuses a
+		// name that begins with pg_, so no ordinary schema has the prefix.
+		TemporarySchema:       "pg_temp",
+		TemporarySchemaPrefix: "pg_temp_",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			IndexNames:     "exact",

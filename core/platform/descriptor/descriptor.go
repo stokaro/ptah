@@ -75,6 +75,20 @@ type Dialect struct {
 	// session. The name compares as the engine compares table names. Empty
 	// means no schema name makes an object temporary.
 	TemporarySchema string `json:"temporary_schema,omitempty"`
+	// TemporarySchemaPrefix begins the name of the schema the server gives
+	// one session for its temporary objects, such as "pg_temp_" on
+	// PostgreSQL, whose session keeps them in pg_temp_8. An object in a
+	// schema whose name begins with it is temporary, as one in
+	// TemporarySchema is, or the server refuses it as another session's. The
+	// prefix compares as the engine compares table names. Empty means no
+	// such schema.
+	TemporarySchemaPrefix string `json:"temporary_schema_prefix,omitempty"`
+	// TemporaryTablePrefix begins the name of a table the server makes
+	// temporary, such as "#" on SQL Server, which keeps #t and ##t in
+	// tempdb. Such a table, and an index or a trigger on it, belongs to the
+	// session that creates it. Empty means no table name makes a table
+	// temporary.
+	TemporaryTablePrefix string `json:"temporary_table_prefix,omitempty"`
 	// Identifiers states how the engine compares the names of indexes,
 	// tables and columns.
 	Identifiers Identifiers `json:"identifiers"`
