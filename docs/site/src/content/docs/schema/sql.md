@@ -1388,7 +1388,10 @@ CREATE TABLE "pets" (
   trigger temporary. So does a schema the server keeps temporary objects in:
   `temp` on SQLite, written in any case, quoted or not, and on PostgreSQL,
   YugabyteDB and CockroachDB `pg_temp` and the schema the server gives one
-  session, such as `pg_temp_3`. A table, view or sequence named in such a
+  session, such as `pg_temp_3`. On ClickHouse it is the database
+  `_temporary_and_external_tables`, which the server keeps for temporary and
+  external tables: a table created there is hidden from every read and leaves
+  when the server restarts. A table, view or sequence named in such a
   schema is refused, and so is an index or a trigger on one of its tables. A
   SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
   ON t` is refused too. On SQL Server a table whose name begins with `#`, as

@@ -101,6 +101,13 @@ func temporaryObjectRefusal(statement ast.Node, notes temporaryNotes, dialect st
 // refusal, `ptah schema apply` of `CREATE TABLE pg_temp.t` reports success on
 // YugabyteDB, and on CockroachDB with the setting in the URL, and every apply
 // creates the table again in its own session.
+//
+// On an engine whose schema is a database, the refusal names the database.
+// Measured on ClickHouse 26.11.9.22: a table created in
+// _temporary_and_external_tables is missing from system.tables, every read
+// and write of it answers code 291, and a restart removes it. Without the
+// refusal `ptah schema apply` reports it created, and the next apply plans
+// the CREATE again and fails with code 57.
 func temporarySchemaRefusal(dialect, statement, name, kind string) error {
 	facts := factsOf(dialect)
 	parts := splitSQLIdentifier(strings.TrimSpace(name))
@@ -115,7 +122,11 @@ func temporarySchemaRefusal(dialect, statement, name, kind string) error {
 	if !named && !prefixed {
 		return nil
 	}
-	return parser.TemporaryRefusal(fmt.Sprintf("%s, in the temporary schema %s", statement, schema), kind)
+	namespace := "schema"
+	if facts.databaseIsSchema {
+		namespace = "database"
+	}
+	return parser.TemporaryRefusal(fmt.Sprintf("%s, in the temporary %s %s", statement, namespace, schema), kind)
 }
 
 // temporaryTableRefusal is the refusal of statement, which creates an object

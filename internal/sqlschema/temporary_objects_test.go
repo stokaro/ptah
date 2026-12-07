@@ -21,8 +21,10 @@ const temporaryReason = `belongs to the session that creates it, and the server 
 // schema with relpersistence t, and refuses one in another session's
 // pg_temp_N. YugabyteDB 2026.1.2 and CockroachDB v26.4.2 name the session's
 // schema pg_temp_<uuid>_2 and pg_temp_<session>_1. SQL Server 2025 creates
-// #t, ##g and [#q] in tempdb. Without the refusal each is read as an object
-// of the schema, and a plan leaves the database without it.
+// #t, ##g and [#q] in tempdb. ClickHouse 26.11.9.22 hides a table or a view
+// created in _temporary_and_external_tables from system.tables and drops it on
+// restart. Without the refusal each is read as an object of the schema, and a
+// plan leaves the database without it.
 func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -146,6 +148,21 @@ func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 			wantErr: `line 1, column 1: CREATE TABLE pg_temp_1796627498815921053_1.t, in the temporary schema pg_temp_1796627498815921053_1: a temporary table ` + temporaryReason,
 		},
 		{
+			name: "ClickHouse, a Memory table in _temporary_and_external_tables", dialect: "clickhouse",
+			sql:     "CREATE TABLE _temporary_and_external_tables.t5 (a UInt8) ENGINE = Memory;",
+			wantErr: `line 1, column 1: CREATE TABLE _temporary_and_external_tables.t5, in the temporary database _temporary_and_external_tables: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "ClickHouse, a quoted MergeTree table in _temporary_and_external_tables", dialect: "clickhouse",
+			sql:     "CREATE TABLE `_temporary_and_external_tables`.t6 (a UInt8) ENGINE = MergeTree ORDER BY a;",
+			wantErr: "line 1, column 1: CREATE TABLE `_temporary_and_external_tables`.t6, in the temporary database `_temporary_and_external_tables`: a temporary table " + temporaryReason,
+		},
+		{
+			name: "ClickHouse, a view in _temporary_and_external_tables", dialect: "clickhouse",
+			sql:     "CREATE VIEW _temporary_and_external_tables.v AS SELECT 1 AS x;",
+			wantErr: `line 1, column 1: CREATE VIEW _temporary_and_external_tables.v, in the temporary database _temporary_and_external_tables: a temporary view ` + temporaryReason,
+		},
+		{
 			name: "SQL Server, a local temporary table", dialect: "sqlserver",
 			sql:     "CREATE TABLE #t (a int);",
 			wantErr: `line 1, column 1: CREATE TABLE #t: a temporary table ` + temporaryReason,
@@ -217,6 +234,11 @@ func TestRead_TemporaryObject_HappyPath(t *testing.T) {
 			name: "PostgreSQL, a table in a quoted PG_TEMP_3", dialect: "postgres",
 			sql:  "CREATE SCHEMA \"PG_TEMP_3\";\nCREATE TABLE \"PG_TEMP_3\".t (a int);",
 			want: []string{"PG_TEMP_3.t"},
+		},
+		{
+			name: "ClickHouse, a table in a database whose name differs in case", dialect: "clickhouse",
+			sql:  "CREATE DATABASE _TEMPORARY_AND_EXTERNAL_TABLES;\nCREATE TABLE _TEMPORARY_AND_EXTERNAL_TABLES.t (a UInt8) ENGINE = Memory;",
+			want: []string{"_TEMPORARY_AND_EXTERNAL_TABLES.t"},
 		},
 		{
 			name: "SQL Server, a table whose name holds a number sign", dialect: "sqlserver",

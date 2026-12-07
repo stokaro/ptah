@@ -25,6 +25,12 @@ func clickHouse() descriptor.Dialect {
 			ColumnNames:    "exact",
 		},
 		Placeholder: descriptor.PlaceholderQuestion,
+		// Measured on ClickHouse 26.11.9.22: CREATE TABLE
+		// _temporary_and_external_tables.t succeeds, system.tables does not
+		// list t, every read and write of it answers code 291, "Direct access
+		// to `_temporary_and_external_tables` database is not allowed", and a
+		// restart removes it.
+		TemporarySchema: "_temporary_and_external_tables",
 		// A CHECK needs a name, so Ptah gives an unnamed one its own.
 		CheckNaming: descriptor.CheckNamingRequired,
 
