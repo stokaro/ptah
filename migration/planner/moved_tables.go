@@ -107,7 +107,10 @@ func respelledTable(created, dropped string, conflict identifier.Semantics) bool
 
 // respelledTableError names both tables, the rows the drop would lose, the
 // statement that renames the table on target where its descriptor states one,
-// and how to ask for the drop and the create.
+// and how to ask for the drop and the create. The statement spells each name
+// as a renderer writes it ([sqlident.Ident]), so on Oracle a table the model
+// holds as gens is written bare and reaches GENS, where a quoted "gens" names
+// a table that does not exist.
 func respelledTableError(created, dropped, defaultSchema, target, request string) error {
 	createdSchema, createdName := tableParts(created, defaultSchema)
 	droppedSchema, droppedName := tableParts(dropped, defaultSchema)
@@ -116,8 +119,8 @@ func respelledTableError(created, dropped, defaultSchema, target, request string
 	rename := fmt.Sprintf("rename table %s to %s before the plan runs", from, to)
 	if described, ok := platform.Lookup(target); ok && described.Schemas.RenameTable != "" {
 		rename = "rename the table before the plan runs: " + strings.NewReplacer(
-			"{table}", quotedTable(target, droppedSchema, droppedName),
-			"{name}", sqlident.Quote(target, createdName),
+			"{table}", sqlident.QualifiedIdent(target, droppedSchema, droppedName),
+			"{name}", sqlident.Ident(target, createdName),
 		).Replace(described.Schemas.RenameTable)
 	}
 	return fmt.Errorf(
@@ -137,9 +140,9 @@ func respelledColumnError(table, added, removed, defaultSchema, target, request 
 	rename := fmt.Sprintf("rename column %s of %s to %s before the plan runs", removed, qualified, added)
 	if described, ok := platform.Lookup(target); ok && described.Schemas.RenameColumn != "" {
 		rename = "rename the column before the plan runs: " + strings.NewReplacer(
-			"{table}", quotedTable(target, schema, name),
-			"{column}", sqlident.Quote(target, removed),
-			"{name}", sqlident.Quote(target, added),
+			"{table}", sqlident.QualifiedIdent(target, schema, name),
+			"{column}", sqlident.Ident(target, removed),
+			"{name}", sqlident.Ident(target, added),
 		).Replace(described.Schemas.RenameColumn)
 	}
 	return fmt.Errorf(
@@ -148,15 +151,6 @@ func respelledColumnError(table, added, removed, defaultSchema, target, request 
 			"%s. To drop the column and add the new one, pass %s",
 		ErrMovedTable, removed, qualified, added, removed, rename, request,
 	)
-}
-
-// quotedTable is schema and name quoted as target quotes a name, the schema
-// left out where it is empty.
-func quotedTable(target, schema, name string) string {
-	if strings.TrimSpace(schema) == "" {
-		return sqlident.Quote(target, name)
-	}
-	return sqlident.Quote(target, schema) + "." + sqlident.Quote(target, name)
 }
 
 // movedTable reports whether created and dropped are tables of one name in

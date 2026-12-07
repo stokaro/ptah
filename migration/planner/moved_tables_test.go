@@ -267,7 +267,7 @@ func TestGenerateSchemaDiffAST_RefusesARespelledTableOrColumn_FailurePath(t *tes
 			diff:    respelledColumn("gens", "PRÉNOM", "prénom"),
 			want: `the plan drops column prénom of table gens and adds column PRÉNOM, whose names differ only in case, ` +
 				`and the values of prénom would be lost; the comparison reads the two spellings as two columns. To ` +
-				`keep the values, rename the column before the plan runs: ALTER TABLE "gens" RENAME COLUMN "prénom" ` +
+				`keep the values, rename the column before the plan runs: ALTER TABLE gens RENAME COLUMN "prénom" ` +
 				`TO "PRÉNOM". To drop the column and add the new one, pass --recreate-moved-tables`,
 		},
 		{
