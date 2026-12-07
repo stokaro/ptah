@@ -617,6 +617,18 @@ func (p *Parser) parseCreateDefinerRoutineBestEffort(statementStart int) (ast.No
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE DEFINER target"))
 }
 
+// parseCreateTemporary reads what follows CREATE TEMP or CREATE TEMPORARY.
+//
+// A temporary table or view is refused by name. It belongs to the session that
+// creates it, and the server keeps it apart from the schema a file declares:
+// measured on sqlite3 3.54.0, `CREATE TEMP TABLE t (a INTEGER)` leaves
+// sqlite_schema empty and puts t in sqlite_temp_schema, and after `CREATE
+// TABLE t (a INTEGER); CREATE TEMP TABLE t (b INTEGER)`, `CREATE INDEX i ON t
+// (b)` indexes the temporary t. A read that left the table out would put that
+// index on the other t, so the statement has no reading that keeps the rest of
+// the file right. PostgreSQL 18.7 puts a temporary table in a pg_temp_N
+// schema as LOCAL TEMPORARY, and MySQL 26.10 lists none in
+// information_schema.tables.
 func (p *Parser) parseCreateTemporary(target string, statementStart int) (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
@@ -624,6 +636,13 @@ func (p *Parser) parseCreateTemporary(target string, statementStart int) (ast.No
 	// object type 'TEMP', so the target is refused as any other is.
 	if p.current.MatchIdentifierValue("TRIGGER") && !p.readsTransactSQLTriggers() {
 		return p.parseCreateTrigger(statementStart)
+	}
+	if p.current.MatchIdentifierValue("TABLE") || p.current.MatchIdentifierValue("VIEW") {
+		kind := strings.ToUpper(p.current.Value)
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf(
+			"CREATE %s %s: a temporary %s belongs to the session that creates it, and the server keeps it apart "+
+				"from the schema a file declares; leave it out of the schema file",
+			target, kind, strings.ToLower(kind)))
 	}
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE %s target: %s", target, p.current.Value))
 }
