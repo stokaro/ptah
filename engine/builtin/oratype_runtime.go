@@ -1,12 +1,9 @@
 package builtin
 
 import (
-	"slices"
-
 	"ptah.run/core/renderer"
 	"ptah.run/engine"
-	"ptah.run/feature/oratype"
-	"ptah.run/feature/synonym"
+	"ptah.run/engine/builtin/internal/dialects/oracle"
 	"ptah.run/internal/oratypeprovider"
 )
 
@@ -22,8 +19,9 @@ func oratypeProvider() engine.Provider {
 	return oratypeprovider.Provider()
 }
 
-// oracleRegistry is the Oracle owners' handler registry: synonyms, and
-// domains and object types.
+// oracleRegistry is the Oracle owners' handler registry: synonyms, domains
+// and object types, and the statement that rewrites a table or an index with
+// new physical attributes. The Oracle renderer composes the same registry.
 func oracleRegistry() (renderer.Extensions, error) {
-	return renderer.NewExtensions(slices.Concat(synonym.Handlers(), oratype.Handlers())...)
+	return oracle.Registry()
 }

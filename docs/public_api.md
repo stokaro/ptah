@@ -3824,7 +3824,9 @@ element into one facet: it answers the facet on one claim and an empty value,
 which adds nothing, on the others.
 
 An `IndexOption` claim carries the key's FULLTEXT or SPATIAL prefix in
-`Claim.IndexType`. The reader reads a version guard among a key's options,
+`Claim.IndexType`, and `Claim.CreateIndex` reports a claim among the options of
+a CREATE INDEX statement rather than of a key in a table element, so an owner
+whose option a target takes only on CREATE INDEX can refuse it on a key. The reader reads a version guard among a key's options,
 `/*!50100 ... */`, as the options it holds, so an option inside one is a claim
 at its own position in the document, and a guard ends the option before it.
 The facets reach the index the key

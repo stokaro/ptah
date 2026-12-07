@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/oraclephysical"
 )
 
 // Fixture is one named desired schema the census ablates fields out of.
@@ -110,6 +111,8 @@ func corpus() []Fixture {
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
+		{Name: "table-oracle-physical", Schema: tableOraclePhysicalFixture()},
+		{Name: "index-oracle-physical", Schema: indexOraclePhysicalFixture()},
 		{Name: "table-virtual", Schema: tableVirtualFixture()},
 		{Name: "table-api", Schema: tableAPIFixture()},
 		{Name: "table-override", Schema: tableOverrideFixture()},
@@ -923,6 +926,28 @@ func tableEngineFixture() schemamodel.Database {
 func tableSQLiteFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{Name: "t",
 		Facets: must.Must(schemaext.NewFacets(&sqlitetable.DesiredTable{Options: sqlitetable.Options{Strict: true, WithoutRowID: true}}))})
+}
+
+// tableOraclePhysicalFixture isolates the PCTFREE and INITRANS of an Oracle
+// table, declared by a source that describes them, as an Oracle schema file
+// does, so a table without them holds the defaults.
+func tableOraclePhysicalFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(schemaext.NewFacets(&oraclephysical.Desired{Attributes: oraclephysical.Attributes{PctFree: 20, IniTrans: 4}}))})
+	db.FeatureCoverage = must.Must(oraclephysical.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// indexOraclePhysicalFixture isolates the PCTFREE and INITRANS of an Oracle
+// index, declared as tableOraclePhysicalFixture declares a table's.
+func indexOraclePhysicalFixture() schemamodel.Database {
+	db := indexedTable()
+	db.Indexes = []schemamodel.Index{{
+		StructName: "T", Name: "idx_t_s", TableName: "t", Fields: []string{"s"},
+		Facets: must.Must(schemaext.NewFacets(&oraclephysical.Desired{Attributes: oraclephysical.Attributes{PctFree: 15, IniTrans: 3}})),
+	}}
+	db.FeatureCoverage = must.Must(oraclephysical.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
 }
 
 func tableUnloggedFixture() schemamodel.Database {

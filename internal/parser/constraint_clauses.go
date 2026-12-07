@@ -411,6 +411,9 @@ type keyOptions struct {
 	comment    string
 	hasComment bool
 	invisible  bool
+	// createIndex reports options of a CREATE INDEX statement rather than of
+	// a key in a table element; an owner's claim carries it.
+	createIndex bool
 	// facets is where the owners' options of the key land, nil when no owner
 	// claimed one.
 	facets *keyFacets

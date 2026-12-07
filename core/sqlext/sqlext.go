@@ -161,6 +161,10 @@ type Claim struct {
 	// parts, FULLTEXT or SPATIAL in upper case, and empty for any other key
 	// and at every other site.
 	IndexType string
+	// CreateIndex reports an IndexOption claim among the options of a
+	// CREATE INDEX statement. It is false for one after the parts of a key in
+	// a CREATE TABLE or ALTER TABLE element, and at every other site.
+	CreateIndex bool
 	// Reference describes the action a ReferenceOption extends. It is nil
 	// at other sites. Each parser receives an independent column snapshot.
 	Reference *ReferenceContext

@@ -36,7 +36,7 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 	case *ast.CreateTableNode:
 		return r.renderCreateTable(n)
 	case *ast.AlterTableNode:
-		if err := nodedispatch.RefuseAlterExtensions(r.GetDialect(), n); err != nil {
+		if err := r.prepareAlterExtensions(n); err != nil {
 			return err
 		}
 		return r.renderAlterTable(n)
@@ -162,12 +162,12 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 	case *ast.DoBlockNode:
 		return r.renderRawSQL(&ast.RawSQLNode{SQL: n.SQL})
 
-	// An owner statement renders through the Oracle owners; an owned
-	// operation inside ALTER TABLE has no Oracle owner.
+	// An owner statement renders through the Oracle owners, and so does an
+	// owned operation, which needs the ALTER TABLE that carries it.
 	case *ast.ExtensionStatement:
 		return r.renderExtensionNode(n)
 	case *ast.ExtensionAlterOperation:
-		return nodedispatch.RefuseExtension(r.GetDialect(), node)
+		return r.renderOwnedAlter(nil, n.Payload)
 	case *ast.StatementList:
 		return r.renderStatementList(n)
 

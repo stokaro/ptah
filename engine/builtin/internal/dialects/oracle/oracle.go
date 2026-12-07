@@ -6,12 +6,15 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/triggerdef"
 )
@@ -232,6 +235,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	}
 
 	r.w.Write(")")
+	if err := r.writePhysicalAttributes(node.Facets, objectidentity.KindTable); err != nil {
+		return fmt.Errorf("table %s: %w", node.Name, err)
+	}
 	// The author's own raw tail closes the statement (stokaro/ptah#2590).
 	r.writeCustomSQL(node)
 	r.w.WriteLine(";")
@@ -390,6 +396,24 @@ func (r *Renderer) renderDropConstraint(table string, op *ast.DropConstraintOper
 	r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;", escaped, guard, escapeIdentifier(op.ConstraintName))
 }
 
+// renderModifyColumn writes the MODIFY statements of one changed column of
+// the table named name, escaped as table.
+func (r *Renderer) renderModifyColumn(name, table string, op *ast.ModifyColumnOperation) error {
+	lines, err := renderModifiedColumn(op, r.capabilities())
+	if err != nil {
+		return fmt.Errorf("render modified column %s.%s: %w", name, op.Column.Name, err)
+	}
+	for _, line := range lines {
+		r.w.WriteLinef("ALTER TABLE %s MODIFY (%s);", table, strings.TrimSpace(line))
+	}
+	if losesUnique(op) {
+		// The key a column loses has the name Oracle gave it, which no
+		// declaration knows; DROP UNIQUE finds it by its column.
+		r.w.WriteLinef("ALTER TABLE %s DROP UNIQUE (%s);", table, escapeIdentifier(op.Column.Name))
+	}
+	return nil
+}
+
 func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	table := escapeQualifiedIdentifier(node.Name)
 	for _, operation := range node.Operations {
@@ -407,17 +431,8 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			}
 			r.w.WriteLinef("ALTER TABLE %s DROP COLUMN %s%s;", table, escapeIdentifier(op.ColumnName), cascade)
 		case *ast.ModifyColumnOperation:
-			lines, err := renderModifiedColumn(op, r.capabilities())
-			if err != nil {
-				return fmt.Errorf("render modified column %s.%s: %w", node.Name, op.Column.Name, err)
-			}
-			for _, line := range lines {
-				r.w.WriteLinef("ALTER TABLE %s MODIFY (%s);", table, strings.TrimSpace(line))
-			}
-			if losesUnique(op) {
-				// The key a column loses has the name Oracle gave it, which
-				// no declaration knows; DROP UNIQUE finds it by its column.
-				r.w.WriteLinef("ALTER TABLE %s DROP UNIQUE (%s);", table, escapeIdentifier(op.Column.Name))
+			if err := r.renderModifyColumn(node.Name, table, op); err != nil {
+				return err
 			}
 		case *ast.RenameColumnOperation:
 			r.w.WriteLinef("ALTER TABLE %s RENAME COLUMN %s TO %s;",
@@ -445,6 +460,10 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				table, escapeIdentifier(op.From), escapeIdentifier(op.To))
 		case *ast.SetCommentOperation:
 			r.writeSetComment(table, op)
+		case *ast.ExtensionAlterOperation:
+			if err := r.renderOwnedAlter(node, op.Payload); err != nil {
+				return err
+			}
 		default:
 			return unsupportedFeaturef("unsupported alter table operation %T", operation)
 		}
@@ -491,7 +510,25 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	parts = append(parts, create)
 	parts = append(parts, escapeQualifiedIdentifier(node.Name), "ON", escapeQualifiedIdentifier(node.Table))
 	parts = append(parts, "("+strings.Join(renderIndexParts(node.EffectiveParts()), ", ")+")")
+	attributes, declared, err := oraclephysical.Of(node.Facets, objectidentity.KindIndex)
+	if err != nil {
+		return fmt.Errorf("index %s: %w", node.Name, err)
+	}
+	if declared {
+		parts = append(parts, oraclephysical.Clause(attributes))
+	}
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
+	return nil
+}
+
+// writePhysicalAttributes writes the PCTFREE and INITRANS a table declares
+// after its column list, and nothing for a table that declares none.
+func (r *Renderer) writePhysicalAttributes(facets schemaext.Facets, kind objectidentity.Kind) error {
+	attributes, declared, err := oraclephysical.Of(facets, kind)
+	if err != nil || !declared {
+		return err
+	}
+	r.w.Write(" " + oraclephysical.Clause(attributes))
 	return nil
 }
 
