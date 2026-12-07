@@ -16,6 +16,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
 )
@@ -47,20 +48,7 @@ func TestPostgresLiveDomainCheckNameConverges(t *testing.T) {
 				&pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: name}),
 		}
 	}
-	storedNames := func() []string {
-		rows, err := conn.QueryContext(ctx, `SELECT c.conname FROM pg_constraint c JOIN pg_type t ON t.oid = c.contypid
-			JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = 'grade' AND c.contype = 'c' ORDER BY 1`, schemaName)
-		c.Assert(err, qt.IsNil)
-		defer rows.Close()
-		var names []string
-		for rows.Next() {
-			var name string
-			c.Assert(rows.Scan(&name), qt.IsNil)
-			names = append(names, name)
-		}
-		c.Assert(rows.Err(), qt.IsNil)
-		return names
-	}
+	storedNames := func() []string { return domainCheckNames(c, conn, schemaName) }
 
 	statements, err := builtin.GetOrderedCreateStatements(declared("positive"), platform.Postgres)
 	c.Assert(err, qt.IsNil)
@@ -90,4 +78,59 @@ func TestPostgresLiveDomainCheckNameConverges(t *testing.T) {
 
 	converged := compareLiveDomains(c, ctx, conn, declared("above_zero"), schemaName)
 	c.Assert(userTypeChanges(converged.FeatureChanges, pgtype.DomainKind), qt.HasLen, 0)
+}
+
+// TestPostgresLiveDomainCheckNameSurvivesTheCatalogRoundTrip reads a domain
+// whose CHECK carries a name, converts the read back into a declaration as a
+// down migration does, and creates the domain again from that declaration on
+// an empty schema. The server stores the CHECK under the name it had; a
+// declaration that left the name out would have it store grade_check.
+func TestPostgresLiveDomainCheckNameSurvivesTheCatalogRoundTrip(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	c := qt.New(t)
+	ctx := t.Context()
+
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+
+	schemaName := fmt.Sprintf("ptah_domtrip_%d", time.Now().UnixNano())
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`" CASCADE`)
+	}()
+	_, err = conn.ExecContext(ctx, `CREATE SCHEMA "`+schemaName+`"; CREATE DOMAIN "`+schemaName+`".grade AS integer CONSTRAINT positive CHECK (VALUE > 0)`)
+	c.Assert(err, qt.IsNil)
+
+	read, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
+	c.Assert(err, qt.IsNil)
+	described, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, read, platform.Postgres, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	statements, err := builtin.GetOrderedCreateStatements(described, platform.Postgres)
+	c.Assert(err, qt.IsNil)
+
+	_, err = conn.ExecContext(ctx, `DROP DOMAIN "`+schemaName+`".grade`)
+	c.Assert(err, qt.IsNil)
+	for _, statement := range statements {
+		_, execErr := conn.ExecContext(ctx, statement)
+		c.Assert(execErr, qt.IsNil, qt.Commentf("statement:\n%s", statement))
+	}
+	c.Assert(domainCheckNames(c, conn, schemaName), qt.DeepEquals, []string{"positive"})
+}
+
+// domainCheckNames reads the names the server stores for the CHECK
+// constraints of the domain grade in schema, sorted.
+func domainCheckNames(c *qt.C, conn *dbschema.DatabaseConnection, schema string) []string {
+	c.Helper()
+	rows, err := conn.QueryContext(c.Context(), `SELECT c.conname FROM pg_constraint c JOIN pg_type t ON t.oid = c.contypid
+		JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = 'grade' AND c.contype = 'c' ORDER BY 1`, schema)
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		c.Assert(rows.Scan(&name), qt.IsNil)
+		names = append(names, name)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return names
 }

@@ -161,12 +161,18 @@ func equalNormalized(a, b *NormalizedDomain) bool {
 
 // Desired is the declaration that keeps the observed domain as it is. A
 // default the catalog stores reads as an expression where it looks like one
-// and as a literal otherwise, the rule a read of a column default follows.
+// and as a literal otherwise, the rule a read of a column default follows. A
+// domain with one CHECK keeps its name, including the one the server gives
+// an unnamed CHECK: the observation carries no domain name to tell the two
+// apart, and either name creates the same constraint.
 func (v *ObservedDomain) Desired() *DesiredDomain {
 	if v == nil {
 		return nil
 	}
 	declared := &DesiredDomain{BaseType: v.BaseType, NotNull: v.NotNull, Check: v.Check, Comment: v.Comment}
+	if len(v.Checks) == 1 && v.Check != "" {
+		declared.CheckName = v.Checks[0].Name
+	}
 	if strings.TrimSpace(v.Default) != "" {
 		if sqlutil.DefaultLooksLikeExpression(v.Default) {
 			declared.DefaultExpr = v.Default
