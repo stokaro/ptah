@@ -20,8 +20,8 @@ import (
 // 12.3 under lower_case_table_names 0 creates a trigger G beside a trigger g on
 // one table.
 
-// writeTriggerSchema writes schema to a file of its own and returns its path.
-func writeTriggerSchema(c *qt.C, schema string) string {
+// writeTriggerNamespaceSchema writes schema to a file of its own and returns its path.
+func writeTriggerNamespaceSchema(c *qt.C, schema string) string {
 	c.Helper()
 	path := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(path, []byte(schema), 0o600), qt.IsNil)
@@ -70,7 +70,7 @@ func TestApplyRefusesATriggerNameTheSchemaHoldsE2E(t *testing.T) {
 			c := qt.New(t)
 			target := test.target(c)
 
-			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", writeTriggerSchema(c, test.schema), "--auto-approve")
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", writeTriggerNamespaceSchema(c, test.schema), "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
 			c.Assert(applied.Stderr, qt.Contains, `trigger "h" in `, historyComment(applied))
@@ -131,7 +131,7 @@ func TestApplyKeepsTriggersOfOneNameTheServerKeepsE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			target := test.target(c)
-			file := writeTriggerSchema(c, test.schema)
+			file := writeTriggerNamespaceSchema(c, test.schema)
 
 			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
 			again := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")

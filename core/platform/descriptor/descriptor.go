@@ -527,8 +527,9 @@ type Identifiers struct {
 	// Triggers states where the engine keeps trigger names and how it
 	// compares them. A SQL schema file that declares a trigger under a name
 	// the server refuses is refused as it is read. The zero value states
-	// nothing, as on an engine without triggers, and no trigger name is
-	// followed.
+	// nothing, and no trigger name is followed: an engine without triggers,
+	// or one that keeps them with the objects of other kinds, which
+	// [Comparison.SharedObjectNamespace] states and a plan refuses.
 	Triggers TriggerNames `json:"triggers,omitzero"`
 	// IndexNames is how two index names compare, such as "exact".
 	IndexNames string `json:"index_names"`
@@ -593,10 +594,6 @@ type TableNamespace struct {
 	// that the server refuses it over a table or a sequence. Without it IF
 	// NOT EXISTS skips the statement over every kind the guard skips over.
 	ViewGuardsOwnKinds bool `json:"view_guards_own_kinds,omitempty"`
-	// Triggers reports that a trigger takes its name from the tables'
-	// namespace, so the server refuses a trigger under the name of a table,
-	// a view or another trigger of the schema.
-	Triggers bool `json:"triggers,omitempty"`
 }
 
 // TriggerNames states where the engine keeps the names of triggers.

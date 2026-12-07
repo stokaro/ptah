@@ -16,8 +16,6 @@ import (
 //   - sqlite3 3.54.0, MySQL 26.10, MariaDB 12.3 and Oracle Free 23.26 keep one
 //     namespace per schema: a trigger h on u after a trigger h on t answers
 //     "trigger h already exists", Error 1359 and ORA-04081.
-//   - SQL Server 2025 keeps triggers in the namespace of the schema's tables:
-//     the same pair answers Msg 2714, and so does a trigger t beside a table t.
 //   - PostgreSQL 18.7, CockroachDB v26.4.2 and YugabyteDB 2026.1.2 keep one
 //     namespace per table: they create the pair, and a second trigger h on t
 //     answers `trigger "h" for relation "t" already exists`.
@@ -187,19 +185,6 @@ func TestRead_TriggerNames_FailurePath(t *testing.T) {
 				"CREATE TRIGGER h BEFORE INSERT ON t FOR EACH ROW\nBEGIN\n  NULL;\nEND;\n" +
 				"CREATE OR REPLACE TRIGGER h BEFORE UPDATE ON u FOR EACH ROW\nBEGIN\n  NULL;\nEND;",
 			wantErr: `a name the file declares is already in use: trigger "h" in the default schema takes the name of trigger "h", and the server refuses the second declaration`,
-		},
-		{
-			name: "SQL Server, one name on two tables", dialect: "sqlserver",
-			sql: "CREATE TABLE t (a int);\nCREATE TABLE u (a int);\nGO\n" +
-				"CREATE TRIGGER h ON t AFTER INSERT AS SET NOCOUNT ON;\nGO\n" +
-				"CREATE TRIGGER h ON u AFTER INSERT AS SET NOCOUNT ON;\nGO\n",
-			wantErr: `a name the file declares is already in use: trigger "h" in schema "dbo" takes the name of trigger "h", and the server refuses the second declaration`,
-		},
-		{
-			name: "SQL Server, a trigger under a table's name", dialect: "sqlserver",
-			sql: "CREATE TABLE t (a int);\nCREATE TABLE u (a int);\nGO\n" +
-				"CREATE TRIGGER t ON u AFTER INSERT AS SET NOCOUNT ON;\nGO\n",
-			wantErr: `a name the file declares is already in use: trigger "t" in schema "dbo" takes the name of table "t", and the server refuses the second declaration`,
 		},
 		{
 			name: "PostgreSQL, one name twice on one table", dialect: "postgres",

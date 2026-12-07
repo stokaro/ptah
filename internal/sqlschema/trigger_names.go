@@ -17,33 +17,32 @@ const triggerSchemaSpace = "trigger schema"
 
 // trigger records the name of the trigger node creates in the namespace the
 // server keeps it in, which the descriptor states
-// ([descriptor.Identifiers.Triggers]): the tables' namespace on SQL Server,
-// one namespace per schema on SQLite, MySQL, MariaDB and Oracle, and one per
-// table on the PostgreSQL family. Measured with a trigger h on t and then a
-// trigger h on u in one session: sqlite3 3.54.0 answers "trigger h already
-// exists", MySQL 26.10 and MariaDB 12.3 Error 1359, Oracle Free 23.26
-// ORA-04081 and SQL Server 2025 Msg 2714, and PostgreSQL 18.7, CockroachDB
-// v26.4.2 and YugabyteDB 2026.1.2 create both. Without the namespace the read
-// held both triggers, and the plan failed on the second CREATE TRIGGER.
+// ([descriptor.Identifiers.Triggers]): one namespace per schema on SQLite,
+// MySQL, MariaDB and Oracle, and one per table on the PostgreSQL family.
+// Measured with a trigger h on t and then a trigger h on u in one session:
+// sqlite3 3.54.0 answers "trigger h already exists", MySQL 26.10 and MariaDB
+// 12.3 Error 1359 and Oracle Free 23.26 ORA-04081, and PostgreSQL 18.7,
+// CockroachDB v26.4.2 and YugabyteDB 2026.1.2 create both. Without the
+// namespace the read held both triggers, and the plan failed on the second
+// CREATE TRIGGER. SQL Server keeps triggers with its tables, views and
+// routines, which [descriptor.Comparison.SharedObjectNamespace] states and a
+// plan refuses, so its descriptor states no trigger namespace here.
 //
 // A guard decides by the table the trigger of the name is on. CREATE OR
 // REPLACE replaces a trigger on its own table and is refused over one on
-// another table: MariaDB 12.3 answers Error 1360, Oracle ORA-04095, and SQL
-// Server's CREATE OR ALTER Msg 2110. IF NOT EXISTS skips the statement over a
-// trigger of the name, which sqlite3 3.54.0 and MariaDB 12.3 do whichever
-// table it is on, and MySQL 26.10 only on its own table
-// ([descriptor.TriggerNames.GuardsOwnTable]), answering Error 4100 over
-// another.
+// another table: MariaDB 12.3 answers Error 1360 and Oracle ORA-04095. IF NOT
+// EXISTS skips the statement over a trigger of the name, which sqlite3 3.54.0
+// and MariaDB 12.3 do whichever table it is on, and MySQL 26.10 only on its
+// own table ([descriptor.TriggerNames.GuardsOwnTable]), answering Error 4100
+// over another.
 func (s *storedNames) trigger(node *ast.CreateTriggerNode) error {
 	facts := factsOf(s.sourcePlatform)
 	table := s.relation(node.Table)
 	var space, owner string
-	switch {
-	case facts.tableNamespace.Triggers:
-		space, owner = relationSpace, table.schema
-	case facts.triggerNames.Namespace == "schema":
+	switch facts.triggerNames.Namespace {
+	case "schema":
 		space, owner = triggerSchemaSpace, table.schema
-	case facts.triggerNames.Namespace == "table":
+	case "table":
 		space, owner = triggerSpace, table.tableKey()
 	default:
 		return nil
@@ -83,5 +82,5 @@ func (s *storedNames) keyIn(space, written string) string {
 // where its server keeps trigger names ([descriptor.Identifiers.Triggers]).
 func followsTriggers(sourcePlatform string) bool {
 	facts := factsOf(sourcePlatform)
-	return facts.triggerNames.Namespace != "" || facts.tableNamespace.Triggers
+	return facts.triggerNames.Namespace != ""
 }
