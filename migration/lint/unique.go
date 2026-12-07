@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/pgname"
 )
@@ -374,9 +374,11 @@ func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, messag
 
 // serverIndexName is the name PostgreSQL gives the index a site builds
 // without a name, and empty where the run cannot tell it: a site that names
-// its index, a key that is not a list of columns, another target, a version
-// whose starting state nobody read, or a table of a schema that state does
-// not hold, where it cannot say which names are free. ADD UNIQUE takes
+// its index, a key that is not a list of columns, a target whose server does
+// not name constraints `<table>_<columns>_<suffix>`
+// ([descriptor.ConstraintNamingTableColumnsSuffix]), a version whose starting
+// state nobody read, or a table of a schema that state does not hold, where it
+// cannot say which names are free. ADD UNIQUE takes
 // `<table>_<columns>_key` and CREATE UNIQUE INDEX `<table>_<columns>_idx`,
 // numbered past a name an index or a table of the starting state holds; see
 // [pgname.Unique] and [pgname.Index]. An object an earlier statement of the
@@ -391,7 +393,7 @@ func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, messag
 func serverIndexName(file *File, site lintkit.UniqueIndexSite) string {
 	label := map[string]string{"ADD UNIQUE": "key", "CREATE UNIQUE INDEX": "idx"}[site.Spelled]
 	if site.Name != "" || label == "" || len(site.Columns) == 0 || file.baseline.Unread() ||
-		platform.NormalizeDialect(file.dialect) != platform.Postgres {
+		namingOf(file.dialect) != descriptor.ConstraintNamingTableColumnsSuffix {
 		return ""
 	}
 	columns := make([]string, 0, len(site.Columns))
