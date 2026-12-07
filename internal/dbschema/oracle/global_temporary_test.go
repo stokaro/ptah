@@ -113,11 +113,11 @@ func TestReader_GlobalTemporaryTable_HappyPath(t *testing.T) {
 	for _, index := range read.Indexes {
 		indexes = append(indexes, index.Name)
 	}
-	unread := map[string]string{}
+	unread := make(map[string]string)
 	for _, table := range read.UnreadTables {
 		unread[table.Identity.String()] = table.Reason
 	}
-	undescribed := map[string]bool{}
+	undescribed := make(map[string]bool)
 	for _, grant := range read.Grants {
 		undescribed[grant.ObjectName] = grant.UndescribedObject
 	}

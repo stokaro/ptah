@@ -176,6 +176,8 @@ type Parser struct {
 	switchedDatabase string
 	declaredObject   bool
 	switchedAway     error
+	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
+	oneDatabase bool
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
@@ -1291,9 +1293,10 @@ func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 // document declared anything is dropped, with an empty schema part after it
 // ([Parser.parseSwitchingUse]). One that names the descriptor's
 // TemporaryDatabase is kept, and the schema read refuses the object as
-// temporary. Any other database, and a fourth part that names a linked
-// server, is refused. SQL Server compares database names without case under
-// its default collation.
+// temporary. Under [WithOneDatabase], any other database, and a fourth part
+// that names a linked server, is refused; without it, such a name is returned
+// as written, as a migration statement may write it. SQL Server compares
+// database names without case under its default collation.
 //
 // Measured on SQL Server 2025: `CREATE TABLE tempdb.dbo.t4 (a int)` and
 // `CREATE TABLE tempdb..t3 (a int)`, run from database master, create the
@@ -1305,6 +1308,9 @@ func (p *Parser) databaseQualified(start int, parts []string) ([]string, error) 
 		return parts, nil
 	}
 	written := strings.Join(parts, ".")
+	if len(parts) > 3 && !p.oneDatabase {
+		return parts, nil
+	}
 	if len(parts) > 3 {
 		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names an object on the linked server %s, and a schema file "+
 			"declares the objects of one database; write the name without the server and the database",
@@ -1319,6 +1325,8 @@ func (p *Parser) databaseQualified(start int, parts []string) ([]string, error) 
 			return parts[2:], nil
 		}
 		return parts[1:], nil
+	case !p.oneDatabase:
+		return parts, nil
 	default:
 		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names database %s, and a schema file declares the objects of "+
 			"the one database it is applied to; write the name without the database", ptaherr.ErrUnsupportedFeature,

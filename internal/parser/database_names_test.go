@@ -73,9 +73,37 @@ func TestParse_DatabaseNames_HappyPath(t *testing.T) {
 	}
 }
 
-// TestParse_DatabaseNames_FailurePath refuses a database part that names
-// another database than the file's, and a fourth part that names a linked
-// server: a schema file declares the objects of one database. Measured on SQL
+// TestParse_DatabaseNames_StatementRead_HappyPath reads, without
+// [parser.WithOneDatabase], a name whose database part names another database
+// or a linked server. It is returned as written, because a migration
+// statement may address another database on the same server, and a reader of
+// planned statements such as the rounding scan reads it.
+func TestParse_DatabaseNames_StatementRead_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "another database", sql: "CREATE TABLE otherdb.dbo.t5 (a int);", want: []string{"otherdb.dbo.t5"}},
+		{name: "another database with an empty schema", sql: "CREATE TABLE other..t (a int);", want: []string{"other..t"}},
+		{name: "a linked server", sql: "CREATE TABLE srv.app.dbo.t (a int);", want: []string{"srv.app.dbo.t"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(test.sql, parser.WithDialect("sqlserver")).Parse()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(tableNames(statements), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestParse_DatabaseNames_FailurePath refuses, under [parser.WithOneDatabase],
+// a database part that names another database than the file's, and a fourth
+// part that names a linked server: a schema file declares the objects of one
+// database. Measured on SQL
 // Server 2025: `CREATE TABLE otherdb.dbo.t5 (a int)` creates t5 in otherdb.
 // Without the refusal it is read as a table of the file's database in a schema
 // named otherdb.dbo. Where no name carries a database, an empty part between
@@ -117,7 +145,7 @@ func TestParse_DatabaseNames_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := parser.NewParser(test.sql, parser.WithDialect(test.dialect)).Parse()
+			statements, err := parser.NewParser(test.sql, parser.WithDialect(test.dialect), parser.WithOneDatabase()).Parse()
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(statements, qt.IsNil)
@@ -131,7 +159,8 @@ func TestParse_DatabaseNames_FailurePath(t *testing.T) {
 func TestParse_DatabaseNames_SentinelFailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := parser.NewParser("CREATE TABLE otherdb.dbo.t5 (a int);", parser.WithDialect("sqlserver")).Parse()
+	statements, err := parser.NewParser("CREATE TABLE otherdb.dbo.t5 (a int);", parser.WithDialect("sqlserver"),
+		parser.WithOneDatabase()).Parse()
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(statements, qt.IsNil)
