@@ -1994,8 +1994,15 @@ characters. Unsupported clauses are reported before planning.
 HCL uses a `row_policy` block with `on` pointing to its table. The `using`
 attribute accepts a string or `sql(...)`; `to` is a string with the same grammar
 as YAML. Quote a literal role named `ALL` with backticks inside that string.
-HCL export preserves the policy, and refuses a read that could not inspect the
-policies.
+HCL export preserves the policy.
+
+An account that may not read `system.row_policies` still gets a read, as it
+does for roles. The server answers such an account with `Code: 497`. The read
+describes everything else and records the row policies as not inspected. A SQL
+or HCL export of that read declares no policy, and its header carries
+`ptah:not-described policy`. A plan from that document keeps the policies the
+server holds, even when the account that applies it can see them. A Go export
+of such a read is refused, because a Go schema cannot carry that record.
 The PostgreSQL `policy` block does not declare a ClickHouse row policy.
 The compatibility CLI refuses `row_policy` in strict CE mode, even when the
 dev database uses another dialect.

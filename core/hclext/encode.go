@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 )
@@ -40,6 +41,13 @@ type EncodeRequest struct {
 	// Coverage is what the document knows of the extension's Kinds, such
 	// as a limit the format may have no spelling for.
 	Coverage schemaext.Coverage
+	// NotDescribed is what the document's header records as not described,
+	// the `ptah:not-described` entries a reader of the document reads back.
+	// An owner whose model the description did not inspect as a whole may
+	// leave the model's blocks out only where this record names its kind:
+	// without it, a document that declares no such block claims there are
+	// none.
+	NotDescribed coverage.Set
 	// Target is the one target the document is written for, such as
 	// "oracle", or empty for a document written for none. A scoped block
 	// whose dialect would be Target is written without one: a reader of the
@@ -473,7 +481,7 @@ func (s Slot) String() string {
 // selectRequest is what document holds of the extension's Kinds: its objects,
 // its tables with those facets alone, and its coverage of them.
 func (e Extension) selectRequest(document EncodeRequest) EncodeRequest {
-	request := EncodeRequest{Coverage: document.Coverage.SelectKinds(e.Kinds), Target: document.Target}
+	request := EncodeRequest{Coverage: document.Coverage.SelectKinds(e.Kinds), NotDescribed: document.NotDescribed, Target: document.Target}
 	for _, object := range document.Objects {
 		if slices.Contains(e.Kinds, schemaext.Kind(object.Ref.Kind)) {
 			request.Objects = append(request.Objects, object)
