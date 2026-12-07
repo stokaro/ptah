@@ -7,7 +7,7 @@ require (
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.61.1
-	ptah.run/provider-sdk v0.48.0
+	ptah.run/provider-sdk v0.48.1-0.20261207163752-7843c3c591ce
 )
 
 require (
