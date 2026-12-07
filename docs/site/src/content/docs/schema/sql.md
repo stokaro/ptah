@@ -1382,11 +1382,16 @@ CREATE TABLE "pets" (
   ```
 
   `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view or a SQLite
-  trigger temporary. So does the schema the server keeps temporary objects in:
-  `temp` on SQLite, written in any case, quoted or not, and `pg_temp` on
-  PostgreSQL. A table, view or sequence named in that schema is refused, and so
-  is an index or a trigger on one of its tables. `main` is SQLite's default
-  schema, and a schema named `temp` is an ordinary schema on PostgreSQL:
+  trigger temporary. So does a schema the server keeps temporary objects in:
+  `temp` on SQLite, written in any case, quoted or not, and on PostgreSQL,
+  YugabyteDB and CockroachDB `pg_temp` and the schema the server gives one
+  session, such as `pg_temp_3`. A table, view or sequence named in such a
+  schema is refused, and so is an index or a trigger on one of its tables. A
+  SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
+  ON t` is refused too. On SQL Server a table whose name begins with `#`, as
+  `#t` and `##t` do, is created in `tempdb`, and it is refused with any index
+  or trigger on it. `main` is SQLite's default schema, and a schema named
+  `temp` is an ordinary schema on PostgreSQL:
 
   ```text
   schema.sql:1:1: CREATE TABLE temp.t, in the temporary schema temp: a

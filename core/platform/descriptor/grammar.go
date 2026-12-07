@@ -480,6 +480,12 @@ type IndexGrammar struct {
 	// Nonclustered reports that NONCLUSTERED may stand before INDEX, as T-SQL
 	// writes the kind of index a plain CREATE INDEX makes.
 	Nonclustered bool `json:"nonclustered,omitempty"`
+	// NameSchema reports that the name in CREATE INDEX may carry a schema,
+	// which is the schema of the index and of its table: a table named
+	// without a schema is read in it, as SQLite reads `CREATE INDEX main.i ON
+	// t`, and a table that names a schema too is refused. Without it a schema
+	// on an index's name is refused.
+	NameSchema bool `json:"name_schema,omitempty"`
 }
 
 const (

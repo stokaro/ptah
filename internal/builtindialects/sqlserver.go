@@ -15,6 +15,10 @@ func sqlServer() descriptor.Dialect {
 		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql"},
 		DefaultSchema:    "dbo",
 		ConstraintNaming: descriptor.ConstraintNamingServerHash,
+		// Measured on SQL Server 2025: CREATE TABLE #t, dbo.#t2, [#q] and ##g
+		// each create the table in tempdb rather than the connected database,
+		// and an index on #t is the temporary table's.
+		TemporaryTablePrefix: "#",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
 			// Measured on SQL Server 2025: a table, a view or a sequence under
