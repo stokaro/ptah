@@ -676,7 +676,8 @@ A schema that names a primary key differently from the key the database holds, o
 the same columns, plans a rename: `EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk',
 N'OBJECT';`. The key keeps its columns, the index that backs it takes the new name,
 and a foreign key over it has nothing to do. A schema that names no key keeps the name
-the database holds.
+the database holds, and so does a key the server named itself: that name is not one
+anybody declared, and a description of the database writes the key as `<table>_pkey`.
 
 ## Unique constraints and checks nobody named
 
