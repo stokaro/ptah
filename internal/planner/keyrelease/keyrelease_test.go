@@ -512,6 +512,81 @@ func TestPrimaryKeysUnderColumnChanges_ReleasesNothing(t *testing.T) {
 	}
 }
 
+// relaxed is a change of column x that allows NULL and names no key, as the
+// rollback of a table-level key reverses the NOT NULL the key laid over x.
+var relaxed = difftypes.ColumnDiff{ColumnName: "x", Changes: map[string]string{"nullable": "false -> true"}}
+
+// TestPrimaryKeysUnderColumnChanges_AColumnTheKeyLists pins the removed key whose
+// listed column allows NULL again without a change that names the key: it is
+// dropped ahead of the column change (stokaro/ptah#7136). keyed is what the
+// removed key lists, the column names compare as dialect compares them, and
+// want is what is released.
+func TestPrimaryKeysUnderColumnChanges_AColumnTheKeyLists(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		keyed   []string
+		change  difftypes.ColumnDiff
+		want    []string
+	}{
+		{
+			name:    "the column allows NULL",
+			dialect: platform.Postgres,
+			keyed:   []string{"w", "x"},
+			change:  relaxed,
+			want:    []string{"constraint t.t_pkey"},
+		},
+		{
+			name:    "MySQL lists the column in another case",
+			dialect: platform.MySQL,
+			keyed:   []string{"X"},
+			change:  relaxed,
+			want:    []string{"constraint t.t_pkey"},
+		},
+		{
+			name:    "PostgreSQL lists a column whose name differs in case",
+			dialect: platform.Postgres,
+			keyed:   []string{"X"},
+			change:  relaxed,
+		},
+		{
+			name:    "the key lists other columns",
+			dialect: platform.Postgres,
+			keyed:   []string{"w", "y"},
+			change:  relaxed,
+		},
+		{
+			name:    "the column becomes NOT NULL",
+			dialect: platform.Postgres,
+			keyed:   []string{"x"},
+			change:  difftypes.ColumnDiff{ColumnName: "x", Changes: map[string]string{"nullable": "true -> false"}},
+		},
+		{
+			name:    "the column also gives up AUTO_INCREMENT",
+			dialect: platform.MySQL,
+			keyed:   []string{"x"},
+			change: difftypes.ColumnDiff{ColumnName: "x", Changes: map[string]string{
+				"nullable": "false -> true", "auto_increment": "true -> false",
+			}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{
+				TablesModified: []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{test.change}}},
+				ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{
+					{Name: "t_pkey", TableName: "t", Type: "PRIMARY KEY", Columns: test.keyed},
+				},
+			}
+
+			got := released(keyrelease.PrimaryKeysUnderColumnChanges(diff, test.dialect))
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestPrimaryKeysBehindAutoIncrement_HappyPath pins the removed key of a table whose
 // column gives up AUTO_INCREMENT and the key at once.
 func TestPrimaryKeysBehindAutoIncrement_HappyPath(t *testing.T) {

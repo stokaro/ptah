@@ -29,6 +29,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/barename"
 	"ptah.run/internal/tableref"
 )
 
@@ -137,20 +138,36 @@ type Semantics struct {
 	// UnquotedFold is the case the target records an unquoted name in, on a
 	// target that keeps a quoted name's spelling exactly; empty states no
 	// fold. [ForDialect] takes it from the dialect's descriptor. Where it is
-	// set, a double-quoted name that is a plain identifier and not in that
-	// case keeps its spelling, quotes included, as both its identity and its
-	// conflict key: on Oracle `"orders"` names the table stored as orders,
-	// which ORDERS and `orders` (both stored as ORDERS) do not. Any other
-	// quoted name keys as the name without its quotes, which is what an
-	// unquoted spelling of it reaches. An unquoted name keys as it always
-	// does, so only a name written with its quotes is told apart.
+	// set, a name keys as the target stores it, compared exactly, and only a
+	// name written bare is folded. A double-quoted name that is written bare
+	// once its quotes are gone, and is not in the fold's case, keeps its
+	// spelling, quotes included, as both its identity and its conflict key:
+	// on Oracle `"orders"` names the table stored as orders, which ORDERS and
+	// `orders` (both stored as ORDERS) do not. A quoted name in the fold's
+	// case keys as its unquoted spelling, which reaches it. A name that is
+	// never written bare, quoted or not, keys as written without its quotes:
+	// on Oracle Free 23.26 `"a b"` and `"A B"`, `"Comment"` and `"COMMENT"`,
+	// and `"_a"` and `"_A"` are two tables each. Which names are written bare
+	// is decided by BareChars, LetterFirst and Keywords, the test the
+	// target's SQL writer uses.
 	UnquotedFold Fold `json:"unquoted_fold,omitempty"`
 	// BareChars lists the characters besides ASCII letters, digits and the
 	// underscore that an unquoted name may hold after its first character,
-	// such as "$#" on Oracle. It decides which quoted names UnquotedFold
-	// keeps apart, because only a name that could be written without quotes
-	// has an unquoted spelling to be confused with.
+	// such as "$#" on Oracle. It decides which names UnquotedFold folds,
+	// because only a name that could be written without quotes has an
+	// unquoted spelling to be confused with.
 	BareChars string `json:"bare_chars,omitempty"`
+	// LetterFirst reports that a name written without quotes starts with a
+	// letter rather than a letter or an underscore, as on Oracle. It is read
+	// only where UnquotedFold is set, and decides which names UnquotedFold
+	// folds as BareChars does.
+	LetterFirst bool `json:"letter_first,omitempty"`
+	// Keywords are the words the target's SQL writer quotes wherever they
+	// stand, in upper case and sorted. [ForDialect] takes them from the
+	// descriptor's Quoting.Keywords where the descriptor states an
+	// UnquotedFold, and leaves them empty elsewhere. A keyword is written
+	// quoted and stored as written, so UnquotedFold does not fold it.
+	Keywords []string `json:"keywords,omitempty"`
 	// TrailingSpacesIgnored reports that trailing ASCII spaces do not
 	// distinguish names on the target. StoredName and principal identities
 	// apply this rule; the source spelling still keeps its bytes.
@@ -231,6 +248,10 @@ func FromDescriptor(described descriptor.Dialect) (Semantics, error) {
 		UnquotedFold:          Fold(described.Identifiers.UnquotedFold),
 		BareChars:             described.Identifiers.BareChars,
 		TrailingSpacesIgnored: described.Names.TrailingSpacesIgnored,
+	}
+	if semantics.UnquotedFold != "" {
+		semantics.LetterFirst = described.Identifiers.LetterFirst
+		semantics.Keywords = barename.SortedKeywords(described.Quoting.Keywords)
 	}
 	if !semantics.valid() {
 		return Semantics{}, fmt.Errorf("%w: dialect %q states identifier rules %+v, which are not complete offline rules",
@@ -314,6 +335,7 @@ func (s Semantics) WithResolvedNames(names []ResolvedName) Semantics {
 func (s Semantics) Clone() Semantics {
 	s.SearchPath = slices.Clone(s.SearchPath)
 	s.ResolvedNames = slices.Clone(s.ResolvedNames)
+	s.Keywords = slices.Clone(s.Keywords)
 	return s
 }
 
@@ -330,6 +352,8 @@ func (s Semantics) IsZero() bool {
 		s.SchemaSeparator == "" &&
 		s.UnquotedFold == "" &&
 		s.BareChars == "" &&
+		!s.LetterFirst &&
+		len(s.Keywords) == 0 &&
 		!s.TrailingSpacesIgnored
 }
 
@@ -347,6 +371,8 @@ func (s Semantics) Equal(other Semantics) bool {
 		s.SchemaSeparator == other.SchemaSeparator &&
 		s.UnquotedFold == other.UnquotedFold &&
 		s.BareChars == other.BareChars &&
+		s.LetterFirst == other.LetterFirst &&
+		slices.Equal(s.Keywords, other.Keywords) &&
 		s.TrailingSpacesIgnored == other.TrailingSpacesIgnored
 }
 
@@ -574,6 +600,9 @@ func (s Semantics) identityKey(comparison Comparison, value string) string {
 		}
 		return s.identityKey(comparison, name)
 	}
+	if s.storedExactly(value) {
+		return value
+	}
 	if comparison == ComparisonASCIIFoldedNonASCIIResolved {
 		if key, ok := s.resolvedKey(value); ok {
 			return foldASCII(key)
@@ -605,6 +634,9 @@ func (s Semantics) conflictKey(comparison Comparison, value string) string {
 			return value
 		}
 		return s.conflictKey(comparison, name)
+	}
+	if s.storedExactly(value) {
+		return value
 	}
 	if comparison == ComparisonASCIIFoldedNonASCIIResolved {
 		if key, ok := s.resolvedKey(value); ok {
@@ -671,18 +703,31 @@ func (s Semantics) StoredName(value string) string {
 		}
 		return name
 	}
-	if !plainIdentifier(value, s.BareChars) {
+	if !s.bare(value) {
 		return value
 	}
 	return s.UnquotedFold.Apply(value)
 }
 
 // caseSensitive reports whether name, written quoted, is a name no unquoted
-// spelling reaches: a plain identifier the target's fold would change. A name
-// that is not plain has no unquoted spelling at all, and one already in the
-// fold's case is what its unquoted spelling folds to.
+// spelling reaches: a name written bare that the target's fold would change.
+// A name never written bare has no unquoted spelling at all, and one already
+// in the fold's case is what its unquoted spelling folds to.
 func (s Semantics) caseSensitive(name string) bool {
-	return plainIdentifier(name, s.BareChars) && s.UnquotedFold.Apply(name) != name
+	return s.bare(name) && s.UnquotedFold.Apply(name) != name
+}
+
+// storedExactly reports whether name, without quotes, is stored as written on
+// a target that states an UnquotedFold: a name its SQL writer never writes
+// bare, which the target compares exactly. Oracle keeps `a b` and `A B` apart.
+func (s Semantics) storedExactly(name string) bool {
+	return s.UnquotedFold != "" && name != "" && !s.bare(name)
+}
+
+// bare reports whether the target's SQL writer writes name without quotes,
+// by the one test it uses ([barename.Rules.Bare]).
+func (s Semantics) bare(name string) bool {
+	return barename.Rules{Extra: s.BareChars, LetterFirst: s.LetterFirst, Keywords: s.Keywords}.Bare(name)
 }
 
 // keepQuotedParts puts back the quotes [tableref.Parse] removed from a part
@@ -751,25 +796,6 @@ func (f Fold) Apply(value string) string {
 	default:
 		return value
 	}
-}
-
-// plainIdentifier reports whether value is an ASCII letter or underscore
-// followed by ASCII letters, digits, underscores and the characters in extra,
-// the names a target that writes names bare writes without quotes.
-func plainIdentifier(value, extra string) bool {
-	if value == "" {
-		return false
-	}
-	for index := range len(value) {
-		char := value[index]
-		switch {
-		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char == '_':
-		case (char >= '0' && char <= '9' || strings.IndexByte(extra, char) >= 0) && index > 0:
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // validResolutionShape holds the rules about which modes may carry a resolved

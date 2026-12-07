@@ -325,8 +325,14 @@ END;`,
 				// columns and reference, so a replacement drops first.
 				OneForeignKeyPerReference: true,
 			},
-			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
-			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
+			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+			// ADD takes a parenthesized list of columns and constraints,
+			// mixed and in any order. Measured on Oracle Free 23.26.4:
+			// ADD (c NUMBER), ADD (d NUMBER, e VARCHAR2(10) NOT NULL) and
+			// ADD (f NUMBER, CONSTRAINT ck CHECK (f > 0)) run; ADD (m NUMBER,)
+			// and ADD () answer ORA-00931, ADD COLUMN (o NUMBER) ORA-03050,
+			// and ADD k NUMBER, l NUMBER ORA-01735.
+			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true},
 			Statements: descriptor.StatementGrammar{UserTypes: true, SequenceNoCache: true},
 			// A routine is PL/SQL: the body follows IS or AS, and the
 			// semicolon after its END ends the statement.

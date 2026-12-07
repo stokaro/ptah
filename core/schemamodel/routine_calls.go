@@ -85,13 +85,15 @@ var mysqlQuoting = lexer.Options{
 
 // oracleQuoting is how [bodyCode] reads a body the Oracle way: standard
 // strings, -- line comments, q'[...]' strings with a delimiter of the
-// author's choosing, and $ as a name character. It is the lexer mode
-// internal/dialectlexer gives Oracle, and a test pins the two together.
+// author's choosing, and $ and # as name characters, so a call to a#b is one
+// name. It is the lexer mode internal/dialectlexer gives Oracle, and a test
+// pins the two together.
 var oracleQuoting = lexer.Options{
 	StandardStrings:      true,
 	LineCommentsDeclared: true,
 	AlternativeQuoting:   true,
 	DollarNames:          true,
+	NameChars:            "$#",
 }
 
 // sqlServerQuoting is how [bodyCode] reads a body the SQL Server way: standard
