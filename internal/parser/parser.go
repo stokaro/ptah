@@ -149,6 +149,10 @@ type Parser struct {
 	// cannot follow, naming the statement that made it; see
 	// [Parser.inUsedDatabase].
 	unfollowed error
+	// pathObjects holds the enums and the functions the document declared in
+	// a schema, which an expression or a column type after a SET search_path
+	// may name by one part; see [Parser.expressionOnPath].
+	pathObjects map[pathObject]bool
 	// switchedDatabase is the database a USE selected before the document
 	// declared anything, on a dialect whose USE switches the database the
 	// schema is in; declaredObject reports that the document declared an
@@ -592,14 +596,14 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 
 func (p *Parser) parseCreateRoutine(target string, statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return p.routineInUsedDatabase(syntax.Create(routineCursor{p}, target, statementStart))
+		return p.declareFunction(p.routineInUsedDatabase(syntax.Create(routineCursor{p}, target, statementStart)))
 	}
 	return p.parseRoutineBestEffort(target, statementStart)
 }
 
 func (p *Parser) parseCreateDefinerRoutine(statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return p.routineInUsedDatabase(syntax.Definer(routineCursor{p}, statementStart))
+		return p.declareFunction(p.routineInUsedDatabase(syntax.Definer(routineCursor{p}, statementStart)))
 	}
 	return p.parseCreateDefinerRoutineBestEffort(statementStart)
 }
@@ -1029,17 +1033,20 @@ func (p *Parser) parseColumnOwner() (string, error) {
 // name is split as a table reference is.
 //
 // A function of PostgreSQL's grammar is a CreateFunctionNode, and takes the
-// schema a SET search_path selected the same way.
+// schema a SET search_path selected the same way. Its body is qualified as a
+// view's query is on an engine whose routines bind their bodies, and checked
+// by [Parser.sqlBodyOnPath] on any other.
 func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, error) {
 	if err != nil || (p.usedDatabase == "" && p.unfollowed == nil) {
 		return node, err
 	}
-	var name *string
+	var name, body *string
+	var language string
 	switch routine := node.(type) {
 	case *ast.RoutineNode:
-		name = &routine.Name
+		name, body, language = &routine.Name, &routine.Body.SQL, routine.Language
 	case *ast.CreateFunctionNode:
-		name = &routine.Name
+		name, body, language = &routine.Name, &routine.Body, routine.Language
 	default:
 		return node, nil
 	}
@@ -1050,38 +1057,42 @@ func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, erro
 		}
 		*name = qualified
 	}
-	if function, ok := node.(*ast.CreateFunctionNode); ok {
-		return node, p.sqlBodyOnPath(function)
+	if p.target.grammar.Routines.BindsBody {
+		qualified, err := p.routineBodyOnPath(p.current.Start, *body)
+		*body = qualified
+		return node, err
 	}
-	return node, nil
+	return node, p.sqlBodyOnPath(*name, language, *body)
 }
 
-// sqlBodyOnPath refuses a LANGUAGE sql function whose body reads a relation
-// of one name part after a SET search_path that selected a schema.
+// sqlBodyOnPath refuses a LANGUAGE sql routine whose body reads or writes a
+// relation of one name part after a SET search_path that selected a schema;
+// name and language are the routine's.
 //
 // PostgreSQL checks such a body along the session's path when it creates the
-// function, and keeps the text: each call reads the relation along the
-// caller's path. A plan creates the function in a session that set no path,
+// routine, and keeps the text: each call reads the relation along the
+// caller's path. A plan creates the routine in a session that set no path,
 // so the check fails, or passes against a relation of the default schema. The
 // text cannot be qualified either, since that changes what each call reads.
 // Measured on PostgreSQL 19 with psql: `SET search_path TO app; CREATE
 // FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t2 $$`
 // creates app.g, and the same statement in a session with the default path
-// fails with 42P01 when public.t2 does not exist.
+// fails with 42P01 when public.t2 does not exist. So does `CREATE PROCEDURE
+// pr() LANGUAGE sql AS $$ INSERT INTO t2 VALUES (3) $$`.
 //
-// A PL/pgSQL body reads no relation when the function is created, and the
+// A PL/pgSQL body reads no relation when the routine is created, and the
 // path pg_dump empties selects no schema, so neither is refused.
-func (p *Parser) sqlBodyOnPath(function *ast.CreateFunctionNode) error {
+func (p *Parser) sqlBodyOnPath(name, language, body string) error {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" ||
-		!strings.EqualFold(strings.Trim(function.Language, `'"`), "sql") {
+		!strings.EqualFold(strings.Trim(language, `'"`), "sql") {
 		return nil
 	}
-	for _, name := range sqlqualifier.BareRelations(function.Body, p.dialect) {
-		if !strings.HasPrefix(strings.ToLower(name), "pg_") {
-			return ptaherr.At(p.current.Start, fmt.Errorf("%w: the LANGUAGE sql body of %s reads %s by a name of one part "+
+	for _, relation := range sqlqualifier.BareRoutineRelations(body, p.dialect) {
+		if !strings.HasPrefix(strings.ToLower(relation), "pg_") {
+			return ptaherr.At(p.current.Start, fmt.Errorf("%w: the LANGUAGE sql body of %s names %s by a name of one part "+
 				"after the search path selected %s; the server checks the body along that path, a plan creates the "+
-				"function in a session that set none, and each call reads the name along the caller's path; "+
-				"qualify the name", ptaherr.ErrUnsupportedFeature, function.Name, name, p.usedDatabase))
+				"routine in a session that set none, and each call reads the name along the caller's path; "+
+				"qualify the name", ptaherr.ErrUnsupportedFeature, name, relation, p.usedDatabase))
 		}
 	}
 	return nil
@@ -1933,6 +1944,7 @@ func (p *Parser) parseTriggerExecuteClause(trigger *ast.CreateTriggerNode) (ast.
 	if err != nil {
 		return nil, err
 	}
+	functionName = strings.TrimSuffix(p.expressionOnPath(functionName+"()"), "()")
 	p.skipWhitespace()
 	if !p.current.MatchOperatorValue("(") {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '(' after trigger function name"))
@@ -2974,7 +2986,7 @@ func (p *Parser) handleColumnCheck(table *ast.CreateTableNode, column *ast.Colum
 	position := p.current.Start
 	p.advance()
 	p.skipWhitespace()
-	checkExpr, err := p.parseCheckExpression()
+	checkExpr, err := p.parseCheckExpressionOnPath()
 	if err != nil {
 		return fmt.Errorf("expected check expression: %w", err)
 	}
@@ -3139,7 +3151,7 @@ func (p *Parser) handleAs(column *ast.ColumnNode) error {
 		generatedKind = "VIRTUAL"
 	}
 
-	column.SetGenerated(expr.String(), generatedKind)
+	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
 	return nil
 }
 
@@ -3214,7 +3226,7 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 		}
 	}
 
-	column.SetGenerated(expr.String(), generatedKind)
+	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
 
 	return nil
 }
@@ -3840,6 +3852,7 @@ func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, colu
 	if err != nil {
 		return nil, fmt.Errorf("expected column type: %w", err)
 	}
+	columnType = p.columnTypeOnPath(columnType)
 
 	column := ast.NewColumn(columnName, columnType)
 	// Added before its constraints are read, so the table body records the
@@ -4560,13 +4573,17 @@ func (p *Parser) handleNumber() (*ast.DefaultValue, error) {
 
 // parseDefaultValue parses a default value (literal or function call), with
 // the sequence each nextval, currval and setval names by a string of one name
-// part resolved along the search path; see [Parser.sequencesOnPath].
+// part resolved along the search path ([Parser.sequencesOnPath]), and the
+// functions it calls and the types it casts to read along the path
+// ([Parser.expressionOnPath]). A literal keeps its casts in Value, as
+// `'x'::mood`, so the casts there are read too.
 func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 	value, err := p.parseDefaultValueAsWritten()
 	if err != nil || value == nil {
 		return value, err
 	}
-	value.Expression = p.sequencesOnPath(value.Expression)
+	value.Expression = p.expressionOnPath(p.sequencesOnPath(value.Expression))
+	value.Value = p.expressionOnPath(value.Value)
 	return value, nil
 }
 
@@ -6398,7 +6415,7 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 		constraint.Expression = expr
 		return nil
 	}
-	expr, err := p.parseCheckExpression()
+	expr, err := p.parseCheckExpressionOnPath()
 	if err != nil {
 		return err
 	}
@@ -8599,12 +8616,15 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		}
 	}
 
+	for i := range columns {
+		columns[i] = p.expressionOnPath(columns[i])
+	}
 	index := ast.NewIndex(indexName, tableName, columns...)
 	index.Type = indexType
 	index.IncludeColumns = includeColumns
 	index.NullsDistinct = nullsDistinct
 	index.StorageParams = storageParams
-	index.Condition = condition
+	index.Condition = p.expressionOnPath(condition)
 	index.Concurrently = concurrently
 	index.IfNotExists = ifNotExists
 	index.Only = only
@@ -8879,6 +8899,7 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "ENUM") {
 		p.advance()
 		p.skipWhitespace()
+		p.declarePathObject(pathType, typeName)
 		return p.parseEnumTypeBody(typeName)
 	}
 	if p.current.MatchOperatorValue("(") {
