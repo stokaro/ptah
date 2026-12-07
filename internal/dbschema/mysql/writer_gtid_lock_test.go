@@ -143,7 +143,6 @@ func TestWriterDropAllTables_HandsOffAViewWithTheTablesItLocksWith(t *testing.T)
 		"LOCK TABLES `test`.`users` WRITE",
 		"LOCK TABLES `test`.`audit` WRITE",
 		"LOCK TABLES `test`.`users` WRITE, `test`.`active_users` WRITE",
-		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`users` WRITE, `test`.`active_users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",

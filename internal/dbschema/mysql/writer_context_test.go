@@ -568,7 +568,6 @@ func TestWriterDropAllTables_DropsManagedViewsThroughProtectedHandoff(t *testing
 			c.Assert(err, qt.IsNil)
 			c.Assert(recorder.statements(), qt.DeepEquals, []string{
 				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
-				"UNLOCK TABLES",
 				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 				"DROP VIEW IF EXISTS `test`.`active_users`",
 				"UNLOCK TABLES",
@@ -603,7 +602,6 @@ func TestWriterDropAllTables_RejectsCompetingMetadataLockWaiter(t *testing.T) {
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
-		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
@@ -635,7 +633,6 @@ func TestWriterDropAllTables_ReturnsImmediateViewDropFailure(t *testing.T) {
 	statements := recorder.statements()
 	c.Assert(statements, qt.ContentEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
-		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
@@ -867,7 +864,6 @@ func TestWriterDropAllTables_AcceptsImmediateViewDropCompletion(t *testing.T) {
 	statements := recorder.statements()
 	c.Assert(statements, qt.ContentEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
-		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",

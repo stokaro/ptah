@@ -388,6 +388,19 @@ func (w *Writer) dropDatabaseObjects(ctx context.Context, conn *sql.Conn, schema
 	if err != nil {
 		return err
 	}
+	// The plan's last lock stays held into the view step, whose own LOCK TABLES
+	// replaces it, since the server releases a session's locks before it takes
+	// new ones. So the objects stay WRITE-locked from the plan to the protected
+	// DROP VIEW handoff, and the handoff's UNLOCK TABLES is the first after the
+	// plan: the one the protected DROP VIEW waits on, after the check for
+	// competing metadata-lock waiters. A step that runs without a lock releases
+	// it first: the drop of the views the server cannot open, which DROP VIEW
+	// under LOCK TABLES refuses, and the foreign-key drops when there is no view.
+	if len(locks.groups) > 0 && (len(locks.unopenable) > 0 || len(groups.views) == 0) {
+		if err := releaseTableLocks(ctx, conn); err != nil {
+			return err
+		}
+	}
 	if err := w.dropUnopenableViews(ctx, conn, schema, locks.unopenable); err != nil {
 		return err
 	}
@@ -1283,10 +1296,11 @@ func (l cleanupLocks) tableGroups(views []string) [][]string {
 }
 
 // planCleanupLocks decides how the cleanup locks views and tables, and refuses
-// an object no lock can protect, before the first drop. It holds no lock when
-// it returns. A view the server cannot open refuses every lock that names it,
-// so such views are found, left out of the groups, and returned to be dropped
-// first.
+// an object no lock can protect, before the first drop. When it decides, it
+// returns holding the lock its last question took, which the caller replaces
+// with a LOCK TABLES of its own or releases; when it fails, it holds none. A
+// view the server cannot open refuses every lock that names it, so such views
+// are found, left out of the groups, and returned to be dropped first.
 func planCleanupLocks(ctx context.Context, conn *sql.Conn, schema string, views, tables []string) (cleanupLocks, error) {
 	var locks cleanupLocks
 	groups, err := cleanupLockGroups(ctx, conn, schema, views, tables)
@@ -1305,7 +1319,9 @@ func planCleanupLocks(ctx context.Context, conn *sql.Conn, schema string, views,
 }
 
 // cleanupLockGroups splits views and tables into the groups a cleanup step
-// locks, checks and drops one after another, and releases every lock it took.
+// locks, checks and drops one after another. When it decides, it returns
+// holding the lock its last question took, as [planCleanupLocks] says; when it
+// fails, it releases every lock it took.
 //
 // One group holding every name is what every server locks but a MySQL server
 // that enforces GTID consistency, the default on MySQL 26.10. It refuses a
@@ -1343,7 +1359,9 @@ func cleanupLockGroups(
 		return nil, nil
 	}
 	defer func() {
-		resultErr = errors.Join(resultErr, releaseTableLocks(ctx, conn))
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, releaseTableLocks(ctx, conn))
+		}
 	}()
 	what := "tables"
 	if len(views) > 0 {
