@@ -218,6 +218,7 @@ func TestQualifiedPathNames_HappyPath(t *testing.T) {
 		{name: "a call inside a cast", expression: "CAST(f(1) AS int)", want: "CAST(app.f(1) AS int)"},
 		{name: "a built-in call and cast", expression: "lower(name)::text", want: "lower(name)::text"},
 		{name: "a qualified call", expression: "other.f(1)", want: "other.f(1)"},
+		{name: "a cast to a type of a schema named like a type", expression: "'x'::mood.other", want: "'x'::mood.other"},
 		{name: "a name in a string", expression: "'f(1)::mood'", want: "'f(1)::mood'"},
 		{name: "an alias after AS outside a cast", expression: "(SELECT 1 AS mood)", want: "(SELECT 1 AS mood)"},
 	}

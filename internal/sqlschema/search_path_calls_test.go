@@ -83,6 +83,14 @@ func TestRead_SearchPath_CallsAndCasts_HappyPath(t *testing.T) {
 				"CREATE TABLE \"App\".t (id int PRIMARY KEY, m \"App\".\"Mood\" DEFAULT 'x'::\"App\".\"Mood\");\n",
 		},
 		{
+			name:    "names written in capitals",
+			dialect: platform.Postgres,
+			document: "SET search_path TO App;\nCREATE FUNCTION F(i int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int DEFAULT f(1));\n",
+			qualified: "CREATE FUNCTION App.F(i int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;\n" +
+				"CREATE TABLE App.t (id int PRIMARY KEY, n int DEFAULT App.f(1));\n",
+		},
+		{
 			name:      "a function declared with its schema before the path",
 			dialect:   platform.Postgres,
 			document:  qualifiedDeclarations + "SET search_path TO app;\nCREATE TABLE t (id int PRIMARY KEY, n int DEFAULT f(1));\n",
@@ -120,7 +128,9 @@ func TestRead_SearchPath_CallsAndCasts_HappyPath(t *testing.T) {
 // type, a function of another schema, or a name the file does not declare,
 // as the document that writes them as they stand: a built-in is found in
 // pg_catalog in every session, and nothing in the text says where an
-// undeclared function is.
+// undeclared function is. Measured on PostgreSQL 19 with psql: after `SET
+// search_path TO app`, `CREATE TYPE json AS ENUM ('x')` creates app.json, and
+// a column of type json is pg_catalog.json, because pg_catalog comes first.
 func TestRead_SearchPath_CallsAndCasts_KeepsNamesTheFileDoesNotDeclare(t *testing.T) {
 	rows := []struct {
 		name      string
@@ -133,6 +143,11 @@ func TestRead_SearchPath_CallsAndCasts_KeepsNamesTheFileDoesNotDeclare(t *testin
 				"CREATE TABLE t (id int PRIMARY KEY, s text DEFAULT lower('X')::text, n numeric DEFAULT CAST(1 AS numeric));\n",
 			qualified: "CREATE TYPE app.mood AS ENUM ('x');\n" +
 				"CREATE TABLE app.t (id int PRIMARY KEY, s text DEFAULT lower('X')::text, n numeric DEFAULT CAST(1 AS numeric));\n",
+		},
+		{
+			name:      "an enum named like a built-in type",
+			document:  "SET search_path TO app;\nCREATE TYPE json AS ENUM ('x');\nCREATE TABLE t (id int PRIMARY KEY, j json);\n",
+			qualified: "CREATE TYPE app.json AS ENUM ('x');\nCREATE TABLE app.t (id int PRIMARY KEY, j json);\n",
 		},
 		{
 			name: "a function of another schema",
