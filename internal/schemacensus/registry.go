@@ -351,6 +351,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Field.Initially", Disposition: DDL},
 	{Field: "schemamodel.Field.Name", Disposition: DDL},
 	{Field: "schemamodel.Field.NotNullConstraintName", Disposition: DDL},
+	{Field: "schemamodel.Field.DefaultConstraintName", Disposition: DDL},
 	{Field: "schemamodel.Field.Nullable", Disposition: DDL},
 	{Field: "schemamodel.Field.OnDelete", Disposition: DDL},
 	{Field: "schemamodel.Field.OnUpdate", Disposition: DDL},

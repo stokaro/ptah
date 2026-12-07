@@ -143,6 +143,7 @@ func TestAddDefault(t *testing.T) {
 		name       string
 		table      []string
 		column     string
+		constraint string
 		expression string
 		want       string
 	}{
@@ -156,12 +157,22 @@ func TestAddDefault(t *testing.T) {
 			table: []string{"o]k"}, column: "it]s", expression: "getdate()",
 			want: "ALTER TABLE [o]]k] ADD DEFAULT getdate() FOR [it]]s];",
 		},
+		{
+			name:  "a named default",
+			table: []string{"dbo", "users"}, column: "status", constraint: "df_users_status", expression: "'active'",
+			want: "ALTER TABLE [dbo].[users] ADD CONSTRAINT [df_users_status] DEFAULT 'active' FOR [status];",
+		},
+		{
+			name:  "brackets in the default's name",
+			table: []string{"users"}, column: "status", constraint: "df]x", expression: "1",
+			want: "ALTER TABLE [users] ADD CONSTRAINT [df]]x] DEFAULT 1 FOR [status];",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(sqlserverexec.AddDefault(test.table, test.column, test.expression), qt.Equals, test.want)
+			c.Assert(sqlserverexec.AddDefault(test.table, test.column, test.constraint, test.expression), qt.Equals, test.want)
 		})
 	}
 }
@@ -174,9 +185,12 @@ func TestReadDefaultReplace_HappyPath(t *testing.T) {
 		name       string
 		table      []string
 		column     string
+		constraint string
 		expression string
 	}{
 		{name: "a literal", table: []string{"dbo", "users"}, column: "status", expression: "'active'"},
+		{name: "a named default", table: []string{"dbo", "users"}, column: "status", constraint: "df_users_status", expression: "'active'"},
+		{name: "brackets in the default's name", table: []string{"users"}, column: "status", constraint: "df]x [y]", expression: "1"},
 		{name: "a function", table: []string{"users"}, column: "created", expression: "getdate()"},
 		{name: "a sequence", table: []string{"dbo", "users"}, column: "id", expression: "NEXT VALUE FOR [dbo].[seq]"},
 		{name: "quotes and brackets", table: []string{"dbo", "o'k]t"}, column: "it's]", expression: "N'it''s FOR [x]'"},
@@ -185,12 +199,12 @@ func TestReadDefaultReplace_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			statement := sqlserverexec.DefaultConstraintBatch(test.table, test.column, sqlserverexec.AddDefault(test.table, test.column, test.expression))
+			statement := sqlserverexec.DefaultConstraintBatch(test.table, test.column, sqlserverexec.AddDefault(test.table, test.column, test.constraint, test.expression))
 
 			got, ok := sqlserverexec.ReadDefaultReplace(statement)
 
 			c.Assert(ok, qt.IsTrue)
-			c.Assert(got, qt.DeepEquals, sqlserverexec.DefaultReplace{Table: test.table, Column: test.column, Expression: test.expression})
+			c.Assert(got, qt.DeepEquals, sqlserverexec.DefaultReplace{Table: test.table, Column: test.column, Name: test.constraint, Expression: test.expression})
 		})
 	}
 }
@@ -200,14 +214,14 @@ func TestReadDefaultReplace_HappyPath(t *testing.T) {
 // AddDefault of the same table and column.
 func TestReadDefaultReplace_FailurePath(t *testing.T) {
 	users := []string{"dbo", "users"}
-	replaceActive := sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "status", "'active'"))
+	replaceActive := sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "status", "", "'active'"))
 	tests := []struct {
 		name      string
 		statement string
 	}{
 		{name: "the drop alone", statement: dropUsersStatus},
-		{name: "a default for another table", statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault([]string{"dbo", "orders"}, "status", "1"))},
-		{name: "a default for another column", statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "state", "1"))},
+		{name: "a default for another table", statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault([]string{"dbo", "orders"}, "status", "", "1"))},
+		{name: "a default for another column", statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "state", "", "1"))},
 		{name: "another statement after the drop", statement: sqlserverexec.DefaultConstraintBatch(users, "status", "DROP TABLE [dbo].[orders];")},
 		{name: "no expression", statement: sqlserverexec.DefaultConstraintBatch(users, "status", "ALTER TABLE [dbo].[users] ADD DEFAULT  FOR [status];")},
 		{name: "no semicolon after the ALTER TABLE", statement: strings.Replace(replaceActive, "FOR [status];'", "FOR [status]'", 1)},
@@ -215,6 +229,8 @@ func TestReadDefaultReplace_FailurePath(t *testing.T) {
 		{name: "one byte changed in the drop", statement: strings.Replace(replaceActive, "nvarchar(max)", "nvarchar(4000)", 1)},
 		{name: "another table in the drop", statement: strings.Replace(replaceActive, "DROP CONSTRAINT", "DROP TABLE", 1)},
 		{name: "a statement after it", statement: replaceActive + " DROP TABLE [dbo].[orders];"},
+		{name: "a default name that does not close", statement: sqlserverexec.DefaultConstraintBatch(users, "status", "ALTER TABLE [dbo].[users] ADD CONSTRAINT [df DEFAULT 1 FOR [status];")},
+		{name: "a default name without brackets", statement: sqlserverexec.DefaultConstraintBatch(users, "status", "ALTER TABLE [dbo].[users] ADD CONSTRAINT df DEFAULT 1 FOR [status];")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

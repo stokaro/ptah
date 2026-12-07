@@ -739,11 +739,11 @@ change, and a generated migration file reads the rows again where it runs; see
 ## Column defaults
 
 SQL Server keeps a column default as a constraint of its own, so `ALTER
-COLUMN` cannot set or drop it. Ptah creates a default without a name, in
-`CREATE TABLE` and in a migration alike, so the server names it, and the name
-differs from one database to the next. A migration therefore does not write the
-name down: it reads it from `sys.default_constraints` when it runs. This
-statement replaces the default of `users.status`:
+COLUMN` cannot set or drop it. A default the schema does not name is created
+without a name, in `CREATE TABLE` and in a migration alike, so the server names
+it, and the name differs from one database to the next. A migration therefore
+does not write the name down: it reads it from `sys.default_constraints` when
+it runs. This statement replaces the default of `users.status`:
 
 ```sql
 EXEC sp_executesql N'DECLARE @drop nvarchar(max) = (SELECT N''ALTER TABLE [dbo].[users] DROP CONSTRAINT '' + QUOTENAME(dc.name) FROM sys.default_constraints AS dc WHERE dc.parent_object_id = OBJECT_ID(N''[dbo].[users]'') AND dc.parent_column_id = COLUMNPROPERTY(dc.parent_object_id, N''status'', ''ColumnId'')); EXEC (@drop); ALTER TABLE [dbo].[users] ADD DEFAULT ''active'' FOR [status];';
@@ -755,6 +755,25 @@ and a variable does not outlive its batch. A removed default is the same
 statement without the `ADD DEFAULT`. The safety report treats the drop as a
 default change rather than as the removal of a constraint that protects data:
 a removed default is a warning, and a replaced one is safe.
+
+A SQL schema file can name a default, as SQL Server takes it:
+
+```sql
+CREATE TABLE users (status nvarchar(10) CONSTRAINT df_users_status DEFAULT N'active');
+```
+
+Ptah creates that default under its name, with `CONSTRAINT [df_users_status]
+DEFAULT` in `CREATE TABLE` and `ADD CONSTRAINT [df_users_status] DEFAULT ...
+FOR` in the batch above. A connected database reports the name back, so
+`ptah schema inspect --format sql` writes it. A name the server made up, which
+`sys.default_constraints` marks `is_system_named`, reads as no name.
+
+A default the schema names differently from the database is renamed. A name a
+statement gave the default is renamed in place with `EXEC sp_rename
+N'[df_old]', N'df_users_status', N'OBJECT'`. A default the server named is
+replaced by the same default under the declared name, through the batch above,
+since a plan holds no name to rename from. A default the schema does not name
+keeps the name the database holds.
 
 Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
 Ptah writes a string default as a Unicode constant, `N'active'`, in

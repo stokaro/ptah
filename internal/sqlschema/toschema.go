@@ -180,6 +180,7 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 		} else if column.Default.Expression != "" {
 			field.DefaultExpr = column.Default.Expression
 		}
+		field.DefaultConstraintName = normalizeSQLIdentifier(sourcePlatform, column.Default.ConstraintName)
 	}
 
 	// Extract foreign key reference

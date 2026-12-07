@@ -354,6 +354,7 @@ func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform
 	case field.DefaultExpr != "":
 		column.SetDefaultExpression(field.DefaultExpr)
 	}
+	nameDefault(column, field)
 
 	// Set check constraint (using potentially overridden value)
 	if field.Check != "" {
@@ -457,6 +458,7 @@ func FromFieldWithoutForeignKeys(field schemamodel.Field, enums []schemamodel.En
 	if field.DefaultExpr != "" {
 		column.SetDefaultExpression(field.DefaultExpr)
 	}
+	nameDefault(column, field)
 
 	// Set check constraint (using potentially overridden value)
 	if field.Check != "" {
@@ -2617,4 +2619,13 @@ func KeyColumnNotNullName(table string, field schemamodel.Field) string {
 		return ""
 	}
 	return field.NotNullConstraintName
+}
+
+// nameDefault gives the default column carries the name field declares for
+// it. A column without a default has no constraint to name, so the name stays
+// behind with it.
+func nameDefault(column *ast.ColumnNode, field schemamodel.Field) {
+	if column.Default != nil {
+		column.Default.ConstraintName = field.DefaultConstraintName
+	}
 }

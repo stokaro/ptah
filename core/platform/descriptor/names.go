@@ -222,6 +222,11 @@ type Columns struct {
 	// CheckOwnColumnOnly reports that a CHECK written on a column may name
 	// that column alone, and one naming another column is refused.
 	CheckOwnColumnOnly bool `json:"check_own_column_only,omitempty"`
+	// NamedDefaults reports that the target keeps a column's default as a
+	// constraint with a name of its own, so CONSTRAINT name DEFAULT ... on a
+	// column is read, kept and compared. Without it a name in front of
+	// DEFAULT is refused, because nothing would keep it.
+	NamedDefaults bool `json:"named_defaults,omitempty"`
 	// AlterColumnKeepsRest reports that an ALTER of a column's definition
 	// changes its type, nullability and collation and keeps the rest of the
 	// column as it was.

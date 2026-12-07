@@ -103,7 +103,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			dialect:          platform.SQLServer,
 			constraintNaming: descriptor.ConstraintNamingServerHash,
 			names:            descriptor.Names{Lookup: "unicode_case_insensitive", TrailingSpacesIgnored: true},
-			columns:          descriptor.Columns{AlterColumnKeepsRest: true},
+			columns:          descriptor.Columns{AlterColumnKeepsRest: true, NamedDefaults: true},
 			statements:       descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
 		},
 		{

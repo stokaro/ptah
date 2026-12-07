@@ -355,6 +355,13 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			CAST(IDENT_INCR(QUOTENAME(s.name) + '.' + QUOTENAME(t.name)) AS VARCHAR(41)),
 				COLUMNPROPERTY(c.object_id, c.name, 'ColumnId'),
 				OBJECT_DEFINITION(c.default_object_id),
+				-- A default is a constraint with a name. A name the server
+				-- made up is_system_named, and reads as no name. Measured on
+				-- SQL Server 2025 (17.0.5065.9): DEFAULT 0 written without
+				-- CONSTRAINT is named DF__df_t__n__5165187F with
+				-- is_system_named 1, and CONSTRAINT df_t_code DEFAULT N'x'
+				-- keeps df_t_code with is_system_named 0.
+				CASE WHEN dc.is_system_named = 0 THEN dc.name END,
 				cc.definition,
 				cc.is_persisted,
 				ep.value,
@@ -369,6 +376,8 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		JOIN sys.types AS typ ON typ.user_type_id = c.user_type_id
 		LEFT JOIN sys.computed_columns AS cc
 		  ON cc.object_id = c.object_id AND cc.column_id = c.column_id
+		LEFT JOIN sys.default_constraints AS dc
+		  ON dc.object_id = c.default_object_id
 		LEFT JOIN sys.extended_properties AS ep
 		  ON ep.major_id = c.object_id
 		 AND ep.minor_id = c.column_id
@@ -393,6 +402,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			nullable, identity    bool
 			seed, increment       sql.NullString
 			defaultSQL            sql.NullString
+			defaultName           sql.NullString
 			generatedExpression   sql.NullString
 			generatedPersisted    sql.NullBool
 			comment               sql.NullString
@@ -414,6 +424,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			&increment,
 			&column.OrdinalPosition,
 			&defaultSQL,
+			&defaultName,
 			&generatedExpression,
 			&generatedPersisted,
 			&comment,
@@ -451,6 +462,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		if defaultSQL.Valid {
 			normalized := normalizeDefault(defaultSQL.String)
 			column.ColumnDefault = &normalized
+			column.DefaultConstraintName = defaultName.String
 		}
 		if generatedExpression.Valid && generatedExpression.String != "" {
 			expr := generatedExpression.String

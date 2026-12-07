@@ -174,7 +174,11 @@ END`,
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
 		// A serial type is written with IDENTITY, and the server refuses a nullable identity
 		// (Msg 8147).
-		Columns: descriptor.Columns{AlterColumnKeepsRest: true, SerialNotNull: true},
+		// Measured on SQL Server 2025 (17.0.5065.9): sys.default_constraints
+		// keeps the name CONSTRAINT df_t_code DEFAULT N'x' gives a default,
+		// with is_system_named 0, and EXEC sp_rename N'[dbo].[df_t_code]',
+		// N'df_t_code2', N'OBJECT' renames it.
+		Columns: descriptor.Columns{AlterColumnKeepsRest: true, SerialNotNull: true, NamedDefaults: true},
 
 		// Dev databases.
 		DevRealm: descriptor.DevRealm{

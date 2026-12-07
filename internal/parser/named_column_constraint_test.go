@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/internal/parser"
 )
 
@@ -225,4 +226,23 @@ func TestParser_UnnamedNotNullCarriesNoName(t *testing.T) {
 	table := statements.Statements[0].(*ast.CreateTableNode)
 	c.Assert(table.Columns[0].NotNullConstraintName, qt.Equals, "")
 	c.Assert(table.Columns[0].Nullable, qt.IsFalse)
+}
+
+// SQL Server keeps a default as a constraint with a name, so a named DEFAULT
+// is read there, with the name on the default (stokaro/ptah#7113). Measured
+// on SQL Server 2025 (17.0.5065.9): CONSTRAINT df_t_code DEFAULT N'x' keeps
+// df_t_code in sys.default_constraints. An unnamed default carries no name.
+func TestParser_SQLServerNamedDefault(t *testing.T) {
+	c := qt.New(t)
+
+	statements, err := parser.NewParser(
+		`CREATE TABLE t (code nvarchar(5) CONSTRAINT df_t_code DEFAULT N'x', n int DEFAULT 0, d int CONSTRAINT [df d] DEFAULT ((1)));`,
+		parser.WithDialect(platform.SQLServer),
+	).Parse()
+
+	c.Assert(err, qt.IsNil)
+	table := statements.Statements[0].(*ast.CreateTableNode)
+	c.Assert(table.Columns[0].Default.ConstraintName, qt.Equals, "df_t_code")
+	c.Assert(table.Columns[1].Default.ConstraintName, qt.Equals, "")
+	c.Assert(table.Columns[2].Default.ConstraintName, qt.Equals, "[df d]")
 }

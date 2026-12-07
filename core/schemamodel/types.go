@@ -337,6 +337,12 @@ type Field struct {
 	// addressable catalog object. See
 	// [ptah.run/core/ast.ColumnNode.NotNullConstraintName].
 	NotNullConstraintName string
+	// DefaultConstraintName is an optional name for the column's default,
+	// carried where the target keeps a default as a named constraint (SQL
+	// Server). Left empty, the default is rendered unnamed and a comparison
+	// accepts whatever name the database holds. See
+	// [ptah.run/core/ast.DefaultValue.ConstraintName].
+	DefaultConstraintName string
 	// GeneratedExpression stores the raw SQL expression for generated columns.
 	GeneratedExpression string
 	// GeneratedKind stores the generated column kind, such as VIRTUAL or STORED.

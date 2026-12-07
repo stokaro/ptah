@@ -1399,11 +1399,13 @@ CREATE TABLE "pets" (
   it apart from the schema a file declares; leave it out of the schema file
   ```
 
-- A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,
-  `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY` where the dialect's grammar
-  takes one; the last two are read as the table constraint they describe, which
-  is the level a name lives at. A default has no such level and no engine Ptah
-  supports records one:
+- A constraint name on `DEFAULT` is refused everywhere but SQL Server. Ptah
+  keeps a name on `NOT NULL`, `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY`
+  where the dialect's grammar takes one; the last two are read as the table
+  constraint they describe, which is the level a name lives at. A default has
+  no such level, and SQL Server is the one engine Ptah supports that records a
+  name for it (see [Column defaults](../../databases/sqlserver/#column-defaults)).
+  On every other engine:
 
   ```sql
   CREATE TABLE t (b INTEGER CONSTRAINT c_x DEFAULT 1);

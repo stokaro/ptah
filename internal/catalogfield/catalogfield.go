@@ -97,6 +97,7 @@ func Field(column catalog.Column, opts Options) schemamodel.Field {
 		// a faithful description returns what the catalog holds
 		// (stokaro/ptah#2161).
 		NotNullConstraintName: column.NotNullConstraintName,
+		DefaultConstraintName: column.DefaultConstraintName,
 		Primary:               column.IsPrimaryKey && !opts.CoveredByTablePrimaryKey,
 		AutoInc:               column.IsAutoIncrement,
 		Unique:                column.IsUnique,

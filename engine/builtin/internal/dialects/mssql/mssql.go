@@ -1342,6 +1342,9 @@ func renderColumnForAlter(column *ast.ColumnNode) (string, error) {
 
 func appendDefault(parts *[]string, column *ast.ColumnNode) {
 	if value, ok := defaultSQL(column.Type, columnDeclaration(column), column.Default); ok {
+		if name := column.Default.ConstraintName; name != "" {
+			*parts = append(*parts, "CONSTRAINT", escapeIdentifier(name))
+		}
 		*parts = append(*parts, "DEFAULT", value)
 	}
 }

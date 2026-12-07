@@ -394,6 +394,9 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 	} else if field.DefaultExpr != "" {
 		column.ColumnDefault = new(field.DefaultExpr)
 	}
+	if column.ColumnDefault != nil {
+		column.DefaultConstraintName = field.DefaultConstraintName
+	}
 	if field.GeneratedExpression != "" {
 		column.GeneratedExpression = new(field.GeneratedExpression)
 	}

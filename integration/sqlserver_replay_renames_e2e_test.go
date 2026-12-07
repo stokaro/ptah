@@ -134,7 +134,7 @@ func TestSQLServerReplaysTheRenamesAndTheDefaultDropPtahWritesE2E(t *testing.T) 
 	// constant.
 	c.Assert(readSQLServerMigrations(c, filepath.Join(work, "migrations"), "*.down.sql"), qt.Contains,
 		sqlserverexec.DefaultConstraintBatch([]string{"dbo", "accounts"}, "status",
-			sqlserverexec.AddDefault([]string{"dbo", "accounts"}, "status", "N'active'")))
+			sqlserverexec.AddDefault([]string{"dbo", "accounts"}, "status", "", "N'active'")))
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameTables), qt.DeepEquals, []string{"accounts", "ne]w"})
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameColumns), qt.DeepEquals, []string{"id", "mail's", "status"})
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameIndexes), qt.DeepEquals, []string{"ix_state"})

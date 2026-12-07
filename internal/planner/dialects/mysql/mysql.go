@@ -585,6 +585,7 @@ func (p *Planner) modifyExistingColumns(
 		}
 		if p.targetDialect() == platform.SQLServer {
 			result = append(result, sqlServerColumnChange(tableDiff.TableName, modify)...)
+			result = append(result, sqlServerDefaultRename(tableDiff.TableName, modify, colDiff.Changes["default_name"])...)
 			continue
 		}
 		if givesUpKey {
@@ -659,6 +660,34 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 	return nodes
 }
 
+// sqlServerDefaultRename renames the default of the column modify changes,
+// when the comparison recorded a change of its name as "held -> declared" and
+// [sqlServerColumnChange] leaves the default where it is. A default that one
+// drops and adds again is added under the declared name, and takes no rename.
+//
+// A name a statement gave the default is renamed in place. Measured on SQL
+// Server 2025 (17.0.5065.9): EXEC sp_rename N'[dbo].[df_t_code]',
+// N'df_t_code2', N'OBJECT' renames a default. A default the server named
+// itself reads as unnamed, so there is no held name to rename from; it is
+// replaced by the same default under the declared name, through the batch
+// that reads the old name from the catalog when it runs.
+func sqlServerDefaultRename(table string, modify *ast.ModifyColumnOperation, change string) []ast.Node {
+	held, declared, found := strings.Cut(change, " -> ")
+	changed := modify.Changed
+	if !found || declared == "" || changed.Type || changed.Default {
+		return nil
+	}
+	operation := ast.AlterOperation(&ast.RenameConstraintOperation{From: held, To: declared})
+	if held == "" {
+		operation = &ast.AlterColumnOperation{
+			ColumnName: modify.Column.Name,
+			Action:     ast.AlterColumnSetDefault,
+			Default:    sqlServerSetDefault(modify.Column),
+		}
+	}
+	return []ast.Node{&ast.AlterTableNode{Name: table, Operations: []ast.AlterOperation{operation}}}
+}
+
 // sqlServerSetDefault answers the default ADD DEFAULT ... FOR sets on column.
 // The statement names no type, so a literal the column's type takes as a
 // number, by [sqlservertype.BareNumber], goes as an expression the renderer
@@ -668,12 +697,13 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 // [sqlservertype.Declaration.StringLiteral] writes, as CREATE TABLE writes
 // it: without the N, DEFAULT '日本' is stored as ('??').
 func sqlServerSetDefault(column *ast.ColumnNode) *ast.DefaultValue {
+	name := column.Default.ConstraintName
 	if column.Default.HasLiteral() && sqlservertype.BareNumber(column.Type, column.Default.Value) {
-		return &ast.DefaultValue{Expression: strings.TrimSpace(column.Default.Value)}
+		return &ast.DefaultValue{Expression: strings.TrimSpace(column.Default.Value), ConstraintName: name}
 	}
 	declaration := sqlservertype.Declaration{Type: column.Type, Verbatim: column.TypeIsDeclaredText || column.TypeRawSQL}
 	if column.Default.HasLiteral() && declaration.Unicode() {
-		return &ast.DefaultValue{Expression: declaration.StringLiteral(column.Default.Value)}
+		return &ast.DefaultValue{Expression: declaration.StringLiteral(column.Default.Value), ConstraintName: name}
 	}
 	return column.Default
 }
@@ -733,7 +763,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 	var unsupported []string
 	for changeType := range colDiff.Changes {
 		switch changeType {
-		case "type", "nullable", "default", "default_expr":
+		case "type", "nullable", "default", "default_expr", "default_name":
 		default:
 			unsupported = append(unsupported, changeType)
 		}

@@ -51,6 +51,16 @@ func TestMSSQL_AlterColumnDefault_HappyPath(t *testing.T) {
 			want: dropDefault + " ALTER TABLE [dbo].[users] ADD DEFAULT getdate() FOR [status];';\n",
 		},
 		{
+			// A default the schema names is added under that name, so the
+			// server keeps it in sys.default_constraints (stokaro/ptah#7113).
+			name:  "SET DEFAULT a named default",
+			table: "dbo.users",
+			operation: &ast.AlterColumnOperation{
+				ColumnName: "status", Action: ast.AlterColumnSetDefault, Default: &ast.DefaultValue{Expression: "getdate()", ConstraintName: "df_users_status"},
+			},
+			want: dropDefault + " ALTER TABLE [dbo].[users] ADD CONSTRAINT [df_users_status] DEFAULT getdate() FOR [status];';\n",
+		},
+		{
 			// A quoted name is the same column: the catalog is asked for its
 			// name, and the statement writes it quoted once.
 			name:      "a bracketed column name",
@@ -222,4 +232,24 @@ func TestMSSQL_StringDefault_HappyPath(t *testing.T) {
 func verbatim(column *ast.ColumnNode) *ast.ColumnNode {
 	column.TypeRawSQL = true
 	return column
+}
+
+// A column whose default carries a name is created with CONSTRAINT and the
+// name in front of DEFAULT, and one without keeps the server's name
+// (stokaro/ptah#7113). Without the name the server calls the default
+// DF__users__status__<hash>, and a DROP CONSTRAINT written against the schema
+// does not find it.
+func TestMSSQL_CreateTableNamedDefault(t *testing.T) {
+	c := qt.New(t)
+	table := ast.NewCreateTable("dbo.users")
+	named := ast.NewColumn("status", "NVARCHAR(10)").SetDefault("active")
+	named.Default.ConstraintName = "df_users_status"
+	table.AddColumn(named)
+	table.AddColumn(ast.NewColumn("n", "INT").SetDefault("0"))
+
+	sql, err := mssql.New().Render(table)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "[status] NVARCHAR(10) CONSTRAINT [df_users_status] DEFAULT N'active',")
+	c.Assert(sql, qt.Contains, "[n] INT DEFAULT 0\n")
 }

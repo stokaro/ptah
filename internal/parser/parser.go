@@ -3816,9 +3816,10 @@ func computedKeywords(kinds []descriptor.ComputedKind) string {
 // difference no apply can settle. A refusal is worse than reading the file and
 // better than permanent drift.
 //
-// SQL Server is the exception and is NOT covered here: sys.default_constraints
-// carries the name, the owning column and is_system_named, so the identity is
-// real there. That is its own vertical slice.
+// SQL Server is the exception: sys.default_constraints carries the name, the
+// owning column and is_system_named, so the identity is real there, and the
+// DEFAULT branch reads the name where the descriptor says the target keeps it
+// ([descriptor.Columns.NamedDefaults]).
 func (p *Parser) handleColumnConstraint(table *ast.CreateTableNode, column *ast.ColumnNode) error {
 	start := p.current.Start
 	p.advance()
@@ -3857,6 +3858,14 @@ func (p *Parser) handleColumnConstraint(table *ast.CreateTableNode, column *ast.
 			return err
 		}
 		column.SetNotNullConstraintName(name)
+		return nil
+	case p.current.MatchIdentifierValue("DEFAULT") && p.target.namedDefaults:
+		// The target keeps the name: SQL Server lists the default in
+		// sys.default_constraints under it, and the reader reads it back.
+		if err := p.handleDefault(column); err != nil {
+			return err
+		}
+		column.Default.ConstraintName = name
 		return nil
 	case p.current.MatchIdentifierValue("PRIMARY"):
 		// Reading the column-level spelling is correct only because the name
