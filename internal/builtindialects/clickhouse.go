@@ -279,8 +279,14 @@ func clickHouse() descriptor.Dialect {
 		// The pinned community binary takes docker+clickhouse and answers
 		// docker://clickhouse with "unknown driver", so ClickHouse names a
 		// docker driver and no docker image.
-		URLs:  descriptor.URLs{DefaultPort: 9000},
-		Atlas: descriptor.Atlas{DockerDrivers: []string{"clickhouse"}},
+		URLs: descriptor.URLs{DefaultPort: 9000},
+		// `mode "clickhouse" { policies = false }` leaves the row policies
+		// out of the run, before system.row_policies is read, through the
+		// selector type that names a ClickHouse row policy alone.
+		Atlas: descriptor.Atlas{
+			DockerDrivers:  []string{"clickhouse"},
+			ModeExclusions: []descriptor.ModeExclusion{{Attribute: "policies", Exclude: "*[type=row_policy]"}},
+		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// Nullable(T), Array(T), LowCardinality(T) and Map(K, V) take bare

@@ -38,7 +38,9 @@ var (
 //
 // Only a selector that names a whole kind counts: `*[type=trigger]` does, and
 // `audit_*[type=trigger]` does not, because a read that cannot see a trigger
-// cannot say what it is called. A foreign key or check selector does not leave
+// cannot say what it is called. An exclusion that names every object of an
+// owner's model leaves out [readscope.Owned] of that model too, as
+// [resourcePattern.wholeOwnerKinds] decides. A foreign key or check selector does not leave
 // constraints out either: the catalog row that hides a foreign key or a CHECK
 // constraint hides a primary key with it, so `*[type=check]` still needs the
 // read. A malformed selector counts for nothing here; the filter refuses it.
@@ -56,6 +58,7 @@ func KindsLeftOut(selections selectext.Set, exclude, include []string) []readsco
 			pattern, err := parsePattern(part, filterKindExclude, words)
 			if err == nil {
 				left = append(left, pattern.wholeKinds()...)
+				left = append(left, pattern.wholeOwnerKinds(words)...)
 			}
 		}
 	}
@@ -84,6 +87,45 @@ func (p resourcePattern) wholeKinds() []readscope.Kind {
 		}
 	}
 	return kinds
+}
+
+// wholeOwnerKinds names the owners' models this exclusion removes every object
+// of, as [readscope.Owned] kinds: a selection whose type the pattern names, by
+// a glob of stars alone that reaches both a schema-qualified object and a
+// schema-qualified object of a table. `*[type=policy]` and `*.*[type=policy]`
+// reach both; `*.*.*[type=policy]` reaches no object that is not a table's,
+// and a read that skipped the model on its word would describe one wrong, so
+// it counts for nothing here and the read stays.
+//
+// An include leaves no owner's model out: the read is the safe side, and the
+// projection after it decides what an include keeps.
+func (p resourcePattern) wholeOwnerKinds(words vocabulary) []readscope.Kind {
+	var kinds []readscope.Kind
+	for _, selection := range words.selections.Selections() {
+		if p.namesEveryOwned(selection) {
+			kinds = append(kinds, readscope.Owned(selection.Kind))
+		}
+	}
+	return kinds
+}
+
+// namesEveryOwned reports whether this exclusion names every object of
+// selection's model. [KindsLeftOut] reads it to keep the read away from the
+// model, and [newExclusionState] to count the selector as having named the
+// objects such a read did not list, both through
+// [resourcePattern.wholeOwnerKinds]. Two predicates would agree until one of
+// them learned a new glob, and then a read would skip a model the filter
+// reports as unmatched, or the other way round.
+func (p resourcePattern) namesEveryOwned(selection selectext.Selection) bool {
+	if selection.Naming == selectext.SchemaWide || p.glob == "" || len(p.fields) > 0 || strings.Trim(p.glob, "*.") != "" {
+		return false
+	}
+	for _, selectorType := range selection.Types() {
+		if p.matches(selectorType, "schema.object") && p.matches(selectorType, "schema.table.object") {
+			return true
+		}
+	}
+	return false
 }
 
 // kindsNotIncluded names the kinds no include selector can select. A selector

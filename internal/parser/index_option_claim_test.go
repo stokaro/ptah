@@ -26,8 +26,9 @@ func (r claimRecorder) ParseSQL(_ context.Context, request sqlext.Request) (sqle
 
 // TestParse_AnIndexOptionClaimCarriesItsKey pins what an index option's claim
 // tells its owner: the key's name, the key's number among the document's
-// elements, the key's FULLTEXT or SPATIAL prefix, and the option's text and
-// document offset, inside a version guard too.
+// elements, the key's FULLTEXT or SPATIAL prefix, whether the key is a CREATE
+// INDEX statement, and the option's text and document offset, inside a
+// version guard too.
 func TestParse_AnIndexOptionClaimCarriesItsKey(t *testing.T) {
 	c := qt.New(t)
 	var claims []sqlext.Claim
@@ -48,7 +49,8 @@ func TestParse_AnIndexOptionClaimCarriesItsKey(t *testing.T) {
 		{Pattern: "tag", Site: sqlext.IndexOption, Subject: "k", Text: "TAGGED x", Definition: 3, Offset: 41, Written: sqlext.Position{Offset: 41, Line: 1, Column: 42}},
 		{Pattern: "tag", Site: sqlext.IndexOption, Subject: "ft", Text: "TAGGED y ", Definition: 4, IndexType: "FULLTEXT", Offset: 80,
 			Written: sqlext.Position{Offset: 80, Line: 1, Column: 81}},
-		{Pattern: "tag", Site: sqlext.IndexOption, Subject: "c", Text: "TAGGED z", Definition: 5, Offset: 118, Written: sqlext.Position{Offset: 118, Line: 1, Column: 119}},
+		{Pattern: "tag", Site: sqlext.IndexOption, Subject: "c", Text: "TAGGED z", Definition: 5, CreateIndex: true, Offset: 118,
+			Written: sqlext.Position{Offset: 118, Line: 1, Column: 119}},
 	})
 }
 

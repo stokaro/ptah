@@ -9,6 +9,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -27,6 +28,11 @@ import (
 // which a record names by its base type: no file says which that is, so the
 // record is not held to it here, and the apply reads the statement against the
 // catalog instead.
+//
+// On an engine the process registry does not describe, as an executable
+// provider's engine is not, this build reads no statement of the plan
+// ([StatementType]), so the record is not held to a statement there; an empty
+// declared type is still refused.
 func CheckStatements(dialect string, statements []string, change Change) error {
 	target, err := StatementType(dialect, statements, change, typechange.Domains{})
 	if err != nil {
@@ -51,7 +57,15 @@ func CheckStatements(dialect string, statements []string, change Change) error {
 // domain is returned as its base type, the one a CREATE DOMAIN earlier in
 // statements declares or else the one domains holds
 // ([typechange.Domains.Resolve]).
+//
+// On an engine the process registry does not describe, as an executable
+// provider's engine is not, it returns the type the comparison declares
+// ([providerStatementType]): this build reads no statement grammar of such an
+// engine.
 func StatementType(dialect string, statements []string, change Change, domains typechange.Domains) (string, error) {
+	if _, described := platform.Lookup(dialect); !described {
+		return providerStatementType(change)
+	}
 	target := ""
 	rules := roundingRules(dialect)
 	for _, statement := range statements {
@@ -84,11 +98,25 @@ func StatementType(dialect string, statements []string, change Change, domains t
 	return target, nil
 }
 
-// roundingRules are dialect's rounding rules, and none for a dialect nobody
-// registered.
+// providerStatementType is the type a plan converts change's column to on an
+// engine the process registry does not describe. Its provider renders the
+// conversion in a form of its own, an ALTER, a MODIFY or a rebuild of the
+// table, and this build reads none of them, so the type is the one the
+// comparison declares. Read through the statements instead, a form the generic
+// parser does not know reports no conversion and refuses the plan, and a form
+// it misreads holds the record to a type the statement does not apply.
+func providerStatementType(change Change) (string, error) {
+	if change.DeclaredType == "" {
+		return "", fmt.Errorf("the comparison declares no type for column %q of table %q", change.Column, change.Table)
+	}
+	return change.DeclaredType, nil
+}
+
+// roundingRules are dialect's rounding rules: its descriptor's, the ones the
+// provider of its engine declares, or none ([roundingrules.Of]).
 func roundingRules(dialect string) descriptor.Rounding {
-	described, _ := platform.Lookup(dialect)
-	return described.Rounding
+	rules, _ := roundingrules.Of(dialect)
+	return rules
 }
 
 // sameTable compares parsed names without folding their case: a record names the

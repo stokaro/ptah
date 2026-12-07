@@ -804,6 +804,12 @@ such a change after review, generate the file with
 `ptah migrations generate --allow-value-rounding`, which writes no check. An opt-in for
 each target is not available (stokaro/ptah#6672).
 
+On an engine an executable provider serves, the read and the check use the
+conditions the provider states for the engine (`engine.rounding`, contract
+26.5), and run on its statement service. A provider that states none leaves
+Ptah nothing to read the engine's values with, so `ptah migrations generate`
+refuses such a change and names `--allow-value-rounding`.
+
 `ptah migrations generate --allow-value-rounding` reads no rows and writes both
 directions without rounding checks. Each affected column gets a comment in place of
 its check, saying that the rounding was allowed when the file was generated, so it rounds the values

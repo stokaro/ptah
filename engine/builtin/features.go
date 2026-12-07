@@ -31,6 +31,7 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/pgpolicyprovider"
 	"ptah.run/internal/pgpublicationprovider"
 )
@@ -253,6 +254,8 @@ func prepareTableFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 			_, err := sqlitetable.VirtualDeclaration(facets)
 			return err
 		}
+	case platform.Oracle:
+		validate = oraclephysical.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}
@@ -273,6 +276,8 @@ func prepareIndexFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		validate = clickhouse.ValidateIndexFacets
 	case platform.MySQL, platform.MariaDB:
 		validate = mysqlrender.ValidateIndexFacets
+	case platform.Oracle:
+		validate = oraclephysical.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}

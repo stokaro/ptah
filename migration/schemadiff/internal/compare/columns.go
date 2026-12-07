@@ -1802,17 +1802,17 @@ type columnBaseTypes struct {
 // than let the server convert values nobody read.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
-	before = baseTypes.held.Resolve(roundingBuiltIns.Get(dialect), before)
-	after = baseTypes.declared.Resolve(roundingBuiltIns.Get(dialect), after)
+	before = baseTypes.held.Resolve(builtInsOf(dialect), before)
+	after = baseTypes.declared.Resolve(builtInsOf(dialect), after)
 	forward = roundingForTypes(before, after, dialect)
-	if _, _, unread := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after); unread && forward == nil {
+	if _, _, unread := typeEngineOf(dialect).Conversion(builtInsOf(dialect), before, after); unread && forward == nil {
 		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
 	}
 	return forward, roundingForTypes(after, before, dialect)
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
-	loss, loses, _ := typeEngineOf(dialect).Conversion(roundingBuiltIns.Get(dialect), before, after)
+	loss, loses, _ := typeEngineOf(dialect).Conversion(builtInsOf(dialect), before, after)
 	if !loses {
 		return nil
 	}

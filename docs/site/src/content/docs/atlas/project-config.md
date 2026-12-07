@@ -121,6 +121,7 @@ env "local" {
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
 | `env.schema.mode.<object>` | Default object-kind exclusions for supported schema object kinds. |
+| `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
 | `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
 | `migration.baseline` | Migration version `migrate apply` marks applied before running the pending ones; the config spelling of its `--baseline` flag, which still wins when passed. |
@@ -429,10 +430,25 @@ Schema-only and extension-only scopes remain authoritative. Exclusions still
 subtract afterward. See
 [Scope the comparison with `--schema` and `--include`](../schema-commands/#scope-the-comparison-with---schema-and---include).
 
-`env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values. Both are
-no-ops because Ptah does not emit sensitive values through the supported local
-workflows. Ptah records either spelling as an ignored compatibility construct
-and warns that it has no effect.
+A labeled `mode "clickhouse"` block sets what applies to ClickHouse alone. The
+pinned community binary accepts the block, whatever it holds, and acts on none
+of it; measured on v1.3.0, `schema inspect` against SQLite exits 0 with
+`policies = false`, with `policies = "nope"` and with an unknown attribute,
+and every `clickhouse://` URL is refused as an unknown driver. Ptah carries out
+`policies = false`: it adds `*[type=row_policy]` to every exclusion the env's
+commands resolve, and a ClickHouse read then sends no query to
+`system.row_policies` (see
+[Row policies](../../databases/clickhouse/#row-policies)). A false value of an
+attribute the unlabeled block carries out, such as `tables`, is refused there,
+since Ptah cannot leave tables out of one engine alone. Other attributes are
+reported as ignored, so strict CE mode refuses them, and a label that names no
+engine Ptah knows is refused.
+
+`env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values, in the
+unlabeled block and in an engine's block. Ptah does not emit sensitive values
+through the supported local workflows, so `DENY` describes what Ptah already
+does and is accepted without a word. `ALLOW` is recorded as an ignored
+compatibility construct, with a warning that it has no effect.
 
 Ptah accepts Atlas's `atlas`, `golang-migrate`, `goose`, `flyway`,
 `liquibase`, and `dbmate` values while evaluating `atlas.hcl`, and

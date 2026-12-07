@@ -96,10 +96,10 @@ func TestReader_StatesEachKind(t *testing.T) {
 		{Kind: routineext.StatementInert, Label: "perform", SQL: "PERFORM 1;"},
 		{Kind: routineext.StatementInert, Label: "raise", SQL: "RAISE NOTICE 'x';"},
 		{Kind: routineext.StatementDynamic, Label: "execute", SQL: "EXECUTE 'DELETE FROM t';"},
-		{Kind: routineext.StatementControl, Label: "if", SQL: "IF a THEN\n    DELETE FROM t;\n  END IF;", Statements: []routineext.Statement{
+		{Kind: routineext.StatementControl, Label: "if", SQL: "IF a THEN\n    DELETE FROM t;\n  END IF;", Conditions: 1, Statements: []routineext.Statement{
 			{Kind: routineext.StatementSQL, Label: "raw", SQL: "DELETE FROM t;"},
 		}},
-		{Kind: routineext.StatementControl, Label: "case", SQL: "CASE WHEN a THEN\n    PERFORM 2;\n  END CASE;", Statements: []routineext.Statement{
+		{Kind: routineext.StatementControl, Label: "case", SQL: "CASE WHEN a THEN\n    PERFORM 2;\n  END CASE;", Conditions: 1, Statements: []routineext.Statement{
 			{Kind: routineext.StatementInert, Label: "perform", SQL: "PERFORM 2;"},
 		}},
 		{Kind: routineext.StatementInert, Label: "return", SQL: "RETURN;"},
@@ -127,6 +127,8 @@ func TestReader_ControlFlowCarriesItsStatements(t *testing.T) {
 		{name: "a labeled block", body: "<<outer>>\nBEGIN\n  EXECUTE 'x';\nEND;", wantLabel: "block", wantNested: []string{"execute"}},
 		{name: "a labeled loop", body: "<< \"Odd Name\" >> LOOP\n  PERFORM 1;\nEND LOOP;", wantLabel: "loop", wantNested: []string{"perform"}},
 		{name: "a comparison is no label", body: "IF a << 2 THEN\n  PERFORM 1;\nEND IF;", wantLabel: "if", wantNested: []string{"perform"}},
+		{name: "RAISE EXCEPTION in a branch stays one statement", body: "IF a THEN\n  RAISE EXCEPTION 'boom';\n  EXECUTE 'x';\nEND IF;",
+			wantLabel: "if", wantNested: []string{"raise", "execute"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -138,6 +140,66 @@ func TestReader_ControlFlowCarriesItsStatements(t *testing.T) {
 			c.Assert(reading.Statements[0].Label, qt.Equals, test.wantLabel)
 			c.Assert(labels(reading.Statements[0].Statements), qt.DeepEquals, test.wantNested)
 			c.Assert(reading.Statements[0].Opaque, qt.Equals, test.wantOpaque)
+		})
+	}
+}
+
+// An exception section carries the statements of its handlers, each WHEN read
+// as a branch keyword, at the top level of a body and in a nested block
+// (stokaro/ptah#7214). RAISE EXCEPTION is a statement and opens no section, so
+// what follows it stays visible (stokaro/ptah#7213).
+func TestReader_ExceptionSectionCarriesItsHandlers(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		body       string
+		wantLabels []string
+		wantLast   []string
+	}{
+		{name: "two handlers", body: "PERFORM 1;\nEXCEPTION\n  WHEN unique_violation THEN\n    EXECUTE 'x';\n  WHEN others THEN\n    RETURN 2;",
+			wantLabels: []string{"perform", "exception"}, wantLast: []string{"execute", "return"}},
+		{name: "a nested block", body: "BEGIN\n  PERFORM 1;\nEXCEPTION WHEN others THEN\n  EXECUTE 'x';\nEND;",
+			wantLabels: []string{"block"}, wantLast: []string{"perform", "exception"}},
+		{name: "RAISE EXCEPTION at the top level", body: "RAISE EXCEPTION 'boom';\nEXECUTE 'x';\nRETURN 1;",
+			wantLabels: []string{"raise", "execute", "return"}, wantLast: make([]string, 0)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			reading := read(c, "plpgsql", "BEGIN\n"+test.body+"\nEND;")
+
+			c.Assert(labels(reading.Statements), qt.DeepEquals, test.wantLabels)
+			c.Assert(labels(reading.Statements[len(reading.Statements)-1].Statements), qt.DeepEquals, test.wantLast)
+		})
+	}
+}
+
+// A control statement states the conditions it tests: an IF one and one per
+// ELSIF, a CASE one per WHEN, an exception section one per handler, a loop one
+// and a block none. An ELSE tests nothing, and a WHEN inside a statement, as in
+// EXIT WHEN or a CASE expression, is no branch of the statement around it.
+func TestReader_ControlStatementsStateTheirConditions(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{name: "IF", body: "IF a THEN\n  PERFORM 1;\nEND IF;", want: 1},
+		{name: "IF with ELSE", body: "IF a THEN\n  PERFORM 1;\nELSE\n  PERFORM 2;\nEND IF;", want: 1},
+		{name: "IF with ELSIF and ELSEIF", body: "IF a THEN\n  PERFORM 1;\nELSIF b THEN\n  PERFORM 2;\nELSEIF c THEN\n  PERFORM 3;\nELSE\n  PERFORM 4;\nEND IF;", want: 3},
+		{name: "searched CASE", body: "CASE\n  WHEN a THEN PERFORM 1;\n  WHEN b THEN PERFORM 2;\n  ELSE PERFORM 3;\nEND CASE;", want: 2},
+		{name: "simple CASE", body: "CASE x\n  WHEN 1 THEN PERFORM 1;\n  WHEN 2 THEN PERFORM 2;\n  WHEN 3 THEN PERFORM 3;\nEND CASE;", want: 3},
+		{name: "a CASE expression inside an IF", body: "IF a THEN\n  v := CASE WHEN b THEN 1 WHEN c THEN 2 END;\nEND IF;", want: 1},
+		{name: "a loop", body: "WHILE a LOOP\n  PERFORM 1;\nEND LOOP;", want: 1},
+		{name: "EXIT WHEN inside a loop", body: "LOOP\n  EXIT WHEN done;\n  PERFORM 1;\nEND LOOP;", want: 1},
+		{name: "a block", body: "BEGIN\n  PERFORM 1;\nEND;", want: 0},
+		{name: "an exception section", body: "PERFORM 1;\nEXCEPTION\n  WHEN unique_violation THEN RETURN 1;\n  WHEN foreign_key_violation THEN RETURN 2;\n  WHEN others THEN RETURN 3;", want: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			reading := read(c, "plpgsql", "BEGIN\n"+test.body+"\nEND;")
+
+			c.Assert(reading.Statements[len(reading.Statements)-1].Conditions, qt.Equals, test.want)
 		})
 	}
 }
@@ -181,28 +243,31 @@ func TestReader_ACaseExpressionCarriesNoStatements(t *testing.T) {
 }
 
 // A body in any other language is one statement, its whole text, and an empty
-// body has none. The language is matched in any letter case, as the server
-// matches it.
+// body has none; the reading says the body is unsplit. The language is
+// matched in any letter case, as the server matches it.
 func TestReader_ReadsAnotherLanguageWhole(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		language string
-		body     string
-		want     []routineext.Statement
+		name        string
+		language    string
+		body        string
+		want        []routineext.Statement
+		wantUnsplit bool
 	}{
 		{name: "SQL", language: "sql", body: " SELECT value + 1; ",
-			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "SELECT value + 1;"}}},
+			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "SELECT value + 1;"}}, wantUnsplit: true},
 		{name: "an atomic SQL body", language: "sql", body: "BEGIN ATOMIC\n    INSERT INTO tbl VALUES (a);\nEND",
-			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "BEGIN ATOMIC\n    INSERT INTO tbl VALUES (a);\nEND"}}},
+			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "BEGIN ATOMIC\n    INSERT INTO tbl VALUES (a);\nEND"}}, wantUnsplit: true},
 		{name: "PL/pgSQL in any letter case", language: "PLpgSQL", body: "BEGIN\n  EXECUTE 'x';\nEND;",
 			want: []routineext.Statement{{Kind: routineext.StatementDynamic, Label: "execute", SQL: "EXECUTE 'x';"}}},
 		{name: "no language", language: "", body: "BEGIN\n  EXECUTE 'x';\nEND;",
-			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "BEGIN\n  EXECUTE 'x';\nEND;"}}},
-		{name: "an empty body", language: "sql", body: "  ", want: nil},
+			want: []routineext.Statement{{Kind: routineext.StatementSQL, Label: "raw", SQL: "BEGIN\n  EXECUTE 'x';\nEND;"}}, wantUnsplit: true},
+		{name: "an empty body", language: "sql", body: "  ", want: nil, wantUnsplit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(read(c, test.language, test.body).Statements, qt.DeepEquals, test.want)
+			reading := read(c, test.language, test.body)
+			c.Assert(reading.Statements, qt.DeepEquals, test.want)
+			c.Assert(reading.Unsplit, qt.Equals, test.wantUnsplit)
 		})
 	}
 }

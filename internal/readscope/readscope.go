@@ -25,6 +25,8 @@ package readscope
 import (
 	"context"
 	"slices"
+
+	"ptah.run/core/schemaext"
 )
 
 // Kind is a family of objects a reader needs a privilege to see.
@@ -48,6 +50,16 @@ const (
 	// nothing to say about them.
 	Events Kind = "events"
 )
+
+// Owned is the kind that stands for an owner's model, such as a row policy a
+// provider owns, among the kinds a run can leave out. A selector that names
+// every object of the model leaves it out, as [Without] records, and a reader
+// that would need a privilege of its own to list the model's objects then has
+// nothing to list: it records the model as not described rather than as
+// empty.
+func Owned(kind schemaext.Kind) Kind {
+	return Kind(kind)
+}
 
 type contextKey struct{}
 

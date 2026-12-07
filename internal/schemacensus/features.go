@@ -23,6 +23,7 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/oraclephysical"
 )
 
 // featureCodecs supplies the concrete models to this bundled-provider census.
@@ -58,6 +59,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: pgextension.Owner, codecs: pgextension.Codecs()},
 		{owner: pgtype.Owner, codecs: pgtype.Codecs()},
 		{owner: oratype.Owner, codecs: oratype.Codecs()},
+		{owner: oraclephysical.Owner, codecs: oraclephysical.Codecs()},
 		{owner: pgroutine.PropertiesOwner, codecs: pgroutine.PropertiesCodecs()},
 		{owner: pgrole.Owner, codecs: pgrole.SettingsCodecs()},
 		{owner: pgtable.Owner, codecs: pgtable.PersistenceCodecs()},

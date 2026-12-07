@@ -318,8 +318,8 @@ local `variable` defaults and Atlas-style `--var name=value` overrides,
 `locals`, `getenv`, `file`, `fileset`, `data.hcl_schema`, `data.sql`,
 `data.external`, `data.runtimevar`, and `data.template_dir`. Recognized project
 data sources are evaluated only when the selected config references them.
-Supported Atlas env blocks can also set `schema.src`, `schema.mode`, `format`,
-and local `diff` policy defaults for the `ptah-compat` binary's commands.
+Supported Atlas env blocks can also set `schema.src`, `format`, and local
+`diff` defaults for `ptah-compat`, and `schema.mode` for both binaries.
 `ptah-compat migrate apply` expands env `for_each` collections and applies each
 selected database target sequentially.
 
@@ -469,7 +469,7 @@ The list in effect is the top-level list, or the selected environment's list
 when that environment sets `exclude`. With `--env reporting` only
 `reporting_cache` is left out, and with `--env everything` nothing is. An
 `exclude` in the selected `atlas.hcl` environment replaces the `ptah.yaml`
-list the same way.
+list the same way, and its disabled `schema.mode` values add their selectors.
 
 The native verbs that compare a desired schema with a database apply the
 list. The objects it selects leave every state the verb reads, and so the
@@ -486,8 +486,7 @@ plan and the report:
 the list and never replace it. A selector both name counts once. To compare an
 object the project excludes, select an environment whose `exclude` is empty,
 or name another file with `--config`. `schema apply --plan` applies the
-selection recorded in the plan file, which `schema plan` wrote from the list
-and the flag together.
+selection `schema plan` recorded in the plan file from the list and the flag.
 
 The Atlas community binary replaces `env.exclude` with `--exclude`. Measured
 on v1.3.0 with `exclude = ["t1"]` in the selected environment,

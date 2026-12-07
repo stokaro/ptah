@@ -1222,6 +1222,63 @@ otherwise take the global temporary table for that table. A grant on the table
 is kept as reading context: a declared grant it holds is not planned again, and
 the plan does not revoke it because the declaration leaves it out.
 
+## Physical attributes
+
+A SQL schema file may write `PCTFREE` and `INITRANS` after the column list of
+a `CREATE TABLE` and after the key of a `CREATE INDEX`, in either order and
+beside a `TABLESPACE`:
+
+```sql title="schema.sql"
+-- ptah:target oracle
+CREATE TABLE orders (id NUMBER PRIMARY KEY, note VARCHAR2(200)) PCTFREE 20 INITRANS 4;
+CREATE INDEX orders_note ON orders (note) PCTFREE 15 INITRANS 3;
+```
+
+The read takes both values from `ALL_TABLES` and `ALL_INDEXES`. A table that
+writes neither holds the server's defaults, `PCTFREE 10 INITRANS 1`, and an
+index holds `PCTFREE 10 INITRANS 2`. A value equal to the default is left out
+of the declaration and the read alike, so a file that does not write it
+compares clean against a database that holds it, and `schema inspect --format
+sql` writes only the values that differ. A partitioned table and an
+index-organized table keep the values on their partitions or their index, and
+the read finds none for the table itself.
+
+`ALTER TABLE ... PCTFREE` changes the value for blocks written later and leaves
+the existing ones as they are. So a plan rewrites the object with the new
+values, and says so in a comment above the statement:
+
+```sql
+-- MOVE ONLINE rewrites every block of the table with the new PCTFREE and INITRANS; on a large table this takes time and space
+ALTER TABLE orders MOVE ONLINE PCTFREE 25 INITRANS 4;
+-- REBUILD ONLINE rewrites every block of index orders_note with the new PCTFREE and INITRANS; on a large index this takes time and space
+ALTER INDEX orders_note REBUILD ONLINE PCTFREE 15 INITRANS 5;
+```
+
+Both statements keep the table readable and writable while they run, and need
+free space for a second copy of the object. The rollback rewrites the object
+with the values it held. A file that leaves a value out declares the default,
+so removing `PCTFREE 20` from the file plans a move to `PCTFREE 10`.
+
+A Go, YAML or HCL source has no syntax for the attributes, and says nothing
+about them: a table declared there keeps the values the database holds.
+`schema inspect --format hcl` reports the values it leaves out.
+
+The values are checked as Oracle checks them: `PCTFREE` runs from 0 to 99 and
+`INITRANS` from 1 to 255, or from 2 on an index (`ORA-02207`). Ptah models
+these two attributes and no others of the same clause. A file that writes
+`PCTUSED`, `MAXTRANS` or `STORAGE` is refused by name rather than read without
+it. For `... PCTFREE 20 PCTUSED 40;` on the second line of a file:
+
+```text
+schema.sql:2:76: PCTUSED on table orders: Ptah models PCTFREE and INITRANS, not
+PCTUSED; declare the table without it
+```
+
+`PCTFREE` or `INITRANS` right after the columns of a `PRIMARY KEY` or `UNIQUE`
+inside `CREATE TABLE` is refused too. Oracle answers `ORA-03075` there and
+takes the attributes of a key's index only in a `USING INDEX` clause, which
+Ptah does not read. Declare the index with `CREATE INDEX` to give it values.
+
 ## Open work
 
 What remains for Oracle is tracked by

@@ -9006,7 +9006,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 	}
 	// The MySQL family's options after the parts: a USING clause, a COMMENT
 	// and the visibility, which `CREATE INDEX` takes as a table element does.
-	p.keyOptions, p.indexAccessMethod = keyOptions{}, ""
+	p.keyOptions, p.indexAccessMethod = keyOptions{createIndex: true}, ""
 	p.definitions++
 	if err := p.readKeyOptions(indexElement, indexName, createIndexPrefix(indexType)); err != nil {
 		return nil, err

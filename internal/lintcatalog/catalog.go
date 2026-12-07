@@ -417,6 +417,32 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDB:     YDBNoSuchStatement,
 		YDBNote: "YQL stores no routine",
 	},
+	"complexity/control-flow": {
+		Summary: "a routine's IF, ELSIF, CASE WHEN, loop and exception handler conditions open more paths than the configured limit, " +
+			"and the routine is new or more complex than before",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL stores no routine",
+	},
+	"complexity/nesting-depth": {
+		Summary: "a routine nests branches, loops and exception handlers deeper than the configured limit, and the routine is new or more deeply nested than before",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL stores no routine",
+	},
+	"complexity/statement-count": {
+		Summary: "a routine body holds more statements than the configured limit, and the routine is new or longer than before",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL stores no routine",
+	},
+	"complexity/parameter-count": {
+		Summary: "a routine declares more parameters than the configured limit, and the routine is new or declares more than before",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL stores no routine",
+	},
+	"coverage/unmeasured-routine": {
+		Summary: "a routine body the complexity limits could not measure, such as one in a language Ptah does not split or one holding a statement it could not split",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL stores no routine",
+	},
 	"naming/schema-name": {
 		Summary: "a schema this migration creates or renames to violates the configured naming convention",
 		YDB:     YDBNoSuchStatement,

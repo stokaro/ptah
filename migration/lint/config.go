@@ -65,6 +65,9 @@ type Config struct {
 	// Naming is the naming convention the six NM rules enforce; absent, they
 	// stay silent. See [NamingConfig].
 	Naming *NamingConfig `yaml:"naming,omitempty"`
+	// Complexity is the most each measure of a routine body may reach;
+	// absent, the complexity rules do not run. See [ComplexityConfig].
+	Complexity *ComplexityConfig `yaml:"complexity,omitempty"`
 	// Gate widens what the apply-time gate blocks on. See [GateConfig].
 	Gate *GateConfig `yaml:"gate,omitempty"`
 	// Online selects the online mode: every statement the analysis cannot
@@ -205,6 +208,9 @@ func validateConfig(cfg *Config, rules []Rule, served schemaext.TargetResolver) 
 		return err
 	}
 	if _, err := compileNamingConfig(cfg.Naming); err != nil {
+		return err
+	}
+	if err := validateComplexityConfig(cfg.Complexity); err != nil {
 		return err
 	}
 	if err := validateGateConfig(cfg.Gate, rules); err != nil {

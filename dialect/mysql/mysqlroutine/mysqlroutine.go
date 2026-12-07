@@ -12,6 +12,7 @@ package mysqlroutine
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -24,8 +25,10 @@ type Reader struct{}
 
 // ReadBodies reads every body of the request. MySQL resolves a name a declared
 // variable and a column share to the variable, so a name in a body does not
-// say which it is, and no reading reports column reads as attributable. A
-// target other than mysql or mariadb wraps ptaherr.ErrUnsupportedDialect, and
+// say which it is, and no reading reports column reads as attributable. A body
+// whose LANGUAGE is not SQL, such as JavaScript, is its source rather than
+// compound statements, so it is returned whole and stated as unsplit. A target
+// other than mysql or mariadb wraps ptaherr.ErrUnsupportedDialect, and
 // cancellation returns the context's error; either returns no result.
 func (Reader) ReadBodies(ctx context.Context, request routineext.ReadRequest) (routineext.ReadResult, error) {
 	if ctx == nil {
@@ -36,12 +39,25 @@ func (Reader) ReadBodies(ctx context.Context, request routineext.ReadRequest) (r
 	}
 	result := routineext.ReadResult{Bodies: make([]routineext.Reading, 0, len(request.Bodies))}
 	for _, body := range request.Bodies {
-		result.Bodies = append(result.Bodies, routineext.Reading{Statements: contract(parseBody(body.SQL))})
+		result.Bodies = append(result.Bodies, read(body))
 	}
 	if err := ctx.Err(); err != nil {
 		return routineext.ReadResult{}, err
 	}
 	return result, nil
+}
+
+// read splits one body written in SQL, and returns a body in another language
+// whole.
+func read(body routineext.Body) routineext.Reading {
+	if language := strings.ToLower(strings.TrimSpace(body.Language)); language != "" && language != "sql" {
+		reading := routineext.Reading{Unsplit: true}
+		if sql := strings.TrimSpace(body.SQL); sql != "" {
+			reading.Statements = []routineext.Statement{{Kind: routineext.StatementSQL, Label: string(kindRaw), SQL: sql}}
+		}
+		return reading
+	}
+	return routineext.Reading{Statements: contract(parseBody(body.SQL))}
 }
 
 // contract states the statements of a body in the contract's terms.

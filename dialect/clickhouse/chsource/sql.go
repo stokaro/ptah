@@ -80,10 +80,16 @@ func SQL() sqlext.Extension {
 }
 
 // sqlCoverage is the owner's claim for a ClickHouse document. The owner reads
-// no header entry, so it is handed none. Beside [ownedCoverage], a document
-// states every column's CODEC and TTL in its column definition, so a column
-// written without one declares that it has none.
+// no header entry, so it is handed none. The claim is [columnStatedCoverage].
 func sqlCoverage(sqlext.CoverageRequest) (schemaext.Coverage, error) {
+	return columnStatedCoverage()
+}
+
+// columnStatedCoverage is the claim of a format that states every column's
+// CODEC and TTL in the column's own definition, as a SQL document and an HCL
+// document do: [ownedCoverage], and complete knowledge of column storage, so
+// a column written without a clause declares that it has none.
+func columnStatedCoverage() (schemaext.Coverage, error) {
 	owned, err := ownedCoverage()
 	if err != nil {
 		return schemaext.Coverage{}, err

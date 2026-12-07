@@ -143,3 +143,51 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestRounding_Validate_HappyPath accepts conditions that arrive apart from a
+// descriptor, as the registry accepts them inside one, and the zero value.
+func TestRounding_Validate_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		rounding descriptor.Rounding
+	}{
+		{name: "no condition", rounding: descriptor.Rounding{}},
+		{name: "a round trip and a decimal condition with built-in names", rounding: descriptor.Rounding{
+			Decimal:   "{column} <> CAST({column} AS {type})",
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			BuiltIns:  []string{"decimal", "real"}, Synonyms: map[string]string{"real precise": "decimal"},
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.rounding.Validate(), qt.IsNil)
+		})
+	}
+}
+
+// TestRounding_Validate_FailurePath refuses what the registry refuses inside a
+// descriptor, in the same words without the dialect, so a caller that names
+// the engine some other way can say whose conditions they are.
+func TestRounding_Validate_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		rounding descriptor.Rounding
+		want     string
+	}{
+		{name: "a round trip without its held type", rounding: descriptor.Rounding{RoundTrip: "{column} <> CAST({column} AS {type})"},
+			want: `invalid dialect descriptor: the rounding condition "{column} <> CAST({column} AS {type})" for a round trip has no {held}`},
+		{name: "a composite without a round trip", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Composites: []string{"tuple"}},
+			want: `invalid dialect descriptor: the rounding condition for a composite needs a round trip to read its elements`},
+		{name: "a catalog name outside the built-in names", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			BuiltIns: []string{"decimal"}, CatalogNames: []string{"real"}},
+			want: `invalid dialect descriptor: the rounding name "real" is not one of its built-in names`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := test.rounding.Validate()
+			c.Assert(err, qt.ErrorIs, descriptor.ErrInvalidDescriptor)
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))
+		})
+	}
+}

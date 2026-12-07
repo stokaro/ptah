@@ -42,6 +42,9 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // and then narrowed is read as it is narrowed. A dialect that states no
 // condition at all lists nothing. One that states conditions but none for a
 // change's kind lists the change, as [Changes] does, and [Refuse] refuses it.
+// The engine of an executable provider lists nothing, even where its provider
+// declares conditions ([roundingrules.Of]): the reading takes the grammar of
+// ALTER TABLE from the dialect's descriptor, and a provider states none.
 //
 // It is how a saved plan's statements are read as they will run, whatever
 // records the plan file carries. Each ALTER TABLE is read for the types it

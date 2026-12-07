@@ -31,6 +31,7 @@ import (
 type ownerClaim struct {
 	materialized *int
 	routine      *int
+	field        *int
 	block        *hclsyntax.Block
 	match        hclext.Match
 	index        int
@@ -701,6 +702,13 @@ func (p *parser) addOwnerFacets(claim ownerClaim, facets schemaext.Facets) error
 			return p.blockError(claim.block, "materialized view %q: %v", view.Name, err)
 		}
 		view.Facets = merged
+	case claim.field != nil:
+		field := &p.db.Fields[*claim.field]
+		merged, err := field.Facets.Merge(facets)
+		if err != nil {
+			return p.blockError(claim.block, "column %q: %v", field.Name, err)
+		}
+		field.Facets = merged
 	case claim.routine != nil:
 		routine := &p.db.Functions[*claim.routine]
 		merged, err := routine.Facets.Merge(facets)
@@ -805,6 +813,26 @@ func (p *parser) claimOwnerTable(block *hclsyntax.Block, position int) error {
 	p.ownerClaims = append(p.ownerClaims, ownerClaim{block: block, index: -1, table: position, references: references,
 		match: hclext.Match{Shape: shape, Claim: hclext.Claim{Block: block.Type, Schema: table.Schema, Name: table.Name,
 			Attributes: values, At: blockAt(block), Range: blockRange(block), Table: &hclext.Table{Schema: table.Schema, Name: table.Name, Struct: table.StructName}}}})
+	return nil
+}
+
+// claimOwnerColumn hands the evaluated attributes of a column block to the
+// owner of column attributes. The field at position in the document's fields
+// is the column; the claim names its table, which the walk appends once its
+// blocks are read, so equal column names in different tables stay separate.
+func (p *parser) claimOwnerColumn(block *hclsyntax.Block, table *schemamodel.Table, position int) error {
+	shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column")
+	if !owned {
+		return nil
+	}
+	field := p.db.Fields[position]
+	values, references, err := p.ownerValues(block, shape, field.Name)
+	if err != nil {
+		return err
+	}
+	p.ownerClaims = append(p.ownerClaims, ownerClaim{block: block, field: new(position), index: -1, table: -1, references: references,
+		match: hclext.Match{Shape: shape, Claim: hclext.Claim{Block: block.Type, Name: field.Name, Attributes: values, At: blockAt(block), Range: blockRange(block),
+			Table: &hclext.Table{Schema: table.Schema, Name: table.Name, Struct: table.StructName}}}})
 	return nil
 }
 

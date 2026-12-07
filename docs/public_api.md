@@ -604,17 +604,21 @@ body and the owner that reads it. A body is written in the engine's own
 language, so a host hands the owner every body of one document in one
 `Reader.ReadBodies` call and reads back each body's statements as data: the
 text of each, and whether it runs as written, writes no table, composes SQL at
-run time, or steers others, with the statements a control statement runs. A
-`Reading` also says whether a name in the body that names a column is that
-column. `ValidateRead` refuses a reply that does not answer its request,
-wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
+run time, or steers others, with the statements a control statement runs and
+the number of conditions it tests.
+
+A `Reading` also says whether a name in the body that names a column is that
+column, and whether the owner left the body unsplit because it does not read
+the body's language. `ValidateRead` refuses a reply that does not answer its
+request, wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
 reader, and `engine.Runtime.ReadRoutineBodies` asks it under the target's
 canonical name; a target without one wraps `ptaherr.ErrUnsupportedDialect`.
 
 `dialect/postgres/pgroutine` is the PostgreSQL owner's routine body reader.
 `Reader` splits a PL/pgSQL body into the statements of its outer block, each
 IF, CASE, loop, nested block and EXCEPTION section carrying the statements it
-runs, and reads a body in any other language as one statement. The bundled
+runs and the conditions it tests, and reads a body in any other language as one
+unsplit statement. The bundled
 runtime registers it on every target of the PostgreSQL family. `Language` is
 the language of a PostgreSQL routine that declares none, plpgsql, and
 `Security` the mode one that states none runs with, INVOKER.
@@ -1929,8 +1933,11 @@ server refuses it with code 44.
 
 `chsource.SQL` reads both clauses into a value bound to the ClickHouse target
 and claims complete coverage, so a column a SQL document writes without a clause
-declares the clause absent. Go annotations, YAML and HCL have no spelling for
-either clause and make no claim.
+declares the clause absent. `chsource.HCL` does the same with a column block's
+`codec` and `ttl` attributes, through `hclext.ColumnAttributes`, and its encoder
+writes both back from either representation. A value that would end the column
+definition early is refused with `schemaext.ErrInvalidValue`. Go annotations and
+YAML have no spelling for either clause and make no claim.
 
 `chcompare.ColumnService` compares the clauses of columns both sides hold. A
 codec compares codec by codec, and a parameter the declaration leaves out
@@ -3824,7 +3831,9 @@ element into one facet: it answers the facet on one claim and an empty value,
 which adds nothing, on the others.
 
 An `IndexOption` claim carries the key's FULLTEXT or SPATIAL prefix in
-`Claim.IndexType`. The reader reads a version guard among a key's options,
+`Claim.IndexType`, and `Claim.CreateIndex` reports a claim among the options of
+a CREATE INDEX statement rather than of a key in a table element, so an owner
+whose option a target takes only on CREATE INDEX can refuse it on a key. The reader reads a version guard among a key's options,
 `/*!50100 ... */`, as the options it holds, so an option inside one is a claim
 at its own position in the document, and a guard ends the option before it.
 The facets reach the index the key
@@ -3995,6 +4004,16 @@ attach to the exact view, including equal names in different schemas.
 `EncodeRequest.MaterializedViews` supplies the owner's facets to its writer;
 `SlotMaterializedView` identifies each view by its complete model name. The
 frontend reserves its own attributes at both entry points.
+
+`ColumnAttributes` adds attributes to a table's `column` block, with no
+`Naming`. Every column is claimed, whether or not it writes one of the owner's
+attributes, with the column's name and its table, so an owner can treat a
+column that writes none as declaring none. The returned facets attach to that
+column alone. `EncodeRequest.Columns` supplies the owner's facets to its
+writer, and the writer places the returned attributes after the column's
+comment. An owner attribute named as one of the frontend's own column
+attributes is refused when the set is built from a reader, and when an encoder
+returns it.
 
 Top-level shapes may share a block type when their `Dialects` do not overlap.
 `Unscoped` selects one reader when neither the caller nor the block names a
@@ -4984,6 +5003,13 @@ would change, with an error that names each column and `DiffPolicy.ValueRounding
 `migrator.CheckKindRoundedValues` for each such column. With the field set, it reads
 no rows and writes a comment in place of each check. The down migration carries
 the same check for each column whose reverse conversion changes a value that way.
+
+On an engine an executable provider serves, the read and the check use the
+rounding conditions the provider states for the engine (`engine.rounding`) and run
+on its statement service; where the provider states none, such a change is refused
+unless the field is set. `core/platform/descriptor.Rounding.Validate` holds
+conditions that arrive apart from a descriptor to the rules a descriptor's must
+meet, and its error wraps `descriptor.ErrInvalidDescriptor`.
 
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed

@@ -215,6 +215,7 @@
   "/versioned/generate/",
   "/versioned/import/",
   "/versioned/integrity-and-safety/",
+  "/versioned/lint-conventions/",
   "/versioned/lint/",
   "/versioned/maintain-history/",
   "/versioned/migration-log/",

@@ -134,6 +134,11 @@ var hostFeatures = []string{
 	// capabilities in the line its provider states; see
 	// declareCapabilitySources.
 	provider.ConnectionCapabilitySourceFeature,
+	// A plan reads the rows before a column type change that rounds or cuts a
+	// value, and a generated migration file carries the check that reads
+	// them, with the conditions an engine's provider states; see
+	// declareRounding.
+	provider.RoundingFeature,
 	// The note that counts the roles a read leaves out names the reason the
 	// provider gives; see rolescope.ReportUndescribed.
 	provider.RoleScopeReasonsFeature,
@@ -503,6 +508,15 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 		return nil, err
 	}
 	host.releases = append(host.releases, sources...)
+	rounding, err := declareRounding(spec.ProviderID, host.description.GetEngines())
+	if err != nil {
+		for _, release := range host.releases {
+			release()
+		}
+		client.Close()
+		return nil, err
+	}
+	host.releases = append(host.releases, rounding...)
 	host.releases = append(host.releases, host.provideScanners()...)
 	return host, nil
 }

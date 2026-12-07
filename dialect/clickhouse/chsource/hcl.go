@@ -11,28 +11,37 @@ import (
 	"ptah.run/internal/chpolicysource"
 )
 
-// HCL contributes ClickHouse row_policy blocks and materialized view refresh
-// schedules. Row policies use the same attributes and target scope as YAML.
-// Omitted and empty refresh values declare an insert-maintained view. The
-// schedule grammar and target scope match Go annotations and YAML. Export
-// refuses an uncaptured schedule rather than declaring it absent. Row
-// policies a read was refused are left out, and the document's
-// `ptah:not-described policy` header says so, which keeps a plan from the
-// document off the server's policies; a single policy the read could not
-// describe is named in the header and left out.
+// HCL contributes ClickHouse row_policy blocks, materialized view refresh
+// schedules, and a column's `codec` and `ttl`. Row policies use the same
+// attributes and target scope as YAML. Omitted and empty refresh values
+// declare an insert-maintained view. The schedule grammar and target scope
+// match Go annotations and YAML. Export refuses an uncaptured schedule rather
+// than declaring it absent. Row policies a read was refused are left out, and
+// the document's `ptah:not-described policy` header says so, which keeps a
+// plan from the document off the server's policies; a single policy the read
+// could not describe is named in the header and left out.
+//
+// A column's `codec` is the list inside CODEC(...) and its `ttl` the
+// expression after TTL, each an sql() call or a string, bound to the
+// clickhouse target as a SQL document binds them. The document states every
+// column's clauses, as a SQL document does, so a column written without one
+// declares that it has none, and a plan removes a clause the server holds.
+// The attributes sit on the reader's own column block, where the writer
+// writes them back after the column's comment.
 func HCL() hclext.Extension {
 	return hclext.Extension{
-		Owner: chschema.Owner, Kinds: []schemaext.Kind{chschema.RefreshKind, chschema.RowPolicyKind},
+		Owner: chschema.Owner, Kinds: []schemaext.Kind{chschema.RefreshKind, chschema.RowPolicyKind, chschema.ColumnKind},
 		Blocks: []hclext.Block{{Site: hclext.MaterializedViewAttributes, Type: "materialized",
-			Attributes: []hclext.Attribute{{Name: "refresh", Kind: hclext.String}}}, rowPolicyHCLBlock()},
+			Attributes: []hclext.Attribute{{Name: "refresh", Kind: hclext.String}}}, rowPolicyHCLBlock(), columnHCLBlock()},
 		Decoder: hclSource{}, Encoder: hclSource{},
-		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return ownedCoverage() },
+		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return columnStatedCoverage() },
 	}
 }
 
 type hclSource struct{}
 
-// DecodeHCL collects policies and attaches schedules to materialized views.
+// DecodeHCL collects policies, attaches schedules to materialized views, and
+// attaches storage clauses to columns.
 func (hclSource) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.Result, error) {
 	result := hclext.Result{Declarations: make([]hclext.Declaration, len(request.Claims))}
 	var collector chpolicysource.Collector
@@ -48,6 +57,14 @@ func (hclSource) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.
 			result.Declarations[i] = declaration
 			continue
 		}
+		if claim.Site == hclext.ColumnAttributes {
+			facets, err := decodeHCLColumn(claim)
+			if err != nil {
+				return hclext.Result{}, &hclext.ClaimError{Claim: i, Err: err}
+			}
+			result.Declarations[i].Facets = facets
+			continue
+		}
 		facets, err := RefreshFacets(claim.Attributes["refresh"].Text)
 		if err != nil {
 			return hclext.Result{}, &hclext.ClaimError{Claim: i, Err: err}
@@ -57,7 +74,8 @@ func (hclSource) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.
 	return result, nil
 }
 
-// EncodeHCL writes policies and schedules through the shared HCL writer.
+// EncodeHCL writes policies, schedules and column storage clauses through
+// the shared HCL writer.
 func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hclext.EncodeResult, error) {
 	if err := requireCapturedSchedules(request.Coverage, "an HCL schema"); err != nil {
 		return hclext.EncodeResult{}, err
@@ -65,10 +83,14 @@ func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (h
 	if err := chpolicysource.RequireRecorded(request.Coverage, request.NotDescribed); err != nil {
 		return hclext.EncodeResult{}, err
 	}
-	if len(request.Tables)+len(request.Columns)+len(request.Indexes)+len(request.Keys)+len(request.Routines) > 0 {
+	if len(request.Tables)+len(request.Indexes)+len(request.Keys)+len(request.Routines) > 0 {
 		return hclext.EncodeResult{}, fmt.Errorf("%w: an HCL refresh schedule belongs to a materialized view", ptaherr.ErrUnsupportedFeature)
 	}
-	var result hclext.EncodeResult
+	columns, err := encodeHCLColumns(request.Columns)
+	if err != nil {
+		return hclext.EncodeResult{}, err
+	}
+	result := hclext.EncodeResult{Attributes: columns}
 	// A policy the read could not describe has no block to declare it, as it
 	// has no statement in a SQL export; the header says which are left out.
 	for _, record := range chpolicysource.Undescribed(request.Coverage) {

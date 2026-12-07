@@ -539,7 +539,7 @@ func (p *Parser) claimOwnerIndexOption(name, prefix string) bool {
 	}
 	p.keyOptions.facets = slot
 	claim := &p.ownerClaims[len(p.ownerClaims)-1].match.Claim
-	claim.Definition, claim.IndexType = p.definitions, prefix
+	claim.Definition, claim.IndexType, claim.CreateIndex = p.definitions, prefix, p.keyOptions.createIndex
 	return true
 }
 

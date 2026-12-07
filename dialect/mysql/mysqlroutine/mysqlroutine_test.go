@@ -31,6 +31,36 @@ func labels(statements []routineext.Statement) []string {
 	return listed
 }
 
+// A body written in another language is its source, so it is returned whole
+// and stated as unsplit; a body in SQL, whether or not it names the language,
+// is split.
+func TestReader_ReturnsAnExternalLanguageBodyWhole(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		language    string
+		wantLabels  []string
+		wantUnsplit bool
+	}{
+		{name: "JavaScript", language: "javascript", wantLabels: []string{"raw"}, wantUnsplit: true},
+		{name: "SQL named", language: "SQL", wantLabels: []string{"set", "return"}},
+		{name: "no language", language: "", wantLabels: []string{"set", "return"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := routineext.ReadRequest{Target: "mysql", Bodies: []routineext.Body{
+				{Kind: "function", Language: test.language, SQL: "BEGIN SET @a = 1; RETURN @a; END"},
+			}}
+
+			result, err := mysqlroutine.Reader{}.ReadBodies(c.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(routineext.ValidateRead(request, result), qt.IsNil)
+			c.Assert(labels(result.Bodies[0].Statements), qt.DeepEquals, test.wantLabels)
+			c.Assert(result.Bodies[0].Unsplit, qt.Equals, test.wantUnsplit)
+		})
+	}
+}
+
 // A compound body is split into the statements of its outer BEGIN ... END,
 // each named by the word it begins with. A nested block, a branch, a loop or a
 // label stays one statement, and a scalar IF() is an expression rather than a

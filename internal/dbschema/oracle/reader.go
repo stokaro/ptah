@@ -129,6 +129,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	schema = revisiontable.Without(schema, revisiontable.NativeNames())
 	schema = revisiontable.WithoutTables(schema, isLockTable)
 	schema = withoutGlobalTemporaryTables(schema, r.schema, temporary)
+	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
+	}
 
 	sequences, err := r.readSequences(ctx)
 	if err != nil {
