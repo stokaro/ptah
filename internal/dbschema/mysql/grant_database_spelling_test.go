@@ -33,7 +33,7 @@ func foldedPrivileges(next dbtest.QueryHandler) dbtest.QueryHandler {
 			},
 		}},
 		{marker: "Select_priv = 'Y',", result: dbtest.QueryResult{Columns: []string{"user", "read", "write"}}},
-		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user"}, Rows: [][]driver.Value{{"lc2_r"}}}},
+		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user", "host"}, Rows: [][]driver.Value{{"lc2_r", ""}}}},
 		{marker: "table_name = 'role_edges'", result: dbtest.QueryResult{Columns: []string{"COUNT(*)"}, Rows: [][]driver.Value{{int64(1)}}}},
 		{marker: "FROM mysql.role_edges", result: dbtest.QueryResult{Columns: []string{"role_name", "member_name", "admin_option"}}},
 	}
