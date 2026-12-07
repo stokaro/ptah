@@ -1029,17 +1029,20 @@ func (p *Parser) parseColumnOwner() (string, error) {
 // name is split as a table reference is.
 //
 // A function of PostgreSQL's grammar is a CreateFunctionNode, and takes the
-// schema a SET search_path selected the same way.
+// schema a SET search_path selected the same way. Its body is qualified as a
+// view's query is on an engine whose routines bind their bodies, and checked
+// by [Parser.sqlBodyOnPath] on any other.
 func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, error) {
 	if err != nil || (p.usedDatabase == "" && p.unfollowed == nil) {
 		return node, err
 	}
-	var name *string
+	var name, body *string
+	var language string
 	switch routine := node.(type) {
 	case *ast.RoutineNode:
-		name = &routine.Name
+		name, body, language = &routine.Name, &routine.Body.SQL, routine.Language
 	case *ast.CreateFunctionNode:
-		name = &routine.Name
+		name, body, language = &routine.Name, &routine.Body, routine.Language
 	default:
 		return node, nil
 	}
@@ -1050,38 +1053,42 @@ func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, erro
 		}
 		*name = qualified
 	}
-	if function, ok := node.(*ast.CreateFunctionNode); ok {
-		return node, p.sqlBodyOnPath(function)
+	if p.target.grammar.Routines.BindsBody {
+		qualified, err := p.routineBodyOnPath(p.current.Start, *body)
+		*body = qualified
+		return node, err
 	}
-	return node, nil
+	return node, p.sqlBodyOnPath(*name, language, *body)
 }
 
-// sqlBodyOnPath refuses a LANGUAGE sql function whose body reads a relation
-// of one name part after a SET search_path that selected a schema.
+// sqlBodyOnPath refuses a LANGUAGE sql routine whose body reads or writes a
+// relation of one name part after a SET search_path that selected a schema;
+// name and language are the routine's.
 //
 // PostgreSQL checks such a body along the session's path when it creates the
-// function, and keeps the text: each call reads the relation along the
-// caller's path. A plan creates the function in a session that set no path,
+// routine, and keeps the text: each call reads the relation along the
+// caller's path. A plan creates the routine in a session that set no path,
 // so the check fails, or passes against a relation of the default schema. The
 // text cannot be qualified either, since that changes what each call reads.
 // Measured on PostgreSQL 19 with psql: `SET search_path TO app; CREATE
 // FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t2 $$`
 // creates app.g, and the same statement in a session with the default path
-// fails with 42P01 when public.t2 does not exist.
+// fails with 42P01 when public.t2 does not exist. So does `CREATE PROCEDURE
+// pr() LANGUAGE sql AS $$ INSERT INTO t2 VALUES (3) $$`.
 //
-// A PL/pgSQL body reads no relation when the function is created, and the
+// A PL/pgSQL body reads no relation when the routine is created, and the
 // path pg_dump empties selects no schema, so neither is refused.
-func (p *Parser) sqlBodyOnPath(function *ast.CreateFunctionNode) error {
+func (p *Parser) sqlBodyOnPath(name, language, body string) error {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" ||
-		!strings.EqualFold(strings.Trim(function.Language, `'"`), "sql") {
+		!strings.EqualFold(strings.Trim(language, `'"`), "sql") {
 		return nil
 	}
-	for _, name := range sqlqualifier.BareRelations(function.Body, p.dialect) {
-		if !strings.HasPrefix(strings.ToLower(name), "pg_") {
-			return ptaherr.At(p.current.Start, fmt.Errorf("%w: the LANGUAGE sql body of %s reads %s by a name of one part "+
+	for _, relation := range sqlqualifier.BareRoutineRelations(body, p.dialect) {
+		if !strings.HasPrefix(strings.ToLower(relation), "pg_") {
+			return ptaherr.At(p.current.Start, fmt.Errorf("%w: the LANGUAGE sql body of %s names %s by a name of one part "+
 				"after the search path selected %s; the server checks the body along that path, a plan creates the "+
-				"function in a session that set none, and each call reads the name along the caller's path; "+
-				"qualify the name", ptaherr.ErrUnsupportedFeature, function.Name, name, p.usedDatabase))
+				"routine in a session that set none, and each call reads the name along the caller's path; "+
+				"qualify the name", ptaherr.ErrUnsupportedFeature, name, relation, p.usedDatabase))
 		}
 	}
 	return nil

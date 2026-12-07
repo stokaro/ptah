@@ -186,6 +186,34 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
 }
 
+// routineBodyOnPath is the body of a routine on an engine whose routines
+// bind their bodies, as the server binds it after a SET search_path, start
+// where the statement stands: each relation the body reads or writes by a
+// name of one part is written with the path's schema, as [Parser.bodyOnPath]
+// writes a view's query. After a path the parser cannot follow, a body that
+// names such a relation is refused.
+//
+// Measured on CockroachDB v26.4.2: after `SET search_path TO app`, a LANGUAGE
+// SQL function that reads t2, a LANGUAGE plpgsql function that reads it and a
+// procedure that inserts into it are kept with app.t2, and a call from a
+// session with the default path reads app.t2 while public.t2 exists.
+func (p *Parser) routineBodyOnPath(start int, body string) (string, error) {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
+		return body, nil
+	}
+	onPath := func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
+	if !slices.ContainsFunc(sqlqualifier.BareRoutineRelations(body, p.dialect), onPath) {
+		return body, nil
+	}
+	if p.unfollowed != nil {
+		return "", ptaherr.At(start, p.unfollowed)
+	}
+	if p.usedDatabase == "" {
+		return body, nil
+	}
+	return sqlqualifier.QualifiedRoutineBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
+}
+
 // commentTargetOnPath is the object a COMMENT ON names, target as written,
 // with the schema a SET search_path selected in front of a name the server
 // finds along the path. That is the name of a table, view, materialized view,

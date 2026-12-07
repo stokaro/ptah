@@ -735,8 +735,9 @@ identity in a migration where a database needs it.
 
 ## Select a schema or a database in the file
 
-On PostgreSQL, `SET search_path` selects the schema that a name of one part
-after it is created in and found in, as `psql` reads the file:
+On PostgreSQL, CockroachDB and YugabyteDB, `SET search_path` selects the
+schema that a name of one part after it is created in and found in, as `psql`
+reads the file:
 
 ```sql
 CREATE SCHEMA app;
@@ -764,12 +765,19 @@ reader follows the path for these names of one part:
   `nextval('orders_id_seq'::regclass)`, which PostgreSQL also binds when it
   creates the default.
 
-A `LANGUAGE sql` function or procedure body that reads a relation of one name
-part after a path that names a schema is refused. PostgreSQL checks the body
-along the path when it creates the function, but each call reads the name
-along the caller's path, so neither the text as written nor a qualified text
-gives the function `psql` creates. A PL/pgSQL body reads no relation when the
-function is created and is kept as written.
+On PostgreSQL and YugabyteDB, a `LANGUAGE sql` function or procedure body
+that reads or writes a relation of one name part after a path that names a
+schema is refused. The server checks the body along the path when it creates
+the routine, but each call reads the name along the caller's path, so neither
+the text as written nor a qualified text gives the routine `psql` creates. A
+PL/pgSQL body reads no relation when the routine is created and is kept as
+written.
+
+CockroachDB binds each relation a routine body reads or writes when it creates
+the routine, in SQL and in PL/pgSQL, and keeps the body with the schema in
+front of each name. The reader does the same: after `SET search_path TO app`,
+`INSERT INTO t2 VALUES (3)` in a procedure body is read as
+`INSERT INTO "app".t2 VALUES (3)`.
 
 These names stay as written after a path: the table of `CREATE POLICY` and of
 `ALTER TABLE ... ROW LEVEL SECURITY`, the tables of `CREATE PUBLICATION`, the

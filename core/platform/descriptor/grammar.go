@@ -798,6 +798,14 @@ type RoutineGrammar struct {
 	// them below some version; the capability external_routine_languages
 	// says which.
 	ExternalLanguages []string `json:"external_languages,omitempty"`
+	// BindsBody reports that the server binds the relations a routine body
+	// names when it creates the routine, in any language, and keeps them
+	// rather than their names, as it binds a view's query. After a SET
+	// search_path the reader then writes the path's schema in front of each
+	// relation the body names with one part, as it does in a view's query.
+	// Without it a LANGUAGE sql body is checked along the session's path and
+	// read along the caller's, and the reader refuses such a name there.
+	BindsBody bool `json:"binds_body,omitempty"`
 }
 
 const (

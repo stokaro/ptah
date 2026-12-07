@@ -61,6 +61,70 @@ func BareRelations(body, dialect string) []string {
 	return names
 }
 
+// QualifiedRoutineBodyWhere is [QualifiedViewBodyWhere] for the body of a
+// routine, which writes rows as well as reading them: the table an INSERT
+// INTO, an UPSERT INTO, a MERGE INTO or an UPDATE names by a bare name is
+// qualified too. CockroachDB binds both when it creates the routine.
+func QualifiedRoutineBodyWhere(body, dialect, database string, qualifies func(name string) bool) string {
+	if database == "" {
+		return body
+	}
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	bare := routineRelations(tokens, len(head))
+	if qualifies != nil {
+		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(Name(tokens[position])) })
+	}
+	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// BareRoutineRelations is [BareRelations] for the body of a routine: it also
+// answers the table an INSERT INTO, an UPSERT INTO, a MERGE INTO or an UPDATE
+// names by a bare name, in the order the body writes them.
+func BareRoutineRelations(body, dialect string) []string {
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	var names []string
+	for _, position := range routineRelations(tokens, len(head)) {
+		names = append(names, Name(tokens[position]))
+	}
+	return names
+}
+
+// routineRelations returns, in ascending order, the positions of the
+// relations a routine body reads by a bare name at or after start, and of the
+// tables it writes by one. A written table follows INTO after INSERT, UPSERT
+// or MERGE, or follows UPDATE and an optional ONLY. The UPDATE of FOR UPDATE
+// and of ON CONFLICT ... DO UPDATE names no table, nor does the INTO of a
+// SELECT ... INTO, which names a variable of a PL/pgSQL body.
+func routineRelations(tokens []lexer.Token, start int) []int {
+	bound := commonTableNames(tokens, start)
+	positions := bareRelations(tokens, start)
+	for i, token := range tokens {
+		if token.Start < start || i == 0 {
+			continue
+		}
+		target := -1
+		switch {
+		case sqlreach.IsKeyword(token, "INTO") && (sqlreach.IsKeyword(tokens[i-1], "INSERT") ||
+			sqlreach.IsKeyword(tokens[i-1], "UPSERT") || sqlreach.IsKeyword(tokens[i-1], "MERGE")):
+			target = i + 1
+		case sqlreach.IsKeyword(token, "UPDATE") && !sqlreach.IsKeyword(tokens[i-1], "FOR") && !sqlreach.IsKeyword(tokens[i-1], "DO"):
+			target = i + 1
+			if target < len(tokens) && sqlreach.IsKeyword(tokens[target], "ONLY") {
+				target++
+			}
+		}
+		if target > 0 && target < len(tokens) && isSchemaNameToken(tokens[target]) && bareRelation(tokens, target, bound) {
+			positions = append(positions, target)
+		}
+	}
+	slices.Sort(positions)
+	return slices.Compact(positions)
+}
+
 // bareRelations returns the positions, in ascending order, of the relations
 // tokens read by a bare name at or after start.
 func bareRelations(tokens []lexer.Token, start int) []int {

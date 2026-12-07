@@ -86,8 +86,9 @@ import (
 // internal/parser/default_column_option_test.go what UnreadClauses refuses,
 // internal/parser/bare_default_expression_test.go what CaseDefaults,
 // IntervalDefaults and WordCasts read,
-// internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses, and
-// internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects.
+// internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses,
+// internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects, and
+// internal/sqlschema/search_path_test.go what SearchPath and BindsBody read.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
@@ -98,6 +99,7 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath"),
+	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }
 
 var oldParserSwitches = map[string]descriptor.Grammar{

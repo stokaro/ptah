@@ -1,6 +1,7 @@
 package sqlqualifier_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -138,3 +139,61 @@ func TestQualifiedRoutineCalls_KeepsABodyWithNoDatabase(t *testing.T) {
 	c.Assert(sqlqualifier.QualifiedRoutineCalls("SELECT f(1) AS a", "mysql", "", routinesOfApp), qt.Equals, "SELECT f(1) AS a")
 	c.Assert(sqlqualifier.QualifiedRoutineCalls("SELECT f(1) AS a", "mysql", "app", nil), qt.Equals, "SELECT f(1) AS a")
 }
+
+// TestQualifiedRoutineBodyWhere_HappyPath pins the tables a routine body
+// reads and writes by a bare name, which CockroachDB binds when it creates
+// the routine, and the names that stay as written. Measured on CockroachDB
+// v26.4.2: after SET search_path TO app, SHOW CREATE FUNCTION and SHOW CREATE
+// PROCEDURE answer each body below with app. in front of t2.
+func TestQualifiedRoutineBodyWhere_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "a read", body: "SELECT count(*) FROM t2", want: `SELECT count(*) FROM "app".t2`},
+		{name: "an insert", body: "INSERT INTO t2 VALUES (3)", want: `INSERT INTO "app".t2 VALUES (3)`},
+		{name: "an upsert", body: "UPSERT INTO t2 VALUES (3)", want: `UPSERT INTO "app".t2 VALUES (3)`},
+		{name: "an update of ONLY a table", body: "UPDATE ONLY t2 SET id = 1", want: `UPDATE ONLY "app".t2 SET id = 1`},
+		{name: "a delete", body: "DELETE FROM t2 WHERE id = 1", want: `DELETE FROM "app".t2 WHERE id = 1`},
+		{
+			name: "a PL/pgSQL block that selects into a variable",
+			body: "DECLARE n int; BEGIN SELECT count(*) INTO n FROM t2; RETURN n; END",
+			want: `DECLARE n int; BEGIN SELECT count(*) INTO n FROM "app".t2; RETURN n; END`,
+		},
+		{
+			name: "an insert that updates on conflict",
+			body: "INSERT INTO t2 VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2",
+			want: `INSERT INTO "app".t2 VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2`,
+		},
+		{name: "a locking read", body: "SELECT id FROM t2 FOR UPDATE", want: `SELECT id FROM "app".t2 FOR UPDATE`},
+		{name: "a table of another schema", body: "INSERT INTO other.t2 VALUES (3)", want: "INSERT INTO other.t2 VALUES (3)"},
+		{name: "a catalog relation", body: "SELECT count(*) FROM pg_class", want: "SELECT count(*) FROM pg_class"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := sqlqualifier.QualifiedRoutineBodyWhere(test.body, "cockroachdb", "app", notCatalog)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestQualifiedRoutineBodyWhere_KeepsABodyWithNoSchema pins that an empty
+// schema keeps the body as declared.
+func TestQualifiedRoutineBodyWhere_KeepsABodyWithNoSchema(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(sqlqualifier.QualifiedRoutineBodyWhere("INSERT INTO t2 VALUES (3)", "cockroachdb", "", nil), qt.Equals,
+		"INSERT INTO t2 VALUES (3)")
+}
+
+// TestBareRoutineRelations_HappyPath pins the bare names a routine body reads
+// and writes, in the order it writes them.
+func TestBareRoutineRelations_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	got := sqlqualifier.BareRoutineRelations("INSERT INTO t2 SELECT id FROM t1; UPDATE t3 SET id = 1", "postgres")
+	c.Assert(got, qt.DeepEquals, []string{"t2", "t1", "t3"})
+}
+
+// notCatalog leaves a pg_ relation to the server, as the parser does.
+func notCatalog(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }

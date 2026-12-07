@@ -287,14 +287,24 @@ func cockroachDB() descriptor.Dialect {
 					Refusal: "CockroachDB has no deferrable constraints, and v26.3.2 refuses the clause, NOT DEFERRABLE included",
 				},
 			},
-			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}, IndexKeywordsNeedColumns: true},
-			Indexes:    descriptor.IndexGrammar{TrailingVisibility: true, Alter: descriptor.AlterIndexVisibility, Storing: true},
-			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true},
+			Keys:    descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}, IndexKeywordsNeedColumns: true},
+			Indexes: descriptor.IndexGrammar{TrailingVisibility: true, Alter: descriptor.AlterIndexVisibility, Storing: true},
+			// Measured on CockroachDB v26.4.2: after SET search_path TO app,
+			// CREATE TABLE t, CREATE VIEW v and a REFERENCES t clause create
+			// and find app.t, app.v and app.t; after SET search_path = '' a
+			// CREATE TABLE fails with 42602.
+			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
 			Forms:      cockroachStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:                   descriptor.RoutineQuotedBody,
 				TriggerConditions:      true,
 				DefaultDoBlockLanguage: descriptor.DoBlocksPLpgSQL,
+				// Measured on CockroachDB v26.4.2: after SET search_path TO
+				// app, the bodies of a LANGUAGE SQL function, a LANGUAGE
+				// plpgsql function and a procedure that read or write t2 are
+				// kept as app.t2, and SELECT app.g() from a session with the
+				// default path counts the rows of app.t2, not public.t2.
+				BindsBody: true,
 			},
 		},
 
