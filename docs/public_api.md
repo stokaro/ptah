@@ -4029,6 +4029,12 @@ the model's blocks out only where that record names the model's kind, and
 refuses the export otherwise, since a document that declares no block of the
 kind and records no limit claims there are none.
 
+`EncodeRequest.NotDescribed` is the `ptah:not-described` record the document's
+header carries. An owner whose model the description did not inspect leaves
+the model's blocks out only where that record names the model's kind, and
+refuses the export otherwise, since a document that declares no block of the
+kind and records no limit claims there are none.
+
 - The reader checks a block against its shape with the refusals it gives its
   own blocks, including the tolerance for unknown names.
 - The reader evaluates every attribute in its own context. An owner receives
