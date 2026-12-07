@@ -291,25 +291,16 @@ func (o Options) loadCompositeContext(
 	return result, nil
 }
 
-// loadSchemaFiles sends all SQL documents of an owner-read dialect through
-// one load, including files named beside other formats. Other formats keep
-// their own source identity and materialized row attachments.
+// loadSchemaFiles reads the SQL documents among paths as one script, in the
+// order they are named, as a schema directory's files are read: a later file
+// may change what an earlier one declared, and a name an earlier file takes is
+// taken for the later ones. The server runs the files in that order, so
+// measured on sqlite3 3.54, a view T in a second file after a table t in the
+// first answers "there is already a table named T", as it does in one file.
+// Read one by one, each file starts from nothing, and the reader takes what the
+// server refuses. An OCI artifact and every other format keep their own source
+// identity and materialized row attachments.
 func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schemamodel.Database, error) {
-	group := sqlschema.ReadsAsLoad(o.Dialect, o.sql()) && !slices.ContainsFunc(paths, func(path string) bool {
-		return strings.HasPrefix(path, ociartifact.Scheme)
-	})
-	if !group {
-		var sources []*schemamodel.Database
-		for _, path := range paths {
-			db, err := o.loadSchemaFile(ctx, path)
-			if err != nil {
-				return nil, err
-			}
-			sources = append(sources, db)
-		}
-		return sources, nil
-	}
-
 	var sources []*schemamodel.Database
 	var sqlSources []schemafile.Source
 	var otherNames []string
@@ -318,7 +309,7 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 		if err := rejectEnvReference(path, o.EnvSelectorFlag); err != nil {
 			return nil, err
 		}
-		isSQL, err := schemafile.IsSQLSource(path)
+		isSQL, err := isSQLSource(path)
 		if err != nil {
 			return nil, fmt.Errorf("error parsing schema file: %w", err)
 		}
@@ -354,6 +345,16 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 		sources[sqlAt] = db
 	}
 	return sources, nil
+}
+
+// isSQLSource reports whether path names a SQL document or a directory of
+// them, which [Options.loadSchemaFiles] reads with the other SQL documents of
+// the load. An OCI artifact is read on its own.
+func isSQLSource(path string) (bool, error) {
+	if strings.HasPrefix(path, ociartifact.Scheme) {
+		return false, nil
+	}
+	return schemafile.IsSQLSource(path)
 }
 
 // ResolveBeforeConnect resolves a desired source that needs no database, so a
