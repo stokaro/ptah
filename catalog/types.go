@@ -1208,7 +1208,8 @@ type Constraint struct {
 	// because its declaration gave none, as Oracle names an unnamed CHECK
 	// SYS_C008933. A comparison pairs such a CHECK with an unnamed declared
 	// CHECK on the same table whose condition is the same, so the declaration
-	// that created it plans nothing on the next run. The Oracle reader sets it.
+	// that created it plans nothing on the next run. The Oracle reader sets it,
+	// and the SQL Server reader sets it on a primary key the server named.
 	GeneratedName bool `json:"generated_name,omitempty"`
 	// Initially is the default timing of a deferrable check -- "deferred" or
 	// "immediate" -- read from pg_constraint.condeferred. It is empty for a
