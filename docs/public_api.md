@@ -3750,7 +3750,12 @@ schema a `SET search_path` selected, as the document spells it, which an owner
 reads with its own case folding and unquoting and puts in front of a name of
 one part; or a `Refusal` for a selection the reader cannot follow, which the
 owner returns for such a name. An empty `Selection` leaves a name of one part
-in the target's default schema.
+in the target's default schema. After a search path of several schemas the
+`Refusal` is set, and `Created` names the schema the server creates an object
+of one name part in, where the document shows that schema to exist: an owner
+puts it in front of the name of the object its statement creates, and returns
+the `Refusal` for any other name of one part. An owner that does not read
+`Created` refuses both.
 
 A `TableElement` returns one of `Index`, `Objects` or `Constraint`. An
 `AlterOperation` requires its operation payload and may also declare an index

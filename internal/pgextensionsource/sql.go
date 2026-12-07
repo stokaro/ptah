@@ -1,6 +1,7 @@
 package pgextensionsource
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -279,7 +280,9 @@ func (t *statementTokens) create() (sqlext.Value, error) {
 //
 // Measured on PostgreSQL 19 with psql: after `SET search_path TO app`, `CREATE
 // EXTENSION citext` installs citext in app, and after `SET search_path TO
-// nosuch, app, public`, `CREATE EXTENSION hstore` installs hstore in app.
+// nosuch, app, public`, `CREATE EXTENSION hstore` installs hstore in app: the
+// first schema of the path that exists, which [sqlext.Selection.Created]
+// names where the document shows it.
 // CockroachDB installs an extension in no schema and refuses WITH SCHEMA, so
 // the statement reads as written there.
 func (t *statementTokens) installedOnPath(name, schema string) error {
@@ -287,11 +290,12 @@ func (t *statementTokens) installedOnPath(name, schema string) error {
 		return nil
 	}
 	start := t.offset
+	selected := cmp.Or(t.selection.Written, t.selection.Created)
 	switch {
-	case t.selection.Written != "":
+	case selected != "":
 		return ptaherr.At(start, fmt.Errorf("%w: CREATE EXTENSION %s names no schema after a search path that selects %s; "+
 			"the server installs the extension there, and the reader cannot follow the types and functions it creates; "+
-			"add WITH SCHEMA %s", ptaherr.ErrUnsupportedFeature, name, t.selection.Written, t.selection.Written))
+			"add WITH SCHEMA %s", ptaherr.ErrUnsupportedFeature, name, selected, selected))
 	case t.selection.Refusal != nil:
 		return ptaherr.At(start, fmt.Errorf("%w: CREATE EXTENSION %s names no schema after a search path the reader does not "+
 			"follow; the server installs the extension in the first schema of the path that exists, and the reader cannot "+

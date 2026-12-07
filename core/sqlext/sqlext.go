@@ -197,6 +197,16 @@ type Selection struct {
 	// [ptah.run/core/ptaherr.ErrUnsupportedFeature]. It is nil otherwise,
 	// and Written is empty where it is set.
 	Refusal error
+	// Created is the schema, spelled as Written is, that the server creates
+	// an object of one name part in after a search path of several schemas:
+	// the first schema of the path, where the document shows it to exist.
+	// Refusal is set beside it, so an owner that reads Created for the name
+	// of an object its statement creates, and Refusal for any other name of
+	// one part, follows the path as the reader of the document does; an
+	// owner that does not read Created refuses both. It is empty at every
+	// other selection, and where the document does not show that schema to
+	// exist.
+	Created string
 }
 
 // Position is a place in a document as its author wrote it: the byte offset,

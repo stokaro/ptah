@@ -84,6 +84,13 @@ func TestReadWithOwners_SearchPath_HappyPath(t *testing.T) {
 			document:  "SET search_path TO app;\nRESET search_path;\nCREATE TABLE t (id int);\nCREATE POLICY p ON t USING (true);\n",
 			qualified: "CREATE TABLE t (id int);\nCREATE POLICY p ON t USING (true);\n",
 		},
+		{
+			name: "types created after a path of several schemas",
+			document: "CREATE SCHEMA app;\nSET search_path TO app, public;\nCREATE DOMAIN d AS int;\n" +
+				"CREATE TYPE c AS (x int);\nCREATE TYPE r AS RANGE (subtype = int8);\n",
+			qualified: "CREATE SCHEMA app;\nCREATE DOMAIN app.d AS int;\n" +
+				"CREATE TYPE app.c AS (x int);\nCREATE TYPE app.r AS RANGE (subtype = int8);\n",
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -127,6 +134,22 @@ func TestReadWithOwners_SearchPath_FailurePath(t *testing.T) {
 			name:     "a domain after an empty path",
 			document: "SET search_path = '';\nCREATE DOMAIN d AS int;\n",
 			wantErr:  `(?s).*SET search_path = '' selects no schema.*`,
+		},
+		{
+			name:     "a domain after a path whose first schema the file does not create",
+			document: "SET search_path TO app, public;\nCREATE DOMAIN d AS int;\n",
+			wantErr:  `(?s).*SET search_path TO app, public names more than one schema.*`,
+		},
+		{
+			name:     "a domain comment after a path of several schemas",
+			document: "CREATE SCHEMA app;\nCREATE DOMAIN app.d AS int;\nSET search_path TO app, public;\nCOMMENT ON DOMAIN d IS 'x';\n",
+			wantErr:  `(?s).*SET search_path TO app, public names more than one schema.*`,
+		},
+		{
+			name:     "an extension after a path of several schemas",
+			document: "CREATE SCHEMA app;\nSET search_path TO app, public;\nCREATE EXTENSION citext;\n",
+			wantErr: `line 3, column 1: unsupported feature: CREATE EXTENSION citext names no schema after a search path ` +
+				`that selects app; .*add WITH SCHEMA app`,
 		},
 	}
 	for _, row := range rows {

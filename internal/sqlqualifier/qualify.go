@@ -28,11 +28,13 @@ func QualifiedViewBody(body, dialect, database string) string {
 	return QualifiedViewBodyWhere(body, dialect, database, nil)
 }
 
-// QualifiedViewBodyWhere is [QualifiedViewBody] for the bare relations whose
-// name, as [Name] spells it, qualifies reports true; a nil qualifies takes
-// every one. PostgreSQL finds a relation in pg_catalog before the schema a
-// search path names, and every relation there begins with pg_, so a caller
-// qualifying along a path leaves such a name to the server.
+// QualifiedViewBodyWhere is [QualifiedViewBody] for the bare relations for
+// whose name qualifies reports true; a nil qualifies takes every one.
+// qualifies receives the name as the body writes it, quotes included, so a
+// caller can fold a bare name as its server does. PostgreSQL finds a relation
+// in pg_catalog before the schema a search path names, and every relation
+// there begins with pg_, so a caller qualifying along a path leaves such a
+// name to the server.
 func QualifiedViewBodyWhere(body, dialect, database string, qualifies func(name string) bool) string {
 	if database == "" {
 		return body
@@ -42,7 +44,7 @@ func QualifiedViewBodyWhere(body, dialect, database string, qualifies func(name 
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
 	bare := bareRelations(tokens, len(head))
 	if qualifies != nil {
-		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(Name(tokens[position])) })
+		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(tokens[position].Value) })
 	}
 	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
 }
@@ -74,7 +76,7 @@ func QualifiedRoutineBodyWhere(body, dialect, database string, qualifies func(na
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
 	bare := routineRelations(tokens, len(head))
 	if qualifies != nil {
-		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(Name(tokens[position])) })
+		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(tokens[position].Value) })
 	}
 	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
 }
@@ -209,32 +211,42 @@ func QualifiedRoutineCalls(body, dialect, database string, routine func(name str
 	return strings.TrimPrefix(qualify(statement, tokens, calls, sqlident.Quote(dialect, database)+"."), head)
 }
 
-// QualifiedPathNames writes qualifier and a dot in front of each function an
-// expression calls by a name of one part for which function reports true,
-// and in front of each type it casts to by a name of one part for which
-// typ reports true: the type after ::, and the type after AS in CAST(... AS
-// type). Each callback receives the name as the expression writes it, quotes
-// included. A name inside a string or a comment, or written with a schema,
-// is kept, and an empty qualifier keeps the whole expression.
+// QualifiedPathNames writes a schema and a dot in front of each function an
+// expression calls by a name of one part, and in front of each type it casts
+// to by a name of one part: the type after ::, and the type after AS in
+// CAST(... AS type). function answers the schema of a function and typ the
+// schema of a type, each as the expression is to write it, and an empty
+// answer or a nil callback keeps the name. Each callback receives the name as
+// the expression writes it, quotes included. A name inside a string or a
+// comment, or written with a schema, is kept.
 //
 // PostgreSQL binds the functions and the types of a column default, a check
 // and an index expression when it creates them, along the session's search
-// path, and keeps them rather than their names; the caller says which names
-// the path's schema holds.
-func QualifiedPathNames(expression, dialect, qualifier string, function, typ func(written string) bool) string {
-	if qualifier == "" {
-		return expression
-	}
+// path, and keeps them rather than their names; the caller says which schema
+// along the path holds each name.
+func QualifiedPathNames(expression, dialect string, function, typ func(written string) string) string {
 	tokens := sqlreach.SignificantTokens(expression, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
 	inCast := innermostCast(tokens)
 	var positions []int
+	var schemas []string
 	for i, token := range tokens {
 		castType, call := pathNameUse(tokens, i, inCast[i])
-		if castType && typ != nil && typ(token.Value) || call && function != nil && function(token.Value) {
-			positions = append(positions, i)
+		schema := ""
+		switch {
+		case castType && typ != nil:
+			schema = typ(token.Value)
+		case call && function != nil:
+			schema = function(token.Value)
+		}
+		if schema != "" {
+			positions, schemas = append(positions, i), append(schemas, schema)
 		}
 	}
-	return qualify(expression, tokens, positions, qualifier+".")
+	for k, position := range slices.Backward(positions) {
+		start := tokens[position].Start
+		expression = expression[:start] + schemas[k] + "." + expression[start:]
+	}
+	return expression
 }
 
 // pathNameUse is how an expression uses a name of one part at tokens[i]: as

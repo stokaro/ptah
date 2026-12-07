@@ -38,7 +38,7 @@ func (p *Parser) parseCreateSequence() (*ast.CreateSequenceNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	if schema, err = p.schemaOnPath(start, schema); err != nil {
+	if schema, err = p.createdSchemaOnPath(start, schema, name); err != nil {
 		return nil, err
 	}
 
@@ -894,7 +894,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 	}
 	p.skipWhitespace()
 
-	name, err := p.parseTableName("materialized view name")
+	name, err := p.parseCreatedName("materialized view name", pathRelation)
 	if err != nil {
 		return nil, err
 	}
@@ -932,6 +932,23 @@ func (p *Parser) schemaOnPath(start int, schema string) (string, error) {
 		return "", err
 	}
 	return parts[0], nil
+}
+
+// createdSchemaOnPath is [Parser.schemaOnPath] for the relation a statement
+// creates, name its last part: after a path of several schemas, a name
+// written without a schema takes the schema the server creates it in, and the
+// relation is recorded for a later name of one part to find. See
+// [Parser.createdOnPath].
+func (p *Parser) createdSchemaOnPath(start int, schema, name string) (string, error) {
+	parts := []string{name}
+	if schema != "" {
+		parts = []string{schema, name}
+	}
+	parts, err := p.createdOnPath(start, parts, pathRelation)
+	if err != nil || len(parts) == 1 {
+		return "", err
+	}
+	return strings.Join(parts[:len(parts)-1], "."), nil
 }
 
 // parseSchemaQualifiedName splits a possibly qualified name into its schema

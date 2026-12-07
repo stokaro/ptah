@@ -16,7 +16,7 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 	if err := t.words("CREATE", "DOMAIN"); err != nil {
 		return sqlext.Value{}, err
 	}
-	ref, err := t.reference()
+	ref, err := t.createdReference()
 	if err != nil {
 		return sqlext.Value{}, err
 	}
@@ -216,7 +216,7 @@ func (t *rangeTokens) createComposite() (sqlext.Value, error) {
 	if err := t.words("CREATE", "TYPE"); err != nil {
 		return sqlext.Value{}, err
 	}
-	ref, err := t.reference()
+	ref, err := t.createdReference()
 	if err != nil {
 		return sqlext.Value{}, err
 	}

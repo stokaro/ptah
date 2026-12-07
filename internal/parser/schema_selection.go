@@ -19,13 +19,13 @@ import (
 // clears a selection the parser could not follow. searchPath reports that SET
 // search_path made it; an empty schema selects the default again.
 func (p *Parser) selectSchema(schema string, searchPath bool) {
-	p.usedDatabase, p.searchPath, p.unfollowed = schema, searchPath, nil
+	p.usedDatabase, p.searchPath, p.unfollowed, p.path = schema, searchPath, nil, nil
 }
 
 // unfollow records a selection the parser cannot follow: a name of one part
 // after it is refused with reason, which names the statement.
 func (p *Parser) unfollow(reason string) {
-	p.usedDatabase, p.searchPath = "", true
+	p.usedDatabase, p.searchPath, p.path = "", true, nil
 	p.unfollowed = fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, reason)
 }
 
@@ -128,7 +128,7 @@ func (p *Parser) parseReferencedTableName() (string, error) {
 	if !p.searchPath {
 		return p.parseQualifiedIdentifier("table name in REFERENCES")
 	}
-	return p.parseTableName("table name in REFERENCES")
+	return p.parseFoundName("table name in REFERENCES", pathRelation)
 }
 
 // parseCreatedTypeName reads the name CREATE TYPE gives a type. After a SET
@@ -139,7 +139,7 @@ func (p *Parser) parseCreatedTypeName() (string, error) {
 	if !p.searchPath {
 		return p.parseQualifiedIdentifier("type name")
 	}
-	return p.parseTableName("type name")
+	return p.parseCreatedName("type name", pathType)
 }
 
 // parseGrantObjectName reads the object a GRANT or REVOKE names. After a SET
@@ -152,7 +152,20 @@ func (p *Parser) parseGrantObjectName(statement, objectType string) (string, err
 	if !p.searchPath || objectType == "SCHEMA" {
 		return p.parseQualifiedIdentifier(statement + " object name")
 	}
-	return p.parseTableName(statement + " object name")
+	kind, ok := grantPathKinds[objectType]
+	if !ok {
+		return p.parseTableName(statement + " object name")
+	}
+	return p.parseFoundName(statement+" object name", kind)
+}
+
+// grantPathKinds is the kind of object along a search path each object type
+// of a GRANT names, where the reader looks one up; see [Parser.foundOnPath].
+// An empty type is a table's. A routine is a function or a procedure, which
+// the lookup does not tell apart, so ON ROUTINE is left out.
+var grantPathKinds = map[string]string{
+	"": pathRelation, "TABLE": pathRelation, "SEQUENCE": pathRelation,
+	"FUNCTION": pathFunction, "PROCEDURE": pathProcedure, "TYPE": pathType,
 }
 
 // bodyOnPath is the query of a view or a materialized view as the server
@@ -184,17 +197,45 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 	if !slices.ContainsFunc(sqlqualifier.BareRelations(body, p.dialect), onPath) {
 		return body, nil
 	}
+	if p.path != nil {
+		return p.relationsAlongPath(start, body, sqlqualifier.QualifiedViewBodyWhere)
+	}
 	if p.unfollowed != nil {
 		return "", ptaherr.At(start, p.unfollowed)
 	}
 	if p.usedDatabase == "" {
 		return body, nil
 	}
-	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
+	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), p.notInCatalog), nil
 }
 
-// pathObject is an enum or a function the document declared, by the
-// schema and the name the server stores.
+// notInCatalog reports whether the relation written, as a query writes it,
+// is not one of pg_catalog, where every relation's name begins with pg_.
+func (p *Parser) notInCatalog(written string) bool {
+	return !strings.HasPrefix(p.pathName(written), "pg_")
+}
+
+// relationsAlongPath writes in front of each relation body reads by a name of
+// one part, through qualify, the schema [Parser.foundSchema] finds it in
+// after a path of several schemas, start where body begins. A relation
+// pg_catalog holds, one whose name begins with pg_, stays as written, and a
+// relation the document declares in no schema of the path is refused.
+func (p *Parser) relationsAlongPath(start int, body string, qualify func(body, dialect, database string, qualifies func(string) bool) string) (string, error) {
+	var refusal error
+	for _, element := range p.path {
+		found := p.foundIn(pathRelation, element.written, &refusal)
+		body = qualify(body, p.dialect, sqlident.StoredName(p.dialect, element.written), func(written string) bool {
+			return p.notInCatalog(written) && found(written)
+		})
+	}
+	if refusal != nil {
+		return "", ptaherr.At(start, refusal)
+	}
+	return body, nil
+}
+
+// pathObject is a relation, an enum or a routine the document declared, by
+// the schema and the name the server stores.
 type pathObject struct{ kind, schema, name string }
 
 // The kinds of a pathObject.
@@ -203,17 +244,29 @@ const (
 	pathFunction = "function"
 )
 
-// declarePathObject records the enum or the function written, a name the
-// parser has resolved, when it names a schema.
+// declarePathObject records the object of kind written names, a name the
+// parser has resolved, on a target whose SET search_path selects a schema: in
+// the schema it names, and a name of one part outside any path in the
+// target's default schema. The schema is recorded as one that exists.
 func (p *Parser) declarePathObject(kind, written string) {
+	if !p.target.grammar.Statements.SearchPath {
+		return
+	}
 	parts := sqlident.SplitQualified(strings.TrimSpace(written))
-	if len(parts) != 2 {
+	var schema string
+	switch {
+	case len(parts) == 2:
+		schema = p.pathName(parts[0])
+	case len(parts) == 1 && p.usedDatabase == "" && p.unfollowed == nil && p.target.defaultSchema != "":
+		schema = p.target.defaultSchema
+	default:
 		return
 	}
 	if p.pathObjects == nil {
 		p.pathObjects = make(map[pathObject]bool)
 	}
-	p.pathObjects[pathObject{kind, p.pathName(parts[0]), p.pathName(parts[1])}] = true
+	p.pathObjects[pathObject{kind, schema, p.pathName(parts[len(parts)-1])}] = true
+	p.markSchema(schema)
 }
 
 // declareFunction records the function a CREATE FUNCTION declares; see
@@ -268,34 +321,48 @@ func (p *Parser) pathName(written string) string {
 // `f(1)`, a check, an index and a view that call f keep app.mood and app.f.
 // Created as written in a session with the default path, the column type
 // fails with 42704 and the default with 42883.
+//
+// After a path of several schemas each such name takes the first schema of
+// the path in which the document declares it, as [Parser.foundOnPath] finds a
+// relation, and a name the document declares in none stays as written, as it
+// does after a path of one schema.
 func (p *Parser) expressionOnPath(expression string) (string, error) {
-	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" || len(p.pathObjects) == 0 {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath || (p.usedDatabase == "" && p.path == nil) ||
+		len(p.pathObjects) == 0 {
 		return expression, nil
 	}
-	schema := p.pathName(p.usedDatabase)
-	shadowed := ""
-	declared := func(kind string) func(string) bool {
-		return func(written string) bool {
+	path, selected, declaredIn := p.path, p.pathStatement, " in "
+	if path == nil {
+		path, selected, declaredIn = []pathElement{{written: p.usedDatabase, name: p.pathName(p.usedDatabase)}}, "the search path selected "+p.usedDatabase, ""
+	}
+	shadowed, shadowedIn := "", ""
+	schemaOf := func(kind string) func(string) string {
+		return func(written string) string {
 			if kind == pathType && schemaprep.NamesBuiltInType(p.dialect, written) {
-				return false
+				return ""
 			}
 			name := p.pathName(written)
-			if !p.pathObjects[pathObject{kind, schema, name}] {
-				return false
+			index := slices.IndexFunc(path, func(element pathElement) bool { return p.pathObjects[pathObject{kind, element.name, name}] })
+			switch {
+			case index < 0:
+				return ""
+			case kind == pathFunction && schemaprep.NamesBuiltInFunction(p.dialect, name):
+				shadowed, shadowedIn = cmp.Or(shadowed, written), cmp.Or(shadowedIn, path[index].written)
+				return ""
+			default:
+				return path[index].written
 			}
-			if kind == pathFunction && schemaprep.NamesBuiltInFunction(p.dialect, name) {
-				shadowed = cmp.Or(shadowed, written)
-				return false
-			}
-			return true
 		}
 	}
-	qualified := sqlqualifier.QualifiedPathNames(expression, p.dialect, p.usedDatabase, declared(pathFunction), declared(pathType))
+	qualified := sqlqualifier.QualifiedPathNames(expression, p.dialect, schemaOf(pathFunction), schemaOf(pathType))
 	if shadowed != "" {
-		return "", fmt.Errorf("%w: %s is called by one name part after the search path selected %s, where the file declares a "+
-			"function of that name, and pg_catalog holds one too; the server searches pg_catalog first, and the types of "+
+		if declaredIn != "" {
+			declaredIn += shadowedIn
+		}
+		return "", fmt.Errorf("%w: %s is called by one name part after %s, where the file declares a "+
+			"function of that name%s, and pg_catalog holds one too; the server searches pg_catalog first, and the types of "+
 			"the call's arguments decide which one binds, which the reader does not follow; write %s.%s or pg_catalog.%s",
-			ptaherr.ErrUnsupportedFeature, shadowed, p.usedDatabase, p.usedDatabase, shadowed, shadowed)
+			ptaherr.ErrUnsupportedFeature, shadowed, selected, declaredIn, shadowedIn, shadowed, shadowed)
 	}
 	return qualified, nil
 }
@@ -339,13 +406,16 @@ func (p *Parser) routineBodyOnPath(start int, body string) (string, error) {
 	if !slices.ContainsFunc(sqlqualifier.BareRoutineRelations(body, p.dialect), onPath) {
 		return body, nil
 	}
+	if p.path != nil {
+		return p.relationsAlongPath(start, body, sqlqualifier.QualifiedRoutineBodyWhere)
+	}
 	if p.unfollowed != nil {
 		return "", ptaherr.At(start, p.unfollowed)
 	}
 	if p.usedDatabase == "" {
 		return body, nil
 	}
-	return sqlqualifier.QualifiedRoutineBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
+	return sqlqualifier.QualifiedRoutineBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), p.notInCatalog), nil
 }
 
 // commentTargetOnPath is the object a COMMENT ON names, target as written,
@@ -361,19 +431,29 @@ func (p *Parser) routineBodyOnPath(start int, body string) (string, error) {
 // after `SET search_path TO srb_c`, `COMMENT ON TABLE srb_ct`, `COMMENT ON
 // COLUMN srb_ct.body` and `COMMENT ON INDEX srb_ci` comment on the objects of
 // srb_c, and public.srb_ct keeps no comment.
+//
+// After a path of several schemas the name takes the first schema of the path
+// in which the document declares an object of its kind; see
+// [Parser.foundOnPath].
 func (p *Parser) commentTargetOnPath(start int, target string) (string, error) {
 	if !p.searchPath || (p.usedDatabase == "" && p.unfollowed == nil) {
 		return target, nil
 	}
 	sub := NewParser(target)
 	parts := 1
-	switch sub.commentObjectKind() {
+	objectKind := sub.commentObjectKind()
+	kind := commentPathKinds[objectKind]
+	switch objectKind {
 	case "TABLE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "INDEX", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE":
 	case "COLUMN":
 		parts = 2
 	case "TRIGGER", "CONSTRAINT", "POLICY", "RULE":
-		if !sub.skipToCommentTable() {
+		onDomain, ok := sub.skipToCommentTable()
+		if !ok {
 			return target, nil
+		}
+		if onDomain {
+			kind = pathType
 		}
 	default:
 		return target, nil
@@ -383,10 +463,26 @@ func (p *Parser) commentTargetOnPath(start int, target string) (string, error) {
 	if err != nil || len(name) != parts {
 		return target, nil
 	}
+	if p.path != nil {
+		schema, err := p.foundSchema(kind, name[0])
+		if err != nil {
+			return "", ptaherr.At(start+at, err)
+		}
+		return target[:at] + schema + "." + target[at:], nil
+	}
 	if p.unfollowed != nil {
 		return "", ptaherr.At(start+at, p.unfollowed)
 	}
 	return target[:at] + p.usedDatabase + "." + target[at:], nil
+}
+
+// commentPathKinds is the kind of object along a search path each COMMENT ON
+// target names by its name or by the name of what holds it.
+var commentPathKinds = map[string]string{
+	"TABLE": pathRelation, "VIEW": pathRelation, "MATERIALIZED VIEW": pathRelation, "SEQUENCE": pathRelation,
+	"INDEX": pathRelation, "COLUMN": pathRelation, "TRIGGER": pathRelation, "CONSTRAINT": pathRelation,
+	"POLICY": pathRelation, "RULE": pathRelation, "TYPE": pathType, "DOMAIN": pathType,
+	"FUNCTION": pathFunction, "PROCEDURE": pathProcedure,
 }
 
 // commentObjectKind reads the words that open a COMMENT ON target and answers
@@ -410,22 +506,24 @@ func (p *Parser) commentObjectKind() string {
 
 // skipToCommentTable steps over the name of a trigger, constraint, policy or
 // rule and the ON after it, and the DOMAIN a domain's constraint is named ON,
-// and reports whether the target goes on with the name of what holds it.
-func (p *Parser) skipToCommentTable() bool {
+// and reports whether it stepped over DOMAIN, and whether the target goes on
+// with the name of what holds it.
+func (p *Parser) skipToCommentTable() (onDomain, ok bool) {
 	if _, err := p.expectIdentifier(); err != nil {
-		return false
+		return false, false
 	}
 	p.skipWhitespace()
 	if !p.current.MatchIdentifierValue("ON") {
-		return false
+		return false, false
 	}
 	p.advance()
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("DOMAIN") {
+		onDomain = true
 		p.advance()
 		p.skipWhitespace()
 	}
-	return !p.isAtEnd()
+	return onDomain, !p.isAtEnd()
 }
 
 // parseSearchPathStatement reads a statement that sets the search path, on a
@@ -674,9 +772,8 @@ func splitPathValue(value string) []pathElement {
 //
 // A path of one schema is followed, the default schema too: the server
 // creates in it whatever schema the connection would resolve. A path of two
-// or more is not: a name of one part may be created in the first and found in
-// another, which the parser cannot tell apart, so a name of one part after it
-// is refused.
+// or more is followed by looking each name up along it, over what the
+// document declares; see [Parser.followPath].
 func (p *Parser) applySearchPath(start int, statement string, path []pathElement) {
 	if path == nil {
 		p.selectSchema("", false)
@@ -713,8 +810,7 @@ func (p *Parser) applySearchPath(start int, statement string, path []pathElement
 		p.unfollow(statement + ` names "$user", the schema named after the role that runs the file when one ` +
 			"exists, which the reader does not know; qualify the name, or set a path of one schema")
 	case len(schemas) > 1:
-		p.unfollow(statement + " names more than one schema, so a name of one part after it may be created " +
-			"in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema")
+		p.followPath(statement, schemas)
 	default:
 		p.selectSchema(schemas[0].written, true)
 	}

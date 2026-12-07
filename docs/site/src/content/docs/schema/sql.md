@@ -812,6 +812,27 @@ front of each name. The reader does the same: after `SET search_path TO app`,
 `INSERT INTO t2 VALUES (3)` in a procedure body is read as
 `INSERT INTO "app".t2 VALUES (3)`.
 
+A path of several schemas is followed by looking each name up along it, over
+what the file declares:
+
+```sql
+CREATE SCHEMA app;
+CREATE TABLE users (id integer PRIMARY KEY);
+SET search_path TO app, public;
+CREATE TABLE orders (id integer PRIMARY KEY, user_id integer REFERENCES users (id));
+```
+
+The server creates a name of one part in the first schema of the path that
+exists, so `orders` is a table of `app`. The reader takes the first schema
+when the file creates it or declares an object in it before the statement,
+or when it is the default schema. It finds a name of one part in the first
+schema of the path where the file declares an object of that name, so the
+key references `public.users`; once the file declares `app.users`, the same
+key references `app.users`. A function or an enum that an expression names
+is found the same way, and one the file declares in no schema of the path
+stays as written. A relation the file declares in no schema of the path is
+refused, because another schema of the path may hold it on the server.
+
 On PostgreSQL and YugabyteDB, `CREATE EXTENSION` without `WITH SCHEMA` after
 a path that names a schema is refused, and the error says to add
 `WITH SCHEMA`. The server installs such an extension in the first schema of
@@ -832,9 +853,15 @@ connection resolves as it resolves a run with no `SET`.
 A name of one part after a path the reader cannot follow is refused, and the
 error names the statement that set the path. The reader cannot follow:
 
-- a path of more than one schema, because a name may be created in one and
-  found in another; this includes `SET search_path TO missing, public`, which
-  creates in the first schema that exists;
+- a name created after a path of several schemas whose first schema the file
+  does not create before the statement, such as
+  `SET search_path TO missing, public`: the server creates the name in
+  `missing` where it exists, and in `public` where it does not;
+- a relation found after a path of several schemas that the file declares in
+  none of them, and every name of one part in a statement the reader does not
+  look up along such a path: `ALTER SEQUENCE`, `ALTER INDEX`, `DROP`,
+  `GRANT ... ON ROUTINE`, and the table of `CREATE POLICY`, of
+  `CREATE PUBLICATION` and of a `COMMENT ON DOMAIN`;
 - a path that names `"$user"` beside any schema but the default one, because
   the server creates in the schema named after the role when one exists;
 - a path that selects no schema, such as the empty path `pg_dump` writes,
@@ -846,7 +873,7 @@ error names the statement that set the path. The reader cannot follow:
 - a `set_config` call whose value is not a string constant.
 
 ```text
-error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: SET search_path TO a, b names more than one schema, so a name of one part after it may be created in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema
+error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: t is created in the first schema of the path SET search_path TO a, b sets that exists; the file does not create a before this statement, so the reader does not know whether the server holds it; create the schema in the file first, or qualify the name
 ```
 
 A database built from a file with `SET search_path TO app` by a reader that
