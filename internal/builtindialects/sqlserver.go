@@ -211,6 +211,12 @@ END`,
 			// precision float(53) and integer int.
 			Synonyms: map[string]string{"dec": "decimal", "double precision": "float", "integer": "int"},
 		},
+		// Measured on SQL Server 2025: a key declared CONSTRAINT rich_pk
+		// PRIMARY KEY is held as rich_pk, and an unnamed one under a name
+		// the server makes up, PK__rich__3213E83F2B3A1E5C, which differs
+		// from one database to the next. A description that names neither
+		// creates the key as rich_pkey.
+		Conversion: descriptor.Conversion{PrimaryKeyNames: true},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so
 		// neither backs the other.

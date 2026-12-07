@@ -1,0 +1,57 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"database/sql"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+)
+
+// sqlServerKeyConstraintNames reads the name of each primary key and unique
+// constraint of table dbo.rich, in name order.
+func sqlServerKeyConstraintNames(c *qt.C, db *sql.DB) []string {
+	c.Helper()
+	rows, err := db.QueryContext(c.Context(),
+		`SELECT name FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID(N'dbo.rich') ORDER BY name`)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
+	names := make([]string, 0)
+	for rows.Next() {
+		var name string
+		c.Assert(rows.Scan(&name), qt.IsNil)
+		names = append(names, name)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return names
+}
+
+// TestSQLServerInspectedSQLKeepsTheKeyNamesE2E inspects a database into SQL
+// and applies the document to an empty database. The copy holds the primary
+// key under the name the source holds, and the document plans nothing against
+// the source.
+//
+// Without the name in the description the copy held rich_pkey, the name Ptah
+// gives a key nobody named, and a DROP CONSTRAINT rich_pk written against the
+// source failed on it (stokaro/ptah#7113).
+func TestSQLServerInspectedSQLKeepsTheKeyNamesE2E(t *testing.T) {
+	c := qt.New(t)
+	source, sourceDB := declaredSQLServerDatabase(c)
+	declaredSQLServerExec(c, sourceDB,
+		"CREATE TABLE dbo.rich (id int CONSTRAINT rich_pk PRIMARY KEY, u int CONSTRAINT rich_u_uq UNIQUE)")
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	document := writeDeclaredSchemaFile(c, "schema.sql", inspected.Stdout)
+
+	planned := runPtahIn(c, "schema", "apply", "--db-url", source, "--dry-run", "--schema-file", document)
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+
+	copied, copiedDB := declaredSQLServerDatabase(c)
+	applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--auto-approve", "--schema-file", document)
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(sqlServerKeyConstraintNames(c, copiedDB), qt.DeepEquals, sqlServerKeyConstraintNames(c, sourceDB))
+	c.Assert(sqlServerKeyConstraintNames(c, copiedDB), qt.DeepEquals, []string{"rich_pk", "rich_u_uq"})
+}

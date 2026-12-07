@@ -21,6 +21,12 @@ type Conversion struct {
 	// ConstraintComments reports that a primary key constraint carries a
 	// comment of its own, which a converted declaration keeps.
 	ConstraintComments bool `json:"constraint_comments,omitempty"`
+	// PrimaryKeyNames reports that a primary key read from a catalog keeps
+	// its name in a converted declaration, unless the name is table_pkey,
+	// which a declaration that names no key is given anyway. A document
+	// rendered from the declaration then creates the key under the name the
+	// catalog holds, which a later DROP CONSTRAINT names.
+	PrimaryKeyNames bool `json:"primary_key_names,omitempty"`
 	// RowPolicyOwned reports that a row-level security declaration scoped to
 	// the engine is the engine owner's row policy rather than the shared
 	// row-level security model.
