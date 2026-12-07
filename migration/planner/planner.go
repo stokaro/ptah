@@ -187,6 +187,9 @@ func GenerateSchemaDiffASTWithOptions(
 	if err := refuseCreatedAndDroppedNamesakes(diff, semantics, dialect); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
+	if err := refuseMovedTables(diff, semantics, dialect, opts); err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
 	planner, err := runtime.MigrationPlanner(dialect, opts)
 	if err != nil {
 		return nil, wrapPlanError(dialect, err)

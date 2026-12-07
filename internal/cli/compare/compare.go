@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/cli/internal/diffreport"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/dbexprprobe"
@@ -118,6 +119,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil, "Schema objects to exclude from the comparison (Atlas-style selectors)")
 	dbcli.RegisterIgnoreExtensionFlag(flags, &opts.ignoreExtensions)
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	secretrotation.Register(cmd)
 }
@@ -312,15 +314,20 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
+	recreateMoved, err := movedtables.Requested(cmd)
+	if err != nil {
+		return err
+	}
 	// The SQL is printed and run later, on a session nobody knows yet, so it
 	// is written for the default sql_mode; see [backslashmode.ForLater].
 	plan, err := planner.GenerateSchemaDiffTextPlan(
 		cmd.Context(), runtime,
 		diff, info.Dialect, planext.Options{
-			Capabilities:      backslashmode.ForLater(info.Capabilities),
-			AllowTableRebuild: rebuild,
-			SkipCheckScan:     skipCheckScan,
-			Statements:        planstyle.Statements,
+			Capabilities:        backslashmode.ForLater(info.Capabilities),
+			AllowTableRebuild:   rebuild,
+			RecreateMovedTables: recreateMoved,
+			SkipCheckScan:       skipCheckScan,
+			Statements:          planstyle.Statements,
 		},
 	)
 

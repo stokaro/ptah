@@ -191,7 +191,8 @@ func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
 	}
 	return BidirectionalPlanPolicy{
 		Create: createMode, Drop: dropMode, OnlineAlter: policy.OnlineAlter, AllowTableRebuild: policy.AllowTableRebuild,
-		SkipCheckScan: policy.SkipCheckScan, Statements: planstyle.Statements,
+		RecreateMovedTables: policy.RecreateMovedTables,
+		SkipCheckScan:       policy.SkipCheckScan, Statements: planstyle.Statements,
 	}
 }
 

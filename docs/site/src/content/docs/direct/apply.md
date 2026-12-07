@@ -638,6 +638,7 @@ file does not record the field, so `apply --plan` does not report it; the
 | `backslash-mode` | `apply --plan`, and `apply` with `--dev-url` | A statement holds a backslash, and the session it would run on reads it differently, because one `sql_mode` names `NO_BACKSLASH_ESCAPES` and the other does not: the target session for a saved plan, or the dev session for the rehearsal. The error message names both modes; see [MySQL](../../databases/mysql/) |
 | `generated-kind` | `plan`, and `apply` without `--plan` | The plan would change the kind of a generated column the database holds, `STORED` to `VIRTUAL` or back. `generated_columns` lists each `table`, `column`, `held_kind` and `declared_kind`; see [PostgreSQL](../../databases/postgresql/#the-kind-of-a-generated-column) |
 | `rounded-values` | `plan`, and `apply` | A type change would round or cut values, fail to convert them, or remove a time zone or offset. `rounded_columns` lists each `table`, `column`, `held_type`, `declared_type`, affected `rows` and `unconvertible` error, and `unread` where Ptah cannot read the engine's values; see [checks for stored values](../plan-and-approve/#a-change-that-rounds-stored-values). |
+| `moved-table` | `plan`, and `apply` without `--plan` | The plan would drop a table and create one of the same name in another schema, which loses the rows of the dropped table. The error message names both tables and the statement that moves the table; see [A table declared in another schema](#a-table-declared-in-another-schema) |
 
 A consumer that does not know a code still knows what `refused` means, and
 reads the error message for the rest.
@@ -674,6 +675,39 @@ names no plan, because the gate runs before the file is decoded.
   ```
 
   Under `--json` it is the refusal code [`stale-plan`](#refusal-codes).
+
+## A table declared in another schema
+
+The comparison keys a table by its schema and its name, so a table the desired
+schema puts in another schema is a second table: the plan would create the new
+one empty and drop the one the database holds, with its rows. `schema plan`
+and `schema apply` refuse such a plan before any statement runs. The error
+names both tables and the statement that moves the table on the engine, so the
+rows stay:
+
+```text
+error: ... table moved to another schema: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the table and create the new one, pass --recreate-moved-tables
+```
+
+Two tables have the same name when the engine reads their own names as one
+name: on SQL Server under a case-insensitive collation `dbo.t` and `app.T` do,
+and on PostgreSQL `public.t` and `app."T"` do not. Columns are not compared.
+
+| Engine | Statement that moves the table |
+| --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB | `ALTER TABLE public.t SET SCHEMA app` |
+| SQL Server | `ALTER SCHEMA app TRANSFER dbo.t` |
+| MySQL | `RENAME TABLE db1.t TO db2.t` |
+| ClickHouse | `RENAME TABLE db1.t TO db2.t` |
+
+On another engine the error asks you to move the table yourself. After the
+move, the next plan finds the table where the schema declares it and plans
+nothing for it. To drop the table and create the new one on purpose, pass
+`--recreate-moved-tables` to `schema plan`, `schema apply`, `schema diff`,
+`schema compare`, `migrations plan` or `migrations generate`; it reads no
+environment variable.
+`ptah-compat` reads `PTAH_RECREATE_MOVED_TABLES` instead; see
+[Extension variables](../../reference/extension-variables/#ptah_recreate_moved_tables).
 
 ## A whole MySQL or MariaDB server
 

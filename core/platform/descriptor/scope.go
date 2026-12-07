@@ -34,6 +34,13 @@ type Schemas struct {
 	// each other, so a read of the whole server, which keeps it, compares the
 	// same way.
 	StoredViewBodyNamesDatabase bool `json:"stored_view_body_names_database,omitempty"`
+	// MoveTable is the statement that moves a table to another schema and
+	// keeps its rows, with {table} standing for the table's qualified name,
+	// {schema} for the schema it moves to and {name} for the table's own
+	// name. A planner refuses a plan that drops a table and creates one of
+	// the same name in another schema, and the refusal names this statement.
+	// Empty where the engine has no such statement or it was not measured.
+	MoveTable string `json:"move_table,omitempty"`
 }
 
 // SchemaSelection is how a database URL limits a run to one schema.

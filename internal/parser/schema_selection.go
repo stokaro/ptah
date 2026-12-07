@@ -2,10 +2,14 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlqualifier"
 )
 
 // selectSchema makes schema the one a name of one part is qualified with, and
@@ -30,7 +34,10 @@ func (p *Parser) unfollow(reason string) {
 // document is in, which the schema does not record, and reads as nothing. So
 // does a USE of the database an earlier USE selected; SQL Server compares the
 // names without case under its default collation. Any other USE moves the
-// objects after it into another database, and is refused.
+// objects after it into another database: it is recorded, and the next
+// statement that declares an object is refused with it (see
+// [Parser.declareAfterUse]). A USE that no declaration follows changes
+// nothing the schema holds, as a script that ends with `USE [master]` does.
 //
 // Measured on SQL Server 2025 under SQL_Latin1_General_CP1_CI_AS: after
 // `CREATE TABLE t (id int)` in srb_b_main, `USE SRB_B_OTHER` changes the
@@ -49,13 +56,37 @@ func (p *Parser) parseSwitchingUse() error {
 		return fmt.Errorf("expected database name after USE: %w", err)
 	}
 	database := unquotedDatabaseName(name)
-	if p.readStatement && !strings.EqualFold(database, p.switchedDatabase) {
-		return ptaherr.At(start, fmt.Errorf("%w: USE %s moves the objects after it into database %q, "+
+	switch {
+	case !p.declaredObject:
+		p.switchedDatabase, p.switchedAway = database, nil
+	case strings.EqualFold(database, p.switchedDatabase):
+		p.switchedAway = nil
+	default:
+		p.switchedAway = ptaherr.At(start, fmt.Errorf("%w: USE %s moves the objects after it into database %q, "+
 			"which the schema of one database does not hold; write the objects of each database in a file of its own",
 			ptaherr.ErrUnsupportedFeature, name, database))
 	}
-	p.switchedDatabase = database
 	return p.endStatement("USE")
+}
+
+// declareAfterUse records that the document read stmt, and refuses it when it
+// declares an object after a USE moved the session into another database; see
+// [Parser.parseSwitchingUse]. On such a dialect a database is not the
+// schema's, so CREATE DATABASE declares nothing the schema holds: a script
+// that creates a database and then selects it, `USE [master]; CREATE DATABASE
+// [app]; USE [app]; CREATE TABLE t ...`, puts t in the database the schema is.
+func (p *Parser) declareAfterUse(stmt ast.Node) error {
+	if stmt == nil || !p.target.grammar.Statements.UseSwitchesDatabase {
+		return nil
+	}
+	if _, database := stmt.(*ast.CreateDatabaseNode); database {
+		return nil
+	}
+	if p.switchedAway != nil {
+		return p.switchedAway
+	}
+	p.declaredObject = true
+	return nil
 }
 
 // unquotedDatabaseName is a database name as written, without the brackets or
@@ -119,6 +150,40 @@ func (p *Parser) parseGrantObjectName(statement, objectType string) (string, err
 		return p.parseQualifiedIdentifier(statement + " object name")
 	}
 	return p.parseTableName(statement + " object name")
+}
+
+// bodyOnPath is the query of a view or a materialized view as the server
+// binds it after a SET search_path, start where the query begins. PostgreSQL
+// binds each relation the query reads when it creates the view and keeps the
+// relation, not its name, so a relation of one name part is the one the path
+// finds. The plan creates the view in a session that set no path, so each such
+// name is written with the path's schema here, as the server reads it.
+//
+// pg_catalog comes first on every path, and each of its relations begins with
+// pg_, so such a name stays as written and the server finds it there in both
+// sessions. After a path the parser cannot follow, a query that reads a
+// relation of one name part is refused. A query with no such name, the shape
+// pg_dump writes after its empty path, is kept whole.
+//
+// Measured on PostgreSQL 19 with psql: with public.t2 and app.t2 declared,
+// `SET search_path TO app; CREATE VIEW v AS SELECT id FROM t2` creates app.v
+// reading app.t2; created in a session with the default path, the same text
+// reads public.t2, and with no public.t2 it fails with 42P01.
+func (p *Parser) bodyOnPath(start int, body string) (string, error) {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
+		return body, nil
+	}
+	onPath := func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
+	if !slices.ContainsFunc(sqlqualifier.BareRelations(body, p.dialect), onPath) {
+		return body, nil
+	}
+	if p.unfollowed != nil {
+		return "", ptaherr.At(start, p.unfollowed)
+	}
+	if p.usedDatabase == "" {
+		return body, nil
+	}
+	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
 }
 
 // commentTargetOnPath is the object a COMMENT ON names, target as written,

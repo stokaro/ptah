@@ -58,6 +58,7 @@ func (converter) Convert(request routineext.Request) (schemamodel.Function, erro
 		DataAccess: stated.DataAccess,
 		Body:       body(node.Body.SQL, language),
 		Comment:    node.Comment,
+		SQLMode:    node.SQLMode,
 	}
 	function.Canonicalize()
 	return function, nil

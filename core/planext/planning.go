@@ -206,6 +206,19 @@ type Options struct {
 	// native flag, [DefaultTableRebuildRequest]; a surface that has no such
 	// flag, such as ptah-compat, passes the spelling it reads instead.
 	TableRebuildRequest string
+	// RecreateMovedTables plans a table the desired state puts in one schema
+	// and the database holds in another under the same name as the drop of
+	// the held table and the creation of the declared one. The rows of the
+	// dropped table are lost. Without it, such a plan is refused before
+	// anything runs, and the refusal names the statement that moves the table
+	// on the target, where the target has one, and the way to ask,
+	// [Options.MovedTablesRequest].
+	RecreateMovedTables bool
+	// MovedTablesRequest is how the caller asks for RecreateMovedTables, and
+	// the refusal names it. Empty names the native flag,
+	// [DefaultMovedTablesRequest]; a surface that has no such flag, such as
+	// ptah-compat, passes the spelling it reads instead.
+	MovedTablesRequest string
 	// SkipCheckScan plans an added CHECK constraint without the statements
 	// that read the rows the table already holds for one the constraint
 	// refuses. Only ClickHouse plans them: its ADD CONSTRAINT checks only the
@@ -241,6 +254,21 @@ func (o Options) TableRebuildWords() string {
 		return o.TableRebuildRequest
 	}
 	return DefaultTableRebuildRequest
+}
+
+// DefaultMovedTablesRequest is how the native commands ask for
+// [Options.RecreateMovedTables]: the --recreate-moved-tables flag. An empty
+// [Options.MovedTablesRequest] means it.
+const DefaultMovedTablesRequest = "--recreate-moved-tables"
+
+// MovedTablesWords returns how the caller asks for RecreateMovedTables, for a
+// refusal to name: [Options.MovedTablesRequest], or
+// [DefaultMovedTablesRequest] when it is empty.
+func (o Options) MovedTablesWords() string {
+	if o.MovedTablesRequest != "" {
+		return o.MovedTablesRequest
+	}
+	return DefaultMovedTablesRequest
 }
 
 // CapabilitiesFor returns the configured capability set, falling back to the

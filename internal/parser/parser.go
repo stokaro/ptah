@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"ptah.run/internal/routineext/compound"
 	"ptah.run/internal/sourcepos"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/viewcolumns"
 )
@@ -51,6 +53,11 @@ type Parser struct {
 	// index rather than anything a renderer writes. See
 	// [Parser.ForeignKeyIndex].
 	foreignKeyIndexes map[*ast.IndexNode]bool
+	// session is the sql_mode the document's SET statements leave the session
+	// in, and savedModes the modes its user variables hold, by lower-case
+	// name; see [Parser.carrySessionMode].
+	session    sessionMode
+	savedModes map[string]sessionMode
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
@@ -142,12 +149,15 @@ type Parser struct {
 	// cannot follow, naming the statement that made it; see
 	// [Parser.inUsedDatabase].
 	unfollowed error
-	// switchedDatabase is the database the last USE selected on a dialect
-	// whose USE switches the database the schema is in, and readStatement
-	// reports that the document read a statement before it; see
+	// switchedDatabase is the database a USE selected before the document
+	// declared anything, on a dialect whose USE switches the database the
+	// schema is in; declaredObject reports that the document declared an
+	// object, and switchedAway is the refusal of a later USE of another
+	// database, which the next declaration meets. See
 	// [Parser.parseSwitchingUse].
 	switchedDatabase string
-	readStatement    bool
+	declaredObject   bool
+	switchedAway     error
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
@@ -201,6 +211,7 @@ func NewParser(input string, opts ...Option) *Parser {
 	}
 	options := lexerOptions(p.dialect)
 	p.input, p.origins = normalizeClientDelimiters(input, p.dialect)
+	p.input = unwrapDumpStatements(p.input, p.dialect)
 	normalized := p.input
 	p.target = grammarOf(p.dialect)
 	p.lexer = lexer.NewLexerWithOptions(normalized, options)
@@ -294,6 +305,10 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		// separate question with its own answer; what matters here is that
 		// naming the dialect must not make a dump unreadable.
 		if p.current.Type == lexer.TokenUnknown {
+			if err := p.refuseGatedDumpStatement(p.current); err != nil {
+				return nil, err
+			}
+			p.readGatedSet(p.current)
 			p.advance()
 			continue
 		}
@@ -317,7 +332,9 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		}
 
 		p.recordTableDrops(stmt, start)
-		p.readStatement = p.readStatement || stmt != nil
+		if err := p.declareAfterUse(stmt); err != nil {
+			return nil, err
+		}
 		read := len(statements.Statements)
 		if list, ok := stmt.(*ast.StatementList); ok {
 			statements.Statements = append(statements.Statements, list.Statements...)
@@ -325,6 +342,9 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			statements.Statements = append(statements.Statements, stmt)
 		}
 		p.recordStatementStarts(statements.Statements[read:], start)
+		if err := p.carrySessionMode(statements.Statements[read:], start); err != nil {
+			return nil, err
+		}
 
 		// A word after a statement with no semicolon in between is not known to
 		// open anything: it may be a clause this parser's reading stopped short of.
@@ -383,7 +403,7 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 	case "USE":
 		return nil, p.parseUse()
 	case "SET", "RESET", "SELECT":
-		if read, err := p.parseSearchPathStatement(keyword); read || err != nil {
+		if read, err := p.parseSessionStatement(keyword); read || err != nil {
 			return nil, err
 		}
 	}
@@ -476,7 +496,7 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 	case "FUNCTION", "PROC", "PROCEDURE":
 		return p.parseCreateRoutine(target, statementStart)
 	case "DEFINER":
-		return p.parseCreateDefinerRoutine(statementStart)
+		return p.parseCreateDefinerObject(statementStart)
 	case "TRIGGER":
 		return p.parseCreateTrigger(statementStart)
 	case "INDEX":
@@ -510,6 +530,8 @@ func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Nod
 		return p.parseCreateOrReplaceStatement(statementStart)
 	case "SQL":
 		return p.parseCreateSQLSecurityView()
+	case "ALGORITHM":
+		return p.parseCreateAlgorithmView(statementStart)
 	case "TEMP", "TEMPORARY":
 		return p.parseCreateTemporary(target, statementStart)
 	case "UNIQUE":
@@ -955,11 +977,48 @@ func (p *Parser) parseTableName(label string) (string, error) {
 // and the refusal names the statement that made it; start is where the name
 // begins.
 func (p *Parser) inUsedDatabase(start int, parts []string) (string, error) {
-	if len(parts) == 1 && p.unfollowed != nil {
-		return "", ptaherr.At(start, p.unfollowed)
+	parts, err := p.onPath(start, parts)
+	if err != nil {
+		return "", err
 	}
-	if p.usedDatabase != "" && len(parts) == 1 {
-		parts = []string{p.usedDatabase, parts[0]}
+	return strings.Join(parts, "."), nil
+}
+
+// onPath is the one resolver of a name of an object in a schema: the parts
+// of the name, with the database a MySQL-family USE selected or the schema a
+// SET search_path selected in front of a name of one part. After a selection
+// the parser cannot follow, a name of one part is refused; start is where the
+// name begins. Every statement that names such an object reads the name
+// through it, so no statement kind resolves a name in a way of its own.
+func (p *Parser) onPath(start int, parts []string) ([]string, error) {
+	if len(parts) != 1 {
+		return parts, nil
+	}
+	if p.unfollowed != nil {
+		return nil, ptaherr.At(start, p.unfollowed)
+	}
+	if p.usedDatabase != "" {
+		return []string{p.usedDatabase, parts[0]}, nil
+	}
+	return parts, nil
+}
+
+// parseColumnOwner reads the column OWNED BY names, table.column, and puts
+// the schema the path selected in front of a table of one name part. NONE
+// stays as written.
+func (p *Parser) parseColumnOwner() (string, error) {
+	start := p.current.Start
+	parts, err := p.parseIdentifierParts("OWNED BY target")
+	if err != nil {
+		return "", err
+	}
+	if len(parts) == 2 {
+		table, err := p.onPath(start, parts[:1])
+		if err != nil {
+			return "", err
+		}
+		table = append(table, parts[1])
+		parts = table
 	}
 	return strings.Join(parts, "."), nil
 }
@@ -991,7 +1050,41 @@ func (p *Parser) routineInUsedDatabase(node ast.Node, err error) (ast.Node, erro
 		}
 		*name = qualified
 	}
+	if function, ok := node.(*ast.CreateFunctionNode); ok {
+		return node, p.sqlBodyOnPath(function)
+	}
 	return node, nil
+}
+
+// sqlBodyOnPath refuses a LANGUAGE sql function whose body reads a relation
+// of one name part after a SET search_path that selected a schema.
+//
+// PostgreSQL checks such a body along the session's path when it creates the
+// function, and keeps the text: each call reads the relation along the
+// caller's path. A plan creates the function in a session that set no path,
+// so the check fails, or passes against a relation of the default schema. The
+// text cannot be qualified either, since that changes what each call reads.
+// Measured on PostgreSQL 19 with psql: `SET search_path TO app; CREATE
+// FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t2 $$`
+// creates app.g, and the same statement in a session with the default path
+// fails with 42P01 when public.t2 does not exist.
+//
+// A PL/pgSQL body reads no relation when the function is created, and the
+// path pg_dump empties selects no schema, so neither is refused.
+func (p *Parser) sqlBodyOnPath(function *ast.CreateFunctionNode) error {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" ||
+		!strings.EqualFold(strings.Trim(function.Language, `'"`), "sql") {
+		return nil
+	}
+	for _, name := range sqlqualifier.BareRelations(function.Body, p.dialect) {
+		if !strings.HasPrefix(strings.ToLower(name), "pg_") {
+			return ptaherr.At(p.current.Start, fmt.Errorf("%w: the LANGUAGE sql body of %s reads %s by a name of one part "+
+				"after the search path selected %s; the server checks the body along that path, a plan creates the "+
+				"function in a session that set none, and each call reads the name along the caller's path; "+
+				"qualify the name", ptaherr.ErrUnsupportedFeature, function.Name, name, p.usedDatabase))
+		}
+	}
+	return nil
 }
 
 func (p *Parser) parseQualifiedIdentifier(label string) (string, error) {
@@ -1062,8 +1155,21 @@ func (p *Parser) skipSchemaNeutralStatement() {
 			p.advance()
 			return
 		}
+		if p.atBatchEnd() {
+			return
+		}
 		p.advance()
 	}
+}
+
+// atBatchEnd reports whether the current token is the GO line that ends a
+// batch on a dialect whose client splits a script into batches. A T-SQL
+// statement needs no semicolon, and the client sends each batch without its
+// GO line, so a statement read to the next semicolon stops here instead:
+// read past it, `SET ANSI_NULLS ON` and `GO`, the opening of every script SQL
+// Server Management Studio writes, took every batch after it along.
+func (p *Parser) atBatchEnd() bool {
+	return p.target.batches && p.isCurrentSQLServerGoBatchSeparator()
 }
 
 func (p *Parser) skipGoBatchSeparator() {
@@ -2182,9 +2288,13 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 		return nil, fmt.Errorf("expected AS after view name: %w", err)
 	}
 
+	bodyStart := p.current.Start
 	body, check := p.collectViewBody()
 	if body == "" {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected view body after AS"))
+	}
+	if body, err = p.bodyOnPath(bodyStart, body); err != nil {
+		return nil, err
 	}
 
 	// A catalog keeps `CREATE VIEW v (a, b) AS SELECT x, y` as `SELECT x AS a,
@@ -2401,7 +2511,7 @@ func (p *Parser) parseViewColumnAliases() ([]string, error) {
 
 func (p *Parser) collectStatementBody() string {
 	var body strings.Builder
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon && !p.atBatchEnd() {
 		body.WriteString(p.current.Value)
 		p.advance()
 	}
@@ -4448,8 +4558,39 @@ func (p *Parser) handleNumber() (*ast.DefaultValue, error) {
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unexpected token for default value: %s", p.current.Value))
 }
 
-// parseDefaultValue parses a default value (literal or function call).
+// parseDefaultValue parses a default value (literal or function call), with
+// the sequence each nextval, currval and setval names by a string of one name
+// part resolved along the search path; see [Parser.sequencesOnPath].
 func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
+	value, err := p.parseDefaultValueAsWritten()
+	if err != nil || value == nil {
+		return value, err
+	}
+	value.Expression = p.sequencesOnPath(value.Expression)
+	return value, nil
+}
+
+// sequenceArgument is the call of a sequence function on a string constant
+// with no dot in it: the sequence named by one part.
+var sequenceArgument = regexp.MustCompile(`(?i)\b((?:pg_catalog\.)?(?:nextval|currval|setval)\s*\(\s*')([^'.]+')`)
+
+// sequencesOnPath writes the schema a SET search_path selected in front of
+// each sequence a default names by a string of one name part. PostgreSQL
+// casts the string to regclass when it creates the default and keeps the
+// sequence, not its name, so `DEFAULT nextval('s'::regclass)` after `SET
+// search_path TO app` reads app.s, and pg_dump before version 10.3 wrote
+// every serial column's default this way after `SET search_path = app,
+// pg_catalog`. The plan creates the default in a session that set no path.
+func (p *Parser) sequencesOnPath(expression string) string {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" {
+		return expression
+	}
+	return sequenceArgument.ReplaceAllString(expression, "${1}"+p.usedDatabase+".${2}")
+}
+
+// parseDefaultValueAsWritten parses a default value (literal or function
+// call) as the document writes it.
+func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	p.skipWhitespace()
 	start := p.current.Start
 

@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -152,6 +153,7 @@ note in place of each check; it permits both rounding and time-zone loss.`,
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	valuerounding.Register(cmd)
 	secretrotation.Register(cmd)
@@ -941,7 +943,7 @@ func loadGenerateSchema(
 
 // generateDiffPolicy maps the project's diff policy, and what the operator
 // asked this invocation to plan that a comparison alone would not -- a table
-// rebuild, the rotation of the secrets named, CHECK additions without their
+// rebuild, the drop and create of a moved table, the rotation of the secrets named, CHECK additions without their
 // scans, and type changes that round stored values without their scans and
 // checks -- onto the generator's policy.
 func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (generator.DiffPolicy, error) {
@@ -961,12 +963,17 @@ func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (ge
 	if err != nil {
 		return generator.DiffPolicy{}, err
 	}
+	recreateMoved, err := movedtables.Requested(cmd)
+	if err != nil {
+		return generator.DiffPolicy{}, err
+	}
 	return generator.DiffPolicy{
 		SkipChangeKinds:      projectCfg.Diff.SkipChangeKinds(),
 		ConcurrentIndex:      projectCfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:  projectCfg.Diff.ConcurrentIndexDrop(),
 		OnlineAlter:          projectCfg.Diff.OnlineAlterRequested(),
 		AllowTableRebuild:    rebuild,
+		RecreateMovedTables:  recreateMoved,
 		SkipCheckScan:        skipCheckScan,
 		AllowValueRounding:   allowValueRounding,
 		ValueRoundingRequest: valuerounding.Request,

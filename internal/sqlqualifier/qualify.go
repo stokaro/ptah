@@ -25,21 +25,54 @@ import (
 // nothing in the text tells it from a built-in function; see
 // [QualifiedRoutineCalls].
 func QualifiedViewBody(body, dialect, database string) string {
+	return QualifiedViewBodyWhere(body, dialect, database, nil)
+}
+
+// QualifiedViewBodyWhere is [QualifiedViewBody] for the bare relations whose
+// name, as [Name] spells it, qualifies reports true; a nil qualifies takes
+// every one. PostgreSQL finds a relation in pg_catalog before the schema a
+// search path names, and every relation there begins with pg_, so a caller
+// qualifying along a path leaves such a name to the server.
+func QualifiedViewBodyWhere(body, dialect, database string, qualifies func(name string) bool) string {
 	if database == "" {
 		return body
 	}
 	const head = "CREATE VIEW v AS "
 	statement := head + body
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
-	bound := commonTableNames(tokens, len(head))
+	bare := bareRelations(tokens, len(head))
+	if qualifies != nil {
+		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(Name(tokens[position])) })
+	}
+	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// BareRelations returns, in the order the body writes them, the name of each
+// relation a query body reads by a bare name, as [QualifiedViewBody] finds
+// them. A body with none answers nil.
+func BareRelations(body, dialect string) []string {
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	var names []string
+	for _, position := range bareRelations(tokens, len(head)) {
+		names = append(names, Name(tokens[position]))
+	}
+	return names
+}
+
+// bareRelations returns the positions, in ascending order, of the relations
+// tokens read by a bare name at or after start.
+func bareRelations(tokens []lexer.Token, start int) []int {
+	bound := commonTableNames(tokens, start)
 	var bare []int
 	for position := range QueryRelations(tokens) {
-		if tokens[position].Start >= len(head) && bareRelation(tokens, position, bound) {
+		if tokens[position].Start >= start && bareRelation(tokens, position, bound) {
 			bare = append(bare, position)
 		}
 	}
 	slices.Sort(bare)
-	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
+	return bare
 }
 
 // QualifiedSequences writes database, quoted for dialect, in front of each
