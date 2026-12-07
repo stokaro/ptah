@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -108,36 +109,48 @@ func (c *Collector) Objects() schemaext.Objects { return c.objects }
 // db.* or one on a view, passes: no source can declare it, so an export leaves
 // it out, and a comparison of the database keeps it, since the read records it
 // the same way. [Undescribed] lists those for the export to name.
-func RequireDescribed(coverage schemaext.Coverage) error {
-	return requireDescribed(coverage, schemaext.Complete)
+func RequireDescribed(known schemaext.Coverage) error {
+	return requireDescribed(known, schemaext.Complete)
 }
 
 // RequireRecorded is [RequireDescribed] for a format whose document records
-// what the read did not describe in its header: an HCL or SQL document. A
-// read refused system.row_policies records the refusal twice, as the
-// uninspected model and as the common `not-described policy` record. The
-// writer puts that record in the document's header, and the ClickHouse owner
-// reads it back as a limit on its claim, so a plan from the document keeps
-// the policies the server holds rather than dropping them. Such a read
-// passes here, with no policy block. A model described as unrepresentable as
-// a whole, and a single policy the read did not inspect, have no such record
-// and are still refused.
-func RequireRecorded(coverage schemaext.Coverage) error {
-	return requireDescribed(coverage, schemaext.Complete, schemaext.Uninspected)
+// what the description does not describe in its header: an HCL document,
+// whose header is recorded. A read refused system.row_policies records the
+// refusal twice, as the uninspected model and as the common `not-described
+// policy` record. The writer puts that record in the document's header, and
+// the ClickHouse owner reads it back as a limit on its claim, so a plan from
+// the document keeps the policies the server holds rather than dropping them.
+// Such a description passes here, with no policy block.
+//
+// The uninspected model passes only when recorded names the policy kind as a
+// whole: a description that carries the model's state alone would export as
+// a document that declares no policy and records no limit, and a plan from it
+// would drop every policy the server holds. A model described as
+// unrepresentable as a whole, and a single policy the read did not inspect,
+// have no such record and are still refused.
+func RequireRecorded(known schemaext.Coverage, recorded coverage.Set) error {
+	for _, record := range known.KindRecords() {
+		if record.Model.Kind == chschema.RowPolicyKind && record.Knowledge.Unscoped().State == schemaext.Uninspected &&
+			recorded.Describes(coverage.Policy) {
+			return fmt.Errorf("%w: ClickHouse row policies cannot be exported: the description did not inspect them (%s) "+
+				"and records no not-described policy for the document to carry", ptaherr.ErrUnsupportedFeature, record.Knowledge.Unscoped().Reason)
+		}
+	}
+	return requireDescribed(known, schemaext.Complete, schemaext.Uninspected)
 }
 
 // requireDescribed refuses row policy coverage whose knowledge of the model
 // as a whole is in no state of accepted, and a single policy the read did not
 // inspect.
-func requireDescribed(coverage schemaext.Coverage, accepted ...schemaext.KnowledgeState) error {
-	for _, record := range coverage.KindRecords() {
+func requireDescribed(known schemaext.Coverage, accepted ...schemaext.KnowledgeState) error {
+	for _, record := range known.KindRecords() {
 		if record.Model.Kind != chschema.RowPolicyKind || slices.Contains(accepted, record.Knowledge.Unscoped().State) {
 			continue
 		}
 		return fmt.Errorf("%w: ClickHouse row policies cannot be exported: the read did not describe them (%s)",
 			ptaherr.ErrUnsupportedFeature, record.Knowledge.Unscoped().Reason)
 	}
-	for _, record := range coverage.SubjectRecords() {
+	for _, record := range known.SubjectRecords() {
 		if record.Kind == chschema.RowPolicyKind && !exportable(record.Knowledge.State) {
 			return fmt.Errorf("%w: ClickHouse row policy %s cannot be exported: the read did not describe it (%s)",
 				ptaherr.ErrUnsupportedFeature, record.Subject, record.Knowledge.Reason)
@@ -156,9 +169,9 @@ func exportable(state schemaext.KnowledgeState) bool {
 
 // Undescribed returns the row policies coverage records as met and not
 // described, in coverage order: the policies an export leaves out.
-func Undescribed(coverage schemaext.Coverage) []schemaext.SubjectCoverage {
+func Undescribed(known schemaext.Coverage) []schemaext.SubjectCoverage {
 	var undescribed []schemaext.SubjectCoverage
-	for _, record := range coverage.SubjectRecords() {
+	for _, record := range known.SubjectRecords() {
 		if record.Kind == chschema.RowPolicyKind && record.Knowledge.State == schemaext.Unrepresentable {
 			undescribed = append(undescribed, record)
 		}

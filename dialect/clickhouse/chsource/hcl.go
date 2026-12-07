@@ -62,7 +62,7 @@ func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (h
 	if err := requireCapturedSchedules(request.Coverage, "an HCL schema"); err != nil {
 		return hclext.EncodeResult{}, err
 	}
-	if err := chpolicysource.RequireRecorded(request.Coverage); err != nil {
+	if err := chpolicysource.RequireRecorded(request.Coverage, request.NotDescribed); err != nil {
 		return hclext.EncodeResult{}, err
 	}
 	if len(request.Tables)+len(request.Columns)+len(request.Indexes)+len(request.Keys)+len(request.Routines) > 0 {
