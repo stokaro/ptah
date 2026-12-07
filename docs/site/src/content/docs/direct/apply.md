@@ -686,7 +686,7 @@ names both tables and the statement that moves the table on the engine, so the
 rows stay:
 
 ```text
-error: ... table moved to another schema: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the table and create the new one, pass --recreate-moved-tables
+error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the table and create the new one, pass --recreate-moved-tables
 ```
 
 Two tables have the same name when the engine reads their own names as one
@@ -708,6 +708,26 @@ nothing for it. To drop the table and create the new one on purpose, pass
 environment variable.
 `ptah-compat` reads `PTAH_RECREATE_MOVED_TABLES` instead; see
 [Extension variables](../../reference/extension-variables/#ptah_recreate_moved_tables).
+
+## A table or column declared in another case
+
+The engine may read two spellings as two names where Unicode case folding reads
+them as one: on Oracle the quoted `"été"` and the unquoted `été`, which Oracle
+stores as `ÉTÉ`, and on PostgreSQL the quoted `"Users"` and the unquoted
+`users`. A desired schema that spells a table the other way would make the plan
+create the new table empty and drop the one the database holds, with its rows.
+The same holds for a column of one table. `schema plan` and `schema apply`
+refuse such a plan before any statement runs, and the error names the statement
+that renames the object on the engine:
+
+```text
+error: ... table or column dropped and created again: the plan drops table "été" and creates table ÉTÉ, whose names differ only in case, and the rows of "été" would be lost; the comparison reads the two spellings as two tables. To keep the rows, rename the table before the plan runs: ALTER TABLE "PTAH"."été" RENAME TO "ÉTÉ". To drop the table and create the new one, pass --recreate-moved-tables
+```
+
+PostgreSQL and Oracle write `ALTER TABLE ... RENAME TO` and `ALTER TABLE ...
+RENAME COLUMN`. On another engine the error asks you to rename the object
+yourself. `--recreate-moved-tables` and `PTAH_RECREATE_MOVED_TABLES` ask for the
+drop and the create here too.
 
 ## A whole MySQL or MariaDB server
 

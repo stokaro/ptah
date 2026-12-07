@@ -260,7 +260,15 @@ END;`,
 		// has no dollar quotes: PL/SQL's $IF and its inquiry directives, such
 		// as $$PLSQL_UNIT, are words.
 		Lexical: descriptor.Lexical{AlternativeQuoting: true, DollarNames: true},
-		Reach:   oracleReach(),
+		// Measured on Oracle Free 23: ALTER TABLE "PTAH"."copie" RENAME TO
+		// "COPIE" keeps the table's rows, and RENAME COLUMN "prénom" TO
+		// "PRÉNOM" keeps the column's values; an unquoted copie and prénom
+		// reach both afterward.
+		Schemas: descriptor.Schemas{
+			RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
+			RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
+		},
+		Reach: oracleReach(),
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// Oracle reserves INDEX in a table body (ORA-03050), has domains, and

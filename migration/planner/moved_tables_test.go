@@ -48,7 +48,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 				TablesAdded:   difftypes.TableChanges{createdTable("app", "t")},
 				TablesRemoved: difftypes.TableRemovals{{Name: "t"}},
 			},
-			want: "table moved to another schema: the plan drops table public.t and creates table app.t, and the rows " +
+			want: "table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows " +
 				"of public.t would be lost; the comparison reads a table in another schema as another table. To keep " +
 				"the rows, move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the " +
 				"table and create the new one, pass --recreate-moved-tables",
@@ -214,6 +214,142 @@ func TestGenerateSchemaDiffAST_RecreatesAMovedTableOnRequest(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(planHolds(statements, want), qt.DeepEquals, want)
+}
+
+// respelledColumn is a diff that drops column removed of table and adds
+// column added to it.
+func respelledColumn(table, added, removed string) difftypes.SchemaDiff {
+	return difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+		TableName:      table,
+		ColumnsAdded:   difftypes.ColumnChanges{{Name: added, Type: "TEXT", Nullable: true}},
+		ColumnsRemoved: difftypes.ColumnChanges{{Name: removed, Type: "TEXT", Nullable: true}},
+	}}}
+}
+
+// A database an older Ptah built from `CREATE TABLE été` holds the quoted
+// "été", and Oracle stores the unquoted été the same file declares as ÉTÉ:
+// the plan drops "été" with its rows and creates ÉTÉ empty. On PostgreSQL a
+// quoted "Users" beside a declared users is the same shape, and a column
+// respelled on one table loses its values the same way.
+func TestGenerateSchemaDiffAST_RefusesARespelledTableOrColumn_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		diff    difftypes.SchemaDiff
+		opts    planext.Options
+		want    string
+	}{
+		{
+			name:    "an Oracle table declared in another case",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				TablesAdded:   difftypes.TableChanges{createdTable("", "ÉTÉ")},
+				TablesRemoved: difftypes.TableRemovals{{Name: "été"}},
+			},
+			want: `the plan drops table été and creates table ÉTÉ, whose names differ only in case, and the rows of été ` +
+				`would be lost; the comparison reads the two spellings as two tables. To keep the rows, rename the ` +
+				`table before the plan runs: ALTER TABLE "été" RENAME TO "ÉTÉ". To drop the table and create the new ` +
+				`one, pass --recreate-moved-tables`,
+		},
+		{
+			name:    "a PostgreSQL table declared in another case",
+			dialect: platform.Postgres,
+			diff: difftypes.SchemaDiff{
+				TablesAdded:   difftypes.TableChanges{createdTable("", "users")},
+				TablesRemoved: difftypes.TableRemovals{{Name: "Users"}},
+			},
+			want: `the plan drops table public.Users and creates table public.users, .*` +
+				`ALTER TABLE "public"."Users" RENAME TO "users"`,
+		},
+		{
+			name:    "an Oracle column declared in another case",
+			dialect: platform.Oracle,
+			diff:    respelledColumn("gens", "PRÉNOM", "prénom"),
+			want: `the plan drops column prénom of table gens and adds column PRÉNOM, whose names differ only in case, ` +
+				`and the values of prénom would be lost; the comparison reads the two spellings as two columns. To ` +
+				`keep the values, rename the column before the plan runs: ALTER TABLE "gens" RENAME COLUMN "prénom" ` +
+				`TO "PRÉNOM". To drop the column and add the new one, pass --recreate-moved-tables`,
+		},
+		{
+			name:    "a PostgreSQL column declared in another case",
+			dialect: platform.Postgres,
+			diff:    respelledColumn("users", "name", "Name"),
+			want:    `ALTER TABLE "public"."users" RENAME COLUMN "Name" TO "name"`,
+		},
+		{
+			name:    "a target that states no rename",
+			dialect: platform.ClickHouse,
+			diff: difftypes.SchemaDiff{
+				TablesAdded:   difftypes.TableChanges{createdTable("", "users")},
+				TablesRemoved: difftypes.TableRemovals{{Name: "Users"}},
+			},
+			want: `To keep the rows, rename table .*Users to .*users before the plan runs\.`,
+		},
+		{
+			name:    "a surface that asks with a variable",
+			dialect: platform.Postgres,
+			diff:    respelledColumn("users", "name", "Name"),
+			opts:    planext.Options{MovedTablesRequest: "PTAH_RECREATE_MOVED_TABLES=1"},
+			want:    "To drop the column and add the new one, pass PTAH_RECREATE_MOVED_TABLES=1",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
+				t.Context(), must.Must(builtin.New()), &test.diff, test.dialect, test.opts,
+			)
+
+			c.Assert(err, qt.ErrorIs, planner.ErrMovedTable)
+			c.Assert(err, qt.ErrorMatches, "(?s).*"+test.want+".*")
+			c.Assert(nodes, qt.IsNil)
+		})
+	}
+}
+
+// The controls: names that differ beyond case are two objects, and a request
+// for the drop and the create plans both.
+func TestGenerateSchemaDiffAST_RefusesARespelledTableOrColumn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		diff difftypes.SchemaDiff
+		opts planext.Options
+		want []string
+	}{
+		{
+			name: "a column of another name",
+			diff: respelledColumn("users", "nickname", "Name"),
+			want: []string{`ALTER TABLE "users" DROP COLUMN "Name"`},
+		},
+		{
+			name: "a table respelled on request",
+			diff: difftypes.SchemaDiff{
+				TablesAdded:   difftypes.TableChanges{createdTable("", "users")},
+				TablesRemoved: difftypes.TableRemovals{{Name: "Users"}},
+			},
+			opts: planext.Options{RecreateMovedTables: true},
+			want: []string{`CREATE TABLE "users"`, `DROP TABLE IF EXISTS "Users"`},
+		},
+		{
+			name: "a column respelled on request",
+			diff: respelledColumn("users", "name", "Name"),
+			opts: planext.Options{RecreateMovedTables: true},
+			want: []string{`ALTER TABLE "users" DROP COLUMN "Name"`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
+				t.Context(), must.Must(builtin.New()), &test.diff, platform.Postgres, test.opts,
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(planHolds(statements, test.want), qt.DeepEquals, test.want)
+		})
+	}
 }
 
 // planHolds is each of fragments that a statement of statements holds, in

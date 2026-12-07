@@ -295,7 +295,7 @@ func TestSchemaApplyMySQLFamilyExactScopeE2E_RefusesTheNamesakePairWithoutRecrea
 			applied := run.apply(c, "--schemas", "<db>,<DB>")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-			c.Assert(applied.Stderr, qt.Matches, fmt.Sprintf(`(?s).*table moved to another schema: the plan drops table %s\.[tu] and creates table %s\.[tu].*--recreate-moved-tables.*`,
+			c.Assert(applied.Stderr, qt.Matches, fmt.Sprintf(`(?s).*table or column dropped and created again: the plan drops table %s\.[tu] and creates table %s\.[tu].*--recreate-moved-tables.*`,
 				regexp.QuoteMeta(run.held), regexp.QuoteMeta(run.declared)))
 			c.Assert(run.rows(c, run.held), qt.DeepEquals, []string{"t:1", "u:1"})
 			c.Assert(run.databasesOf(c), qt.DeepEquals, []string{run.held})
