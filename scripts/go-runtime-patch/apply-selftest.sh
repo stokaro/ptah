@@ -72,14 +72,35 @@ expect 'a directory that is no toolchain is refused' "$dir/empty" 1 "is not a Go
 # other outcome a Windows job can live with. A patch that does not apply fails
 # every Windows job, and this is where a Linux run says so first.
 real="$(GOTOOLCHAIN="$toolchain" go env GOROOT)"
-current="$dir/current"
-mkdir -p "$current/bin"
-cp "$real/VERSION" "$current/VERSION"
-ln -s "$real/bin/go" "$current/bin/go"
-sed -n 's|^diff --git a/\([^ ]*\) b/.*|\1|p' "$here/$GO_RUNTIME_PATCH_FILE" | while read -r file; do
-	mkdir -p "$(dirname "$current/$file")"
-	cp "$real/$file" "$current/$file"
-done
+copy_toolchain() {
+	local root="$dir/$1"
+	mkdir -p "$root/bin"
+	cp "$real/VERSION" "$root/VERSION"
+	ln -s "$real/bin/go" "$root/bin/go"
+	sed -n 's|^diff --git a/\([^ ]*\) b/.*|\1|p' "$here/$GO_RUNTIME_PATCH_FILE" | while read -r file; do
+		mkdir -p "$(dirname "$root/$file")"
+		cp "$real/$file" "$root/$file"
+	done
+	printf '%s\n' "$root"
+}
+
+# section prints the lines of one file's diff whose first character is $2,
+# without that character: " " for context, "-" for a removed line.
+section() {
+	F="$1" K="$2" awk '
+		/^diff --git / { on = ($3 == "a/" ENVIRON["F"]); next }
+		on && /^(---|\+\+\+) / { next }
+		on && substr($0, 1, 1) == ENVIRON["K"] { print substr($0, 2) }
+	' "$here/$GO_RUNTIME_PATCH_FILE"
+}
+
+# alter appends a comment to the first line of a file that is exactly $2.
+alter() {
+	T="$2" awk '$0 == ENVIRON["T"] && !done { print $0 " // altered"; done = 1; next } { print }' "$1" >"$1.new"
+	mv "$1.new" "$1"
+}
+
+current="$(copy_toolchain current)"
 cases=$((cases + 1))
 before="$(tree_sum "$current")"
 status=0
@@ -88,6 +109,53 @@ if ! grep -qE "refusing to patch a [a-z0-9]+ toolchain|already defines" "$dir/ou
 	fail "the go.mod toolchain $toolchain" "neither takes the patch nor carries the fix (exit $status): $(cat "$dir/out")"
 fi
 [ "$(tree_sum "$current")" = "$before" ] || fail "the go.mod toolchain $toolchain" "the tree changed"
+
+# One line of context is all a listed file is let off. A removed line the
+# toolchain does not hold still refuses the patch.
+for file in "${GO_RUNTIME_PATCH_REDUCED_CONTEXT[@]}"; do
+	name="removed-$(basename "$file")"
+	tree="$(copy_toolchain "$name")"
+	alter "$tree/$file" "$(section "$file" - | head -n 1)"
+	expect "a removed line $file does not hold is refused" "$tree" 1 "does not apply to"
+done
+
+# A file outside the list applies with full context: a context line the
+# toolchain spells otherwise refuses the patch.
+listed() {
+	local file
+	for file in "${GO_RUNTIME_PATCH_REDUCED_CONTEXT[@]}"; do
+		[ "$file" = "$1" ] && return 0
+	done
+	return 1
+}
+# unique_context prints the first file outside the list, a tab and one of its
+# context lines that occurs exactly once in that file of the toolchain.
+unique_context() {
+	local file hit
+	while read -r file; do
+		listed "$file" && continue
+		# The loop stops at the first hit, so section may die of SIGPIPE.
+		hit="$(section "$file" ' ' | while IFS= read -r candidate; do
+			[ -n "$candidate" ] || continue
+			[ "$(grep -cxF -- "$candidate" "$real/$file" || true)" -eq 1 ] || continue
+			printf '%s\n' "$candidate"
+			break
+		done)" || true
+		if [ -n "$hit" ]; then
+			printf '%s\t%s\n' "$file" "$hit"
+			return 0
+		fi
+	done < <(sed -n 's|^diff --git a/\([^ ]*\) b/.*|\1|p' "$here/$GO_RUNTIME_PATCH_FILE")
+}
+found="$(unique_context)"
+if [ -z "$found" ]; then
+	fail "a context line outside the list" "no context line outside the list occurs once in $toolchain"
+else
+	outside="${found%%$'\t'*}"
+	tree="$(copy_toolchain context-outside)"
+	alter "$tree/$outside" "${found#*$'\t'}"
+	expect "a context line $outside spells otherwise is refused" "$tree" 1 "does not apply to"
+fi
 
 if [ "$failures" -ne 0 ]; then
 	printf 'apply-selftest: %d failures in %d cases\n' "$failures" "$cases" >&2

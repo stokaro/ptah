@@ -42,9 +42,27 @@ if grep -qF "$GO_RUNTIME_PATCH_MARKER" "$stack_go"; then
 fi
 
 # git apply refuses fuzz, which is the point: a hunk that only nearly matches is
-# a runtime nobody reviewed. GOROOT is never inside a repository on a runner, so
-# git applies relative to the working directory.
-if ! (cd "$goroot" && git apply --check "$patch"); then
+# a runtime nobody reviewed. The one relaxation is the files upstream.sh lists,
+# whose context comes from Go's master branch: they apply with one line of
+# context, and every removed line must still be the toolchain's. GOROOT is never
+# inside a repository on a runner, so git applies relative to the working
+# directory.
+whole=(git apply)
+rest=(git apply)
+reduced=(git apply -C1)
+for file in "${GO_RUNTIME_PATCH_REDUCED_CONTEXT[@]}"; do
+	rest+=("--exclude=$file")
+	reduced+=("--include=$file")
+done
+if (cd "$goroot" && "${whole[@]}" --check "$patch") 2>/dev/null; then
+	steps=(whole)
+	how="$change"
+elif [ "${#GO_RUNTIME_PATCH_REDUCED_CONTEXT[@]}" -gt 0 ] &&
+	(cd "$goroot" && "${rest[@]}" --check "$patch") &&
+	(cd "$goroot" && "${reduced[@]}" --check "$patch"); then
+	steps=(rest reduced)
+	how="$change (one line of context in ${GO_RUNTIME_PATCH_REDUCED_CONTEXT[*]})"
+else
 	echo "::error::$change does not apply to $version, and $version does not carry the fix for golang/go#$GO_RUNTIME_PATCH_ISSUE. Refresh scripts/go-runtime-patch/$GO_RUNTIME_PATCH_FILE from https://go-review.googlesource.com/c/go/+/$GO_RUNTIME_PATCH_CHANGE (stokaro/ptah#2365)." >&2
 	exit 1
 fi
@@ -58,7 +76,13 @@ if [ "$hostos" != windows ]; then
 	exit 1
 fi
 
-(cd "$goroot" && git apply "$patch")
+for step in "${steps[@]}"; do
+	case "$step" in
+	whole) (cd "$goroot" && "${whole[@]}" "$patch") ;;
+	rest) (cd "$goroot" && "${rest[@]}" "$patch") ;;
+	reduced) (cd "$goroot" && "${reduced[@]}" "$patch") ;;
+	esac
+done
 
 # The patched runtime defines these variables with their values. Against a stock
 # runtime the declarations define zeros of their own, so a zero reserve means
@@ -73,13 +97,13 @@ import (
 	_ "unsafe" // for go:linkname
 )
 
-//go:linkname stackSystemReserve runtime.stackSystemReserve
-var stackSystemReserve uintptr
+//go:linkname stackSystem runtime.stackSystem
+var stackSystem uintptr
 
-//go:linkname stackMinAlloc runtime.stackMinAlloc
-var stackMinAlloc uint32
+//go:linkname fixedStack runtime.fixedStack
+var fixedStack uint32
 
-func main() { fmt.Println(stackSystemReserve, stackMinAlloc) }
+func main() { fmt.Println(stackSystem, fixedStack) }
 GO
 probe_out="$(cd "$probe" && "$goroot/bin/go" run -ldflags=-checklinkname=0 main.go)"
 read -r reserve min_alloc <<<"$probe_out"
@@ -90,7 +114,7 @@ fi
 
 # 4096 is the floor and what a host without AVX-512 or AMX keeps; an AMX host
 # reports about 13.6 KiB and 16 KiB minimum stacks.
-report="Patched $version with $change (golang/go#$GO_RUNTIME_PATCH_ISSUE). This host reserves $reserve bytes below each goroutine stack; minimum stack $min_alloc bytes."
+report="Patched $version with $how (golang/go#$GO_RUNTIME_PATCH_ISSUE). This host reserves $reserve bytes below each goroutine stack; minimum stack $min_alloc bytes."
 echo "::notice::$report"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 	printf '%s\n' "$report" >>"$GITHUB_STEP_SUMMARY"
