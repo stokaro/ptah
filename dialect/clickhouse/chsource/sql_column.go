@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
-	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/lexer"
@@ -77,16 +75,8 @@ func (c *columnClaims) read(target string, position int, claim sqlext.Claim) err
 // values places each column's declaration on its last claim.
 func (c *columnClaims) values(values []sqlext.Value) error {
 	for definition, position := range c.last {
-		storage := c.storage[definition]
-		declared := &chschema.DesiredColumn{Codec: storage.Codec, TTL: storage.TTL}
-		if err := chschema.ValidateDesiredColumn(declared); err != nil {
-			return err
-		}
-		facets, err := schemaext.NewFacets(declared)
+		facets, err := columnFacets(c.storage[definition])
 		if err != nil {
-			return err
-		}
-		if facets, err = facets.WithTargetScope(chschema.ColumnKind, platform.ClickHouse); err != nil {
 			return err
 		}
 		values[position] = sqlext.Value{Facets: facets}

@@ -491,9 +491,33 @@ matches the expression the server stores: `d + INTERVAL 1 DAY` is stored as
 A TTL on a column the sorting key, the primary key or the partition key reads is
 refused before any statement runs. The server refuses it with code 44.
 
-Go annotations, YAML and HCL have no spelling for either clause. With those
-sources a plan keeps the codec and the TTL a column holds, and a table created
-again keeps them too.
+HCL writes the two clauses as the `codec` and `ttl` attributes of a `column`
+block. Each takes an `sql()` call or a string. `codec` holds the list inside
+`CODEC(...)`, without the keyword, and `ttl` the expression after `TTL`.
+`schema inspect --format hcl` writes both, in the spelling the server stores:
+
+```hcl
+column "body" {
+  type  = String
+  codec = sql("Delta(8), ZSTD(1)")
+  ttl   = sql("ts + toIntervalDay(1)")
+}
+```
+
+An HCL document states every column's clauses, as a SQL file does: a column
+written without `codec` or `ttl` has none, and a plan removes the clause the
+server holds. A value that would end the column definition early is refused when
+the file is read: an empty value, an unbalanced parenthesis, a comment, a
+semicolon, a `codec` that repeats the `CODEC` keyword, or a comma outside
+parentheses in a `ttl`.
+
+`ptah-compat` reads the same attributes. Under `PTAH_ATLAS_STRICT_COMPAT=1` it
+refuses them, as it refuses every value bound to ClickHouse, because the
+community binary has no ClickHouse driver.
+
+Go annotations and YAML have no spelling for either clause. With those sources
+a plan keeps the codec and the TTL a column holds, and a table created again
+keeps them too.
 
 A MySQL-family storage engine is refused rather than rendered. A table's engine
 reaches the renderer through the same key both families fill, so `engine =
