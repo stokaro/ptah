@@ -15,8 +15,9 @@ import (
 )
 
 // encodeOwnerBlocks hands the owners the document: its objects, the facets
-// of its tables and of the blocks it writes in them, and its coverage. The
-// writers take no context yet; the owners encode in process.
+// of its tables and of the blocks it writes in them, its coverage, and the
+// not-described record its header carries. The writers take no context yet;
+// the owners encode in process.
 func (r *renderer) encodeOwnerBlocks(owners hclext.Set) (hclext.EncodeResult, error) {
 	objects, err := r.db.FeatureObjects.All()
 	if err != nil {
@@ -26,7 +27,7 @@ func (r *renderer) encodeOwnerBlocks(owners hclext.Set) (hclext.EncodeResult, er
 	if err != nil {
 		return hclext.EncodeResult{}, err
 	}
-	request.Objects, request.Coverage, request.Target = objects, r.db.FeatureCoverage, r.target
+	request.Objects, request.Coverage, request.NotDescribed, request.Target = objects, r.db.FeatureCoverage, r.documented, r.target
 	r.ownerRequirements = make(map[objectidentity.Key][]objectidentity.ID)
 	for _, object := range objects {
 		if value, ok := object.Value.(schemaext.Requirer); ok {
