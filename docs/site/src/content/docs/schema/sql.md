@@ -804,6 +804,14 @@ error names the statement that set the path. The reader cannot follow:
 error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: SET search_path TO a, b names more than one schema, so a name of one part after it may be created in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema
 ```
 
+A database built from a file with `SET search_path TO app` by a reader that
+did not follow the path holds the tables in `public`. Planned against it, the file would create
+`app.t` and drop `public.t` with its rows, so the plan is refused and names
+the statement that moves each table, `ALTER TABLE public.t SET SCHEMA app`.
+Run it, and the same for each other object of the file, before the first
+apply; see
+[A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
+
 A file that writes every name with its schema reads after any of these, so a
 `pg_dump` file reads as it is. The name of a schema is not in a schema, so
 `ALTER SCHEMA app OWNER TO ...`, which `pg_dump` writes after the empty path,

@@ -101,6 +101,9 @@ func mysql() descriptor.Dialect {
 		Schemas: descriptor.Schemas{
 			Selection:                   descriptor.SchemaSelectionDatabase,
 			StoredViewBodyNamesDatabase: true,
+			// Measured on MySQL 26.10: the table keeps its row in the
+			// database it moves to, and the first database holds none.
+			MoveTable: "RENAME TABLE {table} TO {schema}.{name}",
 		},
 		// mysql.user is server-wide, and a read lists every role in it.
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},

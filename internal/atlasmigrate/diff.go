@@ -223,6 +223,10 @@ type BidirectionalPlanInput struct {
 	// to the injected planner.
 	AllowTableRebuild   bool
 	TableRebuildRequest string
+	// RecreateMovedTables and MovedTablesRequest are the diff policy's,
+	// carried to the injected planner.
+	RecreateMovedTables bool
+	MovedTablesRequest  string
 	// SkipCheckScan is the diff policy's, carried to the injected planner.
 	SkipCheckScan bool
 	// Statements is the statement style both directions are planned in; see
@@ -681,6 +685,8 @@ func planDiffFileContents(
 				ConcurrentIndexDrops: opts.Policy.ConcurrentIndexDrop,
 				OmitNullBackfill:     opts.OmitNullBackfill,
 				AllowTableRebuild:    opts.Policy.AllowsTableRebuild(info.Dialect),
+				RecreateMovedTables:  opts.Policy.RecreateMovedTables,
+				MovedTablesRequest:   opts.Policy.MovedTablesRequest,
 				TableRebuildRequest:  opts.Policy.TableRebuildRequest,
 				SkipCheckScan:        opts.Policy.SkipCheckScan,
 				Statements:           planstyle.Statements,
@@ -705,6 +711,8 @@ func planDiffFileContents(
 			OmitNullBackfill:      opts.OmitNullBackfill,
 			AllowTableRebuild:     opts.Policy.AllowsTableRebuild(info.Dialect),
 			TableRebuildRequest:   opts.Policy.TableRebuildRequest,
+			RecreateMovedTables:   opts.Policy.RecreateMovedTables,
+			MovedTablesRequest:    opts.Policy.MovedTablesRequest,
 			SkipCheckScan:         opts.Policy.SkipCheckScan,
 			Statements:            planstyle.Statements,
 			Shape:                 planext.StatementShapeCatalog,

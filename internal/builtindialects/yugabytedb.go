@@ -68,8 +68,12 @@ func yugabyteDB() descriptor.Dialect {
 		DDLTransactions: "transactional",
 		RevisionTable:   postgresFamilyRevisionTable(),
 
-		Schemas: descriptor.Schemas{Selection: descriptor.SchemaSelectionSearchPath, Implicit: true},
-		Roles:   descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		Schemas: descriptor.Schemas{
+			Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
+			// Measured on YugabyteDB 2026.1.2.0: the table keeps its row.
+			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
+		},
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp

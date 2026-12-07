@@ -52,6 +52,7 @@ community CLI does on the same input.
 | [`PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP`](#ptah_sqlite_allow_virtual_table_drop) | Plan a virtual-table drop |
 | [`PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE`](#ptah_sqlite_allow_unregistered_virtual_module) | Compare an unregistered module's storage |
 | [`PTAH_ALLOW_TABLE_REBUILD`](#ptah_allow_table_rebuild) | Plan a change the target cannot make in place as a table rebuild |
+| [`PTAH_RECREATE_MOVED_TABLES`](#ptah_recreate_moved_tables) | Drop a table and create one of the same name in another schema |
 | [`PTAH_SKIP_CHECK_SCAN`](#ptah_skip_check_scan) | Add a ClickHouse `CHECK` without scanning the rows the table holds |
 | [`PTAH_ALLOW_VALUE_ROUNDING`](#ptah_allow_value_rounding) | Give a column a type that rounds or cuts its values without reading the stored values, in a plan, apply or rollback |
 | [`PTAH_ALLOW_SERVER_CLEAN`](#ptah_allow_server_clean) | Clean a whole MySQL or MariaDB server |
@@ -213,6 +214,28 @@ or in an env, asks for the same on ClickHouse alone. The variable asks on its ow
 to `1` it allows a rebuild a block set to `false` refuses, and set to `0` it withdraws
 nothing a block asks for. The community CLI has no YDB or ClickHouse driver and plans
 no rebuild.
+
+## `PTAH_RECREATE_MOVED_TABLES`
+
+By default, `ptah-compat schema apply`, `schema diff`, `schema plan new` and
+`migrate diff` refuse a plan that drops a table and creates one of the same
+name in another schema, because the rows of the dropped table would be lost.
+The refusal names the statement that moves the table, such as
+`ALTER TABLE public.t SET SCHEMA app`, and names this variable. See
+[A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
+
+Set it to `1` and the plan drops the table and creates the new one. The
+variable matches the native `--recreate-moved-tables` flag, which reads no
+variable.
+
+The pinned community CLI plans the drop and the create. Measured on v1.4.0
+against PostgreSQL 19, with a database holding `public.t` and one row and a
+file that sets `SET search_path TO app` and declares `t`: `schema apply
+--auto-approve` planned `CREATE SCHEMA "app"`, `CREATE TABLE "app"."t"` and
+`DROP TABLE "public"."t"`, exit `0`, and the row was gone.
+`PTAH_ATLAS_STRICT_COMPAT=1` plans what that CLI plans, whatever this variable
+says: strict mode is the policy of reference and conformance runs, which
+compare plans on disposable databases.
 
 ## `PTAH_SKIP_CHECK_SCAN`
 

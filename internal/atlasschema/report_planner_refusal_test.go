@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/planrefusal"
+	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -56,6 +57,11 @@ func plannerRefusals() []struct {
 			name: "values a type change would round",
 			err:  &planrefusal.RoundedValuesError{Columns: rounded, Err: cause},
 			want: &atlasschema.Refusal{Code: atlasschema.RefusalRoundedValues, RoundedColumns: rounded},
+		},
+		{
+			name: "a table moved to another schema",
+			err:  fmt.Errorf("generate schema apply operations: %w", fmt.Errorf("%w: the plan drops table public.t", planner.ErrMovedTable)),
+			want: &atlasschema.Refusal{Code: atlasschema.RefusalMovedTable},
 		},
 		{
 			name: "a declaration the comparison refused",

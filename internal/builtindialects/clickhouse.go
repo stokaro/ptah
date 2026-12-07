@@ -66,7 +66,12 @@ func clickHouse() descriptor.Dialect {
 		URLValuedParameters: []string{"http_proxy"},
 
 		// A read reaches the database the URL names, and no URL names more.
-		Schemas: descriptor.Schemas{ConnectedDatabaseOnly: true},
+		Schemas: descriptor.Schemas{
+			ConnectedDatabaseOnly: true,
+			// Measured on ClickHouse 26.11: a MergeTree table keeps its row
+			// in the database it moves to.
+			MoveTable: "RENAME TABLE {table} TO {schema}.{name}",
+		},
 
 		// ClickHouse runs DELETE, but a plain UPDATE answers `Lightweight
 		// updates are not supported. Lightweight updates are supported only
