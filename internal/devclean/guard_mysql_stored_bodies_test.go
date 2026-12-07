@@ -29,6 +29,8 @@ var storedBodiesRead = []struct {
 	{name: "trigger named in the dev database", statement: "CREATE TRIGGER dev.items_ai AFTER INSERT ON dev.items FOR EACH ROW INSERT INTO dev.audit VALUES (NEW.id)"},
 	{name: "trigger ordered after another", statement: "CREATE TRIGGER items_ai2 AFTER INSERT ON items FOR EACH ROW FOLLOWS items_ai INSERT INTO audit VALUES (NEW.id)"},
 	{name: "trigger MariaDB replaces", statement: "CREATE OR REPLACE TRIGGER items_ai AFTER INSERT ON items FOR EACH ROW INSERT INTO audit VALUES (NEW.id)"},
+	{name: "trigger created if it does not exist", statement: "CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items FOR EACH ROW SET @last = NEW.id"},
+	{name: "function created if it does not exist", statement: "CREATE FUNCTION IF NOT EXISTS one() RETURNS INT DETERMINISTIC RETURN 1"},
 	{name: "trigger that reads another database", statement: "CREATE TRIGGER items_bi BEFORE INSERT ON items FOR EACH ROW SET NEW.n = (SELECT COUNT(*) FROM archive.t)"},
 	{name: "trigger that writes a column named language", statement: "CREATE TRIGGER items_ai AFTER INSERT ON items FOR EACH ROW " +
 		"INSERT INTO audit (id, language) VALUES (NEW.id, NEW.language)"},
@@ -115,6 +117,10 @@ var storedBodiesRefused = []struct {
 		refused: "CREATE executable stored body with global or persistent SET"},
 	{name: "function that ends a session", statement: "CREATE FUNCTION stop() RETURNS INT NO SQL BEGIN KILL 1; RETURN 1; END",
 		refused: "CREATE executable stored body with KILL"},
+	{name: "trigger created if it does not exist on a table of another database", statement: "CREATE TRIGGER IF NOT EXISTS items_ai " +
+		"AFTER INSERT ON archive.items FOR EACH ROW SET @last = NEW.id", refused: `CREATE executable stored body with cross-database target "archive.items"`},
+	{name: "function created if it does not exist in another database", statement: "CREATE FUNCTION IF NOT EXISTS archive.one() RETURNS INT DETERMINISTIC RETURN 1",
+		refused: `CREATE executable stored body with cross-database target "archive.one"`},
 	{name: "trigger that creates an object the guard cannot read", statement: "CREATE TRIGGER items_ai AFTER INSERT ON items FOR EACH ROW " +
 		"CREATE LIBRARY lib LANGUAGE JAVASCRIPT AS 'export function f() {}'",
 		refused: "CREATE executable stored body with CREATE statement whose object kind cannot be read"},
