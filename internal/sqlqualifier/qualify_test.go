@@ -225,20 +225,31 @@ func TestQualifiedPathNames_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			got := sqlqualifier.QualifiedPathNames(test.expression, "postgres", "app", isWritten("f"), isWritten("mood", `"Mood"`))
+			got := sqlqualifier.QualifiedPathNames(test.expression, "postgres", inSchema("app", "f"), inSchema("app", "mood", `"Mood"`))
 			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }
 
 // TestQualifiedPathNames_KeepsAnExpressionWithNoQualifier pins that an empty
-// qualifier keeps the expression as declared.
+// schema keeps the name as declared.
 func TestQualifiedPathNames_KeepsAnExpressionWithNoQualifier(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(sqlqualifier.QualifiedPathNames("f(1)", "postgres", "", isWritten("f"), nil), qt.Equals, "f(1)")
+	c.Assert(sqlqualifier.QualifiedPathNames("f(1)", "postgres", inSchema("", "f"), nil), qt.Equals, "f(1)")
 }
 
-// isWritten reports the names written as one of names.
-func isWritten(names ...string) func(string) bool {
-	return func(written string) bool { return slices.Contains(names, written) }
+// TestQualifiedPathNames_EachNameInItsSchema pins that each name takes the
+// schema its callback answers, as after a search path of several schemas
+// where the names are found in different schemas of it.
+func TestQualifiedPathNames_EachNameInItsSchema(t *testing.T) {
+	c := qt.New(t)
+	function := func(written string) string { return map[string]string{"f": "app", "g": "public"}[written] }
+	got := sqlqualifier.QualifiedPathNames("f(g(1))::mood + h(2)", "postgres", function, inSchema("public", "mood"))
+	c.Assert(got, qt.Equals, "app.f(public.g(1))::public.mood + h(2)")
+}
+
+// inSchema answers schema for each of names, as the expression writes it, and
+// empty for any other name.
+func inSchema(schema string, names ...string) func(string) string {
+	return func(written string) string { return map[bool]string{true: schema}[slices.Contains(names, written)] }
 }

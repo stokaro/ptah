@@ -350,3 +350,69 @@ func TestSQL_ChangesFailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestSQL_AnExtensionAfterASearchPath_HappyPath pins the CREATE EXTENSION a
+// search path leaves as written: one that names its schema, one after no
+// path or after the default path, and one on CockroachDB, which installs an
+// extension in no schema.
+func TestSQL_AnExtensionAfterASearchPath_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, dialect, sql, wantSchema string
+	}{
+		{name: "WITH SCHEMA after a path", dialect: platform.Postgres,
+			sql: "CREATE SCHEMA app;\nSET search_path TO app;\nCREATE EXTENSION citext WITH SCHEMA app;", wantSchema: "app"},
+		{name: "SCHEMA after a path of two schemas", dialect: platform.Postgres,
+			sql: "SET search_path TO app, public;\nCREATE EXTENSION citext SCHEMA public;", wantSchema: "public"},
+		{name: "no path", dialect: platform.Postgres, sql: "CREATE EXTENSION citext;"},
+		{name: "the default path", dialect: platform.Postgres, sql: "SET search_path TO \"$user\", public;\nCREATE EXTENSION citext;"},
+		{name: "a path set to its default", dialect: platform.Postgres,
+			sql: "SET search_path TO app;\nSET search_path TO DEFAULT;\nCREATE EXTENSION citext;"},
+		{name: "a path reset", dialect: platform.YugabyteDB, sql: "SET search_path TO app;\nRESET search_path;\nCREATE EXTENSION citext;"},
+		{name: "CockroachDB", dialect: platform.CockroachDB, sql: "SET search_path TO app;\nCREATE EXTENSION \"uuid-ossp\";"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, _, err := readSQL(c, test.dialect, test.sql)
+
+			c.Assert(err, qt.IsNil)
+			extensions := ownedExtensions(c, db)
+			c.Assert(extensions, qt.HasLen, 1)
+			for _, extension := range extensions {
+				c.Assert(extension.Schema, qt.Equals, test.wantSchema)
+			}
+		})
+	}
+}
+
+// TestSQL_AnExtensionAfterASearchPath_FailurePath pins the refusal of CREATE
+// EXTENSION without a schema after a path that names one, which says which
+// clause to add.
+func TestSQL_AnExtensionAfterASearchPath_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, dialect, sql, wantErr string
+	}{
+		{name: "a path of one schema", dialect: platform.Postgres, sql: "CREATE SCHEMA app;\nSET search_path TO app;\nCREATE EXTENSION citext;",
+			wantErr: `line 3, column 1: unsupported feature: CREATE EXTENSION citext names no schema after a search path that selects app; ` +
+				`the server installs the extension there, and the reader cannot follow the types and functions it creates; add WITH SCHEMA app`},
+		{name: "YugabyteDB", dialect: platform.YugabyteDB, sql: "SET search_path = \"App\";\nCREATE EXTENSION IF NOT EXISTS citext VERSION '1.6';",
+			wantErr: `line 2, column 1: unsupported feature: CREATE EXTENSION citext names no schema after a search path that selects "App";.* add WITH SCHEMA "App"`},
+		{name: "a path of two schemas", dialect: platform.Postgres, sql: "SET search_path TO app, public;\nCREATE EXTENSION citext;",
+			wantErr: `line 2, column 1: unsupported feature: CREATE EXTENSION citext names no schema after a search path the reader does not follow; ` +
+				`the server installs the extension in the first schema of the path that exists, .* add WITH SCHEMA <schema>`},
+		{name: "the empty path", dialect: platform.Postgres, sql: "SELECT pg_catalog.set_config('search_path', '', false);\nCREATE EXTENSION citext;",
+			wantErr: `line 2, column 1: unsupported feature: CREATE EXTENSION citext names no schema after a search path the reader does not follow;.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, _, err := readSQL(c, test.dialect, test.sql)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(db.FeatureObjects.Len(), qt.Equals, 0)
+		})
+	}
+}

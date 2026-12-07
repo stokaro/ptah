@@ -21,7 +21,7 @@ func ownedTypeFixture() schemamodel.Database {
 	}
 	db.FeatureObjects = must.Must(schemaext.NewObjects(
 		object(pgtype.DomainKind, "app", "email", &pgtype.DesiredDomain{BaseType: "text", NotNull: true, DefaultExpr: "lower('X')",
-			Check: "VALUE <> ''", Comment: "mail", StructName: "Email"}),
+			Check: "VALUE <> ''", CheckName: "email_filled", Comment: "mail", StructName: "Email"}),
 		object(pgtype.DomainKind, "app", "code", &pgtype.DesiredDomain{BaseType: "integer", Default: "7"}),
 		object(pgtype.CompositeKind, "", "addr", &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text"}},
 			Comment: "address", StructName: "Address"}),

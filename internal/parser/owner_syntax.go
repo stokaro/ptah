@@ -200,6 +200,13 @@ func (p *Parser) claimOwnerSyntax(site sqlext.Site, subject string, apply func(s
 // schema [Parser.onPath] puts in front of a name of one part, or the refusal
 // it answers for one.
 func (p *Parser) ownerSelection() sqlext.Selection {
+	if p.path != nil {
+		selection := sqlext.Selection{Refusal: p.unfollowed}
+		if created, exists := p.creationSchema(); exists {
+			selection.Created = created
+		}
+		return selection
+	}
 	if p.unfollowed != nil {
 		return sqlext.Selection{Refusal: p.unfollowed}
 	}

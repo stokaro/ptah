@@ -3370,6 +3370,11 @@ gate. Reconciliation is deliberately conservative:
   can drop it, and a changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`.
   A declaration that leaves either out does not remove the one the database
   holds.
+- A SQL file's `CONSTRAINT <name> CHECK`, as `pg_dump` writes it, keeps the
+  name: the creation writes it, and another name in the catalog plans the
+  drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check` is
+  the name the server assigns and reads as none. HCL and Go annotations have
+  no spelling for the name, so converting such a domain to either is refused.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
   PostgreSQL refuses the drop while a column uses the domain. A domain's

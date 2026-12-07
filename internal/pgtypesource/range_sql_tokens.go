@@ -1,6 +1,7 @@
 package pgtypesource
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -104,13 +105,28 @@ func (t *rangeTokens) name(label string) (string, error) {
 	}
 }
 
-// reference reads the name a statement gives a type or a domain. A name of
+// reference reads the name a statement finds a type or a domain by. A name of
 // one part names one in the schema the document selected before the
 // statement, and is refused after a selection the reader cannot follow.
+func (t *rangeTokens) reference() (objectidentity.ID, error) {
+	return t.referenceCreatedIn("")
+}
+
+// createdReference reads the name a statement gives the type or the domain it
+// creates: [rangeTokens.reference], where after a search path of several
+// schemas a name of one part takes the schema the server creates it in
+// ([sqlext.Selection.Created]).
 //
 // Measured on PostgreSQL 19 with psql: after `SET search_path TO app`,
-// `CREATE DOMAIN d AS int` creates app.d.
-func (t *rangeTokens) reference() (objectidentity.ID, error) {
+// `CREATE DOMAIN d AS int` creates app.d, and after `CREATE SCHEMA app; SET
+// search_path TO app, public` it creates app.d too.
+func (t *rangeTokens) createdReference() (objectidentity.ID, error) {
+	return t.referenceCreatedIn(t.selection.Created)
+}
+
+// referenceCreatedIn reads a type's name, a name of one part taking created
+// where it is set, and the selection otherwise.
+func (t *rangeTokens) referenceCreatedIn(created string) (objectidentity.ID, error) {
 	start := t.offset + t.current().Start
 	first, err := t.name("range type name")
 	if err != nil {
@@ -125,11 +141,12 @@ func (t *rangeTokens) reference() (objectidentity.ID, error) {
 		}
 		schema = first
 	}
-	if schema == "" && t.selection.Refusal != nil {
+	selected := cmp.Or(created, t.selection.Written)
+	if schema == "" && created == "" && t.selection.Refusal != nil {
 		return objectidentity.ID{}, ptaherr.At(start, t.selection.Refusal)
 	}
-	if schema == "" && t.selection.Written != "" {
-		if schema, err = newRangeTokens(t.target, sqlext.Claim{Text: t.selection.Written, Offset: start}).name("selected schema"); err != nil {
+	if schema == "" && selected != "" {
+		if schema, err = newRangeTokens(t.target, sqlext.Claim{Text: selected, Offset: start}).name("selected schema"); err != nil {
 			return objectidentity.ID{}, err
 		}
 	}

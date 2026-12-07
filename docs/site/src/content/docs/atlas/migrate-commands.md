@@ -2159,12 +2159,16 @@ also follow the community binary's report:
   unique constraint takes, print nothing, because the community binary prints no
   `PG101` or `PG105`. The default surface reports both.
 
-Two shapes keep Ptah's message under the strict code: one statement that sets
-several columns `NOT NULL`, which the community binary reports once per column,
-and a unique constraint added without a name, which the community binary names
-as the server does (`t_d_key`). `MF101` and `MF104` are warnings on both
-surfaces, and `data_depend { error = true }` and `-- atlas:nolint data_depend`
-reach both.
+One statement that sets several columns `NOT NULL` prints one `MF104` warning
+per column, in the order of the table's columns, as the community binary does;
+the default surface reports the statement once. A unique constraint or a unique
+index added without a name prints the name the server gives it, `t_d_key` for
+`ADD UNIQUE (d)` and `t_d_idx` for `CREATE UNIQUE INDEX ON t (d)`, numbered past
+an index or a table that holds the name before the version runs. Where one
+statement adds several unique keys, the community binary prints them in the
+order of their names, and Ptah in the order the statement writes them. `MF101`
+and `MF104` are warnings on both surfaces, and `data_depend { error = true }`
+and `-- atlas:nolint data_depend` reach both.
 
 Both flags in that example are required, and they are **two separate
 requirements** with two separate refusals, each matching the pinned Atlas

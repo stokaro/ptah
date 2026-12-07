@@ -89,7 +89,7 @@ func (t *rangeTokens) create() (sqlext.Value, error) {
 	if err := t.words("CREATE", "TYPE"); err != nil {
 		return sqlext.Value{}, err
 	}
-	ref, err := t.reference()
+	ref, err := t.createdReference()
 	if err != nil {
 		return sqlext.Value{}, err
 	}

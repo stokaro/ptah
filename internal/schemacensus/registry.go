@@ -180,6 +180,7 @@ var registry = []Entry{
 	{Field: "pgtype.DesiredComposite.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the type's schema and name are its identity"},
 	{Field: "pgtype.DesiredDomain.BaseType", Disposition: DDL},
 	{Field: "pgtype.DesiredDomain.Check", Disposition: DDL},
+	{Field: "pgtype.DesiredDomain.CheckName", Disposition: DDL},
 	{Field: "pgtype.DesiredDomain.Comment", Disposition: DDL},
 	{Field: "pgtype.DesiredDomain.Default", Disposition: DDL},
 	{Field: "pgtype.DesiredDomain.DefaultExpr", Disposition: DDL},

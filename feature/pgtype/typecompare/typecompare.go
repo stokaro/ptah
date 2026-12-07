@@ -197,8 +197,8 @@ func difference(caps capability.Capabilities, pair pair) schemaext.ChangeValue {
 }
 
 // domainDifferences compares a domain's base type, its NOT NULL, its CHECK
-// and its default in the server's spelling where the comparison has it, and
-// its comment, sorted.
+// and its default in the server's spelling where the comparison has it, the
+// CHECK's name where the declaration gives one, and its comment, sorted.
 //
 // The comparison is deliberately one-directional: a declaration that states
 // no CHECK and no default is not read as a request to remove the ones the
@@ -212,10 +212,13 @@ func domainDifferences(caps capability.Capabilities, declared *pgtype.DesiredDom
 	if declared.NotNull != held.NotNull {
 		differs = append(differs, pgtype.DiffNotNull)
 	}
+	switch normalized := declared.Normalized; {
+	case declared.CheckName != "" && len(held.Checks) > 0 && !checkNamed(declared.CheckName, held):
+		differs = append(differs, pgtype.DiffCheck)
+	case normalized != nil && normalized.Check != "" && !checkMatches(normalized.Check, held):
+		differs = append(differs, pgtype.DiffCheck)
+	}
 	if normalized := declared.Normalized; normalized != nil {
-		if normalized.Check != "" && !checkMatches(normalized.Check, held) {
-			differs = append(differs, pgtype.DiffCheck)
-		}
 		if normalized.Default != "" && normalized.Default != held.Default {
 			differs = append(differs, pgtype.DiffDefault)
 		}
@@ -223,6 +226,13 @@ func domainDifferences(caps capability.Capabilities, declared *pgtype.DesiredDom
 	differs = commentDifference(differs, caps, capability.DomainComments, declared.Comment, held.Comment)
 	slices.Sort(differs)
 	return differs
+}
+
+// checkNamed reports whether the catalog holds exactly one CHECK, under the
+// name the declaration gives it. A read that could not enumerate the
+// constraints names none, and the caller compares no name then.
+func checkNamed(name string, held *pgtype.ObservedDomain) bool {
+	return len(held.Checks) == 1 && held.Checks[0].Name == name
 }
 
 // checkMatches reports whether the catalog enforces exactly the declared
