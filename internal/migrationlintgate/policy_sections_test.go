@@ -39,7 +39,7 @@ func TestAnalyze_PolicySectionsReachTheGate(t *testing.T) {
 		{name: "gated on both families", policy: "dialect: postgres\n" + sections + "gate:\n  rules: [naming, complexity]\n",
 			want: []string{"naming/table-name", "complexity/control-flow"}},
 		{name: "control: gated on neither", policy: "dialect: postgres\n" + sections,
-			want: []string{}},
+			want: make([]string, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

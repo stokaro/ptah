@@ -63,7 +63,7 @@ func TestMigrationsLintRoutineComplexityE2E(t *testing.T) {
 			policy:   "dialect: postgres\ncomplexity:\n  control-flow: 2\nrules:\n  complexity/control-flow:\n    severity: error\n",
 			wantExit: 1, wantStdout: []string{fmt.Sprintf(grew, "error"), unmeasured}, wantAbsent: []string{"function h"}},
 		{name: "control: no complexity section", policy: "dialect: postgres\n",
-			wantExit: 0, wantStdout: []string{}, wantAbsent: []string{"complexity/", "coverage/unmeasured-routine"}},
+			wantExit: 0, wantStdout: make([]string, 0), wantAbsent: []string{"complexity/", "coverage/unmeasured-routine"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -97,8 +97,8 @@ func TestCompatMigrateLintRoutineComplexityE2E(t *testing.T) {
 		wantStdout []string
 		wantAbsent []string
 	}{
-		{name: "the default surface", env: environmentWithoutPtahVariables(), wantStdout: []string{finding}, wantAbsent: []string{}},
-		{name: "the strict CE policy", env: strictEnvironment(), wantStdout: []string{}, wantAbsent: []string{"complexity/"}},
+		{name: "the default surface", env: environmentWithoutPtahVariables(), wantStdout: []string{finding}, wantAbsent: make([]string, 0)},
+		{name: "the strict CE policy", env: strictEnvironment(), wantStdout: make([]string, 0), wantAbsent: []string{"complexity/"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

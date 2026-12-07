@@ -76,15 +76,15 @@ func TestAnalyzeFS_ComplexityComparesWithThePreviousDefinition(t *testing.T) {
 		fsys fstest.MapFS
 		want []string
 	}{
-		{name: "a new routine at the limit", fsys: versions(plpgsql("", oneCondition)), want: []string{}},
+		{name: "a new routine at the limit", fsys: versions(plpgsql("", oneCondition)), want: make([]string, 0)},
 		{name: "a new routine one above the limit", fsys: versions(plpgsql("", twoConditions)), want: []string{
 			"1_v.sql:1 complexity/control-flow: function f has control-flow complexity 3, above the limit of 2; no earlier migration defines the routine",
 		}},
 		{name: "an increased violation", fsys: versions(plpgsql("", twoConditions), plpgsql("", threeConditions)), want: []string{
 			"2_v.sql:1 complexity/control-flow: function f has control-flow complexity 4, above the limit of 2; its previous definition in 1_v.sql had 3",
 		}},
-		{name: "an unchanged violation", fsys: versions(plpgsql("", twoConditions), plpgsql("", twoConditions+"\n-- reworded")), want: []string{}},
-		{name: "a reduced violation", fsys: versions(plpgsql("", threeConditions), plpgsql("", twoConditions)), want: []string{}},
+		{name: "an unchanged violation", fsys: versions(plpgsql("", twoConditions), plpgsql("", twoConditions+"\n-- reworded")), want: make([]string, 0)},
+		{name: "a reduced violation", fsys: versions(plpgsql("", threeConditions), plpgsql("", twoConditions)), want: make([]string, 0)},
 		{name: "a routine that grew from under the limit to over it", fsys: versions(plpgsql("", oneCondition), plpgsql("", twoConditions)), want: []string{
 			"2_v.sql:1 complexity/control-flow: function f has control-flow complexity 3, above the limit of 2; its previous definition in 1_v.sql had 2",
 		}},
@@ -119,11 +119,11 @@ func TestAnalyzeFS_ComplexityMeasures(t *testing.T) {
 		{name: "IF and LOOP in a comment and in a string are not control flow",
 			sql:    plpgsql("", "-- IF a THEN LOOP\n/* ELSIF b THEN */\nRAISE NOTICE 'IF a THEN LOOP END LOOP; END IF';\nRETURN 0;"),
 			limits: lint.ComplexityConfig{ControlFlow: new(1), NestingDepth: new(0)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 		{name: "a dynamic statement's text is not control flow",
 			sql:    plpgsql("", "EXECUTE 'DO $x$ BEGIN IF a THEN LOOP EXIT; END LOOP; END IF; END $x$';\nRETURN 0;"),
 			limits: lint.ComplexityConfig{ControlFlow: new(1), NestingDepth: new(0)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 		{name: "a loop inside an IF inside a loop",
 			sql:    plpgsql("", "LOOP\n  IF a THEN\n    WHILE b LOOP\n      PERFORM 1;\n    END LOOP;\n  END IF;\n  EXIT;\nEND LOOP;\nRETURN 0;"),
 			limits: lint.ComplexityConfig{NestingDepth: new(2)},
@@ -133,7 +133,7 @@ func TestAnalyzeFS_ComplexityMeasures(t *testing.T) {
 		{name: "a nested block adds no depth",
 			sql:    plpgsql("", "BEGIN\n  BEGIN\n    IF a THEN\n      PERFORM 1;\n    END IF;\n  END;\nEND;\nRETURN 0;"),
 			limits: lint.ComplexityConfig{NestingDepth: new(1)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 		{name: "statements count wherever they are nested",
 			sql:    plpgsql("", "PERFORM 1;\nIF a THEN\n  PERFORM 2;\n  PERFORM 3;\nEND IF;\nRETURN 0;"),
 			limits: lint.ComplexityConfig{StatementCount: new(4)},
@@ -143,7 +143,7 @@ func TestAnalyzeFS_ComplexityMeasures(t *testing.T) {
 		{name: "statements at the limit",
 			sql:    plpgsql("", "PERFORM 1;\nIF a THEN\n  PERFORM 2;\n  PERFORM 3;\nEND IF;\nRETURN 0;"),
 			limits: lint.ComplexityConfig{StatementCount: new(5)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 		{name: "parameters, a comma inside a type modifier separating none",
 			sql:    plpgsql("a int, b numeric(10, 2), c text", "RETURN 0;"),
 			limits: lint.ComplexityConfig{ParameterCount: new(2)},
@@ -153,11 +153,11 @@ func TestAnalyzeFS_ComplexityMeasures(t *testing.T) {
 		{name: "parameters at the limit",
 			sql:    plpgsql("a int, b numeric(10, 2), c text", "RETURN 0;"),
 			limits: lint.ComplexityConfig{ParameterCount: new(3)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 		{name: "a measure without a limit is not checked",
 			sql:    plpgsql("a int, b int, c int", threeConditions),
 			limits: lint.ComplexityConfig{StatementCount: new(100)},
-			want:   []string{}},
+			want:   make([]string, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -210,7 +210,7 @@ func TestAnalyzeFS_ComplexityReportsWhatItCannotMeasure(t *testing.T) {
 			}},
 		{name: "a PostgreSQL trigger runs a function", dialect: "postgres",
 			sql:  "CREATE TRIGGER audit BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();\n",
-			want: []string{}},
+			want: make([]string, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -230,8 +230,8 @@ func TestAnalyzeFS_WithoutComplexityLimitsNothingIsReported(t *testing.T) {
 			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{DirFormat: migrationfile.DirFormatAtlas, Dialect: dialect})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(complexityFindings(analysis.Findings()), qt.DeepEquals, []string{})
-			c.Assert(complexityUnmet(analysis.UnmetInputs()), qt.DeepEquals, []string{})
+			c.Assert(complexityFindings(analysis.Findings()), qt.DeepEquals, make([]string, 0))
+			c.Assert(complexityUnmet(analysis.UnmetInputs()), qt.DeepEquals, make([]string, 0))
 		})
 	}
 }
@@ -248,7 +248,7 @@ func TestAnalyzeFS_ComplexityWithoutADialectIsUnmet(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(complexityFindings(analysis.Findings()), qt.DeepEquals, []string{})
+	c.Assert(complexityFindings(analysis.Findings()), qt.DeepEquals, make([]string, 0))
 	c.Assert(complexityUnmet(analysis.UnmetInputs()), qt.DeepEquals, []string{
 		"complexity/control-flow", "complexity/nesting-depth", "complexity/statement-count", "complexity/parameter-count", "coverage/unmeasured-routine",
 	})
@@ -279,13 +279,18 @@ func TestAnalyzeFS_ComplexitySeverityFollowsThePolicy(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(ruleSeverities(findings, "complexity/control-flow"), qt.DeepEquals, []lint.Severity{lint.SeverityError})
+}
+
+// ruleSeverities lists the severities of a rule's findings, in order.
+func ruleSeverities(findings []lint.Finding, rule string) []lint.Severity {
 	severities := make([]lint.Severity, 0)
 	for _, finding := range findings {
-		if finding.Rule == "complexity/control-flow" {
+		if finding.Rule == rule {
 			severities = append(severities, finding.Severity)
 		}
 	}
-	c.Assert(severities, qt.DeepEquals, []lint.Severity{lint.SeverityError})
+	return severities
 }
 
 // A complexity section that sets no limit, or a limit below its measure's
