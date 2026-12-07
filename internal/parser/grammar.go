@@ -65,6 +65,9 @@ type targetGrammar struct {
 	// whose words tell a call from a group where the grammar refuses a tuple
 	// in a group of its own.
 	operatorPrecedence string
+	// quotedNamesKeepCase is the descriptor's Comparison.QuotedNamesKeepCase:
+	// a bare name folds to lower case and a quoted one keeps its case.
+	quotedNamesKeepCase bool
 }
 
 // targetGrammars derives each dialect's grammar once per registry. A parser is
@@ -87,6 +90,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		qualifiedCollations: described.Grammar.Columns.QualifiedCollations,
 		mysqlStrings:        described.Comparison.DoubleQuotedStrings,
 		operatorPrecedence:  described.Comparison.OperatorPrecedence,
+		quotedNamesKeepCase: described.Comparison.QuotedNamesKeepCase,
 		schemaAttributes:    described.SchemaAttributesQuery != "",
 	}
 })

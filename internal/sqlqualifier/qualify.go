@@ -61,6 +61,70 @@ func BareRelations(body, dialect string) []string {
 	return names
 }
 
+// QualifiedRoutineBodyWhere is [QualifiedViewBodyWhere] for the body of a
+// routine, which writes rows as well as reading them: the table an INSERT
+// INTO, an UPSERT INTO, a MERGE INTO or an UPDATE names by a bare name is
+// qualified too. CockroachDB binds both when it creates the routine.
+func QualifiedRoutineBodyWhere(body, dialect, database string, qualifies func(name string) bool) string {
+	if database == "" {
+		return body
+	}
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	bare := routineRelations(tokens, len(head))
+	if qualifies != nil {
+		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(Name(tokens[position])) })
+	}
+	return strings.TrimPrefix(qualify(statement, tokens, bare, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// BareRoutineRelations is [BareRelations] for the body of a routine: it also
+// answers the table an INSERT INTO, an UPSERT INTO, a MERGE INTO or an UPDATE
+// names by a bare name, in the order the body writes them.
+func BareRoutineRelations(body, dialect string) []string {
+	const head = "CREATE VIEW v AS "
+	statement := head + body
+	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	var names []string
+	for _, position := range routineRelations(tokens, len(head)) {
+		names = append(names, Name(tokens[position]))
+	}
+	return names
+}
+
+// routineRelations returns, in ascending order, the positions of the
+// relations a routine body reads by a bare name at or after start, and of the
+// tables it writes by one. A written table follows INTO after INSERT, UPSERT
+// or MERGE, or follows UPDATE and an optional ONLY. The UPDATE of FOR UPDATE
+// and of ON CONFLICT ... DO UPDATE names no table, nor does the INTO of a
+// SELECT ... INTO, which names a variable of a PL/pgSQL body.
+func routineRelations(tokens []lexer.Token, start int) []int {
+	bound := commonTableNames(tokens, start)
+	positions := bareRelations(tokens, start)
+	for i, token := range tokens {
+		if token.Start < start || i == 0 {
+			continue
+		}
+		target := -1
+		switch {
+		case sqlreach.IsKeyword(token, "INTO") && (sqlreach.IsKeyword(tokens[i-1], "INSERT") ||
+			sqlreach.IsKeyword(tokens[i-1], "UPSERT") || sqlreach.IsKeyword(tokens[i-1], "MERGE")):
+			target = i + 1
+		case sqlreach.IsKeyword(token, "UPDATE") && !sqlreach.IsKeyword(tokens[i-1], "FOR") && !sqlreach.IsKeyword(tokens[i-1], "DO"):
+			target = i + 1
+			if target < len(tokens) && sqlreach.IsKeyword(tokens[target], "ONLY") {
+				target++
+			}
+		}
+		if target > 0 && target < len(tokens) && isSchemaNameToken(tokens[target]) && bareRelation(tokens, target, bound) {
+			positions = append(positions, target)
+		}
+	}
+	slices.Sort(positions)
+	return slices.Compact(positions)
+}
+
 // bareRelations returns the positions, in ascending order, of the relations
 // tokens read by a bare name at or after start.
 func bareRelations(tokens []lexer.Token, start int) []int {
@@ -143,6 +207,64 @@ func QualifiedRoutineCalls(body, dialect, database string, routine func(name str
 		}
 	}
 	return strings.TrimPrefix(qualify(statement, tokens, calls, sqlident.Quote(dialect, database)+"."), head)
+}
+
+// QualifiedPathNames writes qualifier and a dot in front of each function an
+// expression calls by a name of one part for which function reports true,
+// and in front of each type it casts to by a name of one part for which
+// typ reports true: the type after ::, and the type after AS in CAST(... AS
+// type). Each callback receives the name as the expression writes it, quotes
+// included. A name inside a string or a comment, or written with a schema,
+// is kept, and an empty qualifier keeps the whole expression.
+//
+// PostgreSQL binds the functions and the types of a column default, a check
+// and an index expression when it creates them, along the session's search
+// path, and keeps them rather than their names; the caller says which names
+// the path's schema holds.
+func QualifiedPathNames(expression, dialect, qualifier string, function, typ func(written string) bool) string {
+	if qualifier == "" {
+		return expression
+	}
+	tokens := sqlreach.SignificantTokens(expression, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	inCast := innermostCast(tokens)
+	var positions []int
+	for i, token := range tokens {
+		castType, call := pathNameUse(tokens, i, inCast[i])
+		if castType && typ != nil && typ(token.Value) || call && function != nil && function(token.Value) {
+			positions = append(positions, i)
+		}
+	}
+	return qualify(expression, tokens, positions, qualifier+".")
+}
+
+// pathNameUse is how an expression uses a name of one part at tokens[i]: as
+// the type of a cast, after :: or after AS inside a CAST call, which inCast
+// says it is in, or as the function a call names.
+func pathNameUse(tokens []lexer.Token, i int, inCast bool) (castType, call bool) {
+	if !isSchemaNameToken(tokens[i]) || (i > 0 && tokens[i-1].MatchOperatorValue(".")) || followedBy(tokens, i, ".") {
+		return false, false
+	}
+	castType = i > 1 && tokens[i-1].MatchOperatorValue(":") && tokens[i-2].MatchOperatorValue(":") ||
+		i > 0 && sqlreach.IsKeyword(tokens[i-1], "AS") && inCast
+	call = !castType && followedBy(tokens, i, "(") && (i == 0 || !namesNoCall(tokens[i-1]))
+	return castType, call
+}
+
+// innermostCast reports for each token whether the innermost parenthesis open
+// at it is the one a CAST or a TRY_CAST call opens.
+func innermostCast(tokens []lexer.Token) []bool {
+	inCast := make([]bool, len(tokens))
+	var open []bool
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			open = append(open, i > 0 && (sqlreach.IsKeyword(tokens[i-1], "CAST") || sqlreach.IsKeyword(tokens[i-1], "TRY_CAST")))
+		case token.MatchOperatorValue(")"):
+			open = open[:max(len(open)-1, 0)]
+		}
+		inCast[i] = len(open) > 0 && open[len(open)-1]
+	}
+	return inCast
 }
 
 // namesNoCall reports whether a name followed by a parenthesis is something

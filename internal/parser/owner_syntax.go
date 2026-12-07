@@ -189,10 +189,24 @@ func (p *Parser) claimOwnerSyntax(site sqlext.Site, subject string, apply func(s
 	p.ownerClaims = append(p.ownerClaims, ownerClaim{
 		match: sqlext.Match{Candidate: candidate, Claim: sqlext.Claim{
 			Pattern: candidate.Pattern.Name, Site: site, Subject: subject, Text: text, Offset: start,
+			Selection: p.ownerSelection(),
 		}},
 		apply: apply,
 	})
 	return true
+}
+
+// ownerSelection is the schema selection an owner's span stands after: the
+// schema [Parser.onPath] puts in front of a name of one part, or the refusal
+// it answers for one.
+func (p *Parser) ownerSelection() sqlext.Selection {
+	if p.unfollowed != nil {
+		return sqlext.Selection{Refusal: p.unfollowed}
+	}
+	if p.usedDatabase == "" {
+		return sqlext.Selection{}
+	}
+	return sqlext.Selection{Written: p.usedDatabase}
 }
 
 // ownerSpan consumes the span a pattern claimed and returns its source text

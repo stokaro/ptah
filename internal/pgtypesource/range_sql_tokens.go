@@ -17,16 +17,17 @@ import (
 // rangeTokens reads one claimed statement with the target's lexical rules.
 // Expressions keep their source text; names keep the spelling the server sees.
 type rangeTokens struct {
-	target  string
-	text    string
-	offset  int
-	options lexer.Options
-	tokens  []lexer.Token
-	pos     int
+	target    string
+	text      string
+	offset    int
+	selection sqlext.Selection
+	options   lexer.Options
+	tokens    []lexer.Token
+	pos       int
 }
 
 func newRangeTokens(target string, claim sqlext.Claim) *rangeTokens {
-	t := &rangeTokens{target: platform.NormalizeDialect(target), text: claim.Text, offset: claim.Offset}
+	t := &rangeTokens{target: platform.NormalizeDialect(target), text: claim.Text, offset: claim.Offset, selection: claim.Selection}
 	if t.target != "" {
 		t.options = dialectlexer.Options(t.target)
 	}
@@ -103,7 +104,14 @@ func (t *rangeTokens) name(label string) (string, error) {
 	}
 }
 
+// reference reads the name a statement gives a type or a domain. A name of
+// one part names one in the schema the document selected before the
+// statement, and is refused after a selection the reader cannot follow.
+//
+// Measured on PostgreSQL 19 with psql: after `SET search_path TO app`,
+// `CREATE DOMAIN d AS int` creates app.d.
 func (t *rangeTokens) reference() (objectidentity.ID, error) {
+	start := t.offset + t.current().Start
 	first, err := t.name("range type name")
 	if err != nil {
 		return objectidentity.ID{}, err
@@ -116,6 +124,14 @@ func (t *rangeTokens) reference() (objectidentity.ID, error) {
 			return objectidentity.ID{}, err
 		}
 		schema = first
+	}
+	if schema == "" && t.selection.Refusal != nil {
+		return objectidentity.ID{}, ptaherr.At(start, t.selection.Refusal)
+	}
+	if schema == "" && t.selection.Written != "" {
+		if schema, err = newRangeTokens(t.target, sqlext.Claim{Text: t.selection.Written, Offset: start}).name("selected schema"); err != nil {
+			return objectidentity.ID{}, err
+		}
 	}
 	return pgtype.Ref(pgtype.RangeKind, schema, name), nil
 }

@@ -56,7 +56,7 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 		{
 			name:      "an enum type",
 			document:  "SET search_path TO a;\nCREATE TYPE mood AS ENUM ('x');\nCREATE TABLE t (m mood);\n",
-			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m mood);\n",
+			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m a.mood);\n",
 		},
 		{
 			name: "grants on a table, a sequence and a routine, and on the schema",
@@ -231,6 +231,124 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_SearchPath_PostgresFamily_HappyPath reads a CockroachDB and a
+// YugabyteDB document that sets the search path as the document that writes
+// each name with its schema. Measured on CockroachDB v26.4.2 and YugabyteDB
+// 2026.1.2.0: after `SET search_path TO app`, CREATE TABLE t, CREATE VIEW v
+// and a REFERENCES t clause create and find app.t, app.v and app.t.
+// CockroachDB also keeps the body of a routine with app. in front of each
+// table it reads or writes, in SQL and in PL/pgSQL; YugabyteDB keeps a
+// PL/pgSQL body as written, as PostgreSQL does.
+func TestRead_SearchPath_PostgresFamily_HappyPath(t *testing.T) {
+	rows := []struct {
+		name      string
+		dialect   string
+		document  string
+		qualified string
+	}{
+		{
+			name: "CockroachDB tables, a key and a view", dialect: platform.CockroachDB,
+			document: "SET search_path TO a;\nCREATE TABLE t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE u (id int PRIMARY KEY, t_id int REFERENCES t (id));\nCREATE VIEW v AS SELECT id FROM t;\n",
+			qualified: "CREATE TABLE a.t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE a.u (id int PRIMARY KEY, t_id int REFERENCES a.t (id));\nCREATE VIEW a.v AS SELECT id FROM \"a\".t;\n",
+		},
+		{
+			name: "YugabyteDB tables, a key and a view", dialect: platform.YugabyteDB,
+			document: "SET search_path TO a;\nCREATE TABLE t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE u (id int PRIMARY KEY, t_id int REFERENCES t (id));\nCREATE VIEW v AS SELECT id FROM t;\n",
+			qualified: "CREATE TABLE a.t (id int PRIMARY KEY);\n" +
+				"CREATE TABLE a.u (id int PRIMARY KEY, t_id int REFERENCES a.t (id));\nCREATE VIEW a.v AS SELECT id FROM \"a\".t;\n",
+		},
+		{
+			name: "a CockroachDB SQL function that reads a table", dialect: platform.CockroachDB,
+			document: "SET search_path TO a;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION g() RETURNS INT LANGUAGE SQL AS $$ SELECT count(*) FROM t2 $$;\n",
+			qualified: "CREATE TABLE a.t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION a.g() RETURNS INT LANGUAGE SQL AS $$ SELECT count(*) FROM \"a\".t2 $$;\n",
+		},
+		{
+			name: "a CockroachDB procedure that writes a table", dialect: platform.CockroachDB,
+			document: "SET search_path TO a;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+				"CREATE PROCEDURE pr() LANGUAGE SQL AS $$ INSERT INTO t2 VALUES (3) $$;\n",
+			qualified: "CREATE TABLE a.t2 (id int PRIMARY KEY);\n" +
+				"CREATE PROCEDURE a.pr() LANGUAGE SQL AS $$ INSERT INTO \"a\".t2 VALUES (3) $$;\n",
+		},
+		{
+			name: "a CockroachDB PL/pgSQL function", dialect: platform.CockroachDB,
+			document: "SET search_path TO a;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION k() RETURNS INT LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM t2); END $$;\n",
+			qualified: "CREATE TABLE a.t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION a.k() RETURNS INT LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM \"a\".t2); END $$;\n",
+		},
+		{
+			name: "a YugabyteDB PL/pgSQL function", dialect: platform.YugabyteDB,
+			document: "SET search_path TO a;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION k() RETURNS INT LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM t2); END $$;\n",
+			qualified: "CREATE TABLE a.t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION a.k() RETURNS INT LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT count(*) FROM t2); END $$;\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(row.qualified), row.dialect)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(row.document), row.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// TestRead_SearchPath_PostgresFamily_FailurePath refuses a name of one part
+// where the server refuses it or reads it along another path. Measured on
+// CockroachDB v26.4.2: after a SET search_path to the empty string, CREATE
+// TABLE fails with 42602; on YugabyteDB 2026.1.2.0 it fails with "no schema
+// has been selected to create in". A YugabyteDB LANGUAGE sql body is checked along the path
+// and read along the caller's, as PostgreSQL's is.
+func TestRead_SearchPath_PostgresFamily_FailurePath(t *testing.T) {
+	rows := []struct {
+		name     string
+		dialect  string
+		document string
+		wantErr  string
+	}{
+		{
+			name: "a CockroachDB empty path", dialect: platform.CockroachDB,
+			document: "SET search_path = '';\nCREATE TABLE t (id int PRIMARY KEY);\n",
+			wantErr:  `(?s).*SET search_path = '' selects no schema.*`,
+		},
+		{
+			name: "a YugabyteDB empty path", dialect: platform.YugabyteDB,
+			document: "SET search_path = '';\nCREATE TABLE t (id int PRIMARY KEY);\n",
+			wantErr:  `(?s).*SET search_path = '' selects no schema.*`,
+		},
+		{
+			name: "a CockroachDB function body after a path of two schemas", dialect: platform.CockroachDB,
+			document: "SET search_path TO a, b;\nCREATE FUNCTION a.g() RETURNS INT LANGUAGE SQL AS $$ SELECT count(*) FROM t2 $$;\n",
+			wantErr:  `(?s).*SET search_path TO a, b names more than one schema.*`,
+		},
+		{
+			name: "a YugabyteDB LANGUAGE sql body", dialect: platform.YugabyteDB,
+			document: "SET search_path TO a;\nCREATE TABLE t2 (id int PRIMARY KEY);\n" +
+				"CREATE FUNCTION g() RETURNS INT LANGUAGE SQL AS $$ SELECT count(*) FROM t2 $$;\n",
+			wantErr: `(?s).*the LANGUAGE sql body of a\.g names t2 by a name of one part after the search path selected a.*`,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, _, err := sqlschema.Read([]byte(row.document), row.dialect)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(got.Tables, qt.HasLen, 0)
+		})
+	}
+}
+
 // TestRead_SearchPath_FailurePath refuses a name of one part after a search
 // path the reader cannot follow, and names the statement that set it. The
 // rows the server refuses were measured on PostgreSQL 19: an empty path
@@ -316,7 +434,12 @@ func TestRead_SearchPath_FailurePath(t *testing.T) {
 		{
 			name:     "a LANGUAGE sql body that reads the path's table by one part",
 			document: "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE FUNCTION g() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM t $$;\n",
-			wantErr:  `(?s).*the LANGUAGE sql body of a\.g reads t by a name of one part after the search path selected a.*`,
+			wantErr:  `(?s).*the LANGUAGE sql body of a\.g names t by a name of one part after the search path selected a.*`,
+		},
+		{
+			name:     "a LANGUAGE sql procedure that writes the path's table by one part",
+			document: "SET search_path TO a;\nCREATE TABLE t (id int);\nCREATE PROCEDURE pr() LANGUAGE sql AS $$ INSERT INTO t VALUES (3) $$;\n",
+			wantErr:  `(?s).*the LANGUAGE sql body of a\.pr names t by a name of one part after the search path selected a.*`,
 		},
 		{
 			name:     "a view body after a path of two schemas",

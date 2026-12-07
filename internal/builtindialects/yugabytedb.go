@@ -232,8 +232,13 @@ func yugabyteDB() descriptor.Dialect {
 				NotValid: true,
 				Match:    descriptor.Match{Clause: true},
 			},
-			Indexes:    descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
-			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true},
+			Indexes: descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
+			// Measured on YugabyteDB 2026.1.2.0: after SET search_path TO
+			// app, CREATE TABLE t, CREATE VIEW v and a REFERENCES t clause
+			// create and find app.t, app.v and app.t; after SET search_path =
+			// '' a CREATE TABLE fails with "no schema has been selected to
+			// create in".
+			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
 			Forms:      yugabyteStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:                   descriptor.RoutineQuotedBody,

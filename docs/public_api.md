@@ -3745,6 +3745,13 @@ offset, and the line and the column counted in bytes, which differ from
 `Request.Length` is that document's length. An owner that records where a span
 stands, such as a provider that sends the span over its own wire, reads those.
 
+A `Claim` also carries the `Selection` in effect where the span stands: the
+schema a `SET search_path` selected, as the document spells it, which an owner
+reads with its own case folding and unquoting and puts in front of a name of
+one part; or a `Refusal` for a selection the reader cannot follow, which the
+owner returns for such a name. An empty `Selection` leaves a name of one part
+in the target's default schema.
+
 A `TableElement` returns one of `Index`, `Objects` or `Constraint`. An
 `AlterOperation` requires its operation payload and may also declare an index
 or child objects. Each child uses an extension's declared kind and identifies

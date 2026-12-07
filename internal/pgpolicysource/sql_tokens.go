@@ -15,16 +15,17 @@ import (
 // policyTokens reads one claimed statement with the target's lexical rules.
 // Expressions keep their source text; names keep the spelling the server sees.
 type policyTokens struct {
-	target  string
-	text    string
-	offset  int
-	options lexer.Options
-	tokens  []lexer.Token
-	pos     int
+	target    string
+	text      string
+	offset    int
+	selection sqlext.Selection
+	options   lexer.Options
+	tokens    []lexer.Token
+	pos       int
 }
 
 func newPolicyTokens(target string, claim sqlext.Claim) *policyTokens {
-	t := &policyTokens{target: platform.NormalizeDialect(target), text: claim.Text, offset: claim.Offset}
+	t := &policyTokens{target: platform.NormalizeDialect(target), text: claim.Text, offset: claim.Offset, selection: claim.Selection}
 	if t.target != "" {
 		t.options = dialectlexer.Options(t.target)
 	}
@@ -104,6 +105,15 @@ func (t *policyTokens) name(label string) (string, error) {
 // policyTable is the reference as written beside the names the server reads.
 type policyTable struct{ schema, name, written string }
 
+// table reads a table name. A name of one part names a table of the schema
+// the document selected before the statement, read as a schema name written
+// here is read, and written then carries that schema in front of it, as the
+// document's reader resolves the tables it reads itself. After a selection the
+// reader cannot follow, such a name is refused.
+//
+// Measured on PostgreSQL 19 with psql: after `SET search_path TO app`,
+// `ALTER TABLE t ENABLE ROW LEVEL SECURITY` and `CREATE POLICY p ON t USING
+// (true)` enable row security on app.t and create the policy there.
 func (t *policyTokens) table() (policyTable, error) {
 	start := t.current().Start
 	first, err := t.name("policy table name")
@@ -120,6 +130,20 @@ func (t *policyTokens) table() (policyTable, error) {
 		table.schema, table.name = first, second
 	}
 	table.written = t.text[start:t.tokens[t.pos-1].End]
+	if table.schema != "" {
+		return table, nil
+	}
+	if t.selection.Refusal != nil {
+		return policyTable{}, ptaherr.At(t.offset+start, t.selection.Refusal)
+	}
+	if t.selection.Written == "" {
+		return table, nil
+	}
+	schema, err := newPolicyTokens(t.target, sqlext.Claim{Text: t.selection.Written, Offset: t.offset + start}).name("selected schema")
+	if err != nil {
+		return policyTable{}, err
+	}
+	table.schema, table.written = schema, t.selection.Written+"."+table.written
 	return table, nil
 }
 
