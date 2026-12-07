@@ -605,10 +605,12 @@ language, so a host hands the owner every body of one document in one
 `Reader.ReadBodies` call and reads back each body's statements as data: the
 text of each, and whether it runs as written, writes no table, composes SQL at
 run time, or steers others, with the statements a control statement runs and
-the number of conditions it tests. A `Reading` also says whether a name in the
-body that names a column is that column, and whether the owner left the body
-unsplit because it does not read the body's language. `ValidateRead` refuses a
-reply that does not answer its request, wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
+the number of conditions it tests.
+
+A `Reading` also says whether a name in the body that names a column is that
+column, and whether the owner left the body unsplit because it does not read
+the body's language. `ValidateRead` refuses a reply that does not answer its
+request, wrapping `ErrInvalid`. `engine.Target.RoutineBodies` registers a target's
 reader, and `engine.Runtime.ReadRoutineBodies` asks it under the target's
 canonical name; a target without one wraps `ptaherr.ErrUnsupportedDialect`.
 
