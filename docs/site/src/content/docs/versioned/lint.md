@@ -370,6 +370,10 @@ The rules read the body, so a run needs `--dialect`, a `dialect` key or a dev
 URL; without one the run names them as missing that input. A limit below the
 measure's smallest value, and a section with no limit, fail config parsing.
 
+`ptah-compat migrate lint` reads the same section from `.ptah-lint.yaml`. No
+Atlas check maps these rules, so it reports their findings under the Ptah
+rule names, and `PTAH_ATLAS_STRICT_COMPAT=1` leaves them out.
+
 ## Declare a rule of your own
 
 A `rules` entry that carries `match` **defines** a rule instead of configuring
