@@ -19,6 +19,10 @@ func sqlServer() descriptor.Dialect {
 		// each create the table in tempdb rather than the connected database,
 		// and an index on #t is the temporary table's.
 		TemporaryTablePrefix: "#",
+		// Measured on SQL Server 2025: CREATE TABLE tempdb.dbo.t and
+		// tempdb..t, run from another database, each create t in tempdb,
+		// where tempdb.sys.objects lists it as USER_TABLE.
+		TemporaryDatabase: "tempdb",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
 			// Measured on SQL Server 2025: a table, a view or a sequence under
@@ -349,8 +353,11 @@ END`,
 			// the order written. ENCRYPTION, the third word T-SQL has there,
 			// hides the body every read compares: OBJECT_DEFINITION answers
 			// NULL for such a view. It is refused.
-			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true, ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"}},
-			Forms:      sqlServerStatementForms(),
+			Statements: descriptor.StatementGrammar{
+				UseSwitchesDatabase: true, DatabaseNames: true,
+				ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"},
+			},
+			Forms: sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:    descriptor.RoutineTransactSQL,
 				Trigger: descriptor.TriggerTransactSQL,

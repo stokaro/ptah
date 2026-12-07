@@ -16,8 +16,10 @@ import (
 // the directives it knows. A //ptah: comment naming no directive of the
 // frontend or of a selected owner is a misspelling: read as documentation,
 // `//ptah:schema:column` left the table without its column and
-// `//ptah:schema:tabel` left out the table, and the render succeeded. The
-// refusal names the directive, where it sits and its line.
+// `//ptah:schema:tabel` left out the table, and the render succeeded. So does
+// one in a comment no struct and no field owns, where `//ptah:schema:indx`
+// below a struct leaves the table without its index. The refusal names the
+// directive, where it sits and its line.
 func TestParseSourceUnknownDirective_FailurePath(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -63,6 +65,39 @@ func TestParseSourceUnknownDirective_FailurePath(t *testing.T) {
 			line:      3,
 			wantErr: `unknown annotation directive "//ptah:schema:hypertabel" on User at schema\.go:3: ` +
 				`neither Ptah nor a selected provider declares it`,
+		},
+		{
+			name:   "a misspelled index below a struct",
+			owners: annotation.None().Exhaustive(),
+			source: "package test\n\n//ptah:schema:table name=\"users\"\ntype User struct {\n" +
+				"\t//ptah:schema:field name=\"email\" type=\"TEXT\"\n\tEmail string\n}\n\n" +
+				"//ptah:schema:indx name=\"idx_users_email\" fields=\"email\" table=\"users\"\n",
+			directive: "ptah:schema:indx",
+			line:      9,
+			wantErr: `unknown annotation directive "//ptah:schema:indx" in a comment outside any struct at schema\.go:9: ` +
+				`neither Ptah nor a selected provider declares it`,
+		},
+		{
+			name:   "a foreign key directive no directive has, below a struct",
+			owners: annotation.None().Exhaustive(),
+			source: "package test\n\n//ptah:schema:table name=\"users\"\ntype User struct {\n" +
+				"\t//ptah:schema:field name=\"email\" type=\"TEXT\"\n\tEmail string\n}\n\n" +
+				"//ptah:schema:foreign_key name=\"fk_users_x\" table=\"users\" fields=\"email\" ref_table=\"x\" ref_fields=\"email\"\n",
+			directive: "ptah:schema:foreign_key",
+			line:      9,
+			wantErr: `unknown annotation directive "//ptah:schema:foreign_key" in a comment outside any struct at schema\.go:9: ` +
+				`neither Ptah nor a selected provider declares it`,
+		},
+		{
+			name:   "an unknown name inside a struct, in a comment no field owns",
+			owners: annotation.None().Exhaustive(),
+			source: "package test\n\n//ptah:schema:table name=\"users\"\ntype User struct {\n" +
+				"\t//ptah:schema:check_constraint name=\"ck\" table=\"users\" expr=\"id > 0\"\n\n" +
+				"\t//ptah:schema:field name=\"id\" type=\"INTEGER\"\n\tID int\n}\n",
+			directive: "ptah:schema:check_constraint",
+			line:      5,
+			wantErr: `unknown annotation directive "//ptah:schema:check_constraint" in a comment inside struct User that no field owns ` +
+				`at schema\.go:5: neither Ptah nor a selected provider declares it`,
 		},
 		{
 			name:   "a spaced comment with a tab after the name",
@@ -124,6 +159,11 @@ func TestParseSourceUnknownDirective_HappyPath(t *testing.T) {
 			name:   "a misspelling in a parse that did not claim every owner",
 			owners: annotation.None(),
 			source: "package test\n\n//ptah:schema:tabel name=\"ghost\"\n" + table,
+		},
+		{
+			name:   "an unknown name below a struct in a parse that did not claim every owner",
+			owners: annotation.None(),
+			source: "package test\n\n" + table + "\n//ptah:schema:foreign_key name=\"fk\" table=\"users\"\n",
 		},
 		{
 			name:   "an owner's directive in the runtime's own parse",

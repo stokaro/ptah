@@ -603,7 +603,7 @@ var mysqlCheckNameFolds = []descriptor.CodePointRange{
 func mysqlStatementGrammar() descriptor.StatementGrammar {
 	return descriptor.StatementGrammar{
 		UseSelectsDatabase: true, RoleIfNotExists: true, DatabaseWildcards: true, RoutineGrantsByName: true,
-		GrantOptionPrivilege: true, ViewIfNotExists: true,
+		GrantOptionPrivilege: true, ViewIfNotExists: true, TriggerIfNotExists: true,
 	}
 }
 

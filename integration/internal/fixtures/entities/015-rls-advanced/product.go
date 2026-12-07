@@ -34,5 +34,3 @@ type Product struct {
 	//ptah:schema:field name="updated_at" type="TIMESTAMP" default_expr="NOW()"
 	UpdatedAt string `json:"updated_at" db:"updated_at"`
 }
-
-//ptah:schema:foreign_key table="products" name="fk_products_user_id" columns="user_id" ref_table="users" ref_columns="id" on_delete="CASCADE"

@@ -176,6 +176,8 @@ type Parser struct {
 	switchedDatabase string
 	declaredObject   bool
 	switchedAway     error
+	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
+	oneDatabase bool
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
@@ -553,6 +555,11 @@ func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Nod
 		return p.parseCreateAlgorithmView(statementStart)
 	case "TEMP", "TEMPORARY":
 		return p.parseCreateTemporary(target, statementStart)
+	case "GLOBAL", "LOCAL", "PRIVATE":
+		if !p.nextIsWord("TEMP") && !p.nextIsWord("TEMPORARY") {
+			return p.parseCreateSchemaObject(target)
+		}
+		return p.parseCreateScopedTemporary(target)
 	case "UNIQUE":
 		return p.parseCreateUniqueIndexStatement()
 	case "NONCLUSTERED":
@@ -674,8 +681,8 @@ func (p *Parser) parseCreateDefinerRoutineBestEffort(statementStart int) (ast.No
 
 // parseCreateTemporary reads what follows CREATE TEMP or CREATE TEMPORARY.
 //
-// A temporary table or view is refused by name with [TemporaryRefusal], which
-// says why. A temporary trigger is read as the trigger it creates and noted
+// A temporary table, view or sequence is refused by name with
+// [TemporaryRefusal], which says why. A temporary trigger is read as the trigger it creates and noted
 // for the schema read to refuse ([Parser.TemporaryTrigger]): the linters read
 // a migration file with this parser, and they report a temporary trigger as
 // they report any other.
@@ -691,11 +698,58 @@ func (p *Parser) parseCreateTemporary(target string, statementStart int) (ast.No
 		}
 		return node, err
 	}
-	if p.current.MatchIdentifierValue("TABLE") || p.current.MatchIdentifierValue("VIEW") {
-		kind := strings.ToUpper(p.current.Value)
+	return p.refuseTemporaryTarget(target)
+}
+
+// refuseTemporaryTarget refuses the object the word or words target, such as
+// TEMP or GLOBAL TEMPORARY, made temporary: a table, a view or a sequence is
+// refused by name with [TemporaryRefusal], and any other target as one the
+// grammar does not have after those words.
+//
+// Measured on PostgreSQL 18.7: CREATE TEMP SEQUENCE creates the sequence in
+// the session's pg_temp_N, and MariaDB documents CREATE TEMPORARY SEQUENCE as
+// a sequence of the session alone.
+func (p *Parser) refuseTemporaryTarget(target string) (ast.Node, error) {
+	switch kind := strings.ToUpper(p.current.Value); {
+	case p.current.Type == lexer.TokenIdentifier && (kind == "TABLE" || kind == "VIEW" || kind == "SEQUENCE"):
 		return nil, ptaherr.At(p.current.Start, TemporaryRefusal("CREATE "+target+" "+kind, strings.ToLower(kind)))
+	default:
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE %s target: %s", target, p.current.Value))
 	}
-	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE %s target: %s", target, p.current.Value))
+}
+
+// parseCreateScopedTemporary reads what follows CREATE GLOBAL, LOCAL or
+// PRIVATE when TEMP or TEMPORARY comes next, which the dispatch checked.
+//
+// The words name a temporary object, and each is refused with the temporary
+// refusal of [refuseTemporaryTarget]. Measured on PostgreSQL 18.7: CREATE
+// GLOBAL TEMP TABLE warns that GLOBAL is deprecated and creates a temporary
+// table in pg_temp_N, as CREATE LOCAL TEMPORARY TABLE does. Oracle 23.26.4
+// creates a PRIVATE TEMPORARY TABLE whose definition, as its rows, belongs to
+// the session.
+//
+// Oracle's GLOBAL TEMPORARY TABLE differs: the catalog lists it among the
+// schema's tables with TEMPORARY 'Y', and only its rows belong to a session.
+// Ptah renders no such table and reads it as no table, so where the grammar
+// says GLOBAL TEMPORARY keeps a table's definition
+// ([descriptor.StatementGrammar.PersistentGlobalTemporaryTables]), the
+// statement is refused by name as one Ptah does not model.
+func (p *Parser) parseCreateScopedTemporary(scope string) (ast.Node, error) {
+	p.advance()
+	p.skipWhitespace()
+	target := scope + " " + strings.ToUpper(p.current.Value)
+	p.advance()
+	p.skipWhitespace()
+	if scope == "GLOBAL" && p.target.grammar.Statements.PersistentGlobalTemporaryTables && p.current.MatchIdentifierValue("TABLE") {
+		return nil, ptaherr.At(p.current.Start, &ptaherr.CapabilityError{
+			Dialect: platform.NormalizeDialect(p.dialect),
+			Feature: "global temporary tables",
+			Err:     ptaherr.ErrUnsupportedFeature,
+			Message: fmt.Sprintf("CREATE %s TABLE is unsupported: %s keeps the definition of a global temporary table "+
+				"in the schema and its rows in each session, and Ptah does not model such a table", target, p.dialect),
+		})
+	}
+	return p.refuseTemporaryTarget(target)
 }
 
 func (p *Parser) parseCreateSchema() (*ast.CreateSchemaNode, error) {
@@ -1077,10 +1131,13 @@ func (p *Parser) inUsedDatabase(start int, parts []string) (string, error) {
 // SET search_path selected in front of a name of one part. After a selection
 // the parser cannot follow, a name of one part is refused; start is where the
 // name begins. Every statement that names such an object reads the name
-// through it, so no statement kind resolves a name in a way of its own.
+// through it, so no statement kind resolves a name in a way of its own. A
+// database part in front of the schema is read first; see
+// [Parser.databaseQualified].
 func (p *Parser) onPath(start int, parts []string) ([]string, error) {
-	if len(parts) != 1 {
-		return parts, nil
+	parts, err := p.databaseQualified(start, parts)
+	if err != nil || len(parts) != 1 {
+		return parts, err
 	}
 	if p.unfollowed != nil {
 		return nil, ptaherr.At(start, p.unfollowed)
@@ -1199,7 +1256,10 @@ func (p *Parser) parseQualifiedIdentifier(label string) (string, error) {
 }
 
 // parseIdentifierParts reads a name and the parts a dot qualifies it with,
-// each as written, quotes and brackets included.
+// each as written, quotes and brackets included. Where a name may carry its
+// database ([descriptor.StatementGrammar.DatabaseNames]), an empty part
+// between two dots is the default schema; [Parser.onPath] reads the database
+// part of the name of an object in a schema.
 func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 	first, err := p.expectIdentifier()
 	if err != nil {
@@ -1210,6 +1270,10 @@ func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 	for p.current.Type == lexer.TokenOperator && p.current.Value == "." {
 		p.advance()
 		p.skipWhitespace()
+		if p.target.grammar.Statements.DatabaseNames && p.current.MatchOperatorValue(".") {
+			parts = append(parts, "")
+			continue
+		}
 		part, err := p.expectIdentifier()
 		if err != nil {
 			return nil, fmt.Errorf("expected identifier after '.' in %s: %w", label, err)
@@ -1217,6 +1281,57 @@ func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 		parts = append(parts, part)
 	}
 	return parts, nil
+}
+
+// databaseQualified reads the database part of parts, a name of three parts
+// or more on a dialect whose names carry their database
+// ([descriptor.StatementGrammar.DatabaseNames]), and returns the name the
+// schema reads. Any other name is returned as written.
+//
+// A schema holds the objects of one database, the one the file is applied
+// to. So a database part that names the database a USE selected before the
+// document declared anything is dropped, with an empty schema part after it
+// ([Parser.parseSwitchingUse]). One that names the descriptor's
+// TemporaryDatabase is kept, and the schema read refuses the object as
+// temporary. Under [WithOneDatabase], any other database, and a fourth part
+// that names a linked server, is refused; without it, such a name is returned
+// as written, as a migration statement may write it. SQL Server compares
+// database names without case under its default collation.
+//
+// Measured on SQL Server 2025: `CREATE TABLE tempdb.dbo.t4 (a int)` and
+// `CREATE TABLE tempdb..t3 (a int)`, run from database master, create the
+// table in tempdb, and master.sys.objects has no such table. Without this,
+// tempdb.dbo.t4 is read as a table in a schema named tempdb.dbo of the
+// file's database, and tempdb..t3 does not parse.
+func (p *Parser) databaseQualified(start int, parts []string) ([]string, error) {
+	if !p.target.grammar.Statements.DatabaseNames || len(parts) < 3 {
+		return parts, nil
+	}
+	written := strings.Join(parts, ".")
+	if len(parts) > 3 && !p.oneDatabase {
+		return parts, nil
+	}
+	if len(parts) > 3 {
+		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names an object on the linked server %s, and a schema file "+
+			"declares the objects of one database; write the name without the server and the database",
+			ptaherr.ErrUnsupportedFeature, written, unquotedDatabaseName(parts[0])))
+	}
+	database := unquotedDatabaseName(parts[0])
+	switch {
+	case p.target.temporaryDatabase != "" && strings.EqualFold(database, p.target.temporaryDatabase):
+		return parts, nil
+	case p.switchedDatabase != "" && strings.EqualFold(database, p.switchedDatabase):
+		if parts[1] == "" {
+			return parts[2:], nil
+		}
+		return parts[1:], nil
+	case !p.oneDatabase:
+		return parts, nil
+	default:
+		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names database %s, and a schema file declares the objects of "+
+			"the one database it is applied to; write the name without the database", ptaherr.ErrUnsupportedFeature,
+			written, database))
+	}
 }
 
 // skipWhitespace skips whitespace and comment tokens.
@@ -1877,12 +1992,9 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 		return p.parseTransactSQLTrigger()
 	}
 
-	guarded := p.current.MatchIdentifierValue("IF")
-	if guarded {
-		if err := p.parseTriggerIfNotExists(); err != nil {
-			return nil, err
-		}
-		p.skipWhitespace()
+	guarded, err := p.parseCreateTriggerIfNotExists()
+	if err != nil {
+		return nil, err
 	}
 
 	nameParts, err := p.parseIdentifierParts("trigger name")
@@ -2087,19 +2199,26 @@ func (p *Parser) parseTriggerExecuteClause(trigger *ast.CreateTriggerNode) (ast.
 	return trigger.SetFunctionName(functionName).SetFunctionArguments(arguments).SetExternalFunction(), nil
 }
 
-func (p *Parser) parseTriggerIfNotExists() error {
-	if err := p.expect(lexer.TokenIdentifier, "IF"); err != nil {
-		return err
+// parseCreateTriggerIfNotExists reads the IF NOT EXISTS after CREATE TRIGGER
+// where the dialect's server takes it
+// ([descriptor.StatementGrammar.TriggerIfNotExists]) and refuses it by name
+// where the server refuses it. PostgreSQL 18.7 and CockroachDB 26.4.2 answer
+// a syntax error at NOT; SQLite 3.54.0, MySQL 26.10, MariaDB 12.3 and Oracle
+// 23.26.4 take the guard.
+// Without the refusal the guard is dropped, and a file the server refuses
+// passes the read and is applied. A trigger named if is read as a name.
+func (p *Parser) parseCreateTriggerIfNotExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") || !p.nextIsWord("NOT") {
+		return false, nil
+	}
+	if p.dialect != "" && !p.target.grammar.Statements.TriggerIfNotExists {
+		return false, ptaherr.At(p.current.Start, fmt.Errorf("CREATE TRIGGER IF NOT EXISTS: %s takes no IF NOT EXISTS on CREATE TRIGGER", p.dialect))
+	}
+	if _, err := p.parseOptionalIfNotExists(); err != nil {
+		return false, err
 	}
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "NOT"); err != nil {
-		return fmt.Errorf("expected NOT after IF: %w", err)
-	}
-	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "EXISTS"); err != nil {
-		return fmt.Errorf("expected EXISTS after IF NOT: %w", err)
-	}
-	return nil
+	return true, nil
 }
 
 func (p *Parser) parseTriggerTiming() (string, error) {

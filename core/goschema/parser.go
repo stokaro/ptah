@@ -1042,13 +1042,36 @@ func (s *schemaParseState) parseAttachedComment(
 // Only an [annotation.Set.Exhaustive] selection refuses: a caller that selects
 // some owners reads the directives of the others as documentation.
 func (s *schemaParseState) refuseUnknownDirective(comment *ast.Comment, target schemaCommentTarget) error {
-	name, written := annotationmeta.CommentDirectiveName(comment.Text)
-	if !written || !s.annotations.IsExhaustive() {
-		return nil
-	}
 	location := target.structName
 	if target.field != nil && len(target.field.Names) > 0 {
 		location += "." + target.field.Names[0].Name
+	}
+	return s.unknownDirectiveRefusal(comment, location, "on "+location)
+}
+
+// refuseUnknownFileDirective is [schemaParseState.refuseUnknownDirective] for
+// a comment no struct and no field owns. A known directive there is refused
+// as detached ([schemaParseState.refuseDetachedDirective]); an unknown one is
+// refused as unknown, as on a field, since read nowhere it declares nothing:
+// `//ptah:schema:indx` below a struct leaves the table without its index, and
+// the render that follows succeeds.
+func (s *schemaParseState) refuseUnknownFileDirective(f *ast.File, comment *ast.Comment) error {
+	place := "in a comment outside any struct"
+	if name, inside := enclosingStruct(f, comment.Pos()); inside {
+		place = fmt.Sprintf("in a comment inside struct %s that no field owns", name)
+	}
+	return s.unknownDirectiveRefusal(comment, "", place)
+}
+
+// unknownDirectiveRefusal is the refusal of comment when it is written as a
+// `//ptah:` directive and names none the parse knows, under an
+// [annotation.Set.Exhaustive] selection, and nil otherwise. location names
+// the struct or field that owns the comment, empty for one nobody owns, and
+// place says where the comment is.
+func (s *schemaParseState) unknownDirectiveRefusal(comment *ast.Comment, location, place string) error {
+	name, written := annotationmeta.CommentDirectiveName(comment.Text)
+	if !written || !s.annotations.IsExhaustive() {
+		return nil
 	}
 	ctx := s.annotationContext(comment, "//"+name, location)
 	return &ptaherr.ParseError{
@@ -1056,8 +1079,8 @@ func (s *schemaParseState) refuseUnknownDirective(comment *ast.Comment, target s
 		Line:      ctx.line,
 		Directive: name,
 		Err:       ptaherr.ErrUnknownDirective,
-		Message: fmt.Sprintf("unknown annotation directive %q on %s at %s:%d: neither Ptah nor a selected provider declares it",
-			"//"+name, location, ctx.file, ctx.line),
+		Message: fmt.Sprintf("unknown annotation directive %q %s at %s:%d: neither Ptah nor a selected provider declares it",
+			"//"+name, place, ctx.file, ctx.line),
 	}
 }
 
@@ -1480,8 +1503,9 @@ func (s *schemaParseState) processDeclaration(structDecl structDeclaration) erro
 }
 
 // processAllFileComments reads the comments no struct and no field owns: the
-// RLS annotations written apart from a struct, and the refusal of every other
-// directive there ([schemaParseState.refuseDetachedDirective]).
+// RLS annotations written apart from a struct, the refusal of every other
+// directive there ([schemaParseState.refuseDetachedDirective]), and the
+// refusal of a name no directive has ([schemaParseState.refuseUnknownFileDirective]).
 func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 	placements := annotationmeta.CommentPlacements(f)
 
@@ -1491,7 +1515,13 @@ func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 				continue
 			}
 			directive, ok := s.catalog.MatchCommentDirective(comment.Text)
-			if ok && !annotationmeta.AllowsScope(directive, annotationmeta.ScopeFile) {
+			if !ok {
+				if err := s.refuseUnknownFileDirective(f, comment); err != nil {
+					return err
+				}
+				continue
+			}
+			if !annotationmeta.AllowsScope(directive, annotationmeta.ScopeFile) {
 				return s.refuseDetachedDirective(f, comment, directive)
 			}
 			if err := s.parseFileScopedRLSComment(comment); err != nil {

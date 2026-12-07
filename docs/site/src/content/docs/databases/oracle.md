@@ -1201,6 +1201,27 @@ error. Two retries that both read the row before either writes it both pass
 that check; see
 [Locking](../../versioned/apply/#locking-and---migration-lock-timeout).
 
+## Global temporary tables
+
+Ptah does not model a global temporary table. Oracle keeps the definition of
+such a table in the schema and its rows in each session, and a schema file that
+declares one is refused by name; see
+[SQL schema files](../../schema/sql/).
+
+A read lists such a table and does not describe it. `ALL_TABLES` reports it
+with `TEMPORARY` set to `Y`, and the read leaves it out together with its
+indexes and constraints, and prints a note:
+
+```text
+note: 1 table this read does not describe: APP.GTT: a global temporary table, whose definition Oracle keeps in the schema and whose rows belong to each session; Ptah does not model such a table
+```
+
+A plan does not drop the table. A schema that declares an ordinary table of the
+same name is refused with the same reason, because the comparison would
+otherwise take the global temporary table for that table. A grant on the table
+is kept as reading context: a declared grant it holds is not planned again, and
+the plan does not revoke it because the declaration leaves it out.
+
 ## Open work
 
 What remains for Oracle is tracked by

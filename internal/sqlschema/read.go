@@ -192,7 +192,9 @@ func convert(
 	if document == nil {
 		document = NewDocument(nil)
 	}
-	options := []parser.Option{parser.WithDialect(dialect), parser.WithSQL(owners), parser.WithNameFolding(opts.NameFolding)}
+	options := []parser.Option{
+		parser.WithDialect(dialect), parser.WithSQL(owners), parser.WithNameFolding(opts.NameFolding), parser.WithOneDatabase(),
+	}
 	if document.base != nil {
 		options = append(options, parser.WithDeclared(document.base.FeatureObjects))
 	}

@@ -706,11 +706,12 @@ type User struct{}
 	assertFileBytes(c, output, outputData)
 }
 
-// TestExport_HappyPath_NearPrefixDirectiveIsPreservedByCleanup keeps a
-// comment that only shares a prefix with a directive and sits apart from any
-// declaration: the parse reads no comment there, and cleanup removes only the
-// directives it recognizes.
-func TestExport_HappyPath_NearPrefixDirectiveIsPreservedByCleanup(t *testing.T) {
+// TestExport_FailurePath_DetachedNearPrefixDirectiveRefusesTheExport writes
+// a comment that only shares a prefix with a directive in a comment group of
+// its own, apart from any declaration. It names an unknown directive there
+// too, so the parse refuses it, and neither the source nor the output is
+// touched.
+func TestExport_FailurePath_DetachedNearPrefixDirectiveRefusesTheExport(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "model.go")
@@ -722,7 +723,9 @@ func TestExport_HappyPath_NearPrefixDirectiveIsPreservedByCleanup(t *testing.T) 
 //ptah:schema:table name="users"
 type User struct{}
 `)
+	outputData := []byte("previous useful schema\n")
 	c.Assert(os.WriteFile(source, sourceData, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(output, outputData, 0o600), qt.IsNil)
 
 	result, err := goannotationexport.Export(t.Context(), goannotationexport.Options{HCL: builtintest.Runtime().HCL(),
 		Annotations: builtintest.Annotations(),
@@ -731,13 +734,11 @@ type User struct{}
 		Cleanup:     true,
 	})
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(result.Tables, qt.Equals, 1)
-	c.Assert(result.RemovedLines, qt.Equals, 1)
-	after, err := os.ReadFile(source)
-	c.Assert(err, qt.IsNil)
-	c.Assert(string(after), qt.Contains, `//ptah:schema:tableau name="not_a_table"`)
-	c.Assert(string(after), qt.Not(qt.Contains), `//ptah:schema:table name="users"`)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnknownDirective)
+	c.Assert(err, qt.ErrorMatches, `(?s).*"//ptah:schema:tableau" in a comment outside any struct at model\.go:3.*`)
+	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
+	assertFileBytes(c, source, sourceData)
+	assertFileBytes(c, output, outputData)
 }
 
 // TestExport_FailurePath_AttachedNearPrefixDirectiveRefusesTheExport is the

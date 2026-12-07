@@ -574,6 +574,12 @@ type StatementGrammar struct {
 	// UseSelectsDatabase reports that USE selects the database an unqualified
 	// table name later in the document is in.
 	UseSelectsDatabase bool `json:"use_selects_database,omitempty"`
+	// DatabaseNames reports that a name may carry the database of its object
+	// in front of its schema, database.schema.name, and leave the schema
+	// empty for the default one, database..name, as T-SQL writes it. A schema
+	// holds the objects of one database, so a database part is read and
+	// checked rather than taken for part of the schema's name.
+	DatabaseNames bool `json:"database_names,omitempty"`
 	// UseSwitchesDatabase reports that USE selects another database of the
 	// server, which the schema of one database does not hold, as SQL
 	// Server's does. A USE after the document declared an object, naming a
@@ -613,6 +619,17 @@ type StatementGrammar struct {
 	// guard is refused by name, as the server refuses it. OR REPLACE with IF
 	// NOT EXISTS is refused either way.
 	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
+	// PersistentGlobalTemporaryTables reports that CREATE GLOBAL TEMPORARY
+	// TABLE creates a table whose definition is a schema object and whose
+	// rows alone belong to a session, as Oracle's does. Ptah does not model
+	// such a table, so the statement is refused by name. Without it GLOBAL
+	// TEMPORARY makes the whole table temporary, as PostgreSQL reads it, and
+	// the statement is refused as any temporary table is.
+	PersistentGlobalTemporaryTables bool `json:"persistent_global_temporary_tables,omitempty"`
+	// TriggerIfNotExists reports that CREATE TRIGGER takes IF NOT EXISTS,
+	// which skips the statement where a trigger holds the name. Without it the
+	// guard is refused by name, as the server refuses it.
+	TriggerIfNotExists bool `json:"trigger_if_not_exists,omitempty"`
 	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
 	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
 	// does. The engine is then read with its arguments, and an empty list as

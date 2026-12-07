@@ -24,8 +24,10 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	lockbuiltin "ptah.run/internal/dblockext/builtin"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/revisiontable"
@@ -98,7 +100,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		StoredNames: true,
 	}
 
-	tables, err := r.readTables(ctx)
+	tables, temporary, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
@@ -126,6 +128,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	// keeps a table makes one Ptah's.
 	schema = revisiontable.Without(schema, revisiontable.NativeNames())
 	schema = revisiontable.WithoutTables(schema, isLockTable)
+	schema = withoutGlobalTemporaryTables(schema, r.schema, temporary)
 
 	sequences, err := r.readSequences(ctx)
 	if err != nil {
@@ -152,6 +155,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
+	markGlobalTemporaryGrants(schema, temporary)
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -240,7 +244,7 @@ func isLockTable(table string) bool {
 }
 
 const tableQuery = `
-SELECT t.table_name, NVL(c.comments, ' ')
+SELECT t.table_name, NVL(c.comments, ' '), t.temporary
 FROM all_tables t
 LEFT JOIN all_tab_comments c
        ON c.owner = t.owner AND c.table_name = t.table_name
@@ -251,36 +255,95 @@ WHERE t.owner = :1
   AND t.dropped = 'NO'
 ORDER BY t.table_name`
 
-func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
+// readTables reads the schema's tables with their columns, and names the
+// global temporary tables among them, which ALL_TABLES lists with TEMPORARY
+// 'Y'; see [withoutGlobalTemporaryTables].
+func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var tables []catalog.Table
+	var temporary []string
 	for rows.Next() {
 		var table catalog.Table
-		var comment string
-		if err := rows.Scan(&table.Name, &comment); err != nil {
-			return nil, err
+		var comment, isTemporary string
+		if err := rows.Scan(&table.Name, &comment, &isTemporary); err != nil {
+			return nil, nil, err
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
 		tables = append(tables, table)
+		if isTemporary == "Y" {
+			temporary = append(temporary, table.Name)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	columns, err := r.readColumns(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range tables {
 		tables[i].Columns = columns[tables[i].Name]
 	}
-	return tables, nil
+	return tables, temporary, nil
+}
+
+// globalTemporaryReason is what a report prints after the name of a global
+// temporary table the read leaves out.
+const globalTemporaryReason = "a global temporary table, whose definition Oracle keeps in the schema and whose " +
+	"rows belong to each session; Ptah does not model such a table"
+
+// withoutGlobalTemporaryTables records the global temporary tables named
+// temporary as tables the read found and does not describe, and leaves them
+// out of schema with their indexes and constraints.
+//
+// Each identity is bound to account, the schema the read describes, as the
+// connection binds a name that names no schema. A comparison checks an unread
+// table against that binding, so an identity without the account matches no
+// declaration and is refused as invalid.
+//
+// Measured on Oracle 23.26.4: ALL_TABLES lists a table CREATE GLOBAL
+// TEMPORARY TABLE created with TEMPORARY 'Y' and DURATION SYS$SESSION or
+// SYS$TRANSACTION. Ptah renders no such table and a schema file cannot
+// declare one. Described as a table, `ptah db read` prints it as a plain
+// CREATE TABLE, which creates a permanent table, and a declared permanent
+// table of its name compares equal to it. Recorded as unread, a plan leaves it
+// alone and a declaration at its name is refused with the reason.
+func withoutGlobalTemporaryTables(schema *catalog.Database, account string, temporary []string) *catalog.Database {
+	if len(temporary) == 0 {
+		return schema
+	}
+	semantics := identifier.ForDialect(platform.Oracle)
+	semantics.DefaultSchema = account
+	builder := objectidentity.NewBuilder(semantics)
+	for _, name := range temporary {
+		schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
+			Identity: builder.TablePartsVerbatim("", name),
+			Reason:   globalTemporaryReason,
+		})
+	}
+	return revisiontable.WithoutTables(schema, func(table string) bool {
+		return slices.Contains(temporary, table)
+	})
+}
+
+// markGlobalTemporaryGrants marks a grant on one of the global temporary
+// tables named temporary as a grant on an object the read does not describe.
+// Unmarked, a grant on such a table that the declaration leaves out is planned
+// as a REVOKE, although the declaration cannot name the table at all.
+func markGlobalTemporaryGrants(schema *catalog.Database, temporary []string) {
+	for i := range schema.Grants {
+		grant := &schema.Grants[i]
+		if grant.ObjectType == "TABLE" && slices.Contains(temporary, grant.ObjectName) {
+			grant.UndescribedObject = true
+		}
+	}
 }
 
 // columnQuery reads every column of the schema in one statement.

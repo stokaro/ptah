@@ -72,7 +72,10 @@ type Dialect struct {
 	// such as "temp" on SQLite and "pg_temp" on PostgreSQL. A table, a view or
 	// a sequence created in it, and an index or a trigger on one of its
 	// tables, belongs to the session that creates it and leaves with the
-	// session. The name compares as the engine compares table names. Empty
+	// session. On ClickHouse it is the database _temporary_and_external_tables,
+	// which the server keeps for temporary and external tables: a table
+	// created in it is hidden from every read and leaves when the server
+	// restarts. The name compares as the engine compares table names. Empty
 	// means no schema name makes an object temporary.
 	TemporarySchema string `json:"temporary_schema,omitempty"`
 	// TemporarySchemaPrefix begins the name of the schema the server gives
@@ -83,6 +86,13 @@ type Dialect struct {
 	// prefix compares as the engine compares table names. Empty means no
 	// such schema.
 	TemporarySchemaPrefix string `json:"temporary_schema_prefix,omitempty"`
+	// TemporaryDatabase is the database the server keeps temporary objects
+	// in and creates again, empty, each time it starts, such as tempdb on SQL
+	// Server. An object a name places in it, as tempdb.dbo.t or tempdb..t
+	// does, is not the schema's and leaves when the server restarts. The name
+	// compares without regard to case. Empty means no database name makes an
+	// object temporary.
+	TemporaryDatabase string `json:"temporary_database,omitempty"`
 	// TemporaryTablePrefix begins the name of a table the server makes
 	// temporary, such as "#" on SQL Server, which keeps #t and ##t in
 	// tempdb. Such a table, and an index or a trigger on it, belongs to the
