@@ -215,6 +215,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Keys:     descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
 		Columns:  descriptor.ColumnGrammar{CurrentTimeKeywords: true},
 		Routines: descriptor.RoutineGrammar{TriggerNameSchema: true},
+		Indexes:  descriptor.IndexGrammar{NameSchema: true},
 	},
 	platform.SQLServer: {
 		Columns: descriptor.ColumnGrammar{

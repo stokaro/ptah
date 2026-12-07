@@ -484,6 +484,12 @@ type IndexGrammar struct {
 	// the index that orders a table's or a view's rows. The parser reads it as
 	// the index type CLUSTERED. Without it the word is refused there.
 	Clustered bool `json:"clustered,omitempty"`
+	// NameSchema reports that the name in CREATE INDEX may carry a schema,
+	// which is the schema of the index and of its table: a table named
+	// without a schema is read in it, as SQLite reads `CREATE INDEX main.i ON
+	// t`, and a table that names a schema too is refused. Without it a schema
+	// on an index's name is refused.
+	NameSchema bool `json:"name_schema,omitempty"`
 }
 
 const (

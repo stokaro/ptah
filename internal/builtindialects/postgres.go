@@ -14,8 +14,13 @@ func postgres() descriptor.Dialect {
 		// Measured on PostgreSQL 18.7: CREATE TABLE, CREATE VIEW and CREATE
 		// SEQUENCE in pg_temp create the object in the session's pg_temp_N
 		// schema with relpersistence t, and so does an index on such a table.
-		// A schema named temp is an ordinary schema.
-		TemporarySchema: "pg_temp",
+		// A schema named temp is an ordinary schema. The same statements in
+		// the session's own pg_temp_9 create temporary objects too, and in
+		// pg_temp_8, which no session holds, answer "cannot create relations
+		// in temporary schemas of other sessions". CREATE SCHEMA refuses a
+		// name that begins with pg_, so no ordinary schema has the prefix.
+		TemporarySchema:       "pg_temp",
+		TemporarySchemaPrefix: "pg_temp_",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			IndexNames:     "exact",
@@ -189,13 +194,7 @@ func postgres() descriptor.Dialect {
 		},
 
 		// Dev databases.
-		DevRealm: descriptor.DevRealm{
-			Identity:        "query",
-			Query:           "SELECT current_database()",
-			ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
-			ScratchDatabase: true,
-			DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
-		},
+		DevRealm: postgresDevRealm,
 
 		// How the common model is lowered for the engine.
 		GeneratedTimeouts:      descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"},
@@ -412,6 +411,17 @@ func postgres() descriptor.Dialect {
 // expression; they reach the binary through sql(). internal/atlashclrender
 // says why a list that is too short is safe and one that is too long is not,
 // and the Atlas CE oracle job re-measures every entry.
+// postgresDevRealm is how a PostgreSQL dev database is identified, scratched
+// and cleaned: by its database name, inside the cluster pg_control_system
+// identifies, with a scratch database of its own.
+var postgresDevRealm = descriptor.DevRealm{
+	Identity:        "query",
+	Query:           "SELECT current_database()",
+	ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
+	ScratchDatabase: true,
+	DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
+}
+
 func postgresAtlasColumnTypes() []string {
 	return []string{
 		"bigint", "bigserial", "bit", "bool", "boolean", "box", "bytea", "char", "character", "cidr",

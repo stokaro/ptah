@@ -1,6 +1,7 @@
 package pgtypesource_test
 
 import (
+	"cmp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -94,8 +95,8 @@ func TestDomainSQLRefusesUnrepresentedClauses(t *testing.T) {
 // a dump compares equal to the unnamed declaration it came from.
 func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
 	for _, test := range []struct {
-		name, sql string
-		want      *pgtype.DesiredDomain
+		name, sql, domain string
+		want              *pgtype.DesiredDomain
 	}{
 		{name: "a named CHECK as pg_dump writes it", sql: "CREATE DOMAIN app.d AS integer\n\tCONSTRAINT positive CHECK ((VALUE > 0));",
 			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)", CheckName: "positive"}},
@@ -103,6 +104,9 @@ func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
 			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: "Positive"}},
 		{name: "the CHECK name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_check CHECK ((VALUE > 0));`,
 			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)"}},
+		{name: "the CHECK name the server assigns a long domain", domain: "a_domain_name_that_is_rather_long_and_goes_past_the_limit_x",
+			sql:  `CREATE DOMAIN app.a_domain_name_that_is_rather_long_and_goes_past_the_limit_x AS integer CONSTRAINT a_domain_name_that_is_rather_long_and_goes_past_the_limit_check CHECK (VALUE > 0);`,
+			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"}},
 		{name: "the NOT NULL name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_not_null NOT NULL CONSTRAINT positive CHECK (VALUE > 0);`,
 			want: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Check: "VALUE > 0", CheckName: "positive"}},
 	} {
@@ -111,12 +115,39 @@ func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
 			got, _, err := sqlschema.ReadWith(c.Context(), []byte("CREATE SCHEMA app; "+test.sql), "postgres", nil,
 				sqlschema.Options{Owners: builtintest.Runtime().SQL()})
 			c.Assert(err, qt.IsNil)
-			object, found, err := got.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, "app", "d"))
+			object, found, err := got.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, "app", cmp.Or(test.domain, "d")))
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsTrue)
 			c.Assert(object.Value, qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestDomainCheckName_ServerNameIsLeftOut writes a domain whose CHECK carries
+// the name the server gives an unnamed one, as a read of the catalog returns
+// it, in the formats that cannot spell a CHECK name. Each writes the domain
+// without the name, which the server gives again, rather than refuse it.
+func TestDomainCheckName_ServerNameIsLeftOut(t *testing.T) {
+	runtime := builtintest.Runtime()
+	object := must.Must(pgtype.DesiredObject(pgtype.Ref(pgtype.DomainKind, "", "grade"),
+		&pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)", CheckName: "grade_check"}))
+	read := schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(object))}
+
+	t.Run("HCL", func(t *testing.T) {
+		c := qt.New(t)
+		got, err := atlashclrender.Render(&read, atlashclrender.Options{HCL: runtime.HCL()})
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(got.Data), qt.Contains, `domain "grade"`)
+		c.Assert(string(got.Data), qt.Not(qt.Contains), "grade_check")
+	})
+	t.Run("Go annotations", func(t *testing.T) {
+		c := qt.New(t)
+		files, err := goschematogo.Render(c.Context(), &read, goschematogo.Options{Annotations: runtime.Annotations(), SingleFile: true})
+		c.Assert(err, qt.IsNil)
+		c.Assert(files, qt.HasLen, 1)
+		c.Assert(string(files[0].Data), qt.Contains, `name="grade"`)
+		c.Assert(string(files[0].Data), qt.Not(qt.Contains), "grade_check")
+	})
 }
 
 // TestDomainCheckName_FailurePath pins the formats that cannot spell a CHECK
