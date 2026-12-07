@@ -52,7 +52,7 @@ community CLI does on the same input.
 | [`PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP`](#ptah_sqlite_allow_virtual_table_drop) | Plan a virtual-table drop |
 | [`PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE`](#ptah_sqlite_allow_unregistered_virtual_module) | Compare an unregistered module's storage |
 | [`PTAH_ALLOW_TABLE_REBUILD`](#ptah_allow_table_rebuild) | Plan a change the target cannot make in place as a table rebuild |
-| [`PTAH_RECREATE_MOVED_TABLES`](#ptah_recreate_moved_tables) | Drop a table and create one of the same name in another schema |
+| [`PTAH_RECREATE_MOVED_TABLES`](#ptah_recreate_moved_tables) | Drop a table moved to another schema or declared in another case, and create the declared one |
 | [`PTAH_SKIP_CHECK_SCAN`](#ptah_skip_check_scan) | Add a ClickHouse `CHECK` without scanning the rows the table holds |
 | [`PTAH_ALLOW_VALUE_ROUNDING`](#ptah_allow_value_rounding) | Give a column a type that rounds or cuts its values without reading the stored values, in a plan, apply or rollback |
 | [`PTAH_ALLOW_SERVER_CLEAN`](#ptah_allow_server_clean) | Clean a whole MySQL or MariaDB server |
@@ -219,7 +219,9 @@ no rebuild.
 
 By default, `ptah-compat schema apply`, `schema diff`, `schema plan new` and
 `migrate diff` refuse a plan that drops a table and creates one of the same
-name in another schema, because the rows of the dropped table would be lost.
+name in another schema, or one whose name differs only in case, because the rows
+of the dropped table would be lost; a column dropped and added under a name
+that differs only in case is refused the same way.
 The refusal names the statement that moves the table, such as
 `ALTER TABLE public.t SET SCHEMA app`, and names this variable. See
 [A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
