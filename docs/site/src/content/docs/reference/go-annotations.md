@@ -176,8 +176,8 @@ group, but they still need enough attributes to resolve to a parsed RLS object.
 `ptah schema export --cleanup-go-annotations` refuses to remove any recognized
 standalone directive that does not meet those conditions. Directive names use an
 exact token boundary: `//ptah:schema:tableau` is not read as a table directive.
-It names no directive, so on a struct or a field it fails parsing as an unknown
-directive.
+It names no directive, so it fails parsing as an unknown directive wherever it
+is written.
 
 ## Scoping an object to dialects
 
