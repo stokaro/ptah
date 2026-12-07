@@ -257,6 +257,7 @@ func TestGuard_AcceptsADefaultReplacement(t *testing.T) {
 	}{
 		{name: "a literal", table: "dbo.users", column: "status", dflt: &ast.DefaultValue{Value: "active", ValueSet: true}},
 		{name: "a literal with a quote", table: "dbo.o'k]t", column: "it's", dflt: &ast.DefaultValue{Value: "it's", ValueSet: true}},
+		{name: "a Unicode constant", table: "dbo.users", column: "status", dflt: &ast.DefaultValue{Expression: "N'日本'"}},
 		{name: "a function", table: "dbo.users", column: "created", dflt: &ast.DefaultValue{Expression: "getdate()"}},
 		{name: "a sequence", table: "users", column: "id", dflt: &ast.DefaultValue{Expression: "NEXT VALUE FOR dbo.seq"}},
 		{name: "a sequence in parentheses", table: "users", column: "id", dflt: &ast.DefaultValue{Expression: "(next value for [dbo].[seq])"}},

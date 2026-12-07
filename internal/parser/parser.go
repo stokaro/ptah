@@ -4618,6 +4618,9 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if tokens := p.nextValueTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
 	}
+	if p.nationalStringFollows() {
+		return p.parseNationalStringDefault(start)
+	}
 	if p.current.MatchIdentifierValue("NOT") || p.opensWordOperand() {
 		return p.parseWordOpenedDefault(start)
 	}
@@ -4829,6 +4832,44 @@ func (p *Parser) opensWordOperand() bool {
 	columns := p.target.grammar.Columns
 	return columns.CaseDefaults && p.current.MatchIdentifierValue("CASE") ||
 		columns.IntervalDefaults && p.current.MatchIdentifierValue("INTERVAL")
+}
+
+// nationalStringFollows reports whether the cursor is at the N of a Unicode
+// string constant, N'x', on a dialect whose descriptor states
+// [descriptor.ColumnGrammar.NationalStringDefaults], and leaves the parser
+// where it is. The N is upper case and the quote follows it directly: SQL
+// Server 2025 answers Msg 128, The name "n" is not permitted in this context,
+// to DEFAULT n'x', and the same for "N" to DEFAULT N 'x'.
+func (p *Parser) nationalStringFollows() bool {
+	if !p.target.grammar.Columns.NationalStringDefaults || p.current.Type != lexer.TokenIdentifier || p.current.Value != "N" {
+		return false
+	}
+	scan := *p.lexer
+	next := scan.NextToken()
+	return next.Type == lexer.TokenString && strings.HasPrefix(next.Value, "'") && next.Start == p.current.End
+}
+
+// parseNationalStringDefault reads a default that opens with a Unicode string
+// constant, from the N at the cursor and at start. The constant alone is the
+// string it holds; followed by an operator, it is the first operand of an
+// expression kept as written, N and all.
+func (p *Parser) parseNationalStringDefault(start int) (*ast.DefaultValue, error) {
+	p.advance()
+	value, err := p.handleStringLiteral()
+	if err != nil {
+		return nil, err
+	}
+	operand := &ast.DefaultValue{Expression: "N" + value.Value}
+	extended, err := p.extendDefaultExpression(operand, start)
+	if err != nil {
+		return nil, err
+	}
+	// extendDefaultExpression hands back the operand it was given when no
+	// operator follows it.
+	if extended == operand {
+		return value, nil
+	}
+	return extended, nil
 }
 
 // signedOperandFollows reports whether the cursor is at a sign written before

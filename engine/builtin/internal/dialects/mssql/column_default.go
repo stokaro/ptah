@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/internal/sqlserverexec"
+	"ptah.run/internal/sqlservertype"
 )
 
 // writeAlterColumn renders the two ALTER COLUMN actions SQL Server has a
@@ -29,7 +30,7 @@ func (r *Renderer) writeAlterColumn(table string, op *ast.AlterColumnOperation) 
 	case ast.AlterColumnSetDefault:
 		// Replacing a default takes the drop as well, because a column holds
 		// one default at most.
-		value, _ := defaultSQL("", op.Default)
+		value, _ := defaultSQL("", sqlservertype.Declaration{}, op.Default)
 		r.w.WriteLine(sqlserverexec.DefaultConstraintBatch(parts, column, sqlserverexec.AddDefault(parts, column, value)))
 	default:
 		return unsupportedFeaturef("ALTER COLUMN %s: SQL Server changes a column's type and nullability by restating the column", op.Action)

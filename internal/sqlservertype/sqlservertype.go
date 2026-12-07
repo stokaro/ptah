@@ -142,3 +142,41 @@ func replaceTypeName(original, replacement string) string {
 	}
 	return replacement
 }
+
+// Unicode reports whether the declaration renders one of SQL Server's Unicode
+// character types: NCHAR, NVARCHAR, NTEXT or SYSNAME.
+func (d Declaration) Unicode() bool {
+	switch Base(d.Rendered()) {
+	case "NCHAR", "NVARCHAR", "NTEXT", "SYSNAME":
+		return true
+	default:
+		return false
+	}
+}
+
+// StringLiteral writes value, a column default's literal, as the string
+// constant a column of the declaration takes: N'x' beside a Unicode character
+// type, and 'x' beside any other. A value already in quotes keeps them.
+//
+// Without the N the server reads the constant in the code page of the
+// database's collation when it creates the default, and keeps a character
+// outside it as a question mark. Measured on SQL Server 2025 under
+// SQL_Latin1_General_CP1_CI_AS, DEFAULT '日本' on an NVARCHAR(5) column is
+// stored as ('??') and DEFAULT N'日本' as (N'日本'). Beside VARCHAR the N is
+// left out: the column holds the code page's characters either way, and the
+// catalog keeps the default as written.
+//
+// The renderer asks it of a column it creates and the planner of a default it
+// sets on a column that exists, whose ALTER TABLE ... ADD DEFAULT carries no
+// type, as for [BareNumber].
+func (d Declaration) StringLiteral(value string) string {
+	value = strings.TrimSpace(value)
+	quoted := value
+	if !strings.HasPrefix(value, "'") || !strings.HasSuffix(value, "'") {
+		quoted = "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	if d.Unicode() {
+		return "N" + quoted
+	}
+	return quoted
+}

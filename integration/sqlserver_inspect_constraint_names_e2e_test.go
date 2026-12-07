@@ -95,3 +95,38 @@ func TestSQLServerInspectedSQLKeepsAKeyIntoAnotherSchemaE2E(t *testing.T) {
 		FROM sys.foreign_keys WHERE name = N'u_t_fk'`).Scan(&referenced), qt.IsNil)
 	c.Assert(referenced, qt.Equals, "app.t")
 }
+
+// TestSQLServerInspectedSQLKeepsAUnicodeDefaultE2E inspects a column whose
+// default is the Unicode constant N'日本' into SQL and applies the document to
+// an empty database. The document writes the constant with its N, plans
+// nothing against the source, and a row the copy fills with the default holds
+// 日本.
+//
+// Without the N the copy stored the default as ('??'), since the server reads
+// a constant without it in the code page of the database's collation, and a
+// row took two question marks (stokaro/ptah#7113).
+func TestSQLServerInspectedSQLKeepsAUnicodeDefaultE2E(t *testing.T) {
+	c := qt.New(t)
+	source, sourceDB := declaredSQLServerDatabase(c)
+	declaredSQLServerExec(c, sourceDB, "CREATE TABLE dbo.uni (id int CONSTRAINT uni_pk PRIMARY KEY, code nvarchar(5) DEFAULT N'日本')")
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, "[code] NVARCHAR(5) DEFAULT N'日本'")
+	document := writeDeclaredSchemaFile(c, "schema.sql", inspected.Stdout)
+
+	planned := runPtahIn(c, "schema", "apply", "--db-url", source, "--dry-run", "--schema-file", document)
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+
+	copied, copiedDB := declaredSQLServerDatabase(c)
+	var collation string
+	c.Assert(copiedDB.QueryRowContext(c.Context(), `SELECT CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation'))`).Scan(&collation), qt.IsNil)
+	c.Assert(collation, qt.Not(qt.Contains), "UTF8", qt.Commentf("a UTF-8 collation keeps 日本 without the N"))
+	applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--auto-approve", "--schema-file", document)
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	declaredSQLServerExec(c, copiedDB, "INSERT INTO dbo.uni (id) VALUES (1)")
+	var code string
+	c.Assert(copiedDB.QueryRowContext(c.Context(), `SELECT code FROM dbo.uni`).Scan(&code), qt.IsNil)
+	c.Assert(code, qt.Equals, "日本")
+}

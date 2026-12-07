@@ -718,6 +718,15 @@ statement without the `ADD DEFAULT`. The safety report treats the drop as a
 default change rather than as the removal of a constraint that protects data:
 a removed default is a warning, and a replaced one is safe.
 
+Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
+Ptah writes a string default as a Unicode constant, `N'active'`, in
+`CREATE TABLE` and in `ADD DEFAULT` alike. Without the `N` the server reads the
+constant in the code page of the database collation when it creates the
+default: measured on SQL Server 2025 under `SQL_Latin1_General_CP1_CI_AS`,
+`DEFAULT '日本'` on an `NVARCHAR(5)` column is stored as `('??')`. A schema
+file may write `DEFAULT N'日本'`. The `N` is upper case and stands directly
+before the quote, as SQL Server requires.
+
 The statement is an `EXEC`, which the
 [dev replay guard](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)
 refuses unless the replayed SQL is trusted. It accepts this one without trust,

@@ -310,6 +310,9 @@ END`,
 				// upper case and each name bracketed, as written otherwise:
 				// next value for dbo.Seq is (NEXT VALUE FOR [dbo].[Seq]).
 				NextValueClause: "NEXT VALUE FOR",
+				// sys.default_constraints holds (N'x') for DEFAULT N'x', the
+				// form an NVARCHAR default takes, measured on SQL Server 2025.
+				NationalStringDefaults: true,
 			},
 			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
 			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true},

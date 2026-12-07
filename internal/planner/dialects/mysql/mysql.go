@@ -663,10 +663,17 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 // The statement names no type, so a literal the column's type takes as a
 // number, by [sqlservertype.BareNumber], goes as an expression the renderer
 // writes bare, as CREATE TABLE writes it. Quoted, DEFAULT -1 is stored as the
-// string ('-1') where CREATE TABLE stored ((-1)).
+// string ('-1') where CREATE TABLE stored ((-1)). A literal beside a Unicode
+// character type goes as the N'x' constant
+// [sqlservertype.Declaration.StringLiteral] writes, as CREATE TABLE writes
+// it: without the N, DEFAULT '日本' is stored as ('??').
 func sqlServerSetDefault(column *ast.ColumnNode) *ast.DefaultValue {
 	if column.Default.HasLiteral() && sqlservertype.BareNumber(column.Type, column.Default.Value) {
 		return &ast.DefaultValue{Expression: strings.TrimSpace(column.Default.Value)}
+	}
+	declaration := sqlservertype.Declaration{Type: column.Type, Verbatim: column.TypeIsDeclaredText || column.TypeRawSQL}
+	if column.Default.HasLiteral() && declaration.Unicode() {
+		return &ast.DefaultValue{Expression: declaration.StringLiteral(column.Default.Value)}
 	}
 	return column.Default
 }

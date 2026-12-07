@@ -150,7 +150,8 @@ func TestGenerateSchemaDiffASTWithOptions_SQLServerDefaultChange(t *testing.T) {
 }
 
 // The default an ALTER COLUMN sets is the declared one, on the column and the
-// table the change names.
+// table the change names, written as the Unicode constant N'active' CREATE
+// TABLE writes beside an NVARCHAR column.
 func TestGenerateSchemaDiffASTWithOptions_SQLServerSetsTheDeclaredDefault(t *testing.T) {
 	c := qt.New(t)
 	desired := schemamodel.Field{Name: "status", Type: "NVARCHAR(20)", Nullable: true, Default: "active", StructName: "User"}
@@ -165,7 +166,7 @@ func TestGenerateSchemaDiffASTWithOptions_SQLServerSetsTheDeclaredDefault(t *tes
 	c.Assert(nodes[2], qt.DeepEquals, ast.Node(&ast.AlterTableNode{Name: "dbo.users", Operations: []ast.AlterOperation{&ast.AlterColumnOperation{
 		ColumnName: "status",
 		Action:     ast.AlterColumnSetDefault,
-		Default:    &ast.DefaultValue{Value: "active", ValueSet: true},
+		Default:    &ast.DefaultValue{Expression: "N'active'"},
 	}}}))
 }
 
