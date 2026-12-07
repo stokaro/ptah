@@ -1083,11 +1083,12 @@ func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 // declaredBodies is what a view-like comparison knows about a declared body
 // beyond its text: the columns the desired relations declare, which a `*`
 // stands for, the server's spelling of each body, keyed by [exprkey.ViewBody]
-// and nil when no server was asked, and the target's view rules, nil where it
-// registers none.
+// and nil when no server was asked, the session that applies the plan, and
+// the target's view rules, nil where it registers none.
 type declaredBodies struct {
 	columns relationColumns
 	spelled map[string]config.ViewBody
+	session ViewSession
 	rules   schemacomparison.Views
 }
 
@@ -1125,13 +1126,14 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 	} else if bodies.rules != nil {
 		return bodies.rules.QueryEqual(generatedBody, databaseBody)
 	}
-	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect)
-	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect)
+	cast := castSessionOf(dialect, bodies.session)
+	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect, cast)
+	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect, cast)
 	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
 		return true
 	}
 	expanded, ok := expandSelectStar(local, bodies.columns)
-	if ok && normalizedBodiesEqual(normalizeSQLBody(expanded, dialect), held, dialect, databaseSchema) {
+	if ok && normalizedBodiesEqual(normalizeSQLBody(expanded, dialect, cast), held, dialect, databaseSchema) {
 		return true
 	}
 	// Qualifying writes a lower-case name and a dot before a name, which
@@ -1141,7 +1143,7 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 		return true
 	}
 	spelled := bodies.spelled[exprkey.ViewBody(generatedBody)]
-	return spelled.Resolved && normalizedBodiesEqual(normalizeSQLBody(spelled.Body, dialect), held, dialect, databaseSchema)
+	return spelled.Resolved && normalizedBodiesEqual(normalizeSQLBody(spelled.Body, dialect, cast), held, dialect, databaseSchema)
 }
 
 // localViewBody is body with the qualifier of database taken off, where
@@ -1158,22 +1160,25 @@ func localViewBody(body, dialect, database string) string {
 	return sqlqualifier.ViewBody(body, dialect, database, "")
 }
 
+// normalizeSQLBodyPreservingQualifiers reads a body the server stores as
+// written, a trigger's, so it reads no CAST to CHAR as a session's.
 func normalizeSQLBodyPreservingQualifiers(body, dialect string) string {
-	return canonicalizeNormalizedSQLBody(normalizeSQLBody(body, dialect), dialect)
+	return canonicalizeNormalizedSQLBody(normalizeSQLBody(body, dialect, castSession{}), dialect)
 }
 
 // normalizeSQLBody and canonicalizeNormalizedSQLBody fold a body outside its
 // strings only, and where a string ends is the dialect's quoting. Folding the
 // spaces inside one, or an alias pattern matched inside one, reads
 // `SELECT t || ' a  b'` as `SELECT t || ' a b'`: two views that return
-// different values compare as one.
-func normalizeSQLBody(body, dialect string) string {
+// different values compare as one. cast is what the session that applies the
+// plan names in a CAST to CHAR; see [foldViewCalls].
+func normalizeSQLBody(body, dialect string, cast castSession) string {
 	quoting := normalize.QuotingOf(dialect)
 	body = strings.TrimSpace(body)
 	body = strings.TrimSuffix(body, ";")
 	body = strings.TrimSpace(body)
 	body = normalizeSQLCaseAndIdentifierQuotes(body, quoting)
-	body = foldViewCalls(body, dialect)
+	body = foldViewCalls(body, dialect, cast)
 	body = stripDefaultAggregateAliases(body, quoting)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = normalizeCommaSpacingOutsideQuotedSQL(body, quoting)

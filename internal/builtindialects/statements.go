@@ -115,6 +115,11 @@ func mysqlStatementForms() descriptor.StatementForms {
 		RenameTable:         true,
 		MultiWordPrivileges: mysqlMultiWordPrivileges(),
 		PrivilegeKeywords:   mysqlPrivilegeKeywords(),
+		// Measured on MySQL 26.10 and MariaDB 12.3: GRANT SELECT ON t TO
+		// 'u'@'%', `u`@`%`, "u"@"%" and u@'%' each grant to the account
+		// u@%, as TO u does. 'u'@ '%' answers Error 1064, and on MariaDB
+		// 'r'@'' names no role (Error 1133).
+		AccountGrantees: true,
 		Drops: []descriptor.Drop{
 			{Kind: descriptor.DropKindView, IfExists: true, List: true, Behavior: true},
 			{Kind: descriptor.DropKindTrigger, IfExists: true},

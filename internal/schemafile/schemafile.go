@@ -741,7 +741,7 @@ func readSchemaDirInto(ctx context.Context,
 	dir string, names []string, format schemaDirFormat, opts Options,
 	merged *schemamodel.Database, document *sqlschema.Document,
 ) error {
-	ledger := newDirDeclarations()
+	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
 	for _, name := range names {
 		db, statements, err := loadSchemaDirEntry(ctx, filepath.Join(dir, name), opts, document)
 		if err != nil {

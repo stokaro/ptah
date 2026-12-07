@@ -110,6 +110,14 @@ func mysqlLocalOptions(dialect string) *config.CompareOptions {
 	return &config.CompareOptions{Dialect: dialect, IdentifierSemantics: &semantics}
 }
 
+// mysqlSessionOptions is mysqlLocalOptions for a plan a session in charset
+// and collation applies, as a connection reads them.
+func mysqlSessionOptions(dialect, charset, collation string) *config.CompareOptions {
+	opts := mysqlLocalOptions(dialect)
+	opts.ConnectionCharacterSet, opts.ConnectionCollation = charset, collation
+	return opts
+}
+
 // A read of a whole MySQL or MariaDB server keeps each view's database on its
 // stored body, as the server stores it. A declaration that `schema inspect` of
 // the same server wrote, or one written without the view's own database, is

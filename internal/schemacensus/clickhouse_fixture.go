@@ -84,6 +84,21 @@ func refreshedViewFixture(schedule chschema.Schedule) schemamodel.Database {
 	return db
 }
 
+// matViewTargetFixture declares a materialized view that sends its rows to a
+// table of another database, every part of the target set, so the census
+// measures each one. It records the coverage a SQL document records, which
+// states every view's storage.
+func matViewTargetFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.MaterializedViews = []schemamodel.MaterializedView{{
+		StructName: "MV", Name: "daily", Body: "SELECT id FROM t",
+		Facets: must.Must(must.Must(schemaext.NewFacets(&chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "t"}})).
+			WithTargetScope(chschema.ViewStorageKind, "clickhouse")),
+	}}
+	db.FeatureCoverage = must.Must(chschema.ViewStorageCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
 // tableRowPolicyFixture declares a restrictive row policy for named users on a
 // table, every declared field set, so the census measures each one. The
 // normalized filter is the server's spelling a live comparison attaches; the

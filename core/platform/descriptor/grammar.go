@@ -179,6 +179,12 @@ type ColumnGrammar struct {
 	// SQL Server have no such constructor, and ClickHouse reads it as an index
 	// on a column named array.
 	ArrayConstructors bool `json:"array_constructors,omitempty"`
+	// NationalStringDefaults reports that a DEFAULT may be a Unicode string
+	// constant, N'x', as T-SQL writes one: an upper-case N directly before
+	// the opening quote. The default is the string 'x', which a renderer writes back as a
+	// Unicode constant beside a Unicode character type. Without it the N is
+	// read as a name, and the column definition is refused at the quote.
+	NationalStringDefaults bool `json:"national_string_defaults,omitempty"`
 	// ElementAccess reports that an operand of a default may be followed by
 	// an index in brackets, `[1, 2][1]` or `tags[1]`, which reads one element
 	// of an array, a map or a tuple. The index belongs to the expression,
@@ -664,6 +670,13 @@ type StatementForms struct {
 	// the name of a role it grants; quoted, it is a role's name. ALL is
 	// refused there on every target and need not be listed.
 	PrivilegeKeywords []string `json:"privilege_keywords,omitempty"`
+	// AccountGrantees reports that GRANT and REVOKE may name a grantee as an
+	// account, user@host, as MySQL writes 'u'@'%': each part a name or a
+	// string, with nothing between the @ and the host. An account on host %
+	// is the principal its user names, as a grantee written without a host
+	// is, and an account on another host is refused, since a declaration
+	// names a principal by its name alone.
+	AccountGrantees bool `json:"account_grantees,omitempty"`
 	// GrantClasses are the object kinds GRANT and REVOKE may name as a class
 	// before `::`, in upper case, as T-SQL names SCHEMA in `ON SCHEMA::app`.
 	// Another kind is not followed by `::`.

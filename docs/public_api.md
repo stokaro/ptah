@@ -2350,15 +2350,27 @@ every view's refresh coverage is uninspected and the read goes on; any other
 failure fails the read.
 
 `chschema.ViewStorageKind` names where a materialized view keeps its rows.
-Ptah models no storage but the `ENGINE = MergeTree ORDER BY tuple()` it creates
-every view with, so the kind carries no value, and the codecs
-`chschema.ViewStorageCodecs()` returns refuse every one; registering them lets
-coverage name the kind. The reader claims the kind for every view it returns
-and records each view stored another way, including a `TO` view, as an
-unrepresentable subject whose reason names the stored clause.
-`chcompare.ViewStorageService` reports such a view undecided when both sides
-hold it, and a replacement of it is refused like that of any view whose
-setting the read could not capture.
+Ptah models two storages: the `ENGINE = MergeTree ORDER BY tuple()` it creates
+a view with, which carries no value, and a `TO` target, which a view carries as
+a `chschema.DesiredViewStorage` or `chschema.ObservedViewStorage` holding a
+`chschema.ViewTarget`. `ViewTarget.Schema` is empty for a table in the view's
+own database. `chschema.ViewStorageCodecs()` encodes both, and refuses a
+target without a table; `chschema.ViewStorageCoverage` records knowledge of
+the kind.
+
+The reader claims the kind for every view it returns, attaches the
+target of a `TO` view, and records each view stored another way as an
+unrepresentable subject whose reason names the stored clause. The ClickHouse
+renderer writes `TO` in place of the storage clause.
+
+`chcompare.ViewStorageService` reports a view either side could not describe undecided, and so is a target the
+desired side names differently, since ClickHouse changes no view's storage in
+place. A desired side whose coverage of the kind is not complete adopts the
+target the database holds. A replacement of a view whose storage the read could
+not describe is refused like that of any view whose setting the read could not
+capture. `chconvert.Service` projects targets in both directions, and
+`chreport.ViewStorageService` and `ViewStorageDefinitions()` supply the count
+and omission label.
 
 Rendering a desired schema whose coverage marks a table, index or materialized
 view setting unrepresentable or uninspected lowers the object without it and
@@ -5601,6 +5613,10 @@ data only. Beside its names and aliases, protocol family, default schema,
 identifier rules and placeholder style, it carries what shared packages read
 in place of a dialect's name:
 
+- `TemporarySchema`: the schema whose objects the server makes temporary,
+  `temp` on SQLite and `pg_temp` on PostgreSQL. A schema file that names an
+  object in it is refused, as `CREATE TEMP TABLE` is. Empty means no schema
+  name makes an object temporary.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
 - `Query`: how `core/query` spells what engines spell differently.

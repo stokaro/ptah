@@ -11,24 +11,26 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/lexer"
 )
 
-// viewStorageLimits records the storage of each materialized view the read
-// returns that is not stored the way Ptah creates one, `ENGINE = MergeTree
-// ORDER BY tuple()`. statements holds each view's create_table_query, in the
-// same order.
+// viewStorages reads the storage of each materialized view of database
+// dbName the read returns. statements holds each view's create_table_query,
+// in the same order. The
+// first result holds, for each view, the table a TO clause sends its rows to,
+// and nil for a view stored the way Ptah creates one, `ENGINE = MergeTree
+// ORDER BY tuple()`; the second records each view stored any other way.
 //
-// Ptah's model of a materialized view has no place for its storage: the
-// renderer creates every view with that one clause, and a description of a read
+// Ptah's model of a view's own storage is that one clause: the renderer
+// creates every view without a target with it, and a description of a read
 // writes it too. Without the limit, a view the server stores with
 // `ENGINE = MergeTree ORDER BY c` reads back as `ORDER BY tuple()`, and a
 // comparison against that description reports the database synchronized, so
-// the real storage is lost without a word. A view created with `TO <table>`
-// sends its rows to a table of its own choosing, and a replacement would
-// recreate it with inner storage, so inserts would stop reaching that table.
-// Each such view is an unrepresentable subject of [chschema.ViewStorageKind],
-// and the reason names the clause the server stores.
+// the real storage is lost without a word. Each such view is an
+// unrepresentable subject of [chschema.ViewStorageKind], and the reason names
+// the clause the server stores. A target is modeled: a description writes it
+// back, and a comparison compares it.
 //
 // The clause comes from create_table_query, the one column that holds it:
 // system.tables reports both forms with engine MaterializedView and the same
@@ -36,13 +38,18 @@ import (
 // storage after the column list and before an optional DEFINER, SQL SECURITY
 // and COMMENT, and the server adds `SETTINGS index_granularity = 8192` to an
 // engine that states no settings, so that setting alone is still Ptah's
-// storage.
-func viewStorageLimits(views []catalog.MaterializedView, statements []string) []schemaext.SubjectCoverage {
+// storage. Measured on 26.11, CREATE MATERIALIZED VIEW mv TO dst AS SELECT id
+// FROM src is stored as `CREATE MATERIALIZED VIEW db.mv TO db.dst (`id`
+// Int32) AS SELECT id FROM db.src`: the target qualified by its database,
+// which the read leaves out when it is the view's own.
+func viewStorages(dbName string, views []catalog.MaterializedView, statements []string) ([]*chschema.ObservedViewStorage, []schemaext.SubjectCoverage) {
 	identities := objectidentity.NewBuilder(identifier.ForDialect(platform.ClickHouse))
+	targets := make([]*chschema.ObservedViewStorage, len(views))
 	var limits []schemaext.SubjectCoverage
 	for i, view := range views {
-		reason, described := viewStorageReason(statements[i])
+		target, reason, described := viewStorageReason(statements[i], dbName)
 		if described {
+			targets[i] = target
 			continue
 		}
 		limits = append(limits, schemaext.SubjectCoverage{
@@ -50,24 +57,62 @@ func viewStorageLimits(views []catalog.MaterializedView, statements []string) []
 			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: reason},
 		})
 	}
-	return limits
+	return targets, limits
 }
 
-// viewStorageReason reports whether a stored CREATE MATERIALIZED VIEW keeps its
-// rows the way Ptah creates a view, and otherwise why the read cannot describe
-// its storage.
-func viewStorageReason(statement string) (string, bool) {
+// viewStorageReason reads the storage of a stored CREATE MATERIALIZED VIEW of
+// a view in database viewSchema: the table it sends its rows to, nil for a view that
+// keeps them the way Ptah creates a view, and otherwise why the read cannot
+// describe its storage.
+func viewStorageReason(statement, viewSchema string) (*chschema.ObservedViewStorage, string, bool) {
 	clause, engine := storedViewStorage(statement)
 	switch {
 	case clause == "":
-		return "the storage clause of the stored CREATE statement could not be read", false
+		return nil, "the storage clause of the stored CREATE statement could not be read", false
 	case !engine:
-		return fmt.Sprintf("the view sends its rows to another table with %s, which Ptah does not model", clause), false
+		target, ok := storedViewTarget(strings.TrimPrefix(clause, "TO "), viewSchema)
+		if !ok {
+			return nil, fmt.Sprintf("the target of %s could not be read", clause), false
+		}
+		return &chschema.ObservedViewStorage{ViewTarget: target}, "", true
 	case defaultViewStorage(strings.TrimSpace(strings.TrimPrefix(clause, "ENGINE ="))):
-		return "", true
+		return nil, "", true
 	default:
-		return fmt.Sprintf("the view stores its rows with %s, which Ptah does not model", clause), false
+		return nil, fmt.Sprintf("the view stores its rows with %s, which Ptah does not model", clause), false
 	}
+}
+
+// storedViewTarget reads the table a stored TO clause names, `table` or
+// `database.table`, each part bare or quoted. A database equal to viewSchema
+// is left out.
+func storedViewTarget(text, viewSchema string) (chschema.ViewTarget, bool) {
+	var parts []string
+	for i, token := range engineFullTokens(text) {
+		switch {
+		case i%2 == 1 && token.MatchOperatorValue("."):
+		case i%2 == 0 && (token.Type == lexer.TokenIdentifier || token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)):
+			part := token.Value
+			if unquoted, ok := chcolumn.UnquoteIdentifier(part); ok {
+				part = unquoted
+			}
+			parts = append(parts, part)
+		default:
+			return chschema.ViewTarget{}, false
+		}
+	}
+	var target chschema.ViewTarget
+	switch len(parts) {
+	case 1:
+		target = chschema.ViewTarget{Table: parts[0]}
+	case 2:
+		target = chschema.ViewTarget{Schema: parts[0], Table: parts[1]}
+	default:
+		return chschema.ViewTarget{}, false
+	}
+	if target.Schema == viewSchema {
+		target.Schema = ""
+	}
+	return target, chschema.ValidateViewTarget(&target) == nil
 }
 
 // storedViewStorage returns the storage clause of a stored CREATE MATERIALIZED

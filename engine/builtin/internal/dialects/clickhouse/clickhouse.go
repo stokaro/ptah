@@ -1599,14 +1599,16 @@ func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
 // CreateMaterializedViewNode carries no column list, so there is no declared
 // column the renderer could name without parsing the body.
 //
-// The clause is the only storage a view is created with, so nothing may create
-// again a view stored any other way. Each path that would is refused before
-// this renderer runs: the read records such storage as a setting it could not
-// describe (internal/dbschema/clickhouse viewStorageLimits), a replacement of
-// the view is refused while that record stands (migration/schemadiff
-// refuseLossyViewReplacements), and so is a rollback that restores a dropped
-// one (migration/generator materialized_view_rollback.go). A schema file may state no other storage, and a table rebuild swaps the
-// table under the view rather than creating the view again.
+// The clause, or a TO target the view declares, is the only storage a view
+// is created with, so nothing may create again a view stored any other way.
+// Each path that would is refused before this renderer runs: the read records
+// such storage as a setting it could not describe (internal/dbschema/clickhouse
+// viewStorages), a replacement of the view is refused while that record
+// stands (migration/schemadiff refuseLossyViewReplacements), and so is a
+// rollback that restores a dropped one (migration/generator
+// materialized_view_rollback.go). A schema file may state no other storage,
+// and a table rebuild swaps the table under the view rather than creating the
+// view again.
 const materializedViewEngineClause = "ENGINE = MergeTree ORDER BY tuple()"
 
 // renderCreateMaterializedView renders ClickHouse's materialized view, which
@@ -1667,11 +1669,24 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	if schedule != nil {
 		refresh = "REFRESH " + schedule.Clause() + " "
 	}
+	// A view that sends its rows to a table of the schema's is created with
+	// TO and no storage of its own, which is how the server stores it. TO and
+	// ENGINE exclude each other: measured on 26.11, a statement with both is
+	// answered Code: 62, you can't declare both 'TO [db].[table]' and
+	// 'ENGINE'.
+	storage := materializedViewEngineClause
+	target, err := declaredViewTarget(node.Facets)
+	if err != nil {
+		return fmt.Errorf("clickhouse: materialized view %q: %w", node.Name, err)
+	}
+	if target != nil {
+		storage = target.Clause()
+	}
 	r.w.WriteLinef(
 		"CREATE MATERIALIZED VIEW %s %s%s AS",
 		quoteTable(node.Name),
 		refresh,
-		materializedViewEngineClause,
+		storage,
 	)
 	r.w.WriteLine(strings.TrimSpace(node.Body))
 	r.w.WriteLine(";")

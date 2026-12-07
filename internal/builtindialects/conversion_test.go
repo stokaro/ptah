@@ -53,7 +53,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		platform.MariaDB:     mysqlFamily,
 		platform.ClickHouse:  {RowPolicyOwned: true},
 		platform.SQLite:      {},
-		platform.SQLServer:   {},
+		platform.SQLServer:   {PrimaryKeyNames: true},
 		platform.Oracle:      {SequenceGrantsByName: true},
 	}
 

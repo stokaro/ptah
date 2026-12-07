@@ -130,9 +130,11 @@ func TestSQLServerReplaysTheRenamesAndTheDefaultDropPtahWritesE2E(t *testing.T) 
 		Name: []string{"dbo", "o'ld"}, NewName: "ne]w", Type: sqlserverexec.RenameObject,
 	}.Statement())
 	c.Assert(history, qt.Contains, sqlserverexec.DefaultConstraintBatch([]string{"dbo", "accounts"}, "status", ""))
+	// status is NVARCHAR, so the rollback writes its default as a Unicode
+	// constant.
 	c.Assert(readSQLServerMigrations(c, filepath.Join(work, "migrations"), "*.down.sql"), qt.Contains,
 		sqlserverexec.DefaultConstraintBatch([]string{"dbo", "accounts"}, "status",
-			sqlserverexec.AddDefault([]string{"dbo", "accounts"}, "status", "'active'")))
+			sqlserverexec.AddDefault([]string{"dbo", "accounts"}, "status", "N'active'")))
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameTables), qt.DeepEquals, []string{"accounts", "ne]w"})
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameColumns), qt.DeepEquals, []string{"id", "mail's", "status"})
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameIndexes), qt.DeepEquals, []string{"ix_state"})

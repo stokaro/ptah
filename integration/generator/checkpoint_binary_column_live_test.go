@@ -127,6 +127,29 @@ func TestCheckpointBinaryColumnReplaysBytewise_SQLServerLive(t *testing.T) {
 	c.Assert(fromCheckpoint, qt.DeepEquals, wantBinaryCheckpointRows)
 }
 
+// A SQL Server key declared with a name reaches the shadow read as a key of
+// the table, which the description writes with its name, rather than as a
+// flag on its column. The checkpoint keys the rows on it all the same.
+func TestCheckpointKeysANamedSQLServerKeyLive(t *testing.T) {
+	c := qt.New(t)
+	shadowURL := sqlServerScratchDatabaseURL(c, "ptah_3297_named_shadow")
+	freshURL := sqlServerScratchDatabaseURL(c, "ptah_3297_named_fresh")
+	historyURL := sqlServerScratchDatabaseURL(c, "ptah_3297_named_history")
+
+	fromHistory, fromCheckpoint := replayBinaryCheckpoint(c, shadowURL, freshURL, historyURL,
+		"CREATE TABLE ptah_3297_payloads (code NVARCHAR(16) NOT NULL CONSTRAINT payloads_pk PRIMARY KEY, "+
+			"payload VARBINARY(16) NOT NULL, amount DECIMAL(12,4) NOT NULL);\n"+
+			"INSERT INTO ptah_3297_payloads (code, payload, amount) VALUES "+
+			"(N'alpha', CONVERT(VARBINARY(16), '5CFF41', 2), 12.3456), "+
+			"(N'beta', CONVERT(VARBINARY(16), '5C5C42', 2), -0.0001), "+
+			"(N'gamma', CONVERT(VARBINARY(16), '275C5C', 2), 100), "+
+			"(N'delta', CONVERT(VARBINARY(16), '', 2), 0);\n",
+	)
+
+	c.Assert(fromHistory, qt.DeepEquals, wantBinaryCheckpointRows)
+	c.Assert(fromCheckpoint, qt.DeepEquals, wantBinaryCheckpointRows)
+}
+
 // replayBinaryCheckpoint writes a one-migration history, squashes it into a
 // checkpoint that carries the reference table's rows, applies the checkpoint
 // alone to a fresh database, and reads both databases back.

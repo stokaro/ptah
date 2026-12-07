@@ -201,6 +201,9 @@ func convert(
 	if err != nil {
 		return schemamodel.Database{}, nil, err
 	}
+	if err := refuseTemporaryObjects(statements, parsed, dialect); err != nil {
+		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
+	}
 	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
@@ -208,11 +211,8 @@ func convert(
 	document.redeclared = opts.Redeclared
 	database, err := convertStatements(ctx, statements, parsed, dialect, document, owners, relations)
 	document.redeclared = nil
-	if refused, ok := errors.AsType[*positionedRefusal](err); ok {
-		return schemamodel.Database{}, nil, parsed.Locate(ptaherr.At(refused.start, refused.err))
-	}
 	if err != nil {
-		return schemamodel.Database{}, nil, err
+		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
 	if redeclared != nil {
 		return schemamodel.Database{}, nil, redeclared
@@ -230,6 +230,15 @@ type positionedRefusal struct {
 }
 
 func (r *positionedRefusal) Error() string { return r.err.Error() }
+
+// locatedRefusal gives err the line and column of the statement a
+// [positionedRefusal] names, and returns any other error as it is.
+func locatedRefusal(parsed *parser.Parser, err error) error {
+	if refused, ok := errors.AsType[*positionedRefusal](err); ok {
+		return parsed.Locate(ptaherr.At(refused.start, refused.err))
+	}
+	return err
+}
 
 func (r *positionedRefusal) Unwrap() error { return r.err }
 

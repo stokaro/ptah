@@ -11,6 +11,11 @@ func postgres() descriptor.Dialect {
 		Aliases:       []string{"pgx", "postgresql"},
 		Family:        "postgres",
 		DefaultSchema: "public",
+		// Measured on PostgreSQL 18.7: CREATE TABLE, CREATE VIEW and CREATE
+		// SEQUENCE in pg_temp create the object in the session's pg_temp_N
+		// schema with relpersistence t, and so does an index on such a table.
+		// A schema named temp is an ordinary schema.
+		TemporarySchema: "pg_temp",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			IndexNames:     "exact",

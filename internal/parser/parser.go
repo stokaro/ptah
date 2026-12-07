@@ -61,6 +61,10 @@ type Parser struct {
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
+	// temporaryTriggers are the triggers a CREATE TEMP TRIGGER or CREATE
+	// TEMPORARY TRIGGER created, with the word as written; see
+	// [Parser.TemporaryTrigger].
+	temporaryTriggers map[*ast.CreateTriggerNode]string
 	// foreignKeyIndexName is the optional identifier the MySQL family allows
 	// between FOREIGN KEY and the column list. It lives on the parser because
 	// the keyword handler reads it, and the node it belongs to is not built
@@ -623,30 +627,26 @@ func (p *Parser) parseCreateDefinerRoutineBestEffort(statementStart int) (ast.No
 
 // parseCreateTemporary reads what follows CREATE TEMP or CREATE TEMPORARY.
 //
-// A temporary table or view is refused by name. It belongs to the session that
-// creates it, and the server keeps it apart from the schema a file declares:
-// measured on sqlite3 3.54.0, `CREATE TEMP TABLE t (a INTEGER)` leaves
-// sqlite_schema empty and puts t in sqlite_temp_schema, and after `CREATE
-// TABLE t (a INTEGER); CREATE TEMP TABLE t (b INTEGER)`, `CREATE INDEX i ON t
-// (b)` indexes the temporary t. A read that left the table out would put that
-// index on the other t, so the statement has no reading that keeps the rest of
-// the file right. PostgreSQL 18.7 puts a temporary table in a pg_temp_N
-// schema as LOCAL TEMPORARY, and MySQL 26.10 lists none in
-// information_schema.tables.
+// A temporary table or view is refused by name with [TemporaryRefusal], which
+// says why. A temporary trigger is read as the trigger it creates and noted
+// for the schema read to refuse ([Parser.TemporaryTrigger]): the linters read
+// a migration file with this parser, and they report a temporary trigger as
+// they report any other.
 func (p *Parser) parseCreateTemporary(target string, statementStart int) (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
 	// A T-SQL trigger is never temporary; SQL Server answers Msg 343, Unknown
 	// object type 'TEMP', so the target is refused as any other is.
 	if p.current.MatchIdentifierValue("TRIGGER") && !p.readsTransactSQLTriggers() {
-		return p.parseCreateTrigger(statementStart)
+		node, err := p.parseCreateTrigger(statementStart)
+		if trigger, ok := node.(*ast.CreateTriggerNode); ok && err == nil {
+			p.recordTemporaryTrigger(trigger, target)
+		}
+		return node, err
 	}
 	if p.current.MatchIdentifierValue("TABLE") || p.current.MatchIdentifierValue("VIEW") {
 		kind := strings.ToUpper(p.current.Value)
-		return nil, ptaherr.At(p.current.Start, fmt.Errorf(
-			"CREATE %s %s: a temporary %s belongs to the session that creates it, and the server keeps it apart "+
-				"from the schema a file declares; leave it out of the schema file",
-			target, kind, strings.ToLower(kind)))
+		return nil, ptaherr.At(p.current.Start, TemporaryRefusal("CREATE "+target+" "+kind, strings.ToLower(kind)))
 	}
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE %s target: %s", target, p.current.Value))
 }
@@ -4685,6 +4685,9 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if tokens := p.nextValueTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
 	}
+	if p.nationalStringFollows() {
+		return p.parseNationalStringDefault(start)
+	}
 	if p.current.MatchIdentifierValue("NOT") || p.opensWordOperand() {
 		return p.parseWordOpenedDefault(start)
 	}
@@ -4896,6 +4899,44 @@ func (p *Parser) opensWordOperand() bool {
 	columns := p.target.grammar.Columns
 	return columns.CaseDefaults && p.current.MatchIdentifierValue("CASE") ||
 		columns.IntervalDefaults && p.current.MatchIdentifierValue("INTERVAL")
+}
+
+// nationalStringFollows reports whether the cursor is at the N of a Unicode
+// string constant, N'x', on a dialect whose descriptor states
+// [descriptor.ColumnGrammar.NationalStringDefaults], and leaves the parser
+// where it is. The N is upper case and the quote follows it directly: SQL
+// Server 2025 answers Msg 128, The name "n" is not permitted in this context,
+// to DEFAULT n'x', and the same for "N" to DEFAULT N 'x'.
+func (p *Parser) nationalStringFollows() bool {
+	if !p.target.grammar.Columns.NationalStringDefaults || p.current.Type != lexer.TokenIdentifier || p.current.Value != "N" {
+		return false
+	}
+	scan := *p.lexer
+	next := scan.NextToken()
+	return next.Type == lexer.TokenString && strings.HasPrefix(next.Value, "'") && next.Start == p.current.End
+}
+
+// parseNationalStringDefault reads a default that opens with a Unicode string
+// constant, from the N at the cursor and at start. The constant alone is the
+// string it holds; followed by an operator, it is the first operand of an
+// expression kept as written, N and all.
+func (p *Parser) parseNationalStringDefault(start int) (*ast.DefaultValue, error) {
+	p.advance()
+	value, err := p.handleStringLiteral()
+	if err != nil {
+		return nil, err
+	}
+	operand := &ast.DefaultValue{Expression: "N" + value.Value}
+	extended, err := p.extendDefaultExpression(operand, start)
+	if err != nil {
+		return nil, err
+	}
+	// extendDefaultExpression hands back the operand it was given when no
+	// operator follows it.
+	if extended == operand {
+		return value, nil
+	}
+	return extended, nil
 }
 
 // signedOperandFollows reports whether the cursor is at a sign written before

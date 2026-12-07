@@ -78,6 +78,16 @@ func observedRefresh(schedule chschema.Schedule) (schemaext.Facets, error) {
 	return facets.WithTargetScope(chschema.RefreshKind, platform.ClickHouse)
 }
 
+// observedViewTarget records the table a view sends its rows to as the
+// owner's observation.
+func observedViewTarget(target *chschema.ObservedViewStorage) (schemaext.Facets, error) {
+	facets, err := schemaext.NewFacets(target)
+	if err != nil {
+		return schemaext.Facets{}, err
+	}
+	return facets.WithTargetScope(chschema.ViewStorageKind, platform.ClickHouse)
+}
+
 // storageRegistry builds the model registry observed coverage names once.
 // Building one validates and hashes every codec definition, and coverage is
 // built on every read.

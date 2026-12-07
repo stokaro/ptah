@@ -120,6 +120,7 @@ var materializedViewFamily = viewLikeFamily[
 func plainViewFamilyFor(
 	desired *schemamodel.Database,
 	spelled map[string]config.ViewBody,
+	session ViewSession,
 	rules schemacomparison.Views,
 	defaultSchema string,
 	owners heldOwners,
@@ -128,7 +129,7 @@ func plainViewFamilyFor(
 	schemamodel.View, catalog.View, difftypes.ViewDiff,
 ] {
 	family := plainViewFamily
-	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, rules: rules}
+	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, session: session, rules: rules}
 	family.Compare = func(genView schemamodel.View, dbView catalog.View, dialect string) difftypes.ViewDiff {
 		// A dev-replayed MySQL view is unqualified when compared with a
 		// target database, so its plan can move to that database. Its stored
@@ -148,6 +149,7 @@ func plainViewFamilyFor(
 func materializedViewFamilyFor(
 	desired *schemamodel.Database,
 	spelled map[string]config.ViewBody,
+	session ViewSession,
 	rules schemacomparison.Views,
 	owners heldOwners,
 ) viewLikeFamily[
@@ -155,7 +157,7 @@ func materializedViewFamilyFor(
 	schemamodel.MaterializedView, catalog.MaterializedView, difftypes.MaterializedViewDiff,
 ] {
 	family := materializedViewFamily
-	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, rules: rules}
+	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, session: session, rules: rules}
 	family.Compare = func(
 		genView schemamodel.MaterializedView,
 		dbView catalog.MaterializedView,
@@ -241,7 +243,7 @@ func Views(desired *schemamodel.Database, current *catalog.Database, diff *difft
 // for catalog readback forms that are semantically equivalent to Ptah-rendered
 // view SQL.
 func ViewsWithDialect(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, dialect string) {
-	compareViewLikesByName(plainViewFamilyFor(desired, nil, nil, "", heldOwnersOf(current, "", dialect)), desired, current, diff, dialect)
+	compareViewLikesByName(plainViewFamilyFor(desired, nil, ViewSession{}, nil, "", heldOwnersOf(current, "", dialect)), desired, current, diff, dialect)
 }
 
 // ViewsWithSemantics compares view identity with the live database's resolved
@@ -249,8 +251,9 @@ func ViewsWithDialect(desired *schemamodel.Database, current *catalog.Database, 
 //
 // spelled is [config.CompareOptions.ViewBodies]: a body the text comparison
 // finds different still matches when the server's spelling of it equals the
-// catalog's. Nil when no server was asked. rules are the target's view rules,
-// nil where it registers none.
+// catalog's. Nil when no server was asked. session is the session that
+// applies the plan, the zero value where none was read. rules are the
+// target's view rules, nil where it registers none.
 func ViewsWithSemantics(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -258,10 +261,11 @@ func ViewsWithSemantics(
 	dialect string,
 	semantics identifier.Semantics,
 	spelled map[string]config.ViewBody,
+	session ViewSession,
 	rules schemacomparison.Views,
 ) {
 	bodySchema := semantics.Normalize(dialect).DefaultSchema
-	compareViewLikesByIdentity(plainViewFamilyFor(desired, spelled, rules, bodySchema, heldOwnersOf(database, bodySchema, dialect)), desired, database, diff, dialect, semantics)
+	compareViewLikesByIdentity(plainViewFamilyFor(desired, spelled, session, rules, bodySchema, heldOwnersOf(database, bodySchema, dialect)), desired, database, diff, dialect, semantics)
 }
 
 // MaterializedViews compares materialized view definitions between generated
@@ -295,7 +299,7 @@ func MaterializedViewsWithDialect(
 	diff *difftypes.SchemaDiff,
 	dialect string,
 ) {
-	compareViewLikesByName(materializedViewFamilyFor(desired, nil, nil, heldOwnersOf(database, "", dialect)), desired, database, diff, dialect)
+	compareViewLikesByName(materializedViewFamilyFor(desired, nil, ViewSession{}, nil, heldOwnersOf(database, "", dialect)), desired, database, diff, dialect)
 }
 
 // MaterializedViewsWithSemantics compares materialized-view identities using
@@ -308,10 +312,11 @@ func MaterializedViewsWithSemantics(
 	dialect string,
 	semantics identifier.Semantics,
 	spelled map[string]config.ViewBody,
+	session ViewSession,
 	rules schemacomparison.Views,
 ) {
 	defaultSchema := semantics.Normalize(dialect).DefaultSchema
-	compareViewLikesByIdentity(materializedViewFamilyFor(desired, spelled, rules, heldOwnersOf(database, defaultSchema, dialect)), desired, database, diff, dialect, semantics)
+	compareViewLikesByIdentity(materializedViewFamilyFor(desired, spelled, session, rules, heldOwnersOf(database, defaultSchema, dialect)), desired, database, diff, dialect, semantics)
 }
 
 // compareViewLikesByName matches a declaration to a database row by its name:

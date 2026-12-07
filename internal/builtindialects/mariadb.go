@@ -376,6 +376,10 @@ func mariaDBComparison() descriptor.Comparison {
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewExpressionsRewritten:       true,
+		// MariaDB 12.3 stores CAST(s AS CHAR) as cast(s as char charset
+		// utf8mb4 binary) on a session in utf8mb4_bin or utf8mb4_nopad_bin;
+		// MySQL 26.10 names the character set alone.
+		ViewCastBinaryCollation: true,
 		// MariaDB 12.3 stores ROW_NUMBER() OVER (ORDER BY k) beside a AS k
 		// as over ( order by `t`.`a`), the column the name k is given to.
 		WindowOrderReadsSelectAliases: true,

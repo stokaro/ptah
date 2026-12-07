@@ -213,6 +213,30 @@ type CompareOptions struct {
 	// two texts as before.
 	ViewBodies map[string]ViewBody
 
+	// ConnectionCharacterSet is the character_set_connection of the session
+	// that applies the plan, [catalog.ServerInfo.ConnectionCharacterSet]. A
+	// comparison against a connection takes it from the connection.
+	//
+	// A CAST to CHAR that names no character set takes the session's, and
+	// MySQL and MariaDB store the view with that set named. Measured on MySQL
+	// 26.10 and MariaDB 12.3, for `CAST(s AS CHAR)`:
+	//
+	//	utf8mb4 session        cast(s as char charset utf8mb4)
+	//	latin1 session         cast(s as char charset latin1)
+	//	MariaDB, latin1_bin    cast(s as char charset latin1 binary)
+	//
+	// A view body compares a stored CAST that names this set, and on MariaDB
+	// BINARY under a binary [CompareOptions.ConnectionCollation], as the
+	// same CAST naming none. Empty reads no set that way, so a declared CAST
+	// to CHAR differs from a stored one whatever set it names: without the
+	// session, the comparison cannot know which set the plan would store.
+	ConnectionCharacterSet string
+
+	// ConnectionCollation is the collation_connection of the session that
+	// applies the plan, [catalog.ServerInfo.ConnectionCollation], read with
+	// [CompareOptions.ConnectionCharacterSet].
+	ConnectionCollation string
+
 	// CheckExpressions carries each declared table CHECK as the target server
 	// itself spells it, keyed by the constraint's qualified name.
 	//

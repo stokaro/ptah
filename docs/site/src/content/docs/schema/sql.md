@@ -1096,7 +1096,10 @@ constraint added under a name the table already uses is refused, as PostgreSQL
 refuses it with `already exists` or `is not a view`. Two `PRIMARY KEY` or
 `UNIQUE` constraints that one `CREATE TABLE` writes identically, name and
 definition alike, are read as one, as the server keeps one. A schema directory
-refuses an object that a later file declares again in its own words.
+refuses an object that a later file declares again in its own words. Its files
+compare two names the way the server of the dialect does, as one file does:
+ClickHouse and PostgreSQL keep `W` and `w` apart, SQLite folds ASCII letters,
+and MySQL and MariaDB compare index and trigger names without case.
 
 An extension one file creates twice without `IF NOT EXISTS` is refused on
 PostgreSQL and YugabyteDB, which refuse the second `CREATE EXTENSION` with
@@ -1167,10 +1170,11 @@ Two names are one name where the server compares them as one:
   folded, so a view `"ÉTÉ"` is refused beside a table `été`.
 - SQL Server ignores trailing spaces under every collation, so `[t ]` is
   refused beside `t`. Whether `T` and `t` are one name depends on the
-  database's collation, which the reader does not read, so it keeps them
-  apart, as a case-sensitive collation does. Under the default
-  case-insensitive collation the server refuses the second one when the
-  file is applied (stokaro/ptah#7107).
+  database's collation. The reader does not read it, so it keeps them apart,
+  as a case-sensitive collation does. A plan against a database compares the
+  names under the collation the connection reads: under a case-insensitive
+  collation such as the default one, a file that declares both is refused
+  before any statement runs, and under a case-sensitive one both are created.
 - MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
   `lower_case_table_names` of 1 or 2. Then the reader takes two names that
   differ only in the case of ASCII letters for one name. It takes no other
@@ -1313,15 +1317,28 @@ CREATE TABLE "pets" (
   schema.sql:3:1: CREATE INDEX i ON v: v is a view, and the server indexes no view
   ```
 
-- A temporary table or view is refused. It belongs to the session that
-  creates it, and the server keeps it apart from the schema, so it has no
-  place in a schema file. Leaving it out would put a later statement on the
-  wrong object, such as an index SQLite puts on the temporary table:
+- A temporary object is refused. It belongs to the session that creates it,
+  and the server keeps it apart from the schema, so it has no place in a
+  schema file. Leaving it out would put a later statement on the wrong object,
+  such as an index SQLite puts on the temporary table:
 
   ```text
   schema.sql:1:13: CREATE TEMP TABLE: a temporary table belongs to the session
   that creates it, and the server keeps it apart from the schema a file
   declares; leave it out of the schema file
+  ```
+
+  `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view or a SQLite
+  trigger temporary. So does the schema the server keeps temporary objects in:
+  `temp` on SQLite, written in any case, quoted or not, and `pg_temp` on
+  PostgreSQL. A table, view or sequence named in that schema is refused, and so
+  is an index or a trigger on one of its tables. `main` is SQLite's default
+  schema, and a schema named `temp` is an ordinary schema on PostgreSQL:
+
+  ```text
+  schema.sql:1:1: CREATE TABLE temp.t, in the temporary schema temp: a
+  temporary table belongs to the session that creates it, and the server keeps
+  it apart from the schema a file declares; leave it out of the schema file
   ```
 
 - A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,

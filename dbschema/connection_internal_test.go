@@ -640,6 +640,7 @@ func bannerDB(c *qt.C, version string) *dbtest.DB {
 		"SELECT current_schema()": {Columns: []string{"current_schema"}, Rows: [][]driver.Value{{"public"}}},
 		"SELECT DATABASE()":       {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{"app"}}},
 		mysqlname.FoldsNamesQuery: {Columns: []string{"folds"}, Rows: [][]driver.Value{{int64(0)}}},
+		mysqlSessionQuery:         mysqlSessionAnswer,
 		"SELECT s FROM unnest(current_schemas(false)) WITH ORDINALITY AS path(s, n) ORDER BY n": {
 			Columns: []string{"s"}, Rows: [][]driver.Value{{"public"}},
 		},
@@ -778,6 +779,16 @@ var mysqlSessionAnswers = map[string]dbtest.QueryResult{
 	"SELECT VERSION()":        {Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{"11.8.9-MariaDB-ubu2404"}}},
 	"SELECT DATABASE()":       {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{"shop"}}},
 	mysqlname.FoldsNamesQuery: {Columns: []string{"folds"}, Rows: [][]driver.Value{{int64(0)}}},
+	mysqlSessionQuery:         mysqlSessionAnswer,
+}
+
+// mysqlSessionQuery reads the character set and collation of a MySQL-family
+// session, and mysqlSessionAnswer is a session in utf8mb4.
+const mysqlSessionQuery = "SELECT @@character_set_connection, @@collation_connection"
+
+var mysqlSessionAnswer = dbtest.QueryResult{
+	Columns: []string{"@@character_set_connection", "@@collation_connection"},
+	Rows:    [][]driver.Value{{"utf8mb4", "utf8mb4_general_ci"}},
 }
 
 // TestGetDatabaseInfo_ReadsTheDatabaseOfASocketURL checks that a socket URL
