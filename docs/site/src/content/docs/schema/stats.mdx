@@ -141,6 +141,9 @@ ptah_schema_roles{dialect="sqlite"} 0
 # HELP ptah_schema_grants Privilege grants.
 # TYPE ptah_schema_grants gauge
 ptah_schema_grants{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_column_storage Columns with a captured ClickHouse CODEC or TTL clause.
+# TYPE ptah_schema_clickhouse_column_storage gauge
+ptah_schema_clickhouse_column_storage{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_refreshable_materialized_views Materialized views with a captured ClickHouse refresh schedule.
 # TYPE ptah_schema_clickhouse_refreshable_materialized_views gauge
 ptah_schema_clickhouse_refreshable_materialized_views{dialect="sqlite"} 0

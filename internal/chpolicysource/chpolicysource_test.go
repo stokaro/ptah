@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -210,6 +211,69 @@ func TestRequireDescribed_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRequireRecorded_HappyPath passes a description whose header records
+// the policies as not described, as a read refused system.row_policies
+// records them: the document claims no policy, so a plan from it drops none.
+// A complete description passes as it does for
+// [chpolicysource.RequireDescribed], whatever the header records.
+func TestRequireRecorded_HappyPath(t *testing.T) {
+	refused := coverage.Set{}.With(coverage.Refused(coverage.Policy))
+	tests := []struct {
+		name     string
+		known    schemaext.Coverage
+		recorded coverage.Set
+	}{
+		{name: "a refused read", known: must.Must(chschema.RowPolicyCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}, nil)), recorded: refused},
+		{name: "a complete description", known: must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))},
+		{name: "a complete description with the record", known: must.Must(chschema.RowPolicyCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Complete}, nil)), recorded: refused},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := chpolicysource.RequireRecorded(test.known, test.recorded)
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestRequireRecorded_FailurePath refuses what the document's header would
+// not carry: an uninspected model whose description records no not-described
+// policy, or records it for one named policy rather than the kind, a model
+// described as unrepresentable as a whole, and a single policy the read did
+// not inspect.
+func TestRequireRecorded_FailurePath(t *testing.T) {
+	unread := schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}
+	tests := []struct {
+		name     string
+		known    schemaext.Coverage
+		recorded coverage.Set
+		wantErr  string
+	}{
+		{name: "the model uninspected with no record", known: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, unread, nil)),
+			wantErr: `.*ClickHouse row policies cannot be exported: the description did not inspect them \(the account may not read system.row_policies\) and records no not-described policy.*`},
+		{name: "the model uninspected with one policy recorded", known: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, unread, nil)),
+			recorded: coverage.Set{}.With(coverage.Object{Kind: coverage.Policy, Name: "tenant", Reason: coverage.NotInspected, Provenance: coverage.Observed}),
+			wantErr:  `.*ClickHouse row policies cannot be exported: the description did not inspect them.*`},
+		{name: "the model unrepresentable", known: must.Must(chschema.RowPolicyCoverage(schemaext.Desired,
+			schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "the server reports a form Ptah does not model"}, nil)),
+			recorded: coverage.Set{}.With(coverage.Refused(coverage.Policy)),
+			wantErr:  `.*ClickHouse row policies cannot be exported: the read did not describe them \(the server reports a form Ptah does not model\)`},
+		{name: "one policy", known: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete},
+			[]schemaext.SubjectCoverage{{Kind: chschema.RowPolicyKind, Subject: chpolicysource.Ref("", "orders", "tenant"), Knowledge: unread}})),
+			wantErr: `.*ClickHouse row policy .* cannot be exported: the read did not describe it.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := chpolicysource.RequireRecorded(test.known, test.recorded)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		})
+	}
+}
+
 // TestUndescribed lists the policies the read met and could not describe, in
 // coverage order, and leaves out the ones it knows are absent or did not
 // inspect.
@@ -221,10 +285,10 @@ func TestUndescribed(t *testing.T) {
 		Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "on a view"}}
 	absent := schemaext.SubjectCoverage{Kind: chschema.RowPolicyKind, Subject: chpolicysource.Ref("d1", "orders", "gone"),
 		Knowledge: schemaext.Knowledge{State: schemaext.Absent}}
-	coverage := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete},
+	known := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete},
 		[]schemaext.SubjectCoverage{wide, absent, onView}))
 
-	got := chpolicysource.Undescribed(coverage)
+	got := chpolicysource.Undescribed(known)
 
 	c.Assert(got, qt.HasLen, 2)
 	c.Assert(got[0].Subject.Key(), qt.Equals, wide.Subject.Key())
