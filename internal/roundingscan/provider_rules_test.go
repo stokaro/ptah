@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/typechange"
 )
 
 // providerEngine is an engine the process registry does not describe, as an
@@ -81,4 +82,53 @@ func TestProviderRules_FailurePath(t *testing.T) {
 		c.Assert(roundingscan.Unread(providerEngine, []roundingscan.Change{decimal}, "--allow-value-rounding"), qt.ErrorMatches,
 			`refusing a type change that can round or cut a value or remove a time zone on provider-rounding-engine, an engine whose values Ptah cannot read: .*`)
 	})
+}
+
+// TestProviderRulesStatementType_HappyPath reads the type a plan converts a
+// column to on a provider's engine as the type the comparison declares,
+// whatever form the provider renders the conversion in: a form the generic
+// parser reads, one it does not, and a rebuild of the table with no ALTER at
+// all. A saved plan's record is then held to that type.
+func TestProviderRulesStatementType_HappyPath(t *testing.T) {
+	change := roundingscan.Change{Table: "prices", Column: "amount", HeldType: "decimal(10,3)", DeclaredType: "decimal(10,1)"}
+	tests := []struct {
+		name       string
+		statements []string
+	}{
+		{name: "an ALTER the generic parser reads", statements: []string{`ALTER TABLE prices ALTER COLUMN amount SET DATA TYPE Decimal(10,2)`}},
+		{name: "a MODIFY the generic parser does not read", statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` Decimal(10,1)"}},
+		{name: "a rebuild of the table", statements: []string{
+			`CREATE TABLE prices_new (amount decimal(10,1))`,
+			`INSERT INTO prices_new SELECT CAST(amount AS decimal(10,1)) FROM prices`,
+			`DROP TABLE prices`,
+			`ALTER TABLE prices_new RENAME TO prices`,
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declareProviderRules(c)
+
+			got, err := roundingscan.StatementType(providerEngine, test.statements, change, typechange.Domains{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, "decimal(10,1)")
+			c.Assert(roundingscan.CheckStatements(providerEngine, test.statements, change), qt.IsNil)
+		})
+	}
+}
+
+// TestProviderRulesStatementType_FailurePath refuses a change on a provider's
+// engine whose comparison declares no type: there is nothing to read the
+// values against.
+func TestProviderRulesStatementType_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	declareProviderRules(c)
+	change := roundingscan.Change{Table: "prices", Column: "amount", HeldType: "decimal(10,3)"}
+	statements := []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` Decimal(10,1)"}
+
+	got, err := roundingscan.StatementType(providerEngine, statements, change, typechange.Domains{})
+	c.Assert(err, qt.ErrorMatches, `the comparison declares no type for column "amount" of table "prices"`)
+	c.Assert(got, qt.Equals, "")
+	c.Assert(roundingscan.CheckStatements(providerEngine, statements, change), qt.ErrorMatches,
+		`the comparison declares no type for column "amount" of table "prices"`)
 }
