@@ -386,8 +386,6 @@ func TestPrepareDownExecute_LimitCountsBackFromTheLastApplied(t *testing.T) {
 	}
 }
 
-// TestParseDownAmount_HappyPath reads the amount argument as `migrate apply`
-// reads its own, so the two verbs take the same spellings.
 // TestPrepareDownExecute_FailurePathRefusesAHistoryThatChanged applies a third
 // migration between PrepareDown and Execute, as a `migrate apply` running
 // beside the rollback does. PrepareDown reads the history without the
@@ -445,6 +443,8 @@ func TestPrepareDownExecute_FailurePathRefusesAHistoryThatChanged(t *testing.T) 
 	}
 }
 
+// TestParseDownAmount_HappyPath reads the amount argument as `migrate apply`
+// reads its own, so the two verbs take the same spellings.
 func TestParseDownAmount_HappyPath(t *testing.T) {
 	tests := []struct {
 		name string

@@ -97,7 +97,7 @@ func tableNameOf(desired *schemamodel.Database, structName string) string {
 // holds come first. An index the database already holds is not created again
 // and is left alone.
 func refuseDescendingCollatedKeys(desired *schemamodel.Database, observed *catalog.Database) error {
-	owners := schemamodel.ResolveIndexOwners(desired.Indexes, desired.Tables, desired.MaterializedViews)
+	owners := desired.IndexOwners()
 	for position, index := range desired.Indexes {
 		table := owners[position]
 		if observedIndex(observed, table, index.Name) {

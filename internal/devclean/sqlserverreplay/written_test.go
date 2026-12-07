@@ -281,7 +281,7 @@ func TestGuard_AcceptsADefaultReplacement(t *testing.T) {
 func TestGuard_RefusesADefaultReplacementThatDoesMore(t *testing.T) {
 	users := []string{"dbo", "users"}
 	replace := func(table []string, expression string) string {
-		return sqlserverexec.DefaultConstraintBatch(table, "status", sqlserverexec.AddDefault(table, "status", expression))
+		return sqlserverexec.DefaultConstraintBatch(table, "status", sqlserverexec.AddDefault(table, "status", "", expression))
 	}
 	tests := []struct {
 		name      string
@@ -347,7 +347,7 @@ func TestGuard_RefusesADefaultReplacementThatDoesMore(t *testing.T) {
 		},
 		{
 			name:      "a column added to another table",
-			statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault([]string{"dbo", "orders"}, "status", "1")),
+			statement: sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault([]string{"dbo", "orders"}, "status", "", "1")),
 			operation: "EXEC/EXECUTE sublanguage",
 		},
 		{

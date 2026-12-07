@@ -6179,8 +6179,14 @@ type QueryLexical struct {
 	// semicolon is inside it, as in the PostgreSQL family. Unset, $1$b$ is one
 	// name. Contract 26.1, under query.lexical-dollars.
 	DollarParameters bool `protobuf:"varint,11,opt,name=dollar_parameters,json=dollarParameters,proto3" json:"dollar_parameters,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// A backslash escapes the next character inside a quoted identifier too,
+	// as it does in a string literal under backslash_escapes, so the host
+	// doubles a backslash in every name it quotes and reads \` as a backtick
+	// inside a backquoted name. Unset, a backslash in a quoted name is itself.
+	// Contract 26.4, under query.lexical-identifier-escapes.
+	IdentifierBackslashEscapes bool `protobuf:"varint,12,opt,name=identifier_backslash_escapes,json=identifierBackslashEscapes,proto3" json:"identifier_backslash_escapes,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *QueryLexical) Reset() {
@@ -6286,6 +6292,13 @@ func (x *QueryLexical) GetHeredocDollarTags() bool {
 func (x *QueryLexical) GetDollarParameters() bool {
 	if x != nil {
 		return x.DollarParameters
+	}
+	return false
+}
+
+func (x *QueryLexical) GetIdentifierBackslashEscapes() bool {
+	if x != nil {
+		return x.IdentifierBackslashEscapes
 	}
 	return false
 }
@@ -38025,7 +38038,7 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\alexical\x18\x05 \x01(\v2(.ptah.provider.experimental.QueryLexicalR\alexical\x1aF\n" +
 	"\x18DefaultCapabilitiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xf8\x03\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xba\x04\n" +
 	"\fQueryLexical\x12+\n" +
 	"\x11backslash_escapes\x18\x01 \x01(\bR\x10backslashEscapes\x12%\n" +
 	"\x0eescape_strings\x18\x02 \x01(\bR\rescapeStrings\x12+\n" +
@@ -38039,7 +38052,8 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"hash_names\x18\t \x01(\bR\thashNames\x12.\n" +
 	"\x13heredoc_dollar_tags\x18\n" +
 	" \x01(\bR\x11heredocDollarTags\x12+\n" +
-	"\x11dollar_parameters\x18\v \x01(\bR\x10dollarParameters\"j\n" +
+	"\x11dollar_parameters\x18\v \x01(\bR\x10dollarParameters\x12@\n" +
+	"\x1cidentifier_backslash_escapes\x18\f \x01(\bR\x1aidentifierBackslashEscapes\"j\n" +
 	"\fQueryQuoting\x12\x14\n" +
 	"\x05style\x18\x01 \x01(\tR\x05style\x12\x12\n" +
 	"\x04bare\x18\x02 \x01(\tR\x04bare\x12\x1a\n" +

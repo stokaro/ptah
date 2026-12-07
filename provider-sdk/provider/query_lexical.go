@@ -31,6 +31,18 @@ const QueryLexicalFeature = "query.lexical"
 // QueryLexicalFeature. Contract 26.1.
 const QueryLexicalDollarsFeature = "query.lexical-dollars"
 
+// QueryLexicalIdentifierEscapesFeature has an engine state, beside its other
+// lexical rules, QueryLexical.identifier_backslash_escapes: a backslash
+// escapes the next character inside a quoted identifier, as ClickHouse reads
+// one. The host then doubles a backslash in every name it quotes for the
+// engine, and reads an escaped quote character inside a quoted name. A host
+// that does not list it writes a backslash in a quoted name as itself, so a
+// name holding one reaches such an engine as another name, and an engine
+// whose names depend on the rule requires contract 26.4 as its minimum. It is
+// a two-way feature: the provider lists it, and so does each engine that
+// states the rule, beside QueryLexicalFeature. Contract 26.4.
+const QueryLexicalIdentifierEscapesFeature = "query.lexical-identifier-escapes"
+
 // validateQueryLexical checks an engine's lexical rules: the engine states
 // them exactly when it lists QueryLexicalFeature, the provider lists the
 // feature too, an engine that scans its own SQL states none, and the
@@ -49,7 +61,10 @@ func validateQueryLexical(description *protocol.Description, engine *protocol.En
 	case lexical.GetExecutableComments() != "" && !queryWord(lexical.GetExecutableComments()):
 		return fmt.Errorf("%w: the executable comment style of engine %s is not a word", ErrProtocol, engine.GetId())
 	}
-	return validateQueryLexicalDollars(description, engine)
+	if err := validateQueryLexicalDollars(description, engine); err != nil {
+		return err
+	}
+	return validateQueryLexicalIdentifierEscapes(description, engine)
 }
 
 // validateQueryLexicalDollars checks an engine's dollar rules: the engine
@@ -67,12 +82,30 @@ func validateQueryLexicalDollars(description *protocol.Description, engine *prot
 	return nil
 }
 
+// validateQueryLexicalIdentifierEscapes checks an engine's identifier escape
+// rule: the engine states it exactly when it lists
+// QueryLexicalIdentifierEscapesFeature, and the provider lists the feature
+// too.
+func validateQueryLexicalIdentifierEscapes(description *protocol.Description, engine *protocol.Engine) error {
+	listed := slices.Contains(engine.GetFeatures(), QueryLexicalIdentifierEscapesFeature)
+	switch {
+	case listed && !slices.Contains(description.GetFeatures(), QueryLexicalIdentifierEscapesFeature):
+		return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, QueryLexicalIdentifierEscapesFeature)
+	case listed != engine.GetQueryDialect().GetLexical().GetIdentifierBackslashEscapes():
+		return fmt.Errorf("%w: engine %s states identifier backslash escapes exactly when it lists %s",
+			ErrProtocol, engine.GetId(), QueryLexicalIdentifierEscapesFeature)
+	}
+	return nil
+}
+
 // negotiateQueryLexical removes an engine's lexical rules unless the host
 // lists QueryLexicalFeature, and the feature from an engine left without
 // them, as one whose query dialect the host did not ask for is.
 //
 // It removes the dollar rules unless the host lists QueryLexicalDollarsFeature,
-// and that feature from an engine left without them.
+// and that feature from an engine left without them, and the identifier
+// escape rule and its feature the same way under
+// QueryLexicalIdentifierEscapesFeature.
 func negotiateQueryLexical(engine *protocol.Engine, hostFeatures []string) {
 	if engine.GetQueryDialect() != nil && !slices.Contains(hostFeatures, QueryLexicalFeature) {
 		engine.QueryDialect.Lexical = nil
@@ -80,8 +113,14 @@ func negotiateQueryLexical(engine *protocol.Engine, hostFeatures []string) {
 	if lexical := engine.GetQueryDialect().GetLexical(); lexical != nil && !slices.Contains(hostFeatures, QueryLexicalDollarsFeature) {
 		lexical.HeredocDollarTags, lexical.DollarParameters = false, false
 	}
+	if lexical := engine.GetQueryDialect().GetLexical(); lexical != nil && !slices.Contains(hostFeatures, QueryLexicalIdentifierEscapesFeature) {
+		lexical.IdentifierBackslashEscapes = false
+	}
 	if lexical := engine.GetQueryDialect().GetLexical(); !lexical.GetHeredocDollarTags() && !lexical.GetDollarParameters() {
 		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == QueryLexicalDollarsFeature })
+	}
+	if !engine.GetQueryDialect().GetLexical().GetIdentifierBackslashEscapes() {
+		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == QueryLexicalIdentifierEscapesFeature })
 	}
 	if engine.GetQueryDialect().GetLexical() == nil {
 		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == QueryLexicalFeature })

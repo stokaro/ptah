@@ -120,6 +120,11 @@ var hostFeatures = []string{
 	// The shared SQL lexer reads an engine's text by the lexical rules its
 	// provider states in the query dialect; see declareLexicalRules.
 	provider.QueryLexicalFeature,
+	// The lexical rules include how a dollar sign opens text: a heredoc tag
+	// and a positional parameter. Without the feature the provider leaves
+	// both out, and a ClickHouse-family engine's $1abc$ is read by the
+	// PostgreSQL family's tag rule; see lexicalRules.
+	provider.QueryLexicalDollarsFeature,
 	// ptah db capabilities names where an engine's connection read refined
 	// capabilities in the line its provider states; see
 	// declareCapabilitySources.

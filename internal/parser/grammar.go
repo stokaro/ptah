@@ -46,6 +46,9 @@ type targetGrammar struct {
 	// names a collation the renderer writes and the comparison reads, so the
 	// name is read unquoted, as the reader reports it.
 	collations bool
+	// namedDefaults is Columns.NamedDefaults: the target keeps a name for a
+	// column's default, so CONSTRAINT name DEFAULT is read.
+	namedDefaults bool
 	// qualifiedCollations is the descriptor's
 	// Grammar.Columns.QualifiedCollations: a column's COLLATE names a
 	// collation by a name or a schema and a name, read into the one spelling
@@ -90,6 +93,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		ownedSequences:      described.Conversion.OwnedSequences,
 		identityColumns:     described.Comparison.IdentityColumns,
 		collations:          described.Columns.Collations,
+		namedDefaults:       described.Columns.NamedDefaults,
 		qualifiedCollations: described.Grammar.Columns.QualifiedCollations,
 		mysqlStrings:        described.Comparison.DoubleQuotedStrings,
 		operatorPrecedence:  described.Comparison.OperatorPrecedence,

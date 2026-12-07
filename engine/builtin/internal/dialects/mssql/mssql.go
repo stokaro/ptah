@@ -387,8 +387,12 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
 	// There is no clause here to name an access method, so a declared one
 	// reaches the output nowhere. A declared BTREE is not reported: it is what
-	// this target builds anyway.
-	r.sink.RecordLostIndexType(node.Name, node.Type)
+	// this target builds anyway. CLUSTERED is the kind of index T-SQL writes
+	// before INDEX, and is written there.
+	clustered := strings.EqualFold(node.Type, clusteredIndex)
+	if !clustered {
+		r.sink.RecordLostIndexType(node.Name, node.Type)
+	}
 	if node.IfNotExists {
 		r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = %s AND object_id = OBJECT_ID(%s))",
 			escapeStringLiteral(node.Name),
@@ -398,6 +402,9 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	parts := []string{"CREATE"}
 	if node.Unique {
 		parts = append(parts, "UNIQUE")
+	}
+	if clustered {
+		parts = append(parts, clusteredIndex)
 	}
 	parts = append(parts, "INDEX", escapeIdentifier(node.Name), "ON", escapeQualifiedIdentifier(node.Table))
 	parts = append(parts, "("+strings.Join(renderIndexParts(node.EffectiveParts()), ", ")+")")
@@ -417,6 +424,13 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
 }
+
+// clusteredIndex is the index type of the index that orders a table's or a
+// view's rows, as the SQL Server reader reports it and the parser reads
+// CREATE CLUSTERED INDEX. The first index of a view has to be one, and unique:
+// measured on SQL Server 2025 (17.0.5065.9), any other index on a view that
+// has none answers Msg 1940, and a clustered one that is not unique Msg 1941.
+const clusteredIndex = "CLUSTERED"
 
 func (r *Renderer) renderDropIndex(node *ast.DropIndexNode) error {
 	if node.Comment != "" {
@@ -1328,6 +1342,9 @@ func renderColumnForAlter(column *ast.ColumnNode) (string, error) {
 
 func appendDefault(parts *[]string, column *ast.ColumnNode) {
 	if value, ok := defaultSQL(column.Type, columnDeclaration(column), column.Default); ok {
+		if name := column.Default.ConstraintName; name != "" {
+			*parts = append(*parts, "CONSTRAINT", escapeIdentifier(name))
+		}
 		*parts = append(*parts, "DEFAULT", value)
 	}
 }

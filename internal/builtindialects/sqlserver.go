@@ -178,7 +178,11 @@ END`,
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
 		// A serial type is written with IDENTITY, and the server refuses a nullable identity
 		// (Msg 8147).
-		Columns: descriptor.Columns{AlterColumnKeepsRest: true, SerialNotNull: true},
+		// Measured on SQL Server 2025 (17.0.5065.9): sys.default_constraints
+		// keeps the name CONSTRAINT df_t_code DEFAULT N'x' gives a default,
+		// with is_system_named 0, and EXEC sp_rename N'[dbo].[df_t_code]',
+		// N'df_t_code2', N'OBJECT' renames it.
+		Columns: descriptor.Columns{AlterColumnKeepsRest: true, SerialNotNull: true, NamedDefaults: true},
 
 		// Dev databases.
 		DevRealm: descriptor.DevRealm{
@@ -256,6 +260,10 @@ END`,
 			GeneratedColumnTypesDerived: true,
 			// An index renamed only in case is rebuilt under the declared spelling.
 			RespelledIndexReplaced: true,
+			// Measured on SQL Server 2025 (17.0.5065.9): CREATE OR ALTER VIEW
+			// on a view with a unique clustered and a nonclustered index
+			// leaves sys.indexes with no row for the view.
+			ViewChangeDropsIndexes: true,
 			// Measured on SQL Server 2025: EXEC sp_rename N'[dbo].[rich_pkey]',
 			// N'rich_pk', N'OBJECT' renames the key and the index that backs
 			// it, and the key keeps its columns. A server-named key renamed
@@ -331,14 +339,25 @@ END`,
 				// form an NVARCHAR default takes, measured on SQL Server 2025.
 				NationalStringDefaults: true,
 			},
-			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
-			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true},
+			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
+			// Measured on SQL Server 2025 (17.0.5065.9): CREATE UNIQUE
+			// CLUSTERED INDEX i ON dbo.v (a) indexes a view created WITH
+			// SCHEMABINDING, and sys.indexes reports CLUSTERED for it.
+			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true, Clustered: true},
 			AlterTable: descriptor.AlterTableGrammar{AlterColumnDefinition: true},
 			// Measured on SQL Server 2025: after USE other, CREATE VIEW t
 			// creates the view in the database other, which the schema of the
 			// connection's database does not hold.
-			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true, DatabaseNames: true},
-			Forms:      sqlServerStatementForms(),
+			// SQL Server 2025 takes CREATE VIEW v WITH VIEW_METADATA,
+			// SCHEMABINDING AS ..., and sys.sql_modules keeps the words in
+			// the order written. ENCRYPTION, the third word T-SQL has there,
+			// hides the body every read compares: OBJECT_DEFINITION answers
+			// NULL for such a view. It is refused.
+			Statements: descriptor.StatementGrammar{
+				UseSwitchesDatabase: true, DatabaseNames: true,
+				ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"},
+			},
+			Forms: sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:    descriptor.RoutineTransactSQL,
 				Trigger: descriptor.TriggerTransactSQL,

@@ -111,3 +111,14 @@ the engine. The provider and each engine that states a dollar rule list the
 feature beside `query.lexical`, and the SDK refuses an engine that lists it
 and states no dollar rule, one that states a dollar rule without listing it,
 and one that lists it without the provider's feature.
+
+Contract 26.4 adds `identifier_backslash_escapes` under the two-way feature
+`query.lexical-identifier-escapes` (stokaro/ptah#6700), and takes it out of
+the rules the decision above leaves out. The descriptor field of that name
+decides how a quoted name is written as well as how a body is scanned: on an
+engine that reads a backslash escape inside a quoted name, the writer doubles
+every backslash in a name it quotes. Without the field a provider engine of
+that kind receives names with single backslashes, and the server reads another
+name. The SDK checks the field as it checks the dollar rules: the provider and
+each engine that states it list the feature beside `query.lexical`, and a host
+that does not list the feature receives the other lexical rules without it.

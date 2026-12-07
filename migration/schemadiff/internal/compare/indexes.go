@@ -232,7 +232,7 @@ func collectGeneratedIndexes(
 	// against tables alone left the owner empty, and the refusal that
 	// followed named a position in a slice rather than the index or the view
 	// (stokaro/ptah#1725).
-	tableNames := schemamodel.ResolveIndexOwners(desired.Indexes, desired.Tables, desired.MaterializedViews)
+	tableNames := desired.IndexOwners()
 	for position, index := range desired.Indexes {
 		ref := difftypes.IndexRef{
 			Name:      index.Name,

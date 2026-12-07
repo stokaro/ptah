@@ -90,6 +90,7 @@ import (
 // internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects,
 // internal/sqlschema/search_path_test.go what SearchPath and BindsBody read,
 // internal/sqlschema/view_if_not_exists_test.go what ViewIfNotExists selects,
+// internal/parser/indexed_view_test.go what ViewAttributes and Clustered read,
 // internal/parser/trigger_if_not_exists_test.go what TriggerIfNotExists selects,
 // internal/parser/scoped_temporary_test.go what PersistentGlobalTemporaryTables
 // selects, and internal/parser/database_names_test.go what DatabaseNames reads.
@@ -99,11 +100,11 @@ var noOldSwitch = cmp.Options{
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal"),
-	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
+	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
-		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "TriggerIfNotExists",
-		"PersistentGlobalTemporaryTables", "DatabaseNames"),
+		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
+		"TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames"),
 	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }
 
