@@ -61,19 +61,30 @@ func rejectMySQLExecutableComments(dialect, stmt string, reading mysqlstored.Ser
 // server the run owns keeps them refused; ALTER DATABASE; and a TEMP object.
 //
 // Those refusals read a statement as the history writes it. The SQL a
-// prepared statement, EXECUTE IMMEDIATE, a compound statement or a routine
+// prepared statement, EXECUTE IMMEDIATE, a compound statement or a procedure
 // builds and runs is not read, and trust lifts each of them, so under trust
 // such SQL can run a statement these refusals name.
-func validateMySQLReplayStatement(dialect, database, stmt string, tokens []lexer.Token, scope replay.Scope) error {
+//
+// A statement that defines an object with a body is refused, except a
+// trigger or a stored function whose body bodies reads in the database realm
+// and whose statements all pass these rules; see [storedBodies].
+func validateMySQLReplayStatement(dialect, database, stmt string, tokens []lexer.Token, scope replay.Scope, bodies storedBodies) error {
 	if len(tokens) == 0 {
 		return nil
 	}
+	if definition, ok, _ := mysqlstored.Read(stmt, tokens); ok && definition.Body() {
+		return bodies.validate(dialect, database, stmt, tokens, scope, definition)
+	}
+	return validateMySQLStatement(dialect, database, stmt, tokens, scope)
+}
+
+// validateMySQLStatement is [validateMySQLReplayStatement] for a statement
+// that defines no object with a body, and for the definition of a body
+// [storedBodies] reads, checked as a statement of its own.
+func validateMySQLStatement(dialect, database, stmt string, tokens []lexer.Token, scope replay.Scope) error {
 	statement := tokens
 	tokens = replay.LeadingCTEExecutableTokens(tokens)
 	first := replay.NormalizedIdentifier(tokens[0])
-	if err := rejectMySQLExecutableObjects(dialect, stmt, first, tokens); err != nil {
-		return err
-	}
 	if operation := unsafeMySQLReplayOperation(tokens, scope); operation != "" {
 		return replay.Refuse(dialect, operation)
 	}
@@ -146,13 +157,6 @@ func unsafeMySQLReplayOperation(tokens []lexer.Token, scope replay.Scope) string
 		}
 	}
 	return ""
-}
-
-func rejectMySQLExecutableObjects(dialect, stmt, first string, tokens []lexer.Token) error {
-	if definesMySQLExecutableBody(stmt, tokens) {
-		return replay.Refuse(dialect, first+" executable stored body")
-	}
-	return nil
 }
 
 func rejectMySQLCrossDatabaseTargets(dialect, database string, targets [][]string) error {
@@ -340,17 +344,6 @@ func isGlobalMySQLDDL(tokens []lexer.Token) bool {
 	default:
 		return false
 	}
-}
-
-// definesMySQLExecutableBody reports a CREATE or ALTER of an object with a
-// body, as [mysqlstored.Read] reads it: the database realm refuses every such
-// statement, and the server realm lifts every one but an EVENT's. Read reads
-// one that defines nothing with a body, such as CREATE TABLE, as such. A
-// statement Read cannot read reports false here, because
-// [rejectUnreadableDefinition] refused it before any realm was consulted.
-func definesMySQLExecutableBody(stmt string, tokens []lexer.Token) bool {
-	definition, ok, _ := mysqlstored.Read(stmt, tokens)
-	return ok && definition.Body()
 }
 
 // rejectUnreadableDefinition refuses a CREATE or ALTER whose head

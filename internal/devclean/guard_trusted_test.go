@@ -64,7 +64,7 @@ var trustLifted = []struct {
 	{"PostgreSQL foreign schema import", trustedPostgresDev, "IMPORT FOREIGN SCHEMA public FROM SERVER s INTO app"},
 	{"CockroachDB role", trustedCockroachDev, "CREATE ROLE r"},
 	{"MySQL procedure", trustedMySQLDev, "CREATE PROCEDURE refresh() BEGIN SELECT 1; END"},
-	{"MySQL trigger", trustedMySQLDev, "CREATE TRIGGER items_audit AFTER INSERT ON items FOR EACH ROW INSERT INTO audit VALUES (NEW.id)"},
+	{"MySQL trigger that writes another database", trustedMySQLDev, "CREATE TRIGGER items_audit AFTER INSERT ON items FOR EACH ROW INSERT INTO other.audit VALUES (NEW.id)"},
 	{"MySQL loadable function", trustedMySQLDev, "CREATE FUNCTION sys_exec RETURNS integer SONAME 'lib_mysqludf_sys.so'"},
 	{"MySQL user", trustedMySQLDev, "CREATE USER app@'%'"},
 	{"MySQL privilege", trustedMySQLDev, "GRANT SELECT ON ptah_dev.* TO app@'%'"},

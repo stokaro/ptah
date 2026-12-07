@@ -596,3 +596,57 @@ func TestReadAccount_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// NameAt finds the object's name past a DEFINER clause, OR REPLACE, IF NOT
+// EXISTS and a SET STATEMENT ... FOR, so a user spelled like a kind of object
+// is not read as the name.
+func TestNameAt_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		want      string
+	}{
+		{name: "a trigger", statement: "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @x = 1", want: "tr"},
+		{name: "a definer spelled like a kind", statement: "CREATE DEFINER = 'table'@'%' TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @x = 1", want: "tr"},
+		{name: "a qualified function", statement: "CREATE OR REPLACE DEFINER = CURRENT_USER FUNCTION IF NOT EXISTS `db`.`f`() RETURNS INT RETURN 1", want: "`db`"},
+		{name: "a wrapped trigger", statement: "SET STATEMENT max_statement_time=0 FOR CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @x = 1", want: "tr"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tokens, err := mysqlstored.Tokens(mariadb, test.statement)
+			c.Assert(err, qt.IsNil)
+
+			at, ok := mysqlstored.NameAt(test.statement, tokens)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(tokens[at].Value, qt.Equals, test.want)
+		})
+	}
+}
+
+// A statement that defines no stored object, one whose head cannot be read,
+// and one that writes no name have no name to find.
+func TestNameAt_FindsNone(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+	}{
+		{name: "a table", statement: "CREATE TABLE t (id INT)"},
+		{name: "an insert", statement: "INSERT INTO t VALUES (1)"},
+		{name: "a definer with no account", statement: "CREATE DEFINER = TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @x = 1"},
+		{name: "no name", statement: "CREATE TRIGGER"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tokens, err := mysqlstored.Tokens(mariadb, test.statement)
+			c.Assert(err, qt.IsNil)
+
+			at, ok := mysqlstored.NameAt(test.statement, tokens)
+
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(at, qt.Equals, 0)
+		})
+	}
+}

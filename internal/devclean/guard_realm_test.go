@@ -249,7 +249,7 @@ var mysqlServerWideStatements = []struct {
 }{
 	{name: "CREATE PROCEDURE", statement: "CREATE PROCEDURE refresh_totals() BEGIN SELECT 1; END"},
 	{name: "CREATE FUNCTION with a definer", statement: "CREATE DEFINER = `root`@`%` FUNCTION add_one(i INT) RETURNS INT DETERMINISTIC RETURN i + 1"},
-	{name: "CREATE TRIGGER", statement: "CREATE TRIGGER orders_touch BEFORE UPDATE ON orders FOR EACH ROW SET NEW.updated_at = NOW()"},
+	{name: "CREATE TRIGGER that calls a procedure", statement: "CREATE TRIGGER orders_touch BEFORE UPDATE ON orders FOR EACH ROW CALL refresh_totals()"},
 	{name: "ALTER PROCEDURE", statement: "ALTER PROCEDURE refresh_totals COMMENT 'nightly'"},
 	{name: "CREATE FUNCTION with a dotted definer host", statement: "CREATE DEFINER=app@localhost.localdomain FUNCTION f() RETURNS INT READS SQL DATA RETURN (SELECT COUNT(*) FROM archive.t)"},
 	{name: "CREATE PACKAGE BODY", statement: "CREATE OR REPLACE PACKAGE BODY pkg PROCEDURE p() BEGIN DELETE FROM archive.t; END; END"},

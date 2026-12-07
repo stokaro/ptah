@@ -53,10 +53,10 @@ func TestRehearsalBaselineRefusesAPlannedBaseline(t *testing.T) {
 		{
 			name: "a MySQL trigger",
 			sql: "CREATE TABLE items (id int PRIMARY KEY, n int);\n" +
-				"CREATE TRIGGER items_touch BEFORE INSERT ON items FOR EACH ROW SET NEW.n = 1;\n",
+				"CREATE TRIGGER items_touch BEFORE INSERT ON items FOR EACH ROW INSERT INTO app.audit VALUES (NEW.id);\n",
 			info: catalog.ServerInfo{Dialect: "mysql", Schema: "ptah_dev", Capabilities: capability.MySQL84()},
 			wantErr: `(?s)baseline statement 2 \(CREATE TRIGGER .*items_touch.*\) cannot be rehearsed: ` +
-				`mysql rehearsal baseline refuses CREATE executable stored body because .*PTAH_DEV_SERVER_DISPOSABLE=1.*`,
+				`mysql rehearsal baseline refuses CREATE executable stored body with cross-database target "app.audit" because .*PTAH_DEV_SERVER_DISPOSABLE=1.*`,
 		},
 	}
 	for _, test := range tests {

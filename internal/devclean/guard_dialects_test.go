@@ -552,9 +552,9 @@ func TestReplayGuardMySQLFamily_FailurePath(t *testing.T) {
 			wantErr:   `mysql migration replay rejects CREATE executable stored body .*`,
 		},
 		{
-			name:      "trigger body",
-			statement: "CREATE TRIGGER users_audit AFTER INSERT ON users FOR EACH ROW INSERT INTO audit VALUES (NEW.id)",
-			wantErr:   `mysql migration replay rejects CREATE executable stored body .*`,
+			name:      "trigger body that writes another database",
+			statement: "CREATE TRIGGER users_audit AFTER INSERT ON users FOR EACH ROW INSERT INTO other.audit VALUES (NEW.id)",
+			wantErr:   `mysql migration replay rejects CREATE executable stored body with cross-database target "other.audit" .*`,
 		},
 		{
 			name:      "procedure body",
@@ -604,7 +604,8 @@ func TestReplayGuardMySQLFamily_FailurePath(t *testing.T) {
 		{name: "function with a dollar sign host", statement: "CREATE DEFINER=root@$ FUNCTION f() RETURNS INT READS SQL DATA RETURN (SELECT COUNT(*) FROM other.t)", wantErr: storedBody},
 		{name: "event with a dollar sign host", statement: "CREATE DEFINER=root@$ EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM other.t", wantErr: storedBody},
 		{name: "event with a dollar sign user", statement: "CREATE DEFINER=$@h EVENT e ON SCHEDULE EVERY 1 SECOND DO DELETE FROM other.t", wantErr: storedBody},
-		{name: "function behind a carriage return in a hash comment", statement: "CREATE #\rX\nFUNCTION f() RETURNS INT READS SQL DATA RETURN (SELECT COUNT(*) FROM other.t)", wantErr: storedBody},
+		{name: "function behind a carriage return in a hash comment",
+			statement: "CREATE #\rX\nFUNCTION f() RETURNS INT MODIFIES SQL DATA BEGIN DELETE FROM other.t; RETURN 1; END", wantErr: storedBody},
 		{name: "trigger behind a carriage return in a dash comment", statement: "CREATE -- \rX\n" + reviewTrigger[1:], wantErr: storedBody},
 		{name: "procedure behind a carriage return in a hash comment", statement: "CREATE #\rX\nPROCEDURE p() DELETE FROM other.t", wantErr: storedBody},
 		{name: "event body behind a carriage return in a hash comment", statement: "ALTER #\rX\nEVENT e DO DELETE FROM other.t",
