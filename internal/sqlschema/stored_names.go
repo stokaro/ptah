@@ -209,9 +209,10 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     `t` still answers Msg 2714. The read has no collation to tell the two
 //     apart, so it compares the letters exactly and ignores trailing spaces,
 //     which both collations agree on. The comparison of a connection asks the
-//     catalog under its collation (identifier.ForSQLServerCatalog) and refuses
-//     `t` beside `T` on a case-insensitive database before any statement
-//     runs, so the collision is refused once, where the collation is known.
+//     server which names are one under COLLATE CATALOG_DEFAULT (the SQL Server
+//     connector's ResolveIdentifierSemantics) and refuses `t` beside `T` on a
+//     case-insensitive database before any statement runs, so the collision
+//     is refused once, where the collation is known.
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
 //     and `T` apart. A connection that read 1 or 2 is compared without the
 //     case of ASCII letters only. Under lower_case_table_names=1 both servers
