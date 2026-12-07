@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
@@ -54,6 +55,12 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	}
 	provider.Conversions = []engine.Conversion{{Target: name,
 		Kinds: []schemaext.Kind{chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.RowPolicyKind, chschema.ColumnKind}, Service: chconvert.Service{}}}
+	// A description that does not describe policies, such as an export of a
+	// read whose account may not read system.row_policies, describes none of
+	// the owner's row policies either, so a plan from it keeps the policies
+	// the server holds.
+	provider.CoverageLimits = append(provider.CoverageLimits,
+		schemaext.LimitMapping{Header: coverage.Policy, Model: chschema.RowPolicyKind, Names: rowPolicyNames})
 	provider.Comparisons = []engine.ObjectComparison{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
 		ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}}}
 	provider.Normalizations = []engine.Normalization{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind}, Service: chprobe.Service{}}}
@@ -113,7 +120,14 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			engine.Reporting{Representation: representation, Definitions: chreport.Definitions(), Service: chreport.Service{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.IndexDefinitions(), Service: chreport.IndexService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RefreshDefinitions(), Service: chreport.RefreshService{}},
+			engine.Reporting{Representation: representation, Definitions: chreport.ColumnDefinitions(), Service: chreport.ColumnService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RowPolicyDefinitions(), Service: chreport.RowPolicyService{}},
 		)
 	}
+}
+
+// rowPolicyNames are the spellings a not-described record may name a row
+// policy by: its name as written and as compared.
+func rowPolicyNames(ref objectidentity.ID) []string {
+	return []string{ref.Name.Source, ref.Name.Normalized}
 }

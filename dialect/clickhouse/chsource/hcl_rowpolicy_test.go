@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -103,10 +104,36 @@ func TestHCLRowPolicyRequiresSelectedOwner(t *testing.T) {
 	c.Assert(empty.FeatureCoverage.Lookup(chschema.RowPolicyKind, chschema.RowPolicyRef("", "orders", "p")).State, qt.Equals, schemaext.Uninspected)
 }
 
+// TestHCLRowPolicyExportRecordsARefusedRead exports a read refused
+// system.row_policies, which records the refusal as the uninspected model and
+// as `not-described policy`, as the ClickHouse reader does. The document
+// declares no policy and says in its header that it does not describe them,
+// and the parse of the document reads the record back, so the document claims
+// no policy and a plan from it drops none.
+func TestHCLRowPolicyExportRecordsARefusedRead(t *testing.T) {
+	c := qt.New(t)
+	runtime := builtintest.Runtime()
+	read := &schemamodel.Database{
+		FeatureCoverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired,
+			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}, nil)),
+		NotDescribed: coverage.Set{}.With(coverage.Refused(coverage.Policy)),
+	}
+
+	encoded, err := atlashclrender.Render(read, atlashclrender.Options{HCL: runtime.HCL(), Dialect: platform.ClickHouse})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(encoded.Data), qt.Contains, "// ptah:not-described policy")
+	c.Assert(string(encoded.Data), qt.Not(qt.Contains), "row_policy")
+	reloaded, err := atlashcl.ParseWithOptions(t.Context(), encoded.Data, "schema.hcl", atlashcl.Options{HCL: runtime.HCL()})
+	c.Assert(err, qt.IsNil)
+	c.Assert(reloaded.NotDescribed.Describes(coverage.Policy), qt.IsFalse)
+}
+
 // TestHCLRowPolicyExportRefusesIncompleteKnowledge refuses an export of a
-// read that did not describe the row policies as a whole, or did not inspect
-// one: the document claims every policy, so applying it would drop the ones
-// the read could not see.
+// read that described the row policies as unrepresentable as a whole, or did
+// not inspect one: no header record carries either, so the document would
+// claim every policy, and applying it would drop the ones the read could not
+// see.
 func TestHCLRowPolicyExportRefusesIncompleteKnowledge(t *testing.T) {
 	ref := chschema.RowPolicyRef("", "orders", "p")
 	complete := schemaext.Knowledge{State: schemaext.Complete}
@@ -114,7 +141,6 @@ func TestHCLRowPolicyExportRefusesIncompleteKnowledge(t *testing.T) {
 		name     string
 		coverage schemaext.Coverage
 	}{
-		{name: "the model uninspected", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "not read"}, nil))},
 		{name: "the model unrepresentable", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "not read"}, nil))},
 		{name: "one policy uninspected", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, complete, []schemaext.SubjectCoverage{
 			{Kind: chschema.RowPolicyKind, Subject: ref, Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "not read"}},
@@ -137,12 +163,12 @@ func TestHCLRowPolicyExportRefusesIncompleteKnowledge(t *testing.T) {
 // export says so in a comment.
 func TestHCLRowPolicyExportNamesAPolicyNoBlockDeclares(t *testing.T) {
 	c := qt.New(t)
-	coverage := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{
+	known := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{
 		{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef("d1", "*", "tenant"),
 			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "the policy is written ON d1.*"}},
 	}))
 
-	encoded, err := atlashclrender.Render(&schemamodel.Database{FeatureCoverage: coverage}, atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.ClickHouse})
+	encoded, err := atlashclrender.Render(&schemamodel.Database{FeatureCoverage: known}, atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.ClickHouse})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(encoded.Data), qt.Contains,

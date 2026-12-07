@@ -9,6 +9,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/goschema"
 	"ptah.run/core/objectidentity"
@@ -267,4 +268,45 @@ type Order struct {
 	c.Assert(strings.Index(clickhouse, "CREATE TABLE"), qt.Not(qt.Equals), -1)
 	c.Assert(strings.Index(clickhouse, "CREATE TABLE") < strings.Index(clickhouse, "CREATE ROW POLICY"), qt.IsTrue)
 	c.Assert(postgres, qt.Not(qt.Contains), "POLICY")
+}
+
+// clickHousePolicyPlan plans declared, a document that declares table orders
+// and no row policy, against a read that holds the policy tenant on it.
+func clickHousePolicyPlan(c *qt.C, declared *schemamodel.Database) []string {
+	c.Helper()
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: "orders", Columns: []catalog.Column{{Name: "id", DataType: "UInt64", IsPrimaryKey: true}, {Name: "tenant", DataType: "UInt8"}},
+			Facets: must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id"}))}},
+		FeatureObjects:  must.Must(schemaext.NewObjects(must.Must(chschema.ObservedRowPolicyObject(chschema.RowPolicyRef("app", "orders", "tenant"), heldPolicy)))),
+		FeatureCoverage: completeClickHouseObservation(),
+	}
+	runtime := must.Must(builtin.New())
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declared, current, clickHouseServer(), nil, runtime)
+	c.Assert(err, qt.IsNil)
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), runtime, diff, platform.ClickHouse, planext.Options{})
+	c.Assert(err, qt.IsNil)
+	return statements
+}
+
+// A document whose header says it does not describe policies, as an export of
+// a read refused system.row_policies writes, describes none of the owner's
+// row policies either: the policy the server holds is kept.
+func TestClickHouseRowPolicyNotDescribedKeepsThePolicy(t *testing.T) {
+	c := qt.New(t)
+	declared := ordersWithPolicy(nil)
+	declared.NotDescribed = coverage.Set{}.With(coverage.Refused(coverage.Policy))
+
+	statements := clickHousePolicyPlan(c, declared)
+
+	c.Assert(statements, qt.HasLen, 0)
+}
+
+// The control: the same document without the header record claims every
+// policy, and the plan drops the one the server holds.
+func TestClickHouseRowPolicyDescribedDropsAnUndeclaredPolicy(t *testing.T) {
+	c := qt.New(t)
+
+	statements := clickHousePolicyPlan(c, ordersWithPolicy(nil))
+
+	c.Assert(statements, qt.DeepEquals, []string{"DROP ROW POLICY `tenant` ON `app`.`orders`"})
 }

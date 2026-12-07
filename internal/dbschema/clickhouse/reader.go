@@ -205,6 +205,14 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 	if err != nil {
 		return err
 	}
+	if readErr != nil {
+		// The refusal is also a record of the common vocabulary, which every
+		// writer puts in the header of the document it exports and the owner
+		// reads back as a limit on its claim (Provider.CoverageLimits). Without
+		// it an HCL or SQL export of this read declares no policy and claims
+		// every one, and applying it drops the policies the server holds.
+		schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Policy))
+	}
 	schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(known)
 	return err
 }
