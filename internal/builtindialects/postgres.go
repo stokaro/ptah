@@ -76,6 +76,10 @@ func postgres() descriptor.Dialect {
 			// Measured on PostgreSQL 19: the table keeps its row in the
 			// schema it moves to, and none is left under the old name.
 			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
+			// Measured on PostgreSQL 18: a quoted "Users" renamed to users
+			// keeps its rows, and so does a column renamed the same way.
+			RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
+			RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
 		},
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
 		// The bytea input reads a backslash as an escape and refuses a byte

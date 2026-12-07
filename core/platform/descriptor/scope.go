@@ -41,6 +41,20 @@ type Schemas struct {
 	// the same name in another schema, and the refusal names this statement.
 	// Empty where the engine has no such statement or it was not measured.
 	MoveTable string `json:"move_table,omitempty"`
+	// RenameTable is the statement that renames a table in its schema and
+	// keeps its rows, with {table} standing for the table's qualified name and
+	// {name} for its new own name. A planner refuses a plan that drops a table
+	// and creates one in the same schema whose name differs from it only in
+	// case, and the refusal names this statement. Empty where the engine has
+	// no such statement or it was not measured.
+	RenameTable string `json:"rename_table,omitempty"`
+	// RenameColumn is the statement that renames a column and keeps its
+	// values, with {table} standing for the table's qualified name, {column}
+	// for the column's name and {name} for its new name. A planner refuses a
+	// plan that drops a column and adds one to the same table whose name
+	// differs from it only in case, and the refusal names this statement.
+	// Empty where the engine has no such statement or it was not measured.
+	RenameColumn string `json:"rename_column,omitempty"`
 }
 
 // SchemaSelection is how a database URL limits a run to one schema.
