@@ -51,12 +51,12 @@ type Check struct {
 	// Note qualifies a partial or waived status.
 	Note string
 	// Community is how the community binary reports the check, where it was
-	// measured. The strict policy reads it; see [StrictFinding].
+	// measured. The strict policy reads it; see [StrictFindings].
 	Community CommunityReport
 	// CommunityCode is the check the community binary reports the hazard
 	// under, where it has no check of this code and was measured reporting
 	// the same statement under another. The strict policy prints a finding
-	// under that check instead; see [StrictFinding].
+	// under that check instead; see [StrictFindings].
 	CommunityCode string
 }
 

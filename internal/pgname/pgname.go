@@ -135,6 +135,16 @@ func Unique(table string, columns, include []string, taken func(string) bool) st
 	return Constraint(table, indexColumnNames(slices.Concat(columns, include)), "key", taken)
 }
 
+// Index answers the name PostgreSQL gives an index CREATE INDEX leaves
+// unnamed on table: `<table>_<column names>_idx`, the column names as
+// [Unique] takes them, fitted and numbered as [Constraint] does. Measured on
+// PostgreSQL 17 against the community Atlas binary v1.4.1, which reports the
+// name the server gave: `CREATE UNIQUE INDEX ON t (d)` names the index
+// t_d_idx.
+func Index(table string, columns []string, taken func(string) bool) string {
+	return Constraint(table, indexColumnNames(columns), "idx", taken)
+}
+
 // PrimaryKey answers the name PostgreSQL gives an unnamed primary key on
 // table: `<table>_pkey`, fitted and numbered as [Constraint] does. Measured on
 // PostgreSQL 18.6, `id int PRIMARY KEY, x int, CONSTRAINT k6_pkey CHECK (x >

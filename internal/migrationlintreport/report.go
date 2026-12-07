@@ -151,7 +151,7 @@ type AtlasVocabulary struct {
 	// [lint.Options.FindingPolicy]. The strict compatibility policy sets it,
 	// because Only selects whole rules and the community binary decides some
 	// checks per statement.
-	Findings func(finding lint.Finding, dialect string) (lint.Finding, bool)
+	Findings func(finding lint.Finding, dialect string) []lint.Finding
 }
 
 // translate returns the rule policy the lint core reads: the selectors and
@@ -382,7 +382,7 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 	}
 	disabled = append(disabled, unmapped...)
 	var atlasNoLint lint.AtlasSelectors
-	var findingPolicy func(lint.Finding, string) (lint.Finding, bool)
+	var findingPolicy func(lint.Finding, string) []lint.Finding
 	if opts.Atlas != nil {
 		atlasNoLint = opts.Atlas.NoLint
 		if opts.Compatibility == lint.CompatibilityProfileAtlas {

@@ -155,3 +155,68 @@ func TestMigrateLintStrictPrintsTheCommunityDataDependentChecksLive(t *testing.T
 		})
 	}
 }
+
+// TestMigrateLintStrictPrintsEachColumnAndTheServerNamesLive is the strict
+// policy on the shapes whose report depends on the dev database's catalog,
+// each measured against the community binary v1.4.1 on PostgreSQL 17. One
+// statement that sets several columns NOT NULL prints one MF104 warning per
+// column, in the order of the table's columns; a unique key added without a
+// name prints the name the server gives it, numbered past an index that
+// holds the name already.
+func TestMigrateLintStrictPrintsEachColumnAndTheServerNamesLive(t *testing.T) {
+	const notNull = `might fail in case it contains NULL values https://atlasgo.io/lint/analyzers#MF104`
+	tests := []struct {
+		name   string
+		base   string
+		change string
+		want   string
+	}{
+		{
+			name:   "SET NOT NULL of two columns",
+			base:   "CREATE TABLE t (id int, c int, d int);\n",
+			change: "ALTER TABLE t ALTER COLUMN c SET NOT NULL, ALTER id SET NOT NULL;\n",
+			want: `data dependent changes detected: -- L1: Modifying nullable column "id" to non-nullable ` + notNull +
+				` -- L1: Modifying nullable column "c" to non-nullable ` + notNull + " -- ok",
+		},
+		{
+			name:   "SET NOT NULL of three columns on another column order",
+			base:   "CREATE TABLE t (mid int, zeta int, alpha int);\n",
+			change: "ALTER TABLE t ALTER COLUMN zeta SET NOT NULL, ALTER alpha SET NOT NULL, ALTER mid SET NOT NULL;\n",
+			want: `-- L1: Modifying nullable column "mid" to non-nullable ` + notNull +
+				` -- L1: Modifying nullable column "zeta" to non-nullable ` + notNull +
+				` -- L1: Modifying nullable column "alpha" to non-nullable ` + notNull + " -- ok",
+		},
+		{
+			name:   "ADD UNIQUE without a name",
+			base:   "CREATE TABLE t (id int, c int, d int);\n",
+			change: "ALTER TABLE t ADD UNIQUE (d);\n",
+			want: `-- L1: Adding a unique index "t_d_key" on table "t" might fail in case column "d" contains duplicate entries ` +
+				`https://atlasgo.io/lint/analyzers#MF101`,
+		},
+		{
+			name:   "ADD UNIQUE without a name beside an index of that name",
+			base:   "CREATE TABLE t (id int, c int, d int);\nCREATE INDEX t_d_key ON t (c);\n",
+			change: "ALTER TABLE t ADD UNIQUE (d);\n",
+			want: `-- L1: Adding a unique index "t_d_key1" on table "t" might fail in case column "d" contains duplicate entries ` +
+				`https://atlasgo.io/lint/analyzers#MF101`,
+		},
+		{
+			name:   "CREATE UNIQUE INDEX without a name",
+			base:   "CREATE TABLE t (id int, c int, d int);\n",
+			change: "CREATE UNIQUE INDEX ON t (d, c);\n",
+			want: `-- L1: Adding a unique index "t_d_c_idx" on table "t" might fail in case columns "d", "c" contain duplicate entries ` +
+				`https://atlasgo.io/lint/analyzers#MF101`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			words, err := runDropLint(c, atlascompatpolicy.StrictCE(), test.base, test.change)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("output:\n%s", words))
+			c.Assert(words, qt.Contains, test.want)
+			c.Assert(words, qt.Contains, "1 version with warnings")
+		})
+	}
+}

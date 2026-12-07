@@ -89,3 +89,29 @@ func TestPrimaryKey(t *testing.T) {
 		})
 	}
 }
+
+// TestIndex names an index CREATE INDEX leaves unnamed after its table and
+// its columns with the idx label. Each expected name is the one the community
+// Atlas binary v1.4.1 read back from PostgreSQL 17, or the server's numbering
+// past a taken name.
+func TestIndex(t *testing.T) {
+	tests := []struct {
+		name    string
+		columns []string
+		taken   []string
+		want    string
+	}{
+		{name: "one column", columns: []string{"d"}, want: "t_d_idx"},
+		{name: "two columns", columns: []string{"d", "c"}, want: "t_d_c_idx"},
+		{name: "a taken name", columns: []string{"d"}, taken: []string{"t_d_idx"}, want: "t_d_idx1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := pgname.Index("t", test.columns, func(name string) bool { return slices.Contains(test.taken, name) })
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}

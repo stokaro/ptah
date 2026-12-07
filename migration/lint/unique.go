@@ -1,12 +1,15 @@
 package lint
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/lintkit"
+	"ptah.run/internal/pgname"
 )
 
 // A unique index is built over the rows a table already holds, and the
@@ -352,8 +355,8 @@ func indexMadeUniqueRule() Rule {
 func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, message string) Finding {
 	stmt := &file.Statements[site.Statement]
 	subjects := make([]Subject, 0, len(site.Columns)+1)
-	if site.Name != "" {
-		subjects = append(subjects, Subject{Kind: SubjectIndex, Name: site.Name, Parent: site.Table.Name})
+	if name := cmp.Or(site.Name, serverIndexName(file, site)); name != "" {
+		subjects = append(subjects, Subject{Kind: SubjectIndex, Name: name, Parent: site.Table.Name})
 	}
 	for _, column := range site.Columns {
 		subjects = append(subjects, Subject{Kind: SubjectColumn, Name: column, Parent: site.Table.Name})
@@ -367,4 +370,53 @@ func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, messag
 		Message:  message,
 		Context:  statementFindingContext(site.Statement, subjects...),
 	}
+}
+
+// serverIndexName is the name PostgreSQL gives the index a site builds
+// without a name, and empty where the run cannot tell it: a site that names
+// its index, a key that is not a list of columns, another target, or a
+// version whose starting state nobody read. ADD UNIQUE takes
+// `<table>_<columns>_key` and CREATE UNIQUE INDEX `<table>_<columns>_idx`,
+// numbered past a name an index or a table of the starting state holds; see
+// [pgname.Unique] and [pgname.Index]. An object an earlier statement of the
+// same version creates under the name is not seen.
+//
+// The name is the one the community Atlas binary reports, which reads it from
+// the dev database. Measured on v1.4.1 against PostgreSQL 17, on `t (id, c,
+// d)`: `ADD UNIQUE (d)` is t_d_key, `ADD UNIQUE (d, c)` t_d_c_key,
+// `ADD UNIQUE (d)` beside an index t_d_key is t_d_key1, and `CREATE UNIQUE
+// INDEX ON t (d)` is t_d_idx; a 47-byte table and a 30-byte column give
+// a_table_name_that_is_rather_l_a_column_name_that_is_long_to_key.
+func serverIndexName(file *File, site lintkit.UniqueIndexSite) string {
+	label := map[string]string{"ADD UNIQUE": "key", "CREATE UNIQUE INDEX": "idx"}[site.Spelled]
+	if site.Name != "" || label == "" || len(site.Columns) == 0 || file.baseline.Unread() ||
+		platform.NormalizeDialect(file.dialect) != platform.Postgres {
+		return ""
+	}
+	columns := make([]string, 0, len(site.Columns))
+	for _, column := range site.Columns {
+		columns = append(columns, storedIdentifier(column))
+	}
+	schema := ""
+	if dot := strings.LastIndex(site.Table.Normalized, "."); dot >= 0 {
+		schema = site.Table.Normalized[:dot+1]
+	}
+	taken := func(name string) bool {
+		ref := schema + lintkit.NormalizeIdent(name)
+		return !file.baseline.LacksIndex(ref) || !file.baseline.LacksTable(ref)
+	}
+	table := storedIdentifier(lintkit.LastComponent(site.Table.Name))
+	if label == "idx" {
+		return pgname.Index(table, columns, taken)
+	}
+	return pgname.Unique(table, columns, nil, taken)
+}
+
+// storedIdentifier is the name PostgreSQL stores for an identifier as
+// written: a quoted one without its quotes, a bare one folded to lower case.
+func storedIdentifier(written string) string {
+	if strings.HasPrefix(written, `"`) {
+		return pgname.UnquoteIdentifier(written)
+	}
+	return pgname.FoldUnquoted(written)
 }

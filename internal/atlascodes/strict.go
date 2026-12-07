@@ -10,9 +10,9 @@ import (
 	"ptah.run/migration/lint"
 )
 
-// StrictFinding is the strict policy's decision on one finding of a run on
+// StrictFindings is the strict policy's decision on one finding of a run on
 // dialect, the [lint.Options.FindingPolicy] the strict compatibility surface
-// sets.
+// sets: the findings the run reports in its place, none to leave it out.
 //
 // A finding no Atlas check reports is left out, as the strict policy leaves
 // out every rule the table does not map. The exception is a dropped
@@ -29,7 +29,42 @@ import (
 // a check the binary has no code for, and reports under another check
 // ([Check.CommunityCode]), takes that check's first rule, so it prints under
 // that check and is decided as one of its findings.
-func StrictFinding(finding lint.Finding, dialect string) (lint.Finding, bool) {
+//
+// An MF104 finding that names several columns is reported once per column,
+// in the order the finding names them, as the community binary reports one
+// statement that sets several columns NOT NULL. Measured on v1.4.1 against
+// PostgreSQL 17: `ALTER TABLE t ALTER COLUMN c SET NOT NULL, ALTER id SET NOT
+// NULL` on `t (id, c, d)` prints the warning for "id", then for "c", in the
+// order of the table's columns; the rule that reports the statement names the
+// columns in that order where the dev database read the table.
+func StrictFindings(finding lint.Finding, dialect string) []lint.Finding {
+	decided, keep := strictFinding(finding, dialect)
+	if !keep {
+		return nil
+	}
+	if rule := FindingRule(decided, dialect); rule.Code != "MF104" || decided.Context == nil {
+		return []lint.Finding{decided}
+	}
+	columns := subjectsOf(decided, func(subject lint.Subject) bool { return subject.Kind == lint.SubjectColumn })
+	if len(columns) < 2 {
+		return []lint.Finding{decided}
+	}
+	split := make([]lint.Finding, 0, len(columns))
+	for _, column := range columns {
+		one := decided
+		one.Context = &lint.FindingContext{StatementIndex: decided.Context.StatementIndex, Subjects: []lint.Subject{column}}
+		message, ok := communityMessage("MF104", one)
+		if !ok {
+			return []lint.Finding{decided}
+		}
+		one.Message = message
+		split = append(split, one)
+	}
+	return split
+}
+
+// strictFinding is [StrictFindings] for one finding reported as one.
+func strictFinding(finding lint.Finding, dialect string) (lint.Finding, bool) {
 	if untypedConstraintDrop(finding) {
 		return finding, true
 	}

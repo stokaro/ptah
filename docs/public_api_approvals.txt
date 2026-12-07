@@ -1098,3 +1098,11 @@ v0.38.0 ptah.run/core/platform/descriptor
 # call first was a second copy of that check (stokaro/ptah#6672). Pre-v1, so
 # no compatibility is owed.
 v0.38.0 ptah.run/migration/shadow
+
+# Options.FindingPolicy returns the findings the run reports in place of one,
+# none to leave it out. The community Atlas binary reports one statement that
+# sets several columns NOT NULL once per column, and a policy that maps one
+# finding to one finding could not report it so (stokaro/ptah#7072). The
+# configured severity of a rule stays on every finding returned in its place.
+# Pre-v1, so no compatibility is owed.
+v0.39.0 ptah.run/migration/lint

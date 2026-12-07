@@ -362,14 +362,18 @@ type Options struct {
 	// Native analysis refuses `atlas:nolint` and never calls it.
 	AtlasSelectors AtlasSelectors
 	// FindingPolicy, when set, decides each finding the analysis reports
-	// after every rule ran and [Rule.Subsumes] applied: it returns the finding
-	// as the run reports it, and false to leave it out. dialect is the
-	// run's, as [Options.Dialect] names it. A severity RuleConfigs sets for
-	// the finding's rule stays in force over the one the policy returns. The
+	// after every rule ran and [Rule.Subsumes] applied: it returns the
+	// findings the run reports in its place, in order. None leaves the
+	// finding out, one is the finding as the run reports it, and several
+	// report one finding as several, such as one per column it names.
+	// dialect is the run's, as [Options.Dialect] names it. A severity
+	// RuleConfigs sets for the finding's rule stays in force over the one the
+	// policy returns, on every finding returned in its place. The
 	// compatibility surface's strict policy sets it, because the community
-	// binary decides some checks per statement where Ptah has one rule for
-	// the statement kind. Native analysis never sets it.
-	FindingPolicy func(finding Finding, dialect string) (Finding, bool)
+	// binary decides some checks per statement, and reports some per column,
+	// where Ptah has one rule for the statement kind. Native analysis never
+	// sets it.
+	FindingPolicy func(finding Finding, dialect string) []Finding
 	// ExtraRules appends caller-provided rules to the rules of the runtime
 	// for this run: an in-process analyzer's way in. An analyzer that runs in
 	// an engine owner publishes its rules through the runtime instead.
@@ -508,21 +512,21 @@ func runRules(file *File, opts Options, rules []Rule) []Finding {
 }
 
 // applyFindingPolicy runs [Options.FindingPolicy] over findings, in order,
-// and keeps the severity the configuration sets for a finding's rule.
+// and keeps the severity the configuration sets for a finding's rule on each
+// finding reported in its place.
 func applyFindingPolicy(findings []Finding, opts Options) []Finding {
 	if opts.FindingPolicy == nil {
 		return findings
 	}
-	kept := findings[:0]
+	kept := make([]Finding, 0, len(findings))
 	for _, finding := range findings {
-		decided, keep := opts.FindingPolicy(finding, opts.Dialect)
-		if !keep {
-			continue
+		config, configured := ruleConfigForName(finding.Rule, opts.RuleConfigs)
+		for _, decided := range opts.FindingPolicy(finding, opts.Dialect) {
+			if configured && config.Severity != "" {
+				decided.Severity = finding.Severity
+			}
+			kept = append(kept, decided)
 		}
-		if config, ok := ruleConfigForName(finding.Rule, opts.RuleConfigs); ok && config.Severity != "" {
-			decided.Severity = finding.Severity
-		}
-		kept = append(kept, decided)
 	}
 	return kept
 }
