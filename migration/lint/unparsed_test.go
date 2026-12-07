@@ -153,7 +153,7 @@ func TestAC102_ValidStatementsThatMeetAParserGapStayGreen(t *testing.T) {
 		{dialect: "mysql", statement: "ALTER TABLE t ENGINE=InnoDB;"},
 		{dialect: "mariadb", statement: "CREATE TABLE s (a INT) WITH SYSTEM VERSIONING;"},
 		{dialect: "sqlite", statement: "ATTACH DATABASE 'x.db' AS x;"},
-		{dialect: "sqlserver", statement: "CREATE CLUSTERED INDEX i ON t (a);"},
+		{dialect: "sqlserver", statement: "CREATE VIEW v WITH ENCRYPTION AS SELECT 1 AS a;"},
 		{dialect: "sqlserver", statement: "EXEC sp_rename 't.b', 'c', 'COLUMN';"},
 		{dialect: "clickhouse", statement: "ALTER TABLE t ADD COLUMN b Int32 AFTER a;"},
 		{dialect: "cockroachdb", statement: "ALTER TABLE t SPLIT AT VALUES (1);"},

@@ -656,6 +656,31 @@ string literals) are not reconstructed, so those predicates compare as changed
 on every run. If a filtered index keeps reporting drift, write the spelling
 `ptah db read` prints in the annotation.
 
+## Indexed views
+
+A view created `WITH SCHEMABINDING` can carry indexes. A SQL schema file states
+them as SQL Server takes them:
+
+```sql
+CREATE VIEW [dbo].[order_totals] WITH SCHEMABINDING AS
+SELECT customer_id, COUNT_BIG(*) AS orders FROM dbo.orders GROUP BY customer_id;
+GO
+CREATE UNIQUE CLUSTERED INDEX [order_totals_customer] ON [dbo].[order_totals] ([customer_id]);
+CREATE NONCLUSTERED INDEX [order_totals_orders] ON [dbo].[order_totals] ([orders]);
+```
+
+The view keeps `SCHEMABINDING` and `VIEW_METADATA` in the order written.
+`ENCRYPTION` is refused, because the server then reports no body to compare.
+`CLUSTERED` is kept on the index, and a connected database reports it back.
+Ptah creates a view's indexes after the view, with its clustered index first:
+the server refuses any other index on a view that has no unique clustered index
+(`Msg 1940`). An index on a view without `SCHEMABINDING` is refused, as the
+server refuses it (`Msg 1939`).
+
+`CREATE OR ALTER VIEW` drops every index of the view it changes. A plan that
+changes the query of an indexed view writes no `DROP INDEX` for its indexes and
+creates them again after the change. The rollback does the same.
+
 ## Primary keys nobody named
 
 SQL Server names a primary key with no name itself, as

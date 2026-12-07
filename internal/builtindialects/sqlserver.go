@@ -343,7 +343,8 @@ END`,
 			// SQL Server 2025 takes CREATE VIEW v WITH VIEW_METADATA,
 			// SCHEMABINDING AS ..., and sys.sql_modules keeps the words in
 			// the order written. ENCRYPTION, the third word T-SQL has there,
-			// hides the body every read compares, so it is refused.
+			// hides the body every read compares: OBJECT_DEFINITION answers
+			// NULL for such a view. It is refused.
 			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true, ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"}},
 			Forms:      sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{

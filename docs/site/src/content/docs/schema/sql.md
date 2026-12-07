@@ -1364,7 +1364,7 @@ CREATE TABLE "pets" (
 - An index on a view is refused where the server indexes no view: SQLite,
   PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
   indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on
-  any other view is refused there:
+  such a view is read and an index on any other view is refused there:
 
   ```text
   schema.sql:3:1: CREATE INDEX i ON v: v is a view, and the server indexes no view
