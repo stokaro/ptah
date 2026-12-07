@@ -82,9 +82,7 @@ func SQL() sqlext.Extension {
 // sqlCoverage is the owner's claim for a ClickHouse document. The owner reads
 // no header entry, so it is handed none. Beside [ownedCoverage], a document
 // states every column's CODEC and TTL in its column definition, so a column
-// written without one declares that it has none, and every materialized
-// view's storage in its CREATE statement, so a view written without TO keeps
-// its rows in a table of its own.
+// written without one declares that it has none.
 func sqlCoverage(sqlext.CoverageRequest) (schemaext.Coverage, error) {
 	owned, err := ownedCoverage()
 	if err != nil {
