@@ -2113,6 +2113,10 @@ type CreateTriggerNode struct {
 	// refuses rather than emitting a plain CREATE that would fail against the
 	// trigger already there.
 	Replace bool
+	// IfNotExists reports an IF NOT EXISTS guard the statement was written
+	// with, which the server skips the statement under where a trigger of the
+	// name is in place. A renderer writes no guard.
+	IfNotExists bool
 	// When is the condition of a WHEN clause, without its parentheses. Empty
 	// means the trigger fires unconditionally. A target without the clause
 	// refuses a condition rather than firing the trigger on every row.

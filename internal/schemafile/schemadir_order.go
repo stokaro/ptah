@@ -46,9 +46,13 @@ import (
 //     PostgreSQL 18.7 for a table `"T"` and a table `t`, so a directory may
 //     declare both; SQLite 3.54 folds ASCII letters and refuses the second.
 //     A key in lower case on every engine refuses a directory whose files,
-//     joined into one, the read and the server accept. An index or a trigger
-//     is compared as the server compares index names, which MySQL and MariaDB
-//     compare without case ([sqlschema.TableMemberKey]).
+//     joined into one, the read and the server accept. An index is compared
+//     as the server compares index names, which MySQL and MariaDB compare
+//     without case ([sqlschema.TableMemberKey]). A trigger is compared as the
+//     server compares trigger names, in its table's schema where the server
+//     keeps one namespace per schema ([sqlschema.TriggerKey]): SQLite 3.54
+//     and MySQL 26.10 refuse a trigger h on u after a trigger h on t, and
+//     MariaDB 12.3 creates a trigger G beside a trigger g.
 
 // objectKey identifies one named object across the files of a schema directory.
 //
@@ -88,13 +92,15 @@ func (d *dirDeclarations) declaredObject(kind, name string) declaredObject {
 	}
 }
 
-// keyOf is the key of a name of kind: an index's or a trigger's, qualified by
-// its table, by [sqlschema.TableMemberKey], and any other by
-// [sqlschema.NameKey].
+// keyOf is the key of a name of kind: an index's, qualified by its table, by
+// [sqlschema.TableMemberKey], a trigger's by [sqlschema.TriggerKey], and any
+// other by [sqlschema.NameKey].
 func (d *dirDeclarations) keyOf(kind, name string) string {
 	switch kind {
-	case sqldecl.Index, sqldecl.Trigger:
+	case sqldecl.Index:
 		return d.memberKey(name)
+	case sqldecl.Trigger:
+		return d.triggerKey(name)
 	}
 	return d.nameKey(name)
 }
@@ -110,19 +116,22 @@ func baseName(name string) string {
 // dirDeclarations is the ledger of what the files read so far have declared.
 type dirDeclarations struct {
 	declared map[objectKey]struct{}
-	// nameKey is the key two names the server takes for one share, and
-	// memberKey that key for a name qualified by its table.
-	nameKey   func(string) string
-	memberKey func(string) string
+	// nameKey is the key two names the server takes for one share,
+	// memberKey that key for an index qualified by its table, and triggerKey
+	// that key for a trigger qualified by its table.
+	nameKey    func(string) string
+	memberKey  func(string) string
+	triggerKey func(string) string
 }
 
 // newDirDeclarations is the ledger of a directory read for dialect, whose
 // server compares table names as folding states.
 func newDirDeclarations(dialect string, folding catalog.NameFolding) *dirDeclarations {
 	return &dirDeclarations{
-		declared:  make(map[objectKey]struct{}),
-		nameKey:   sqlschema.NameKey(dialect, folding),
-		memberKey: sqlschema.TableMemberKey(dialect, folding),
+		declared:   make(map[objectKey]struct{}),
+		nameKey:    sqlschema.NameKey(dialect, folding),
+		memberKey:  sqlschema.TableMemberKey(dialect, folding),
+		triggerKey: sqlschema.TriggerKey(dialect, folding),
 	}
 }
 

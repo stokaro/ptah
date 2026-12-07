@@ -73,6 +73,10 @@ type readingFacts struct {
 	// kinds that take their names from the tables' namespace; see
 	// [storedNames.followShared].
 	tableNamespace descriptor.TableNamespace
+	// triggerNames is the descriptor's Identifiers.Triggers: where the server
+	// keeps trigger names and how it compares them; see
+	// [storedNames.trigger].
+	triggerNames descriptor.TriggerNames
 	// foldsUnquoted reports that the descriptor states an
 	// Identifiers.UnquotedFold: the server stores a bare name folded and a
 	// quoted one as written; see [resolveDeclaredName].
@@ -117,6 +121,7 @@ func factsOf(sourcePlatform string) readingFacts {
 		defaultSchema:       described.DefaultSchema,
 		temporarySchema:     described.TemporarySchema,
 		tableNamespace:      described.Identifiers.TableNamespace,
+		triggerNames:        described.Identifiers.Triggers,
 		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
 		indexNames:          identifier.Comparison(described.Identifiers.IndexNames),
 		constraintNaming:    described.ConstraintNaming,

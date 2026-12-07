@@ -29,6 +29,11 @@ func mysql() descriptor.Dialect {
 			IndexNames:     "ascii_folded_non_ascii_unknown",
 			TableNames:     "exact",
 			ColumnNames:    "ascii_folded_non_ascii_unknown",
+			// Measured on MySQL 26.10 under lower_case_table_names 0: CREATE
+			// TRIGGER h on u after a trigger h on t answers Error 1359,
+			// "Trigger already exists", and so does a trigger H; CREATE TRIGGER
+			// IF NOT EXISTS h on u answers Error 4100, and on t Note 4099.
+			Triggers: descriptor.TriggerNames{Namespace: "schema", Comparison: "ascii_folded_non_ascii_unknown", GuardsOwnTable: true},
 		},
 		Placeholder: descriptor.PlaceholderQuestion,
 

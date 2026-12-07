@@ -531,6 +531,13 @@ type Identifiers struct {
 	// Where the server cuts long names ([IdentifierLimit]), the reader follows
 	// every namespace the server keeps whatever this says.
 	TableNamespace TableNamespace `json:"table_namespace,omitzero"`
+	// Triggers states where the engine keeps trigger names and how it
+	// compares them. A SQL schema file that declares a trigger under a name
+	// the server refuses is refused as it is read. The zero value states
+	// nothing, and no trigger name is followed: an engine without triggers,
+	// or one that keeps them with the objects of other kinds, which
+	// [Comparison.SharedObjectNamespace] states and a plan refuses.
+	Triggers TriggerNames `json:"triggers,omitzero"`
 	// IndexNames is how two index names compare, such as "exact".
 	IndexNames string `json:"index_names"`
 	// TableNames is how two table names compare.
@@ -594,6 +601,25 @@ type TableNamespace struct {
 	// that the server refuses it over a table or a sequence. Without it IF
 	// NOT EXISTS skips the statement over every kind the guard skips over.
 	ViewGuardsOwnKinds bool `json:"view_guards_own_kinds,omitempty"`
+}
+
+// TriggerNames states where the engine keeps the names of triggers.
+type TriggerNames struct {
+	// Namespace is where a trigger name must be unique: "table", or "schema"
+	// where the triggers of every table of a schema share one namespace. Any
+	// other value is refused when the registry is built
+	// ([ErrInvalidDescriptor]).
+	Namespace string `json:"namespace,omitempty"`
+	// Comparison is how two trigger names compare where it differs from how
+	// two table names compare, such as "ascii_folded_non_ascii_unknown".
+	// Empty compares them as table names, the name folding a connection read
+	// included.
+	Comparison string `json:"comparison,omitempty"`
+	// GuardsOwnTable reports that IF NOT EXISTS skips a CREATE TRIGGER only
+	// over a trigger of its name on its own table, and that the server
+	// refuses it over one on another table. Without it IF NOT EXISTS skips
+	// the statement over any trigger of the name the namespace holds.
+	GuardsOwnTable bool `json:"guards_own_table,omitempty"`
 }
 
 // Placeholder is how a statement marks a bound parameter.

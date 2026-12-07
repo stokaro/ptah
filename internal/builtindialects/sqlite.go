@@ -27,6 +27,10 @@ func sqlite() descriptor.Dialect {
 			IndexNames:     "ascii_case_insensitive",
 			TableNames:     "ascii_case_insensitive",
 			ColumnNames:    "ascii_case_insensitive",
+			// Measured on sqlite3 3.54.0: CREATE TRIGGER h on u after a trigger
+			// h on t answers "trigger h already exists", and so does a trigger
+			// H. CREATE TRIGGER IF NOT EXISTS h on u creates nothing.
+			Triggers: descriptor.TriggerNames{Namespace: "schema"},
 		},
 		Placeholder: descriptor.PlaceholderQuestion,
 

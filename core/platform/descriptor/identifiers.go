@@ -119,8 +119,15 @@ func (d Dialect) validateIdentifiers() error {
 				ErrInvalidDescriptor, d.Name, char)
 		}
 	}
+	if namespace := d.Identifiers.Triggers.Namespace; namespace != "" && !slices.Contains(triggerNamespaces, namespace) {
+		return fmt.Errorf("%w: dialect %q: trigger namespace %q is not one of %q", ErrInvalidDescriptor, d.Name, namespace, triggerNamespaces)
+	}
 	return nil
 }
+
+// triggerNamespaces are the values [TriggerNames.Namespace] may spell besides
+// the empty one.
+var triggerNamespaces = []string{"table", "schema"}
 
 // bareChar reports whether char may be listed in [Identifiers.BareChars]:
 // ASCII punctuation that neither quotes a name nor qualifies one.

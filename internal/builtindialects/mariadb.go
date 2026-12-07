@@ -24,6 +24,13 @@ func mariaDB() descriptor.Dialect {
 			IndexNames:     "ascii_folded_non_ascii_unknown",
 			TableNames:     "exact",
 			ColumnNames:    "ascii_folded_non_ascii_unknown",
+			// Measured on MariaDB 12.3 under lower_case_table_names 0: CREATE
+			// TRIGGER h on u after a trigger h on t answers Error 1359, "Trigger
+			// 'app.h' already exists", and a trigger G beside a trigger g on one
+			// table is created, as a table T beside a table t is. CREATE
+			// TRIGGER IF NOT EXISTS h on u answers Note 1359 and creates
+			// nothing.
+			Triggers: descriptor.TriggerNames{Namespace: "schema"},
 		},
 		Placeholder: descriptor.PlaceholderQuestion,
 

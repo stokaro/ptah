@@ -21,6 +21,10 @@ func postgres() descriptor.Dialect {
 			IndexNames:     "exact",
 			TableNames:     "exact",
 			ColumnNames:    "exact",
+			// Measured on PostgreSQL 18.7: a trigger h on u beside a trigger h
+			// on t is created, and a second trigger h on t answers `trigger
+			// "h" for relation "t" already exists`.
+			Triggers: descriptor.TriggerNames{Namespace: "table"},
 		},
 		Placeholder:       descriptor.PlaceholderDollar,
 		VulnerabilityScan: "supported",

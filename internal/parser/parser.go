@@ -1841,7 +1841,8 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 		return p.parseTransactSQLTrigger()
 	}
 
-	if p.current.MatchIdentifierValue("IF") {
+	guarded := p.current.MatchIdentifierValue("IF")
+	if guarded {
 		if err := p.parseTriggerIfNotExists(); err != nil {
 			return nil, err
 		}
@@ -1905,6 +1906,7 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 		SetForEach(forEach).
 		SetReferencing(oldTable, newTable).
 		SetWhen(when)
+	trigger.IfNotExists = guarded
 
 	if p.current.MatchIdentifierValue("EXECUTE") {
 		return p.parseTriggerExecuteClause(trigger)
