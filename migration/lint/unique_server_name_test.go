@@ -80,22 +80,35 @@ func TestUniqueIndex_ServerName(t *testing.T) {
 }
 
 // The server's name is left out where the run cannot tell it: a state nobody
-// read, where an index of the name may exist, and a target whose server
-// names the index otherwise.
+// read, where an index of the name may exist, a table of a schema the state
+// does not hold, where no name reads as free, and a target whose server names
+// the index otherwise.
 func TestUniqueIndex_NoServerName(t *testing.T) {
 	for _, test := range []struct {
-		name, dialect string
-		read          bool
+		name, dialect, change string
+		read                  bool
 	}{
-		{"a state nobody read", "postgres", false},
-		{"MySQL", "mysql", true},
+		{"a state nobody read", "postgres", "ALTER TABLE t ADD UNIQUE (d);", false},
+		{"a schema the state does not hold", "postgres", "ALTER TABLE other.t ADD UNIQUE (d);", true},
+		{"MySQL", "mysql", "ALTER TABLE t ADD UNIQUE (d);", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := uniqueIndexSubjects(c, test.dialect, "ALTER TABLE t ADD UNIQUE (d);", test.read)
+			got := uniqueIndexSubjects(c, test.dialect, test.change, test.read)
 
 			c.Assert(got, qt.DeepEquals, []string{""})
 		})
 	}
+}
+
+// A table written with the schema the state holds it in is named as one
+// written without it.
+func TestUniqueIndex_ServerNameInASchema(t *testing.T) {
+	c := qt.New(t)
+
+	got := uniqueIndexSubjects(c, "postgres", "ALTER TABLE public.t ADD UNIQUE (d);", true,
+		lintext.BaselineIndex{Version: 2, Schema: "public", Table: "t", Name: "t_d_key", Parts: []lintext.BaselineIndexPart{{Column: "c"}}})
+
+	c.Assert(got, qt.DeepEquals, []string{"t_d_key1"})
 }

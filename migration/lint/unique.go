@@ -374,8 +374,9 @@ func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, messag
 
 // serverIndexName is the name PostgreSQL gives the index a site builds
 // without a name, and empty where the run cannot tell it: a site that names
-// its index, a key that is not a list of columns, another target, or a
-// version whose starting state nobody read. ADD UNIQUE takes
+// its index, a key that is not a list of columns, another target, a version
+// whose starting state nobody read, or a table of a schema that state does
+// not hold, where it cannot say which names are free. ADD UNIQUE takes
 // `<table>_<columns>_key` and CREATE UNIQUE INDEX `<table>_<columns>_idx`,
 // numbered past a name an index or a table of the starting state holds; see
 // [pgname.Unique] and [pgname.Index]. An object an earlier statement of the
@@ -399,6 +400,11 @@ func serverIndexName(file *File, site lintkit.UniqueIndexSite) string {
 	}
 	schema := ""
 	if dot := strings.LastIndex(site.Table.Normalized, "."); dot >= 0 {
+		// Every candidate in a schema the state does not hold reads as taken,
+		// and the numbering would never end.
+		if len(file.baseline.SchemaTables(site.Table.Normalized[:dot])) == 0 {
+			return ""
+		}
 		schema = site.Table.Normalized[:dot+1]
 	}
 	taken := func(name string) bool {
