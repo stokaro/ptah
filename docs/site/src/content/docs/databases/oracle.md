@@ -70,8 +70,18 @@ both sides instead, so the two still agree.
 
 A plain name is written bare. It starts with a letter, and after that it may
 hold digits, the underscore, `$` and `#`, as Oracle allows, so `a$b` is
-written bare and stored as `A$B`. A name that starts with any other character,
-such as `_a`, is written quoted, since Oracle refuses it bare with ORA-00911.
+written bare and stored as `A$B`. A SQL schema file may write such a name bare
+too: `CREATE TABLE a#b` declares the table stored as `A#B`. A name that starts
+with any other character, such as `_a`, is written quoted, since Oracle refuses
+it bare with ORA-00911.
+
+Oracle folds every letter of an unquoted name, not only ASCII ones. In an
+AL32UTF8 database `CREATE TABLE été` creates `ÉTÉ`, `σς` creates `ΣΣ`, and
+`straße` creates `STRAßE`. A SQL schema file is read the same way: `été`
+declares the table stored as `ÉTÉ`, which Ptah writes quoted as `"ÉTÉ"`, and
+`"ÉTÉ"` names the same table. A file that declares a table `été` and a view
+`"ÉTÉ"` is refused, as Oracle refuses the view with ORA-00955. Measured on
+23.26.4, the fold of each letter is the upper case Unicode gives it.
 
 A name holds at most 128 bytes, and Oracle refuses a longer one with
 ORA-00972 rather than cutting it. A foreign key name the file declares must
@@ -112,6 +122,12 @@ is written bare:
 DROP TABLE "orders" PURGE;
 DROP TABLE IF EXISTS ORDERS PURGE;
 ```
+
+A name that is never written bare, such as one with a space, a reserved word
+or one that starts with an underscore, is stored as written and compared
+exactly. `"a b"` and `"A B"`, `"Comment"` and `"COMMENT"`, and `"_a"` and
+`"_A"` are two tables each, whether a file declares both or the account holds
+both.
 
 The second drop carries `IF EXISTS` because the plan's existence guard compares
 names without case, so it cannot tell the two tables apart.

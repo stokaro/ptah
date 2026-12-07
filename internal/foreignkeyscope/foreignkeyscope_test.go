@@ -11,7 +11,9 @@ import (
 )
 
 // described holds orders, unqualified, and accounts in the schema audit, and
-// declares the schema ledger, which holds no table.
+// declares the schema ledger, which holds no table. AUDIT is an Oracle keyword,
+// so Ptah writes the schema audit quoted as "audit", the lower-case account,
+// and ledger bare, which Oracle stores as LEDGER.
 func described() schemamodel.Database {
 	return schemamodel.Database{
 		Schemas: []schemamodel.Schema{{Name: "ledger"}},
@@ -38,7 +40,13 @@ func TestOutside_HappyPath(t *testing.T) {
 		{name: "oracle", dialect: "oracle", reference: "crm.customers", schema: "crm"},
 		{name: "mysql, public is a database like any other", dialect: "mysql", reference: "public.customers", schema: "public"},
 		{name: "mysql compares a database name exactly", dialect: "mysql", reference: "AUDIT.customers", schema: "AUDIT"},
-		{name: "oracle, a quoted lower-case account", dialect: "oracle", reference: `"audit".customers`, schema: "audit"},
+		// Oracle Free 23.26.4, with an account created as "audit": "AUDIT".t
+		// answers ORA-00942, so it names another account. AUDIT.t written
+		// bare answers ORA-00903, and Ptah quotes a keyword as it is
+		// spelled, so it writes this reference "AUDIT".
+		{name: "oracle, a keyword schema in upper case", dialect: "oracle", reference: "AUDIT.customers", schema: "AUDIT"},
+		{name: "oracle, a keyword schema quoted in upper case", dialect: "oracle", reference: `"AUDIT".customers`, schema: "AUDIT"},
+		{name: "oracle, a quoted lower-case account", dialect: "oracle", reference: `"ledger".entries`, schema: "ledger"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -64,9 +72,11 @@ func TestOutside_FailurePath(t *testing.T) {
 	}{
 		{name: "unqualified", dialect: "postgres", reference: "customers"},
 		{name: "a described schema", dialect: "mysql", reference: "audit.customers"},
-		{name: "oracle, a described schema in upper case", dialect: "oracle", reference: "AUDIT.customers"},
-		{name: "oracle, a described schema quoted", dialect: "oracle", reference: `"AUDIT".customers`},
+		// Oracle Free 23.26.4 reaches an account created as "audit" by
+		// "audit".t alone.
+		{name: "oracle, a described keyword schema quoted as written", dialect: "oracle", reference: `"audit".customers`},
 		{name: "oracle, a declared schema in upper case", dialect: "oracle", reference: "LEDGER.entries"},
+		{name: "oracle, a declared schema quoted in upper case", dialect: "oracle", reference: `"LEDGER".entries`},
 		{name: "public beside an unqualified table", dialect: "postgres", reference: "public.customers"},
 		{name: "public beside an unqualified table on cockroachdb", dialect: "cockroachdb", reference: "public.customers"},
 		{name: "yugabytedb", dialect: "yugabytedb", reference: "crm.customers"},

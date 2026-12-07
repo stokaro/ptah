@@ -1,12 +1,27 @@
 package identifier_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 )
+
+// oracleKeywords is the Oracle descriptor's Quoting.Keywords in the form
+// Semantics.Keywords holds: upper case and sorted.
+func oracleKeywords() []string {
+	described, _ := platform.Lookup("oracle")
+	keywords := make([]string, 0, len(described.Quoting.Keywords))
+	for _, keyword := range described.Quoting.Keywords {
+		keywords = append(keywords, strings.ToUpper(keyword))
+	}
+	slices.Sort(keywords)
+	return keywords
+}
 
 func TestForDialect(t *testing.T) {
 	tests := []struct {
@@ -88,6 +103,8 @@ func TestForDialect(t *testing.T) {
 				ColumnNames:    identifier.ComparisonASCIIInsensitive,
 				UnquotedFold:   identifier.FoldUpper,
 				BareChars:      "$#",
+				LetterFirst:    true,
+				Keywords:       oracleKeywords(),
 			},
 		},
 		{

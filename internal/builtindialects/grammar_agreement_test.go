@@ -268,8 +268,10 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 			PrimaryKeyDroppedFirst:    true,
 			OneForeignKeyPerReference: true,
 		},
-		Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
-		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
+		Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+		// No switch read ADD (element, ...); internal/parser/add_list_test.go
+		// pins what AddList reads.
+		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
 		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 	},

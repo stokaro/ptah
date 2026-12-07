@@ -40,9 +40,13 @@ func TestForDialect_UnquotedFold(t *testing.T) {
 // TestUnquotedFold_KeysAQuotedNameByItsSpelling compares names under Oracle's
 // rules. `"orders"` is the table stored as orders, which neither `orders` nor
 // ORDERS reaches, since both are stored as ORDERS. A quoted name already in
-// upper case, or one that could not be written unquoted, is what its unquoted
-// spelling reaches, so it keys as that. $ and # may be written unquoted on
-// Oracle, so `"a$b"` is told apart from A$B as `"orders"` is from ORDERS.
+// upper case is what its unquoted spelling reaches, so it keys as that. $ and
+// # may be written unquoted on Oracle, so `"a$b"` is told apart from A$B as
+// `"orders"` is from ORDERS. A name never written unquoted, such as one with a
+// space, a keyword, one starting with an underscore or one with non-ASCII
+// letters, is stored as written and compared exactly: measured on Oracle Free
+// 23.26, `"a b"` and `"A B"`, `"Comment"` and `"COMMENT"`, and `"_a"` and
+// `"_A"` are two tables each (stokaro/ptah#7125).
 func TestUnquotedFold_KeysAQuotedNameByItsSpelling(t *testing.T) {
 	semantics := identifier.ForDialect("oracle")
 	tests := []struct {
@@ -59,6 +63,16 @@ func TestUnquotedFold_KeysAQuotedNameByItsSpelling(t *testing.T) {
 		{name: "a quoted name with a number sign", a: `"a#b"`, b: "a#b", same: false},
 		{name: "a quoted upper-case name with a dollar sign", a: `"A$B"`, b: "a$b", same: true},
 		{name: "two bare spellings", a: "orders", b: "ORDERS", same: true},
+		{name: "two names with a space in two cases", a: "a b", b: "A B", same: false},
+		{name: "a name with a space quoted and bare", a: `"a b"`, b: "a b", same: true},
+		{name: "a quoted name with a space in another case", a: `"A B"`, b: "a b", same: false},
+		{name: "a keyword in two cases", a: "Comment", b: "COMMENT", same: false},
+		{name: "a quoted keyword in two cases", a: `"Comment"`, b: `"COMMENT"`, same: false},
+		{name: "a keyword quoted and bare", a: `"Comment"`, b: "Comment", same: true},
+		{name: "a leading underscore in two cases", a: "_a", b: "_A", same: false},
+		{name: "a quoted leading underscore in two cases", a: `"_a"`, b: `"_A"`, same: false},
+		{name: "non-ASCII letters in two cases", a: "été", b: "ÉTÉ", same: false},
+		{name: "a quoted name with non-ASCII letters", a: `"ÉTÉ"`, b: "ÉTÉ", same: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -118,7 +132,9 @@ func TestUnquotedFold_NormalizeRefusesAnUndeclaredFold(t *testing.T) {
 }
 
 // TestUnquotedFold_EqualReadsTheBareCharacters tells apart two rule sets that
-// differ only in what an unquoted name may hold.
+// differ only in what an unquoted name may hold. Where $ may stand in a bare
+// name, a$b is folded and reaches "A$B"; where it may not, a$b is written
+// quoted and stored as written.
 func TestUnquotedFold_EqualReadsTheBareCharacters(t *testing.T) {
 	c := qt.New(t)
 	semantics := identifier.ForDialect("oracle")
@@ -126,7 +142,8 @@ func TestUnquotedFold_EqualReadsTheBareCharacters(t *testing.T) {
 	without.BareChars = ""
 
 	c.Assert(semantics.Equal(without), qt.IsFalse)
-	c.Assert(without.TableIdentityKey(`"a$b"`), qt.Equals, without.TableIdentityKey("A$B"))
+	c.Assert(semantics.TableIdentityKey(`"A$B"`), qt.Equals, semantics.TableIdentityKey("a$b"))
+	c.Assert(without.TableIdentityKey(`"A$B"`), qt.Not(qt.Equals), without.TableIdentityKey("a$b"))
 }
 
 // TestNameIdentityKey_ComparesUnderTheGivenComparison keys a name of a kind

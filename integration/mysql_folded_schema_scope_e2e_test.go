@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -263,8 +264,29 @@ func TestSchemaApplyMySQLFamilyExactScopeE2E_KeepsTwoDatabases(t *testing.T) {
 // takes two databases: the document declares one and not the other, so the
 // plan creates the declared database and drops the held one. The comparison
 // records that the server keeps the names apart, and the planner runs the
-// pair it refuses on a server that folds them.
+// pair it refuses on a server that folds them. The pair drops t and u of the
+// held database and creates them in the declared one, which is a table moved
+// to another schema, so the plan runs only with --recreate-moved-tables.
 func TestSchemaApplyMySQLFamilyExactScopeE2E_PlansTheNamesakePair(t *testing.T) {
+	for _, server := range exactScopeServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newScopeRun(c, server.server, 0)
+
+			applied := run.apply(c, "--schemas", "<db>,<DB>", "--recreate-moved-tables")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stdout, qt.Contains, "DROP DATABASE `"+run.held+"`;")
+			c.Assert(run.databasesOf(c), qt.DeepEquals, []string{run.declared})
+			c.Assert(run.rows(c, run.declared), qt.DeepEquals, []string{"t:0", "u:0"})
+		})
+	}
+}
+
+// The control: without --recreate-moved-tables the namesake pair is a table
+// moved to another schema, and the plan is refused before it runs. The
+// refusal names the table of each database, and the held one keeps its rows.
+func TestSchemaApplyMySQLFamilyExactScopeE2E_RefusesTheNamesakePairWithoutRecreate(t *testing.T) {
 	for _, server := range exactScopeServers {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -272,10 +294,11 @@ func TestSchemaApplyMySQLFamilyExactScopeE2E_PlansTheNamesakePair(t *testing.T) 
 
 			applied := run.apply(c, "--schemas", "<db>,<DB>")
 
-			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-			c.Assert(applied.Stdout, qt.Contains, "DROP DATABASE `"+run.held+"`;")
-			c.Assert(run.databasesOf(c), qt.DeepEquals, []string{run.declared})
-			c.Assert(run.rows(c, run.declared), qt.DeepEquals, []string{"t:0", "u:0"})
+			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Matches, fmt.Sprintf(`(?s).*table moved to another schema: the plan drops table %s\.[tu] and creates table %s\.[tu].*--recreate-moved-tables.*`,
+				regexp.QuoteMeta(run.held), regexp.QuoteMeta(run.declared)))
+			c.Assert(run.rows(c, run.held), qt.DeepEquals, []string{"t:1", "u:1"})
+			c.Assert(run.databasesOf(c), qt.DeepEquals, []string{run.held})
 		})
 	}
 }

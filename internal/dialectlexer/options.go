@@ -82,6 +82,10 @@ var optionsByDialect = descriptortable.New(FromDescriptor)
 // a routine that names such a language, as MySQL reads the source of a
 // JavaScript routine ([lexer.Options.RoutineSourceDollarQuotes]).
 //
+// A name continues over the characters the descriptor's Identifiers.BareChars
+// lists besides letters, digits and the underscore, so Oracle's `a#b` is one
+// name, the one a writer of names writes bare ([lexer.Options.NameChars]).
+//
 // The shared lexer reads PostgreSQL's continued and U&'...' strings as one
 // rule, so a descriptor that states one of the two has neither read as one
 // constant, and such text is refused rather than read by a rule the server
@@ -112,6 +116,7 @@ func FromDescriptor(described descriptor.Dialect) lexer.Options {
 		RoutineSourceDollarQuotes:      lexical.DollarNames && len(described.Grammar.Routines.ExternalLanguages) > 0,
 		DigitLeadingNames:              lexical.DigitLeadingNames,
 		NonASCIINames:                  lexical.NonASCIINames,
+		NameChars:                      described.Identifiers.BareChars,
 	}
 }
 
