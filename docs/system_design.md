@@ -306,6 +306,7 @@ Ptah uses structured comments to define database schema:
 
 ```go
 //ptah:schema:table name="products" platform.mysql.engine="InnoDB"
+//ptah:schema:index name="idx_products_name" fields="name" unique="true"
 type Product struct {
     //ptah:schema:field name="id" type="SERIAL" primary="true"
     ID int64
@@ -316,9 +317,11 @@ type Product struct {
     //ptah:schema:field name="category_id" type="INTEGER" foreign="categories(id)"
     CategoryID int64
 }
-
-//ptah:schema:index table="products" name="idx_products_name" columns="name" unique="true"
 ```
+
+A directive is read only where it is attached: a table-level directive in the
+struct's doc comment, a column-level one on its field. A directive in a comment
+no struct or field owns fails the parse.
 
 ## Integration Points
 

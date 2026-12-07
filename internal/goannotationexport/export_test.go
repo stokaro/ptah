@@ -368,7 +368,8 @@ const placeholder = 0
 		OutputPath:  output,
 	})
 
-	c.Assert(err, qt.ErrorIs, goannotationexport.ErrNoAnnotations)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrMisplacedDirective)
+	c.Assert(err, qt.ErrorMatches, `.*"//ptah:schema:table" at .*model.go:3 is in a comment outside any struct, .*`)
 	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 	assertFileBytes(c, source, sourceData)
 	assertFileBytes(c, output, outputData)
@@ -412,8 +413,8 @@ const placeholder = 0
 				Diff:        test.diff,
 			})
 
-			c.Assert(err, qt.ErrorIs, goannotationcleanup.ErrUnexportedAnnotation)
-			c.Assert(err.Error(), qt.Contains, "ptah:schema:role")
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrMisplacedDirective)
+			c.Assert(err.Error(), qt.Contains, `"//ptah:schema:role" at `)
 			c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 			assertFileBytes(c, source, sourceData)
 			assertFileBytes(c, output, outputData)

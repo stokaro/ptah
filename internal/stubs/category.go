@@ -27,5 +27,5 @@ type Category struct {
 	_ int
 }
 
-// The actual enum values that correspond to enum_category_visibility
-//ptah:schema:field name="visibility" type="ENUM" enum="visible,hidden,featured"
+// The enum type enum_category_visibility holds the values visible, hidden and
+// featured.

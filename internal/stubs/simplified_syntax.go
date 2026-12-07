@@ -31,6 +31,7 @@ type SimplifiedUser struct {
 }
 
 //ptah:schema:table name="simplified_posts"
+//ptah:schema:index name="idx_posts_user_published" fields="user_id,is_published"
 type SimplifiedPost struct {
 	//ptah:schema:field name="id" type="SERIAL" primary not_null
 	ID int `db:"id"`
@@ -54,9 +55,6 @@ type SimplifiedPost struct {
 	//ptah:schema:field name="created_at" type="TIMESTAMP" not_null default_expr="CURRENT_TIMESTAMP"
 	CreatedAt time.Time `db:"created_at"`
 }
-
-//ptah:schema:index name="idx_posts_user_published" fields="user_id,is_published"
-var _ = SimplifiedPost{}
 
 // Embedded types with simplified syntax
 type SimpleTimestamps struct {
