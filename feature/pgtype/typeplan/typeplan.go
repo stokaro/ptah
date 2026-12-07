@@ -290,7 +290,7 @@ func alterDomain(subject objectidentity.ID, value *pgtype.DomainChange) ast.Exte
 		for _, check := range value.Before.Checks {
 			alter.DropChecks = append(alter.DropChecks, check.Name)
 		}
-		replacement := value.ReplacementCheck()
+		replacement := value.ReplacementCheck(subject.Name.Source)
 		alter.AddCheck, alter.CheckName = replacement.Expression, replacement.Name
 	}
 	if value.Differ(pgtype.DiffDefault) {

@@ -117,7 +117,7 @@ func reverseDomain(record schemaext.ChangeRecord, change *pgtype.DomainChange) (
 	}
 	if !change.Differ(pgtype.DiffBaseType) {
 		if change.Differ(pgtype.DiffCheck) {
-			if replacement := change.ReplacementCheck(); replacement.Name != "" {
+			if replacement := change.ReplacementCheck(record.Subject.Name.Source); replacement.Name != "" {
 				forward.Checks = []pgtype.DomainCheck{replacement}
 			}
 		} else {
