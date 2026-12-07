@@ -1474,8 +1474,10 @@ these objects.
 
 Materialized views do too. Ptah emits
 `CREATE MATERIALIZED VIEW <name> ENGINE = MergeTree ORDER BY tuple() AS <query>`,
-reads the object back from `system.tables`, and plans a changed query as a drop
-followed by a create. Several ClickHouse-specific points are worth knowing
+or `TO <table>` in place of the storage clause for a view that
+[sends its rows to a table](#a-view-that-sends-its-rows-to-a-table), reads the
+object back from `system.tables`, and plans a changed query as a drop followed
+by a create. Several ClickHouse-specific points are worth knowing
 before adopting them:
 
 - A materialized view maintains itself from inserts into its source. Ptah
@@ -1538,8 +1540,8 @@ before adopting them:
   refused where it is declared, both matching the server. 24.10 also refuses
   `DEPENDS ON` with `AFTER`. A refresh `SETTINGS` list is not modeled: a
   declaration cannot state one, and a view the server stores with one has a
-  schedule Ptah could not read. A view created elsewhere with `TO <table>`
-  has its schedule read up to the target table.
+  schedule Ptah could not read. In a view with `TO <table>`, the schedule
+  ends before `TO`, which names where the view writes its rows.
 
   The schedule is a ClickHouse setting of the view, not part of the shared
   materialized view. A SQL file states it between the view name and `AS`, as
@@ -1547,8 +1549,8 @@ before adopting them:
 
   The storage clause may be left out. When it is written, it has to be
   `ENGINE = MergeTree ORDER BY tuple()`, the storage Ptah creates every view
-  with. Another storage is refused, because Ptah does not model it and would
-  create the view without it. All four sources state every view's schedule.
+  with, or `TO <table>`. Another storage is refused, because Ptah does not
+  model it and would create the view without it. All four sources state every view's schedule.
   Omitting `refresh`, or writing an empty string in Go, YAML, or HCL, declares
   a plain view. Removing an existing schedule replaces the view and discards
   its stored rows. HCL export preserves a supported schedule.
@@ -1610,15 +1612,46 @@ before adopting them:
   the statement runs. Treat a materialized-view body change as a change that
   empties the view.
 
-The `TO <target table>` form is not emitted: the shared schema model carries a
-name and a query, so it cannot name a separate target table.
+### A view that sends its rows to a table
+
+A view written with `TO <table>` has no inner table: its rows go to the table
+`TO` names, and dropping the view leaves them there. Ptah creates such a view
+with `TO` and no storage clause, because ClickHouse refuses both in one
+statement. Measured on 26.11, it answers `Code: 62` and `you can't declare both
+'TO [db].[table]' and 'ENGINE'`.
+
+```sql
+CREATE TABLE event_totals (c UInt64) ENGINE = MergeTree ORDER BY c;
+CREATE MATERIALIZED VIEW event_stats TO event_totals AS
+SELECT count() AS c FROM events;
+```
+
+A SQL file names the target after the view name, after the refresh schedule
+when the view has one. A table of another database is written
+`TO archive.event_totals`. Nothing else may follow the table: a column list is
+not modeled and is refused, and so is a storage clause. Go annotations, YAML
+and HCL cannot name a target.
+
+The read takes the target from `system.tables.create_table_query`.
+`schema inspect --format sql` and `ptah db read` write it back, without the
+database when the table is in the view's own database, so the description
+reads back with nothing to plan. A changed query creates the view again with
+the same target. ClickHouse changes no view's target in place: 26.11 answers
+`ALTER TABLE <view> MODIFY TO <table>` with a syntax error. A target the
+desired schema names differently from the database is therefore reported
+undecided, naming both tables, and the plan changes nothing for it. A view
+written without `TO`, by a SQL file or by a source that cannot name a target,
+keeps the target the database holds, so a replacement still sends its rows
+there.
+
+### Storage Ptah does not model
 
 Ptah models no storage for a materialized view but the
-`ENGINE = MergeTree ORDER BY tuple()` it creates every view with. A view the
-server stores any other way is read with its storage marked as not described:
-another engine, a sorting key, a `PARTITION BY`, `SAMPLE BY` or `TTL` clause, a
-setting other than the `index_granularity = 8192` the server adds, or a `TO`
-target. The read takes the clause from `system.tables.create_table_query`,
+`ENGINE = MergeTree ORDER BY tuple()` it creates every view with and a `TO`
+target. A view the server stores any other way is read with its storage marked
+as not described: another engine, a sorting key, a `PARTITION BY`, `SAMPLE BY`
+or `TTL` clause, or a setting other than the `index_granularity = 8192` the
+server adds. The read takes the clause from `system.tables.create_table_query`,
 because `system.tables` reports every form with the same engine and the same
 `as_select`, and the reason names the clause:
 
@@ -1631,19 +1664,18 @@ view, whose statement still carries Ptah's storage. A comparison reports the
 view undecided rather than synchronized, so `schema drift` against such a
 description fails instead of reporting no drift. A change to the view's query is
 refused, because the drop and create it plans would recreate the view with
-Ptah's storage, and for a `TO` view inserts would stop reaching the target
-table. HCL, YAML and Go annotations state no storage for a view, so an export to
-them carries none. Manage such a view's storage outside Ptah.
+Ptah's storage. HCL, YAML and Go annotations state no storage for a view, so an
+export to them carries none. Manage such a view's storage outside Ptah.
 
 Generating a migration that removes such a view is refused before either file
 is written. Its down file would have to recreate the view, and the captured
-definition cannot restore its engine, sorting key or target table. This check
+definition cannot restore its engine or sorting key. This check
 applies to `ptah migrations generate` and to `ptah-compat migrate diff` when
 the directory format writes a rollback, such as `golang-migrate`. They use
 the same plan for both directions. Keep the view in the desired schema, or
 write reviewed migration SQL that retains its complete storage definition.
-A view stored with Ptah's default storage can still be removed and recreated,
-even when another view's storage is not described.
+A view stored with Ptah's storage or with a `TO` target can still be removed
+and recreated, even when another view's storage is not described.
 
 A one-way removal through `ptah schema apply` can still drop the view. The
 Atlas directory format also publishes only forward SQL. These operations

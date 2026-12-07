@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-523 fields are reachable from the desired schema, and each one carries
+526 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 418 | reaches rendered SQL on at least one target |
+| `ddl` | 421 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -173,7 +173,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-56 exemptions, each with the reason it is right.
+59 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -192,6 +192,9 @@ migration nobody asked for.
 | `chschema.GranularitySetting.State` | `clickhouse` | both | a granularity's state changes only with its value: an explicit one carries a value and no other state may, so no single change of the state is valid. The value beside it is reached |
 | `chschema.RoleSelection.All` | `clickhouse` | both | TO ALL changes only with its exceptions: exceptions stand only beside TO ALL, and the fixture that sets it names one. The selection's names and exceptions are reached |
 | `chschema.Setting.State` | `clickhouse` | both | a setting's state changes only with its value: an explicit one carries a value and no other state may, so no single change of the state is valid. The value beside it is reached |
+| `chschema.DesiredViewStorage.ViewTarget` | `clickhouse` | both | a target names a table, and a view without TO carries no value of the kind: a cleared target is refused where it is rendered, which is the comparison reading it |
+| `chschema.ViewTarget.Schema` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
+| `chschema.ViewTarget.Table` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
 | `pgrole.Setting.Reset` | `postgres` | both | a role setting's reset changes only with its value: a reset carries no value and a setting without one is refused, so no single change of the flag is valid. The value beside it is reached |
 | `coverage.Object.Kind` | any | both | records what a description does not describe, which turns an absence on one side into no conclusion. A schema compared with its own conversion holds the same objects on both sides, so no change of it can plan something; migration/schemadiff's coverage tests compare it with a read that disagrees |
 | `coverage.Object.Name` | any | both | records what a description does not describe, which turns an absence on one side into no conclusion. A schema compared with its own conversion holds the same objects on both sides, so no change of it can plan something; migration/schemadiff's coverage tests compare it with a read that disagrees |
@@ -290,6 +293,7 @@ migration nobody asked for.
 | `chschema.DesiredTable.SampleBy` | `ddl` | — |
 | `chschema.DesiredTable.Settings` | `ddl` | — |
 | `chschema.DesiredTable.TTL` | `ddl` | — |
+| `chschema.DesiredViewStorage.ViewTarget` | `ddl` | — |
 | `chschema.GranularitySetting.State` | `ddl` | — |
 | `chschema.GranularitySetting.Value` | `ddl` | — |
 | `chschema.RoleSelection.All` | `ddl` | — |
@@ -303,6 +307,8 @@ migration nobody asked for.
 | `chschema.Schedule.Randomize` | `ddl` | — |
 | `chschema.Setting.State` | `ddl` | — |
 | `chschema.Setting.Value` | `ddl` | — |
+| `chschema.ViewTarget.Schema` | `ddl` | — |
+| `chschema.ViewTarget.Table` | `ddl` | — |
 | `coverage.Object.Kind` | `comparison` | which kind the undescribed object is |
 | `coverage.Object.Name` | `comparison` | which object was not described |
 | `coverage.Object.Provenance` | `comparison` | how Ptah learned the object was not described |

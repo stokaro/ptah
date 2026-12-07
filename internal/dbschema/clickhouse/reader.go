@@ -435,16 +435,24 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // view's schedule is reported uninspected for the same reason, and the rest of
 // the read goes on.
 //
-// A view's storage is not modeled. A view the server stores any way but the
-// one Ptah creates, `ENGINE = MergeTree ORDER BY tuple()`, including one
-// created with `TO <target table>`, gets a view storage limit that names the
-// stored clause; see viewStorageLimits.
+// A view created with `TO <target table>` gets the target as the ClickHouse
+// owner's observation. A view the server stores any other way but the one
+// Ptah creates, `ENGINE = MergeTree ORDER BY tuple()`, gets a view storage
+// limit that names the stored clause; see viewStorages.
 func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]catalog.MaterializedView, []schemaext.SubjectCoverage, error) {
 	views, statements, err := r.readMaterializedViewRows(ctx, dbName)
 	if err != nil || len(views) == 0 {
 		return views, nil, err
 	}
-	limits := viewStorageLimits(views, statements)
+	targets, limits := viewStorages(dbName, views, statements)
+	for i, target := range targets {
+		if target == nil {
+			continue
+		}
+		if views[i].Facets, err = observedViewTarget(target); err != nil {
+			return nil, nil, fmt.Errorf("target of %s: %w", views[i].Name, err)
+		}
+	}
 	refreshable, err := r.readRefreshableViews(ctx, dbName)
 	if err != nil {
 		if !isAccessDenied(err) && !isUnknownTable(err) {
@@ -463,7 +471,11 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
 			continue
 		}
-		if views[i].Facets, err = observedRefresh(*schedule); err != nil {
+		refresh, err := observedRefresh(*schedule)
+		if err != nil {
+			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
+		}
+		if views[i].Facets, err = views[i].Facets.Merge(refresh); err != nil {
 			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
 		}
 	}

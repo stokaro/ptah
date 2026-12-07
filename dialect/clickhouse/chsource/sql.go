@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -23,6 +24,7 @@ const (
 	sqlAddSkippingIndex = "add-skipping-index"
 	sqlRefresh          = "refresh"
 	sqlStorage          = "storage"
+	sqlTarget           = "target"
 	sqlProjection       = "projection"
 )
 
@@ -42,9 +44,9 @@ const (
 //
 // It reads what a materialized view states between its name and AS: the
 // refresh schedule, through the grammar the Go source uses, so a SQL file and
-// an annotation declare the same schedule the same way, and the storage
-// clause, which may be only the one the renderer writes, because a view's
-// storage is not modeled.
+// an annotation declare the same schedule the same way; the storage clause,
+// which may be only the one the renderer writes, because no other engine of a
+// view is modeled; and a TO clause, the table the view sends its rows to.
 //
 // It also reads CREATE, ALTER, and DROP ROW POLICY. ALTER amends an earlier
 // declaration without filling omitted clauses. DROP stays migration syntax.
@@ -57,7 +59,7 @@ func SQL() sqlext.Extension {
 	return sqlext.Extension{
 		Owner:   chschema.Owner,
 		Targets: []string{platform.ClickHouse},
-		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ColumnKind},
+		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind, chschema.ColumnKind},
 		Kinds:   []schemaext.Kind{chschema.RowPolicyKind},
 		Patterns: []sqlext.Pattern{
 			{Name: sqlCreateRowPolicy, Site: sqlext.Statement, Words: []string{"CREATE", "ROW", "POLICY"}, Targeted: true},
@@ -67,8 +69,9 @@ func SQL() sqlext.Extension {
 			{Name: sqlProjection, Site: sqlext.TableElement, Words: []string{"PROJECTION"}, Targeted: true},
 			{Name: sqlAddSkippingIndex, Site: sqlext.AlterOperation, Words: []string{"ADD", "INDEX"}},
 			{Name: sqlRefresh, Site: sqlext.ViewClause, Words: []string{"REFRESH"},
-				Stops: []string{"ENGINE", "EMPTY", "DEFINER", "SQL", "("}, Targeted: true},
+				Stops: []string{"TO", "ENGINE", "EMPTY", "DEFINER", "SQL", "("}, Targeted: true},
 			{Name: sqlStorage, Site: sqlext.ViewClause, Words: []string{"ENGINE"}, Targeted: true},
+			{Name: sqlTarget, Site: sqlext.ViewClause, Words: []string{"TO"}, Targeted: true},
 			columnPatterns()[0], columnPatterns()[1],
 		},
 		Parser:   sqlParser{},
@@ -79,7 +82,9 @@ func SQL() sqlext.Extension {
 // sqlCoverage is the owner's claim for a ClickHouse document. The owner reads
 // no header entry, so it is handed none. Beside [ownedCoverage], a document
 // states every column's CODEC and TTL in its column definition, so a column
-// written without one declares that it has none.
+// written without one declares that it has none, and every materialized
+// view's storage in its CREATE statement, so a view written without TO keeps
+// its rows in a table of its own.
 func sqlCoverage(sqlext.CoverageRequest) (schemaext.Coverage, error) {
 	owned, err := ownedCoverage()
 	if err != nil {
@@ -89,6 +94,11 @@ func sqlCoverage(sqlext.CoverageRequest) (schemaext.Coverage, error) {
 	if err != nil {
 		return schemaext.Coverage{}, err
 	}
+	// A document makes no claim about a view's storage. Inspect writes a view
+	// whose storage the read could not describe with Ptah's clause, so a claim
+	// would let a replacement recreate such a view with that clause. Without
+	// one, a replacement of it is refused, and a view written without TO keeps
+	// the target the database holds.
 	return owned.Combine(columns)
 }
 
@@ -172,6 +182,16 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 			return sqlext.Value{}, err
 		}
 		return sqlext.Value{}, nil
+	case sqlTarget:
+		target, err := tokens.viewTarget(claim.Subject)
+		if err != nil {
+			return sqlext.Value{}, err
+		}
+		facets, err := schemaext.NewFacets(&chschema.DesiredViewStorage{ViewTarget: target})
+		if err != nil {
+			return sqlext.Value{}, err
+		}
+		return sqlext.Value{Facets: facets}, nil
 	case sqlProjection:
 		return sqlext.Value{}, tokens.projection(claim.Subject)
 	default:
@@ -400,6 +420,46 @@ func (t *sqlTokens) viewStorage(view string) error {
 		)
 	}
 	return nil
+}
+
+// viewTarget reads a TO clause, `TO [database.]table`, into the table the
+// view sends its rows to. A column list or an ENGINE after the table is
+// refused: the view's own columns are not modeled, and ClickHouse takes no
+// storage beside a target.
+func (t *sqlTokens) viewTarget(view string) (chschema.ViewTarget, error) {
+	t.next() // TO
+	first, err := t.identifier()
+	if err != nil {
+		return chschema.ViewTarget{}, fmt.Errorf("materialized view %s: TO: %w", view, err)
+	}
+	target := chschema.ViewTarget{Table: unquoteName(first)}
+	t.skipWhitespace()
+	if dot := t.current(); dot.MatchOperatorValue(".") {
+		t.next()
+		second, err := t.identifier()
+		if err != nil {
+			return chschema.ViewTarget{}, fmt.Errorf("materialized view %s: TO: %w", view, err)
+		}
+		target = chschema.ViewTarget{Schema: target.Table, Table: unquoteName(second)}
+	}
+	t.skipWhitespace()
+	if token := t.current(); token.Type != lexer.TokenEOF {
+		return chschema.ViewTarget{}, ptaherr.At(t.position(token), fmt.Errorf(
+			"%w: materialized view %s: %q after %s is not modeled; a ClickHouse schema file may state only the target table after TO",
+			ptaherr.ErrUnsupportedFeature, view, strings.TrimSpace(t.rest()), target.Clause()))
+	}
+	if err := chschema.ValidateViewTarget(&target); err != nil {
+		return chschema.ViewTarget{}, fmt.Errorf("materialized view %s: %w", view, err)
+	}
+	return target, nil
+}
+
+// unquoteName returns the name a ClickHouse identifier spells.
+func unquoteName(identifier string) string {
+	if unquoted, ok := chcolumn.UnquoteIdentifier(identifier); ok {
+		return unquoted
+	}
+	return identifier
 }
 
 func sameViewStorage(storage []string) bool {

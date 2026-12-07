@@ -50,9 +50,17 @@ var storedViews = []struct {
 	{name: "by_comment", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
 		Reason: "the view stores its rows with ENGINE = MergeTree ORDER BY comment, which Ptah does not model"},
 		statement: "CREATE MATERIALIZED VIEW analytics.by_comment (`comment` String) ENGINE = MergeTree ORDER BY comment AS SELECT comment FROM analytics.src"},
-	{name: "routed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view sends its rows to another table with TO analytics.dst, which Ptah does not model"},
+	// A view that sends its rows to a table is described: the target is the
+	// owner's observation, which TestReadSchemaReadsTheViewTarget reads.
+	{name: "routed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.routed TO analytics.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
+	{name: "routed_away", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.routed_away TO archive.`my dst` (`c` UInt64) AS SELECT c FROM analytics.src"},
+	{name: "routed_refreshed", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.routed_refreshed REFRESH EVERY 1 HOUR TO analytics.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
+	{name: "routed_unreadable", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the target of TO analytics.dst.x could not be read"},
+		statement: "CREATE MATERIALIZED VIEW analytics.routed_unreadable TO analytics.dst.x (`c` UInt64) AS SELECT c FROM analytics.src"},
 	{name: "unreadable", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
 		Reason: "the storage clause of the stored CREATE statement could not be read"},
 		statement: "CREATE MATERIALIZED VIEW analytics.unreadable AS SELECT c FROM analytics.src"},
@@ -85,6 +93,44 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 			subject := identities.SchemaScopedParts(objectidentity.KindMatView, "", view.name)
 			c.Assert(observed.FeatureCoverage.Lookup(chschema.ViewStorageKind, subject), qt.DeepEquals, view.want)
 			c.Assert(observed.FeatureCoverage.Lookup(chschema.RefreshKind, subject).State, qt.Equals, schemaext.Complete)
+		})
+	}
+}
+
+// TestReadSchemaReadsTheViewTarget reads the table a view created with TO
+// sends its rows to as the owner's observation. A target in the view's own
+// database is read without the database, so a description of the view names
+// the table wherever it is applied; a target in another database keeps it.
+// Measured on 26.11: CREATE MATERIALIZED VIEW mv TO dst AS SELECT id FROM
+// src is stored as `CREATE MATERIALIZED VIEW db.mv TO db.dst (`id` Int32) AS
+// SELECT id FROM db.src`.
+func TestReadSchemaReadsTheViewTarget(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, storedViewsQuery)
+	observed, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	facets := make(map[string]schemaext.Facets, len(observed.MatViews))
+	for _, view := range observed.MatViews {
+		facets[view.Name] = view.Facets
+	}
+	tests := []struct {
+		view string
+		want *chschema.ObservedViewStorage
+	}{
+		{view: "routed", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
+		{view: "routed_away", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "my dst"}}},
+		{view: "routed_refreshed", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
+		{view: "plain"},
+		{view: "keyed"},
+	}
+	for _, test := range tests {
+		t.Run(test.view, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, _, err := schemaext.FacetAs[*chschema.ObservedViewStorage](facets[test.view], chschema.ViewStorageKind)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
 }
