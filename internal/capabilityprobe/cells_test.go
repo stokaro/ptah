@@ -408,7 +408,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 	// Two MySQL and two MariaDB lines run with lower_case_table_names=1, and
 	// each is started by hand. One more MariaDB server is started twice over
 	// one volume, with 0 and then with 1, so that it holds names it folds to
-	// one.
+	// one, and one more MySQL server runs with partial_revokes on.
 	c.Assert(repositories, qt.ContentEquals, []string{
 		"cockroachdb/cockroach",
 		"mariadb",
@@ -416,6 +416,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 		"mariadb",
 		"mariadb",
 		"mcr.microsoft.com/mssql/server",
+		"mysql",
 		"mysql",
 		"mysql",
 		"yugabytedb/yugabyte",
