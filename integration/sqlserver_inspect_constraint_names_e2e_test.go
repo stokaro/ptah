@@ -55,3 +55,43 @@ func TestSQLServerInspectedSQLKeepsTheKeyNamesE2E(t *testing.T) {
 	c.Assert(sqlServerKeyConstraintNames(c, copiedDB), qt.DeepEquals, sqlServerKeyConstraintNames(c, sourceDB))
 	c.Assert(sqlServerKeyConstraintNames(c, copiedDB), qt.DeepEquals, []string{"rich_pk", "rich_u_uq"})
 }
+
+// TestSQLServerInspectedSQLKeepsAKeyIntoAnotherSchemaE2E inspects dbo, which
+// holds a key into app.t, into SQL. The document writes the key into
+// [app].[t], plans nothing against the database it came from, and applies to
+// a database that holds app.t.
+//
+// Without SQL Server among the dialects whose keys may leave a description,
+// the inspect failed with `references unknown table "app.t"`
+// (stokaro/ptah#7150).
+func TestSQLServerInspectedSQLKeepsAKeyIntoAnotherSchemaE2E(t *testing.T) {
+	c := qt.New(t)
+	schemaAndKey := []string{
+		"CREATE SCHEMA app",
+		"CREATE TABLE app.t (id int CONSTRAINT t_pk PRIMARY KEY)",
+		"CREATE TABLE dbo.u (id int CONSTRAINT u_pk PRIMARY KEY, t_id int CONSTRAINT u_t_fk REFERENCES app.t (id))",
+	}
+	source, sourceDB := declaredSQLServerDatabase(c)
+	declaredSQLServerExec(c, sourceDB, schemaAndKey...)
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains,
+		"ALTER TABLE [dbo].[u] ADD CONSTRAINT [u_t_fk] FOREIGN KEY ([t_id]) REFERENCES [app].[t] ([id]);")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "CREATE TABLE [app].[t]")
+	document := writeDeclaredSchemaFile(c, "schema.sql", inspected.Stdout)
+
+	planned := runPtahIn(c, "schema", "apply", "--db-url", source, "--dry-run", "--schema-file", document)
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+
+	copied, copiedDB := declaredSQLServerDatabase(c)
+	declaredSQLServerExec(c, copiedDB, schemaAndKey[:2]...)
+	applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--auto-approve", "--schema-file", document)
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	var referenced string
+	c.Assert(copiedDB.QueryRowContext(c.Context(),
+		`SELECT OBJECT_SCHEMA_NAME(referenced_object_id) + '.' + OBJECT_NAME(referenced_object_id)
+		FROM sys.foreign_keys WHERE name = N'u_t_fk'`).Scan(&referenced), qt.IsNil)
+	c.Assert(referenced, qt.Equals, "app.t")
+}
