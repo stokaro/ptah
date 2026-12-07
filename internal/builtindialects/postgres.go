@@ -194,13 +194,7 @@ func postgres() descriptor.Dialect {
 		},
 
 		// Dev databases.
-		DevRealm: descriptor.DevRealm{
-			Identity:        "query",
-			Query:           "SELECT current_database()",
-			ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
-			ScratchDatabase: true,
-			DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
-		},
+		DevRealm: postgresDevRealm,
 
 		// How the common model is lowered for the engine.
 		GeneratedTimeouts:      descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"},
@@ -417,6 +411,17 @@ func postgres() descriptor.Dialect {
 // expression; they reach the binary through sql(). internal/atlashclrender
 // says why a list that is too short is safe and one that is too long is not,
 // and the Atlas CE oracle job re-measures every entry.
+// postgresDevRealm is how a PostgreSQL dev database is identified, scratched
+// and cleaned: by its database name, inside the cluster pg_control_system
+// identifies, with a scratch database of its own.
+var postgresDevRealm = descriptor.DevRealm{
+	Identity:        "query",
+	Query:           "SELECT current_database()",
+	ClusterQuery:    "SELECT system_identifier::text FROM pg_control_system()",
+	ScratchDatabase: true,
+	DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
+}
+
 func postgresAtlasColumnTypes() []string {
 	return []string{
 		"bigint", "bigserial", "bit", "bool", "boolean", "box", "bytea", "char", "character", "cidr",

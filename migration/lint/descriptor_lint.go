@@ -15,6 +15,13 @@ func lintOf(dialect string) descriptor.Lint {
 	return described.Lint
 }
 
+// namingOf returns how dialect's server names a constraint a statement leaves
+// unnamed, and empty for a dialect the registry does not know.
+func namingOf(dialect string) descriptor.ConstraintNaming {
+	described, _ := platform.Lookup(dialect)
+	return described.ConstraintNaming
+}
+
 // lintDialects returns the canonical names of the dialects whose lint
 // description satisfies states, in the order the registry holds them.
 func lintDialects(states func(descriptor.Lint) bool) []string {
