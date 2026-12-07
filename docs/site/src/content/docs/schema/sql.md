@@ -1114,10 +1114,11 @@ Two names are one name where the server compares them as one:
   over such a name is not skipped.
 - SQL Server ignores trailing spaces under every collation, so `[t ]` is
   refused beside `t`. Whether `T` and `t` are one name depends on the
-  database's collation, which the reader does not read, so it keeps them
-  apart, as a case-sensitive collation does. Under the default
-  case-insensitive collation the server refuses the second one when the
-  file is applied (stokaro/ptah#7107).
+  database's collation. The reader does not read it, so it keeps them apart,
+  as a case-sensitive collation does. A plan against a database compares the
+  names under the collation the connection reads: under a case-insensitive
+  collation such as the default one, a file that declares both is refused
+  before any statement runs, and under a case-sensitive one both are created.
 - MySQL and MariaDB keep `t` and `T` apart, unless the connection reads a
   `lower_case_table_names` of 1 or 2. Then the reader takes two names that
   differ only in the case of ASCII letters for one name. It takes no other

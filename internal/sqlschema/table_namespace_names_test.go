@@ -107,7 +107,7 @@ func TestReadTableNamespaceCase_FailurePath(t *testing.T) {
 // apart, and the read keeps both objects; each measured: SQLite folds ASCII letters only, Oracle compares the
 // name it stores, an unquoted one in upper case, SQL Server's default collation
 // keeps accents, and with no collation read SQL Server keeps two cases apart,
-// as Latin1_General_CS_AS does (stokaro/ptah#7107), and MySQL under
+// as Latin1_General_CS_AS does, and MySQL under
 // lower_case_table_names 0, MariaDB and
 // ClickHouse compare names exactly. A table and an index of one name in two
 // cases are accepted on MySQL, whose index names are per table.
