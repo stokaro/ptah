@@ -720,10 +720,11 @@ sequence "order_number_seq" {
 }
 
 domain "email" {
-  schema = schema.public
-  type   = text
-  null   = false
-  check  = "VALUE ~ '@'"
+  schema     = schema.public
+  type       = text
+  null       = false
+  check      = "VALUE ~ '@'"
+  check_name = "email_has_at"
 }
 
 composite "address" {
@@ -826,6 +827,8 @@ example, a view column's `type` and permission targets other than `table`,
 `schema`, or `sequence` are rejected instead of being accepted and dropped.
 Function arguments are accepted as Atlas `arg` blocks. Ptah also accepts a raw
 `params` string and rejects a function that mixes the two representations.
+A domain's `check_name` names its `check` constraint and needs `check`;
+leaving it out, or writing `<domain>_check`, leaves the name to PostgreSQL.
 
 Some PostgreSQL object blocks documented by Atlas are gated by Atlas plans at
 runtime. Ptah can still preserve their HCL shape for schema input/export; this

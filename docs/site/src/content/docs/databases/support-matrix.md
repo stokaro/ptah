@@ -92,7 +92,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `mariadb` | 11.8 | certified | `MariaDB1011` | yes |
 | `mariadb` | 11.4 | certified | `MariaDB1011` | yes |
 | `mariadb` | 10.11 | certified | `MariaDB1011` | yes |
-| `clickhouse` | 26.11 | certified | `ClickHouse2510` | yes |
+| `clickhouse` | 26.11 | certified | `ClickHouse2611` | yes |
 | `clickhouse` | 26.10 | certified | `ClickHouse2510` | yes |
 | `clickhouse` | 26.9 | certified | `ClickHouse2510` | yes |
 | `clickhouse` | 26.8 | certified | `ClickHouse2510` | yes |

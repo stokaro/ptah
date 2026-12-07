@@ -228,6 +228,29 @@ const (
 	// one address answers three two-schema reads and a one-schema read in a
 	// row, each at exit 0, and leaves only public behind.
 	PostgreSQLRealmDev
+	// MySQLPartialRevokesServer is a MySQL server started with
+	// --partial-revokes=ON, reached with an account that may create and drop
+	// databases and through a URL naming none.
+	//
+	// It is an engine of its own because the setting is what it is for. Under
+	// partial_revokes a database grant reads "%" and "_" as the characters
+	// themselves, so GRANT SELECT ON `ab%`.* names a database called ab% and
+	// reaches no other. The setting is global, and turning it on in a test
+	// changes how every grant on the shared server reads for every test that
+	// runs beside it; a server started with it holds no such state for
+	// anyone else.
+	MySQLPartialRevokesServer
+	// MySQLGTIDServer is a MySQL server that enforces GTID consistency
+	// (enforce_gtid_consistency = ON), reached with an account that may create
+	// and drop databases.
+	//
+	// It is an engine of its own because the setting is what it is for. Such a
+	// server refuses a statement that writes a transactional and a
+	// non-transactional table at once (Error 1785), so emptying a database that
+	// holds MyISAM and InnoDB tables takes a path no other server exercises.
+	// Stock MySQL 8.4 leaves the setting off, so a test pointed at
+	// MySQLAdmin there measures nothing.
+	MySQLGTIDServer
 )
 
 // source is where one engine's address comes from.
@@ -397,6 +420,14 @@ var sources = map[Engine]source{
 		canonical: "PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL",
 		scheme:    []string{"postgres", "postgresql"},
 	},
+	MySQLPartialRevokesServer: {
+		canonical: "MYSQL_PARTIAL_REVOKES_SERVER_URL",
+		scheme:    []string{"mysql"},
+	},
+	MySQLGTIDServer: {
+		canonical: "MYSQL_GTID_SERVER_URL",
+		scheme:    []string{"mysql"},
+	},
 }
 
 // String names the engine as its canonical variable does.
@@ -528,6 +559,9 @@ var engineNames = map[Engine]string{
 	MariaDBRefoldedServer:  "MariaDB server whose lower_case_table_names was raised after its names were created",
 	MySQLCleanup:           "MySQL database a test drops every table of",
 	PostgreSQLRealmDev:     "PostgreSQL dev database with no search_path for the reference tests",
+
+	MySQLPartialRevokesServer: "MySQL server started with partial_revokes on",
+	MySQLGTIDServer:           "MySQL server that enforces GTID consistency",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -604,7 +638,7 @@ func driverForm(engine Engine, address string) string {
 	switch engine {
 	case MySQL, MySQLAdmin, MariaDB, MariaDBAdmin, MySQLDevServer, MariaDBDevServer, MariaDB118,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer, MariaDBRefoldedServer,
-		MySQLCleanup:
+		MySQLCleanup, MySQLPartialRevokesServer, MySQLGTIDServer:
 		return mysqlNetworkDSN(address)
 	case MySQLSocket, MariaDBSocket:
 		// The socket form is Ptah's to read, so it is read by the parser Ptah
@@ -680,6 +714,7 @@ func Engines() []Engine {
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
+		MySQLPartialRevokesServer, MySQLGTIDServer,
 	}
 }
 

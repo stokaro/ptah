@@ -664,6 +664,7 @@ var directives = []Directive{
 			attr("default", "Literal DEFAULT value.", valueString, false, false),
 			attr("default_expr", "DEFAULT expression.", valueSQL, false, false),
 			attr("check", "CHECK constraint expression (uses VALUE).", valueSQL, false, false),
+			attr("check_name", "Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only.", valueString, false, false),
 			attr("comment", "Domain comment.", valueString, false, false),
 			dialectsAttr(),
 		},

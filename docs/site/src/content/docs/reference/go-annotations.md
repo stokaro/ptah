@@ -565,6 +565,7 @@ Declares a PostgreSQL domain type.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `check` | No | CHECK constraint expression (uses VALUE). |
+| `check_name` | No | Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only. |
 | `comment` | No | Domain comment. |
 | `default` | No | Literal DEFAULT value. |
 | `default_expr` | No | DEFAULT expression. |

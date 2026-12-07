@@ -17,6 +17,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/tableref"
 )
 
@@ -305,80 +306,85 @@ func notRefusal(clause, written string) string {
 		"; releases before 26.11 store that name as the bare word not, the NOT operator.*"
 }
 
-// A column named not, in any case, that a stored expression names is refused
-// before anything is applied: releases before 26.11 store the name as the
-// bare word not, and then SHOW CREATE and every read of the schema fail, so
-// the plan would apply and leave a database nothing reads. The rows cover the
-// sorting key derived from the primary key, an ORDER BY tuple, a call in
-// PARTITION BY, a TTL, the arguments of the engine, a skipping index, a
-// MATERIALIZED column, the body of a view and of a materialized view, and the
-// filter of a row policy, which 24.10 and 26.10 refuse after the table is
-// created.
+// notInANewTable are new tables in which a stored expression names a column
+// named not, in any case: the sorting key derived from the primary key, an
+// ORDER BY tuple, a call in PARTITION BY, a TTL, the arguments of the engine, a
+// skipping index, a MATERIALIZED column, the body of a view and of a
+// materialized view, and the filter of a row policy. want is the refusal on a
+// release before 26.11.
+var notInANewTable = []struct{ name, file, declaration, want string }{
+	{
+		name: "the derived sorting key", file: "schema.yaml",
+		declaration: "tables:\n  tq:\n    columns:\n      id: {type: Int32, nullable: false, primary: true}\n      NOT: {type: Int32, nullable: false, primary: true}\n",
+		want:        notRefusal(`ORDER BY of table "tq"`, "`NOT`"),
+	},
+	{
+		name: "an ORDER BY tuple", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY (id, `not`);\n",
+		want:        notRefusal(`ORDER BY of table "tq"`, "`not`"),
+	},
+	{
+		name: "a PARTITION BY call", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `Not` Int32) ENGINE = MergeTree PARTITION BY abs(`Not`) ORDER BY id;\n",
+		want:        notRefusal(`PARTITION BY of table "tq"`, "`Not`"),
+	},
+	{
+		name: "a TTL", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, ts DateTime) ENGINE = MergeTree ORDER BY id TTL ts + toIntervalDay(`not`);\n",
+		want:        notRefusal(`TTL of table "tq"`, "`not`"),
+	},
+	{
+		name: "engine arguments", file: "schema.yaml",
+		declaration: engineDeclaration("SummingMergeTree((`not`))"),
+		want:        notRefusal(`ENGINE of table "tq"`, "`not`"),
+	},
+	{
+		name: "a double-quoted engine argument", file: "schema.yaml",
+		declaration: engineDeclaration(`ReplacingMergeTree("not")`),
+		want:        notRefusal(`ENGINE of table "tq"`, `"not"`),
+	},
+	{
+		name: "a skipping index", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, INDEX i `not` TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id;\n",
+		want:        notRefusal(`key of index "i" on table "tq"`, "`not`"),
+	},
+	{
+		name: "a MATERIALIZED column", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, v Int32 MATERIALIZED `not` * 2) ENGINE = MergeTree ORDER BY id;\n",
+		want:        notRefusal(`MATERIALIZED expression of column "v"`, "`not`"),
+	},
+	{
+		name: "a view", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\nCREATE VIEW vq AS SELECT `not` FROM tq;\n",
+		want:        notRefusal(`body of view "vq"`, "`not`"),
+	},
+	{
+		name: "a materialized view", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `NOT` Int32) ENGINE = MergeTree ORDER BY id;\n" +
+			"CREATE MATERIALIZED VIEW mq ENGINE = MergeTree ORDER BY tuple() AS SELECT `NOT` FROM tq;\n",
+		want: notRefusal(`body of materialized view "mq"`, "`NOT`"),
+	},
+	{
+		name: "a row policy filter", file: "schema.sql",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n" +
+			"CREATE ROW POLICY rq ON tq FOR SELECT USING `not` > 0 AS PERMISSIVE TO ALL;\n",
+		want: notRefusal(`filter of row policy "rq" on table "tq"`, "`not`"),
+	},
+}
+
+// Each new table of notInANewTable is refused before anything is applied on a
+// release before 26.11, which stores the name as the bare word not: then SHOW
+// CREATE and every read of the schema fail, so the plan would apply and leave
+// a database nothing reads. 24.10 and 26.10 refuse the row policy after the
+// table is created. The rows run on 24.10, the release before the step that
+// the integration workflow starts.
 func TestColumnNamedNotInANewTable_FailurePath(t *testing.T) {
-	for _, test := range []struct{ name, file, declaration, want string }{
-		{
-			name: "the derived sorting key", file: "schema.yaml",
-			declaration: "tables:\n  tq:\n    columns:\n      id: {type: Int32, nullable: false, primary: true}\n      NOT: {type: Int32, nullable: false, primary: true}\n",
-			want:        notRefusal(`ORDER BY of table "tq"`, "`NOT`"),
-		},
-		{
-			name: "an ORDER BY tuple", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY (id, `not`);\n",
-			want:        notRefusal(`ORDER BY of table "tq"`, "`not`"),
-		},
-		{
-			name: "a PARTITION BY call", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `Not` Int32) ENGINE = MergeTree PARTITION BY abs(`Not`) ORDER BY id;\n",
-			want:        notRefusal(`PARTITION BY of table "tq"`, "`Not`"),
-		},
-		{
-			name: "a TTL", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, ts DateTime) ENGINE = MergeTree ORDER BY id TTL ts + toIntervalDay(`not`);\n",
-			want:        notRefusal(`TTL of table "tq"`, "`not`"),
-		},
-		{
-			name: "engine arguments", file: "schema.yaml",
-			declaration: engineDeclaration("SummingMergeTree((`not`))"),
-			want:        notRefusal(`ENGINE of table "tq"`, "`not`"),
-		},
-		{
-			name: "a double-quoted engine argument", file: "schema.yaml",
-			declaration: engineDeclaration(`ReplacingMergeTree("not")`),
-			want:        notRefusal(`ENGINE of table "tq"`, `"not"`),
-		},
-		{
-			name: "a skipping index", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, INDEX i `not` TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id;\n",
-			want:        notRefusal(`key of index "i" on table "tq"`, "`not`"),
-		},
-		{
-			name: "a MATERIALIZED column", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, v Int32 MATERIALIZED `not` * 2) ENGINE = MergeTree ORDER BY id;\n",
-			want:        notRefusal(`MATERIALIZED expression of column "v"`, "`not`"),
-		},
-		{
-			name: "a view", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\nCREATE VIEW vq AS SELECT `not` FROM tq;\n",
-			want:        notRefusal(`body of view "vq"`, "`not`"),
-		},
-		{
-			name: "a materialized view", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n" +
-				"CREATE MATERIALIZED VIEW mq ENGINE = MergeTree ORDER BY tuple() AS SELECT `NOT` FROM tq;\n",
-			want: notRefusal(`body of materialized view "mq"`, "`NOT`"),
-		},
-		{
-			name: "a row policy filter", file: "schema.sql",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n" +
-				"CREATE ROW POLICY rq ON tq FOR SELECT USING `not` > 0 AS PERMISSIVE TO ALL;\n",
-			want: notRefusal(`filter of row policy "rq" on table "tq"`, "`not`"),
-		},
-	} {
+	for _, test := range notInANewTable {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
-			conn := setNotNullDatabase(c, ctx)
+			conn := scratchDatabaseOn(c, ctx, dbtarget.ClickHouse2410)
 
 			_, err := planFromFile(c, ctx, conn, test.file, test.declaration)
 
@@ -389,42 +395,69 @@ func TestColumnNamedNotInANewTable_FailurePath(t *testing.T) {
 	}
 }
 
-// A change to a live table that would make a stored expression name its
-// column not is refused the same way, and the table stays as it was: a new
-// sorting key over an added column, a skipping index on an existing one, a
-// CHECK, and a DEFAULT, which the server would store as NOT 1.
-func TestColumnNamedNotInAnAlteredTable_FailurePath(t *testing.T) {
-	for _, test := range []struct{ name, before, declaration, want string }{
-		{
-			name:        "a new sorting key",
-			before:      "CREATE TABLE tq (id Int32) ENGINE = MergeTree PRIMARY KEY id ORDER BY id;\n",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree PRIMARY KEY id ORDER BY (id, `not`);\n",
-			want:        notRefusal(`ORDER BY of table "tq"`, "`not`"),
-		},
-		{
-			name:        "a skipping index",
-			before:      "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, INDEX i `not` TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id;\n",
-			want:        notRefusal(`key of index "i" on table "tq"`, "`not`"),
-		},
-		{
-			name:        "a CHECK",
-			before:      "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, CONSTRAINT c CHECK (`not` > 0)) ENGINE = MergeTree ORDER BY id;\n",
-			want:        notRefusal(`CHECK "c" of table "tq"`, "`not`"),
-		},
-		{
-			name:        "a changed DEFAULT",
-			before:      "CREATE TABLE tq (id Int32, `not` Int32, v Int32 DEFAULT 1) ENGINE = MergeTree ORDER BY id;\n",
-			declaration: "CREATE TABLE tq (id Int32, `not` Int32, v Int32 DEFAULT `not` + 1) ENGINE = MergeTree ORDER BY id;\n",
-			want:        notRefusal(`DEFAULT expression of column "v"`, "`not`"),
-		},
-	} {
+// ClickHouse 26.11 keeps a quoted not quoted in every definition it stores, so
+// each new table of notInANewTable applies there, the server reads it back,
+// and a second plan finds nothing to do.
+func TestColumnNamedNotInANewTable_HappyPath(t *testing.T) {
+	for _, test := range notInANewTable {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
 			conn := setNotNullDatabase(c, ctx)
+
+			plan, err := planFromFile(c, ctx, conn, test.file, test.declaration)
+			c.Assert(err, qt.IsNil)
+			applyPlan(c, ctx, conn, must.Must(plan.Statements()))
+
+			c.Assert(columnsOf(c, ctx, conn), qt.Not(qt.HasLen), 0)
+			again, err := planFromFile(c, ctx, conn, test.file, test.declaration)
+			c.Assert(err, qt.IsNil)
+			c.Assert(must.Must(again.Statements()), qt.HasLen, 0)
+		})
+	}
+}
+
+// notInAnAlteredTable are changes to a live table that make a stored
+// expression name its column not: a new sorting key over an added column, a
+// skipping index on an existing one, a CHECK, and a DEFAULT, which a release
+// before 26.11 stores as NOT 1. want is the refusal on such a release.
+var notInAnAlteredTable = []struct{ name, before, declaration, want string }{
+	{
+		name:        "a new sorting key",
+		before:      "CREATE TABLE tq (id Int32) ENGINE = MergeTree PRIMARY KEY id ORDER BY id;\n",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree PRIMARY KEY id ORDER BY (id, `not`);\n",
+		want:        notRefusal(`ORDER BY of table "tq"`, "`not`"),
+	},
+	{
+		name:        "a skipping index",
+		before:      "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, INDEX i `not` TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id;\n",
+		want:        notRefusal(`key of index "i" on table "tq"`, "`not`"),
+	},
+	{
+		name:        "a CHECK",
+		before:      "CREATE TABLE tq (id Int32, `not` Int32) ENGINE = MergeTree ORDER BY id;\n",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, CONSTRAINT c CHECK (`not` > 0)) ENGINE = MergeTree ORDER BY id;\n",
+		want:        notRefusal(`CHECK "c" of table "tq"`, "`not`"),
+	},
+	{
+		name:        "a changed DEFAULT",
+		before:      "CREATE TABLE tq (id Int32, `not` Int32, v Int32 DEFAULT 1) ENGINE = MergeTree ORDER BY id;\n",
+		declaration: "CREATE TABLE tq (id Int32, `not` Int32, v Int32 DEFAULT `not` + 1) ENGINE = MergeTree ORDER BY id;\n",
+		want:        notRefusal(`DEFAULT expression of column "v"`, "`not`"),
+	},
+}
+
+// Each change of notInAnAlteredTable is refused on 24.10 the way a new table
+// is, and the table stays as it was.
+func TestColumnNamedNotInAnAlteredTable_FailurePath(t *testing.T) {
+	for _, test := range notInAnAlteredTable {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			conn := scratchDatabaseOn(c, ctx, dbtarget.ClickHouse2410)
 			applyDeclaration(c, ctx, conn, test.before)
 			columns := columnsOf(c, ctx, conn)
 
@@ -434,6 +467,24 @@ func TestColumnNamedNotInAnAlteredTable_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(columnsOf(c, ctx, conn), qt.DeepEquals, columns)
 			c.Assert(skippingIndexKeys(c, ctx, conn), qt.HasLen, 0)
+		})
+	}
+}
+
+// Each change of notInAnAlteredTable applies on ClickHouse 26.11, and a
+// second plan finds nothing to do.
+func TestColumnNamedNotInAnAlteredTable_HappyPath(t *testing.T) {
+	for _, test := range notInAnAlteredTable {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			conn := setNotNullDatabase(c, ctx)
+			applyDeclaration(c, ctx, conn, test.before)
+
+			applyDeclaration(c, ctx, conn, test.declaration)
+
+			c.Assert(plannedStatements(c, ctx, conn, test.declaration), qt.HasLen, 0)
 		})
 	}
 }
@@ -451,10 +502,10 @@ func engineDeclaration(engine string) string {
 const mergeTreeBesideNot = "CREATE TABLE tq (id Int64, `not` UInt64, ver UInt64) ENGINE = MergeTree ORDER BY id"
 
 // An engine change whose arguments name a column not is refused the same way
-// when the plan may create the table again, and the table stays as it was: a
-// rebuild creates the new table from the declaration, under the copy's name
-// ptah_rebuild_tq, so the refusal of a new table holds for it and names the
-// table that statement creates.
+// on 24.10 when the plan may create the table again, and the table stays as
+// it was: a rebuild creates the new table from the declaration, under the
+// copy's name ptah_rebuild_tq, so the refusal of a new table holds for it and
+// names the table that statement creates.
 func TestColumnNamedNotInARebuiltEngine_FailurePath(t *testing.T) {
 	for _, test := range []struct{ name, engine, written string }{
 		{name: "a version column", engine: "ReplacingMergeTree(`not`)", written: "`not`"},
@@ -464,7 +515,7 @@ func TestColumnNamedNotInARebuiltEngine_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
-			conn := setNotNullDatabase(c, ctx)
+			conn := scratchDatabaseOn(c, ctx, dbtarget.ClickHouse2410)
 			createTable(c, ctx, conn, mergeTreeBesideNot)
 
 			_, err := planFromFileWithPolicy(c, ctx, conn, "schema.yaml", engineDeclaration(test.engine), atlasschema.DiffPolicy{AllowTableRebuild: true})
@@ -545,17 +596,18 @@ func relationsOf(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection
 }
 
 // A column named not, in any case, made NOT NULL is refused even with a
-// default, and the column and its NULL row stay as they were. Its NULL rows
-// would take the default through ALTER TABLE ... UPDATE, which 25.8 to 26.10
-// refuse with code 62 for such a column however the name is quoted, after
-// any statement before it in the plan had run.
+// default on a release before 26.11, and the column and its NULL row stay as
+// they were. Its NULL rows would take the default through ALTER TABLE ...
+// UPDATE, which 25.8 to 26.10 refuse with code 62 for such a column however
+// the name is quoted, after any statement before it in the plan had run. The
+// rows run on 24.10.
 func TestColumnNamedNotMadeNotNull_FailurePath(t *testing.T) {
 	for _, name := range []string{"not", "NOT"} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
-			conn := setNotNullDatabase(c, ctx)
+			conn := scratchDatabaseOn(c, ctx, dbtarget.ClickHouse2410)
 			quoted := "`" + name + "`"
 			applyDeclaration(c, ctx, conn, "CREATE TABLE tq (id Int32, "+quoted+" Nullable(Int32)) ENGINE = MergeTree ORDER BY id;\n")
 			_, err := conn.ExecContext(ctx, "INSERT INTO tq VALUES (1, NULL), (2, 5)")
@@ -569,6 +621,31 @@ func TestColumnNamedNotMadeNotNull_FailurePath(t *testing.T) {
 				`however the name is quoted; rename the column first`)
 			c.Assert(columnsOf(c, ctx, conn), qt.DeepEquals, []string{"tq.id Int32", "tq." + name + " Nullable(Int32)"})
 			c.Assert(nullRows(c, ctx, conn, quoted), qt.DeepEquals, []int32{1})
+		})
+	}
+}
+
+// ClickHouse 26.11 runs the UPDATE that fills a column named not, so the
+// column is made NOT NULL there, its NULL row takes the default, and a second
+// plan finds nothing to do.
+func TestColumnNamedNotMadeNotNull_HappyPath(t *testing.T) {
+	for _, name := range []string{"not", "NOT"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			conn := setNotNullDatabase(c, ctx)
+			quoted := "`" + name + "`"
+			applyDeclaration(c, ctx, conn, "CREATE TABLE tq (id Int32, "+quoted+" Nullable(Int32)) ENGINE = MergeTree ORDER BY id;\n")
+			_, err := conn.ExecContext(ctx, "INSERT INTO tq VALUES (1, NULL), (2, 5)")
+			c.Assert(err, qt.IsNil)
+			declaration := "CREATE TABLE tq (id Int32, " + quoted + " Int32 DEFAULT 7) ENGINE = MergeTree ORDER BY id;\n"
+
+			applyDeclaration(c, ctx, conn, declaration)
+
+			c.Assert(columnsOf(c, ctx, conn), qt.DeepEquals, []string{"tq.id Int32", "tq." + name + " Int32"})
+			c.Assert(nullRows(c, ctx, conn, quoted), qt.HasLen, 0)
+			c.Assert(plannedStatements(c, ctx, conn, declaration), qt.HasLen, 0)
 		})
 	}
 }

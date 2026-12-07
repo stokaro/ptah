@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/chkey"
 )
@@ -57,12 +58,23 @@ func TestQuotedNot_FailurePath(t *testing.T) {
 	}
 }
 
-func TestRefuseQuotedNot(t *testing.T) {
+// A target below 26.11 lacks capability.StoredQuotedNot, so a quoted not in a
+// stored expression is refused, with what to do on either side of the step.
+func TestRefuseQuotedNot_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	err := chkey.RefuseQuotedNot(`the ORDER BY of table "t"`, "(id, `NOT`)")
+	err := chkey.RefuseQuotedNot(capability.ClickHouse2510(), `the ORDER BY of table "t"`, "(id, `NOT`)")
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, "unsupported feature: ClickHouse: the ORDER BY of table \"t\" names `NOT`; "+
 		"releases before 26.11 store that name as the bare word not, the NOT operator, so the statement or every later "+
-		"read of the schema fails, or the definition means another expression; rename it")
-	c.Assert(chkey.RefuseQuotedNot(`the ORDER BY of table "t"`, "(id, `and`)"), qt.IsNil)
+		"read of the schema fails, or the definition means another expression. This run plans for a release before "+
+		"26.11: for a server on 26.11 or newer, name its version with --server-version or plan against the server "+
+		"itself; on an older server, rename it")
+}
+
+// An expression that names no quoted not passes on every line, and a target
+// that keeps the name quoted, as 26.11 does, takes one that does.
+func TestRefuseQuotedNot_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(chkey.RefuseQuotedNot(capability.ClickHouse24(), `the ORDER BY of table "t"`, "(id, `and`)"), qt.IsNil)
+	c.Assert(chkey.RefuseQuotedNot(capability.ClickHouse2611(), `the ORDER BY of table "t"`, "(id, `NOT`)"), qt.IsNil)
 }

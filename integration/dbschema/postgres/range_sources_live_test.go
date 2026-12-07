@@ -137,6 +137,15 @@ func (f typeSourceFixture) assertConverged(c *qt.C, desired *schemamodel.Databas
 
 func (f typeSourceFixture) assertExportsConverged(c *qt.C) {
 	c.Helper()
+	fromGo, fromHCL := f.exports(c)
+	f.assertConverged(c, fromGo)
+	f.assertConverged(c, fromHCL)
+}
+
+// exports reads the live schema, writes it to Go annotations and to HCL as
+// db read does, and reads each file back.
+func (f typeSourceFixture) exports(c *qt.C) (fromGo, fromHCL *schemamodel.Database) {
+	c.Helper()
 	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), f.conn, []string{f.schema})
 	c.Assert(err, qt.IsNil)
 	declared, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live, "postgres", f.runtime)
@@ -144,12 +153,11 @@ func (f typeSourceFixture) assertExportsConverged(c *qt.C) {
 	files, err := goschematogo.Render(c.Context(), declared, goschematogo.Options{Annotations: f.runtime.Annotations(), SingleFile: true})
 	c.Assert(err, qt.IsNil)
 	c.Assert(files, qt.HasLen, 1)
-	fromGo, err := goschema.ParseSource(f.runtime.Annotations(), files[0].Name, files[0].Data)
+	parsed, err := goschema.ParseSource(f.runtime.Annotations(), files[0].Name, files[0].Data)
 	c.Assert(err, qt.IsNil)
-	f.assertConverged(c, &fromGo)
 	hcl, err := atlashclrender.RenderInspected(declared, f.schema, atlashclrender.Options{HCL: f.runtime.HCL(), Dialect: "postgres"})
 	c.Assert(err, qt.IsNil)
-	fromHCL, err := atlashcl.ParseWithOptions(c.Context(), hcl.Data, "range.hcl", atlashcl.Options{HCL: f.runtime.HCL()})
+	fromHCL, err = atlashcl.ParseWithOptions(c.Context(), hcl.Data, "range.hcl", atlashcl.Options{HCL: f.runtime.HCL()})
 	c.Assert(err, qt.IsNil)
-	f.assertConverged(c, fromHCL)
+	return &parsed, fromHCL
 }

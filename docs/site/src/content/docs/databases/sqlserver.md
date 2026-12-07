@@ -700,9 +700,15 @@ named is written without a name, as its declaration was: the server marks it
 A schema that names a primary key differently from the key the database holds, over
 the same columns, plans a rename: `EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk',
 N'OBJECT';`. The key keeps its columns, the index that backs it takes the new name,
-and a foreign key over it has nothing to do. A schema that names no key keeps the name
-the database holds, and so does a key the server named itself: that name is not one
-anybody declared, and a description of the database writes the key as `<table>_pkey`.
+and a foreign key over it has nothing to do. A key the server named itself is renamed
+the same way. A schema that names no key keeps the name the database holds.
+
+So does a schema that declares `<table>_pkey`, or the cut-short name, over a key the
+server named. That is the name the SQL renderer writes for the key a description
+leaves unnamed, so a description read back declares it, and renaming the key would
+plan `sp_rename` against the database the description came from. An author who
+writes that very name over such a key keeps the server's name for the same reason:
+the two files are one text. Any other name renames the key.
 
 ## Unique constraints and checks nobody named
 

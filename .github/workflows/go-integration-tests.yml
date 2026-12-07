@@ -572,6 +572,20 @@ jobs:
             mariadb:11.8 \
             --lower-case-table-names=1
 
+      # A MySQL server started with --partial-revokes=ON, under which a
+      # database grant reads "%" and "_" as the characters themselves. The
+      # setting is global, so a test that turned it on in the shared server
+      # would change how every grant there reads for the tests beside it. Only
+      # the tests that ask for dbtarget.MySQLPartialRevokesServer use it.
+      - name: Start a MySQL server with partial revokes on
+        run: |
+          # renovate: datasource=docker depName=mysql
+          docker run --detach --name ptah-mysql-partial-revokes \
+            --env MYSQL_ROOT_PASSWORD=root_password \
+            --publish 3324:3306 \
+            mysql:26.10 \
+            --partial-revokes=ON
+
       # A MariaDB server whose lower_case_table_names was raised from 0 to 1
       # after PTAH_REFOLD, ptah_refold_t.T and the view ptah_refold_v.V were
       # created, so it holds names its fold reads as ptah_refold,
@@ -642,7 +656,7 @@ jobs:
           done
           echo "MariaDB is ready!"
 
-          for port in 3316 3317 3318 3319 3320 3321 3322 3323; do
+          for port in 3316 3317 3318 3319 3320 3321 3322 3323 3324; do
             echo "Waiting for the server on port $port..."
             until mysqladmin ping -h 127.0.0.1 -P "$port" -u root -proot_password --silent; do
               echo "The server on port $port is unavailable - sleeping"
@@ -930,6 +944,13 @@ jobs:
           # A MariaDB server that holds PTAH_REFOLD beside a ptah_refold its
           # tests create, as a whole: the URL names no database.
           MARIADB_REFOLDED_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3323/"
+          # A MySQL server started with partial_revokes on, as a whole: the
+          # URL names no database.
+          MYSQL_PARTIAL_REVOKES_SERVER_URL: "mysql://root:root_password@127.0.0.1:3324/"
+          # The MySQL service above, declared as a server that enforces GTID
+          # consistency: MySQL 26.10 turns enforce_gtid_consistency on by
+          # default, and stock 8.4 leaves it off.
+          MYSQL_GTID_SERVER_URL: "mysql://root:root_password@tcp(127.0.0.1:3306)/mysql"
           CLICKHOUSE_URL: "clickhouse://ptah_user:ptah_password@localhost:9000/ptah_test"
           CLICKHOUSE_24_10_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9001/ptah_test"
           COCKROACHDB_TEST_DSN: "postgresql://root@localhost:26257/defaultdb?sslmode=disable"

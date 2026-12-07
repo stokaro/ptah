@@ -40,6 +40,8 @@ func TestWriterDropAllTables_RestoresForeignKeyChecksAfterCancellation(t *testin
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"SET FOREIGN_KEY_CHECKS = 1",
 		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
+		"LOCK TABLES `test`.`users` WRITE",
 		"DROP TABLE IF EXISTS `test`.`users`",
 		"UNLOCK TABLES",
 		"SET FOREIGN_KEY_CHECKS = 0",
@@ -64,6 +66,8 @@ func TestWriterDropAllTables_JoinsPrimaryAndRestoreErrors(t *testing.T) {
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"SET FOREIGN_KEY_CHECKS = 1",
 		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
+		"LOCK TABLES `test`.`users` WRITE",
 		"DROP TABLE IF EXISTS `test`.`users`",
 		"UNLOCK TABLES",
 		"SET FOREIGN_KEY_CHECKS = 0",
@@ -81,6 +85,8 @@ func TestWriterDropAllTables_TemporarilyEnablesForeignKeyChecks(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"SET FOREIGN_KEY_CHECKS = 1",
+		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`users` WRITE",
 		"DROP TABLE IF EXISTS `test`.`users`",
 		"UNLOCK TABLES",
@@ -494,6 +500,8 @@ func TestWriterDropAllTables_RejectsForeignKeyCreatedBeforeLockedRecheck(t *test
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`users` WRITE",
 		"UNLOCK TABLES",
+		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
 	})
 }
 
@@ -512,6 +520,8 @@ func TestWriterDropAllTables_RejectsViewCreatedBeforeLockedRecheck(t *testing.T)
 		`mysql: refusing to clean database "test": 1 views from other databases reference it`,
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
+		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`users` WRITE",
 		"UNLOCK TABLES",
 	})
@@ -558,6 +568,7 @@ func TestWriterDropAllTables_DropsManagedViewsThroughProtectedHandoff(t *testing
 			c.Assert(err, qt.IsNil)
 			c.Assert(recorder.statements(), qt.DeepEquals, []string{
 				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
+				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 				"DROP VIEW IF EXISTS `test`.`active_users`",
 				"UNLOCK TABLES",
 				"ALTER TABLE `test`.`users` DROP FOREIGN KEY `fk_users_account`",
@@ -591,6 +602,7 @@ func TestWriterDropAllTables_RejectsCompetingMetadataLockWaiter(t *testing.T) {
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
+		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
 	})
@@ -621,6 +633,7 @@ func TestWriterDropAllTables_ReturnsImmediateViewDropFailure(t *testing.T) {
 	statements := recorder.statements()
 	c.Assert(statements, qt.ContentEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
+		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
 	})
@@ -648,18 +661,21 @@ func TestWriterDropAllTables_DropsUnopenableViewsBeforeTheHandoff(t *testing.T) 
 
 	c.Assert(err, qt.IsNil)
 	statements := recorder.statements()
-	c.Assert(statements, qt.HasLen, 11)
-	c.Assert(statements[:6], qt.DeepEquals, []string{
+	c.Assert(statements, qt.HasLen, 14)
+	c.Assert(statements[:9], qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`stale_users` WRITE, `test`.`users` WRITE",
+		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`active_users` WRITE",
 		"LOCK TABLES `test`.`stale_users` WRITE",
+		"UNLOCK TABLES",
+		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"UNLOCK TABLES",
 		"DROP VIEW IF EXISTS `test`.`stale_users`",
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 	})
 	// The handoff runs the DROP VIEW on a connection of its own, so it and the
 	// UNLOCK that releases it arrive in either order.
-	c.Assert(statements[6:], qt.ContentEquals, []string{
+	c.Assert(statements[9:], qt.ContentEquals, []string{
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`users` WRITE",
@@ -720,18 +736,21 @@ func TestWriterDropAllTables_DropsAViewWhoseDefinerIsMissingBeforeTheHandoff(t *
 
 			c.Assert(err, qt.IsNil)
 			statements := recorder.statements()
-			c.Assert(statements, qt.HasLen, 11)
-			c.Assert(statements[:6], qt.DeepEquals, []string{
+			c.Assert(statements, qt.HasLen, 14)
+			c.Assert(statements[:9], qt.DeepEquals, []string{
 				"LOCK TABLES `test`.`active_users` WRITE, `test`.`stale_users` WRITE, `test`.`users` WRITE",
+				"UNLOCK TABLES",
 				"LOCK TABLES `test`.`active_users` WRITE",
 				"LOCK TABLES `test`.`stale_users` WRITE",
+				"UNLOCK TABLES",
+				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 				"UNLOCK TABLES",
 				"DROP VIEW IF EXISTS `test`.`stale_users`",
 				"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 			})
 			// The handoff runs the DROP VIEW on a connection of its own, so it
 			// and the UNLOCK that releases it arrive in either order.
-			c.Assert(statements[6:], qt.ContentEquals, []string{
+			c.Assert(statements[9:], qt.ContentEquals, []string{
 				"DROP VIEW IF EXISTS `test`.`active_users`",
 				"UNLOCK TABLES",
 				"LOCK TABLES `test`.`users` WRITE",
@@ -762,6 +781,7 @@ func TestWriterDropAllTables_DropsTheOnlyViewWhenItCannotBeOpened(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`stale_users` WRITE",
+		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`stale_users` WRITE",
 		"UNLOCK TABLES",
 		"DROP VIEW IF EXISTS `test`.`stale_users`",
@@ -790,6 +810,7 @@ func TestWriterDropAllTables_RejectsViewCreatedBeforeUnopenableViewDrop(t *testi
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`stale_users` WRITE",
+		"UNLOCK TABLES",
 		"LOCK TABLES `test`.`stale_users` WRITE",
 		"UNLOCK TABLES",
 	})
@@ -820,6 +841,7 @@ func TestWriterDropAllTables_StopsWhenTheLockFailsForAnotherReason(t *testing.T)
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
+		"UNLOCK TABLES",
 	})
 }
 
@@ -841,6 +863,7 @@ func TestWriterDropAllTables_AcceptsImmediateViewDropCompletion(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	statements := recorder.statements()
 	c.Assert(statements, qt.ContentEquals, []string{
+		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"LOCK TABLES `test`.`active_users` WRITE, `test`.`users` WRITE",
 		"DROP VIEW IF EXISTS `test`.`active_users`",
 		"UNLOCK TABLES",
@@ -909,6 +932,8 @@ func TestWriterDropAllTables_DropsAllSupportedObjects(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
+		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
 		"ALTER TABLE `test`.`child``records` DROP FOREIGN KEY `fk``parent`",
 		"ALTER TABLE `test`.`users` DROP FOREIGN KEY `fk_users_account`",
 		"LOCK TABLES `test`.`users` WRITE",
@@ -919,6 +944,7 @@ func TestWriterDropAllTables_DropsAllSupportedObjects(t *testing.T) {
 		"DROP PROCEDURE IF EXISTS `test`.`refresh_users`",
 		"DROP SEQUENCE IF EXISTS `test`.`order_numbers`",
 	})
+	c.Assert(recorder.engineQueryCount(), qt.Equals, 0)
 	catalogQuery, catalogArgs := recorder.catalog()
 	c.Assert(catalogQuery, qt.Contains, "information_schema.tables")
 	c.Assert(catalogQuery, qt.Contains, "information_schema.routines")
@@ -975,6 +1001,8 @@ func TestWriterDropAllTables_StopsWhenInternalForeignKeyDropFails(t *testing.T) 
 			"SQL: ALTER TABLE `test`.`users` DROP FOREIGN KEY `fk_users_account`",
 	)
 	c.Assert(recorder.statements(), qt.DeepEquals, []string{
+		"LOCK TABLES `test`.`users` WRITE",
+		"UNLOCK TABLES",
 		"ALTER TABLE `test`.`users` DROP FOREIGN KEY `fk_users_account`",
 	})
 }
@@ -1027,6 +1055,8 @@ type mysqlCleanupRecorder struct {
 	unopenableViews            []string
 	unopenableViewErr          *mysqldriver.MySQLError
 	nonTransactional           []string
+	unclassifiedEngines        []string
+	engineQueries              int
 	usesBothKinds              []string
 	lockErr                    error
 	otherMetadataLockWaiters   int
@@ -1173,6 +1203,11 @@ func (rec *mysqlCleanupRecorder) query(
 			Columns: []string{"object_schema", "object_name", "object_kind"},
 			Rows:    rec.externalStoredPrograms,
 		}, nil
+	case strings.Contains(query, "cleanup_table_engines"):
+		rec.mu.Lock()
+		rec.engineQueries++
+		rec.mu.Unlock()
+		return dbtest.QueryResult{Columns: []string{"table_name", "cleanup_table_engines"}, Rows: rec.tableEngines()}, nil
 	case strings.Contains(query, "cleanup_objects"):
 		rec.mu.Lock()
 		rec.catalogQuery = query
@@ -1260,6 +1295,34 @@ func (rec *mysqlCleanupRecorder) lockError(statement string) error {
 		}
 	}
 	return rec.lockErr
+}
+
+// engineQueryCount is how many times the cleanup asked the engine catalog.
+func (rec *mysqlCleanupRecorder) engineQueryCount() int {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	return rec.engineQueries
+}
+
+// tableEngines are the rows the catalog answers for the tables' engines: NO
+// for a table in nonTransactional, nothing for one in unclassifiedEngines, and
+// YES for every other table.
+func (rec *mysqlCleanupRecorder) tableEngines() [][]driver.Value {
+	var rows [][]driver.Value
+	for _, object := range rec.objects {
+		name, _ := object[0].(string)
+		switch {
+		case object[1] != "TABLE":
+			continue
+		case slices.Contains(rec.nonTransactional, name):
+			rows = append(rows, []driver.Value{name, "NO"})
+		case slices.Contains(rec.unclassifiedEngines, name):
+			rows = append(rows, []driver.Value{name, ""})
+		default:
+			rows = append(rows, []driver.Value{name, "YES"})
+		}
+	}
+	return rows
 }
 
 // locksBothKinds reports whether a LOCK TABLES statement is one a MySQL server

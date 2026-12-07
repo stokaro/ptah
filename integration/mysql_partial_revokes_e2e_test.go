@@ -98,6 +98,54 @@ func TestSchemaApplyMySQLRevokeUnderAPartiallyRevokedGrantE2E(t *testing.T) {
 	c.Assert(loginReads(c, server, database, "pcl"+suffix, []string{role}), qt.Equals, 0)
 }
 
+// TestSchemaApplyMySQLRevokeBesideALiteralPatternGrantE2E revokes SELECT on a
+// table from a role that also holds GRANT SELECT ON `<prefix>%`.*, a pattern
+// that matches the table's database, on a server started with
+// --partial-revokes=ON. That server reads the "%" as itself, so the grant names
+// a database called <prefix>% and reaches no other, and the reader takes no
+// pattern grant from it: the revoke is planned and applied rather than refused
+// as one the pattern undoes, a member of the role is refused every table, and
+// the next plan is empty. With the setting off the same apply is refused,
+// naming the pattern grant
+// ([TestSchemaApplyMySQLFamilyRevokeUnderAPatternGrantE2E]).
+func TestSchemaApplyMySQLRevokeBesideALiteralPatternGrantE2E(t *testing.T) {
+	c := qt.New(t)
+	server := newMySQLFamilyServer(c, dbtarget.MySQLPartialRevokesServer)
+	var partialRevokes int
+	c.Assert(server.admin.QueryRowContext(c.Context(), "SELECT @@GLOBAL.partial_revokes").Scan(&partialRevokes), qt.IsNil)
+	c.Assert(partialRevokes, qt.Equals, 1,
+		qt.Commentf("%s names a server started with --partial-revokes=ON", dbtarget.MySQLPartialRevokesServer))
+	database := server.database(c, "literal_pattern")
+	pattern := database[:len(database)-4] + "%"
+	suffix := fmt.Sprintf("_%d", time.Now().UnixNano()%1_000_000_000_000)
+	role := granteeIdentifier("plp" + suffix)
+	c.Cleanup(func() {
+		_, err := server.admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+		c.Check(err, qt.IsNil)
+	})
+	partialRevokeExec(c, server, append(partialRevokeTableStatements(database),
+		"CREATE ROLE "+role,
+		"GRANT SELECT ON "+granteeIdentifier(pattern)+".* TO "+role,
+		"GRANT SELECT ON "+granteeIdentifier(database)+".a TO "+role,
+	))
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE b (id int PRIMARY KEY);\n"+
+		"CREATE TABLE c (id int PRIMARY KEY);\nREVOKE SELECT ON a FROM "+role+";\n"), 0o600), qt.IsNil)
+	apply := func(mode string) clirun.Result {
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+			"schema", "apply", "--db-url", server.url("mysql", database), "--schema-file", schema, mode)
+	}
+
+	applied := apply("--auto-approve")
+	again := apply("--dry-run")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stdout, qt.Contains, "REVOKE SELECT ON "+granteeIdentifier(database)+".`a` FROM "+role)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(loginReads(c, server, database, "pll"+suffix, []string{role}), qt.Equals, 0)
+}
+
 // withPartialRevokes turns MySQL's partial_revokes on, and sets it back when
 // the test ends. Register the cleanup that drops the roles holding a partial
 // revoke after calling it: the server refuses to turn the setting off while

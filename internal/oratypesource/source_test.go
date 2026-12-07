@@ -93,8 +93,8 @@ func TestSQL_FailurePath(t *testing.T) {
 }
 
 // TestAnnotations_FailurePath pins the declarations the owner refuses, naming
-// the attribute: a NOT NULL that is no boolean and a field list with a field
-// that has no type.
+// the attribute: a NOT NULL that is no boolean, a field list with a field
+// that has no type, and a CHECK name, which the Oracle model does not keep.
 func TestAnnotations_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, directive, attribute, want string
@@ -103,6 +103,8 @@ func TestAnnotations_FailurePath(t *testing.T) {
 			attribute: "not_null", want: `(?s).*invalid "not_null" value "yes" on //ptah:schema:domain at d: not a boolean; write true or false.*`},
 		{name: "a field without a type", directive: `//ptah:schema:composite name="t" fields="a:NUMBER,b" dialects="oracle"`,
 			attribute: "fields", want: `(?s).*invalid object type attribute "b".*`},
+		{name: "a CHECK name", directive: `//ptah:schema:domain name="d" type="NUMBER" check="VALUE > 0" check_name="positive" dialects="oracle"`,
+			attribute: "check_name", want: `(?s).*an Oracle domain keeps no CHECK name, so the name would be lost.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

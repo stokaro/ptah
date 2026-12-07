@@ -150,26 +150,101 @@ func TestDomainCheckName_ServerNameIsLeftOut(t *testing.T) {
 	})
 }
 
-// TestDomainCheckName_FailurePath pins the formats that cannot spell a CHECK
-// name: each refuses the domain rather than write it without the name.
-func TestDomainCheckName_FailurePath(t *testing.T) {
+// TestDomainCheckName_RoundTrip writes a domain whose CHECK carries a name the
+// declaration gives to Go annotations and to HCL, and reads each back with the
+// name. A format that dropped the name would read back a declaration that
+// renames the constraint the database holds.
+func TestDomainCheckName_RoundTrip(t *testing.T) {
 	runtime := builtintest.Runtime()
-	read, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE DOMAIN d AS integer CONSTRAINT positive CHECK (VALUE > 0);"), "postgres", nil,
+	read, _, err := sqlschema.ReadWith(t.Context(), []byte(`CREATE DOMAIN d AS integer CONSTRAINT "Positive" CHECK (VALUE > 0);`), "postgres", nil,
 		sqlschema.Options{Owners: runtime.SQL()})
 	qt.New(t).Assert(err, qt.IsNil)
+	ref := pgtype.Ref(pgtype.DomainKind, "", "d")
+	want := &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: "Positive"}
 
 	t.Run("HCL", func(t *testing.T) {
 		c := qt.New(t)
-		got, err := atlashclrender.Render(&read, atlashclrender.Options{HCL: runtime.HCL()})
-		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-		c.Assert(err, qt.ErrorMatches, `.*domain d: a CHECK named "positive" has no spelling in HCL; the name would be lost.*`)
-		c.Assert(got.Data, qt.IsNil)
+		hcl, err := atlashclrender.Render(&read, atlashclrender.Options{HCL: runtime.HCL()})
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(hcl.Data), qt.Contains, `check_name = "Positive"`)
+		fromHCL, err := atlashcl.ParseWithOptions(t.Context(), hcl.Data, "type.hcl", atlashcl.Options{HCL: runtime.HCL()})
+		c.Assert(err, qt.IsNil)
+		object, found, err := fromHCL.FeatureObjects.Get(ref)
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsTrue)
+		c.Assert(object.Value, qt.DeepEquals, want)
 	})
 	t.Run("Go annotations", func(t *testing.T) {
 		c := qt.New(t)
 		files, err := goschematogo.Render(c.Context(), &read, goschematogo.Options{Annotations: runtime.Annotations(), SingleFile: true})
+		c.Assert(err, qt.IsNil)
+		c.Assert(files, qt.HasLen, 1)
+		c.Assert(string(files[0].Data), qt.Contains, `check_name="Positive"`)
+		fromGo, err := goschema.ParseSource(runtime.Annotations(), files[0].Name, files[0].Data)
+		c.Assert(err, qt.IsNil)
+		object, found, err := fromGo.FeatureObjects.Get(ref)
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsTrue)
+		combined, err := want.Copy().ComposeDeclaration(object.Value)
+		c.Assert(err, qt.IsNil)
+		c.Assert(combined, qt.DeepEquals, want)
+	})
+}
+
+// TestDomainCheckName_ServerNameReadsAsNone reads <domain>_check, the name the
+// server gives an unnamed CHECK, from each format that spells a CHECK name. It
+// reads as no name, as a SQL file's does, so a file that states it compares
+// equal to the declaration that leaves it out.
+func TestDomainCheckName_ServerNameReadsAsNone(t *testing.T) {
+	runtime := builtintest.Runtime()
+	ref := pgtype.Ref(pgtype.DomainKind, "", "grade")
+	want := &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"}
+
+	t.Run("HCL", func(t *testing.T) {
+		c := qt.New(t)
+		read, err := atlashcl.ParseWithOptions(t.Context(), []byte("domain \"grade\" {\n  type = integer\n  check = \"VALUE > 0\"\n  check_name = \"grade_check\"\n}\n"),
+			"type.hcl", atlashcl.Options{HCL: runtime.HCL()})
+		c.Assert(err, qt.IsNil)
+		object, found, err := read.FeatureObjects.Get(ref)
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsTrue)
+		c.Assert(object.Value, qt.DeepEquals, want)
+	})
+	t.Run("Go annotations", func(t *testing.T) {
+		c := qt.New(t)
+		read, err := goschema.ParseSource(runtime.Annotations(), "fixture.go",
+			"package fixture\n\n//ptah:schema:domain name=\"grade\" type=\"integer\" check=\"VALUE > 0\" check_name=\"grade_check\"\ntype Grade struct{}\n")
+		c.Assert(err, qt.IsNil)
+		object, found, err := read.FeatureObjects.Get(ref)
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsTrue)
+		domain, ok := object.Value.(*pgtype.DesiredDomain)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(domain.CheckName, qt.Equals, "")
+		c.Assert(domain.Check, qt.Equals, want.Check)
+	})
+}
+
+// TestDomainCheckName_FailurePath pins that a CHECK name without a CHECK is
+// refused in each format that spells one, rather than read as a declaration
+// that names a constraint it does not declare.
+func TestDomainCheckName_FailurePath(t *testing.T) {
+	runtime := builtintest.Runtime()
+
+	t.Run("HCL", func(t *testing.T) {
+		c := qt.New(t)
+		read, err := atlashcl.ParseWithOptions(t.Context(), []byte("domain \"d\" {\n  type = integer\n  check_name = \"positive\"\n}\n"),
+			"type.hcl", atlashcl.Options{HCL: runtime.HCL()})
 		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-		c.Assert(err, qt.ErrorMatches, `.*domain d: a CHECK named "positive" has no spelling in a Go annotation; the name would be lost.*`)
-		c.Assert(files, qt.IsNil)
+		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK name requires a CHECK.*`)
+		c.Assert(read, qt.IsNil)
+	})
+	t.Run("Go annotations", func(t *testing.T) {
+		c := qt.New(t)
+		read, err := goschema.ParseSource(runtime.Annotations(), "fixture.go",
+			"package fixture\n\n//ptah:schema:domain name=\"d\" type=\"integer\" check_name=\"positive\"\ntype D struct{}\n")
+		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK name requires a CHECK on //ptah:schema:domain at D.*`)
+		c.Assert(read.FeatureObjects.Refs(), qt.HasLen, 0)
 	})
 }

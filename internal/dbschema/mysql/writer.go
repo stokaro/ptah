@@ -344,7 +344,7 @@ func (w *Writer) dropAllTablesOnConnection(
 	})
 }
 
-func (w *Writer) dropDatabaseObjects(ctx context.Context, conn *sql.Conn, schema string) error {
+func (w *Writer) dropDatabaseObjects(ctx context.Context, conn *sql.Conn, schema string) (resultErr error) {
 	foreignKeys, err := listInternalForeignKeys(ctx, conn, schema)
 	if err != nil {
 		return err
@@ -367,13 +367,50 @@ func (w *Writer) dropDatabaseObjects(ctx context.Context, conn *sql.Conn, schema
 	if err := rejectExternalStoredPrograms(ctx, conn, schema); err != nil {
 		return err
 	}
-	if err := w.dropProtectedViews(ctx, conn, schema, groups.views, groups.tables); err != nil {
+	// The view step's connections are reserved before the first lock, so no
+	// lock is held while the pool is waited on.
+	var connections viewDropConnections
+	if len(groups.views) > 0 {
+		var err error
+		connections, err = w.reserveViewDropConnections(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			resultErr = errors.Join(resultErr, connections.close())
+		}()
+	}
+	// How each view and table is locked, and whether one cannot be, is decided
+	// before the first drop, so a refusal leaves the database as it was. Decided
+	// after the foreign-key drops, a refusal would leave every table in place
+	// without its foreign keys.
+	locks, err := planCleanupLocks(ctx, conn, schema, groups.views, groups.tables)
+	if err != nil {
+		return err
+	}
+	// The plan's last lock stays held into the view step, whose own LOCK TABLES
+	// replaces it, since the server releases a session's locks before it takes
+	// new ones. So the objects stay WRITE-locked from the plan to the protected
+	// DROP VIEW handoff, and the handoff's UNLOCK TABLES is the first after the
+	// plan: the one the protected DROP VIEW waits on, after the check for
+	// competing metadata-lock waiters. A step that runs without a lock releases
+	// it first: the drop of the views the server cannot open, which DROP VIEW
+	// under LOCK TABLES refuses, and the foreign-key drops when there is no view.
+	if len(locks.groups) > 0 && (len(locks.unopenable) > 0 || len(groups.views) == 0) {
+		if err := releaseTableLocks(ctx, conn); err != nil {
+			return err
+		}
+	}
+	if err := w.dropUnopenableViews(ctx, conn, schema, locks.unopenable); err != nil {
+		return err
+	}
+	if err := w.dropProtectedViews(ctx, conn, connections, schema, locks.groups, groups.views); err != nil {
 		return err
 	}
 	if err := dropCleanupForeignKeys(ctx, conn, schema, foreignKeys); err != nil {
 		return err
 	}
-	if err := w.dropProtectedObjects(ctx, conn, schema, groups.tables); err != nil {
+	if err := w.dropProtectedObjects(ctx, conn, schema, locks.tableGroups(groups.views)); err != nil {
 		return err
 	}
 	if err := rejectExternalStoredPrograms(ctx, conn, schema); err != nil {
@@ -848,59 +885,30 @@ func rejectPartialPrivilegeRevokes(ctx context.Context, conn *sql.Conn, schema s
 	return nil
 }
 
+// dropProtectedViews drops views group by group, each while lockConn holds
+// the WRITE lock over its group, which [planCleanupLocks] decided. A group of
+// tables alone has nothing to drop here, and the table step locks its tables
+// again.
 func (w *Writer) dropProtectedViews(
 	ctx context.Context,
 	lockConn *sql.Conn,
+	connections viewDropConnections,
 	schema string,
-	views,
-	tables []string,
-) (resultErr error) {
+	groups [][]string,
+	views []string,
+) error {
 	if len(views) == 0 {
 		return nil
 	}
-
-	dropConn, err := acquireAuxiliaryConnection(ctx, w.connector, "view-drop")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		resultErr = errors.Join(resultErr, closeCleanupConnection(dropConn, "view-drop"))
-	}()
-	monitorConn, err := acquireAuxiliaryConnection(ctx, w.connector, "metadata-lock monitor")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		resultErr = errors.Join(resultErr, closeCleanupConnection(monitorConn, "metadata-lock monitor"))
-	}()
-
-	const lockTarget = "views and tables"
-	groups, err := lockCleanupGroups(ctx, lockConn, schema, views, tables, lockTarget)
-	if isUnopenableViewError(err) {
-		views, err = w.dropUnopenableViews(ctx, lockConn, schema, views)
-		if err != nil || len(views) == 0 {
-			return err
-		}
-		groups, err = lockCleanupGroups(ctx, lockConn, schema, views, tables, lockTarget)
-	}
-	if err != nil {
-		return err
-	}
-	connections := viewDropConnections{drop: dropConn, monitor: monitorConn}
-	for i, group := range groups {
+	for _, group := range groups {
 		groupViews := slices.DeleteFunc(slices.Clone(group), func(name string) bool {
 			return !slices.Contains(views, name)
 		})
-		if i > 0 {
-			// Group 0 holds the first view and is locked already. A later
-			// group of tables alone has nothing to drop here, and the table
-			// step locks its tables again.
-			if len(groupViews) == 0 {
-				continue
-			}
-			if err := lockCleanupTargets(ctx, lockConn, schema, group, lockTarget); err != nil {
-				return err
-			}
+		if len(groupViews) == 0 {
+			continue
+		}
+		if err := lockCleanupTargets(ctx, lockConn, schema, group, "views and tables"); err != nil {
+			return err
 		}
 		if err := w.handOffViewDrop(ctx, lockConn, connections, schema, groupViews); err != nil {
 			return err
@@ -914,6 +922,27 @@ func (w *Writer) dropProtectedViews(
 type viewDropConnections struct {
 	drop    *sql.Conn
 	monitor *sql.Conn
+}
+
+// reserveViewDropConnections takes the view step's connections from the pool.
+func (w *Writer) reserveViewDropConnections(ctx context.Context) (viewDropConnections, error) {
+	dropConn, err := acquireAuxiliaryConnection(ctx, w.connector, "view-drop")
+	if err != nil {
+		return viewDropConnections{}, err
+	}
+	monitorConn, err := acquireAuxiliaryConnection(ctx, w.connector, "metadata-lock monitor")
+	if err != nil {
+		return viewDropConnections{}, errors.Join(err, closeCleanupConnection(dropConn, "view-drop"))
+	}
+	return viewDropConnections{drop: dropConn, monitor: monitorConn}, nil
+}
+
+// close returns both connections to the pool.
+func (c viewDropConnections) close() error {
+	return errors.Join(
+		closeCleanupConnection(c.drop, "view-drop"),
+		closeCleanupConnection(c.monitor, "metadata-lock monitor"),
+	)
 }
 
 // handOffViewDrop drops views while lockConn holds the WRITE lock over them
@@ -1014,8 +1043,8 @@ func isUnopenableViewError(err error) bool {
 	}
 }
 
-// dropUnopenableViews drops the views of schema that the server cannot open,
-// and returns the others in their order.
+// findUnopenableViews splits views into the ones the server cannot open and
+// the others, each in their order, and drops nothing.
 //
 // LOCK TABLES opens every view it names, so one view the server cannot open
 // refuses the lock that protects all of them, and the cleanup cannot start.
@@ -1036,47 +1065,47 @@ func isUnopenableViewError(err error) bool {
 // Each view is asked with the lock the handoff takes, one at a time: that lock
 // is the question, and no catalog column answers it. TABLE_COMMENT carries the
 // error text for the function case too, which locks.
-func (w *Writer) dropUnopenableViews(
+func findUnopenableViews(
 	ctx context.Context,
 	conn *sql.Conn,
 	schema string,
 	views []string,
-) ([]string, error) {
-	var lockable, unopenable []string
+) (unopenable, lockable []string, resultErr error) {
+	defer func() {
+		resultErr = errors.Join(resultErr, releaseTableLocks(ctx, conn))
+	}()
 	for _, view := range views {
 		_, err := conn.ExecContext(ctx, buildLockTablesSQL(schema, []string{view}))
 		switch {
 		case err == nil, isMixedEngineLockError(err):
 			// A view the server refuses to lock for reading both kinds of
-			// table opens; [lockCleanupGroups] decides what happens to it.
+			// table opens; [cleanupLockGroups] decides what happens to it.
 			lockable = append(lockable, view)
 		case isUnopenableViewError(err):
 			unopenable = append(unopenable, view)
 		default:
-			return nil, errors.Join(
-				fmt.Errorf("mysql: lock cleanup view %s: %w", view, err),
-				releaseTableLocks(ctx, conn),
-			)
+			return nil, nil, fmt.Errorf("mysql: lock cleanup view %s: %w", view, err)
 		}
 	}
-	if err := releaseTableLocks(ctx, conn); err != nil {
-		return nil, err
-	}
+	return unopenable, lockable, nil
+}
+
+// dropUnopenableViews drops the views [findUnopenableViews] found the server
+// cannot open, outside the handoff, after the checks that a view or a stored
+// program of another database reads none of them.
+func (w *Writer) dropUnopenableViews(ctx context.Context, conn *sql.Conn, schema string, unopenable []string) error {
 	if len(unopenable) == 0 {
-		return lockable, nil
+		return nil
 	}
 	if err := rejectExternalViews(ctx, conn, schema, w.dialect); err != nil {
-		return nil, err
+		return err
 	}
 	if err := rejectExternalStoredPrograms(ctx, conn, schema); err != nil {
-		return nil, err
+		return err
 	}
 	dropSQL := buildDropObjectsSQL(schema, "VIEW", unopenable)
 	_, err := conn.ExecContext(ctx, dropSQL)
-	if err := formatDropObjectsError("VIEW", unopenable, dropSQL, err); err != nil {
-		return nil, err
-	}
-	return lockable, nil
+	return formatDropObjectsError("VIEW", unopenable, dropSQL, err)
 }
 
 func waitForOwnedMetadataLock(
@@ -1164,26 +1193,17 @@ func closeCleanupConnection(conn *sql.Conn, label string) error {
 	return nil
 }
 
+// dropProtectedObjects drops the tables group by group, each while conn holds
+// the WRITE lock over its group, which [planCleanupLocks] decided.
 func (w *Writer) dropProtectedObjects(
 	ctx context.Context,
 	conn *sql.Conn,
 	schema string,
-	names []string,
+	groups [][]string,
 ) error {
-	if len(names) == 0 {
-		return nil
-	}
-
-	const lockTarget = "tables"
-	groups, err := lockCleanupGroups(ctx, conn, schema, nil, names, lockTarget)
-	if err != nil {
-		return err
-	}
-	for i, group := range groups {
-		if i > 0 {
-			if err := lockCleanupTargets(ctx, conn, schema, group, lockTarget); err != nil {
-				return err
-			}
+	for _, group := range groups {
+		if err := lockCleanupTargets(ctx, conn, schema, group, "tables"); err != nil {
+			return err
 		}
 		if err := dropLockedTables(ctx, conn, schema, w.dialect, group); err != nil {
 			return err
@@ -1248,9 +1268,60 @@ func lockCleanupTargets(ctx context.Context, conn *sql.Conn, schema string, name
 	return nil
 }
 
-// lockCleanupGroups splits views and tables, in that order, into the groups a
-// cleanup step locks, checks and drops one after another, and returns them with
-// the first group locked on conn. what names the objects in an error.
+// cleanupLocks is how a cleanup locks the views and tables it drops, decided
+// before it drops anything.
+type cleanupLocks struct {
+	// unopenable are the views the server cannot open, which no lock can name
+	// and which are dropped first; see [findUnopenableViews].
+	unopenable []string
+	// groups are the other views and the tables, split into the groups the
+	// server WRITE-locks one at a time.
+	groups [][]string
+}
+
+// tableGroups are the groups the table step locks: each group without the
+// views, which the view step dropped. A group the server locks with its views
+// it locks without them too, since the views only add the tables they read.
+func (l cleanupLocks) tableGroups(views []string) [][]string {
+	var groups [][]string
+	for _, group := range l.groups {
+		tables := slices.DeleteFunc(slices.Clone(group), func(name string) bool {
+			return slices.Contains(views, name)
+		})
+		if len(tables) > 0 {
+			groups = append(groups, tables)
+		}
+	}
+	return groups
+}
+
+// planCleanupLocks decides how the cleanup locks views and tables, and refuses
+// an object no lock can protect, before the first drop. When it decides, it
+// returns holding the lock its last question took, which the caller replaces
+// with a LOCK TABLES of its own or releases; when it fails, it holds none. A
+// view the server cannot open refuses every lock that names it, so such views
+// are found, left out of the groups, and returned to be dropped first.
+func planCleanupLocks(ctx context.Context, conn *sql.Conn, schema string, views, tables []string) (cleanupLocks, error) {
+	var locks cleanupLocks
+	groups, err := cleanupLockGroups(ctx, conn, schema, views, tables)
+	if isUnopenableViewError(err) {
+		locks.unopenable, views, err = findUnopenableViews(ctx, conn, schema, views)
+		if err != nil {
+			return cleanupLocks{}, err
+		}
+		groups, err = cleanupLockGroups(ctx, conn, schema, views, tables)
+	}
+	if err != nil {
+		return cleanupLocks{}, err
+	}
+	locks.groups = groups
+	return locks, nil
+}
+
+// cleanupLockGroups splits views and tables into the groups a cleanup step
+// locks, checks and drops one after another. When it decides, it returns
+// holding the lock its last question took, as [planCleanupLocks] says; when it
+// fails, it releases every lock it took.
 //
 // One group holding every name is what every server locks but a MySQL server
 // that enforces GTID consistency, the default on MySQL 26.10. It refuses a
@@ -1264,36 +1335,65 @@ func lockCleanupTargets(ctx context.Context, conn *sql.Conn, schema string, name
 // and a READ lock lets another session open the table and create a view over
 // it.
 //
-// On such a server the names are split by asking the server, one name at a
-// time, as [Writer.dropUnopenableViews] asks: a name joins the first group the
-// server locks with it, or it starts a group of its own. The caller locks each
-// group and runs the checks before it drops the group's objects, so every drop
-// still runs under a WRITE lock taken before the checks. A view that reads
-// both kinds of table cannot be WRITE-locked on such a server at all, and
-// neither can a table with a trigger that writes a table of the other kind,
-// because the lock takes in the tables its triggers use. The cleanup refuses
-// such an object instead of dropping it unprotected.
-func lockCleanupGroups(
+// On such a server the tables are first grouped by whether their engine is
+// transactional, as information_schema.ENGINES says, and the server is asked
+// to lock each such group once. The server still decides: the tables of a
+// group it refuses, the tables whose engine the catalog does not classify, and
+// every view are placed one name at a time, a name joining the first group the
+// server locks with it or starting a group of its own. Asking for every name
+// costs a lock per name and group, which the seeded groups spare the tables.
+// The caller locks each group and runs the checks before it drops the group's
+// objects, so every drop still runs under a WRITE lock taken before the
+// checks. A view that reads both kinds of table cannot be WRITE-locked on such
+// a server at all, and neither can a table with a trigger that writes a table
+// of the other kind, because the lock takes in the tables its triggers use.
+// The cleanup refuses such an object instead of dropping it unprotected.
+func cleanupLockGroups(
 	ctx context.Context,
 	conn *sql.Conn,
 	schema string,
 	views, tables []string,
-	what string,
-) ([][]string, error) {
+) (groups [][]string, resultErr error) {
 	names := slices.Concat(views, tables)
-	err := lockCleanupTargets(ctx, conn, schema, names, what)
-	if !isMixedEngineLockError(err) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, releaseTableLocks(ctx, conn))
+		}
+	}()
+	what := "tables"
+	if len(views) > 0 {
+		what = "views and tables"
+	}
+	switch err := lockCleanupTargets(ctx, conn, schema, names, what); {
+	case err == nil:
+		return [][]string{names}, nil
+	case !isMixedEngineLockError(err):
+		return nil, err
+	}
+
+	seeds, unclassified, err := seededCleanupTableGroups(ctx, conn, schema, tables)
+	if err != nil {
+		return nil, err
+	}
+	var placeOneByOne []string
+	for _, seed := range seeds {
+		locked, err := tryCleanupLock(ctx, conn, schema, seed)
 		if err != nil {
 			return nil, err
 		}
-		return [][]string{names}, nil
+		if locked {
+			groups = append(groups, seed)
+			continue
+		}
+		placeOneByOne = append(placeOneByOne, seed...)
 	}
-
-	var groups [][]string
-	for _, name := range names {
+	for _, name := range slices.Concat(views, placeOneByOne, unclassified) {
 		placed, err := placeInCleanupLockGroup(ctx, conn, schema, groups, name)
 		if err != nil {
-			return nil, errors.Join(err, releaseTableLocks(ctx, conn))
+			return nil, err
 		}
 		if placed >= 0 {
 			groups[placed] = append(groups[placed], name)
@@ -1301,22 +1401,82 @@ func lockCleanupGroups(
 		}
 		alone, err := tryCleanupLock(ctx, conn, schema, []string{name})
 		if err != nil {
-			return nil, errors.Join(err, releaseTableLocks(ctx, conn))
+			return nil, err
 		}
 		if !alone {
-			return nil, errors.Join(fmt.Errorf(
+			return nil, fmt.Errorf(
 				"mysql: refusing to clean database %q: the server enforces GTID consistency, so it refuses one "+
 					"WRITE lock over a transactional and a non-transactional table, and %s",
 				schema,
 				unlockableCleanupObject(schema, name, views),
-			), releaseTableLocks(ctx, conn))
+			)
 		}
 		groups = append(groups, []string{name})
 	}
-	if err := lockCleanupTargets(ctx, conn, schema, groups[0], what); err != nil {
-		return nil, errors.Join(err, releaseTableLocks(ctx, conn))
-	}
 	return groups, nil
+}
+
+// seededCleanupTableGroups groups tables by whether information_schema.ENGINES
+// calls their engine transactional, transactional tables first, each group in
+// the order of tables. A table the catalog lists with no engine it classifies
+// is returned apart, in the same order.
+func seededCleanupTableGroups(
+	ctx context.Context,
+	conn *sql.Conn,
+	schema string,
+	tables []string,
+) (seeds [][]string, unclassified []string, resultErr error) {
+	if len(tables) == 0 {
+		return nil, nil, nil
+	}
+	rows, err := conn.QueryContext(ctx, cleanupTableEnginesQuery(), mysqlname.BindList(schema, 1)...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("mysql: query cleanup table engines: %w", err)
+	}
+	defer func() {
+		resultErr = errors.Join(resultErr, rows.Close())
+	}()
+	transactional := make(map[string]string, len(tables))
+	for rows.Next() {
+		var name, transactions string
+		if err := rows.Scan(&name, &transactions); err != nil {
+			return nil, nil, fmt.Errorf("mysql: scan cleanup table engine: %w", err)
+		}
+		transactional[name] = strings.ToUpper(transactions)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("mysql: iterate cleanup table engines: %w", err)
+	}
+	var yes, no []string
+	for _, table := range tables {
+		switch transactional[table] {
+		case "YES":
+			yes = append(yes, table)
+		case "NO":
+			no = append(no, table)
+		default:
+			unclassified = append(unclassified, table)
+		}
+	}
+	for _, seed := range [][]string{yes, no} {
+		if len(seed) > 0 {
+			seeds = append(seeds, seed)
+		}
+	}
+	return seeds, unclassified, nil
+}
+
+// cleanupTableEnginesQuery lists the base tables of the bound database with
+// what information_schema.ENGINES says about their engine's transactions: YES,
+// NO, or empty where the catalog has no row for the engine.
+func cleanupTableEnginesQuery() string {
+	return `
+		SELECT t.table_name, COALESCE(e.transactions, '') AS cleanup_table_engines
+		FROM information_schema.tables AS t
+		LEFT JOIN information_schema.engines AS e ON e.engine = t.engine
+		WHERE ` + mysqlname.SameDatabase("t.table_schema", "?") + `
+		  AND t.table_type IN ('BASE TABLE', 'SYSTEM VERSIONED')
+	`
 }
 
 // unlockableCleanupObject names the object the server does not WRITE-lock even
