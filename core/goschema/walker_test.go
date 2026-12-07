@@ -615,7 +615,6 @@ type Session struct {
 				"models.go": `package models
 
 //ptah:schema:extension name="uuid-ossp" comment="UUID generation functions"
-
 //ptah:schema:table name="products"
 type Product struct {
 	//ptah:schema:field name="id" type="SERIAL" primary="true"

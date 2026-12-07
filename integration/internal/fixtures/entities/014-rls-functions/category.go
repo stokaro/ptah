@@ -1,6 +1,7 @@
 package entities
 
 //ptah:schema:table name="categories"
+//ptah:schema:index table="categories" name="idx_categories_parent_id" columns="parent_id"
 type Category struct {
 	//ptah:embedded mode="inline"
 	BaseID
@@ -18,5 +19,4 @@ type Category struct {
 	Timestamps
 }
 
-//ptah:schema:index table="categories" name="idx_categories_parent_id" columns="parent_id"
 //ptah:schema:foreign_key table="categories" name="fk_categories_parent_id" columns="parent_id" ref_table="categories" ref_columns="id" on_delete="CASCADE"

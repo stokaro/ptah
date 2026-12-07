@@ -113,7 +113,7 @@ func TestExportNonNFCDiagnosticNeverCarriesTheValue(t *testing.T) {
 	source := `package models
 
 //ptah:schema:role name="app" login="true" password="Caf` + decomposedAccent + `-secret"
-const _ = 0
+type appRole struct{}
 
 //ptah:schema:table name="items"
 type Item struct {

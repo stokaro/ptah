@@ -1,6 +1,8 @@
 package entities
 
 //ptah:schema:table name="posts"
+//ptah:schema:index table="posts" name="idx_posts_user_id" columns="user_id"
+//ptah:schema:index table="posts" name="idx_posts_status" columns="status"
 type Post struct {
 	//ptah:embedded mode="inline"
 	BaseID
@@ -21,6 +23,4 @@ type Post struct {
 	Timestamps
 }
 
-//ptah:schema:index table="posts" name="idx_posts_user_id" columns="user_id"
-//ptah:schema:index table="posts" name="idx_posts_status" columns="status"
 //ptah:schema:foreign_key table="posts" name="fk_posts_user_id" columns="user_id" ref_table="users" ref_columns="id" on_delete="CASCADE"
