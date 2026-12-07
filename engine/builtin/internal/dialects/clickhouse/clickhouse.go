@@ -210,7 +210,7 @@ func (r *Renderer) renderColumn(col *ast.ColumnNode) (string, error) {
 	}
 	keyword, expression := chcolumn.Value(col)
 	subject := fmt.Sprintf("the %s expression of column %q", keyword, col.Name)
-	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+	if err := chkey.RefuseQuotedNot(r.caps, subject, expression); err != nil {
 		return "", err
 	}
 	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
@@ -727,7 +727,7 @@ func (r *Renderer) resolveAndValidateTableEngine(node *ast.CreateTableNode) (tab
 		}
 		spec.orderBy = chresolve.ColumnKey(pkCols)
 	}
-	if err := refuseStorageNot(node.Name, spec); err != nil {
+	if err := refuseStorageNot(r.caps, node.Name, spec); err != nil {
 		return spec, err
 	}
 	if err := refuseStorageNullSafe(r.caps, node.Name, spec); err != nil {
@@ -757,12 +757,12 @@ func (r *Renderer) resolveAndValidateTableEngine(node *ast.CreateTableNode) (tab
 // 24.10 and 26.10, and every read of the schema then fails with code 62. A
 // sorting key derived from the primary-key columns is checked too: it quotes
 // every name, so a column not is a column there.
-func refuseStorageNot(table string, spec tableEngineSpec) error {
+func refuseStorageNot(caps capability.Capabilities, table string, spec tableEngineSpec) error {
 	for _, clause := range []struct{ name, text string }{
 		{"ENGINE", spec.engine}, {"ORDER BY", spec.orderBy}, {"PRIMARY KEY", spec.primaryKey},
 		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
 	} {
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
+		if err := chkey.RefuseQuotedNot(caps, fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
 			return err
 		}
 	}
@@ -819,7 +819,7 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		}
 		name := chcolumn.CheckName(col.CheckName, node.Name, col.Name)
 		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
-		if err := chkey.RefuseQuotedNot(subject, col.Check); err != nil {
+		if err := chkey.RefuseQuotedNot(r.caps, subject, col.Check); err != nil {
 			return nil, err
 		}
 		if err := chkey.RefuseNullSafeComparison(r.caps, subject, col.Check); err != nil {
@@ -836,7 +836,7 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		}
 		name := chcolumn.CheckName(c.Name, node.Name, "")
 		subject := fmt.Sprintf("the CHECK %q of table %q", name, node.Name)
-		if err := chkey.RefuseQuotedNot(subject, c.Expression); err != nil {
+		if err := chkey.RefuseQuotedNot(r.caps, subject, c.Expression); err != nil {
 			return nil, err
 		}
 		if err := chkey.RefuseNullSafeComparison(r.caps, subject, c.Expression); err != nil {
@@ -968,7 +968,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 					ptaherr.ErrUnsupportedFeature, DialectName, node.Name, op.Constraint.Expression)
 			}
 			subject := fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name)
-			if err := chkey.RefuseQuotedNot(subject, op.Constraint.Expression); err != nil {
+			if err := chkey.RefuseQuotedNot(r.caps, subject, op.Constraint.Expression); err != nil {
 				return err
 			}
 			if err := chkey.RefuseNullSafeComparison(r.caps, subject, op.Constraint.Expression); err != nil {
@@ -1057,7 +1057,7 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 	setsNotNull := op.HasPreviousNullable && op.PreviousNullable && !chcolumn.Nullable(op.Column)
 	computed := keyword != "" && keyword != "DEFAULT"
 	if setsNotNull {
-		if err := refuseSetNotNull(table, op.Column.Name, mapping.Type, computed, clause); err != nil {
+		if err := refuseSetNotNull(r.caps, table, op.Column.Name, mapping.Type, computed, clause); err != nil {
 			return err
 		}
 	}
@@ -1065,7 +1065,7 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 		return r.replaceMaterialized(table, op.Column)
 	}
 	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
-	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+	if err := chkey.RefuseQuotedNot(r.caps, subject, expression); err != nil {
 		return err
 	}
 	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
@@ -1095,9 +1095,11 @@ func (r *Renderer) renderModifyColumn(table string, op *ast.ModifyColumnOperatio
 // refuseSetNotNull refuses making the nullable column of table NOT NULL when
 // its NULL rows cannot be filled: an ordinary column with no default clause to
 // fill them from, and a column named not, in any case, whose fill 25.8 to 26.10
-// refuse. typ is the type the column takes; computed reports a generated kind
-// other than DEFAULT. See [Renderer.renderModifyColumn] for the measurements.
-func refuseSetNotNull(table, column, typ string, computed bool, clause string) error {
+// refuse where caps lack [capability.StoredQuotedNot]. Measured on 26.11.9,
+// the fill runs and the column takes its default. typ is the type the column
+// takes; computed reports a generated kind other than DEFAULT. See
+// [Renderer.renderModifyColumn] for the measurements.
+func refuseSetNotNull(caps capability.Capabilities, table, column, typ string, computed bool, clause string) error {
 	var message string
 	switch {
 	case !computed && clause == "":
@@ -1107,7 +1109,7 @@ func refuseSetNotNull(table, column, typ string, computed bool, clause string) e
 				" fail on a row holding NULL, which leaves the table unreadable; give the column a"+
 				" default for its NULL rows to take",
 			table, column, typ)
-	case clause != "" && strings.EqualFold(column, "not"):
+	case clause != "" && strings.EqualFold(column, "not") && !caps.Has(capability.StoredQuotedNot):
 		message = fmt.Sprintf(
 			"column %s.%s cannot be made NOT NULL: its NULL rows take the default through ALTER TABLE ... UPDATE,"+
 				" and ClickHouse 25.8 to 26.10 refuse that statement for a column named not, however the name is"+
@@ -1262,7 +1264,7 @@ func (r *Renderer) modifyDefault(quotedTable, column string, op *ast.ModifyColum
 		return nil
 	}
 	subject := fmt.Sprintf("the %s expression of column %q", keyword, op.Column.Name)
-	if err := chkey.RefuseQuotedNot(subject, expression); err != nil {
+	if err := chkey.RefuseQuotedNot(r.caps, subject, expression); err != nil {
 		return err
 	}
 	if err := chkey.RefuseNullSafeComparison(r.caps, subject, expression); err != nil {
@@ -1547,7 +1549,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 			ptaherr.ErrUnsupportedFeature,
 		)
 	}
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the body of view %q", node.Name), node.Body); err != nil {
+	if err := chkey.RefuseQuotedNot(r.caps, fmt.Sprintf("the body of view %q", node.Name), node.Body); err != nil {
 		return err
 	}
 	if node.Comment != "" {
@@ -1651,7 +1653,7 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	if err := viewrefusal.Owner(DialectName, "materialized view", node.Name, node.Owner); err != nil {
 		return err
 	}
-	if err := chkey.RefuseQuotedNot(fmt.Sprintf("the body of materialized view %q", node.Name), node.Body); err != nil {
+	if err := chkey.RefuseQuotedNot(r.caps, fmt.Sprintf("the body of materialized view %q", node.Name), node.Body); err != nil {
 		return err
 	}
 	if node.Comment != "" {

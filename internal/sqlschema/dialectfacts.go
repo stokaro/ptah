@@ -35,8 +35,11 @@ type readingFacts struct {
 	temporarySchema       string
 	temporarySchemaPrefix string
 	temporaryTablePrefix  string
-	constraintNaming      descriptor.ConstraintNaming
-	foreignKeyNaming      descriptor.ForeignKeyNaming
+	// temporaryDatabase is the descriptor's TemporaryDatabase; see
+	// [temporaryDatabaseRefusal].
+	temporaryDatabase string
+	constraintNaming  descriptor.ConstraintNaming
+	foreignKeyNaming  descriptor.ForeignKeyNaming
 	// foreignKeyNameRules and identifierLimit bound the names the server
 	// keeps for an unnamed foreign key and an unnamed CHECK.
 	foreignKeyNameRules descriptor.ForeignKeyNameRules
@@ -126,6 +129,7 @@ func factsOf(sourcePlatform string) readingFacts {
 		temporarySchema:       described.TemporarySchema,
 		temporarySchemaPrefix: described.TemporarySchemaPrefix,
 		temporaryTablePrefix:  described.TemporaryTablePrefix,
+		temporaryDatabase:     described.TemporaryDatabase,
 		tableNamespace:        described.Identifiers.TableNamespace,
 		triggerNames:          described.Identifiers.Triggers,
 		foldsUnquoted:         described.Identifiers.UnquotedFold != "",

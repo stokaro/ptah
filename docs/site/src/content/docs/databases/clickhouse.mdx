@@ -258,8 +258,8 @@ word keeps its case. A tuple element name is compared bare where it needs no
 quotes, since ClickHouse 26.11 quotes an element named by a keyword, such as
 `select`, and 24.10 does not.
 
-A name spelled `not`, in any case, cannot appear quoted in such an
-expression, in the arguments of a table engine such as
+Before ClickHouse 26.11, a name spelled `not`, in any case, cannot appear
+quoted in such an expression, in the arguments of a table engine such as
 ``ReplacingMergeTree(`not`)``, in the body of a view or a materialized view,
 in the filter of a row policy, or in the sorting key Ptah derives from a
 primary-key column of that name. Measured on 24.10 and 26.10, the server
@@ -269,19 +269,23 @@ another expression. A row policy filter fails sooner: the server refuses
 `CREATE ROW POLICY` itself with code 62, after the plan has created the table.
 
 25.8, 26.3, 26.7, 26.8 and 26.9 store a sorting key and a view body the same
-way, and 26.11 keeps the backticks. Ptah renders without knowing the release,
-so it refuses the render or the plan on every release before anything runs,
+way. 26.11 keeps the backticks and reads every one of these back, which the
+capability `stored_quoted_not` records. Where the target is 26.11 or newer,
+read from the server or named with `--server-version`, Ptah renders and plans
+such an expression like any other. Where the release is older or unknown, as
+in an offline render, it refuses the render or the plan before anything runs,
 and names the clause and the name. A plan that creates a table again names the
 copy it creates, `ptah_rebuild_<table>`:
 
 ```text
-error: error rendering clickhouse schema: unsupported feature: ClickHouse: the ORDER BY of table "tq" names `not`; releases before 26.11 store that name as the bare word not, the NOT operator, so the statement or every later read of the schema fails, or the definition means another expression; rename it
+error: error rendering clickhouse schema: unsupported feature: ClickHouse: the ORDER BY of table "tq" names `not`; releases before 26.11 store that name as the bare word not, the NOT operator, so the statement or every later read of the schema fails, or the definition means another expression. This run plans for a release before 26.11: for a server on 26.11 or newer, name its version with --server-version or plan against the server itself; on an older server, rename it
 ```
 
-A nullable column named `not` cannot be made `NOT NULL`, even with a default.
-Ptah fills its `NULL` rows with `ALTER TABLE ... UPDATE` before the `MODIFY
-COLUMN`, and 25.8 to 26.10 refuse that statement with code 62 for such a
-column, in backticks, in double quotes or escaped. The plan is refused:
+On a release before 26.11, a nullable column named `not` cannot be made `NOT
+NULL`, even with a default. Ptah fills its `NULL` rows with `ALTER TABLE ...
+UPDATE` before the `MODIFY COLUMN`, and 25.8 to 26.10 refuse that statement
+with code 62 for such a column, in backticks, in double quotes or escaped;
+26.11 runs it. The plan is refused below 26.11:
 
 ```text
 error: generate schema apply operations: column tq.not cannot be made NOT NULL: its NULL rows take the default through ALTER TABLE ... UPDATE, and ClickHouse 25.8 to 26.10 refuse that statement for a column named not, however the name is quoted; rename the column first

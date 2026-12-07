@@ -668,8 +668,8 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
 		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
 		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2510(), false, true, capabilityline.ClickHouse2611},
+		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2611},
+		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2611(), false, true, capabilityline.ClickHouse2611},
 		// SQLite has a ladder of two steps, the rename at 3.25 and ALTER
 		// COLUMN ... NOT NULL at 3.53. It reports VersionSpecific because a
 		// version DID select an arm, and no newest measured line because the
@@ -1103,10 +1103,11 @@ func TestBannerPlatform(t *testing.T) {
 // The two "on another dialect" rows are the ones with teeth. The two rows on
 // each product's own dialect are the control: adding a token must not change
 // the answer a matching pair already got.
-// ClickHouse has a ladder of two steps. CHECK GRANT is a statement on 26.7.3.19
-// and a syntax error on 24.10.4.191 -- measured on both live servers
-// (stokaro/ptah#916) -- and a table that stores the null-safe comparison takes
-// rows on 25.10.7 and refuses every row on 25.9.7.
+// ClickHouse has a ladder of three steps. CHECK GRANT is a statement on
+// 26.7.3.19 and a syntax error on 24.10.4.191 -- measured on both live servers
+// (stokaro/ptah#916) -- a table that stores the null-safe comparison takes
+// rows on 25.10.7 and refuses every row on 25.9.7, and a sorting key over
+// `not` reads back on 26.11.9 and fails SHOW CREATE TABLE on 26.10.23.
 func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1134,9 +1135,19 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 			want:    capability.ClickHouse2510(),
 		},
 		{
-			name:    "a line above both",
+			name:    "a line above the second step",
 			version: "26.7.3.19",
 			want:    capability.ClickHouse2510(),
+		},
+		{
+			name:    "the last release line below the third step",
+			version: "26.10.23.6",
+			want:    capability.ClickHouse2510(),
+		},
+		{
+			name:    "the third step itself",
+			version: "26.11.9.22",
+			want:    capability.ClickHouse2611(),
 		},
 		{
 			// An unreadable banner takes the LOWER arm, and that direction is
@@ -1167,6 +1178,8 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 				qt.Equals, tt.want.Has(capability.CheckGrantStatement))
 			c.Assert(resolution.Capabilities.Has(capability.StoredNullSafeComparison),
 				qt.Equals, tt.want.Has(capability.StoredNullSafeComparison))
+			c.Assert(resolution.Capabilities.Has(capability.StoredQuotedNot),
+				qt.Equals, tt.want.Has(capability.StoredQuotedNot))
 		})
 	}
 }

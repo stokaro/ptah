@@ -9,8 +9,10 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/feature/pgtype"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
@@ -90,6 +92,38 @@ func TestCompositeSourcesKeepAttributesLive(t *testing.T) {
 			c.Assert(rows.Err(), qt.IsNil)
 			c.Assert(rows.Close(), qt.IsNil)
 			c.Assert(names, qt.DeepEquals, test.attributes)
+			assertTypeRestoration(c, f, current, reverse)
+		})
+	}
+}
+
+// A CHECK the declaration names reaches the database under that name, and the
+// Go and HCL exports of the database carry it: each reads back with the name
+// the catalog holds and plans nothing against the database it came from.
+func TestDomainNamedCheckExportsConvergeLive(t *testing.T) {
+	for _, test := range []struct{ name, before, after string }{
+		{name: "create a named CHECK", after: `CREATE DOMAIN %s.amount AS integer CONSTRAINT positive CHECK (VALUE > 0);`},
+		{name: "name an unnamed CHECK", before: `CREATE DOMAIN %s.amount AS integer CHECK (VALUE > 0);`,
+			after: `CREATE DOMAIN %s.amount AS integer CONSTRAINT "Positive" CHECK (VALUE > 0);`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newTypeSourceFixture(c)
+			f.apply(c, f.qualify(test.before))
+			current := must.Must(dbschema.ReadSchemaWithSchemasContext(c.Context(), f.conn, []string{f.schema}))
+			reverse := applyTypeDeclaration(c, f, current, test.after)
+			var held string
+			err := f.conn.QueryRowContext(c.Context(), `SELECT c.conname FROM pg_constraint c JOIN pg_type t ON t.oid=c.contypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=$1 AND t.typname='amount' AND c.contype='c'`, f.schema).Scan(&held)
+			c.Assert(err, qt.IsNil)
+			fromGo, fromHCL := f.exports(c)
+			for _, read := range []*schemamodel.Database{fromGo, fromHCL} {
+				object, found, err := read.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, f.schema, "amount"))
+				c.Assert(err, qt.IsNil)
+				c.Assert(found, qt.IsTrue)
+				domain, ok := object.Value.(*pgtype.DesiredDomain)
+				c.Assert(ok, qt.IsTrue)
+				c.Assert(domain.CheckName, qt.Equals, held)
+			}
 			assertTypeRestoration(c, f, current, reverse)
 		})
 	}

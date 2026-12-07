@@ -57,10 +57,13 @@ space-separated `key="value"` attributes.
   attribute; write one of them`.
 - An unknown attribute fails parsing with
   `unknown annotation attribute "<name>" on //<directive>`.
-- An unknown directive, a `//ptah:` comment on a struct or a field that names
-  no directive of Ptah or of a selected provider, fails parsing with
+- An unknown directive, a `//ptah:` comment that names no directive of Ptah
+  or of a selected provider, fails parsing with
   `unknown annotation directive "//<name>" on <struct or field> at <file>:<line>`.
-  A misspelled `//ptah:schema:colum` would otherwise leave its column out.
+  A misspelled `//ptah:schema:colum` would otherwise leave its column out. In
+  a comment no struct and no field owns, such as one below a struct, the
+  message says `in a comment outside any struct` or `in a comment inside
+  struct <name> that no field owns` in place of `on <struct or field>`.
 - Directives marked "Platform overrides: yes" also accept
   `platform.<dialect>.<attribute>="..."` pairs that override the base
   attribute for one dialect, for example
@@ -173,8 +176,8 @@ group, but they still need enough attributes to resolve to a parsed RLS object.
 `ptah schema export --cleanup-go-annotations` refuses to remove any recognized
 standalone directive that does not meet those conditions. Directive names use an
 exact token boundary: `//ptah:schema:tableau` is not read as a table directive.
-It names no directive, so on a struct or a field it fails parsing as an unknown
-directive.
+It names no directive, so it fails parsing as an unknown directive wherever it
+is written.
 
 ## Scoping an object to dialects
 
@@ -565,6 +568,7 @@ Declares a PostgreSQL domain type.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `check` | No | CHECK constraint expression (uses VALUE). |
+| `check_name` | No | Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only. |
 | `comment` | No | Domain comment. |
 | `default` | No | Literal DEFAULT value. |
 | `default_expr` | No | DEFAULT expression. |

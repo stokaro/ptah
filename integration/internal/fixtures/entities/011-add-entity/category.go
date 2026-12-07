@@ -32,6 +32,3 @@ type Category struct {
 	//ptah:schema:field name="updated_at" type="TIMESTAMP" not_null="true" default_expr="CURRENT_TIMESTAMP"
 	UpdatedAt time.Time
 }
-
-//ptah:schema:foreign_key table="categories" name="fk_categories_parent_id" columns="parent_id" ref_table="categories" ref_columns="id" on_delete="SET NULL"
-//ptah:schema:check_constraint table="categories" name="chk_categories_sort_order_non_negative" condition="sort_order >= 0"

@@ -78,6 +78,10 @@ func annotationObject(declaration annotation.Declaration) (schemaext.Object, err
 	var value schemaext.Value
 	switch declaration.Directive {
 	case domainDirective:
+		if _, present := attrs["check_name"]; present {
+			return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: "check_name",
+				Err: errors.New("an Oracle domain keeps no CHECK name, so the name would be lost")}
+		}
 		notNull := false
 		if raw, present := attrs["not_null"]; present {
 			var err error

@@ -69,10 +69,11 @@ func validateRowPolicyCommand(ctx renderer.ExtensionContext, op *chast.RowPolicy
 // renderRowPolicyCommand writes the statement of one row policy command.
 //
 // A filter that names a column called not quoted is refused before anything
-// runs; see [chkey.QuotedNot]. Measured on 24.10 and 26.10, the server writes
-// the filter back with the bare word not and refuses its own text with code
-// 62, so CREATE and ALTER ROW POLICY fail after every statement of the plan
-// before them has run. 26.11 accepts the filter.
+// runs where the target lacks [capability.StoredQuotedNot]; see
+// [chkey.QuotedNot]. Measured on 24.10 and 26.10, the server writes the filter
+// back with the bare word not and refuses its own text with code 62, so
+// CREATE and ALTER ROW POLICY fail after every statement of the plan before
+// them has run. 26.11 accepts the filter.
 //
 // A filter that holds a null-safe comparison is refused the same way where
 // the target lacks [capability.StoredNullSafeComparison]; see
@@ -88,7 +89,7 @@ func renderRowPolicyCommand(ctx renderer.ExtensionContext, op *chast.RowPolicyCo
 		using := "NONE"
 		if op.Values.Filter != nil {
 			subject := fmt.Sprintf("the filter of row policy %q on table %q", op.Name, op.Table)
-			if err := chkey.RefuseQuotedNot(subject, *op.Values.Filter); err != nil {
+			if err := chkey.RefuseQuotedNot(ctx.Capabilities, subject, *op.Values.Filter); err != nil {
 				return nil, err
 			}
 			if err := chkey.RefuseNullSafeComparison(ctx.Capabilities, subject, *op.Values.Filter); err != nil {

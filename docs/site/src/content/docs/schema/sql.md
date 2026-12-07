@@ -919,6 +919,13 @@ Write the objects of each database in a file of its own. A statement the
 reader steps over, such as `SET ANSI_NULLS ON`, ends at the `GO` line of its
 batch.
 
+A SQL Server table, view, index or trigger name may carry its database, as
+`app.dbo.t` and `app..t` do, the second in the default schema. The database
+part is dropped where it names the database a `USE` before the first
+declaration selected. A name in `tempdb` is refused as a temporary object. A
+name in any other database, or on a linked server, is refused too, because the
+file declares the objects of one database.
+
 On ClickHouse, `USE` selects the database a name of one part after it is in. A
 run reaches the one database its URL names, so a `USE` of the connected
 database changes nothing, and an object a `USE` places in another database is
@@ -1205,9 +1212,12 @@ routines, and a plan refuses two of one name. The guards follow the server:
 
 - `CREATE OR REPLACE TRIGGER` replaces the trigger of its name on its own
   table, and is refused over one on another table.
-- `CREATE TRIGGER IF NOT EXISTS` is skipped over a trigger of its name. MySQL
-  skips it only over a trigger on its own table and refuses it over one on
-  another table with `ERROR 4100`, and so does the reader.
+- `CREATE TRIGGER IF NOT EXISTS` is read on SQLite, MySQL, MariaDB and
+  Oracle, and skipped over a trigger of its name. MySQL skips it only over a
+  trigger on its own table and refuses it over one on another table with
+  `ERROR 4100`, and so does the reader. PostgreSQL and CockroachDB refuse the
+  guard with a syntax error, and the reader refuses it on the PostgreSQL
+  family, YugabyteDB included.
 - MySQL compares two trigger names without case, so `H` is refused beside `h`.
   MariaDB started with `lower_case_table_names` 0 keeps them apart.
 
@@ -1381,23 +1391,43 @@ CREATE TABLE "pets" (
   declares; leave it out of the schema file
   ```
 
-  `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view or a SQLite
-  trigger temporary. So does a schema the server keeps temporary objects in:
+  `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view, a sequence or a
+  SQLite trigger temporary. So do `GLOBAL` or `LOCAL` in front of them on
+  PostgreSQL, YugabyteDB and CockroachDB, and `PRIVATE TEMPORARY` on Oracle.
+  So does a schema the server keeps temporary objects in:
   `temp` on SQLite, written in any case, quoted or not, and on PostgreSQL,
   YugabyteDB and CockroachDB `pg_temp` and the schema the server gives one
-  session, such as `pg_temp_3`. A table, view or sequence named in such a
+  session, such as `pg_temp_3`. On ClickHouse it is the database
+  `_temporary_and_external_tables`, which the server keeps for temporary and
+  external tables: a table created there is hidden from every read and leaves
+  when the server restarts. A table, view or sequence named in such a
   schema is refused, and so is an index or a trigger on one of its tables. A
   SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
   ON t` is refused too. On SQL Server a table whose name begins with `#`, as
   `#t` and `##t` do, is created in `tempdb`, and it is refused with any index
-  or trigger on it. `main` is SQLite's default schema, and a schema named
-  `temp` is an ordinary schema on PostgreSQL:
+  or trigger on it. So is a table, view or sequence whose name places it in
+  `tempdb`, as `tempdb.dbo.t` and `tempdb..t` do. `main` is SQLite's default
+  schema, and a schema named `temp` is an ordinary schema on PostgreSQL:
 
   ```text
   schema.sql:1:1: CREATE TABLE temp.t, in the temporary schema temp: a
   temporary table belongs to the session that creates it, and the server keeps
   it apart from the schema a file declares; leave it out of the schema file
   ```
+
+  Oracle's `CREATE GLOBAL TEMPORARY TABLE` is refused by name too. Oracle
+  keeps the definition of such a table in the schema and only its rows in a
+  session, and Ptah does not model such a table:
+
+  ```text
+  schema.sql:1:25: CREATE GLOBAL TEMPORARY TABLE is unsupported: oracle keeps
+  the definition of a global temporary table in the schema and its rows in
+  each session, and Ptah does not model such a table
+  ```
+
+  A global temporary table already in the database is read as a table the read
+  does not describe; see
+  [Global temporary tables](../../databases/oracle/#global-temporary-tables).
 
 - A constraint name on `DEFAULT` is refused everywhere but SQL Server. Ptah
   keeps a name on `NOT NULL`, `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY`

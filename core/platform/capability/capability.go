@@ -984,6 +984,29 @@ const (
 	// the statement that creates the table, which needs no refusal of Ptah's.
 	StoredNullSafeComparison Capability = "stored_null_safe_comparison"
 
+	// StoredQuotedNot marks a target that keeps a quoted name spelled not,
+	// such as a column `not`, quoted in an expression a table, a view or a row
+	// policy stores: a sorting, primary, partition or sampling key, a TTL, a
+	// skipping index, a CHECK, a column DEFAULT, MATERIALIZED or ALIAS
+	// expression, a view or materialized-view body, a row-policy filter, or the
+	// ALTER TABLE ... UPDATE that fills the NULL rows of such a column made NOT
+	// NULL, which the server keeps as a mutation.
+	//
+	// It exists because ClickHouse before 26.11 writes such a name into the
+	// definition it stores as the bare word not, which the server then reads
+	// as the NOT operator. Measured on 26.10.23 with a table ordered by
+	// (`not`, id): system.tables holds `ORDER BY (not, id)` and SHOW CREATE
+	// TABLE fails with code 62; 24.10, 25.8, 26.3, 26.7, 26.8 and 26.9 store a
+	// sorting key and a view body the same way, and 25.8 to 26.10 refuse the
+	// UPDATE with code 62. 26.11.9 keeps the backticks, SHOW CREATE TABLE reads
+	// the table and a DEFAULT `not` + 1 back, and the UPDATE runs.
+	// Without the key, the ClickHouse renderer refuses such an expression
+	// before any statement runs; see chkey.RefuseQuotedNot.
+	//
+	// Only the ClickHouse renderer reads it, and every other preset holds it:
+	// those engines keep a quoted name as it is written.
+	StoredQuotedNot Capability = "stored_quoted_not"
+
 	// CatalogViewDependencies marks a catalog that names the tables a view
 	// reads, rather than leaving a caller to parse the view body for them.
 	//
@@ -2345,6 +2368,9 @@ var registry = map[Capability]spec{
 	StoredNullSafeComparison: {
 		doc: "a key, TTL, skipping index, CHECK, column default or computed column may hold the null-safe comparison <=> or IS NOT DISTINCT FROM, and the table still takes rows (not ClickHouse before 25.10)",
 	},
+	StoredQuotedNot: {
+		doc: "a stored key, TTL, index, CHECK, column expression, view body, row-policy filter or mutation keeps a quoted name spelled not quoted (not ClickHouse before 26.11)",
+	},
 	CatalogViewDependencies: {
 		doc: "a catalog naming the tables a view reads (MySQL information_schema.VIEW_TABLE_USAGE)",
 	},
@@ -2910,6 +2936,7 @@ func buildMySQL84() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            true,
 		ExternalRoutineLanguages:        true,
@@ -3261,6 +3288,7 @@ func buildMariaDB1011() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -3510,6 +3538,7 @@ func buildPostgres16() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -3907,7 +3936,10 @@ func buildClickHouse24() Capabilities {
 		CheckGrantStatement:          false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
 		// runs only in JOIN ON; [ClickHouse2510] turns it on.
-		StoredNullSafeComparison:        false,
+		StoredNullSafeComparison: false,
+		// [StoredQuotedNot] is off below 26.11, where a quoted not is stored
+		// as the bare operator; [ClickHouse2611] turns it on.
+		StoredQuotedNot:                 false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -4070,6 +4102,21 @@ func buildClickHouse2510() Capabilities {
 	return ClickHouse2411().With(StoredNullSafeComparison, true)
 }
 
+// ClickHouse2611 is the preset for ClickHouse 26.11 and above.
+//
+// It differs from [ClickHouse2510] in [StoredQuotedNot] alone. 26.11.9 keeps
+// a quoted not quoted in the definitions it stores and reads them back;
+// 26.10.23 stores it as the bare operator and fails to read the table, so the
+// step is 26.11.
+func ClickHouse2611() Capabilities { return presetClickHouse2611() }
+
+var presetClickHouse2611 = sync.OnceValue(buildClickHouse2611)
+
+// buildClickHouse2611 builds the [ClickHouse2611] set; the preset builds it once and shares it.
+func buildClickHouse2611() Capabilities {
+	return ClickHouse2510().With(StoredQuotedNot, true)
+}
+
 // SQLite3 is the preset for SQLite 3.53 and newer, the line Ptah links. SQLite enforces CHECK
 // constraints and declarative foreign keys when PRAGMA foreign_keys is enabled
 // per connection, but it has no native enum, schema, sequence, role, RLS, or
@@ -4179,6 +4226,7 @@ func buildSQLite3() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -4521,6 +4569,7 @@ func buildSQLServer2022() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -5176,6 +5225,7 @@ func buildOracle23() Capabilities {
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
+		StoredQuotedNot:                 true,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -5373,6 +5423,7 @@ func NamedPresets() []NamedPreset {
 		{"ClickHouse24", ClickHouse24()},
 		{"ClickHouse2411", ClickHouse2411()},
 		{"ClickHouse2510", ClickHouse2510()},
+		{"ClickHouse2611", ClickHouse2611()},
 		{"CockroachDB23", CockroachDB23()},
 		{"CockroachDB25", CockroachDB25()},
 		{"CockroachDB26", CockroachDB26()},

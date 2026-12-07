@@ -43,6 +43,19 @@ func WithNameFolding(folding catalog.NameFolding) Option {
 	}
 }
 
+// WithOneDatabase states that the text declares the objects of the one
+// database it is applied to, as a schema file does. On a dialect whose names
+// carry their database ([ptah.run/core/platform/descriptor.StatementGrammar.DatabaseNames]), a name
+// whose database part names another database, or a linked server, is then
+// refused with [ptah.run/core/ptaherr.ErrUnsupportedFeature]. Without it such a name is
+// returned as written, because a migration statement may address another
+// database on the same server.
+func WithOneDatabase() Option {
+	return func(p *Parser) {
+		p.oneDatabase = true
+	}
+}
+
 // WithTimeout sets the maximum time a Parse call may spend before returning a
 // timeout error. Non-positive values keep the parser's default timeout.
 func WithTimeout(timeout time.Duration) Option {

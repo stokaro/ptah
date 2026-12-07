@@ -16,7 +16,7 @@ type User struct {
 	//ptah:schema:field name="name" type="VARCHAR(255)" not_null="true"
 	Name string
 
-	//ptah:schema:field name="user_age" type="SMALLINT"
+	//ptah:schema:field name="user_age" type="SMALLINT" check="user_age >= 0 AND user_age <= 150" check_name="chk_users_age_positive"
 	UserAge int16
 
 	//ptah:schema:field name="description" type="VARCHAR(500)"
@@ -31,5 +31,3 @@ type User struct {
 	//ptah:schema:field name="updated_at" type="TIMESTAMP" not_null="true" default_expr="CURRENT_TIMESTAMP"
 	UpdatedAt time.Time
 }
-
-//ptah:schema:check_constraint table="users" name="chk_users_age_positive" condition="user_age >= 0 AND user_age <= 150"

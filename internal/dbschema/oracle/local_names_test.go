@@ -160,7 +160,7 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 	folded := strings.ToLower(query)
 	switch {
 	case strings.Contains(folded, "from all_tables t"):
-		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS"}, Rows: [][]driver.Value{{"T1", " "}, {"T2", " "}}}, nil
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY"}, Rows: [][]driver.Value{{"T1", " ", "N"}, {"T2", " ", "N"}}}, nil
 	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
 		return dbtest.QueryResult{
 			Columns: []string{

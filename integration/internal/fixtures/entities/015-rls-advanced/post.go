@@ -22,5 +22,3 @@ type Post struct {
 	//ptah:embedded mode="inline"
 	Timestamps
 }
-
-//ptah:schema:foreign_key table="posts" name="fk_posts_user_id" columns="user_id" ref_table="users" ref_columns="id" on_delete="CASCADE"

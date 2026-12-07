@@ -165,8 +165,7 @@ func TestPrimaryKeyRename_FailurePath(t *testing.T) {
 // it gave none. A description of that database declares the key without a name,
 // and the renderer writes such a key as parent_pkey, so neither spelling may
 // rename it: the description of a database would never plan synced against the
-// database it came from. A name the server chose is no name anyone declared, so a
-// declared name over it keeps the held one too.
+// database it came from.
 func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 	tests := []struct {
 		name, desired string
@@ -183,10 +182,6 @@ func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 			name:    "the name the renderer writes for a key with none",
 			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id));`,
 		},
-		{
-			name:    "another name declared",
-			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`,
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -197,6 +192,19 @@ func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 			c.Assert(got, qt.DeepEquals, make([]string, 0))
 		})
 	}
+}
+
+// TestPrimaryKeyRename_ANameDeclaredOverAServerNamedKey is any other name declared
+// over the key SQL Server named itself. The author wrote that name, so it renames
+// the key in place, as it renames a key the author named. Without the rename the
+// comparison reads the two as synced, and the name never reaches the database.
+func TestPrimaryKeyRename_ANameDeclaredOverAServerNamedKey(t *testing.T) {
+	c := qt.New(t)
+
+	got := serverNamedKeyPlan(c, "sqlserver", `CREATE TABLE parent (id bigint PRIMARY KEY);`,
+		`CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`)
+
+	c.Assert(got, qt.DeepEquals, []string{"EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'parent_custom', N'OBJECT'"})
 }
 
 // serverNamedKeyPlan plans on dialect the change from the SQL schema held to the
