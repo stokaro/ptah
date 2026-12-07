@@ -181,7 +181,13 @@ func TestGenerateMigration_SQLiteAddColumnRebuildsATableOtherTablesReferTo(t *te
 	}
 }
 
-func TestGenerateMigration_SQLiteAddColumnRejectsUnsupportedTriggerSyntax(t *testing.T) {
+// TestGenerateMigration_SQLiteAddColumnRecreatesAnUpdateOfTrigger rebuilds a
+// table whose trigger names the column it watches, UPDATE OF email. The reader
+// reads that column list as part of the event, so the rollback's rebuild writes
+// the trigger as the database held it, and the trigger watches only email after
+// the rollback runs. Read without the column list, the trigger's body was the
+// whole CREATE TRIGGER statement, and the rebuild could only refuse it.
+func TestGenerateMigration_SQLiteAddColumnRecreatesAnUpdateOfTrigger(t *testing.T) {
 	c := qt.New(t)
 	ctx := context.Background()
 	tempDir := t.TempDir()
@@ -205,8 +211,20 @@ func TestGenerateMigration_SQLiteAddColumnRejectsUnsupportedTriggerSyntax(t *tes
 		MigrationName: "add_name",
 		OutputDir:     migrationsDir,
 	})
-	c.Assert(files, qt.IsNil)
-	c.Assert(err, qt.ErrorMatches, `(?s).*sqlite: rebuilding table users cannot recreate trigger trg_users_email: its body is itself a CREATE TRIGGER statement.*`)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files.Files, qt.HasLen, 1)
+	downSQL, err := os.ReadFile(files.Files[0].DownFile)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(downSQL), qt.Contains, `CREATE TRIGGER "trg_users_email" AFTER UPDATE OF email ON "users" FOR EACH ROW BEGIN SELECT NEW.email; END;`)
+
+	mig, err := migrator.NewFSMigrator(conn, os.DirFS(migrationsDir))
+	c.Assert(err, qt.IsNil)
+	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
+	c.Assert(mig.MigrateDownTo(ctx, 0), qt.IsNil)
+	var stored string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'trg_users_email'").Scan(&stored), qt.IsNil)
+	c.Assert(stored, qt.Contains, "AFTER UPDATE OF email ON")
+	c.Assert(sqliteColumnCount(c, conn, "users", "name"), qt.Equals, 0)
 }
 
 const sqliteAddColumnModel = `package models
