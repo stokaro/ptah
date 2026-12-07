@@ -622,6 +622,72 @@ func TestAnalysis_BaselineVersionsOfTheChangeCount(t *testing.T) {
 	}
 }
 
+// The Atlas counts take one change for every action an ALTER TABLE statement
+// makes to its table, however many clauses it holds, and the statement count
+// takes one per clause. Measured on PostgreSQL 17 with `migrate lint --latest
+// 1` over a base version `CREATE TABLE t (id int, c int, d int);`, and on
+// MySQL 26.10 over the same base: the community binary v1.4.1 and the pinned
+// v1.3.0 both count one change for each multi-clause row, two for two
+// statements, and two for a rename, whatever else the statement does.
+func TestAnalyzeFS_ChangeCountOfAnAlterTable(t *testing.T) {
+	const second = "0000000002_head.up.sql"
+	tests := []struct {
+		name       string
+		dialect    string
+		statements string
+		atlas      int
+		ptah       int
+	}{
+		{name: "two added columns", dialect: "postgres", statements: "ALTER TABLE t ADD COLUMN a int, ADD COLUMN b int;", atlas: 1, ptah: 2},
+		{
+			name: "two column types", dialect: "postgres",
+			statements: "ALTER TABLE t ALTER COLUMN c TYPE bigint, ALTER COLUMN d TYPE bigint;", atlas: 1, ptah: 2,
+		},
+		{
+			name: "two NOT NULL columns", dialect: "postgres",
+			statements: "ALTER TABLE t ALTER COLUMN c SET NOT NULL, ALTER id SET NOT NULL;", atlas: 1, ptah: 2,
+		},
+		{name: "two unique constraints", dialect: "postgres", statements: "ALTER TABLE t ADD UNIQUE (d), ADD UNIQUE (c);", atlas: 1, ptah: 2},
+		{
+			name: "a column and a constraint", dialect: "postgres",
+			statements: "ALTER TABLE t ADD COLUMN a int, ADD CONSTRAINT u UNIQUE (c);", atlas: 1, ptah: 2,
+		},
+		{
+			name: "four actions of one statement", dialect: "postgres",
+			statements: "ALTER TABLE t ADD COLUMN a int, ALTER COLUMN c SET DEFAULT 1, DROP COLUMN d, ADD UNIQUE (a);",
+			atlas:      1, ptah: 4,
+		},
+		{
+			name: "two statements", dialect: "postgres",
+			statements: "ALTER TABLE t ADD COLUMN a int;\nALTER TABLE t ADD COLUMN b int;", atlas: 2, ptah: 2,
+		},
+		{
+			name: "a statement of two actions and an index", dialect: "postgres",
+			statements: "ALTER TABLE t ADD COLUMN a int, ADD COLUMN b int;\nCREATE INDEX i ON t (c);",
+			atlas:      2, ptah: 3,
+		},
+		{name: "MySQL, two added columns", dialect: "mysql", statements: "ALTER TABLE t ADD COLUMN a int, ADD COLUMN b int;", atlas: 1, ptah: 2},
+		{name: "MySQL, a column and an index", dialect: "mysql", statements: "ALTER TABLE t ADD COLUMN a int, ADD INDEX i (c);", atlas: 1, ptah: 2},
+		{name: "MySQL, two modified columns", dialect: "mysql", statements: "ALTER TABLE t MODIFY c bigint, MODIFY d bigint;", atlas: 1, ptah: 2},
+		{name: "MySQL, a column and a rename", dialect: "mysql", statements: "ALTER TABLE t ADD COLUMN a int, RENAME TO r;", atlas: 2, ptah: 3},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			files := map[string]string{
+				"0000000001_base.up.sql": "CREATE TABLE t (id int, c int, d int);\n",
+				second:                   test.statements + "\n",
+			}
+			community := changeCountOf(c, files, lint.Options{Dialect: test.dialect, ChangeCount: lint.ChangeCountAtlasCommunity}, second)
+			atlas := changeCountOf(c, files, lint.Options{Dialect: test.dialect, ChangeCount: lint.ChangeCountAtlas}, second)
+			statements := changeCountOf(c, files, lint.Options{Dialect: test.dialect, ChangeCount: lint.ChangeCountStatements}, second)
+			c.Assert(community, qt.Equals, test.atlas)
+			c.Assert(atlas, qt.Equals, test.atlas)
+			c.Assert(statements, qt.Equals, test.ptah)
+		})
+	}
+}
+
 func TestAnalyzeFS_ChangeCount_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{

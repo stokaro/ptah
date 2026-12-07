@@ -2487,10 +2487,13 @@ The summary's schema-change count is recovered from Ptah's dialect-aware parse
 of the DDL, the parser the replay and planner use, and is not a count of
 statements or files. One statement can contribute zero changes (an operational
 `INSERT`/`SELECT` or a construct outside the DDL grammar), exactly one (a single
-`CREATE`), or several (a multi-action `ALTER TABLE`, or a `DROP TABLE` naming
-several tables). A table rename counts as two changes, because the old name
-stops naming an object and the new one starts, while a column rename counts as
-one, because the table it modifies stays the same object. On SQLite, a table
+`CREATE`, or an `ALTER TABLE` however many actions it holds, because they all
+change one table), or several (a `DROP TABLE` naming several tables). A table
+rename counts as two changes, because the old name stops naming an object and
+the new one starts, while a column rename counts as one, because the table it
+modifies stays the same object. An `ALTER TABLE` that renames its table and
+adds a column counts two as well: the column is part of the table the new name
+brings in. On SQLite, a table
 replacement through a `new_<table>` copy counts as one change, as the community
 binary's SQLite analyzer counts it.
 
