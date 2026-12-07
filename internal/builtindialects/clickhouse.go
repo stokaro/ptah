@@ -316,7 +316,9 @@ func clickHouse() descriptor.Dialect {
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
 			// Measured on ClickHouse 26.11: after USE other, CREATE VIEW t
 			// creates other.t, and a database is the model's schema.
-			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true},
+			// ClickHouse 26.11 takes CREATE VIEW IF NOT EXISTS, and skips it
+			// over a table or a materialized view.
+			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

@@ -15,8 +15,9 @@
 // or a materialized view that declares an owner, and for one that carries
 // PostgreSQL options:
 // [ptah.run/core/ast.CreateViewNode.Options] and
-// [ptah.run/core/ast.CreateMaterializedViewNode.Options], and the refusal of
-// WITH LOCAL CHECK OPTION by the renderers whose target has no level.
+// [ptah.run/core/ast.CreateMaterializedViewNode.Options], the refusal of
+// WITH LOCAL CHECK OPTION by the renderers whose target has no level, and the
+// refusal of a view's IF NOT EXISTS by every renderer.
 package viewrefusal
 
 import (
@@ -69,6 +70,21 @@ func Owner(dialect, kind, name, owner string) error {
 	return fmt.Errorf(
 		"%w: %s: %s %s declares owner %q, and Ptah does not manage the owner of a %s on this target",
 		ptaherr.ErrUnsupportedFeature, dialect, kind, name, owner, kind)
+}
+
+// IfNotExists reports a view that asks for IF NOT EXISTS, wrapping
+// [ptaherr.ErrUnsupportedFeature], or nil when it does not ask for it.
+//
+// Only the parser sets the guard, from a schema file the reader converts to a
+// model, and a node built from a model carries none. A plan creates a view
+// where it knows none exists; writing the statement without the guard would
+// fail where the node asked for a skip.
+func IfNotExists(dialect string, view *ast.CreateViewNode) error {
+	if !view.IfNotExists {
+		return nil
+	}
+	return fmt.Errorf("%w: %s: view %s asks for IF NOT EXISTS, which a plan does not write",
+		ptaherr.ErrUnsupportedFeature, dialect, view.Name)
 }
 
 // LocalCheck reports a view that asks for WITH LOCAL CHECK OPTION on a target

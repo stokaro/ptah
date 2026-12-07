@@ -1075,8 +1075,8 @@ a database built from the file and the file itself compare equal:
   last definition counts, and a comment on the first one stays.
 
 On other engines the reader skips a `CREATE TABLE`, `CREATE SEQUENCE`,
-`CREATE MATERIALIZED VIEW` or `CREATE INDEX ... IF NOT EXISTS` whose name the
-file already declares, as the server skips it. A table or a sequence of the
+`CREATE VIEW`, `CREATE MATERIALIZED VIEW` or `CREATE INDEX ... IF NOT EXISTS`
+whose name the file already declares, as the server skips it. A table or a sequence of the
 statement's own kind holds the name, and so does any object of a kind that
 shares the tables' namespace, listed below: on MySQL a `CREATE TABLE IF NOT
 EXISTS t` after a view `t` is skipped, as the server skips it with Note 1050. An
@@ -1126,10 +1126,19 @@ Two names are one name where the server compares them as one:
 - ClickHouse and CockroachDB keep `t` and `T` apart.
 
 SQLite keeps indexes apart from tables and views for `IF NOT EXISTS`: a guarded
-index is skipped over an index of its name, and a guarded table over a table or
-a view. A guarded table named like an index, or a guarded index named like a
-table or a view, is refused, as SQLite refuses it with `there is already an
-index named i1`.
+index is skipped over an index of its name, and a guarded table or view over a
+table or a view. A guarded table or view named like an index, or a guarded
+index named like a table or a view, is refused, as SQLite refuses it with
+`there is already an index named i1`.
+
+`CREATE VIEW IF NOT EXISTS` is read on SQLite, MySQL, MariaDB, ClickHouse,
+Oracle and CockroachDB. MySQL 8.4 refuses the guard, and MySQL 9.7 and later
+take it. The view the guard skips never reaches the schema, so no plan writes
+the guard. PostgreSQL, YugabyteDB and SQL Server refuse the guard, and so does
+the reader there. With `OR REPLACE` it is refused on every engine, as every
+server refuses it. CockroachDB skips a guarded view or materialized view only
+over a view or a materialized view of its name, and refuses it over a table
+or a sequence with `"t" is not a view`; the reader refuses the file there.
 
 A `CREATE OR REPLACE VIEW` replaces a view of its name and is refused over a
 table or a sequence, as these servers refuse it. ClickHouse replaces a table

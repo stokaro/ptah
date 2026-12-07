@@ -573,6 +573,11 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// ViewIfNotExists reports that CREATE VIEW takes IF NOT EXISTS, which
+	// skips the statement where an object holds the name. Without it the
+	// guard is refused by name, as the server refuses it. OR REPLACE with IF
+	// NOT EXISTS is refused either way.
+	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
 	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
 	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
 	// does. The engine is then read with its arguments, and an empty list as

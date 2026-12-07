@@ -1745,6 +1745,12 @@ type CreateViewNode struct {
 	// the way its target spells them, so the SQL differs while the outcome
 	// does not.
 	Replace bool
+	// IfNotExists is the IF NOT EXISTS of a CREATE VIEW the parser read: the
+	// server skips the statement when an object already holds the name. A
+	// plan creates a view only where it knows none exists, so the built-in
+	// renderers write no such guard and refuse a node that sets it, rather
+	// than write a statement without it.
+	IfNotExists bool
 	// WithCheck asks for the WITH CHECK OPTION clause. A target without the
 	// clause refuses the node rather than rendering a view that silently does
 	// not check.

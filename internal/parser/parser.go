@@ -737,6 +737,26 @@ func (p *Parser) parseOptionalIfNotExists() (bool, error) {
 	return true, nil
 }
 
+// parseCreateViewIfNotExists reads the IF NOT EXISTS after CREATE VIEW where
+// the dialect's server takes it ([descriptor.StatementGrammar.ViewIfNotExists])
+// and refuses it by name where the server refuses it: PostgreSQL 18.7 and
+// YugabyteDB 2026.1 answer a syntax error at NOT, SQL Server 2025 Msg 156. A
+// view named if is read as a name. [replacingView] refuses the guard after OR
+// REPLACE.
+func (p *Parser) parseCreateViewIfNotExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") || !p.nextIsWord("NOT") {
+		return false, nil
+	}
+	if p.dialect != "" && !p.target.grammar.Statements.ViewIfNotExists {
+		return false, ptaherr.At(p.current.Start, fmt.Errorf("CREATE VIEW IF NOT EXISTS: %s takes no IF NOT EXISTS on CREATE VIEW", p.dialect))
+	}
+	if _, err := p.parseOptionalIfNotExists(); err != nil {
+		return false, err
+	}
+	p.skipWhitespace()
+	return true, nil
+}
+
 func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, error) {
 	if err := p.expect(lexer.TokenIdentifier, "OR"); err != nil {
 		return nil, err
@@ -768,14 +788,12 @@ func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, er
 		}
 	}
 	if p.current.MatchIdentifierValue("VIEW") {
-		return p.parseCreateOrReplaceView()
+		view, err := p.parseCreateView()
+		return replacingView(view, err, statementStart)
 	}
 	if p.current.MatchIdentifierValue("SQL") {
 		view, err := p.parseCreateSQLSecurityView()
-		if err != nil {
-			return nil, err
-		}
-		return view.SetReplace(), nil
+		return replacingView(view, err, statementStart)
 	}
 	if p.current.MatchIdentifierValue("FUNCTION") {
 		return replacingRoutine(p.parseCreateRoutine("FUNCTION", statementStart))
@@ -1230,13 +1248,19 @@ func (p *Parser) parseCreateView() (*ast.CreateViewNode, error) {
 	return p.parseCreateViewNode()
 }
 
-func (p *Parser) parseCreateOrReplaceView() (*ast.CreateViewNode, error) {
-	view, err := p.parseCreateViewNode()
+// replacingView marks a view read after CREATE OR REPLACE as a replacement.
+// One that also asks for IF NOT EXISTS is refused, as every server measured
+// refuses it: MariaDB 12.3.4 answers ERROR 1221, Oracle Free 23.26 ORA-11541,
+// and MySQL 26.10, ClickHouse 26.11 and CockroachDB 26.4 a syntax error.
+func replacingView(view *ast.CreateViewNode, err error, statementStart int) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	view.SetReplace()
-	return view, nil
+	if view.IfNotExists {
+		return nil, ptaherr.At(statementStart, fmt.Errorf(
+			"CREATE OR REPLACE VIEW IF NOT EXISTS: the server refuses OR REPLACE with IF NOT EXISTS"))
+	}
+	return view.SetReplace(), nil
 }
 
 // parseCreateSQLSecurityView reads the MySQL-family modifier before VIEW and
@@ -2270,6 +2294,10 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 	p.skipWhitespace()
 
+	ifNotExists, err := p.parseCreateViewIfNotExists()
+	if err != nil {
+		return nil, err
+	}
 	viewName, err := p.parseTableName("view name")
 	if err != nil {
 		return nil, err
@@ -2325,6 +2353,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 
 	view := ast.NewCreateView(viewName).SetBody(body).SetWithCheck(check != viewCheckNone)
+	view.IfNotExists = ifNotExists
 	view.LocalCheck = check == viewCheckLocal
 	view.Options = options
 	view.Security = security
