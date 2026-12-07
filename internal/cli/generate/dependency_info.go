@@ -44,19 +44,23 @@ func getDependencyInfo(r *schemamodel.Database) string {
 	info.WriteString("Table Dependencies:\n")
 	info.WriteString("==================\n")
 
+	// Dependencies is keyed by the qualified name, so a table declared in a
+	// schema is looked up, and printed, as schema.table; a lookup by the bare
+	// name finds nothing for it and reports a dependent table as a root.
 	for _, table := range r.Tables {
-		deps := r.Dependencies[table.Name]
+		name := table.QualifiedName()
+		deps := r.Dependencies[name]
 		if len(deps) == 0 {
-			fmt.Fprintf(&info, "%s: (no dependencies)\n", table.Name)
+			fmt.Fprintf(&info, "%s: (no dependencies)\n", name)
 		} else {
-			fmt.Fprintf(&info, "%s: depends on %v\n", table.Name, deps)
+			fmt.Fprintf(&info, "%s: depends on %v\n", name, deps)
 		}
 	}
 
 	info.WriteString("\nTable Creation Order:\n")
 	info.WriteString("====================\n")
 	for i, table := range r.Tables {
-		fmt.Fprintf(&info, "%d. %s\n", i+1, table.Name)
+		fmt.Fprintf(&info, "%d. %s\n", i+1, table.QualifiedName())
 	}
 
 	return info.String()
