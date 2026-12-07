@@ -1384,8 +1384,10 @@ CREATE TABLE "pets" (
   declares; leave it out of the schema file
   ```
 
-  `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view or a SQLite
-  trigger temporary. So does a schema the server keeps temporary objects in:
+  `CREATE TEMP` and `CREATE TEMPORARY` make a table, a view, a sequence or a
+  SQLite trigger temporary. So do `GLOBAL` or `LOCAL` in front of them on
+  PostgreSQL, YugabyteDB and CockroachDB, and `PRIVATE TEMPORARY` on Oracle.
+  So does a schema the server keeps temporary objects in:
   `temp` on SQLite, written in any case, quoted or not, and on PostgreSQL,
   YugabyteDB and CockroachDB `pg_temp` and the schema the server gives one
   session, such as `pg_temp_3`. On ClickHouse it is the database
@@ -1403,6 +1405,16 @@ CREATE TABLE "pets" (
   schema.sql:1:1: CREATE TABLE temp.t, in the temporary schema temp: a
   temporary table belongs to the session that creates it, and the server keeps
   it apart from the schema a file declares; leave it out of the schema file
+  ```
+
+  Oracle's `CREATE GLOBAL TEMPORARY TABLE` is refused by name too. Oracle
+  keeps the definition of such a table in the schema and only its rows in a
+  session, and Ptah does not model such a table:
+
+  ```text
+  schema.sql:1:25: CREATE GLOBAL TEMPORARY TABLE is unsupported: oracle keeps
+  the definition of a global temporary table in the schema and its rows in
+  each session, and Ptah does not model such a table
   ```
 
 - A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,

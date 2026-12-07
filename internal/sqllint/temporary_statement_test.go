@@ -44,6 +44,20 @@ func TestLintSource_TemporaryObjectIsUnsupportedStatement(t *testing.T) {
 				"a temporary table belongs to the session that creates it, and the server keeps it apart from the schema " +
 				"a file declares; leave it out of the schema file",
 		},
+		{
+			name: "PostgreSQL GLOBAL TEMP SEQUENCE", dialect: "postgres",
+			sql: "CREATE GLOBAL TEMP SEQUENCE s;",
+			want: "the SQL parser does not read this statement, which a server may still accept: CREATE GLOBAL TEMP SEQUENCE: " +
+				"a temporary sequence belongs to the session that creates it, and the server keeps it apart from the schema " +
+				"a file declares; leave it out of the schema file",
+		},
+		{
+			name: "Oracle GLOBAL TEMPORARY TABLE", dialect: "oracle",
+			sql: "CREATE GLOBAL TEMPORARY TABLE gtt (a NUMBER PRIMARY KEY) ON COMMIT PRESERVE ROWS;",
+			want: "the SQL parser does not read this statement, which a server may still accept: CREATE GLOBAL TEMPORARY TABLE " +
+				"is unsupported: oracle keeps the definition of a global temporary table in the schema and its rows in each " +
+				"session, and Ptah does not model such a table",
+		},
 	}
 
 	for _, row := range rows {

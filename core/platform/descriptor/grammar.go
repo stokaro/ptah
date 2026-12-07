@@ -602,6 +602,13 @@ type StatementGrammar struct {
 	// guard is refused by name, as the server refuses it. OR REPLACE with IF
 	// NOT EXISTS is refused either way.
 	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
+	// PersistentGlobalTemporaryTables reports that CREATE GLOBAL TEMPORARY
+	// TABLE creates a table whose definition is a schema object and whose
+	// rows alone belong to a session, as Oracle's does. Ptah does not model
+	// such a table, so the statement is refused by name. Without it GLOBAL
+	// TEMPORARY makes the whole table temporary, as PostgreSQL reads it, and
+	// the statement is refused as any temporary table is.
+	PersistentGlobalTemporaryTables bool `json:"persistent_global_temporary_tables,omitempty"`
 	// TriggerIfNotExists reports that CREATE TRIGGER takes IF NOT EXISTS,
 	// which skips the statement where a trigger holds the name. Without it the
 	// guard is refused by name, as the server refuses it.
