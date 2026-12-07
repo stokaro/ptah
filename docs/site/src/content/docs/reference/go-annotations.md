@@ -94,6 +94,15 @@ Each directive attaches to one of three places in Go source:
   `table` must be declared in the same file; a file-scoped RLS comment naming
   a table from another file is silently ignored.
 
+A blank line between a comment and the field below it detaches the comment, and
+so does writing it after a field on the field's line, inside a struct nested in
+a field, or after the struct's closing brace. Every other directive in such a
+comment fails parsing with
+`annotation directive "//<directive>" at <file>:<line> is in a comment inside struct <name>, where no field owns it ...; write it ...`,
+or `... in a comment outside any struct ...` when the comment is outside a
+struct. Read nowhere, an index or a trigger written there would be missing from
+the model, and a plan would drop the one the database holds.
+
 ```go
 //ptah:schema:table name="users"
 //ptah:schema:constraint name="users_email_check" type="CHECK" check="email <> ''"
