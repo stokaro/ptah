@@ -57,10 +57,13 @@ space-separated `key="value"` attributes.
   attribute; write one of them`.
 - An unknown attribute fails parsing with
   `unknown annotation attribute "<name>" on //<directive>`.
-- An unknown directive, a `//ptah:` comment on a struct or a field that names
-  no directive of Ptah or of a selected provider, fails parsing with
+- An unknown directive, a `//ptah:` comment that names no directive of Ptah
+  or of a selected provider, fails parsing with
   `unknown annotation directive "//<name>" on <struct or field> at <file>:<line>`.
-  A misspelled `//ptah:schema:colum` would otherwise leave its column out.
+  A misspelled `//ptah:schema:colum` would otherwise leave its column out. In
+  a comment no struct and no field owns, such as one below a struct, the
+  message says `in a comment outside any struct` or `in a comment inside
+  struct <name> that no field owns` in place of `on <struct or field>`.
 - Directives marked "Platform overrides: yes" also accept
   `platform.<dialect>.<attribute>="..."` pairs that override the base
   attribute for one dialect, for example

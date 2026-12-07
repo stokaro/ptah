@@ -319,7 +319,7 @@ func testDynamicBasicEvolution(ctx context.Context, conn *dbschema.DatabaseConne
 		{"006-field-drop", "Drop unused fields: active field from users"},
 		{"007-index-add", "Add new indexes: compound index on name+email, index on description"},
 		{"008-index-remove", "Remove old indexes: idx_users_email (replaced by compound)"},
-		{"009-add-constraints", "Add constraints: check constraint on user_age, foreign key constraint"},
+		{"009-add-constraints", "Add constraints: check constraint on user_age"},
 		{"010-drop-constraints", "Drop constraints: remove check constraint on user_age"},
 		{"011-add-entity", "Add new entity: categories table"},
 		{"012-drop-entity", "Drop entity: remove products table"},

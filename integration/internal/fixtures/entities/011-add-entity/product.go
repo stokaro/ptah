@@ -34,7 +34,3 @@ type Product struct {
 	//ptah:schema:field name="updated_at" type="TIMESTAMP" not_null="true" default_expr="CURRENT_TIMESTAMP"
 	UpdatedAt time.Time
 }
-
-//ptah:schema:check_constraint table="products" name="chk_products_price_positive" condition="price > 0"
-//ptah:schema:check_constraint table="products" name="chk_products_stock_non_negative" condition="stock_quantity >= 0"
-//ptah:schema:foreign_key table="products" name="fk_products_category_id" columns="category_id" ref_table="categories" ref_columns="id" on_delete="SET NULL"
