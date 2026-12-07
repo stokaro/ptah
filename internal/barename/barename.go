@@ -11,6 +11,7 @@
 package barename
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -60,13 +61,31 @@ func SortedKeywords(keywords []string) []string {
 // identifier, an ASCII letter or underscore followed by ASCII letters, digits,
 // underscores and the characters r.Extra lists, that starts with a letter
 // where r.LetterFirst says so and is none of r.Keywords. The empty name is
-// not bare.
+// not bare. It allocates nothing: a comparison asks it for every name it
+// keys.
 func (r Rules) Bare(name string) bool {
 	if !plain(name, r.Extra) || (r.LetterFirst && name[0] == '_') {
 		return false
 	}
-	_, keyword := slices.BinarySearch(r.Keywords, strings.ToUpper(name))
+	_, keyword := slices.BinarySearchFunc(r.Keywords, name, compareUpper)
 	return !keyword
+}
+
+// compareUpper compares keyword with name in upper case, byte by byte. For
+// the plain ASCII name [Rules.Bare] has checked it answers what
+// strings.Compare(keyword, strings.ToUpper(name)) answers, without the
+// upper-case copy.
+func compareUpper(keyword, name string) int {
+	for index := 0; index < len(keyword) && index < len(name); index++ {
+		char := name[index]
+		if char >= 'a' && char <= 'z' {
+			char -= 'a' - 'A'
+		}
+		if keyword[index] != char {
+			return cmp.Compare(keyword[index], char)
+		}
+	}
+	return cmp.Compare(len(keyword), len(name))
 }
 
 func plain(name, extra string) bool {

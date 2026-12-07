@@ -77,7 +77,9 @@ func Outside(database schemamodel.Database, dialect, reference string) (schema s
 
 // SchemaKey is the key two spellings of one schema share under semantics:
 // on Oracle crm, CRM and "CRM" share one, and "crm" has its own, since Oracle
-// stores an unquoted name in upper case.
+// stores an unquoted name in upper case. A name Ptah never writes bare, such
+// as the keyword audit, is written quoted as it is spelled, so audit and
+// "audit" share one and AUDIT has its own.
 func SchemaKey(semantics identifier.Semantics, spelled string) string {
 	return semantics.TableIdentityKey(strings.TrimSpace(spelled))
 }
