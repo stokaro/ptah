@@ -209,6 +209,64 @@ func QualifiedRoutineCalls(body, dialect, database string, routine func(name str
 	return strings.TrimPrefix(qualify(statement, tokens, calls, sqlident.Quote(dialect, database)+"."), head)
 }
 
+// QualifiedPathNames writes qualifier and a dot in front of each function an
+// expression calls by a name of one part for which function reports true,
+// and in front of each type it casts to by a name of one part for which
+// typ reports true: the type after ::, and the type after AS in CAST(... AS
+// type). Each callback receives the name as the expression writes it, quotes
+// included. A name inside a string or a comment, or written with a schema,
+// is kept, and an empty qualifier keeps the whole expression.
+//
+// PostgreSQL binds the functions and the types of a column default, a check
+// and an index expression when it creates them, along the session's search
+// path, and keeps them rather than their names; the caller says which names
+// the path's schema holds.
+func QualifiedPathNames(expression, dialect, qualifier string, function, typ func(written string) bool) string {
+	if qualifier == "" {
+		return expression
+	}
+	tokens := sqlreach.SignificantTokens(expression, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	inCast := innermostCast(tokens)
+	var positions []int
+	for i, token := range tokens {
+		castType, call := pathNameUse(tokens, i, inCast[i])
+		if castType && typ != nil && typ(token.Value) || call && function != nil && function(token.Value) {
+			positions = append(positions, i)
+		}
+	}
+	return qualify(expression, tokens, positions, qualifier+".")
+}
+
+// pathNameUse is how an expression uses a name of one part at tokens[i]: as
+// the type of a cast, after :: or after AS inside a CAST call, which inCast
+// says it is in, or as the function a call names.
+func pathNameUse(tokens []lexer.Token, i int, inCast bool) (castType, call bool) {
+	if !isSchemaNameToken(tokens[i]) || (i > 0 && tokens[i-1].MatchOperatorValue(".")) || followedBy(tokens, i, ".") {
+		return false, false
+	}
+	castType = i > 1 && tokens[i-1].MatchOperatorValue(":") && tokens[i-2].MatchOperatorValue(":") ||
+		i > 0 && sqlreach.IsKeyword(tokens[i-1], "AS") && inCast
+	call = !castType && followedBy(tokens, i, "(") && (i == 0 || !namesNoCall(tokens[i-1]))
+	return castType, call
+}
+
+// innermostCast reports for each token whether the innermost parenthesis open
+// at it is the one a CAST or a TRY_CAST call opens.
+func innermostCast(tokens []lexer.Token) []bool {
+	inCast := make([]bool, len(tokens))
+	var open []bool
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			open = append(open, i > 0 && (sqlreach.IsKeyword(tokens[i-1], "CAST") || sqlreach.IsKeyword(tokens[i-1], "TRY_CAST")))
+		case token.MatchOperatorValue(")"):
+			open = open[:max(len(open)-1, 0)]
+		}
+		inCast[i] = len(open) > 0 && open[len(open)-1]
+	}
+	return inCast
+}
+
 // namesNoCall reports whether a name followed by a parenthesis is something
 // other than a call when before is the token in front of it: a name after a
 // dot is qualified already, and a name after AS or after the parenthesis that

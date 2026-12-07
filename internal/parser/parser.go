@@ -149,6 +149,10 @@ type Parser struct {
 	// cannot follow, naming the statement that made it; see
 	// [Parser.inUsedDatabase].
 	unfollowed error
+	// pathObjects holds the enums and the functions the document declared in
+	// a schema, which an expression or a column type after a SET search_path
+	// may name by one part; see [Parser.expressionOnPath].
+	pathObjects map[pathObject]bool
 	// switchedDatabase is the database a USE selected before the document
 	// declared anything, on a dialect whose USE switches the database the
 	// schema is in; declaredObject reports that the document declared an
@@ -592,14 +596,14 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 
 func (p *Parser) parseCreateRoutine(target string, statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return p.routineInUsedDatabase(syntax.Create(routineCursor{p}, target, statementStart))
+		return p.declareFunction(p.routineInUsedDatabase(syntax.Create(routineCursor{p}, target, statementStart)))
 	}
 	return p.parseRoutineBestEffort(target, statementStart)
 }
 
 func (p *Parser) parseCreateDefinerRoutine(statementStart int) (ast.Node, error) {
 	if syntax := p.routineServices().Syntax; syntax != nil {
-		return p.routineInUsedDatabase(syntax.Definer(routineCursor{p}, statementStart))
+		return p.declareFunction(p.routineInUsedDatabase(syntax.Definer(routineCursor{p}, statementStart)))
 	}
 	return p.parseCreateDefinerRoutineBestEffort(statementStart)
 }
@@ -1940,6 +1944,7 @@ func (p *Parser) parseTriggerExecuteClause(trigger *ast.CreateTriggerNode) (ast.
 	if err != nil {
 		return nil, err
 	}
+	functionName = strings.TrimSuffix(p.expressionOnPath(functionName+"()"), "()")
 	p.skipWhitespace()
 	if !p.current.MatchOperatorValue("(") {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '(' after trigger function name"))
@@ -2981,7 +2986,7 @@ func (p *Parser) handleColumnCheck(table *ast.CreateTableNode, column *ast.Colum
 	position := p.current.Start
 	p.advance()
 	p.skipWhitespace()
-	checkExpr, err := p.parseCheckExpression()
+	checkExpr, err := p.parseCheckExpressionOnPath()
 	if err != nil {
 		return fmt.Errorf("expected check expression: %w", err)
 	}
@@ -3146,7 +3151,7 @@ func (p *Parser) handleAs(column *ast.ColumnNode) error {
 		generatedKind = "VIRTUAL"
 	}
 
-	column.SetGenerated(expr.String(), generatedKind)
+	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
 	return nil
 }
 
@@ -3221,7 +3226,7 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 		}
 	}
 
-	column.SetGenerated(expr.String(), generatedKind)
+	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
 
 	return nil
 }
@@ -3847,6 +3852,7 @@ func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, colu
 	if err != nil {
 		return nil, fmt.Errorf("expected column type: %w", err)
 	}
+	columnType = p.columnTypeOnPath(columnType)
 
 	column := ast.NewColumn(columnName, columnType)
 	// Added before its constraints are read, so the table body records the
@@ -4567,13 +4573,17 @@ func (p *Parser) handleNumber() (*ast.DefaultValue, error) {
 
 // parseDefaultValue parses a default value (literal or function call), with
 // the sequence each nextval, currval and setval names by a string of one name
-// part resolved along the search path; see [Parser.sequencesOnPath].
+// part resolved along the search path ([Parser.sequencesOnPath]), and the
+// functions it calls and the types it casts to read along the path
+// ([Parser.expressionOnPath]). A literal keeps its casts in Value, as
+// `'x'::mood`, so the casts there are read too.
 func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 	value, err := p.parseDefaultValueAsWritten()
 	if err != nil || value == nil {
 		return value, err
 	}
-	value.Expression = p.sequencesOnPath(value.Expression)
+	value.Expression = p.expressionOnPath(p.sequencesOnPath(value.Expression))
+	value.Value = p.expressionOnPath(value.Value)
 	return value, nil
 }
 
@@ -6405,7 +6415,7 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 		constraint.Expression = expr
 		return nil
 	}
-	expr, err := p.parseCheckExpression()
+	expr, err := p.parseCheckExpressionOnPath()
 	if err != nil {
 		return err
 	}
@@ -8548,12 +8558,15 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		}
 	}
 
+	for i := range columns {
+		columns[i] = p.expressionOnPath(columns[i])
+	}
 	index := ast.NewIndex(indexName, tableName, columns...)
 	index.Type = indexType
 	index.IncludeColumns = includeColumns
 	index.NullsDistinct = nullsDistinct
 	index.StorageParams = storageParams
-	index.Condition = condition
+	index.Condition = p.expressionOnPath(condition)
 	index.Concurrently = concurrently
 	index.IfNotExists = ifNotExists
 	index.Only = only
@@ -8828,6 +8841,7 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "ENUM") {
 		p.advance()
 		p.skipWhitespace()
+		p.declarePathObject(pathType, typeName)
 		return p.parseEnumTypeBody(typeName)
 	}
 	if p.current.MatchOperatorValue("(") {

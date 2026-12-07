@@ -1,6 +1,7 @@
 package sqlqualifier_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,7 +167,7 @@ func TestQualifiedRoutineBodyWhere_HappyPath(t *testing.T) {
 			body: "INSERT INTO t2 VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2",
 			want: `INSERT INTO "app".t2 VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2`,
 		},
-		{name: "a locking read", body: "SELECT id FROM t2 FOR UPDATE", want: `SELECT id FROM "app".t2 FOR UPDATE`},
+		{name: "a locking read", body: "SELECT id FROM t2 FOR UPDATE OF t2", want: `SELECT id FROM "app".t2 FOR UPDATE OF t2`},
 		{name: "a table of another schema", body: "INSERT INTO other.t2 VALUES (3)", want: "INSERT INTO other.t2 VALUES (3)"},
 		{name: "a catalog relation", body: "SELECT count(*) FROM pg_class", want: "SELECT count(*) FROM pg_class"},
 	}
@@ -197,3 +198,46 @@ func TestBareRoutineRelations_HappyPath(t *testing.T) {
 
 // notCatalog leaves a pg_ relation to the server, as the parser does.
 func notCatalog(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
+
+// TestQualifiedPathNames_HappyPath pins the calls and the casts an
+// expression writes by a name of one part that the path's schema holds, and
+// the names that stay as written. Measured on PostgreSQL 19: after SET
+// search_path TO app, a default 'x'::mood and a default f() are kept as
+// 'x'::app.mood and app.f().
+func TestQualifiedPathNames_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		expression string
+		want       string
+	}{
+		{name: "a call", expression: "f(1) + 1", want: "app.f(1) + 1"},
+		{name: "a cast", expression: "'x'::mood", want: "'x'::app.mood"},
+		{name: "a cast to an array", expression: "'{x}'::mood[]", want: "'{x}'::app.mood[]"},
+		{name: "a CAST call", expression: "CAST('x' AS mood)", want: "CAST('x' AS app.mood)"},
+		{name: "a quoted type", expression: `'x'::"Mood"`, want: `'x'::app."Mood"`},
+		{name: "a call inside a cast", expression: "CAST(f(1) AS int)", want: "CAST(app.f(1) AS int)"},
+		{name: "a built-in call and cast", expression: "lower(name)::text", want: "lower(name)::text"},
+		{name: "a qualified call", expression: "other.f(1)", want: "other.f(1)"},
+		{name: "a name in a string", expression: "'f(1)::mood'", want: "'f(1)::mood'"},
+		{name: "an alias after AS outside a cast", expression: "(SELECT 1 AS mood)", want: "(SELECT 1 AS mood)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := sqlqualifier.QualifiedPathNames(test.expression, "postgres", "app", isWritten("f"), isWritten("mood", `"Mood"`))
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestQualifiedPathNames_KeepsAnExpressionWithNoQualifier pins that an empty
+// qualifier keeps the expression as declared.
+func TestQualifiedPathNames_KeepsAnExpressionWithNoQualifier(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(sqlqualifier.QualifiedPathNames("f(1)", "postgres", "", isWritten("f"), nil), qt.Equals, "f(1)")
+}
+
+// isWritten reports the names written as one of names.
+func isWritten(names ...string) func(string) bool {
+	return func(written string) bool { return slices.Contains(names, written) }
+}

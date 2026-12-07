@@ -763,7 +763,21 @@ reader follows the path for these names of one part:
   stays as written, because `pg_catalog` comes first on every path;
 - the sequence a default names in a string, such as
   `nextval('orders_id_seq'::regclass)`, which PostgreSQL also binds when it
-  creates the default.
+  creates the default;
+- the table of `CREATE POLICY`, of `COMMENT ON POLICY` and of
+  `ALTER TABLE ... ROW LEVEL SECURITY`, the tables of `CREATE PUBLICATION` and
+  `ALTER PUBLICATION`, and the name `CREATE DOMAIN` or `CREATE TYPE` gives a
+  domain, a composite type or a range type;
+- a function the file declares in the path's schema, where a column default,
+  a check, an index, a trigger or a view calls it by one part, and an enum the
+  file declares there, where a column type or a cast names it by one part.
+  PostgreSQL binds both when it creates the object that names them:
+  `DEFAULT 'x'::mood` after `SET search_path TO app` is read as
+  `DEFAULT 'x'::app.mood`. A built-in function or type, and any name the file
+  does not declare in that schema, stays as written. A function the file
+  declares with a built-in function's name and argument types is read with
+  the path's schema, where PostgreSQL binds the built-in
+  (stokaro/ptah#7165).
 
 On PostgreSQL and YugabyteDB, a `LANGUAGE sql` function or procedure body
 that reads or writes a relation of one name part after a path that names a
@@ -779,11 +793,13 @@ front of each name. The reader does the same: after `SET search_path TO app`,
 `INSERT INTO t2 VALUES (3)` in a procedure body is read as
 `INSERT INTO "app".t2 VALUES (3)`.
 
-These names stay as written after a path: the table of `CREATE POLICY` and of
-`ALTER TABLE ... ROW LEVEL SECURITY`, the tables of `CREATE PUBLICATION`, the
-name of `CREATE DOMAIN`, the schema of `CREATE EXTENSION` without
-`WITH SCHEMA`, a column type or a cast that names a type, the function a
-trigger calls, and the function a view calls. Write them with their schema.
+`CREATE EXTENSION` without `WITH SCHEMA` does not follow the path: the
+extension is created in the schema the plan's session creates in. The reader
+does not know which types and functions an extension creates, so it cannot
+write the path's schema in front of a name that uses one, and those names are
+found where the extension is. Write `WITH SCHEMA app` to put an extension in
+`app`, and qualify the names that use it
+(stokaro/ptah#7164).
 
 The reader reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
 `RESET search_path`, `RESET ALL`, and

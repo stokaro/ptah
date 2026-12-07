@@ -56,7 +56,7 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 		{
 			name:      "an enum type",
 			document:  "SET search_path TO a;\nCREATE TYPE mood AS ENUM ('x');\nCREATE TABLE t (m mood);\n",
-			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m mood);\n",
+			qualified: "CREATE TYPE a.mood AS ENUM ('x');\nCREATE TABLE a.t (m a.mood);\n",
 		},
 		{
 			name: "grants on a table, a sequence and a routine, and on the schema",

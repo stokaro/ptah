@@ -6,8 +6,10 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlqualifier"
 )
@@ -173,6 +175,7 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
 		return body, nil
 	}
+	body = p.expressionOnPath(body)
 	onPath := func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
 	if !slices.ContainsFunc(sqlqualifier.BareRelations(body, p.dialect), onPath) {
 		return body, nil
@@ -184,6 +187,101 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 		return body, nil
 	}
 	return sqlqualifier.QualifiedViewBodyWhere(body, p.dialect, sqlident.StoredName(p.dialect, p.usedDatabase), onPath), nil
+}
+
+// pathObject is an enum or a function the document declared, by the
+// schema and the name the server stores.
+type pathObject struct{ kind, schema, name string }
+
+// The kinds of a pathObject.
+const (
+	pathType     = "type"
+	pathFunction = "function"
+)
+
+// declarePathObject records the enum or the function written, a name the
+// parser has resolved, when it names a schema.
+func (p *Parser) declarePathObject(kind, written string) {
+	parts := sqlident.SplitQualified(strings.TrimSpace(written))
+	if len(parts) != 2 {
+		return
+	}
+	if p.pathObjects == nil {
+		p.pathObjects = make(map[pathObject]bool)
+	}
+	p.pathObjects[pathObject{kind, p.pathName(parts[0]), p.pathName(parts[1])}] = true
+}
+
+// declareFunction records the function a CREATE FUNCTION declares; see
+// [Parser.declarePathObject].
+func (p *Parser) declareFunction(node ast.Node, err error) (ast.Node, error) {
+	if function, ok := node.(*ast.CreateFunctionNode); ok && err == nil && !function.IsProcedure() {
+		p.declarePathObject(pathFunction, function.Name)
+	}
+	return node, err
+}
+
+// pathName is the name the server stores for a name part written as
+// written: a quoted part without its quotes, and a bare part folded to lower
+// case where the target folds it so
+// ([descriptor.Comparison.QuotedNamesKeepCase]).
+func (p *Parser) pathName(written string) string {
+	if unquoted := sqlident.UnquoteDoubleQuoted(written); unquoted != written || !p.target.quotedNamesKeepCase {
+		return unquoted
+	}
+	return identifier.FoldLower.Apply(written)
+}
+
+// expressionOnPath writes the schema a SET search_path selected in front of
+// each function an expression calls, and each type it casts to, by a name of
+// one part, where the document declared that function or that enum in the
+// schema. PostgreSQL binds both when it creates the default, the check, the
+// index or the view that holds the expression, and keeps them rather than
+// their names; the plan creates it in a session that set no path. Every
+// other name stays as written: a built-in function or type is found in
+// pg_catalog in both sessions, and nothing in the text tells a function the
+// document does not declare from a built-in one. A type name that is a
+// built-in type's stays as written too, because pg_catalog comes first on the
+// path. A function the document declares with a built-in function's name and
+// argument types is qualified, where the server binds the built-in; telling
+// them apart needs pg_catalog's signatures (stokaro/ptah#7165).
+//
+// Measured on PostgreSQL 19 with psql, and with SHOW CREATE TABLE on
+// CockroachDB v26.4.2 and pg_get_expr on YugabyteDB 2026.1.2.0: after `SET
+// search_path TO app`, a column type mood, a default `'x'::mood`, a default
+// `f(1)`, a check, an index and a view that call f keep app.mood and app.f.
+// Created as written in a session with the default path, the column type
+// fails with 42704 and the default with 42883.
+func (p *Parser) expressionOnPath(expression string) string {
+	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" || len(p.pathObjects) == 0 {
+		return expression
+	}
+	schema := p.pathName(p.usedDatabase)
+	declared := func(kind string) func(string) bool {
+		return func(written string) bool {
+			if kind == pathType && schemaprep.NamesBuiltInType(p.dialect, written) {
+				return false
+			}
+			return p.pathObjects[pathObject{kind, schema, p.pathName(written)}]
+		}
+	}
+	return sqlqualifier.QualifiedPathNames(expression, p.dialect, p.usedDatabase, declared(pathFunction), declared(pathType))
+}
+
+// columnTypeOnPath is a column's type as [Parser.expressionOnPath] reads a
+// cast to it: an enum the document declared in the schema a SET search_path
+// selected, named by one part, is written with that schema.
+func (p *Parser) columnTypeOnPath(columnType string) string {
+	const cast = "NULL::"
+	return strings.TrimPrefix(p.expressionOnPath(cast+columnType), cast)
+}
+
+// parseCheckExpressionOnPath is [Parser.parseCheckExpression] with the calls
+// and the casts of the expression read along the search path; see
+// [Parser.expressionOnPath].
+func (p *Parser) parseCheckExpressionOnPath() (string, error) {
+	expression, err := p.parseCheckExpression()
+	return p.expressionOnPath(expression), err
 }
 
 // routineBodyOnPath is the body of a routine on an engine whose routines
