@@ -10,6 +10,7 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -186,5 +187,6 @@ func TestReaderReadSchema_RowPoliciesTheAccountMayNotReadAreUninspected(t *testi
 	c.Assert(schema.FeatureObjects.Len(), qt.Equals, 0)
 	c.Assert(schema.FeatureCoverage.Lookup(chschema.RowPolicyKind, chschema.RowPolicyRef("", "orders", "tenant")),
 		qt.DeepEquals, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"})
+	c.Assert(schema.NotDescribed.Describes(coverage.Policy), qt.IsFalse)
 	c.Assert(schema.Views, qt.HasLen, 1)
 }

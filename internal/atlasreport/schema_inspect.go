@@ -581,11 +581,33 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render SQL: %w", err)
 	}
+	header, err := r.sqlCoverageHeader()
+	if err != nil {
+		return "", err
+	}
 	sql := statementLines(r.info.Dialect, rendered.Statements)
 	if sql == "" || len(indent) == 0 || indent[0] == "" {
-		return sql, nil
+		return header + sql, nil
 	}
-	return indentSQL(r.info.Dialect, sql, indent[0]), nil
+	return header + indentSQL(r.info.Dialect, sql, indent[0]), nil
+}
+
+// sqlCoverageHeader is the document's record of what it does not describe, as
+// `--` directives, which the SQL schema reader reads back
+// ([ptah.run/core/coverage]). The HCL document carries the same record. Left
+// out of the SQL, a role the read could not describe, such as a MySQL role on
+// a host other than %, is gone from the file without a word, and a plan from
+// the file reads the silence as complete.
+func (r *SchemaInspectReport) sqlCoverageHeader() (string, error) {
+	source := r.sqlSource()
+	if source == nil {
+		return "", nil
+	}
+	documented, err := atlashclrender.DocumentedLimits(source.NotDescribed, r.coverageVocabulary())
+	if err != nil {
+		return "", fmt.Errorf("render SQL: %w", err)
+	}
+	return coverageHeader(documented.Directives(), sqlCommentPrefix), nil
 }
 
 // statementLines writes each statement on lines of its own, each ending the
