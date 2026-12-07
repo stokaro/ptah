@@ -1882,6 +1882,12 @@ A grantee keeps the case it was written in on MySQL, with or without
 backticks, so `GRANT SELECT ON t1 TO public` grants to the role `public`, as
 the server does. MariaDB reads `public` unquoted in any case as its `PUBLIC`.
 
+A schema file may write a grantee as an account on host `%`, the form
+`SHOW GRANTS` and `mysqldump` write: `'r'@'%'`, `` `r`@`%` ``, `"r"@"%"` and
+`r@'%'` each name `r`, as `TO r` does. An account on another host, such as
+`'r'@'localhost'`, is refused, since a declaration names a principal by its
+name alone.
+
 Each role is read with the grants it holds itself, the ones `SHOW GRANTS FOR`
 lists under its name, and not with what it holds through the roles granted to
 it. On MariaDB the privilege views of `information_schema` list both under the
