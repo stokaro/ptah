@@ -16,16 +16,22 @@ import (
 )
 
 // describeServer answers the banner, folds for whether the server folds
-// names, for SELECT DATABASE() selected, and for the databases that share the
-// selected database's name held, or selected alone where held is nil. A
-// non-nil foldsErr fails the folding read. It records every query it is asked.
+// names, latin1 and latin1_bin for the session's character set and
+// collation, for SELECT DATABASE() selected, and for the databases that share
+// the selected database's name held, or selected alone where held is nil. A
+// non-nil foldsErr fails the folding read, and a non-nil sessionErr the
+// session read. It records every query it is asked.
 type describeServer struct {
-	selected driver.Value
-	held     []string
-	folds    int64
-	foldsErr error
-	queries  []string
+	selected   driver.Value
+	held       []string
+	folds      int64
+	foldsErr   error
+	sessionErr error
+	queries    []string
 }
+
+// sessionQuery is the read of the session's character set and collation.
+const sessionQuery = "SELECT @@character_set_connection, @@collation_connection"
 
 func (s *describeServer) answer(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	s.queries = append(s.queries, query)
@@ -37,12 +43,16 @@ func (s *describeServer) answer(query string, _ []driver.NamedValue) (dbtest.Que
 		}
 	}
 	results := map[string]dbtest.QueryResult{
-		"SELECT VERSION()":                 {Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{"8.4.13"}}},
-		"SELECT DATABASE()":                {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{s.selected}}},
-		mysqlname.FoldsNamesQuery:          {Columns: []string{"folds"}, Rows: [][]driver.Value{{s.folds}}},
+		"SELECT VERSION()":        {Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{"8.4.13"}}},
+		"SELECT DATABASE()":       {Columns: []string{"DATABASE()"}, Rows: [][]driver.Value{{s.selected}}},
+		mysqlname.FoldsNamesQuery: {Columns: []string{"folds"}, Rows: [][]driver.Value{{s.folds}}},
+		sessionQuery: {
+			Columns: []string{"@@character_set_connection", "@@collation_connection"},
+			Rows:    [][]driver.Value{{"latin1", "latin1_bin"}},
+		},
 		mysqlname.NamesakeDatabasesQuery(): held,
 	}
-	errs := map[string]error{mysqlname.FoldsNamesQuery: s.foldsErr}
+	errs := map[string]error{mysqlname.FoldsNamesQuery: s.foldsErr, sessionQuery: s.sessionErr}
 	return results[query], errs[query]
 }
 
@@ -59,8 +69,9 @@ func describe(c *qt.C, server *describeServer, path string) (catalog.ServerInfo,
 // and every catalog row names the folded database, so the URL's spelling keys
 // a description by a name no object carries. A URL naming no database is a
 // whole server and selects nothing. Whether the server folds database names is
-// read on every connection, as the server answers it. On a server that folds
-// names, a connection to one database asks which databases share its name.
+// read on every connection, as the server answers it, and so are the
+// session's character set and collation. On a server that folds names, a
+// connection to one database asks which databases share its name.
 func TestDescribe_HappyPath(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -76,21 +87,21 @@ func TestDescribe_HappyPath(t *testing.T) {
 			name: "a name the server folds", path: "/R_LC", selected: "r_lc", folds: 1, wantSchema: "r_lc",
 			wantFolding: catalog.NameFoldingFolds,
 			wantQueries: []string{
-				"SELECT VERSION()", mysqlname.FoldsNamesQuery, "SELECT DATABASE()", mysqlname.NamesakeDatabasesQuery(),
+				"SELECT VERSION()", mysqlname.FoldsNamesQuery, sessionQuery, "SELECT DATABASE()", mysqlname.NamesakeDatabasesQuery(),
 			},
 		},
 		{
 			name: "a name the server keeps", path: "/App", selected: "App", wantSchema: "App",
 			wantFolding: catalog.NameFoldingExact,
-			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery, "SELECT DATABASE()"},
+			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery, sessionQuery, "SELECT DATABASE()"},
 		},
 		{
 			name: "a whole server that folds", path: "/", folds: 1, wantWhole: true, wantFolding: catalog.NameFoldingFolds,
-			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery},
+			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery, sessionQuery},
 		},
 		{
 			name: "a whole server that keeps names apart", path: "/", wantWhole: true, wantFolding: catalog.NameFoldingExact,
-			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery},
+			wantQueries: []string{"SELECT VERSION()", mysqlname.FoldsNamesQuery, sessionQuery},
 		},
 	}
 	for _, test := range tests {
@@ -105,6 +116,8 @@ func TestDescribe_HappyPath(t *testing.T) {
 			c.Assert(info.IdentifierSemantics.DefaultSchema, qt.Equals, test.wantSchema)
 			c.Assert(info.WholeServer, qt.Equals, test.wantWhole)
 			c.Assert(info.NameFolding, qt.Equals, test.wantFolding)
+			c.Assert(info.ConnectionCharacterSet, qt.Equals, "latin1")
+			c.Assert(info.ConnectionCollation, qt.Equals, "latin1_bin")
 			c.Assert(server.queries, qt.DeepEquals, test.wantQueries)
 		})
 	}
@@ -146,5 +159,18 @@ func TestDescribe_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorIs, refused)
 		c.Assert(err, qt.ErrorMatches, "failed to read whether the MySQL/MariaDB server folds database names: .*")
+	})
+	// A connection that could not learn its session's character set is
+	// refused rather than compared with none, which replaces every view whose
+	// CAST to CHAR the session would store as it stands.
+	t.Run("the character set read fails", func(t *testing.T) {
+		c := qt.New(t)
+		refused := errors.New("refused")
+		server := &describeServer{selected: "app", sessionErr: refused}
+
+		_, err := describe(c, server, "/app")
+
+		c.Assert(err, qt.ErrorIs, refused)
+		c.Assert(err, qt.ErrorMatches, "failed to read the MySQL/MariaDB connection character set: .*")
 	})
 }

@@ -177,6 +177,18 @@ func foldedNames(
 	return respelled, nil
 }
 
+// takeConnectionSession sets the character set and collation of the session
+// that applies the plan on opts, from the connection where it read them: the
+// session decides which character set a view's CAST to CHAR is stored with,
+// and only the connection knows it. A caller's own values stay where no
+// connection read any.
+func takeConnectionSession(opts *config.CompareOptions, info catalog.ServerInfo) {
+	if info.ConnectionCharacterSet == "" {
+		return
+	}
+	opts.ConnectionCharacterSet, opts.ConnectionCollation = info.ConnectionCharacterSet, info.ConnectionCollation
+}
+
 // compareWithDatabaseInfoReportingUndecidedAdditions is the comparison every
 // entry point with caller-supplied server metadata runs. session is the
 // connection's probe session, through which a target asks its server about
@@ -258,6 +270,7 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	merged.IdentifierSemantics = &semantics
+	takeConnectionSession(merged, info)
 	// A connection to a whole MySQL-family server compares its databases as
 	// well as what is in them. Only the connection says it is one: a server
 	// read and a read of one database both describe tables, and only the

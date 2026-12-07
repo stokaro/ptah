@@ -1508,10 +1508,16 @@ comparison reads each the way the server stores it:
   parentheses, `ABS(-3)` as `abs(-(3))`. MariaDB writes `abs(-3)`.
 - Both servers store `COUNT(*)` as `count(0)`, `SUBSTRING(s FROM 2)` and
   `MID(s, 2, 3)` as `substr`, `POSITION('a' IN s)` as `locate('a',s)`, and
-  `CAST(d AS CHAR)` with the session's character set named. A Ptah
-  connection is in `utf8mb4` unless its URL names another character set, so
-  `cast(d as char charset utf8mb4)` reads as `CAST(d AS CHAR)`. A cast to
-  another character set is another query.
+  `CAST(d AS CHAR)` with the character set of the session that creates the
+  view named: `cast(d as char charset utf8mb4)` on a session in `utf8mb4`,
+  `charset latin1` on one in `latin1`. Under a binary collation, such as
+  `utf8mb4_bin`, MariaDB adds `binary` after the character set; MySQL does
+  not. A comparison reads the character set and the collation of the
+  connection that applies the plan, and reads what that session would store
+  as `CAST(d AS CHAR)`. A Ptah connection is in `utf8mb4` unless its URL
+  names another character set or collation, such as `charset=latin1`. A view
+  stored with another character set is another query, so a view a `utf8mb4`
+  session created is replaced when a `latin1` session applies the file.
 - MySQL puts each condition, and each select-list expression that holds an
   operator, in parentheses: `WHERE a > 1 AND id < 5` is stored as
   `where ((a > 1) and (id < 5))`. A group of an `OR` under an `AND` changes

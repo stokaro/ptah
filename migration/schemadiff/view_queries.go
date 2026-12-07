@@ -37,9 +37,11 @@ func compareViewLikes(ctx context.Context, comparison viewLikeComparison) error 
 	if err != nil {
 		return err
 	}
-	compare.ViewsWithSemantics(comparison.desired, comparison.database, comparison.diff, comparison.opts.Dialect, comparison.semantics, comparison.opts.ViewBodies, views)
+	session := compare.ViewSession{CharacterSet: comparison.opts.ConnectionCharacterSet, Collation: comparison.opts.ConnectionCollation}
+	compare.ViewsWithSemantics(comparison.desired, comparison.database, comparison.diff, comparison.opts.Dialect, comparison.semantics,
+		comparison.opts.ViewBodies, session, views)
 	compare.MaterializedViewsWithSemantics(comparison.desired, comparison.database, comparison.diff, comparison.opts.Dialect, comparison.semantics,
-		comparison.opts.ViewBodies, views)
+		comparison.opts.ViewBodies, session, views)
 	comparison.diff.CurrentOwners = compare.CurrentOwners(comparison.database, comparison.opts.Dialect)
 	return attachMaterializedViewChanges(comparison.diff, comparison.desired, comparison.database, comparison.changes, comparison.semantics)
 }
