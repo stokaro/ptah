@@ -5004,6 +5004,13 @@ would change, with an error that names each column and `DiffPolicy.ValueRounding
 no rows and writes a comment in place of each check. The down migration carries
 the same check for each column whose reverse conversion changes a value that way.
 
+On an engine an executable provider serves, the read and the check use the
+rounding conditions the provider states for the engine (`engine.rounding`) and run
+on its statement service; where the provider states none, such a change is refused
+unless the field is set. `core/platform/descriptor.Rounding.Validate` holds
+conditions that arrive apart from a descriptor to the rules a descriptor's must
+meet, and its error wraps `descriptor.ErrInvalidDescriptor`.
+
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed
 value therefore fails before filesystem work; non-SQLite plans do not consult

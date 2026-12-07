@@ -2041,8 +2041,16 @@ engine's SQL, true where the conversion changes the value, such as a round
 trip through the server's `CAST`:
 `{column} != CAST(CAST({column} AS {type}) AS {held})`. The plan replaces
 `{column}`, `{type}`, `{domain}` and `{held}`, and `{args}` in a cast type or
-a domain spelling. With the conditions, the host writes the check that reads
-the rows for the engine, as it does for a built-in one.
+a domain spelling.
+
+With the conditions, the host reads the rows before it
+plans such a change and writes the check that reads them into a generated
+migration file, for the engine as it does for a built-in one. Both reads run
+on the engine's statement service (`sessions.statements`), on the read-only
+handle the migrator reads every check through, so an engine that states
+conditions also serves statements; without the service the read fails rather
+than pass. Where an engine states no condition for a kind of change, the host
+refuses that change unless the request to round was made.
 
 The provider and each engine that states the conditions list the feature, and
 so does the host. A host that does not list it receives no conditions, and it
@@ -2051,7 +2059,10 @@ an engine that states no condition, a condition that is not one line of text
 or lacks a placeholder it needs, an array or a composite with no round trip,
 a name that is not lowercase, and, where the engine lists built-in names, a
 catalog name or a synonym that does not begin with one. The host reads the
-SQL of a condition; the SDK does not.
+SQL of a condition; the SDK does not. The host holds the conditions to the
+same rules as a built-in engine's, and refuses, naming the provider and the
+engine, conditions it cannot use: none stated, a condition, spelling or name
+that is not one line of printable text, or a placeholder a condition lacks.
 
 ### Query-builder spelling
 
