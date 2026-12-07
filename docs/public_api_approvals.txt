@@ -1106,3 +1106,9 @@ v0.38.0 ptah.run/migration/shadow
 # configured severity of a rule stays on every finding returned in its place.
 # Pre-v1, so no compatibility is owed.
 v0.39.0 ptah.run/migration/lint
+
+# DomainChange.ReplacementCheck takes the domain's name. A first or a
+# replacing CHECK is named as PostgreSQL names an unnamed one, <domain>_check,
+# so a catalog read takes it for no name and a Go or HCL export can describe
+# the domain; the fixed name it used before could not be spelled there.
+v0.39.0 ptah.run/feature/pgtype

@@ -3388,7 +3388,8 @@ rebuilt are refused.
 `feature/pgtype/typereverse` drops what the forward plan created, creates
 again what it dropped, and returns a surviving type to its observation. A
 domain CHECK the forward plan adds in place carries a name the plan chose, the
-sole constraint's own or `ptah_check`, so the reversal drops it by that name. `feature/pgtype/typereport` counts the three kinds under
+sole constraint's own or `<domain>_check`, the name PostgreSQL gives an
+unnamed one, so the reversal drops it by that name. `feature/pgtype/typereport` counts the three kinds under
 `domains`, `composite_types` and `range_types`.
 
 `feature/synonym` owns synonyms, the aliases SQL Server and Oracle resolve to
