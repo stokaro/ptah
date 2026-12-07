@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-527 fields are reachable from the desired schema, and each one carries
+528 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 422 | reaches rendered SQL on at least one target |
+| `ddl` | 423 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -553,6 +553,7 @@ migration nobody asked for.
 | `schemamodel.Field.Collate` | `ddl` | — |
 | `schemamodel.Field.Comment` | `ddl` | — |
 | `schemamodel.Field.Default` | `ddl` | — |
+| `schemamodel.Field.DefaultConstraintName` | `ddl` | — |
 | `schemamodel.Field.DefaultExpr` | `ddl` | — |
 | `schemamodel.Field.DefaultSet` | `ddl` | — |
 | `schemamodel.Field.Deferrable` | `ddl` | — |
