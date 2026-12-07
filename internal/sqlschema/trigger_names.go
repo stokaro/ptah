@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/identifier"
 )
@@ -83,4 +84,39 @@ func (s *storedNames) keyIn(space, written string) string {
 func followsTriggers(sourcePlatform string) bool {
 	facts := factsOf(sourcePlatform)
 	return facts.triggerNames.Namespace != ""
+}
+
+// TriggerKey returns the key under which the server of dialect takes two
+// triggers for one, for a trigger's name qualified by its table, as
+// `<table>.<name>` or `<schema>.<table>.<name>`. The trigger's own name is
+// keyed as the server compares trigger names
+// ([descriptor.TriggerNames.Comparison]), and qualified by its table where the
+// server keeps one namespace per table, by its table's schema where it keeps
+// one per schema ([descriptor.TriggerNames.Namespace]). The read of a single
+// document follows trigger names under the same key ([storedNames.trigger]).
+//
+// Measured with a trigger h on t and a trigger h on u: sqlite3 3.54.0, MySQL
+// 26.10 and MariaDB 12.3 refuse the second, and PostgreSQL 18.7 creates both.
+// MySQL refuses a trigger G beside a trigger g, and MariaDB under
+// lower_case_table_names 0 creates both, as it creates a table T beside a
+// table t. folding is how a connection read the server's comparison of table
+// names, the zero value where none answered. A name of one part is the
+// trigger's own name.
+func TriggerKey(dialect string, folding catalog.NameFolding) func(string) string {
+	names := newStoredNames(dialect, folding)
+	table := NameKey(dialect, folding)
+	perSchema := factsOf(dialect).triggerNames.Namespace == "schema"
+	return func(name string) string {
+		parts := splitSQLIdentifier(name)
+		last := len(parts) - 1
+		member := names.keyIn(triggerSpace, parts[last])
+		owner := parts[:last]
+		if perSchema && len(owner) > 0 {
+			owner = owner[:len(owner)-1]
+		}
+		if len(owner) == 0 {
+			return member
+		}
+		return table(strings.Join(owner, ".")) + "." + member
+	}
 }
