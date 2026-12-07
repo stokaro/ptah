@@ -1099,7 +1099,8 @@ definition alike, are read as one, as the server keeps one. A schema directory
 refuses an object that a later file declares again in its own words. Its files
 compare two names the way the server of the dialect does, as one file does:
 ClickHouse and PostgreSQL keep `W` and `w` apart, SQLite folds ASCII letters,
-and MySQL and MariaDB compare index and trigger names without case.
+MySQL and MariaDB compare index names without case, and MySQL compares trigger
+names without case too.
 
 An extension one file creates twice without `IF NOT EXISTS` is refused on
 PostgreSQL and YugabyteDB, which refuse the second `CREATE EXTENSION` with
@@ -1157,6 +1158,22 @@ with ORA-00955, and on SQLite an index named like a table is refused. A table,
 or an object of a listed kind, declared twice under one name without `IF NOT
 EXISTS` is refused the same way. A kind not in the list keeps a namespace of
 its own, so an Oracle index may take a table's name.
+
+Trigger names have a namespace of their own. SQLite, MySQL, MariaDB and Oracle
+keep one per schema, so a trigger `h` on `u` after a trigger `h` on `t` is
+refused, in one file or across the files of a schema directory. SQLite refuses
+it with `trigger h already exists`, MySQL and MariaDB with `ERROR 1359` and
+Oracle with ORA-04081. PostgreSQL, CockroachDB and YugabyteDB keep one per
+table and create both. SQL Server keeps triggers with its tables, views and
+routines, and a plan refuses two of one name. The guards follow the server:
+
+- `CREATE OR REPLACE TRIGGER` replaces the trigger of its name on its own
+  table, and is refused over one on another table.
+- `CREATE TRIGGER IF NOT EXISTS` is skipped over a trigger of its name. MySQL
+  skips it only over a trigger on its own table and refuses it over one on
+  another table with `ERROR 4100`, and so does the reader.
+- MySQL compares two trigger names without case, so `H` is refused beside `h`.
+  MariaDB started with `lower_case_table_names` 0 keeps them apart.
 
 Two names are one name where the server compares them as one:
 
