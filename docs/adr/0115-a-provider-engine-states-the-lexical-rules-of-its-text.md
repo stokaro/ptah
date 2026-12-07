@@ -122,3 +122,6 @@ that kind receives names with single backslashes, and the server reads another
 name. The SDK checks the field as it checks the dollar rules: the provider and
 each engine that states it list the feature beside `query.lexical`, and a host
 that does not list the feature receives the other lexical rules without it.
+The host registers the rule with the engine's quote style, because the shared
+lexer reads a backslash inside a backtick-quoted name as a character only when
+the style is backticks and the rule is not stated, as MySQL reads one.

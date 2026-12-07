@@ -141,10 +141,10 @@ func TestOptions_NoDialectKeepsTheHashHeuristic_HappyPath(t *testing.T) {
 // states: a "#" it lists opens a comment, and one it leaves out is an operator.
 func TestDeclareLexical_LineComments_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	releaseListed, err := dialectlexer.DeclareLexical(descriptor.Lexical{LineComments: []string{"#"}}, "hash-engine")
+	releaseListed, err := dialectlexer.DeclareLexical("", descriptor.Lexical{LineComments: []string{"#"}}, "hash-engine")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(releaseListed)
-	releaseUnlisted, err := dialectlexer.DeclareLexical(descriptor.Lexical{}, "plain-engine")
+	releaseUnlisted, err := dialectlexer.DeclareLexical("", descriptor.Lexical{}, "plain-engine")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(releaseUnlisted)
 	text := "a #> don't\nb"

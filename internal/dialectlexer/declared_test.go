@@ -36,7 +36,7 @@ func tokenTexts(dialect, text string) []string {
 func TestDeclareLexical_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	text := `x E'it\'s' /* a /* b */ c */ y`
-	release, err := dialectlexer.DeclareLexical(postgresRules, "lexical-engine", "lexical-alias")
+	release, err := dialectlexer.DeclareLexical("", postgresRules, "lexical-engine", "lexical-alias")
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(dialectlexer.Options("Lexical-Alias"), qt.DeepEquals, dialectlexer.FromDescriptor(descriptor.Dialect{Lexical: postgresRules}))
@@ -47,14 +47,41 @@ func TestDeclareLexical_HappyPath(t *testing.T) {
 	c.Assert(dialectlexer.Options("lexical-alias"), qt.DeepEquals, lexer.Options{StandardStrings: true})
 }
 
+// The quote style declared with the rules decides how a backslash inside a
+// backtick-quoted name is read: an escape where the engine states identifier
+// backslash escapes, as ClickHouse does, so the backtick after it stays in the
+// name, and a character on an engine that does not, as MySQL reads it, so
+// that backtick ends the name.
+func TestDeclareLexical_BacktickBackslashes(t *testing.T) {
+	text := "`a\\`b` c"
+	for _, test := range []struct {
+		name    string
+		lexical descriptor.Lexical
+		want    []string
+	}{
+		{name: "identifier backslash escapes", lexical: descriptor.Lexical{BackslashEscapes: true, IdentifierBackslashEscapes: true},
+			want: []string{"`a\\`b`", "c"}},
+		{name: "a backslash as a character", lexical: descriptor.Lexical{BackslashEscapes: true}, want: []string{"`a\\`", "b", "` c"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			release, err := dialectlexer.DeclareLexical(descriptor.QuoteBacktick, test.lexical, "backtick-engine")
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(release)
+
+			c.Assert(tokenTexts("backtick-engine", text), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // A second registration of the same rules for a name the first holds, as a
 // second host of one process makes for the engine both serve, keeps the
 // first: the second's release leaves it, and the first's ends it.
 func TestDeclareLexical_SameRulesTwice(t *testing.T) {
 	c := qt.New(t)
-	first, err := dialectlexer.DeclareLexical(postgresRules, "twice-engine")
+	first, err := dialectlexer.DeclareLexical("", postgresRules, "twice-engine")
 	c.Assert(err, qt.IsNil)
-	second, err := dialectlexer.DeclareLexical(postgresRules, "twice-engine")
+	second, err := dialectlexer.DeclareLexical("", postgresRules, "twice-engine")
 	c.Assert(err, qt.IsNil)
 
 	second()
@@ -64,11 +91,12 @@ func TestDeclareLexical_SameRulesTwice(t *testing.T) {
 }
 
 func TestDeclareLexical_FailurePath(t *testing.T) {
-	held, err := dialectlexer.DeclareLexical(postgresRules, "held-engine")
+	held, err := dialectlexer.DeclareLexical("", postgresRules, "held-engine")
 	qt.New(t).Assert(err, qt.IsNil)
 	t.Cleanup(held)
 	for _, test := range []struct {
 		name    string
+		style   descriptor.QuoteStyle
 		lexical descriptor.Lexical
 		names   []string
 		want    string
@@ -82,11 +110,13 @@ func TestDeclareLexical_FailurePath(t *testing.T) {
 			want: `dialectlexer: declared rules name the lexer "yql"; a lexer of an engine's own is a scanner its provider serves`},
 		{name: "other rules for a held name", lexical: descriptor.Lexical{NestedComments: true}, names: []string{"fresh-engine", "held-engine"},
 			want: `dialectlexer: held-engine is registered with other lexical rules`},
+		{name: "another quote style for a held name", style: descriptor.QuoteBacktick, lexical: postgresRules, names: []string{"held-engine"},
+			want: `dialectlexer: held-engine is registered with other lexical rules`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			release, err := dialectlexer.DeclareLexical(test.lexical, test.names...)
+			release, err := dialectlexer.DeclareLexical(test.style, test.lexical, test.names...)
 
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(release, qt.IsNil)
@@ -106,7 +136,7 @@ func TestDeclareLexical_FailurePath(t *testing.T) {
 // engine has no markers beside "--".
 func TestDeclareLexical_LineCommentsReachTheDelimiterRules(t *testing.T) {
 	c := qt.New(t)
-	release, err := dialectlexer.DeclareLexical(descriptor.Lexical{LineComments: []string{"#"}}, "hash-engine")
+	release, err := dialectlexer.DeclareLexical("", descriptor.Lexical{LineComments: []string{"#"}}, "hash-engine")
 	c.Assert(err, qt.IsNil)
 
 	rules, ok := dialectlexer.ClientDelimiterRules("hash-engine", capability.Capabilities{})

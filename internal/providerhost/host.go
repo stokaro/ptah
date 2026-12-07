@@ -125,6 +125,11 @@ var hostFeatures = []string{
 	// both out, and a ClickHouse-family engine's $1abc$ is read by the
 	// PostgreSQL family's tag rule; see lexicalRules.
 	provider.QueryLexicalDollarsFeature,
+	// The lexical rules include whether a backslash escapes the next
+	// character inside a quoted name. Without the feature the provider leaves
+	// the rule out, and a name holding a backslash reaches a ClickHouse-family
+	// engine as another name; see querySpelling and lexicalRules.
+	provider.QueryLexicalIdentifierEscapesFeature,
 	// ptah db capabilities names where an engine's connection read refined
 	// capabilities in the line its provider states; see
 	// declareCapabilitySources.

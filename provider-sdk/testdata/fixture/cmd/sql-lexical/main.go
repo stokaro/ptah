@@ -8,7 +8,12 @@
 // engine's rules, backslash escapes and heredoc dollar tags, under
 // query.lexical-dollars of contract 26.1, and with
 // FIXTURE_LEXICAL=dollar-parameters a PostgreSQL-family engine's rules with a
-// $1 that ends with its digits.
+// $1 that ends with its digits. With FIXTURE_LEXICAL=backslash-names the
+// engine quotes its names with backticks and states that a backslash escapes
+// the next character inside one, under query.lexical-identifier-escapes of
+// contract 26.4, as ClickHouse reads a name; with FIXTURE_LEXICAL=literal-names
+// it quotes them with backticks and reads a backslash in one as itself, as
+// MySQL does.
 package main
 
 import (
@@ -30,8 +35,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	owner := &backend.Provider{}
-	err := runtime.Serve(runtime.Server{Description: description(), Locks: owner, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
+	served := description()
+	owner := &backend.Provider{Engine: served.GetEngines()[0].GetId()}
+	err := runtime.Serve(runtime.Server{Description: served, Locks: owner, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
 		SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -63,6 +69,14 @@ func description() *protocol.Description {
 		description.Features = append(description.Features, provider.QueryLexicalDollarsFeature)
 		engine.Features = append(engine.Features, provider.QueryLexicalDollarsFeature)
 	}
+	if lexical.GetIdentifierBackslashEscapes() {
+		description.Features = append(description.Features, provider.QueryLexicalIdentifierEscapesFeature)
+		engine.Features = append(engine.Features, provider.QueryLexicalIdentifierEscapesFeature)
+	}
+	if style, quoted := quoteStyles[os.Getenv("FIXTURE_LEXICAL")]; quoted {
+		engine.Id = "fixture-" + os.Getenv("FIXTURE_LEXICAL")
+		engine.QueryDialect.Quoting.Style = style
+	}
 	return description
 }
 
@@ -73,4 +87,15 @@ var lexicalRules = map[string]*protocol.QueryLexical{
 	"postgres":          {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
 	"clickhouse":        {BackslashEscapes: true, HeredocDollarTags: true},
 	"dollar-parameters": {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true, DollarParameters: true},
+	"backslash-names":   {BackslashEscapes: true, IdentifierBackslashEscapes: true},
+	"literal-names":     {BackslashEscapes: true},
+}
+
+// quoteStyles are the quote styles of the FIXTURE_LEXICAL values whose names
+// are not quoted with double quotes. Such an engine is named fixture- and the
+// value, since a process keeps the spelling of an engine name the first host
+// registered for it, and the other values declare the double quotes.
+var quoteStyles = map[string]string{
+	"backslash-names": "backtick",
+	"literal-names":   "backtick",
 }

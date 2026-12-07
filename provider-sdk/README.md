@@ -2070,7 +2070,10 @@ without these two and reads a dollar quote by the PostgreSQL family's tag rule.
 `QueryLexical.identifier_backslash_escapes` (contract 26.4,
 `query.lexical-identifier-escapes`) states that a backslash escapes the next
 character inside a quoted name too, as ClickHouse reads one. The host then
-doubles a backslash in every name it quotes for the engine. The provider and
+doubles a backslash in every name it quotes for the engine, and its lexer reads
+the character after a backslash inside a backtick-quoted name as part of the
+name. Without the rule, a backslash inside a backtick-quoted name is a
+character, as MySQL reads it. The provider and
 each engine that states the rule list the feature beside `query.lexical`. A
 host that does not list it receives the other lexical rules without this one
 and writes a backslash in a quoted name as itself, so an engine whose names may
