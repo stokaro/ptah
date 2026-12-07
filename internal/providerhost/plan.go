@@ -88,9 +88,14 @@ func (p commonPlanner) GenerateMigrationAST(ctx context.Context, runtime feature
 	// them are refused. The shape is the entry's too: it rewrites what this planner
 	// returns, and an engine that states no catalog form keeps it as it is. The
 	// statements below scan no table for the rows a CHECK refuses, so a plan
-	// asked for without those scans is the plan they write.
+	// asked for without those scans is the plan they write. A table moved to
+	// another schema is the entry's decision too: it refuses the drop and the
+	// create before it builds this planner, unless RecreateMovedTables asks for
+	// them, and MovedTablesRequest is only the wording of that refusal. Neither
+	// asks this planner for anything.
 	if err := onlyFields(p.options, "Shape", "TableRebuildRequest", "Capabilities", "Statements", "AllowTableRebuild", "OnlineAlter",
-		"ConcurrentIndexes", "ConcurrentIndexRefs", "ConcurrentIndexDrops", "ConcurrentIndexDropRefs", "OmitNullBackfill", "SkipCheckScan"); err != nil {
+		"ConcurrentIndexes", "ConcurrentIndexRefs", "ConcurrentIndexDrops", "ConcurrentIndexDropRefs", "OmitNullBackfill", "SkipCheckScan",
+		"RecreateMovedTables", "MovedTablesRequest"); err != nil {
 		return nil, err
 	}
 	// Matched and FeatureCounts count the objects a comparison paired and an

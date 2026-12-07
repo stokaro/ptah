@@ -752,6 +752,21 @@ func TestCommonPlannerTakesAPlanWithoutCheckScans_HappyPath(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, want)
 }
 
+// The planning entry refuses a table moved to another schema before it
+// builds this planner, so the option that asks for the drop and the create,
+// and the words the refusal names it by, ask this planner for nothing. The
+// failure path below is the control for this test too.
+func TestCommonPlannerTakesTheMovedTableOptions_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	want, err := checkScanPlan(c, planext.Options{})
+	c.Assert(err, qt.IsNil)
+
+	got, err := checkScanPlan(c, planext.Options{RecreateMovedTables: true, MovedTablesRequest: planext.DefaultMovedTablesRequest})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, want)
+}
+
 // The control: an option the host cannot honor is refused by name, so the
 // happy path is the allowance and not the absence of a check.
 func TestCommonPlannerTakesAPlanWithoutCheckScans_FailurePath(t *testing.T) {
