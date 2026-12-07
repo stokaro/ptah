@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -234,42 +235,119 @@ func fixtureSDK(c *qt.C) string {
 
 func buildFixture(c *qt.C, program string) string {
 	c.Helper()
-	sdk := fixtureSDK(c)
-	dir := filepath.Join(sdk, "testdata", "fixture")
-	return buildFixtureModule(c, program, dir, "./cmd/"+program, sdk)
+	return cachedFixture(c, "fixture/"+program, func(output string) string {
+		sdk := fixtureSDK(c)
+		dir := filepath.Join(sdk, "testdata", "fixture")
+		return buildFixtureModule(c, program, dir, "./cmd/"+program, sdk, output)
+	})
 }
 
 // buildSDKFixture compiles an unreleased SDK proof without changing the
 // independent fixture module's published pin or adding a committed replace.
 func buildSDKFixture(c *qt.C, program string) string {
 	c.Helper()
-	sdk := fixtureSDK(c)
-	dir, err := filepath.EvalSymlinks(c.TempDir())
-	c.Assert(err, qt.IsNil)
-	c.Assert(os.CopyFS(dir, os.DirFS(filepath.Join(sdk, "testdata", "fixture"))), qt.IsNil)
-	// The SDK proof supplies its own command, including main.go. Remove the
-	// copied fixture command before installing it because CopyFS does not
-	// replace files that already exist.
-	c.Assert(os.RemoveAll(filepath.Join(dir, "cmd", program)), qt.IsNil)
-	c.Assert(os.CopyFS(filepath.Join(dir, "cmd", program), os.DirFS(filepath.Join(sdk, "integration", "testdata", program))), qt.IsNil)
-	return buildFixtureModule(c, program, dir, "./cmd/"+program, sdk)
+	return cachedFixture(c, "sdk/"+program, func(output string) string {
+		sdk := fixtureSDK(c)
+		dir, err := filepath.EvalSymlinks(c.TempDir())
+		c.Assert(err, qt.IsNil)
+		c.Assert(os.CopyFS(dir, os.DirFS(filepath.Join(sdk, "testdata", "fixture"))), qt.IsNil)
+		// The SDK proof supplies its own command, including main.go. Remove the
+		// copied fixture command before installing it because CopyFS does not
+		// replace files that already exist.
+		c.Assert(os.RemoveAll(filepath.Join(dir, "cmd", program)), qt.IsNil)
+		c.Assert(os.CopyFS(filepath.Join(dir, "cmd", program), os.DirFS(filepath.Join(sdk, "integration", "testdata", program))), qt.IsNil)
+		return buildFixtureModule(c, program, dir, "./cmd/"+program, sdk, output)
+	})
 }
 
-func buildFixtureModule(c *qt.C, program, dir, target, sdk string) string {
+// buildFixtureModule builds target of the module in dir into the directory
+// output, against the in-tree SDK, and runs the executable once before it
+// returns it; see cachedFixture.
+func buildFixtureModule(c *qt.C, program, dir, target, sdk, output string) string {
 	c.Helper()
 	workspace := filepath.Join(c.TempDir(), "go.work")
 	initialize := exec.CommandContext(c.Context(), "go", "work", "init", dir, sdk)
 	initialize.Dir = filepath.Dir(workspace)
 	initialize.Env = append(os.Environ(), "GOWORK=")
-	output, err := initialize.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("fixture workspace: %s", output))
-	binary := filepath.Join(c.TempDir(), program+".exe")
+	combined, err := initialize.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("fixture workspace: %s", combined))
+	binary := filepath.Join(output, program+".exe")
 	command := exec.CommandContext(c.Context(), "go", "build", "-o", binary, target)
 	command.Dir = dir
 	command.Env = append(os.Environ(), "GOWORK="+workspace)
-	output, err = command.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("fixture build: %s", output))
+	combined, err = command.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("fixture build: %s", combined))
+	warmFixture(c, binary)
 	return binary
+}
+
+// fixtureCache holds the fixture executables this test binary has built, by
+// program and by the module it was built from, in a directory TestMain
+// creates and removes. Every test that starts a fixture asks for one, and
+// building one per test put a link and a new executable on disk before
+// nearly every start. In run 47461012174 on windows-latest the two tests
+// that timed out had each built a program the test before them had just
+// built, and started it within a second of the build; in the same minute a
+// build and start that took under two seconds elsewhere in the run took five
+// to ten. One build per program leaves one new executable per program for the
+// operating system to page in and scan, and warmFixture runs it once before
+// any start is timed.
+var fixtureCache struct {
+	sync.Mutex
+	dir   string
+	built map[string]string
+}
+
+// TestMain gives the fixture cache its directory for the length of the run.
+func TestMain(m *testing.M) {
+	os.Exit(runWithFixtureCache(m))
+}
+
+// runWithFixtureCache runs the tests with a fixture cache in a temporary
+// directory, and removes the directory when they end.
+func runWithFixtureCache(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "ptah-sdk-fixtures-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fixtureCache.dir, fixtureCache.built = dir, make(map[string]string)
+	// Each test closes the providers it started, so nothing holds an
+	// executable open here; a directory a stray process keeps on Windows is
+	// left to the temporary directory's own cleanup.
+	defer func() { _ = os.RemoveAll(dir) }()
+	return m.Run()
+}
+
+// cachedFixture returns the executable built under key, and builds it with
+// build into a directory of its own on the first request.
+func cachedFixture(c *qt.C, key string, build func(output string) string) string {
+	c.Helper()
+	fixtureCache.Lock()
+	defer fixtureCache.Unlock()
+	if binary, ok := fixtureCache.built[key]; ok {
+		return binary
+	}
+	output, err := os.MkdirTemp(fixtureCache.dir, "fixture-")
+	c.Assert(err, qt.IsNil)
+	binary := build(output)
+	fixtureCache.built[key] = binary
+	return binary
+}
+
+// warmFixture runs a fixture executable once, outside any start bound. With
+// no authenticated transport to serve on, the program refuses and exits at
+// once; the run exists so that the first execution of a new file, which the
+// operating system reads in full and an antivirus scanner may examine, is not
+// timed as part of a test's start. Its refusal is the documented behavior of
+// runtime.Serve without a host, which the bootstrap tests assert.
+func warmFixture(c *qt.C, binary string) {
+	c.Helper()
+	ctx, cancel := context.WithTimeout(c.Context(), fixtureStartupTimeout)
+	defer cancel()
+	warm := exec.CommandContext(ctx, binary) // #nosec G204 -- the test built this executable
+	combined, err := warm.CombinedOutput()
+	c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("the first run of %s did not end: %v %s", binary, err, combined))
 }
 
 // fixtureStartupTimeout bounds each start of a fixture provider in this
@@ -288,12 +366,14 @@ func startProvider(ctx context.Context, options transport.Options) (*transport.C
 }
 
 // start starts a fixture provider that must start, and closes it when the test
-// ends. A failure says how long the start ran, which tells a slow start from
-// a refusal.
+// ends. It logs how long the start ran, so the log of a verbose run measures
+// every start, and a failure says it too, which tells a slow start from a
+// refusal.
 func start(c *qt.C, options transport.Options) *transport.Client {
 	c.Helper()
 	begun := time.Now()
 	client, err := startProvider(c.Context(), options)
+	c.Logf("the start ran for %s", time.Since(begun))
 	c.Assert(err, qt.IsNil, qt.Commentf("the start ran for %s", time.Since(begun)))
 	c.Cleanup(client.Close)
 	return client
