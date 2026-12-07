@@ -4,6 +4,19 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/catalog"
+	"ptah.run/core/planext"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/schemamodel"
+	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/convert/goschematodb"
+	"ptah.run/internal/sqlschema"
+	"ptah.run/migration/planner"
+	"ptah.run/migration/schemadiff"
 )
 
 // TestPrimaryKeyRename_HappyPath pins the plan for a declared primary key name over
@@ -145,4 +158,67 @@ func TestPrimaryKeyRename_FailurePath(t *testing.T) {
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestPrimaryKeyRename_ServerNamedKey pins the plan over a primary key SQL Server
+// named itself, PK__parent__3213E83F1435EC19, because the statement that created
+// it gave none. A description of that database declares the key without a name,
+// and the renderer writes such a key as parent_pkey, so neither spelling may
+// rename it: the description of a database would never plan synced against the
+// database it came from. A name the server chose is no name anyone declared, so a
+// declared name over it keeps the held one too.
+func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
+	tests := []struct {
+		name, desired string
+	}{
+		{
+			name:    "no name declared",
+			desired: `CREATE TABLE parent (id bigint NOT NULL, PRIMARY KEY (id));`,
+		},
+		{
+			name:    "a column's key with no name",
+			desired: `CREATE TABLE parent (id bigint PRIMARY KEY);`,
+		},
+		{
+			name:    "the name the renderer writes for a key with none",
+			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id));`,
+		},
+		{
+			name:    "another name declared",
+			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := serverNamedKeyPlan(c, "sqlserver", `CREATE TABLE parent (id bigint PRIMARY KEY);`, test.desired)
+
+			c.Assert(got, qt.DeepEquals, make([]string, 0))
+		})
+	}
+}
+
+// serverNamedKeyPlan plans on dialect the change from the SQL schema held to the
+// SQL schema desired, with the key over parent.id the reader reports for a key
+// SQL Server named itself.
+func serverNamedKeyPlan(c *qt.C, dialect, held, desired string) []string {
+	c.Helper()
+	runtime := builtintest.Runtime()
+	read := func(sql string) schemamodel.Database {
+		schema, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), platform.Postgres, nil, sqlschema.Options{Owners: runtime.SQL()})
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", sql))
+		return schema
+	}
+	heldSchema, desiredSchema := read(held), read(desired)
+	current, err := goschematodb.ToDBSchema(c.Context(), &heldSchema, dialect, runtime)
+	c.Assert(err, qt.IsNil)
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "PK__parent__3213E83F1435EC19", TableName: "parent",
+		Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id", GeneratedName: true})
+	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, dialect, runtime)
+	c.Assert(err, qt.IsNil)
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,
+		planext.Options{Capabilities: capability.ForDialect(dialect), Statements: planext.StatementStyleExact, Shape: planext.StatementShapePlanned})
+	c.Assert(err, qt.IsNil)
+	return statements
 }

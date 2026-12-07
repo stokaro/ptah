@@ -560,11 +560,11 @@ func comparedDeclaredConstraint(
 		return constraint, key
 	}
 	identity := newQualifiedTableIdentity(constraint.Table, semantics)
-	name, found := livePrimaryKeyName(database.Constraints, identity, semantics)
+	live, found := livePrimaryKey(database.Constraints, identity, semantics)
 	if !found {
 		return constraint, key
 	}
-	constraint.Name = name
+	constraint.Name = live.Name
 	return constraint, newDeclaredConstraintKey(constraint, dialect, semantics)
 }
 
