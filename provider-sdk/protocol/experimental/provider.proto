@@ -249,6 +249,13 @@ message Engine {
   // security.advisory-snapshot, and sent only to a host that lists it.
   // Contract 25.42.
   bytes advisory_snapshot_json = 30;
+  // The conditions a plan reads a table with before a column type change
+  // that converts a value without an error, rounded or cut. Present exactly
+  // when the engine lists engine.rounding, and sent only to a host that lists
+  // it. Absent, the host plans such a change without reading the rows only
+  // where the request to round was made, and refuses it otherwise. Contract
+  // 26.5.
+  EngineRounding rounding = 31;
 }
 // EnumColumns is how an engine builds a column a source declares as an enum:
 // one typed ENUM with its values, such as a Go field with enum="a,b,c", or one
@@ -5151,4 +5158,62 @@ message ComparedViewQuery {
   // engine that does not compare view queries. equivalent is false. Contract
   // 25.37, under schema.view-query-context.
   bool undecided = 3;
+}
+// EngineRounding states how a plan asks a table whether a column type change
+// that converts a value without an error would change a value the column
+// holds: a decimal given a lower scale or put under an integer, a temporal
+// value given a lower fractional-second precision, a number put under a type
+// that keeps fewer significant digits, and an array of any of these. Each
+// condition is a condition on one row of the table in the engine's SQL, true
+// where converting the value changes it and false or NULL where it does not,
+// and should convert with the server's own CAST, which rounds or cuts as its
+// ALTER does. The plan replaces the placeholders a condition holds: {column}
+// is the column, quoted; {type} the type the change converts to, as the
+// server's CAST takes it; {domain} the type a temporal condition compares in;
+// {held} the type the column holds, which a round trip reads the converted
+// value back in. {args} in a spelling stands for what the declared type's
+// parentheses hold, with them. Every name is lowercase. Contract 26.5, under
+// engine.rounding.
+message EngineRounding {
+  // The condition for a decimal under a decimal or an integer, with {column}
+  // and {type}, such as `{column} <> CAST({column} AS {type})`.
+  string decimal = 1;
+  // The condition for a temporal type under one of the same kind, with
+  // {column} and {type}, such as `CAST({column} AS {domain}) <>
+  // CAST({column} AS {type})`.
+  string temporal = 2;
+  // The condition for a change whose loss shows when the converted value is
+  // read back in the type the column holds, with {column}, {type} and {held},
+  // such as `{column} <> CAST(CAST({column} AS {type}) AS {held})`.
+  string round_trip = 3;
+  // The condition that an array value holds an element that is not NULL,
+  // with {column}, on an engine whose array columns a plan reads. Requires
+  // round_trip, which reads the array's elements.
+  string arrays = 4;
+  // A type name to the spelling the server's CAST takes for it, where that
+  // is not the name a statement declares, such as int to SIGNED.
+  map<string, string> cast_types = 5;
+  // A type name to the type a value and its conversion are compared in, for
+  // {domain} and {held}. A name not listed compares in the type with its
+  // parentheses taken out.
+  map<string, string> domains = 6;
+  // The names of types that hold one other type's values unchanged, such as
+  // nullable. A wrapped type compares in the domain of the type it wraps.
+  repeated string wrappers = 7;
+  // The names of types that hold values of other types side by side and that
+  // the server compares value by value, such as map and tuple. Requires
+  // round_trip.
+  repeated string composites = 8;
+  // A type name a statement may write for another type to that type's name,
+  // such as fixed to decimal.
+  map<string, string> synonyms = 9;
+  // The names the engine's own types begin with, where a user may name a
+  // type of their own. A type that begins with another name is the user's,
+  // and a conversion from or to one is refused rather than read. Empty reads
+  // every name as the engine's own.
+  repeated string built_ins = 10;
+  // The type names the server's catalog holds, which a quoted type name may
+  // be. A quoted name not listed is the user's own type. Empty reads every
+  // quoted name without its quotes.
+  repeated string catalog_names = 11;
 }

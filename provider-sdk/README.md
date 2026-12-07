@@ -83,10 +83,11 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.4. Each released SDK speaks one contract:
+speaks contract 26.5. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.48.0` | 26.4 |
 | `provider-sdk/v0.47.0` | 26.3 |
 | `provider-sdk/v0.46.0` | 26.2 |
 | `provider-sdk/v0.45.1` | 26.0 |
@@ -274,7 +275,10 @@ does not oblige a peer to use it.
   `schema.read-sql-undeclared`, `schema.removal-blockers`,
   `models.current-context`, `schema.not-described`,
   `security.advisory-snapshot`, `database.dev-replay-trust`,
-  `sessions.repeatable-record` and `schema.reserved-repeatable-record`. The
+  `sessions.repeatable-record`, `schema.reserved-repeatable-record`,
+  `query.lexical-dollars`, `source.sql-statements`,
+  `schema.index-storage-parameters`, `query.lexical-identifier-escapes` and
+  `engine.rounding`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -2025,6 +2029,29 @@ release line". The provider and each engine that states the line list the
 feature, and so does the host; a host that does not list it prints its own
 sentence for a provider's connection. The SDK refuses a line that is not one
 line of text or is longer than 512 bytes.
+
+### Rounding conditions
+
+`Engine.rounding` (contract 26.5, `engine.rounding`) states how a plan reads a
+table before a column type change that the server applies without an error
+but rounds or cuts a value: a decimal given a lower scale, a temporal value
+given a lower precision, a number put under a type that keeps fewer digits,
+and an array of any of these. Each condition is a condition on one row in the
+engine's SQL, true where the conversion changes the value, such as a round
+trip through the server's `CAST`:
+`{column} != CAST(CAST({column} AS {type}) AS {held})`. The plan replaces
+`{column}`, `{type}`, `{domain}` and `{held}`, and `{args}` in a cast type or
+a domain spelling. With the conditions, the host writes the check that reads
+the rows for the engine, as it does for a built-in one.
+
+The provider and each engine that states the conditions list the feature, and
+so does the host. A host that does not list it receives no conditions, and it
+plans such a change only where the request to round was made. The SDK refuses
+an engine that states no condition, a condition that is not one line of text
+or lacks a placeholder it needs, an array or a composite with no round trip,
+a name that is not lowercase, and, where the engine lists built-in names, a
+catalog name or a synonym that does not begin with one. The host reads the
+SQL of a condition; the SDK does not.
 
 ### Query-builder spelling
 
