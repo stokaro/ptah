@@ -530,6 +530,12 @@ type AlterTableGrammar struct {
 	// or more, separated by commas, with no comma after the last, and ADD
 	// COLUMN takes no list. Without it a parenthesis after ADD is refused.
 	AddList bool `json:"add_list,omitempty"`
+	// AddSequence reports that ALTER TABLE writes its ADD clauses one after
+	// another with no comma between them, as Oracle does: ADD (c NUMBER) ADD
+	// CONSTRAINT ck CHECK (c > 0). A comma between two clauses is refused,
+	// and so is a clause of another kind beside another clause. Without it
+	// the clauses of one ALTER TABLE are separated by commas.
+	AddSequence bool `json:"add_sequence,omitempty"`
 }
 
 const (

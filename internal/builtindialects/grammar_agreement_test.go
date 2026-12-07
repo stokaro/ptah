@@ -268,9 +268,10 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 			OneForeignKeyPerReference: true,
 		},
 		Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
-		// No switch read ADD (element, ...); internal/parser/add_list_test.go
-		// pins what AddList reads.
-		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true},
+		// No switch read ADD (element, ...) or ADD clauses without a comma;
+		// internal/parser/add_list_test.go pins what AddList reads, and
+		// internal/sqlschema/oracle_add_sequence_test.go what AddSequence reads.
+		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true, AddSequence: true},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
 		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 	},

@@ -207,6 +207,17 @@ An empty list and a comma after the last element are refused, as Oracle
 refuses them with ORA-00931, and so is a list after `ADD COLUMN` (ORA-03050).
 Other dialects refuse a list after `ADD`.
 
+Oracle writes the `ADD` clauses of one `ALTER TABLE` one after another, with no
+comma between them, and the reader takes them in the same way:
+
+```sql
+ALTER TABLE t ADD (i NUMBER) ADD j NUMBER ADD CONSTRAINT t_ck2 CHECK (i > 0);
+```
+
+A comma between two clauses is refused, as Oracle refuses it with ORA-01735,
+and so is a `DROP` or `RENAME` clause beside another clause, which Oracle
+refuses too. Other dialects separate the clauses with commas.
+
 ## Limit ON DELETE to some columns
 
 PostgreSQL 15 and later take a column list after `ON DELETE SET NULL` and

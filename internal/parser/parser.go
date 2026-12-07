@@ -3417,7 +3417,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 
 		p.skipWhitespace()
 
-		if p.current.Type != lexer.TokenIdentifier {
+		if p.current.Type != lexer.TokenIdentifier || p.endsAddClause() {
 			break
 		}
 
@@ -7327,6 +7327,7 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 			break
 		}
 
+		clause := p.current
 		operations, err := p.parseAlterOperation(tableName)
 		if err != nil {
 			return nil, err
@@ -7335,6 +7336,16 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 
 		p.skipWhitespace()
 
+		if p.target.grammar.AlterTable.AddSequence {
+			next, err := p.nextAddClause(clause)
+			if err != nil {
+				return nil, err
+			}
+			if next {
+				continue
+			}
+			break
+		}
 		// Check for comma (multiple operations)
 		if p.current.Type == lexer.TokenOperator && p.current.Value == "," {
 			p.advance()
@@ -7345,6 +7356,38 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 	}
 
 	return alterNode, nil
+}
+
+// nextAddClause reports whether another clause of an ALTER TABLE follows the
+// one that began with clause, on an engine that writes its ADD clauses one
+// after another ([descriptor.AlterTableGrammar.AddSequence]). Measured on
+// Oracle Free 23.26: `ADD (i NUMBER) ADD (j NUMBER)`, `ADD m NUMBER ADD n
+// NUMBER` and `ADD CONSTRAINT c4 CHECK (x > -1) ADD (r NUMBER)` run; `ADD (k
+// NUMBER), ADD (l NUMBER)` answers ORA-01735, `ADD (p NUMBER) DROP COLUMN i`
+// ORA-12987, `ADD (d NUMBER) DROP CONSTRAINT cu` and `DROP COLUMN w ADD (a
+// NUMBER)` ORA-03048, `ADD (b NUMBER) RENAME COLUMN y TO y2` ORA-23290, and
+// `ADD (f NUMBER) RENAME TO ou2` ORA-14047.
+func (p *Parser) nextAddClause(clause lexer.Token) (bool, error) {
+	switch {
+	case p.isAtEnd() || p.current.Type == lexer.TokenSemicolon:
+		return false, nil
+	case p.current.MatchOperatorValue(","):
+		return false, ptaherr.At(p.current.Start, fmt.Errorf(
+			"ALTER TABLE: %s writes its clauses one after another, and refuses a comma between them", p.dialect))
+	case !clause.MatchIdentifierValue("ADD") || !p.current.MatchIdentifierValue("ADD"):
+		return false, ptaherr.At(p.current.Start, fmt.Errorf(
+			"ALTER TABLE: %s takes a clause after another only when both are ADD clauses, got %s after %s",
+			p.dialect, strings.ToUpper(p.current.Value), strings.ToUpper(clause.Value)))
+	}
+	return true, nil
+}
+
+// endsAddClause reports whether the next ADD clause of an ALTER TABLE begins at
+// the current word, on an engine that writes its ADD clauses one after another
+// ([Parser.nextAddClause]). ADD opens no column clause, so a column definition
+// ends there.
+func (p *Parser) endsAddClause() bool {
+	return p.target.grammar.AlterTable.AddSequence && p.current.MatchIdentifierValue("ADD")
 }
 
 func (p *Parser) parseDropStatement() (ast.Node, error) {

@@ -331,8 +331,10 @@ END;`,
 			// ADD (c NUMBER), ADD (d NUMBER, e VARCHAR2(10) NOT NULL) and
 			// ADD (f NUMBER, CONSTRAINT ck CHECK (f > 0)) run; ADD (m NUMBER,)
 			// and ADD () answer ORA-00931, ADD COLUMN (o NUMBER) ORA-03050,
-			// and ADD k NUMBER, l NUMBER ORA-01735.
-			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true},
+			// and ADD k NUMBER, l NUMBER ORA-01735. ADD clauses follow one
+			// another with no comma: ADD (i NUMBER) ADD (j NUMBER) runs, and
+			// ADD (k NUMBER), ADD (l NUMBER) answers ORA-01735.
+			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true, AddSequence: true},
 			// Oracle Free 23.26 takes CREATE VIEW IF NOT EXISTS, and skips it
 			// over a table or a sequence. Oracle 21 has no such guard; that
 			// line is best effort.
