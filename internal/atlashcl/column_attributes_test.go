@@ -46,7 +46,7 @@ table "b" {
 	c.Assert(requests, qt.DeepEquals, []hclext.Request{{Claims: []hclext.Claim{
 		{Site: hclext.ColumnAttributes, Block: "column", Name: "v", Attributes: map[string]hclext.Value{"cache_hint": {Kind: hclext.Bool, Bool: true}},
 			At: "schema.hcl:2", Table: &hclext.Table{Name: "a", Struct: "a"}},
-		{Site: hclext.ColumnAttributes, Block: "column", Name: "plain", Attributes: map[string]hclext.Value{},
+		{Site: hclext.ColumnAttributes, Block: "column", Name: "plain", Attributes: make(map[string]hclext.Value),
 			At: "schema.hcl:6", Table: &hclext.Table{Name: "a", Struct: "a"}},
 		{Site: hclext.ColumnAttributes, Block: "column", Name: "v", Attributes: map[string]hclext.Value{"cache_hint": {Kind: hclext.Bool, Bool: false}},
 			At: "schema.hcl:9", Table: &hclext.Table{Name: "b", Struct: "b"}},

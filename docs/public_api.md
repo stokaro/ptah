@@ -1933,8 +1933,11 @@ server refuses it with code 44.
 
 `chsource.SQL` reads both clauses into a value bound to the ClickHouse target
 and claims complete coverage, so a column a SQL document writes without a clause
-declares the clause absent. Go annotations, YAML and HCL have no spelling for
-either clause and make no claim.
+declares the clause absent. `chsource.HCL` does the same with a column block's
+`codec` and `ttl` attributes, through `hclext.ColumnAttributes`, and its encoder
+writes both back from either representation. A value that would end the column
+definition early is refused with `schemaext.ErrInvalidValue`. Go annotations and
+YAML have no spelling for either clause and make no claim.
 
 `chcompare.ColumnService` compares the clauses of columns both sides hold. A
 codec compares codec by codec, and a parameter the declaration leaves out
@@ -4002,6 +4005,16 @@ attach to the exact view, including equal names in different schemas.
 `SlotMaterializedView` identifies each view by its complete model name. The
 frontend reserves its own attributes at both entry points.
 
+`ColumnAttributes` adds attributes to a table's `column` block, with no
+`Naming`. Every column is claimed, whether or not it writes one of the owner's
+attributes, with the column's name and its table, so an owner can treat a
+column that writes none as declaring none. The returned facets attach to that
+column alone. `EncodeRequest.Columns` supplies the owner's facets to its
+writer, and the writer places the returned attributes after the column's
+comment. An owner attribute named as one of the frontend's own column
+attributes is refused when the set is built from a reader, and when an encoder
+returns it.
+
 Top-level shapes may share a block type when their `Dialects` do not overlap.
 `Unscoped` selects one reader when neither the caller nor the block names a
 dialect. `Set.ForDialect` returns a view with a default dialect and leaves the
@@ -4023,11 +4036,6 @@ with the same shape. `EncodeRequest.Target` names the one target a document is
 written for, and a block whose selector would be that target is written
 without one, since a reader of the document for that target selects the same
 shape. `schema inspect` writes its document for the inspected target.
-`EncodeRequest.NotDescribed` is the `ptah:not-described` record the document's
-header carries. An owner whose model the description did not inspect leaves
-the model's blocks out only where that record names the model's kind, and
-refuses the export otherwise, since a document that declares no block of the
-kind and records no limit claims there are none.
 
 `EncodeRequest.NotDescribed` is the `ptah:not-described` record the document's
 header carries. An owner whose model the description did not inspect leaves

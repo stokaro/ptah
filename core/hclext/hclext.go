@@ -778,32 +778,18 @@ func readsOwnSchema(naming Naming) bool {
 }
 
 // validateNaming refuses a site the frontend does not know, and a naming the
-// site does not take: an index or a table block has none, and a top-level
-// block one of the namings.
+// site does not take: a block that adds attributes to one of the frontend's
+// blocks has none, and a top-level block one of the namings.
 func validateNaming(owner string, block Block) error {
+	if types, phrase, found := extendedBlockTypes(block.Site); found {
+		if !slices.Contains(types, block.Type) || block.Naming != "" {
+			return fmt.Errorf("HCL %s block of %s must be %s with no naming", block.Site, owner, phrase)
+		}
+		return nil
+	}
 	switch block.Site {
 	case TopLevel:
 		return validateTopLevelNaming(owner, block)
-	case IndexAttributes:
-		if block.Type != "index" || block.Naming != "" {
-			return fmt.Errorf("HCL %s block of %s must be of type \"index\" with no naming", block.Site, owner)
-		}
-	case TableAttributes:
-		if block.Type != "table" || block.Naming != "" {
-			return fmt.Errorf("HCL %s block of %s must be a table with no naming", block.Site, owner)
-		}
-	case RoutineAttributes:
-		if (block.Type != "function" && block.Type != "procedure") || block.Naming != "" {
-			return fmt.Errorf("HCL %s block of %s must be a function or procedure with no naming", block.Site, owner)
-		}
-	case MaterializedViewAttributes:
-		if block.Type != "materialized" || block.Naming != "" {
-			return fmt.Errorf("HCL %s block of %s must be materialized with no naming", block.Site, owner)
-		}
-	case ColumnAttributes:
-		if block.Type != "column" || block.Naming != "" {
-			return fmt.Errorf("HCL %s block of %s must be a column with no naming", block.Site, owner)
-		}
 	case InTable:
 		if block.Naming != "" {
 			return fmt.Errorf("HCL %s block %q of %s takes no naming", block.Site, block.Type, owner)
@@ -816,6 +802,26 @@ func validateNaming(owner string, block Block) error {
 		return fmt.Errorf("HCL block %q of %s names unknown site %q", block.Type, owner, block.Site)
 	}
 	return nil
+}
+
+// extendedBlockTypes reports, for a site that adds attributes to one of the
+// frontend's own blocks, the block types the site takes and the phrase a
+// refusal names them with. found is false for every other site.
+func extendedBlockTypes(site Site) (types []string, phrase string, found bool) {
+	switch site {
+	case IndexAttributes:
+		return []string{"index"}, `of type "index"`, true
+	case TableAttributes:
+		return []string{"table"}, "a table", true
+	case RoutineAttributes:
+		return []string{"function", "procedure"}, "a function or procedure", true
+	case MaterializedViewAttributes:
+		return []string{"materialized"}, "materialized", true
+	case ColumnAttributes:
+		return []string{"column"}, "a column", true
+	default:
+		return nil, "", false
+	}
 }
 
 // validateAliases refuses an alias outside a [TablePlatform] block, an empty
