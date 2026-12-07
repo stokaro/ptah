@@ -48,7 +48,9 @@ func registerQueryDialects(engines []*protocol.Engine) error {
 // under the engine's ID and aliases, and returns what releases them. Every
 // reader of the engine's text through the shared lexer then reads it as the
 // engine does: a SQL schema document in the FRAGMENTS mode, a migration
-// body's directives, lint and lineage. An engine the process registry
+// body's directives, lint and lineage. The quote style of the engine's names
+// goes with the rules, since a backslash inside a backtick-quoted name is an
+// escape or a character by the two together. An engine the process registry
 // describes keeps its descriptor's rules. Rules the lexer does not know
 // refuse the provider, and release what was registered before them.
 func declareLexicalRules(engines []*protocol.Engine) ([]func(), error) {
@@ -61,7 +63,7 @@ func declareLexicalRules(engines []*protocol.Engine) ([]func(), error) {
 		if _, described := platform.Lookup(engine.GetId()); described {
 			continue
 		}
-		release, err := dialectlexer.DeclareLexical(lexicalRules(lexical), append([]string{engine.GetId()}, engine.GetAliases()...)...)
+		release, err := dialectlexer.DeclareLexical(descriptor.QuoteStyle(engine.GetQueryDialect().GetQuoting().GetStyle()), lexicalRules(lexical), append([]string{engine.GetId()}, engine.GetAliases()...)...)
 		if err != nil {
 			for _, registered := range releases {
 				registered()
@@ -89,12 +91,17 @@ func lexicalRules(declared *protocol.QueryLexical) descriptor.Lexical {
 		HashNames:             declared.GetHashNames(),
 		HeredocDollarTags:     declared.GetHeredocDollarTags(),
 		DollarParameters:      declared.GetDollarParameters(),
+		// The lexer reads it for a backtick-quoted name; the writer reads it
+		// from the spelling, see querySpelling.
+		IdentifierBackslashEscapes: declared.GetIdentifierBackslashEscapes(),
 	}
 }
 
 // querySpelling reads a declared query dialect into the builder's spelling.
 // The field names are the descriptor's, so each value moves across as it is;
-// the builder refuses a value it does not know.
+// the builder refuses a value it does not know. Of the lexical rules the
+// spelling carries the one a writer of names reads: an engine that reads a
+// backslash escape inside a quoted name receives each backslash doubled.
 func querySpelling(declared *protocol.QueryDialect) query.Spelling {
 	quoting, spelling := declared.GetQuoting(), declared.GetQuery()
 	joins := make([]descriptor.Join, 0, len(spelling.GetUnsupportedJoins()))
@@ -112,6 +119,7 @@ func querySpelling(declared *protocol.QueryDialect) query.Spelling {
 		Query: descriptor.Query{ChecksCapabilities: spelling.GetChecksCapabilities(), OffsetFetch: spelling.GetOffsetFetch(),
 			FetchOrderBy: spelling.GetFetchOrderBy(), OffsetOnlyLimit: spelling.GetOffsetOnlyLimit(), UnsignedBounds: spelling.GetUnsignedBounds(),
 			Upsert: descriptor.Upsert(spelling.GetUpsert()), UpsertRefusal: spelling.GetUpsertRefusal(), UpdateRefusal: spelling.GetUpdateRefusal()},
+		Lexical:             descriptor.Lexical{IdentifierBackslashEscapes: declared.GetLexical().GetIdentifierBackslashEscapes()},
 		DefaultCapabilities: capabilities,
 	}
 	if len(joins) > 0 {

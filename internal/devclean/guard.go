@@ -98,8 +98,9 @@ const (
 	// that names no database (stokaro/ptah#3789). The claim found no user
 	// database there and the cleanup drops every one, so the replay may
 	// create, change and drop databases and write in any of them. A role, a
-	// user, a privilege or a stored body outlives that cleanup, and is refused
-	// as it is in [ReplayRealmDatabase].
+	// user, a privilege or a stored body outlives that cleanup, and is
+	// refused: every stored body, including the trigger or stored function
+	// [ReplayRealmDatabase] reads and accepts.
 	ReplayRealmServerDatabases
 	// ReplayRealmProvisionedServer is [ReplayRealmServer] on a server this
 	// process provisioned and removes afterwards. It also lifts a comment on

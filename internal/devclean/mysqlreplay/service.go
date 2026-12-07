@@ -148,5 +148,5 @@ func (g guard) validate(stmt string, scope replay.Scope, reading mysqlstored.Ser
 	if scope.Databases && mysqlDatabaseOperation(tokens) {
 		return nil
 	}
-	return validateMySQLReplayStatement(g.dialect, scope.Database, stmt, tokens, scope)
+	return validateMySQLReplayStatement(g.dialect, scope.Database, stmt, tokens, scope, storedBodies{account: g.account, reading: reading})
 }

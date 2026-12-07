@@ -122,6 +122,7 @@ func TestQuerySpellingReadsEveryField(t *testing.T) {
 		Query: &protocol.QuerySpelling{ChecksCapabilities: true, UnsupportedJoins: []string{"right", "full"}, OffsetFetch: true,
 			FetchOrderBy: "(SELECT NULL)", OffsetOnlyLimit: "-1", UnsignedBounds: true, Upsert: "upsert-into",
 			UpsertRefusal: "no ON CONFLICT here", UpdateRefusal: "no plain UPDATE here"},
+		Lexical:             &protocol.QueryLexical{BackslashEscapes: true, IdentifierBackslashEscapes: true},
 		DefaultCapabilities: map[string]bool{"returning_clause": false},
 	}
 	c.Assert(querySpelling(declared), qt.DeepEquals, query.Spelling{
@@ -130,6 +131,7 @@ func TestQuerySpellingReadsEveryField(t *testing.T) {
 		Query: descriptor.Query{ChecksCapabilities: true, UnsupportedJoins: []descriptor.Join{descriptor.JoinRight, descriptor.JoinFull},
 			OffsetFetch: true, FetchOrderBy: "(SELECT NULL)", OffsetOnlyLimit: "-1", UnsignedBounds: true, Upsert: descriptor.UpsertInto,
 			UpsertRefusal: "no ON CONFLICT here", UpdateRefusal: "no plain UPDATE here"},
+		Lexical:             descriptor.Lexical{IdentifierBackslashEscapes: true},
 		DefaultCapabilities: map[capability.Capability]bool{capability.ReturningClause: false},
 	})
 }

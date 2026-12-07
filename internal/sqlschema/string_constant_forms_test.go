@@ -85,7 +85,7 @@ func TestRead_StringConstantSpellings_HappyPath(t *testing.T) {
 // read as written, E'it\'s' reached the Spanner provider as the text
 // E'it\'s' and was stored as that text.
 func TestRead_StringConstantSpellingsOfAProviderEngine(t *testing.T) {
-	release, err := dialectlexer.DeclareLexical(descriptor.Lexical{EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
+	release, err := dialectlexer.DeclareLexical("", descriptor.Lexical{EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true},
 		"spellings-provider")
 	qt.New(t).Assert(err, qt.IsNil)
 	t.Cleanup(release)

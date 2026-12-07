@@ -371,7 +371,9 @@ proven to stay inside the disposable realm:
   and CockroachDB's
   `ALTER DEFAULT PRIVILEGES FOR ALL ROLES` without `IN SCHEMA`.
 - MySQL and MariaDB executable comments, `CALL`, a `CREATE` or `ALTER` of an
-  event, a trigger, a routine or a MariaDB package or package body, prepared
+  event, a procedure or a MariaDB package or package body, an `ALTER` of a
+  trigger or a function, a trigger or a stored function whose body the guard
+  does not read or does not accept (see below), prepared
   statements, MariaDB compound statements outside a stored program, such as
   `BEGIN NOT ATOMIC` or an Oracle-mode block that begins with `DECLARE` or
   with a `BEGIN` other than `BEGIN` or `BEGIN WORK`, `LOAD DATA`/`LOAD XML`, `IMPORT TABLE`, and externally
@@ -396,6 +398,23 @@ proven to stay inside the disposable realm:
   MariaDB, `MSSQL`, so a statement that holds a backslash, a double quote or
   a `[` is read under each combination of them, and refused when any reading
   refuses it.
+- In a MySQL or MariaDB dev database the operator named, the guard reads the
+  body of a `CREATE TRIGGER` and of a `CREATE FUNCTION` written in SQL, and
+  holds each statement of it to the rules of this list: a body whose
+  statements all pass replays without trust. Both servers refuse `PREPARE`
+  and `EXECUTE` in a trigger or a stored function, and MariaDB's
+  `EXECUTE IMMEDIATE`, when it is created and when it runs, so such a body
+  runs only the statements it writes. The trigger's name and its table, and
+  the function's name, must be in the dev database, and a `DEFINER` clause
+  must name the account the run connects as, since a body runs with its
+  definer's privileges: `CURRENT_USER`, or the user and host
+  `CURRENT_USER()` answers, written without padding. A procedure,
+  which can run `PREPARE` and `EXECUTE`, an event, an `ALTER` of a body, a
+  loadable or aggregate function, a function in another language, and a body
+  another account or a role defines stay refused. So does every stored body
+  on a dev URL that names no database. The refusal of a body the guard read
+  names what refused it, such as
+  `CREATE executable stored body with cross-database target "archive.t"`.
 - In a MySQL or MariaDB dev database the operator named, a write to another
   database is refused where the guard reads the other database's name in the
   statement: a statement that creates, changes, drops or truncates one of its

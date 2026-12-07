@@ -136,15 +136,33 @@ func Read(statement string, tokens []lexer.Token) (Definition, bool, error) {
 	return read.definition, ok, err
 }
 
-// head is what [readHead] reads: the definition, and the index of the token
-// after the object's name.
+// NameAt returns the index in tokens of the token that begins the object's
+// name in a CREATE or ALTER of a stored object, as [Read] reads the head, and
+// false where Read reads no such statement or the head writes no name it can
+// read. A caller reads the name from there with its own rules for a qualified
+// name, so a DEFINER clause or a quoted word before the kind of object never
+// stands in for it.
+func NameAt(statement string, tokens []lexer.Token) (int, bool) {
+	if start, ok := Wrapped(tokens); ok {
+		at, named := NameAt(statement, tokens[start:])
+		return start + at, named
+	}
+	read, ok, err := readHead(statement, tokens)
+	if !ok || err != nil || read.definition.Name == "" {
+		return 0, false
+	}
+	return read.name, true
+}
+
+// head is what [readHead] reads: the definition, the index of the token that
+// begins the object's name, and the index of the token after that name.
 type head struct {
 	definition Definition
-	next       int
+	name, next int
 }
 
 // readHead is [Read] without the wrapper, which also says where the head's
-// name ends.
+// name begins and ends.
 func readHead(statement string, tokens []lexer.Token) (head, bool, error) {
 	if !isWord(tokens, 0, "CREATE") && !isWord(tokens, 0, "ALTER") {
 		return head{}, false, nil
@@ -179,9 +197,10 @@ func readHead(statement string, tokens []lexer.Token) (head, bool, error) {
 	if verb == "CREATE" {
 		at = skipWords(tokens, at, "IF", "NOT", "EXISTS")
 	}
+	name := at
 	definition.Name, at = readName(tokens, at)
 	definition.writesBody = verb == "ALTER" && kind == Event && containsWord(tokens[at:], "DO")
-	return head{definition: definition, next: at}, true, nil
+	return head{definition: definition, name: name, next: at}, true, nil
 }
 
 // keepsNoBody reports whether the words at at, directly after CREATE [OR

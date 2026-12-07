@@ -58,7 +58,8 @@ func TestBaselineGuard_RefusesOnASharedDevServer(t *testing.T) {
 			name:      "a MySQL trigger",
 			info:      mysql,
 			statement: "CREATE TRIGGER items_audit AFTER INSERT ON items FOR EACH ROW INSERT INTO app.audit VALUES (NEW.id)",
-			wantErr:   `mysql rehearsal baseline refuses CREATE executable stored body because its effects cannot be confined to the dev database realm` + ownedServerRemedy + trustRemedy,
+			wantErr: `mysql rehearsal baseline refuses CREATE executable stored body with cross-database target "app.audit" ` +
+				`because its effects cannot be confined to the dev database realm` + ownedServerRemedy + trustRemedy,
 		},
 		{
 			name:      "a comment on an extension",

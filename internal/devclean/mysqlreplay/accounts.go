@@ -37,6 +37,9 @@ type sessionAccount struct {
 	// matched the session to. The host is that row's host, which can be a
 	// pattern such as %, and is % where the row's host is empty.
 	user, host string
+	// rowHost is the row's host as CURRENT_USER() answers it, empty where
+	// the row's host is: MySQL keeps such a host as one of its own.
+	rowHost string
 	// roles are the names of the roles the account holds. A MariaDB role has
 	// no host, and a MySQL role's host is left out, so a role matches an
 	// account of its name on any host.
@@ -52,7 +55,7 @@ func readSessionAccount(current, roles string) (sessionAccount, error) {
 	if at < 0 {
 		return sessionAccount{}, fmt.Errorf("CURRENT_USER() answered %q, which names no host", current)
 	}
-	account := sessionAccount{read: true, user: current[:at], host: orAnyHost(current[at+1:])}
+	account := sessionAccount{read: true, user: current[:at], host: orAnyHost(current[at+1:]), rowHost: current[at+1:]}
 	if err := json.Unmarshal([]byte(roles), &account.roles); err != nil {
 		return sessionAccount{}, fmt.Errorf("read the roles the account holds from %q: %w", roles, err)
 	}

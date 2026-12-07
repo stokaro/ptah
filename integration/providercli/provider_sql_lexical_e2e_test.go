@@ -11,8 +11,10 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/query"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/providerhost"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/testutils"
 )
 
@@ -20,8 +22,11 @@ import (
 // documents with the shared grammar, from the SDK version the host pins:
 // lexical "postgres" states a PostgreSQL-family engine's lexical rules in its
 // query dialect, "clickhouse" a ClickHouse-family engine's with heredoc dollar
-// tags, "dollar-parameters" the PostgreSQL family's with $1 parameters, and
-// "none" states none.
+// tags, "dollar-parameters" the PostgreSQL family's with $1 parameters,
+// "backslash-names" an engine fixture-backslash-names whose backtick-quoted
+// names read a backslash escape, "literal-names" an engine
+// fixture-literal-names whose backtick-quoted names read a backslash as
+// itself, and "none" states none.
 func sqlLexicalSpec(c *qt.C, lexical string) providerhost.Spec {
 	c.Helper()
 	binary := testutils.BuildFixtureProvider(c, "sql-lexical")
@@ -102,6 +107,47 @@ func TestProviderHostSplitsByTheDollarRulesAProviderStates(t *testing.T) {
 			c.Cleanup(host.Close)
 
 			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.text, "fixture"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestProviderHostQuotesAndSplitsNamesByTheIdentifierEscapesAProviderStates
+// starts the host with a fixture engine whose names are quoted with
+// backticks, and writes and reads a name holding a backslash and a backtick
+// for it. Where the provider states that a backslash escapes the next
+// character inside a quoted name, as ClickHouse reads one, the host doubles
+// the backslash in the name it writes, through internal/sqlident and the query
+// builder alike, and the shared lexer reads the backtick after a backslash as
+// part of the name, so the semicolon inside `a\`;b` splits nothing. Where it
+// does not, as MySQL reads a name, the backslash is written once and the
+// backtick after it ends the name. Without query.lexical-identifier-escapes
+// listed by the host, the provider leaves the rule out and the first row
+// writes and splits as the second.
+func TestProviderHostQuotesAndSplitsNamesByTheIdentifierEscapesAProviderStates(t *testing.T) {
+	const name, text = "a\\b`c", "SELECT `a\\`;b`;\nSELECT 2;\n"
+	for _, test := range []struct {
+		name       string
+		lexical    string
+		engine     string
+		wantQuoted string
+		wantSplit  []string
+	}{
+		{name: "identifier backslash escapes", lexical: "backslash-names", engine: "fixture-backslash-names",
+			wantQuoted: "`a\\\\b``c`", wantSplit: []string{"SELECT `a\\`;b`", "SELECT 2"}},
+		{name: "a backslash as a character", lexical: "literal-names", engine: "fixture-literal-names",
+			wantQuoted: "`a\\b``c`", wantSplit: []string{"SELECT `a\\`", "b`;\nSELECT 2;"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			host, err := providerhost.Start(c.Context(), sqlLexicalSpec(c, test.lexical))
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(host.Close)
+
+			rendered, _, err := query.RenderSelect(query.Select(name).From("t").Build(), test.engine)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sqlident.Quote(test.engine, name), qt.Equals, test.wantQuoted)
+			c.Assert(rendered, qt.Equals, "SELECT "+test.wantQuoted+" FROM `t`")
+			c.Assert(sqlutil.SplitSQLStatementsForDialect(text, test.engine), qt.DeepEquals, test.wantSplit)
 		})
 	}
 }
