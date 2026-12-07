@@ -27,9 +27,11 @@ import (
 // recreated in after.
 //
 // rebuilds are the tables the plan creates again. Each is one step, after the
-// materialized-view drops and ahead of every feature step, because the new
-// table takes the table's name only when the step swaps the two, so an
-// operation that names the table in between would change the old one.
+// materialized-view drops and ahead of every feature step that names a table,
+// because the new table takes the table's name only when the step swaps the
+// two, so an operation that names the table in between would change the old
+// one. A detached object's step names no table the plan rebuilds and is not
+// ordered after a rebuild.
 //
 // A feature step that changes an object detached from its table -- a row
 // policy ClickHouse kept when the table was dropped, which the comparison

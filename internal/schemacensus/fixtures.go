@@ -82,6 +82,7 @@ func corpus() []Fixture {
 		{Name: "column-check", Schema: columnCheckFixture()},
 		{Name: "column-unique", Schema: columnUniqueFixture()},
 		{Name: "column-notnull-name", Schema: columnNotNullNameFixture()},
+		{Name: "column-default-name", Schema: columnDefaultNameFixture()},
 		{Name: "column-identity", Schema: columnIdentityFixture()},
 		{Name: "column-autoinc", Schema: columnAutoIncFixture()},
 		{Name: "column-generated", Schema: columnGeneratedFixture()},
@@ -658,6 +659,15 @@ func columnCheckFixture() schemamodel.Database {
 func columnUniqueFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{Name: "t"},
 		schemamodel.Field{StructName: "T", FieldName: "S", Name: "s", Type: "VARCHAR(32)", Nullable: true, Unique: true},
+	)
+}
+
+func columnDefaultNameFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t"},
+		schemamodel.Field{
+			StructName: "T", FieldName: "N", Name: "n", Type: "INTEGER", Nullable: true,
+			Default: "0", DefaultSet: true, DefaultConstraintName: "df_t_n",
+		},
 	)
 }
 

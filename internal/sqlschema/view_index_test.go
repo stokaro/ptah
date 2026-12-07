@@ -22,8 +22,7 @@ func TestRead_IndexOnView_HappyPath(t *testing.T) {
 
 // SQL Server indexes a view WITH SCHEMABINDING, measured on SQL Server 2025
 // (17.0.5065.9), so an index a SQL file writes on such a view another source of
-// the load declares is read. A SQL file declares no such view: the reader takes
-// no WITH clause on CREATE VIEW.
+// the load declares is read.
 func TestReadOnto_IndexOnView_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	merged := &schemamodel.Database{
@@ -36,6 +35,25 @@ func TestReadOnto_IndexOnView_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(indexTablesOf(database), qt.DeepEquals, map[string]string{"i": "dbo.v"})
+}
+
+// A SQL Server file that creates a view WITH SCHEMABINDING and indexes it is
+// read whole: the view keeps the words of its WITH clause, and the index lands
+// on the view with the type CLUSTERED where the file writes it. Measured on SQL
+// Server 2025 (17.0.5065.9), the file creates both.
+func TestRead_IndexedView_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	sql := "CREATE TABLE dbo.t (a int NOT NULL, b int NOT NULL);\nGO\n" +
+		"CREATE VIEW dbo.v WITH SCHEMABINDING, VIEW_METADATA AS SELECT a, b FROM dbo.t;\nGO\n" +
+		"CREATE UNIQUE CLUSTERED INDEX v_a ON dbo.v (a);\nCREATE NONCLUSTERED INDEX v_b ON dbo.v (b);"
+
+	database, _, err := sqlschema.Read([]byte(sql), "sqlserver")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(database.Views, qt.HasLen, 1)
+	c.Assert(database.Views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING", "VIEW_METADATA"})
+	c.Assert(indexTablesOf(database), qt.DeepEquals, map[string]string{"v_a": "dbo.v", "v_b": "dbo.v"})
+	c.Assert(indexTypesOf(database), qt.DeepEquals, map[string]string{"v_a": "CLUSTERED", "v_b": ""})
 }
 
 // Every other server refuses an index on a view, measured with `CREATE INDEX i
@@ -118,4 +136,13 @@ func TestReadOnto_IndexOnView_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `line 1, column 1: CREATE INDEX i ON v: v is a view, and the server indexes no view`)
 	c.Assert(database.Indexes, qt.HasLen, 0)
 	c.Assert(statements, qt.IsNil)
+}
+
+// indexTypesOf maps each index of database onto its type.
+func indexTypesOf(database schemamodel.Database) map[string]string {
+	types := make(map[string]string, len(database.Indexes))
+	for _, index := range database.Indexes {
+		types[index.Name] = index.Type
+	}
+	return types
 }

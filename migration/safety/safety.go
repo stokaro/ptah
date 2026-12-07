@@ -1562,7 +1562,7 @@ func assessSQLServerDefaultBatch(sql string, assessment StatementAssessment, kno
 	if !replaces {
 		return assessment, false
 	}
-	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Expression)
+	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Name, replace.Expression)
 	for _, statement := range lintscan.Split(add, lintscan.ForDialect("")) {
 		raiseAssessment(&assessment, assessRawSQL(statement.SQL, StatementAssessment{Severity: Safe, Reason: safeReason}, known))
 	}

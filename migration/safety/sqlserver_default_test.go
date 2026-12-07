@@ -105,7 +105,7 @@ func TestAssessSQL_SQLServerConstraintDropStaysDestructive(t *testing.T) {
 func TestAssessSQL_SQLServerReplacedDefaultIsReadAsItsAdd(t *testing.T) {
 	users := []string{"dbo", "users"}
 	expression := "1 FOR [status]; DROP TABLE [dbo].[orders]; ALTER TABLE [dbo].[users] ADD DEFAULT 1"
-	statement := sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "status", expression))
+	statement := sqlserverexec.DefaultConstraintBatch(users, "status", sqlserverexec.AddDefault(users, "status", "", expression))
 	c := qt.New(t)
 
 	got := assessText(c, platform.SQLServer, statement)

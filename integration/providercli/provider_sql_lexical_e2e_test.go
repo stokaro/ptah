@@ -11,6 +11,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/sqlutil"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/testutils"
 )
@@ -18,7 +19,9 @@ import (
 // sqlLexicalSpec builds the fixture command whose engine reads its SQL
 // documents with the shared grammar, from the SDK version the host pins:
 // lexical "postgres" states a PostgreSQL-family engine's lexical rules in its
-// query dialect, and "none" states none.
+// query dialect, "clickhouse" a ClickHouse-family engine's with heredoc dollar
+// tags, "dollar-parameters" the PostgreSQL family's with $1 parameters, and
+// "none" states none.
 func sqlLexicalSpec(c *qt.C, lexical string) providerhost.Spec {
 	c.Helper()
 	binary := testutils.BuildFixtureProvider(c, "sql-lexical")
@@ -68,4 +71,37 @@ func TestNativeCLIReadsAProviderEnginesTextByTheStandard_FailurePath(t *testing.
 	c.Assert(diagnostics, qt.Contains, "schema.sql:1:26: expected ON after COMMENT")
 	_, err := os.Stat(f.planPath)
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
+}
+
+// TestProviderHostSplitsByTheDollarRulesAProviderStates starts the host with
+// a fixture engine that states a dollar rule and splits text for the engine
+// through the shared lexer. A heredoc tag may begin with a digit, so the
+// semicolon inside $1abc$...$1abc$ splits nothing; a $1 parameter ends with
+// its digits, so a dollar quote opens right after it and holds the semicolon.
+// The PostgreSQL family's rules, the rows without a dollar rule, split both
+// texts at that semicolon. Without query.lexical-dollars listed by the host,
+// the provider leaves both rules out and the first two rows split as the last
+// two.
+func TestProviderHostSplitsByTheDollarRulesAProviderStates(t *testing.T) {
+	const heredoc, parameter = "SELECT $1abc$x; y$1abc$;\nSELECT 2;\n", "SELECT $1$b$;$b$;\nSELECT 2;\n"
+	for _, test := range []struct {
+		name    string
+		lexical string
+		text    string
+		want    []string
+	}{
+		{name: "heredoc dollar tags", lexical: "clickhouse", text: heredoc, want: []string{"SELECT $1abc$x; y$1abc$", "SELECT 2"}},
+		{name: "dollar parameters", lexical: "dollar-parameters", text: parameter, want: []string{"SELECT $1$b$;$b$", "SELECT 2"}},
+		{name: "a heredoc by the PostgreSQL family's rules", lexical: "postgres", text: heredoc, want: []string{"SELECT $1abc$x", "y$1abc$", "SELECT 2"}},
+		{name: "a parameter by the PostgreSQL family's rules", lexical: "postgres", text: parameter, want: []string{"SELECT $1$b$", "$b$;\nSELECT 2;"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			host, err := providerhost.Start(c.Context(), sqlLexicalSpec(c, test.lexical))
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(host.Close)
+
+			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.text, "fixture"), qt.DeepEquals, test.want)
+		})
+	}
 }

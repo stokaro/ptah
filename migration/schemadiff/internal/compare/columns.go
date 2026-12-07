@@ -649,6 +649,7 @@ func columnsWithDesiredDomains(
 	} else if key, change := columnDefaultChange(genCol, dbCol, genType, dialect, spelling, spelled, ctx); change != "" {
 		colDiff.Changes[key] = change
 	}
+	applyDefaultNameChange(colDiff.Changes, genCol, dbCol, dialect)
 	maps.Copy(colDiff.Changes, autoIncrementChange(genCol, dbCol, dialect))
 	applyDeclaredSerial(&colDiff, genCol, dbCol, dialect, ctx)
 
@@ -2731,4 +2732,22 @@ func applyColumnSequence(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field
 			colDiff.CurrentSequenceRestart = dbCol.SequenceRestart
 		}
 	}
+}
+
+// applyDefaultNameChange records under default_name the change of the name of
+// a column's default, as "held -> declared", on a target that keeps the name
+// ([descriptor.Columns.NamedDefaults]), and nothing where the name holds. Only a
+// name the declaration states is compared: a default declared without one
+// keeps whatever name the database holds, as a description of that database
+// declares it. A default the server named itself reads as unnamed, so held is
+// empty for it. Both sides have to hold a default, since a default added or
+// dropped carries its name with it.
+func applyDefaultNameChange(changes map[string]string, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
+	declared := strings.TrimSpace(genCol.DefaultConstraintName)
+	declaresDefault := genCol.DefaultSet || genCol.Default != "" || genCol.DefaultExpr != ""
+	if !columnFactsOf(dialect).NamedDefaults || declared == "" || !declaresDefault || dbCol.ColumnDefault == nil ||
+		dbCol.DefaultConstraintName == declared {
+		return
+	}
+	changes["default_name"] = dbCol.DefaultConstraintName + " -> " + declared
 }

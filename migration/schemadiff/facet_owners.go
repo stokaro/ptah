@@ -64,7 +64,7 @@ func declaredFacetSlots(db *schemamodel.Database, target string, semantics ident
 			slots = append(slots, facetOwnerSlot{columnSubject(table, field.Name, semantics), &field.Facets})
 		}
 	}
-	owners := schemamodel.ResolveIndexOwners(db.Indexes, db.Tables, db.MaterializedViews)
+	owners := db.IndexOwners()
 	for i := range db.Indexes {
 		index := &db.Indexes[i]
 		owner, valid := tableref.Parse(owners[i])

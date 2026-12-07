@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.3. Each released SDK speaks one contract:
+speaks contract 26.4. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -2066,6 +2066,15 @@ reads `$1` as a positional parameter that ends with its digits, so in
 The provider and each engine that states either rule list the feature beside
 `query.lexical`. A host that does not list it receives the other lexical rules
 without these two and reads a dollar quote by the PostgreSQL family's tag rule.
+
+`QueryLexical.identifier_backslash_escapes` (contract 26.4,
+`query.lexical-identifier-escapes`) states that a backslash escapes the next
+character inside a quoted name too, as ClickHouse reads one. The host then
+doubles a backslash in every name it quotes for the engine. The provider and
+each engine that states the rule list the feature beside `query.lexical`. A
+host that does not list it receives the other lexical rules without this one
+and writes a backslash in a quoted name as itself, so an engine whose names may
+hold one requires contract 26.4 as its minimum.
 
 The SDK conformance tests in `runtime` read pages and resume them, separate an
 empty table from a missing one, type two spellings into one form, render each

@@ -355,6 +355,13 @@ type Comparison struct {
 	// such as in another case, is dropped and created under the declared
 	// spelling rather than kept.
 	RespelledIndexReplaced bool `json:"respelled_index_replaced,omitempty"`
+	// ViewChangeDropsIndexes reports that a statement changing a view's
+	// query drops every index of the view, as SQL Server's ALTER VIEW and
+	// CREATE OR ALTER VIEW drop the indexes of an indexed view. An index the
+	// declaration and the catalog agree on, on a view whose query the plan
+	// changes, is then dropped ahead of the change and created after it,
+	// rather than kept.
+	ViewChangeDropsIndexes bool `json:"view_change_drops_indexes,omitempty"`
 	// CollatedKeysRespelled reports that an index key written as a column and
 	// a COLLATE, `code COLLATE NOCASE`, is that column under that collation,
 	// and that a double-quoted, a bracketed, a backquoted and a bare name are

@@ -58,7 +58,7 @@ func validateFacetLowering(database *schemamodel.Database, dialect string) error
 		table := &database.Tables[i]
 		owners[&table.Facets] = builder.TableParts(table.Schema, table.Name)
 	}
-	for i, owner := range schemamodel.ResolveIndexOwners(database.Indexes, database.Tables, database.MaterializedViews) {
+	for i, owner := range database.IndexOwners() {
 		if ref, valid := tableref.Parse(owner); valid {
 			owners[&database.Indexes[i].Facets] = builder.IndexParts(ref.Schema, ref.Name, database.Indexes[i].Name)
 		}

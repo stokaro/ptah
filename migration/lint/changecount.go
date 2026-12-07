@@ -286,6 +286,8 @@ func fileSchemaChanges(
 	}
 	if leaves {
 		changes = leftBehind(file, changes)
+	} else if count.readsStartingState() {
+		changes = oneChangePerAlteredTable(changes)
 	}
 	counted := make([]SchemaChange, 0, len(changes))
 	for _, change := range changes {
@@ -295,6 +297,50 @@ func fileSchemaChanges(
 		counted = foldAtlasReplacements(file, counted)
 	}
 	return fileChanges{counted: counted, excluded: excluded, decided: decided, all: inside}
+}
+
+// oneChangePerAlteredTable keeps, of the changes one statement makes to the
+// parts of one table, the first, and every other change as it is. An ALTER
+// TABLE of several clauses is one change to its table under the Atlas counts,
+// where the statement count takes one per clause.
+//
+// Measured on PostgreSQL 17 with `migrate lint --latest 1` over a base version
+// `CREATE TABLE t (id int, c int, d int);`, the community binary v1.4.1 and the
+// pinned v1.3.0 count one change for `ALTER TABLE t ADD COLUMN a int, ADD
+// COLUMN b int`, for two ALTER COLUMN ... TYPE clauses, for two SET NOT NULL
+// clauses, for two ADD UNIQUE clauses, and for `ADD COLUMN a int, ALTER COLUMN
+// c SET DEFAULT 1, DROP COLUMN d, ADD UNIQUE (a)`. The same two ADD COLUMN
+// clauses written as two statements count two. A table rename stays two
+// changes, a drop and an add of the table ([extractSchemaChanges]), and an
+// action of the statement that renames the table is part of the table it
+// adds, so it counts nothing of its own. Measured on MySQL 26.10 with both
+// binaries over the same base version, `ALTER TABLE t ADD COLUMN a int, ADD
+// COLUMN b int`, `ADD COLUMN a int, ADD INDEX i (c)` and two MODIFY clauses
+// count one change, and `ALTER TABLE t ADD COLUMN a int, RENAME TO r` counts
+// two, as `ALTER TABLE t RENAME TO r` does.
+func oneChangePerAlteredTable(changes []countedChange) []countedChange {
+	type statementTable struct {
+		statement int
+		table     string
+	}
+	renamed := make(map[statementTable]bool)
+	for _, change := range changes {
+		if change.on == kindTable && change.Kind == SchemaChangeDrop {
+			renamed[statementTable{statement: change.StatementIndex, table: lintkit.NormalizeReference(change.Object)}] = true
+		}
+	}
+	seen := make(map[statementTable]bool, len(changes))
+	return slices.DeleteFunc(changes, func(change countedChange) bool {
+		if change.on.standalone() || change.parent == "" {
+			return false
+		}
+		key := statementTable{statement: change.StatementIndex, table: change.parent}
+		if seen[key] || renamed[key] {
+			return true
+		}
+		seen[key] = true
+		return false
+	})
 }
 
 // leftBehind returns, for a file that starts from an empty schema, one change

@@ -111,7 +111,7 @@ func (g guard) validateDefaultReplace(replace sqlserverexec.DefaultReplace, scop
 	if err := validateSQLServerDefaultTable(replace.Table); err != nil {
 		return err
 	}
-	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Expression)
+	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Name, replace.Expression)
 	statements, err := sqlserverbatch.Read(add)
 	if !oneSQLServerExpression(replace.Expression) || err != nil || len(statements) != 1 ||
 		statements[0].Kind != sqlserverbatch.Simple || statements[0].SQL != add {

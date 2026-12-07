@@ -656,6 +656,31 @@ string literals) are not reconstructed, so those predicates compare as changed
 on every run. If a filtered index keeps reporting drift, write the spelling
 `ptah db read` prints in the annotation.
 
+## Indexed views
+
+A view created `WITH SCHEMABINDING` can carry indexes. A SQL schema file states
+them as SQL Server takes them:
+
+```sql
+CREATE VIEW [dbo].[order_totals] WITH SCHEMABINDING AS
+SELECT customer_id, COUNT_BIG(*) AS orders FROM dbo.orders GROUP BY customer_id;
+GO
+CREATE UNIQUE CLUSTERED INDEX [order_totals_customer] ON [dbo].[order_totals] ([customer_id]);
+CREATE NONCLUSTERED INDEX [order_totals_orders] ON [dbo].[order_totals] ([orders]);
+```
+
+The view keeps `SCHEMABINDING` and `VIEW_METADATA` in the order written.
+`ENCRYPTION` is refused, because the server then reports no body to compare.
+`CLUSTERED` is kept on the index, and a connected database reports it back.
+Ptah creates a view's indexes after the view, with its clustered index first:
+the server refuses any other index on a view that has no unique clustered index
+(`Msg 1940`). An index on a view without `SCHEMABINDING` is refused, as the
+server refuses it (`Msg 1939`).
+
+`CREATE OR ALTER VIEW` drops every index of the view it changes. A plan that
+changes the query of an indexed view writes no `DROP INDEX` for its indexes and
+creates them again after the change. The rollback does the same.
+
 ## Primary keys nobody named
 
 SQL Server names a primary key with no name itself, as
@@ -714,11 +739,11 @@ change, and a generated migration file reads the rows again where it runs; see
 ## Column defaults
 
 SQL Server keeps a column default as a constraint of its own, so `ALTER
-COLUMN` cannot set or drop it. Ptah creates a default without a name, in
-`CREATE TABLE` and in a migration alike, so the server names it, and the name
-differs from one database to the next. A migration therefore does not write the
-name down: it reads it from `sys.default_constraints` when it runs. This
-statement replaces the default of `users.status`:
+COLUMN` cannot set or drop it. A default the schema does not name is created
+without a name, in `CREATE TABLE` and in a migration alike, so the server names
+it, and the name differs from one database to the next. A migration therefore
+does not write the name down: it reads it from `sys.default_constraints` when
+it runs. This statement replaces the default of `users.status`:
 
 ```sql
 EXEC sp_executesql N'DECLARE @drop nvarchar(max) = (SELECT N''ALTER TABLE [dbo].[users] DROP CONSTRAINT '' + QUOTENAME(dc.name) FROM sys.default_constraints AS dc WHERE dc.parent_object_id = OBJECT_ID(N''[dbo].[users]'') AND dc.parent_column_id = COLUMNPROPERTY(dc.parent_object_id, N''status'', ''ColumnId'')); EXEC (@drop); ALTER TABLE [dbo].[users] ADD DEFAULT ''active'' FOR [status];';
@@ -730,6 +755,25 @@ and a variable does not outlive its batch. A removed default is the same
 statement without the `ADD DEFAULT`. The safety report treats the drop as a
 default change rather than as the removal of a constraint that protects data:
 a removed default is a warning, and a replaced one is safe.
+
+A SQL schema file can name a default, as SQL Server takes it:
+
+```sql
+CREATE TABLE users (status nvarchar(10) CONSTRAINT df_users_status DEFAULT N'active');
+```
+
+Ptah creates that default under its name, with `CONSTRAINT [df_users_status]
+DEFAULT` in `CREATE TABLE` and `ADD CONSTRAINT [df_users_status] DEFAULT ...
+FOR` in the batch above. A connected database reports the name back, so
+`ptah schema inspect --format sql` writes it. A name the server made up, which
+`sys.default_constraints` marks `is_system_named`, reads as no name.
+
+A default the schema names differently from the database is renamed. A name a
+statement gave the default is renamed in place with `EXEC sp_rename
+N'[df_old]', N'df_users_status', N'OBJECT'`. A default the server named is
+replaced by the same default under the declared name, through the batch above,
+since a plan holds no name to rename from. A default the schema does not name
+keeps the name the database holds.
 
 Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
 Ptah writes a string default as a Unicode constant, `N'active'`, in
