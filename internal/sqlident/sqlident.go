@@ -15,25 +15,23 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/barename"
 	"ptah.run/internal/tableref"
 )
 
 // spelling is how one dialect writes an identifier, read once from its
 // descriptor's Quoting.
 type spelling struct {
-	style    descriptor.QuoteStyle
-	bare     descriptor.BareNames
-	keywords map[string]bool
-	paths    bool
+	style descriptor.QuoteStyle
+	bare  descriptor.BareNames
+	paths bool
 	// fold is the descriptor's Identifiers.UnquotedFold: the case the engine
 	// records an unquoted name in, or empty.
 	fold string
-	// bareChars is the descriptor's Identifiers.BareChars: what an unquoted
-	// name may hold besides letters, digits and underscores.
-	bareChars string
-	// letterFirst is the descriptor's Identifiers.LetterFirst: an unquoted
-	// name starts with a letter rather than a letter or an underscore.
-	letterFirst bool
+	// names is what the descriptor says about a name written without
+	// quotes: its Identifiers.BareChars and LetterFirst and its
+	// Quoting.Keywords, the one test [Ident] and the reads of a name share.
+	names barename.Rules
 	// backslash is the descriptor's Lexical.IdentifierBackslashEscapes: a
 	// backslash inside a quoted name escapes the character after it, so one
 	// the name holds is written doubled.
@@ -78,22 +76,14 @@ func spellingOf(dialect string) spelling {
 // whichever way its dialect reached the process.
 func spellingFrom(described descriptor.Dialect) spelling {
 	quoting := described.Quoting
-	written := spelling{
-		style:       quoting.Style,
-		bare:        quoting.Bare,
-		paths:       quoting.Paths,
-		fold:        described.Identifiers.UnquotedFold,
-		bareChars:   described.Identifiers.BareChars,
-		letterFirst: described.Identifiers.LetterFirst,
-		backslash:   described.Lexical.IdentifierBackslashEscapes,
+	return spelling{
+		style:     quoting.Style,
+		bare:      quoting.Bare,
+		paths:     quoting.Paths,
+		fold:      described.Identifiers.UnquotedFold,
+		names:     barename.FromDescriptor(described),
+		backslash: described.Lexical.IdentifierBackslashEscapes,
 	}
-	if len(quoting.Keywords) > 0 {
-		written.keywords = make(map[string]bool, len(quoting.Keywords))
-		for _, keyword := range quoting.Keywords {
-			written.keywords[strings.ToUpper(keyword)] = true
-		}
-	}
-	return written
 }
 
 // IdentWith is [Ident] for a name written by described, for a caller that
@@ -209,27 +199,10 @@ func (w spelling) bareOrQuoted(name string) string {
 	if w.bare == descriptor.BareNever {
 		return w.quote(name)
 	}
-	if !isPlainIdentifier(name, w.bareChars) || (w.letterFirst && name[0] == '_') || w.keywords[strings.ToUpper(name)] {
+	if !w.names.Bare(name) {
 		return w.quote(name)
 	}
 	return name
-}
-
-func isPlainIdentifier(name, extra string) bool {
-	if name == "" {
-		return false
-	}
-	for index := 0; index < len(name); index++ {
-		char := name[index]
-		switch {
-		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char == '_':
-			continue
-		case (char >= '0' && char <= '9' || strings.IndexByte(extra, char) >= 0) && index > 0:
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 // CatalogName returns the name a schema model gives the object dialect's
@@ -278,6 +251,30 @@ func StoredName(dialect, name string) string {
 	return foldCase(written.fold, name)
 }
 
+// UnquotedName returns the name a schema model gives the object a statement
+// of dialect names with name written without quotes, so that [Ident] writes it
+// back as that object. A name Ident writes bare is kept as written: Ident
+// writes it back unquoted, and the server folds it again. Any other name is
+// the name the server stores, in the case the descriptor's UnquotedFold
+// names, which Ident writes quoted. On a dialect that states no fold, every
+// name is kept as written.
+//
+// The fold covers every letter. Measured on Oracle Free 23.26.4 in an
+// AL32UTF8 database, `CREATE TABLE été` creates ÉTÉ, ıdx creates IDX, σς
+// creates ΣΣ, ა (U+10D0) creates Ა (U+1C90), and straße creates STRAßE. Of
+// the 2,937 code points to which Unicode 17 gives a case mapping, Oracle took
+// 2,882 in a bare name and stored each as unicode.ToUpper maps it, and refused
+// the other 55, such as Ⓐ and Ω (U+2126); testdata/oracle_unquoted_fold.txt
+// holds the measurement. Kept as written, `été` was rendered `"été"`, a table
+// the server does not create for the file.
+func UnquotedName(dialect, name string) string {
+	written := spellingOf(dialect)
+	if written.fold == "" || written.ident(name) == name {
+		return name
+	}
+	return foldCase(written.fold, name)
+}
+
 // NamesakeHint explains a reference that reached nothing when the schema
 // declares a quoted namesake of it. On a dialect whose descriptor states an
 // UnquotedFold, `"customers"` and customers are different objects, so a file
@@ -309,7 +306,8 @@ func NamesakeHint(dialect, noun, reference string, declared []string) string {
 	return ""
 }
 
-// foldCase folds name to the case fold names, "upper" or "lower".
+// foldCase folds name to the case fold names, "upper" or "lower". Upper maps
+// each rune to the one unicode.ToUpper gives, as Oracle stores a bare name.
 func foldCase(fold, name string) string {
 	if fold == "lower" {
 		return strings.ToLower(name)

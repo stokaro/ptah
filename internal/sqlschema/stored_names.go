@@ -201,7 +201,11 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     `"Table"` beside a view `"TABLE"` are accepted too. The key reads the
 //     name as the read spells it, [sqlident.CatalogName] of the stored name,
 //     and [sqlident.StoredName] takes it back with the same test. A second
-//     test that took _a or Comment for a bare name folded it again.
+//     test that took _a or Comment for a bare name folded it again. A bare
+//     name with a non-ASCII letter is stored with every letter folded:
+//     `été` beside a view `"ÉTÉ"` answers ORA-00955. The read gives such a
+//     name the stored spelling ([sqlident.UnquotedName]), which the key
+//     keeps as it is.
 //   - SQL Server 2025 under its default collation, SQL_Latin1_General_CP1_CI_AS,
 //     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
 //     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.

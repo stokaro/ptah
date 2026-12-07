@@ -111,7 +111,10 @@ func TestPlanBidirectionalSchemaDiff_OracleLeavesATableKeysNotNullToTheKey(t *te
 // states the NOT NULL ahead of the key, and the rollback makes the columns
 // nullable with statements of their own. Measured on PostgreSQL 19, ADD
 // PRIMARY KEY records t_a_not_null beside the key and DROP CONSTRAINT keeps
-// it; on MySQL 26.10, DROP PRIMARY KEY leaves the columns NOT NULL.
+// it; on MySQL 26.10, DROP PRIMARY KEY leaves the columns NOT NULL. Those
+// statements follow the key's drop: PostgreSQL refuses DROP NOT NULL on a key
+// column with 42P16, and MySQL runs a MODIFY COLUMN there and keeps the column
+// NOT NULL (stokaro/ptah#7136).
 func TestPlanBidirectionalSchemaDiff_TableKeyStatesNotNullWhereTheKeyDoesNotOwnIt(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -131,8 +134,9 @@ func TestPlanBidirectionalSchemaDiff_TableKeyStatesNotNullWhereTheKeyDoesNotOwnI
 				`ALTER TABLE "t" ALTER COLUMN "b" SET NOT NULL;`,
 			},
 			wantReverse: []string{
-				`ALTER TABLE "t" ALTER COLUMN "a" DROP NOT NULL;`,
-				`ALTER TABLE "t" ALTER COLUMN "b" DROP NOT NULL;`,
+				`ALTER TABLE "t" DROP CONSTRAINT IF EXISTS "t_pk"`,
+				`ALTER TABLE "t" ALTER COLUMN "a" DROP NOT NULL`,
+				`ALTER TABLE "t" ALTER COLUMN "b" DROP NOT NULL`,
 			},
 		},
 		{
@@ -141,7 +145,9 @@ func TestPlanBidirectionalSchemaDiff_TableKeyStatesNotNullWhereTheKeyDoesNotOwnI
 			caps:        capability.MySQL84(),
 			declared:    "CREATE TABLE t (a INT, b INT, CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
 			wantForward: []string{"ALTER TABLE `t` MODIFY COLUMN `a` INT NOT NULL;", "ALTER TABLE `t` MODIFY COLUMN `b` INT NOT NULL;"},
-			wantReverse: []string{"ALTER TABLE `t` MODIFY COLUMN `a` integer;", "ALTER TABLE `t` MODIFY COLUMN `b` integer;"},
+			wantReverse: []string{
+				"ALTER TABLE `t` DROP PRIMARY KEY", "ALTER TABLE `t` MODIFY COLUMN `a` integer", "ALTER TABLE `t` MODIFY COLUMN `b` integer",
+			},
 		},
 	}
 	for _, test := range tests {
@@ -153,9 +159,7 @@ func TestPlanBidirectionalSchemaDiff_TableKeyStatesNotNullWhereTheKeyDoesNotOwnI
 			for _, want := range test.wantForward {
 				c.Assert(forward, qt.Contains, want)
 			}
-			for _, want := range test.wantReverse {
-				c.Assert(reverse, qt.Contains, want)
-			}
+			c.Assert(statementHeads(reverse), qt.DeepEquals, test.wantReverse)
 		})
 	}
 }

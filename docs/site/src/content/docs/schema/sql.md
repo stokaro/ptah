@@ -195,6 +195,18 @@ clause, or a `UNIQUE` or `PRIMARY KEY` the column does not have. MariaDB skips
 the column and still adds the key, which a restatement cannot say. Declare the
 key with `ALTER TABLE ... ADD FOREIGN KEY`, `ADD UNIQUE` or `ADD PRIMARY KEY`.
 
+On Oracle, `ADD` also takes a parenthesized list of columns and constraints,
+mixed and in any order, as Oracle writes it:
+
+```sql
+CREATE TABLE t (x NUMBER);
+ALTER TABLE t ADD (c NUMBER, d VARCHAR2(10) NOT NULL, CONSTRAINT t_ck CHECK (c > 0));
+```
+
+An empty list and a comma after the last element are refused, as Oracle
+refuses them with ORA-00931, and so is a list after `ADD COLUMN` (ORA-03050).
+Other dialects refuse a list after `ADD`.
+
 ## Limit ON DELETE to some columns
 
 PostgreSQL 15 and later take a column list after `ON DELETE SET NULL` and
@@ -1116,7 +1128,8 @@ Two names are one name where the server compares them as one:
   quoted one as written. A view `"T"` is refused beside a table `t`, and
   `"t"` beside `t` is accepted. So are `"Comment"` beside `"COMMENT"`,
   `"_a"` beside `"_A"` and `"a b"` beside `"A B"`, and a guarded statement
-  over such a name is not skipped.
+  over such a name is not skipped. Every letter of an unquoted name is
+  folded, so a view `"ÉTÉ"` is refused beside a table `été`.
 - SQL Server ignores trailing spaces under every collation, so `[t ]` is
   refused beside `t`. Whether `T` and `t` are one name depends on the
   database's collation, which the reader does not read, so it keeps them
