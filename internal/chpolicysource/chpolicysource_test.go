@@ -210,6 +210,55 @@ func TestRequireDescribed_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRequireRecorded_HappyPath passes a read refused system.row_policies
+// for an HCL or SQL document: the document records the refusal in its header,
+// so it claims no policy. A complete description passes as it does for
+// [chpolicysource.RequireDescribed].
+func TestRequireRecorded_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		coverage schemaext.Coverage
+	}{
+		{name: "a refused read", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}, nil))},
+		{name: "a complete description", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := chpolicysource.RequireRecorded(test.coverage)
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestRequireRecorded_FailurePath still refuses what no header record
+// carries: a model described as unrepresentable as a whole, and a single
+// policy the read did not inspect.
+func TestRequireRecorded_FailurePath(t *testing.T) {
+	unread := schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}
+	tests := []struct {
+		name     string
+		coverage schemaext.Coverage
+		wantErr  string
+	}{
+		{name: "the model unrepresentable", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired,
+			schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "the server reports a form Ptah does not model"}, nil)),
+			wantErr: `.*ClickHouse row policies cannot be exported: the read did not describe them \(the server reports a form Ptah does not model\)`},
+		{name: "one policy", coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete},
+			[]schemaext.SubjectCoverage{{Kind: chschema.RowPolicyKind, Subject: chpolicysource.Ref("", "orders", "tenant"), Knowledge: unread}})),
+			wantErr: `.*ClickHouse row policy .* cannot be exported: the read did not describe it.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := chpolicysource.RequireRecorded(test.coverage)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		})
+	}
+}
+
 // TestUndescribed lists the policies the read met and could not describe, in
 // coverage order, and leaves out the ones it knows are absent or did not
 // inspect.

@@ -15,9 +15,11 @@ import (
 // schedules. Row policies use the same attributes and target scope as YAML.
 // Omitted and empty refresh values declare an insert-maintained view. The
 // schedule grammar and target scope match Go annotations and YAML. Export
-// refuses an uncaptured schedule rather than declaring it absent, and row
-// policies a read could not inspect; a policy it could not describe is named
-// in the header and left out.
+// refuses an uncaptured schedule rather than declaring it absent. Row
+// policies a read was refused are left out, and the document's
+// `ptah:not-described policy` header says so, which keeps a plan from the
+// document off the server's policies; a single policy the read could not
+// describe is named in the header and left out.
 func HCL() hclext.Extension {
 	return hclext.Extension{
 		Owner: chschema.Owner, Kinds: []schemaext.Kind{chschema.RefreshKind, chschema.RowPolicyKind},
@@ -60,7 +62,7 @@ func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (h
 	if err := requireCapturedSchedules(request.Coverage, "an HCL schema"); err != nil {
 		return hclext.EncodeResult{}, err
 	}
-	if err := chpolicysource.RequireDescribed(request.Coverage); err != nil {
+	if err := chpolicysource.RequireRecorded(request.Coverage); err != nil {
 		return hclext.EncodeResult{}, err
 	}
 	if len(request.Tables)+len(request.Columns)+len(request.Indexes)+len(request.Keys)+len(request.Routines) > 0 {

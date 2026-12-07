@@ -1,7 +1,6 @@
 package builtin_test
 
 import (
-	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -62,7 +61,7 @@ func TestReportFeatures_ClickHouseReportsEveryModel(t *testing.T) {
 				reported = append(reported, definition.Kind)
 			}
 			for _, kind := range kinds {
-				c.Assert(slices.Contains(reported, kind), qt.IsTrue, qt.Commentf("no reporting for %q", kind))
+				c.Assert(reported, qt.Contains, kind)
 			}
 		})
 	}
