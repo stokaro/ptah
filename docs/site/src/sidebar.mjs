@@ -100,6 +100,7 @@ export const sidebar = [
       { slug: 'versioned/rollback' },
       { slug: 'versioned/integrity-and-safety' },
       { slug: 'versioned/lint' },
+      { slug: 'versioned/lint-conventions' },
       { slug: 'versioned/online-mode' },
       { slug: 'versioned/migration-log' },
       { slug: 'versioned/maintain-history' },
