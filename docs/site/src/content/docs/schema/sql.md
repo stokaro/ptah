@@ -811,13 +811,15 @@ front of each name. The reader does the same: after `SET search_path TO app`,
 `INSERT INTO t2 VALUES (3)` in a procedure body is read as
 `INSERT INTO "app".t2 VALUES (3)`.
 
-`CREATE EXTENSION` without `WITH SCHEMA` does not follow the path: the
-extension is created in the schema the plan's session creates in. The reader
-does not know which types and functions an extension creates, so it cannot
-write the path's schema in front of a name that uses one, and those names are
-found where the extension is. Write `WITH SCHEMA app` to put an extension in
-`app`, and qualify the names that use it
-(stokaro/ptah#7164).
+On PostgreSQL and YugabyteDB, `CREATE EXTENSION` without `WITH SCHEMA` after
+a path that names a schema is refused, and the error says to add
+`WITH SCHEMA`. The server installs such an extension in the first schema of
+the path that exists, with its types and functions. The reader does not know
+which types and functions an extension creates, so it cannot write the
+schema in front of a name that uses one. Write `WITH SCHEMA app` to put an
+extension in `app`, and qualify the names that use it. With no path, or with
+the default path, the statement reads as written. CockroachDB installs an
+extension in no schema, so the statement reads as written there.
 
 The reader reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
 `RESET search_path`, `RESET ALL`, and
