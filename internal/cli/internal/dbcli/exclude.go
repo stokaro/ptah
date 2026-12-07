@@ -13,8 +13,9 @@ import (
 )
 
 // EffectiveExclude returns the exclude selectors a native comparison applies,
-// and where the run read each one: the project config's exclude list,
-// followed by flagValues, the values the command's exclude flag flagName
+// and where the run read each one: the project config's exclude list and the
+// selectors its disabled `schema.mode` settings stand for
+// ([projectconfig.SchemaModeConfig.ExcludePatterns]), followed by flagValues, the values the command's exclude flag flagName
 // carries (typed, or set by its PTAH_* variable). A selector both name is kept
 // once, and its source is the project file. A command with no exclude flag of
 // its own passes an empty flagName and no values.
@@ -46,17 +47,18 @@ func EffectiveExclude(
 	selections selectext.Set,
 ) ([]string, atlasfilter.ExcludeSources, error) {
 	sources := atlasfilter.ExcludeSources{}
-	if !slices.ContainsFunc(config.Exclude, atlasfilter.NamesSelector) {
+	project := slices.Concat(config.Exclude, config.Schema.Mode.ExcludePatterns())
+	if !slices.ContainsFunc(project, atlasfilter.NamesSelector) {
 		sources.Add(flagSource(cmd, flagName), flagValues...)
 		return flagValues, sources, nil
 	}
-	if err := atlasfilter.ValidateExcludeSelectors(config.Exclude, selections); err != nil {
+	if err := atlasfilter.ValidateExcludeSelectors(project, selections); err != nil {
 		return nil, nil, fmt.Errorf("invalid exclude in %s: %w", excludeSource(config), err)
 	}
-	sources.Add(excludeSource(config), config.Exclude...)
+	sources.Add(excludeSource(config), project...)
 	sources.Add(flagSource(cmd, flagName), flagValues...)
-	combined := make([]string, 0, len(config.Exclude)+len(flagValues))
-	for _, value := range slices.Concat(config.Exclude, flagValues) {
+	combined := make([]string, 0, len(project)+len(flagValues))
+	for _, value := range slices.Concat(project, flagValues) {
 		if !slices.Contains(combined, value) {
 			combined = append(combined, value)
 		}

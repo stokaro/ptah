@@ -12,12 +12,14 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/precedence"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
@@ -93,7 +95,8 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // indexes, plain views and materialized views for the configured database,
 // plus roles and grants when the target carries [capability.RoleManagement],
 // and the row policies on its tables, as the ClickHouse owner's objects, when
-// it carries [capability.RowLevelSecurity]. Functions and other shapes with no
+// it carries [capability.RowLevelSecurity] and the run's selection does not
+// leave every row policy out ([readscope.Owned]). Functions and other shapes with no
 // direct equivalent in Ptah's ClickHouse model remain empty.
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	dbName, err := r.resolveDatabaseName(ctx)
@@ -166,11 +169,46 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		// conclude "this policy is missing" from a read that admits it did not
 		// look, so a declared policy becomes an undecided addition instead of
 		// a CREATE nothing verified.
+		//
+		// A run whose selectors leave every row policy out, `*[type=policy]`
+		// for example, sends no query to the catalog at all; see
+		// [leaveRowPoliciesOut].
+		if !readscope.Needs(ctx, readscope.Owned(chschema.RowPolicyKind)) {
+			if err := leaveRowPoliciesOut(schema); err != nil {
+				return nil, err
+			}
+			return schema, nil
+		}
 		if err := r.readRowPolicyState(ctx, dbName, schema); err != nil {
 			return nil, err
 		}
 	}
 	return schema, nil
+}
+
+// leaveRowPoliciesOut records in schema that the run left the row policies
+// out by its own selection, without reading system.row_policies: the model as
+// not inspected, and the common `not-described policy` record, outside the
+// run's scope and configured by it. The records are the ones a refused read
+// makes, with another reason, and they do the same work: a comparison
+// concludes nothing about a policy from a read that says it did not look, and
+// a document exported from the read carries the record in its header, so a
+// plan from that document, run by an account that sees the policies, keeps
+// them rather than dropping every one.
+//
+// Without the header record, an export of a read that skipped the catalog
+// declares no policy and claims every one.
+func leaveRowPoliciesOut(schema *catalog.Database) error {
+	known, err := chschema.RowPolicyCoverage(schemaext.Observed,
+		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the run's selection leaves row policies out"}, nil)
+	if err != nil {
+		return err
+	}
+	schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
+		Kind: coverage.Policy, Reason: coverage.OutsideScope, Provenance: coverage.Configured,
+	})
+	schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(known)
+	return err
 }
 
 // readRowPolicyState adds the row policies of the database to schema: the

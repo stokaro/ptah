@@ -463,6 +463,14 @@ as matching nothing. `*[type=policy]`, `public.*[type=policy]` and
 `notes.*[type=policy]` leave out every policy, every policy in `public`, and
 every policy on `notes`.
 
+A ClickHouse row policy is named the same way, through its table, and
+`[type=row_policy]` names a ClickHouse row policy alone. A selector that names
+every row policy, `*[type=policy]` or `*[type=row_policy]`, keeps a ClickHouse
+read away from `system.row_policies` altogether; see
+[Row policies](../../databases/clickhouse/#row-policies). A selector that names
+every object of a kind an owner models is never reported as matching nothing,
+since the read may leave that kind out for it.
+
 `--exclude` names a PostgreSQL `EXCLUDE` constraint through its table, as it
 names a check constraint: `--exclude 'rooms.room_slot[type=constraint]'` keeps
 the constraint `room_slot` on `rooms`, and `public.rooms.room_slot` names it

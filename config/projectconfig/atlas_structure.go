@@ -258,6 +258,10 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 								"types",
 								"views",
 							),
+							// `mode "clickhouse" { policies = false }` sets the
+							// engine's own attributes;
+							// [atlasParser.parseEngineSchemaMode] reads it.
+							labeled: &atlasBlockStructure{labels: 1, body: atlasTolerantLeafStructure(engineModeAttributes()...)},
 						},
 						"repo": {
 							body: atlasTolerantLeafStructure("name"),

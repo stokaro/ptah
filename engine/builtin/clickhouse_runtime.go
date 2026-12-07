@@ -29,12 +29,14 @@ import (
 // Row policies are the owner's alone (ADR 0020): a source reads a declaration
 // scoped to ClickHouse as one, the reader reports each policy on a table of the
 // database as one, and a shared row-level security declaration is refused on
-// this target.
+// this target. A selector names a row policy through its table, and one that
+// names every row policy keeps the read off the catalog that lists them.
 func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Annotations = append(provider.Annotations, chsource.Annotations())
 	provider.YAML = append(provider.YAML, chsource.YAML())
 	provider.HCL = append(provider.HCL, chsource.HCL())
 	provider.SQL = append(provider.SQL, chsource.SQL())
+	provider.Selections = append(provider.Selections, chsource.Selections())
 	provider.Targets[0].Preparation = chprepare.Service{}
 	provider.Targets[0].Creations = chprepare.Service{}
 	provider.Codecs = append(provider.Codecs, chschema.Codecs()...)

@@ -1,5 +1,10 @@
 package descriptor
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Atlas states where an engine stands in the Atlas CLI contract ptah-compat
 // implements: the names an Atlas dev URL gives the engine, and the parts of
 // an Atlas HCL schema that belong to the engine alone. The values are measured
@@ -44,6 +49,25 @@ type Atlas struct {
 	// CHECK expression in when it plans a change against a dev database. The
 	// zero value prints it as declared.
 	CheckSpelling CheckSpelling `json:"check_spelling,omitempty"`
+	// ModeExclusions are the attributes an atlas.hcl `mode "<engine>"` block
+	// under `env.schema` sets for the engine alone, each with the exclude
+	// selector a false value stands for. The pinned community binary accepts
+	// such a block and acts on none of it, so an attribute listed here is one
+	// Ptah carries out, and the selector names the engine's objects alone,
+	// since the block applies to no other engine of the project. An attribute
+	// is named once. The zero value lists none, and a labeled mode block for
+	// the engine then sets nothing Ptah carries out.
+	ModeExclusions []ModeExclusion `json:"mode_exclusions,omitempty"`
+}
+
+// ModeExclusion is one attribute of an atlas.hcl `mode "<engine>"` block that
+// leaves objects out of the run when it is false.
+type ModeExclusion struct {
+	// Attribute is the attribute's name, such as "policies".
+	Attribute string `json:"attribute"`
+	// Exclude is the exclude selector a false value adds to the run's
+	// exclusions, such as `*[type=row_policy]`.
+	Exclude string `json:"exclude"`
 }
 
 // CheckSpelling names the form a compatibility plan writes a desired CHECK
@@ -150,6 +174,18 @@ func (d Dialect) validateAtlas() error {
 		{"refused HCL block", d.Atlas.HCL.RefusedBlocks},
 		{"HCL column type", d.Atlas.HCL.ColumnTypes},
 	}
+	attributes := make([]string, 0, len(d.Atlas.ModeExclusions))
+	for _, exclusion := range d.Atlas.ModeExclusions {
+		if strings.TrimSpace(exclusion.Exclude) == "" {
+			return fmt.Errorf("%w: dialect %q: mode attribute %q names no exclude selector",
+				ErrInvalidDescriptor, d.Name, exclusion.Attribute)
+		}
+		attributes = append(attributes, exclusion.Attribute)
+	}
+	lists = append(lists, struct {
+		kind  string
+		names []string
+	}{"mode attribute", attributes})
 	for _, list := range lists {
 		if err := validNames(d.Name, list.kind, list.names); err != nil {
 			return err
