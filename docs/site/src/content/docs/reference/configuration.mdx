@@ -249,10 +249,9 @@ and SQL templates; checksum-only reads preserve those bytes. All inputs remain
 available in the default, complete compatibility profile.
 
 Which variables strict mode gates is derived from Ptah's boolean-variable
-registry, not from a list kept beside it. Each variable states at its single
-declaration site whether strict mode gates it or retains it, so an
-unclassified variable is refused rather than ignored, and there is no second
-list to forget.
+registry, not from a list kept beside it. Each variable states at its
+declaration whether strict mode gates or retains it, so an unclassified
+variable is refused rather than ignored.
 
 These opt-in correctness controls remain available because they add no Atlas
 capability: `PTAH_ALLOW_EXTERNAL_TEST_COMMAND`,
