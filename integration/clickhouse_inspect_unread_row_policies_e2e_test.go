@@ -51,9 +51,10 @@ func withoutPolicyLimit(document string) string {
 
 // TestClickHouseInspectWithoutRowPolicyAccessE2E inspects a database whose
 // table has a CODEC column and a row policy, as an account that may read the
-// schema and not system.row_policies. Both HCL and SQL are written: the
-// column storage is reported and rendered, and the document records the row
-// policies as not described rather than declaring none. A drift check from
+// schema and not system.row_policies. Both HCL and SQL are written, and the
+// SQL renders the CODEC; HCL has no syntax for it and makes no claim about
+// it. Each document records the row policies as not described rather than
+// declaring none. A drift check from
 // each document, by an account that sees the policy, finds nothing to drop.
 // The control removes that header line from the SQL document, and the same
 // check then reports the policy's drop as destructive drift.
@@ -74,7 +75,7 @@ func TestClickHouseInspectWithoutRowPolicyAccessE2E(t *testing.T) {
 
 			c.Assert(hcl.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hcl.Stdout, hcl.Stderr))
 			c.Assert(hcl.Stdout, qt.Contains, "// ptah:not-described policy")
-			c.Assert(hcl.Stdout, qt.Contains, "ZSTD(3)")
+			c.Assert(hcl.Stdout, qt.Contains, `column "body"`)
 			c.Assert(hcl.Stdout, qt.Not(qt.Contains), "row_policy")
 			c.Assert(sql.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", sql.Stdout, sql.Stderr))
 			c.Assert(sql.Stdout, qt.Contains, "-- ptah:not-described policy")
