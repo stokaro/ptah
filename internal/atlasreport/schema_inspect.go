@@ -570,7 +570,19 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("plan SQL: %w", err)
 		}
-		return NewSchemaDiff(SchemaDiffOptions{Dialect: r.info.Dialect, Changes: changes, ExplainingLines: explaining}).MarshalSQL(indent...)
+		plan, err := NewSchemaDiff(SchemaDiffOptions{Dialect: r.info.Dialect, Changes: changes, ExplainingLines: explaining}).MarshalSQL(indent...)
+		if err != nil {
+			return "", err
+		}
+		// The plan describes what the rendered schema describes, so it
+		// carries the same record: without it, an export of a read that left
+		// the ClickHouse row policies out declares none, and applying it
+		// drops every policy the server holds.
+		header, err := r.sqlCoverageHeader()
+		if err != nil {
+			return "", err
+		}
+		return header + plan, nil
 	}
 	// The SQL is printed and run later, on a session nobody knows yet, so it
 	// is written for the default sql_mode; see [backslashmode.ForLater].

@@ -1115,7 +1115,11 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 	for i, pattern := range patterns {
 		// A whole-kind exclusion can prevent the catalog read that would have
 		// found matching objects. It still protects every object of that kind.
-		matched[i] = len(pattern.wholeKinds()) != 0
+		// An exclusion of every object of an owner's model is one too: a
+		// ClickHouse read leaves its row policies out for `*[type=policy]`,
+		// and a project's `mode "clickhouse"` block names its row policies on
+		// every target the project reaches, most of which have none.
+		matched[i] = len(pattern.wholeKinds()) != 0 || len(pattern.wholeOwnerKinds(words)) != 0
 	}
 	return &exclusionState{
 		vocabulary:             words,

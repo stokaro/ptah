@@ -2027,6 +2027,50 @@ or HCL export of that read declares no policy, and its header carries
 `ptah:not-described policy`. A plan from that document keeps the policies the
 server holds, even when the account that applies it can see them. A Go export
 of such a read is refused, because a Go schema cannot carry that record.
+
+A run that manages only tables can leave the row policies out on purpose. An
+exclusion that names every row policy keeps the read away from
+`system.row_policies`: Ptah sends it no query at all, so an account without
+the privilege meets no refusal either. `*[type=policy]` names the policies of
+every engine, and `*[type=row_policy]` names a ClickHouse row policy alone:
+
+```sh
+ptah schema inspect --db-url "$CLICKHOUSE_URL" --format sql --exclude '*[type=row_policy]'
+```
+
+The same scope can live in `atlas.hcl`, on both binaries:
+
+```hcl
+env "tables" {
+  url = getenv("CLICKHOUSE_URL")
+  schema {
+    mode "clickhouse" {
+      policies = false
+    }
+  }
+}
+```
+
+`policies = false` adds `*[type=row_policy]` to every exclusion the env's
+commands resolve, so the block changes nothing on another engine of the
+project. `policies = true` asks for what Ptah does by default: it reads the
+policies on the tables of the database the URL names. The Atlas documentation
+ties its ClickHouse policy mode to a server-scoped URL; Ptah reads them through
+a database URL, and the one database it reads (see
+[One database per run](#one-database-per-run)). An attribute the unlabeled
+`mode` block carries out, such as `tables`, is refused when it is false in the
+`mode "clickhouse"` block, because Ptah cannot leave tables out of one engine
+alone. Other attributes of the block are reported as ignored.
+
+The scoped read records the row policies as not described, outside the run's
+scope, and an export writes
+`ptah:not-described policy reason=outside-scope provenance=configured` in its
+header. A plan from that document keeps the policies the server holds, as it
+does after a refused read. A selector that names one policy, such as
+`orders.tenant[type=policy]`, still reads the catalog: the read cannot know
+which policy the name means without it. A selector that names every row policy
+is never reported as matching nothing.
+
 The PostgreSQL `policy` block does not declare a ClickHouse row policy.
 The compatibility CLI refuses `row_policy` in strict CE mode, even when the
 dev database uses another dialect.

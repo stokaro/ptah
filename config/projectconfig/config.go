@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"ptah.run/core/planext"
+	"ptah.run/core/platform"
 )
 
 const (
@@ -739,6 +740,24 @@ type SchemaModeConfig struct {
 	Triggers    ConfigBool
 	Types       ConfigBool
 	Views       ConfigBool
+	// Engines are the settings of the labeled `mode "<engine>"` blocks that
+	// Ptah carries out, in the order the file writes them: the attributes the
+	// engine's descriptor lists in its Atlas.ModeExclusions. A block applies
+	// to its engine alone, so each setting's selector names that engine's
+	// objects and nothing on another target.
+	Engines []EngineModeSetting
+}
+
+// EngineModeSetting is one attribute of a labeled atlas.hcl
+// `mode "<engine>"` block, such as `policies` in `mode "clickhouse"`.
+type EngineModeSetting struct {
+	// Dialect is the engine the block's label names, as
+	// [ptah.run/core/platform.NormalizeDialect] spells it.
+	Dialect string
+	// Attribute is the attribute's name.
+	Attribute string
+	// Value is the attribute's value.
+	Value ConfigBool
 }
 
 // MigrationConfig is the migration section of the project config IR.
@@ -1068,7 +1087,28 @@ func (m SchemaModeConfig) ExcludePatterns() []string {
 	patterns = appendDisabledMode(patterns, m.Roles, "*[type=role]")
 	patterns = appendDisabledMode(patterns, m.Permissions, "*[type=grant]")
 	patterns = appendDisabledMode(patterns, m.Objects, "*[type=extension]")
+	for _, setting := range m.Engines {
+		if exclude, found := engineModeExclusion(setting.Dialect, setting.Attribute); found {
+			patterns = appendDisabledMode(patterns, setting.Value, exclude)
+		}
+	}
 	return patterns
+}
+
+// engineModeExclusion returns the exclude selector a false attribute of a
+// `mode "<engine>"` block stands for, as the engine's descriptor states it,
+// and false for an attribute the descriptor does not list.
+func engineModeExclusion(dialect, attribute string) (string, bool) {
+	described, found := platform.Lookup(dialect)
+	if !found {
+		return "", false
+	}
+	for _, exclusion := range described.Atlas.ModeExclusions {
+		if exclusion.Attribute == attribute {
+			return exclusion.Exclude, true
+		}
+	}
+	return "", false
 }
 
 func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []string {
@@ -1364,7 +1404,29 @@ func mergeSchema(
 	result.Mode.Triggers = mergeBool(result.Mode.Triggers, override.Mode.Triggers)
 	result.Mode.Types = mergeBool(result.Mode.Types, override.Mode.Types)
 	result.Mode.Views = mergeBool(result.Mode.Views, override.Mode.Views)
+	result.Mode.Engines = mergeEngineModes(base.Mode.Engines, override.Mode.Engines)
 	return result
+}
+
+// mergeEngineModes returns base's engine mode settings with each one override
+// sets in its place, followed by the ones override adds, in a fresh slice.
+func mergeEngineModes(base, override []EngineModeSetting) []EngineModeSetting {
+	if len(base) == 0 && len(override) == 0 {
+		return nil
+	}
+	merged := slices.Clone(base)
+	for _, setting := range override {
+		at := slices.IndexFunc(merged, func(existing EngineModeSetting) bool {
+			return existing.Dialect == setting.Dialect && existing.Attribute == setting.Attribute
+		})
+		switch {
+		case at < 0:
+			merged = append(merged, setting)
+		case setting.Value.Set:
+			merged[at] = setting
+		}
+	}
+	return merged
 }
 
 func mergeMigration(

@@ -1121,3 +1121,11 @@ v0.39.0 ptah.run/feature/pgtype
 # are; nothing in Ptah compares it by value. Pre-v1, so no compatibility is
 # owed.
 v0.39.0 ptah.run/core/platform/descriptor
+
+# A project's schema mode carries the settings an engine's own atlas.hcl mode
+# block holds (SchemaModeConfig.Engines): `mode "clickhouse" { policies =
+# false }` leaves the ClickHouse row policies out before their catalog is read
+# (stokaro/ptah#7221). The slice field makes SchemaModeConfig, and the
+# SchemaConfig that holds it, no longer comparable with ==; nothing in Ptah
+# compares either by value. Pre-v1, so no compatibility is owed.
+v0.39.0 ptah.run/config/projectconfig

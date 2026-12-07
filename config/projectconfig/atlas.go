@@ -23,6 +23,7 @@ import (
 	"github.com/zclconf/go-cty/cty/function"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
@@ -1246,11 +1247,7 @@ func (p atlasParser) parseSchema(block *hclsyntax.Block, cfg *Config) error {
 	for _, nested := range block.Body.Blocks {
 		switch nested.Type {
 		case "mode":
-			if _, duplicate := seen[nested.Type]; duplicate {
-				return unsupportedBlock(nested)
-			}
-			seen[nested.Type] = struct{}{}
-			if err := p.parseSchemaMode(nested, cfg); err != nil {
+			if err := p.parseSchemaModeBlock(nested, cfg, seen); err != nil {
 				return err
 			}
 		case "repo":
@@ -1270,6 +1267,23 @@ func (p atlasParser) parseSchema(block *hclsyntax.Block, cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// parseSchemaModeBlock decodes one mode block under env.schema: the unlabeled
+// block, which applies to every engine, or a `mode "<engine>"` block. The
+// unlabeled block and one block for each engine may sit side by side, as the
+// pinned community binary accepts them; the same block twice is refused, and
+// seen records the blocks already read.
+func (p atlasParser) parseSchemaModeBlock(block *hclsyntax.Block, cfg *Config, seen map[string]struct{}) error {
+	key := block.Type + "\x00" + strings.Join(block.Labels, "\x00")
+	if _, duplicate := seen[key]; duplicate {
+		return unsupportedBlock(block)
+	}
+	seen[key] = struct{}{}
+	if len(block.Labels) > 0 {
+		return p.parseEngineSchemaMode(block, cfg)
+	}
+	return p.parseSchemaMode(block, cfg)
 }
 
 // parseSchemaRepo decodes env.schema.repo, whose only decoded attribute is a
@@ -1341,6 +1355,100 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 					return err
 				}
 			}
+		}
+	}
+	if len(block.Body.Blocks) > 0 {
+		return unsupportedBlock(block.Body.Blocks[0])
+	}
+	return nil
+}
+
+// sharedModeAttributes are the attributes of the unlabeled mode block that Ptah
+// carries out, which an engine's block names too.
+var sharedModeAttributes = []string{"funcs", "objects", "permissions", "roles", "tables", "triggers", "types", "views"}
+
+// engineModeAttributes are the attribute names
+// [atlasParser.parseEngineSchemaMode] decides about itself, for one engine or
+// another: the ones every engine's descriptor lists, the shared ones, and
+// sensitive. The structure check leaves them to it, so a name it carries out
+// is not reported as ignored, and one it ignores is reported once.
+func engineModeAttributes() []string {
+	names := slices.Concat(sharedModeAttributes, []string{"sensitive"})
+	for _, dialect := range platform.Dialects().Dialects() {
+		for _, exclusion := range dialect.Atlas.ModeExclusions {
+			if !slices.Contains(names, exclusion.Attribute) {
+				names = append(names, exclusion.Attribute)
+			}
+		}
+	}
+	return names
+}
+
+// parseEngineSchemaMode decodes a labeled `mode "<engine>"` block under
+// env.schema. The pinned community binary accepts such a block for any label
+// and attribute and acts on none of it, measured on v1.3.0 with
+// `mode "clickhouse" { policies = false }`, `policies = "nope"` and an unknown
+// attribute, each exit 0 on `schema inspect` against SQLite; it refuses every
+// clickhouse:// URL as an unknown driver.
+//
+// Ptah carries out the attributes the engine's descriptor lists in
+// Atlas.ModeExclusions: a false value adds the selector the descriptor gives
+// to every exclusion the env's commands resolve, so `mode "clickhouse" {
+// policies = false }` leaves the ClickHouse row policies out before
+// system.row_policies is read. A true value asks for what Ptah does by
+// default. The block applies to its engine alone, so the selector names that
+// engine's objects and nothing on another target the project reaches.
+//
+// An attribute the unlabeled block carries out, such as `tables`, is refused
+// when false: Ptah cannot leave tables out on one engine alone, and dropping
+// the setting would manage what the author asked to leave alone. Its true
+// value, and every other attribute, is tolerated and reported as ignored, as
+// an unknown name in the unlabeled block is. A label that names no engine Ptah
+// knows is refused.
+func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) error {
+	if len(block.Labels) != 1 {
+		return unsupportedBlock(block)
+	}
+	dialect := platform.NormalizeDialect(block.Labels[0])
+	described, found := platform.Lookup(dialect)
+	if !found {
+		return unsupportedBlock(block)
+	}
+	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
+		attr := block.Body.Attributes[attrName]
+		if slices.ContainsFunc(described.Atlas.ModeExclusions, func(exclusion descriptor.ModeExclusion) bool {
+			return exclusion.Attribute == attrName
+		}) {
+			value, err := p.configBoolAttr(attrName, attr)
+			if err != nil {
+				return err
+			}
+			cfg.Schema.Mode.Engines = append(cfg.Schema.Mode.Engines, EngineModeSetting{Dialect: dialect, Attribute: attrName, Value: value})
+			continue
+		}
+		if attrName == "sensitive" {
+			// The same enum as in the unlabeled block, read the same way:
+			// DENY is what Ptah does, and ALLOW is reported as ignored.
+			value, err := p.schemaModeAttr(attrName, attr)
+			if err != nil {
+				return err
+			}
+			if !value.Value {
+				continue
+			}
+		}
+		if slices.Contains(sharedModeAttributes, attrName) {
+			value, err := p.configBoolAttr(attrName, attr)
+			if err != nil {
+				return err
+			}
+			if !value.Value {
+				return fmt.Errorf("%w: Ptah cannot leave %s out of %s alone; set it in the unlabeled mode block, "+
+					"which applies to every engine, or exclude them with a selector", unsupportedAttr(attrName, attr), attrName, dialect)
+			}
+		}
+		if err := p.tolerateUnknownAttr("env.schema.mode", attrName, attr); err != nil {
+			return err
 		}
 	}
 	if len(block.Body.Blocks) > 0 {
