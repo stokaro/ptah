@@ -94,6 +94,12 @@ type Policy struct {
 	blocking []string
 	// online is the online mode, selected by the policy's `online` key.
 	online bool
+	// naming and complexity are the policy's naming convention and routine
+	// complexity limits. The rules that read them are silent without them,
+	// so a gate that named those rules and dropped these sections would
+	// refuse nothing that `migrations lint` reports at error severity.
+	naming     *lint.NamingConfig
+	complexity *lint.ComplexityConfig
 	// transactionOwner is who opens the transaction each file runs in, as
 	// the apply runs the files.
 	transactionOwner lintext.TransactionOwner
@@ -189,12 +195,14 @@ func LoadPolicy(runtime lintext.Runtime, fsys fs.FS, databaseDialect string) (Po
 		return Policy{}, err
 	}
 	policy := Policy{
-		dialect:  databaseDialect,
-		target:   target,
-		disabled: append(disabled, cfg.DisabledRules...),
-		rules:    cfg.Rules,
-		blocking: blocking,
-		online:   cfg.RequiresOnline(),
+		dialect:    databaseDialect,
+		target:     target,
+		disabled:   append(disabled, cfg.DisabledRules...),
+		rules:      cfg.Rules,
+		blocking:   blocking,
+		online:     cfg.RequiresOnline(),
+		naming:     cfg.Naming,
+		complexity: cfg.Complexity,
 	}
 	if err := validateOnlineDialect(cfg, databaseDialect); err != nil {
 		return Policy{}, err
@@ -285,6 +293,8 @@ func (p Policy) options(pathPrefix string) lint.Options {
 		PathPrefix:         pathPrefix,
 		RuleConfigs:        p.rules,
 		RequireOnline:      p.online,
+		Naming:             p.naming,
+		Complexity:         p.complexity,
 		TransactionOwner:   p.transactionOwner,
 		DirFormat:          p.dirFormat,
 		AtlasRevisionTable: p.atlasRevisionTable,

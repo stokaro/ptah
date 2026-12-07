@@ -421,6 +421,7 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 		AtlasSelectors:    atlasNoLint,
 		FindingPolicy:     findingPolicy,
 		Naming:            cfg.Naming,
+		Complexity:        cfg.Complexity,
 		// The same policy decides the standalone lint and the apply gate, or
 		// the two disagree about the same directory: a `migrations lint` that
 		// reported a blocking migration clean, and a `migrations up` that
