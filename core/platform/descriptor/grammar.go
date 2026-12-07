@@ -530,6 +530,12 @@ type AlterTableGrammar struct {
 	// or more, separated by commas, with no comma after the last, and ADD
 	// COLUMN takes no list. Without it a parenthesis after ADD is refused.
 	AddList bool `json:"add_list,omitempty"`
+	// AddSequence reports that ALTER TABLE writes its ADD clauses one after
+	// another with no comma between them, as Oracle does: ADD (c NUMBER) ADD
+	// CONSTRAINT ck CHECK (c > 0). A comma between two clauses is refused,
+	// and so is a clause of another kind beside another clause. Without it
+	// the clauses of one ALTER TABLE are separated by commas.
+	AddSequence bool `json:"add_sequence,omitempty"`
 }
 
 const (
@@ -579,6 +585,11 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// ViewIfNotExists reports that CREATE VIEW takes IF NOT EXISTS, which
+	// skips the statement where an object holds the name. Without it the
+	// guard is refused by name, as the server refuses it. OR REPLACE with IF
+	// NOT EXISTS is refused either way.
+	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
 	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
 	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
 	// does. The engine is then read with its arguments, and an empty list as

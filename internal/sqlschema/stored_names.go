@@ -339,6 +339,11 @@ const (
 	// the guard ([descriptor.TableNamespace.IndexGuardsApart]): it is skipped
 	// over an object of its own side and refused over one of the other.
 	skipOwnSide
+	// skipViewKinds is a CREATE VIEW or a CREATE MATERIALIZED VIEW guarded by
+	// IF NOT EXISTS on a server that skips it only over a view or a
+	// materialized view ([descriptor.TableNamespace.ViewGuardsOwnKinds]): it
+	// is refused over a table or a sequence.
+	skipViewKinds
 )
 
 // existingRule is the rule of a statement whose IF NOT EXISTS, or OR REPLACE,
@@ -363,6 +368,8 @@ func (rule onExisting) refuses(previousKind, kind string) bool {
 		return previousKind != kind && previousKind != seededKind
 	case skipOwnSide:
 		return (previousKind == indexKind) != (kind == indexKind)
+	case skipViewKinds:
+		return previousKind != "view" && previousKind != "materialized view" && previousKind != seededKind
 	default:
 		return true
 	}
@@ -718,16 +725,12 @@ func (s *storedNames) followShared(statement ast.Node) (declares bool, err error
 		if !shared.Views {
 			return true, nil
 		}
-		if node.Replace && shared.ReplaceTakesOtherKinds {
-			return true, s.replaceRelation("view", node.Name)
-		}
-		_, err := s.declareRelation("view", node.Name, replaceRule[node.Replace])
-		return true, err
+		return true, s.sharedView(node, shared)
 	case *ast.CreateMaterializedViewNode:
 		if !shared.MaterializedViews {
 			return true, nil
 		}
-		rule := s.guardRule(node.IfNotExists)
+		rule := s.viewGuardRule(node.IfNotExists)
 		return true, s.skipIfExisted(node, rule)(s.declareRelation("materialized view", node.Name, rule))
 	case *ast.CreateSequenceNode:
 		if !shared.Sequences {
@@ -787,6 +790,39 @@ func (s *storedNames) guardRule(ifNotExists bool) onExisting {
 	}
 }
 
+// sharedView records a CREATE VIEW on a server whose views take their names
+// from the tables' namespace: an OR REPLACE replaces an object of its own kind,
+// or of any kind where the descriptor says so, and IF NOT EXISTS skips the
+// statement where [storedNames.viewGuardRule] says the server skips it.
+func (s *storedNames) sharedView(node *ast.CreateViewNode, shared descriptor.TableNamespace) error {
+	switch {
+	case node.Replace && shared.ReplaceTakesOtherKinds:
+		return s.replaceRelation("view", node.Name)
+	case node.Replace:
+		_, err := s.declareRelation("view", node.Name, replaceRule[true])
+		return err
+	default:
+		rule := s.viewGuardRule(node.IfNotExists)
+		return s.skipIfExisted(node, rule)(s.declareRelation("view", node.Name, rule))
+	}
+}
+
+// viewGuardRule is [storedNames.guardRule] for a CREATE VIEW or a CREATE
+// MATERIALIZED VIEW. A server whose guard skips such a statement only over a
+// view or a materialized view refuses it over a table or a sequence
+// ([descriptor.TableNamespace.ViewGuardsOwnKinds]): measured on CockroachDB
+// 26.4, `CREATE VIEW IF NOT EXISTS t1` and `CREATE MATERIALIZED VIEW IF NOT
+// EXISTS t1` after a table t1 answer `"t1" is not a view`, and both are
+// skipped after a view or a materialized view of the name.
+func (s *storedNames) viewGuardRule(ifNotExists bool) onExisting {
+	switch {
+	case ifNotExists && factsOf(s.sourcePlatform).tableNamespace.ViewGuardsOwnKinds:
+		return skipViewKinds
+	default:
+		return s.guardRule(ifNotExists)
+	}
+}
+
 // replaceRelation records a CREATE OR REPLACE of kind on a server whose
 // replacement takes an object of another kind
 // ([descriptor.TableNamespace.ReplaceTakesOtherKinds]): the name is the new
@@ -819,7 +855,7 @@ func (s *storedNames) declareRelation(kind, raw string, rule onExisting) (existe
 // passes the error on.
 func (s *storedNames) skipIfExisted(statement ast.Node, rule onExisting) func(existed bool, err error) error {
 	return func(existed bool, err error) error {
-		if err == nil && existed && (rule == skipExisting || rule == skipOwnSide) {
+		if err == nil && existed && (rule == skipExisting || rule == skipOwnSide || rule == skipViewKinds) {
 			s.skipped[statement] = true
 		}
 		return err

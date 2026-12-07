@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 )
@@ -111,7 +112,7 @@ func findNamedIndex(
 func viewIndex(databases []*schemamodel.Database, schema, name, sourcePlatform string) (namedIndex, bool) {
 	for _, owner := range databases {
 		for i := range owner.Indexes {
-			if owner.Indexes[i].Name != name {
+			if !sameIndexName(sourcePlatform, owner.Indexes[i].Name, name) {
 				continue
 			}
 			holder, found := indexHolder(databases, owner.Indexes[i], sourcePlatform)
@@ -145,28 +146,59 @@ func tableTarget(
 func (t alterTarget) namedIndex(name string) (namedIndex, bool) {
 	for _, database := range t.databases {
 		for _, definition := range schemaext.DefinedConstraints(database.FeatureObjects) {
-			if definition.Indexed && t.ownsConstraint(definition.Ref) && normalizeSQLIdentifier("", definition.Ref.Name.Source) == name {
+			if definition.Indexed && t.ownsConstraint(definition.Ref) &&
+				sameIndexName(t.sourcePlatform, normalizeSQLIdentifier("", definition.Ref.Name.Source), name) {
 				ref := definition.Ref
 				return namedIndex{target: t, owner: database, owned: &ref}, true
 			}
 		}
 		for i := range database.Indexes {
-			if t.ownsIndex(database.Indexes[i]) && database.Indexes[i].Name == name {
+			if t.ownsIndex(database.Indexes[i]) && sameIndexName(t.sourcePlatform, database.Indexes[i].Name, name) {
 				return namedIndex{target: t, owner: database, position: i, index: &database.Indexes[i]}, true
 			}
 		}
 		for i := range database.Constraints {
 			constraint := &database.Constraints[i]
-			if constraint.StructName == t.structName && constraint.Name == name && isIndexBacked(*constraint) {
+			if constraint.StructName == t.structName && sameIndexName(t.sourcePlatform, constraint.Name, name) && isIndexBacked(*constraint) {
 				return namedIndex{target: t, constraint: constraint}, true
 			}
 		}
 	}
-	if hasPrimaryKey(t.databases, *t.table) && primaryKeyIndexName(*t.table, t.sourcePlatform) == name {
+	if hasPrimaryKey(t.databases, *t.table) && sameIndexName(t.sourcePlatform, primaryKeyIndexName(*t.table, t.sourcePlatform), name) {
 		return namedIndex{target: t, primaryKey: true}, true
 	}
 	if field := t.columnWithKey(name); field != nil {
 		return namedIndex{target: t, column: field}, true
 	}
 	return namedIndex{}, false
+}
+
+// sameIndexName reports whether written, an index name a statement writes,
+// reaches declared, the name of an index or of a constraint the schema
+// declares, as the dialect's server compares index names
+// ([descriptor.Identifiers.IndexNames]).
+//
+// Measured on SQLite 3.54, which folds ASCII letters: `CREATE INDEX i ON t
+// (a); DROP INDEX I` drops i, `CREATE INDEX "Ix" ...; DROP INDEX "iX"` drops
+// Ix, and `CREATE INDEX "Ärger" ...; DROP INDEX "ärger"` answers "no such
+// index". A server that compares a catalog's names by its collation, as SQL
+// Server does, is compared exactly: the read has no collation to fold by. On a
+// server that stores a bare name folded and a quoted one as written, as Oracle
+// does, both names arrive as the server stores them, and they are compared
+// exactly ([resolveDeclaredName]).
+func sameIndexName(sourcePlatform, declared, written string) bool {
+	if declared == written {
+		return true
+	}
+	facts := factsOf(sourcePlatform)
+	if facts.foldsUnquoted {
+		return false
+	}
+	switch facts.indexNames {
+	case identifier.ComparisonASCIIInsensitive, identifier.ComparisonASCIIFoldedNonASCIIUnknown,
+		identifier.ComparisonUnicodeInsensitive:
+		return facts.indexNames.IdentityKey(declared) == facts.indexNames.IdentityKey(written)
+	default:
+		return false
+	}
 }

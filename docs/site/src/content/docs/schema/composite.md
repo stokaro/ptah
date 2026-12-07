@@ -53,6 +53,13 @@ An [external loader](../orm-and-external/) composes the same way through
 
 ## How sources merge
 
+The SQL files among the sources are read first, as one script in the order
+they are named, the way the files of a schema directory are read. A later
+file may change what an earlier one declared, such as with an `ALTER TABLE`,
+and a statement the server refuses after the earlier files is refused, such
+as a second `CREATE TABLE` of one name or a view that takes a table's name.
+That script then joins the merge as one source.
+
 Sources are merged and finalized together. At source boundaries, Ptah checks
 every named object by its database identity: schema-qualified names where the
 object supports schemas, table-qualified names for columns, indexes,

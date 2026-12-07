@@ -721,26 +721,40 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 
 	merged := &schemamodel.Database{}
 	document := sqlschema.NewDocument(merged)
-	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
 	var settings []atlashcl.TableSetting
 	opts.deferTableSettings = func(setting atlashcl.TableSetting) { settings = append(settings, setting) }
-	for _, name := range names {
-		db, statements, err := loadSchemaDirEntry(ctx, filepath.Join(dir, name), opts, document)
-		if err != nil {
-			return nil, err
-		}
-		if err := ledger.admit(name, fileDeclarations(name, db, statements, format)); err != nil {
-			return nil, err
-		}
-		if err := schemamerge.Append(merged, db); err != nil {
-			return nil, err
-		}
+	if err := readSchemaDirInto(ctx, dir, names, format, opts, merged, document); err != nil {
+		return nil, err
 	}
 	if err := atlashcl.AttachTableSettings(merged, settings); err != nil {
 		return nil, err
 	}
 	schemamodel.Finalize(merged)
 	return merged, nil
+}
+
+// readSchemaDirInto reads the files of a schema directory, names in the order
+// [schemaDirFiles] gives them, onto merged, each against document, what the
+// load read before it. The directory's own files are checked against each
+// other by its ledger; see schemadir_order.go.
+func readSchemaDirInto(ctx context.Context,
+	dir string, names []string, format schemaDirFormat, opts Options,
+	merged *schemamodel.Database, document *sqlschema.Document,
+) error {
+	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
+	for _, name := range names {
+		db, statements, err := loadSchemaDirEntry(ctx, filepath.Join(dir, name), opts, document)
+		if err != nil {
+			return err
+		}
+		if err := ledger.admit(name, fileDeclarations(name, db, statements, format)); err != nil {
+			return err
+		}
+		if err := schemamerge.Append(merged, db); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // schemaDirFiles returns the files of a schema directory in the order they are
@@ -912,6 +926,11 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 // loadSourceInto preserves both source-list order and each SQL entry point's
 // import tree. Imports share the accumulated document but retain their own
 // entry point's confinement root and cycle checks.
+//
+// The SQL sources of one load are one script run in their order, as the files
+// of a schema directory are: each file, and each file of a directory of SQL
+// files, is read against the document the sources before it built, so a name
+// one of them takes is taken for the rest.
 func loadSourceInto(ctx context.Context, source Source, opts Options, merged *schemamodel.Database, document *sqlschema.Document) error {
 	path, err := LocalFilePath(source.URL)
 	if err != nil {
@@ -920,6 +939,15 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 	resolved, isDir, err := statSchemaPath(path)
 	if err != nil {
 		return err
+	}
+	if isDir {
+		names, format, err := schemaDirFiles(resolved)
+		if err != nil {
+			return err
+		}
+		if format == schemaDirFormatSQL {
+			return readSchemaDirInto(ctx, resolved, names, format, opts, merged, document)
+		}
 	}
 	if !isDir && strings.EqualFold(filepath.Ext(resolved), dirSQLExtension) {
 		if err := loadSQLWithImports(ctx, filepath.Dir(resolved), resolved, opts, make(map[string]struct{}), 0, merged, document); err != nil {

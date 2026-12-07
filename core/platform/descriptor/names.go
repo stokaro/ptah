@@ -327,6 +327,11 @@ type Statements struct {
 	// when another kind of object holds the name. Without it the server refuses the
 	// statement, as it refuses one with no IF EXISTS.
 	DropViewIfExistsSkipsOtherKinds bool `json:"drop_view_if_exists_skips_other_kinds,omitempty"`
+	// ViewIndexAttribute is the attribute of a view's WITH clause that lets
+	// CREATE INDEX name the view, as SQL Server indexes a view WITH
+	// SCHEMABINDING alone. Empty means the server indexes no plain view, and
+	// an index on one is refused, as the server refuses it.
+	ViewIndexAttribute string `json:"view_index_attribute,omitempty"`
 	// RelationsShareNames reports that a CREATE TABLE IF NOT EXISTS or a
 	// CREATE SEQUENCE IF NOT EXISTS is skipped when the schema holds a table,
 	// a view, a materialized view or a sequence under its name, not only one

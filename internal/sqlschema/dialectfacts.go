@@ -74,6 +74,9 @@ type readingFacts struct {
 	// Identifiers.UnquotedFold: the server stores a bare name folded and a
 	// quoted one as written; see [resolveDeclaredName].
 	foldsUnquoted bool
+	// indexNames is the descriptor's Identifiers.IndexNames: how the server
+	// compares two index names; see [sameIndexName].
+	indexNames identifier.Comparison
 }
 
 // readingFactsCache keeps each dialect name's facts once read. A read asks
@@ -111,6 +114,7 @@ func factsOf(sourcePlatform string) readingFacts {
 		defaultSchema:       described.DefaultSchema,
 		tableNamespace:      described.Identifiers.TableNamespace,
 		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
+		indexNames:          identifier.Comparison(described.Identifiers.IndexNames),
 		constraintNaming:    described.ConstraintNaming,
 		foreignKeyNaming:    described.ForeignKeyNaming,
 		foreignKeyNameRules: described.ForeignKeyNameRules,

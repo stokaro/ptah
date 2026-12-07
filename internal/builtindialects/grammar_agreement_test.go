@@ -87,8 +87,9 @@ import (
 // internal/parser/bare_default_expression_test.go what CaseDefaults,
 // IntervalDefaults and WordCasts read,
 // internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses,
-// internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects, and
-// internal/sqlschema/search_path_test.go what SearchPath and BindsBody read.
+// internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects,
+// internal/sqlschema/search_path_test.go what SearchPath and BindsBody read, and
+// internal/sqlschema/view_if_not_exists_test.go what ViewIfNotExists selects.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
@@ -98,7 +99,7 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
-		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath"),
+		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists"),
 	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }
 
@@ -269,9 +270,10 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 			OneForeignKeyPerReference: true,
 		},
 		Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
-		// No switch read ADD (element, ...); internal/parser/add_list_test.go
-		// pins what AddList reads.
-		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true},
+		// No switch read ADD (element, ...) or ADD clauses without a comma;
+		// internal/parser/add_list_test.go pins what AddList reads, and
+		// internal/sqlschema/oracle_add_sequence_test.go what AddSequence reads.
+		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true, AddSequence: true},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
 		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 	},
