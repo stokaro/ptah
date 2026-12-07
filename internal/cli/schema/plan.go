@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -134,6 +135,7 @@ environment variable.`,
 	cmd.MarkFlagsMutuallyExclusive(planSaveFlag, planDryRunFlag)
 	cmd.MarkFlagsMutuallyExclusive(planOutputFlag, planDryRunFlag)
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	valuerounding.Register(cmd)
 	secretrotation.Register(cmd)

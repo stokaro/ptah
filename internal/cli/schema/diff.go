@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/cli/internal/tablerebuild"
@@ -125,6 +126,7 @@ refused.`,
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	secretrotation.Register(cmd)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)

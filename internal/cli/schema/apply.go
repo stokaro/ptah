@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -298,6 +299,7 @@ cannot be combined with --edit.`,
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applyRootDirFlag)
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applySchemaFileFlag)
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	valuerounding.Register(cmd)
 	secretrotation.Register(cmd)
@@ -306,8 +308,9 @@ cannot be combined with --edit.`,
 }
 
 // nativeDiffPolicy maps the native project diff policy, and the command's
-// --allow-table-rebuild, --rotate-secret, --skip-check-scan and
-// --allow-value-rounding, onto the shared schema-apply planning policy.
+// --allow-table-rebuild, --recreate-moved-tables, --rotate-secret,
+// --skip-check-scan and --allow-value-rounding, onto the shared schema-apply
+// planning policy.
 func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema.DiffPolicy, error) {
 	rebuild, err := tablerebuild.Requested(cmd)
 	if err != nil {
@@ -325,6 +328,10 @@ func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema
 	if err != nil {
 		return atlasschema.DiffPolicy{}, err
 	}
+	recreateMoved, err := movedtables.Requested(cmd)
+	if err != nil {
+		return atlasschema.DiffPolicy{}, err
+	}
 	return atlasschema.DiffPolicy{
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
@@ -332,6 +339,7 @@ func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
 		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
 		AllowTableRebuild:             rebuild,
+		RecreateMovedTables:           recreateMoved,
 		SkipCheckScan:                 skipCheckScan,
 		AllowValueRounding:            allowValueRounding,
 		ValueRoundingRequest:          valuerounding.Request,

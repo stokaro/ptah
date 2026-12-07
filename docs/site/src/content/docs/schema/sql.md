@@ -746,12 +746,38 @@ CREATE TABLE orders (id integer PRIMARY KEY, user_id integer REFERENCES users (i
 ```
 
 Both tables are tables of `app`, and the key references `app.users`. The
-reader follows the path for the name of a table, a view, a materialized view,
-a sequence, a type, a function and a procedure, for the table an index, a key
-or an `ALTER TABLE` names, for the object of a `GRANT` or a `REVOKE`, and for
-the object of a `COMMENT ON`, including the table of a column, trigger,
-constraint or policy. It
-reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
+reader follows the path for these names of one part:
+
+- the name a `CREATE TABLE`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW`,
+  `CREATE SEQUENCE`, `CREATE TYPE`, `CREATE FUNCTION` or `CREATE PROCEDURE`
+  gives its object;
+- the table an index, a key or an `ALTER TABLE` names, the sequence an
+  `ALTER SEQUENCE` names, the table of its `OWNED BY` column, and the index an
+  `ALTER INDEX` names;
+- the object of a `GRANT` or a `REVOKE`, and the object of a `COMMENT ON`,
+  including the table of a column, trigger, constraint or policy;
+- each relation a view or a materialized view reads, which PostgreSQL binds
+  when it creates the view: `SELECT id FROM t` after `SET search_path TO app`
+  is read as `SELECT id FROM "app".t`. A relation whose name begins with `pg_`
+  stays as written, because `pg_catalog` comes first on every path;
+- the sequence a default names in a string, such as
+  `nextval('orders_id_seq'::regclass)`, which PostgreSQL also binds when it
+  creates the default.
+
+A `LANGUAGE sql` function or procedure body that reads a relation of one name
+part after a path that names a schema is refused. PostgreSQL checks the body
+along the path when it creates the function, but each call reads the name
+along the caller's path, so neither the text as written nor a qualified text
+gives the function `psql` creates. A PL/pgSQL body reads no relation when the
+function is created and is kept as written.
+
+These names stay as written after a path: the table of `CREATE POLICY` and of
+`ALTER TABLE ... ROW LEVEL SECURITY`, the tables of `CREATE PUBLICATION`, the
+name of `CREATE DOMAIN`, the schema of `CREATE EXTENSION` without
+`WITH SCHEMA`, a column type or a cast that names a type, the function a
+trigger calls, and the function a view calls. Write them with their schema.
+
+The reader reads `SET [SESSION] search_path TO ...` or `= ...`, `TO DEFAULT`,
 `RESET search_path`, `RESET ALL`, and
 `SELECT pg_catalog.set_config('search_path', '...', false)`, the form
 `pg_dump` writes. A `pg_catalog` after the first schema changes nothing the
@@ -778,6 +804,14 @@ error names the statement that set the path. The reader cannot follow:
 error: error parsing schema file: read SQL schema file schema.sql:3:14: unsupported feature: SET search_path TO a, b names more than one schema, so a name of one part after it may be created in one and found in another, which the reader does not follow; qualify the name, or set a path of one schema
 ```
 
+A database built from a file with `SET search_path TO app` by a reader that
+did not follow the path holds the tables in `public`. Planned against it, the file would create
+`app.t` and drop `public.t` with its rows, so the plan is refused and names
+the statement that moves each table, `ALTER TABLE public.t SET SCHEMA app`.
+Run it, and the same for each other object of the file, before the first
+apply; see
+[A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
+
 A file that writes every name with its schema reads after any of these, so a
 `pg_dump` file reads as it is. The name of a schema is not in a schema, so
 `ALTER SCHEMA app OWNER TO ...`, which `pg_dump` writes after the empty path,
@@ -787,10 +821,15 @@ makes it: a file an `atlas:import` comment pulls in starts from the default.
 On SQL Server, `USE` selects a database of the server, and the objects after
 it are created there. The reader takes a `USE` that ends at its name, with or
 without a semicolon or `GO` after it, and the database the URL names receives
-the objects. A file may name one database: a `USE` after an object that names
-another database is refused, because the objects after it belong to a
-database the schema does not hold. Names are compared without regard to case.
-Write the objects of each database in a file of its own.
+the objects. A file may name one database: after a `USE` that names another
+database, the next statement that declares an object is refused, because the
+object belongs to a database the schema does not hold. A `USE` that no
+declaration follows, such as the `USE [master]` a script ends with, changes
+nothing, and `CREATE DATABASE` declares nothing, so a script that creates a
+database and then selects it reads. Names are compared without regard to case.
+Write the objects of each database in a file of its own. A statement the
+reader steps over, such as `SET ANSI_NULLS ON`, ends at the `GO` line of its
+batch.
 
 On ClickHouse, `USE` selects the database a name of one part after it is in. A
 run reaches the one database its URL names, so a `USE` of the connected

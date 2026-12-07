@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/movedtables"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -144,9 +145,34 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	tablerebuild.Register(cmd)
+	movedtables.Register(cmd)
 	checkscan.Register(cmd)
 	valuerounding.Register(cmd)
 	secretrotation.Register(cmd)
+}
+
+// requestedPlanOptions reads what the operator asked this invocation to plan
+// that a comparison alone would not: a table rebuild, CHECK additions without
+// their scans, and the drop and create of a moved table.
+func requestedPlanOptions(cmd *cobra.Command) (planext.Options, error) {
+	rebuild, err := tablerebuild.Requested(cmd)
+	if err != nil {
+		return planext.Options{}, err
+	}
+	skipCheckScan, err := checkscan.Requested(cmd)
+	if err != nil {
+		return planext.Options{}, err
+	}
+	recreateMoved, err := movedtables.Requested(cmd)
+	if err != nil {
+		return planext.Options{}, err
+	}
+	return planext.Options{
+		AllowTableRebuild:   rebuild,
+		RecreateMovedTables: recreateMoved,
+		SkipCheckScan:       skipCheckScan,
+		Statements:          planstyle.Statements,
+	}, nil
 }
 
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
@@ -304,23 +330,12 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	}
 
 	// 4. Display differences summary
-	rebuild, err := tablerebuild.Requested(cmd)
+	planOptions, err := requestedPlanOptions(cmd)
 	if err != nil {
 		return err
 	}
-	skipCheckScan, err := checkscan.Requested(cmd)
-	if err != nil {
-		return err
-	}
-	astNodes, err := planner.GenerateSchemaDiffASTWithOptions(
-		cmd.Context(), runtime,
-		diff, info.Dialect, planext.Options{
-			Capabilities:      written,
-			AllowTableRebuild: rebuild,
-			SkipCheckScan:     skipCheckScan,
-			Statements:        planstyle.Statements,
-		},
-	)
+	planOptions.Capabilities = written
+	astNodes, err := planner.GenerateSchemaDiffASTWithOptions(cmd.Context(), runtime, diff, info.Dialect, planOptions)
 
 	if err != nil {
 		return fmt.Errorf("error generating migration plan: %w", err)

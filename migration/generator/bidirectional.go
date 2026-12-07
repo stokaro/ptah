@@ -63,6 +63,12 @@ type BidirectionalPlanPolicy struct {
 	// TableRebuildRequest is how the caller asks for AllowTableRebuild. See
 	// [planext.Options.TableRebuildRequest].
 	TableRebuildRequest string
+	// RecreateMovedTables plans both directions' moved tables as a drop and a
+	// create. See [planext.Options.RecreateMovedTables].
+	RecreateMovedTables bool
+	// MovedTablesRequest is how the caller asks for RecreateMovedTables. See
+	// [planext.Options.MovedTablesRequest].
+	MovedTablesRequest string
 	// SkipCheckScan plans both directions' added CHECK constraints without
 	// the scans of the rows their tables hold. See
 	// [planext.Options.SkipCheckScan].
@@ -255,6 +261,8 @@ func planBidirectionalSchemaDiffWithRefs(
 		OmitNullBackfill:        opts.Policy.OmitNullBackfill,
 		AllowTableRebuild:       opts.Policy.AllowTableRebuild,
 		TableRebuildRequest:     opts.Policy.TableRebuildRequest,
+		RecreateMovedTables:     opts.Policy.RecreateMovedTables,
+		MovedTablesRequest:      opts.Policy.MovedTablesRequest,
 		SkipCheckScan:           opts.Policy.SkipCheckScan,
 		Statements:              opts.Policy.Statements,
 		Shape:                   opts.Policy.Shape,
@@ -321,6 +329,8 @@ func planBidirectionalSchemaDiffWithRefs(
 		OmitNullBackfill:        opts.Policy.OmitNullBackfill,
 		AllowTableRebuild:       opts.Policy.AllowTableRebuild,
 		TableRebuildRequest:     opts.Policy.TableRebuildRequest,
+		RecreateMovedTables:     opts.Policy.RecreateMovedTables,
+		MovedTablesRequest:      opts.Policy.MovedTablesRequest,
 		SkipCheckScan:           opts.Policy.SkipCheckScan,
 		Statements:              opts.Policy.Statements,
 	}

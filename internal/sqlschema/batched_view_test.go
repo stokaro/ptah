@@ -54,3 +54,46 @@ func TestRead_BatchedView(t *testing.T) {
 		})
 	}
 }
+
+// TestRead_BatchedStatementStepsOverItsBatchOnly reads a statement the reader
+// steps over, written with no semicolon and ended by GO, as the same
+// statement written with one. Every script SQL Server Management Studio writes
+// opens with `SET ANSI_NULLS ON` and `GO`. Stepped over to the next
+// semicolon, the SET took every batch after it along, and the file read no
+// table at all.
+func TestRead_BatchedStatementStepsOverItsBatchOnly(t *testing.T) {
+	rows := []struct {
+		name      string
+		document  string
+		qualified string
+	}{
+		{
+			name:      "SET ANSI_NULLS ON",
+			document:  "SET ANSI_NULLS ON\nGO\nCREATE TABLE t (id int NOT NULL PRIMARY KEY)\nGO\nCREATE TABLE u (id int)\nGO\n",
+			qualified: "CREATE TABLE t (id int NOT NULL PRIMARY KEY);\nCREATE TABLE u (id int);\n",
+		},
+		{
+			name:      "SET QUOTED_IDENTIFIER ON after SET ANSI_NULLS ON",
+			document:  "SET ANSI_NULLS ON\nGO\nSET QUOTED_IDENTIFIER ON\nGO\nCREATE TABLE t (id int)\nGO\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+		{
+			name:      "a SELECT",
+			document:  "SELECT 1\nGO\nCREATE TABLE t (id int)\nGO\n",
+			qualified: "CREATE TABLE t (id int);\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(row.qualified), platform.SQLServer)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.SQLServer)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+			c.Assert(got.Tables, qt.HasLen, len(want.Tables))
+		})
+	}
+}

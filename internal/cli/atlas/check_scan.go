@@ -1,6 +1,7 @@
 package atlas
 
 import (
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/envbool"
 )
@@ -45,11 +46,13 @@ var atlasValueRounding = envbool.New(atlasValueRoundingEnvVar, false, envbool.Re
 
 // atlasPlanningRequests are the PTAH_* planning toggles every verb of this
 // surface that plans a schema change owns: the table rebuild request, the
-// CHECK scan opt-out and the value rounding request. Each verb resolves them
+// CHECK scan opt-out, the value rounding request and the moved table request,
+// with the compatibility policy the last one reads. Each verb resolves them
 // before its first early return, so a malformed value of any fails every run
 // of that verb.
 type atlasPlanningRequests struct {
-	rebuild, skipCheckScan, allowValueRounding bool
+	rebuild, skipCheckScan, allowValueRounding, recreateMovedTables bool
+	compat                                                          atlascompatpolicy.Policy
 }
 
 // resolveAtlasPlanningRequests reads the variables. Unset and a valid false
@@ -67,8 +70,17 @@ func resolveAtlasPlanningRequests() (atlasPlanningRequests, error) {
 	if err != nil {
 		return atlasPlanningRequests{}, err
 	}
+	recreateMovedTables, err := atlasMovedTables.Resolve()
+	if err != nil {
+		return atlasPlanningRequests{}, err
+	}
+	compat, err := atlascompatpolicy.Resolve()
+	if err != nil {
+		return atlasPlanningRequests{}, err
+	}
 	return atlasPlanningRequests{
 		rebuild: rebuild, skipCheckScan: skipCheckScan, allowValueRounding: allowValueRounding,
+		recreateMovedTables: recreateMovedTables, compat: compat,
 	}, nil
 }
 
@@ -77,6 +89,7 @@ func resolveAtlasPlanningRequests() (atlasPlanningRequests, error) {
 // because the refusal is what an operator who did not ask reads.
 func (r atlasPlanningRequests) applyTo(policy atlasschema.DiffPolicy) atlasschema.DiffPolicy {
 	policy = withAtlasTableRebuild(policy, r.rebuild)
+	policy = withAtlasMovedTables(policy, r.recreateMovedTables, r.compat)
 	policy.SkipCheckScan = r.skipCheckScan
 	policy.AllowValueRounding = r.allowValueRounding
 	policy.ValueRoundingRequest = atlasValueRoundingEnvVar + "=1"

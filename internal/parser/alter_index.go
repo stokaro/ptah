@@ -34,7 +34,7 @@ func (p *Parser) parseAlterIndex() (*ast.AlterIndexNode, error) {
 		node.IfExists = true
 	}
 
-	name, err := p.parseQualifiedIdentifier("index name")
+	name, err := p.parseTableName("index name")
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (p *Parser) parseAttachIndexPartition(node *ast.AlterIndexNode) (*ast.Alter
 		return nil, fmt.Errorf("expected PARTITION after ALTER INDEX %s ATTACH: %w", node.Name, err)
 	}
 	p.skipWhitespace()
-	partition, err := p.parseQualifiedIdentifier("partition index name")
+	partition, err := p.parseTableName("partition index name")
 	if err != nil {
 		return nil, err
 	}

@@ -579,6 +579,8 @@ func planCompatBidirectionalSchemaDiff(
 			OmitNullBackfill:    input.OmitNullBackfill,
 			AllowTableRebuild:   input.AllowTableRebuild,
 			TableRebuildRequest: input.TableRebuildRequest,
+			RecreateMovedTables: input.RecreateMovedTables,
+			MovedTablesRequest:  input.MovedTablesRequest,
 			SkipCheckScan:       input.SkipCheckScan,
 			Statements:          input.Statements,
 			Shape:               input.Shape,

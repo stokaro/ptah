@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/migrator"
+	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -194,6 +195,12 @@ const (
 	// round or cut without an error. Store values the new type keeps, or ask for
 	// the conversion to round them.
 	RefusalRoundedValues RefusalCode = "rounded-values"
+	// RefusalMovedTable means the plan drops a table and creates one of the
+	// same name in another schema, and the rows of the dropped table would be
+	// lost. The refusal comes before any statement runs, and the error message
+	// names the statement that moves the table. Move it, or ask for the drop
+	// and the create.
+	RefusalMovedTable RefusalCode = "moved-table"
 )
 
 // Refusal is the reason a plan or an apply refused, with the details a caller
@@ -677,6 +684,8 @@ func refusalFor(err error) *Refusal {
 		return &Refusal{Code: RefusalDeclarationRefused}
 	case errors.As(err, &backslash):
 		return &Refusal{Code: RefusalBackslashMode}
+	case errors.Is(err, planner.ErrMovedTable):
+		return &Refusal{Code: RefusalMovedTable}
 	default:
 		return nil
 	}

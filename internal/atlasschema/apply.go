@@ -786,6 +786,8 @@ func (c *applyComputation) planStatements(
 		OmitNullBackfill:    opts.OmitNullBackfill,
 		AllowTableRebuild:   opts.Policy.AllowsTableRebuild(info.Dialect),
 		TableRebuildRequest: opts.Policy.TableRebuildRequest,
+		RecreateMovedTables: opts.Policy.RecreateMovedTables,
+		MovedTablesRequest:  opts.Policy.MovedTablesRequest,
 		SkipCheckScan:       opts.Policy.SkipCheckScan,
 		SkipChangeKinds:     opts.Policy.SkipChangeKinds,
 		Statements:          planstyle.Statements,

@@ -64,6 +64,17 @@ type DiffPolicy struct {
 	// refusal of a change only a rebuild can make names it. Empty names the
 	// native flag. See [ptah.run/core/planext.Options.TableRebuildRequest].
 	TableRebuildRequest string
+	// RecreateMovedTables plans a table declared in another schema than the
+	// one the database holds it in, under the same name, as a drop and a
+	// create; see [ptah.run/core/planext.Options.RecreateMovedTables]. The
+	// native commands set it from --recreate-moved-tables, and the
+	// compatibility surface from PTAH_RECREATE_MOVED_TABLES or its strict
+	// policy.
+	RecreateMovedTables bool
+	// MovedTablesRequest is how the caller asks for RecreateMovedTables, and
+	// the refusal names it. Empty names the native flag. See
+	// [ptah.run/core/planext.Options.MovedTablesRequest].
+	MovedTablesRequest string
 	// SkipCheckScan plans an added CHECK without the scans of the rows the
 	// table holds; see [ptah.run/core/planext.Options.SkipCheckScan]. The
 	// native commands set it from --skip-check-scan, and the compatibility

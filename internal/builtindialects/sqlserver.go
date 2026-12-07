@@ -89,6 +89,9 @@ func sqlServer() descriptor.Dialect {
 		// Migrations: what the migrator reads.
 		DDLTransactions: "transactional",
 		RevisionTable:   sqlServerRevisionTable(),
+		// Measured on SQL Server 2025: the table keeps its row in the schema
+		// it moves to, and OBJECT_ID of the old name is NULL.
+		Schemas: descriptor.Schemas{MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}"},
 
 		// SQL Server refuses to convert a varchar literal to varbinary, so a
 		// binary value is a 0x constant. The reader marks only IDENTITY
