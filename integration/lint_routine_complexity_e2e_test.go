@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 // complexityFirst defines f with three paths, above a control-flow limit of
@@ -72,6 +73,47 @@ func TestMigrationsLintRoutineComplexityE2E(t *testing.T) {
 				"migrations", "lint", "--dir", "migrations", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+			for _, line := range test.wantStdout {
+				c.Assert(got.Stdout, qt.Contains, line)
+			}
+			for _, text := range test.wantAbsent {
+				c.Assert(got.Stdout, qt.Not(qt.Contains), text)
+			}
+		})
+	}
+}
+
+// TestCompatMigrateLintRoutineComplexityE2E runs `ptah-compat migrate lint`
+// over the same directory against a PostgreSQL dev database. The community
+// binary has no complexity check, so no Atlas code maps the rule: the default
+// surface reports the finding under its Ptah name, and the strict CE policy,
+// which runs only the rules an Atlas check maps, leaves it out.
+func TestCompatMigrateLintRoutineComplexityE2E(t *testing.T) {
+	const finding = "-- L1 [complexity/control-flow]: function f has control-flow complexity 4, above the limit"
+	devURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	for _, test := range []struct {
+		name       string
+		env        []string
+		wantStdout []string
+		wantAbsent []string
+	}{
+		{name: "the default surface", env: environmentWithoutPtahVariables(), wantStdout: []string{finding}, wantAbsent: []string{}},
+		{name: "the strict CE policy", env: strictEnvironment(), wantStdout: []string{}, wantAbsent: []string{"complexity/"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := complexityProject(c, "complexity:\n  control-flow: 2\n")
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+				"migrate", "hash", "--dir", "file://migrations")
+			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
+
+			// The replay creates routines, which a realm cannot confine; the
+			// test trusts its own SQL rather than declaring the shared server
+			// disposable.
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(test.env, "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrate", "lint", "--dir", "file://migrations", "--dev-url", devURL, "--latest", "1")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			for _, line := range test.wantStdout {
 				c.Assert(got.Stdout, qt.Contains, line)
 			}
