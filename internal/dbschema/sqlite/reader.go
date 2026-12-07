@@ -21,10 +21,22 @@ import (
 	"ptah.run/internal/sqlrunner"
 )
 
+// sqliteName is one name as SQLite's tokenizer reads it: in double quotes, in
+// backticks, in brackets, or bare, and qualified by its schema where the
+// statement wrote one.
+const sqliteName = `(?:"(?:[^"]|"")*"|` + "`(?:[^`]|``)*`" + `|\[[^\]]*\]|[^\s.,"` + "`" + `\[;()]+)`
+
+// triggerHeaderPattern reads the head of the CREATE TRIGGER text SQLite
+// stores. SQLite stores the text as written, so the table after ON may be
+// qualified and quoted: sqlite3 3.54.0 stores `ON main."my t"` and `ON
+// [main].[T2]` as written, and drops the schema of the trigger's own name
+// alone. The table is read from tbl_name instead, which SQLite stores without
+// the schema and the quotes.
 var triggerHeaderPattern = regexp.MustCompile(
 	`(?is)\ACREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?` +
-		`(?:"[^"]+"|\S+)\s+(BEFORE|AFTER|INSTEAD\s+OF)\s+(INSERT|UPDATE|DELETE)\s+` +
-		`ON\s+("[^"]+"|\S+)(?:\s+FOR\s+EACH\s+(ROW|STATEMENT))?\s+`,
+		sqliteName + `(?:\s*\.\s*` + sqliteName + `)?\s+(BEFORE|AFTER|INSTEAD\s+OF)\s+` +
+		`(INSERT|UPDATE|DELETE)(?:\s+OF\s+(` + sqliteName + `(?:\s*,\s*` + sqliteName + `)*))?\s+` +
+		`ON\s+` + sqliteName + `(?:\s*\.\s*` + sqliteName + `)?(?:\s+FOR\s+EACH\s+(ROW|STATEMENT))?\s+`,
 )
 
 // Reader reads schema information from SQLite databases.
@@ -1869,7 +1881,9 @@ func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {
 	trigger.Body = strings.TrimSpace(ddl[matches[1]:])
 	trigger.Timing = strings.ToUpper(strings.Join(strings.Fields(ddl[matches[2]:matches[3]]), " "))
 	trigger.Event = strings.ToUpper(ddl[matches[4]:matches[5]])
-	trigger.Table = strings.Trim(ddl[matches[6]:matches[7]], `"`)
+	if matches[6] >= 0 {
+		trigger.Event += " OF " + ddl[matches[6]:matches[7]]
+	}
 	if matches[8] >= 0 {
 		trigger.ForEach = strings.ToUpper(ddl[matches[8]:matches[9]])
 	}
