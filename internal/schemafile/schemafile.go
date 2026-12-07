@@ -721,7 +721,7 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 
 	merged := &schemamodel.Database{}
 	document := sqlschema.NewDocument(merged)
-	ledger := newDirDeclarations()
+	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
 	var settings []atlashcl.TableSetting
 	opts.deferTableSettings = func(setting atlashcl.TableSetting) { settings = append(settings, setting) }
 	for _, name := range names {
