@@ -46,7 +46,9 @@ import (
 //     PostgreSQL 18.7 for a table `"T"` and a table `t`, so a directory may
 //     declare both; SQLite 3.54 folds ASCII letters and refuses the second.
 //     A key in lower case on every engine refuses a directory whose files,
-//     joined into one, the read and the server accept.
+//     joined into one, the read and the server accept. An index or a trigger
+//     is compared as the server compares index names, which MySQL and MariaDB
+//     compare without case ([sqlschema.TableMemberKey]).
 
 // objectKey identifies one named object across the files of a schema directory.
 //
@@ -81,9 +83,20 @@ type declaredObject struct {
 
 func (d *dirDeclarations) declaredObject(kind, name string) declaredObject {
 	return declaredObject{
-		key:     objectKey{kind: kind, name: d.nameKey(name)},
+		key:     objectKey{kind: kind, name: d.keyOf(kind, name)},
 		display: name,
 	}
+}
+
+// keyOf is the key of a name of kind: an index's or a trigger's, qualified by
+// its table, by [sqlschema.TableMemberKey], and any other by
+// [sqlschema.NameKey].
+func (d *dirDeclarations) keyOf(kind, name string) string {
+	switch kind {
+	case sqldecl.Index, sqldecl.Trigger:
+		return d.memberKey(name)
+	}
+	return d.nameKey(name)
 }
 
 // baseName drops a qualifier, so `app.users` and `users` guard alike.
@@ -97,14 +110,20 @@ func baseName(name string) string {
 // dirDeclarations is the ledger of what the files read so far have declared.
 type dirDeclarations struct {
 	declared map[objectKey]struct{}
-	// nameKey is the key two names the server takes for one share.
-	nameKey func(string) string
+	// nameKey is the key two names the server takes for one share, and
+	// memberKey that key for a name qualified by its table.
+	nameKey   func(string) string
+	memberKey func(string) string
 }
 
 // newDirDeclarations is the ledger of a directory read for dialect, whose
 // server compares table names as folding states.
 func newDirDeclarations(dialect string, folding catalog.NameFolding) *dirDeclarations {
-	return &dirDeclarations{declared: make(map[objectKey]struct{}), nameKey: sqlschema.NameKey(dialect, folding)}
+	return &dirDeclarations{
+		declared:  make(map[objectKey]struct{}),
+		nameKey:   sqlschema.NameKey(dialect, folding),
+		memberKey: sqlschema.TableMemberKey(dialect, folding),
+	}
 }
 
 // admit records one file's declarations, refusing an object an earlier file
@@ -129,7 +148,7 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 	}
 	guarded := make(map[guardKey]struct{}, len(declared.Guards))
 	for _, guard := range declared.Guards {
-		guarded[guardKey{kind: guard.Kind, base: d.nameKey(baseName(guard.Name))}] = struct{}{}
+		guarded[guardKey{kind: guard.Kind, base: d.keyOf(guard.Kind, baseName(guard.Name))}] = struct{}{}
 	}
 	tables := make([]tableStatement, 0, len(declared.Tables))
 	for _, statement := range declared.Tables {
@@ -156,7 +175,7 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 			d.declared[object.key] = struct{}{}
 			continue
 		}
-		if _, ok := guarded[guardKey{kind: object.key.kind, base: d.nameKey(baseName(object.display))}]; ok {
+		if _, ok := guarded[guardKey{kind: object.key.kind, base: d.keyOf(object.key.kind, baseName(object.display))}]; ok {
 			continue
 		}
 		return fmt.Errorf("read state from %q: %s %q already exists", file, object.key.kind, object.display)
