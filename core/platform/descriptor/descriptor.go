@@ -68,6 +68,13 @@ type Dialect struct {
 	// such as "public". Empty means the connection decides, or the engine has
 	// no schemas.
 	DefaultSchema string `json:"default_schema,omitempty"`
+	// TemporarySchema is the schema whose objects the server makes temporary,
+	// such as "temp" on SQLite and "pg_temp" on PostgreSQL. A table, a view or
+	// a sequence created in it, and an index or a trigger on one of its
+	// tables, belongs to the session that creates it and leaves with the
+	// session. The name compares as the engine compares table names. Empty
+	// means no schema name makes an object temporary.
+	TemporarySchema string `json:"temporary_schema,omitempty"`
 	// Identifiers states how the engine compares the names of indexes,
 	// tables and columns.
 	Identifiers Identifiers `json:"identifiers"`
