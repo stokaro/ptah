@@ -8752,10 +8752,9 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		ifNotExists = true
 	}
 
-	// Get index name
-	indexName, err := p.expectIdentifier()
+	nameParts, err := p.parseIdentifierParts("index name")
 	if err != nil {
-		return nil, fmt.Errorf("expected index name: %w", err)
+		return nil, err
 	}
 
 	p.skipWhitespace()
@@ -8770,6 +8769,10 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 
 	// Get table name
 	tableName, err := p.parseFoundName("table name", pathRelation)
+	if err != nil {
+		return nil, err
+	}
+	indexName, tableName, err := p.indexSchema(nameParts, tableName)
 	if err != nil {
 		return nil, err
 	}
@@ -8841,6 +8844,43 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 	index.Invisible = p.keyOptions.invisible
 	p.keyOptions.hold(&index.Facets, "index "+index.Name)
 	return index, nil
+}
+
+// indexSchema is the name of an index whose name was written as nameParts,
+// and the table it is on, written as table, once the schema on the name is
+// read. An index has no schema of its own in the schema model: it is in its
+// table's.
+//
+// Where the dialect's index name may carry a schema
+// ([descriptor.IndexGrammar.NameSchema]), the schema is the table's: a table
+// named without one is read in it, so `CREATE INDEX temp.i ON t` is an index
+// on temp.t, which the schema read refuses as temporary. A schema the
+// dialect's rule for table names takes for its default
+// ([identifier.Semantics.TableIdentityKey]) leaves the table as written:
+// SQLite 3.54 creates `CREATE INDEX "Main".i ON t` on main.t. A table that
+// names a schema too is refused, as SQLite 3.54 refuses `CREATE INDEX main.i
+// ON main.t` with a syntax error. Elsewhere a schema on an index's name is
+// refused, as PostgreSQL 18.7 and MySQL 26.10 refuse it with a syntax error.
+// A parser with no dialect keeps the name as written.
+func (p *Parser) indexSchema(nameParts []string, table string) (name, onTable string, err error) {
+	written := strings.Join(nameParts, ".")
+	if len(nameParts) == 1 || p.dialect == "" {
+		return written, table, nil
+	}
+	if !p.target.grammar.Indexes.NameSchema || len(nameParts) > 2 {
+		return "", "", fmt.Errorf("index name %s names a schema, and an index here is in its table's schema; "+
+			"write the index's name alone and qualify its table", written)
+	}
+	key := identifier.ForDialect(p.dialect).TableIdentityKey
+	ref, ok := tableref.Parse(table)
+	switch {
+	case ok && ref.Qualified:
+		return "", "", fmt.Errorf("index %s names a schema, and so does its table %s; "+
+			"the index is in its table's schema, so name the schema once, on the index", written, table)
+	case ok && key(unquotedNamePart(nameParts[0])) != key(p.target.defaultSchema):
+		table = nameParts[0] + "." + table
+	}
+	return nameParts[1], table, nil
 }
 
 // createIndexPrefix is the FULLTEXT or SPATIAL prefix of a CREATE INDEX, which
