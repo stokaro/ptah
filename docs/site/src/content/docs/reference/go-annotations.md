@@ -103,6 +103,11 @@ or `... in a comment outside any struct ...` when the comment is outside a
 struct. Read nowhere, an index or a trigger written there would be missing from
 the model, and a plan would drop the one the database holds.
 
+Moving such a directive to where it is read declares its object for the first
+time, so the next plan creates it. On a large table a new index can block
+writes for as long as the build takes, and a new constraint fails when rows
+already in the table break it. Review the plan before you apply it.
+
 ```go
 //ptah:schema:table name="users"
 //ptah:schema:constraint name="users_email_check" type="CHECK" check="email <> ''"
