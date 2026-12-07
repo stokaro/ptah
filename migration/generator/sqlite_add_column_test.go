@@ -181,13 +181,43 @@ func TestGenerateMigration_SQLiteAddColumnRebuildsATableOtherTablesReferTo(t *te
 	}
 }
 
-// TestGenerateMigration_SQLiteAddColumnRecreatesAnUpdateOfTrigger rebuilds a
-// table whose trigger names the column it watches, UPDATE OF email. The reader
-// reads that column list as part of the event, so the rollback's rebuild writes
-// the trigger as the database held it, and the trigger watches only email after
-// the rollback runs. Read without the column list, the trigger's body was the
-// whole CREATE TRIGGER statement, and the rebuild could only refuse it.
-func TestGenerateMigration_SQLiteAddColumnRecreatesAnUpdateOfTrigger(t *testing.T) {
+func TestGenerateMigration_SQLiteAddColumnRejectsUnsupportedTriggerSyntax(t *testing.T) {
+	c := qt.New(t)
+	ctx := context.Background()
+	tempDir := t.TempDir()
+	modelsDir := filepath.Join(tempDir, "models")
+	migrationsDir := filepath.Join(tempDir, "migrations")
+	dbURL := "sqlite://" + filepath.Join(tempDir, "app.db")
+	c.Assert(os.MkdirAll(modelsDir, 0o755), qt.IsNil)
+	c.Assert(os.MkdirAll(migrationsDir, 0o755), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(modelsDir, "user.go"), []byte(sqliteAddColumnWithTriggerModel), 0o600), qt.IsNil)
+
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	_, err = conn.ExecContext(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)`)
+	c.Assert(err, qt.IsNil)
+	// The comment in the header is what the reader cannot parse, so the trigger
+	// is read with the whole statement as its body.
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER trg_users_email /* audit */ AFTER UPDATE OF email ON users FOR EACH ROW BEGIN SELECT NEW.email; END`)
+	c.Assert(err, qt.IsNil)
+
+	files, err := generator.GenerateMigration(ctx, generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: modelsDir,
+		DBConn:        conn,
+		MigrationName: "add_name",
+		OutputDir:     migrationsDir,
+	})
+	c.Assert(files, qt.IsNil)
+	c.Assert(err, qt.ErrorMatches, `(?s).*sqlite: rebuilding table users cannot recreate trigger trg_users_email: its body is itself a CREATE TRIGGER statement.*`)
+}
+
+// TestGenerateMigration_SQLiteAddColumnRecreatesAChangedTrigger generates a
+// migration for a table that gains a column and a trigger whose event changes
+// from UPDATE OF email to UPDATE, applies it up and down, and reads
+// sqlite_schema back each time. The up migration drops the trigger and creates
+// it again with the declared event; the down migration rebuilds the table and
+// creates the trigger the database held.
+func TestGenerateMigration_SQLiteAddColumnRecreatesAChangedTrigger(t *testing.T) {
 	c := qt.New(t)
 	ctx := context.Background()
 	tempDir := t.TempDir()
@@ -213,31 +243,30 @@ func TestGenerateMigration_SQLiteAddColumnRecreatesAnUpdateOfTrigger(t *testing.
 	})
 	c.Assert(err, qt.IsNil)
 	c.Assert(files.Files, qt.HasLen, 1)
-	downSQL, err := os.ReadFile(files.Files[0].DownFile)
-	c.Assert(err, qt.IsNil)
-	c.Assert(string(downSQL), qt.Contains, `CREATE TRIGGER "trg_users_email" AFTER UPDATE OF email ON "users" FOR EACH ROW BEGIN SELECT NEW.email; END;`)
 
 	mig, err := migrator.NewFSMigrator(conn, os.DirFS(migrationsDir))
 	c.Assert(err, qt.IsNil)
 	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
+	c.Assert(sqliteColumnCount(c, conn, "users", "name"), qt.Equals, 1)
+	c.Assert(sqliteTriggerSQL(c, conn, "trg_users_email"), qt.Equals,
+		`CREATE TRIGGER "trg_users_email" AFTER UPDATE ON "users" FOR EACH ROW BEGIN SELECT NEW.email; END`)
+
 	c.Assert(mig.MigrateDownTo(ctx, 0), qt.IsNil)
-	var stored string
-	c.Assert(conn.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'trg_users_email'").Scan(&stored), qt.IsNil)
-	c.Assert(stored, qt.Contains, "AFTER UPDATE OF email ON")
 	c.Assert(sqliteColumnCount(c, conn, "users", "name"), qt.Equals, 0)
+	c.Assert(sqliteTriggerSQL(c, conn, "trg_users_email"), qt.Equals,
+		`CREATE TRIGGER "trg_users_email" AFTER UPDATE OF email ON "users" FOR EACH ROW BEGIN SELECT NEW.email; END`)
 }
 
 const sqliteAddColumnModel = `package models
 
 //ptah:schema:table name="users"
+//ptah:schema:trigger name="trg_users_email" table="users" timing="after" event="update" body="BEGIN SELECT NEW.email; END"
 type User struct {
-	//ptah:schema:index name="idx_users_email" fields="email"
-	//ptah:schema:trigger name="trg_users_email" table="users" timing="after" event="update" body="BEGIN SELECT NEW.email; END"
-
 	//ptah:schema:field name="id" type="INTEGER" primary="true"
 	ID int64
 
 	//ptah:schema:field name="email" type="TEXT" not_null="true"
+	//ptah:schema:index name="idx_users_email" fields="email"
 	Email string
 
 	//ptah:schema:field name="name" type="TEXT"
@@ -311,9 +340,8 @@ type Post struct {
 const sqliteAddColumnWithTriggerModel = `package models
 
 //ptah:schema:table name="users"
+//ptah:schema:trigger name="trg_users_email" table="users" timing="after" event="update" body="BEGIN SELECT NEW.email; END"
 type User struct {
-	//ptah:schema:trigger name="trg_users_email" table="users" timing="after" event="update" body="BEGIN SELECT NEW.email; END"
-
 	//ptah:schema:field name="id" type="INTEGER" primary="true"
 	ID int64
 
@@ -332,6 +360,17 @@ func sqliteColumnCount(c *qt.C, conn *dbschema.DatabaseConnection, table, column
 	err := conn.QueryRowContext(context.Background(), query, column).Scan(&count)
 	c.Assert(err, qt.IsNil)
 	return count
+}
+
+// sqliteTriggerSQL returns the statement sqlite_schema holds for the trigger
+// name.
+func sqliteTriggerSQL(c *qt.C, conn *dbschema.DatabaseConnection, name string) string {
+	c.Helper()
+	var statement string
+	err := conn.QueryRowContext(context.Background(),
+		"SELECT COALESCE(MAX(sql), '') FROM sqlite_schema WHERE type = 'trigger' AND name = ?", name).Scan(&statement)
+	c.Assert(err, qt.IsNil)
+	return statement
 }
 
 func sqliteRowCount(c *qt.C, conn *dbschema.DatabaseConnection, table string) int {

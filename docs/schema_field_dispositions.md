@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-526 fields are reachable from the desired schema, and each one carries
+527 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 421 | reaches rendered SQL on at least one target |
+| `ddl` | 422 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -453,6 +453,7 @@ migration nobody asked for.
 | `pgtype.DesiredComposite.StructName` | `source` | the Go struct the declaration was read from; the type's schema and name are its identity |
 | `pgtype.DesiredDomain.BaseType` | `ddl` | — |
 | `pgtype.DesiredDomain.Check` | `ddl` | — |
+| `pgtype.DesiredDomain.CheckName` | `ddl` | — |
 | `pgtype.DesiredDomain.Comment` | `ddl` | — |
 | `pgtype.DesiredDomain.Default` | `ddl` | — |
 | `pgtype.DesiredDomain.DefaultExpr` | `ddl` | — |
