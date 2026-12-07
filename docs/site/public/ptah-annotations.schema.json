@@ -688,6 +688,10 @@
               "description": "CHECK constraint expression (uses VALUE).",
               "type": "string"
             },
+            "check_name": {
+              "description": "Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only.",
+              "type": "string"
+            },
             "comment": {
               "description": "Domain comment.",
               "type": "string"

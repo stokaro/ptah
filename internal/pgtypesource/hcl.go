@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
 )
@@ -74,10 +75,7 @@ func typeBlock(object schemaext.Object) (hclext.EncodedBlock, error) {
 	switch value := object.Value.(type) {
 	case *pgtype.DesiredDomain:
 		block.Type = "domain"
-		if err := unwrittenCheckName(object.Ref, value, "HCL"); err != nil {
-			return hclext.EncodedBlock{}, err
-		}
-		block.Attributes, err = domainAttributes(value)
+		block.Attributes, err = domainAttributes(object.Ref, value)
 	case *pgtype.DesiredComposite:
 		block.Type = "composite"
 		block.Attributes, block.Children, err = compositeBlock(value)
@@ -95,10 +93,11 @@ func typeBlock(object schemaext.Object) (hclext.EncodedBlock, error) {
 
 // domainAttributes are a domain's attributes in the order the writer writes
 // the common model's: its type, `null = false` for NOT NULL, a default
-// expression as SQL or else a literal default as a string, its CHECK, and
-// its comment. The type, the CHECK and the comment are written without the
-// space around them, as the common model's are.
-func domainAttributes(domain *pgtype.DesiredDomain) ([]hclext.EncodedAttribute, error) {
+// expression as SQL or else a literal default as a string, its CHECK, the
+// CHECK's name where the declaration gives one, and its comment. The type,
+// the CHECK and the comment are written without the space around them, as the
+// common model's are.
+func domainAttributes(ref objectidentity.ID, domain *pgtype.DesiredDomain) ([]hclext.EncodedAttribute, error) {
 	if err := pgtype.ValidateDesiredDomain(domain); err != nil {
 		return nil, err
 	}
@@ -114,6 +113,9 @@ func domainAttributes(domain *pgtype.DesiredDomain) ([]hclext.EncodedAttribute, 
 	}
 	if check := strings.TrimSpace(domain.Check); check != "" {
 		attributes = append(attributes, sqlAttribute("check", check))
+	}
+	if name := declaredCheckName(ref, domain.CheckName); name != "" {
+		attributes = append(attributes, stringAttribute("check_name", name))
 	}
 	return appendComment(attributes, domain.Comment), nil
 }

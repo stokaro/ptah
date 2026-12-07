@@ -52,6 +52,7 @@ func typeAnnotationObject(declaration annotation.Declaration) (schemaext.Object,
 		return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: "name", Err: err}
 	}
 	var value schemaext.Value
+	ref := func(kind schemaext.Kind) objectidentity.ID { return pgtype.Ref(kind, schema, name) }
 	switch declaration.Directive {
 	case domainDirective:
 		nullable := false
@@ -63,7 +64,8 @@ func typeAnnotationObject(declaration annotation.Declaration) (schemaext.Object,
 			}
 		}
 		value = &pgtype.DesiredDomain{BaseType: strings.TrimSpace(attrs["type"]), NotNull: nullable, Default: attrs["default"],
-			DefaultExpr: strings.TrimSpace(attrs["default_expr"]), Check: strings.TrimSpace(attrs["check"]), Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
+			DefaultExpr: strings.TrimSpace(attrs["default_expr"]), Check: strings.TrimSpace(attrs["check"]),
+			CheckName: declaredCheckName(ref(pgtype.DomainKind), attrs["check_name"]), Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
 	case compositeDirective:
 		fields, err := annotationFields(attrs["fields"])
 		if err != nil {
@@ -73,7 +75,7 @@ func typeAnnotationObject(declaration annotation.Declaration) (schemaext.Object,
 	default:
 		return schemaext.Object{}, fmt.Errorf("%w: unexpected type directive %q", schemaext.ErrInvalidValue, declaration.Directive)
 	}
-	object, err := pgtype.DesiredObject(pgtype.Ref(value.Kind(), schema, name), value)
+	object, err := pgtype.DesiredObject(ref(value.Kind()), value)
 	object.Targets = slices.Clone(declaration.Targets)
 	return object, err
 }
@@ -110,16 +112,17 @@ func annotationFields(text string) ([]pgtype.Attribute, error) {
 	return result, nil
 }
 
-// unwrittenCheckName refuses a domain whose CHECK carries a name the format
-// has no spelling for: writing the domain without it would drop the name the
-// declaration gives. The name the server gives an unnamed CHECK is left out,
-// since the server gives it again.
-func unwrittenCheckName(ref objectidentity.ID, domain *pgtype.DesiredDomain, format string) error {
-	if domain.CheckName == "" || domain.CheckName == serverConstraintName(ref, "check") {
-		return nil
+// declaredCheckName is the CHECK name a Go annotation or an HCL block reads
+// and writes, empty where the name is none or is <domain>_check, the name the
+// server gives an unnamed CHECK. So a file that states the server's name
+// compares equal to the declaration that leaves it out, and an export leaves
+// the server's name out, since the server gives it again. A SQL file reads the
+// same way; see [domainConstraintName].
+func declaredCheckName(ref objectidentity.ID, name string) string {
+	if name = strings.TrimSpace(name); name != serverConstraintName(ref, "check") {
+		return name
 	}
-	return fmt.Errorf("%w: domain %s: a CHECK named %q has no spelling in %s; the name would be lost",
-		schemaext.ErrInvalidValue, pgtype.QualifiedName(ref), domain.CheckName, format)
+	return ""
 }
 
 func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective, error) {
@@ -139,9 +142,6 @@ func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective,
 	switch value := object.Value.(type) {
 	case *pgtype.DesiredDomain:
 		directive, comment = domainDirective, value.Comment
-		if err := unwrittenCheckName(object.Ref, value, "a Go annotation"); err != nil {
-			return annotation.EncodedDirective{}, err
-		}
 		appendValue("type", value.BaseType)
 		if value.NotNull {
 			appendValue("not_null", "true")
@@ -149,6 +149,7 @@ func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective,
 		appendValue("default", value.Default)
 		appendValue("default_expr", value.DefaultExpr)
 		appendValue("check", value.Check)
+		appendValue("check_name", declaredCheckName(object.Ref, value.CheckName))
 	case *pgtype.DesiredComposite:
 		directive, comment = compositeDirective, value.Comment
 		fields := make([]string, 0, len(value.Attributes))

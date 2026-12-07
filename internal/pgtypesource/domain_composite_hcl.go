@@ -19,7 +19,8 @@ func domainBlock(targets []string) hclext.Block {
 		Attributes: []hclext.Attribute{
 			{Name: "schema", Kind: hclext.Ref, Refers: "schema", Optional: true},
 			{Name: "type", Kind: hclext.TypeName}, {Name: "null", Kind: hclext.Bool},
-			{Name: "default", Kind: hclext.SQL}, {Name: "check", Kind: hclext.Text}, {Name: "comment", Kind: hclext.String},
+			{Name: "default", Kind: hclext.SQL}, {Name: "check", Kind: hclext.Text}, {Name: "check_name", Kind: hclext.String},
+			{Name: "comment", Kind: hclext.String},
 		}}
 }
 
@@ -37,7 +38,9 @@ func typeHCLObject(claim hclext.Claim) (schemaext.Object, error) {
 		return rangeHCLObject(claim)
 	case "domain":
 		attrs := claim.Attributes
-		value := &pgtype.DesiredDomain{BaseType: strings.TrimSpace(attrs["type"].Text), Check: strings.TrimSpace(attrs["check"].Text), Comment: strings.TrimSpace(attrs["comment"].Text)}
+		ref := pgtype.Ref(pgtype.DomainKind, claim.Schema, claim.Name)
+		value := &pgtype.DesiredDomain{BaseType: strings.TrimSpace(attrs["type"].Text), Check: strings.TrimSpace(attrs["check"].Text),
+			CheckName: declaredCheckName(ref, attrs["check_name"].Text), Comment: strings.TrimSpace(attrs["comment"].Text)}
 		if value.BaseType == "" {
 			return schemaext.Object{}, fmt.Errorf("%w: domain %q requires type", schemaext.ErrInvalidValue, claim.Name)
 		}
@@ -51,7 +54,7 @@ func typeHCLObject(claim hclext.Claim) (schemaext.Object, error) {
 				value.Default = def.Text
 			}
 		}
-		return pgtype.DesiredObject(pgtype.Ref(pgtype.DomainKind, claim.Schema, claim.Name), value)
+		return pgtype.DesiredObject(ref, value)
 	case "composite":
 		value := &pgtype.DesiredComposite{Comment: strings.TrimSpace(claim.Attributes["comment"].Text)}
 		for _, child := range claim.Children {
