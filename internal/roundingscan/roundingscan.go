@@ -25,6 +25,7 @@ package roundingscan
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,6 +42,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/planrefusal"
+	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
@@ -85,8 +87,16 @@ func (c Change) DropsTimeZone() bool {
 // provider's engine, is read with no descriptor, as the comparison that records
 // the change reads it, so the loss it names is the one the comparison found.
 func Loss(dialect string, change Change) (typechange.Loss, bool) {
+	return engineOf(dialect).Loses(change.HeldType, change.DeclaredType)
+}
+
+// engineOf is how dialect's descriptor reads a type change, and how a type
+// change reads with no descriptor for a dialect the registry does not know.
+// A provider states rounding conditions, not how its engine reads types, so
+// its engine is read with no descriptor here, as the comparison reads it.
+func engineOf(dialect string) typechange.Engine {
 	described, _ := platform.Lookup(dialect)
-	return typechange.EngineOf(described.Comparison).Loses(change.HeldType, change.DeclaredType)
+	return typechange.EngineOf(described.Comparison)
 }
 
 // recordedLoss is what change takes from a value on dialect, or, where the two
@@ -109,17 +119,19 @@ func recordedLoss(dialect string, change Change) typechange.Loss {
 //
 // A change on an engine whose descriptor states conditions, but none for the
 // kind of change, is listed too: [Refuse] refuses it ([Check]), since the server
-// would convert values nobody read.
+// would convert values nobody read. The engine of an executable provider is
+// read by the conditions its provider declares ([roundingrules.Of]) as a
+// built-in engine is read by its descriptor's.
 //
-// On a dialect the registry does not know, the engine of an executable
-// provider, every such change is listed: no descriptor says the engine refuses
-// the conversion, and none states a condition, so [Refuse] refuses each one
-// ([Unread]) rather than let the server round the values unread.
+// On a dialect nothing states conditions for, the engine of a provider that
+// declares none, every such change is listed: no descriptor says the engine
+// refuses the conversion, and none states a condition, so [Refuse] refuses
+// each one ([Unread]) rather than let the server round the values unread.
 func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 	if diff == nil {
 		return nil
 	}
-	described, found := platform.Lookup(dialect)
+	rules, found := roundingrules.Of(dialect)
 	var changes []Change
 	for _, table := range diff.TablesModified {
 		for _, column := range table.ColumnsModified {
@@ -134,7 +146,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				Temporal:     column.Rounding.Temporal,
 				Unread:       column.Rounding.Unread,
 			}
-			if found && !states(described.Rounding) {
+			if found && !states(rules) {
 				continue
 			}
 			changes = append(changes, change)
@@ -320,15 +332,15 @@ func Check(dialect string, change Change) error {
 	if err != nil {
 		return fmt.Errorf("the declared type is %w", err)
 	}
-	described, found := platform.Lookup(dialect)
+	rules, found := roundingrules.Of(dialect)
 	if !found {
-		return fmt.Errorf("dialect %q has no descriptor, as a provider's engine has none, so this build reads no "+
-			"value of such a change on it", dialect)
+		return fmt.Errorf("dialect %q has no descriptor, and its provider states no rounding conditions, so this build "+
+			"reads no value of such a change on it", dialect)
 	}
-	if template(described.Rounding, recordedLoss(dialect, change)) == "" {
+	if template(rules, recordedLoss(dialect, change)) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
 	}
-	loss, loses := typechange.EngineOf(described.Comparison).Loses(held, declared)
+	loss, loses := engineOf(dialect).Loses(held, declared)
 	if !loses {
 		return fmt.Errorf("%s under %s is not a change that alters a stored value without an error", held, declared)
 	}
@@ -397,14 +409,14 @@ func statementName(dialect string, token lexer.Token) (string, bool) {
 // Condition is the condition, on one row, that converting the value of
 // quotedColumn to the declared type of change would change it, as the
 // descriptor of dialect states it for what the change takes from a value
-// ([Loss]). It refuses a type outside the type grammar ([ErrNotAType]), and a
-// change the descriptor states no condition for.
+// ([Loss]), or as the provider of the engine declares it ([roundingrules.Of]).
+// It refuses a type outside the type grammar ([ErrNotAType]), and a change no
+// condition is stated for.
 func Condition(dialect, quotedColumn string, change Change) (string, error) {
-	described, found := platform.Lookup(dialect)
+	rules, found := roundingrules.Of(dialect)
 	if !found {
-		return "", fmt.Errorf("dialect %q is not registered", dialect)
+		return "", fmt.Errorf("dialect %q states no rounding conditions", dialect)
 	}
-	rules := described.Rounding
 	loss := recordedLoss(dialect, change)
 	condition := template(rules, loss)
 	if condition == "" {
@@ -682,8 +694,9 @@ func hasWord(text, word string) bool {
 // round or cut, with one query for each table, and returns a
 // [*planrefusal.RoundedValuesError] naming every column with such a row or with
 // a value the declared type cannot hold. It returns nil when no row would
-// change and when changes is empty. On a dialect that is not registered it
-// reads no row and refuses every change ([Unread]). It refuses a change
+// change and when changes is empty. On a dialect nothing states conditions
+// for ([roundingrules.Of]) it reads no row and refuses every change
+// ([Unread]). It refuses a change
 // [Check] refuses with an error, before any query. request is how the caller
 // asks for the change without the scan, which the refusal names.
 func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change, request string) error {
@@ -691,7 +704,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 		return nil
 	}
 	dialect := conn.Info().Dialect
-	if _, found := platform.Lookup(dialect); !found {
+	if _, found := roundingrules.Of(dialect); !found {
 		return Unread(dialect, changes, request)
 	}
 	if err := unreadConversions(changes, request); err != nil {
@@ -702,13 +715,9 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 			return fmt.Errorf("read the values of %s: %w", column(change), err)
 		}
 	}
-	var refused []planrefusal.RoundedValue
-	for _, table := range byTable(changes) {
-		values, err := scanTable(ctx, conn, dialect, table)
-		if err != nil {
-			return err
-		}
-		refused = append(refused, values...)
+	refused, err := scanTables(ctx, conn, dialect, byTable(changes))
+	if err != nil {
+		return err
 	}
 	if len(refused) == 0 {
 		return nil
@@ -716,18 +725,75 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: refusal(dialect, refused, request)}
 }
 
-// Unread is the refusal of changes on dialect when the registry does not know
-// it, the engine of an executable provider: a [*planrefusal.RoundedValuesError]
-// marking every column Unread. Ptah has no condition that reads the engine's
-// values, so it cannot tell whether a row holds one the change would round or
-// cut, and the server would convert them unread. It returns nil for a
-// registered dialect and for no change. request is how the caller asks for the
-// changes without the scan, which the refusal names.
+// scanTables scans each group of tables on conn ([scanTable]). A provider's
+// connection exposes no database/sql operations of its own, so there the scan
+// reads through the read-only statement handle of the provider's session,
+// which runs a query only once the provider proves it changes nothing, as the
+// migrator reads a migration file's checks; a provider that runs no statement
+// refuses the scan as a feature it does not support.
+func scanTables(ctx context.Context, conn *dbschema.DatabaseConnection, dialect string, tables [][]Change) ([]planrefusal.RoundedValue, error) {
+	scanAll := func(read rowReader) ([]planrefusal.RoundedValue, error) {
+		var refused []planrefusal.RoundedValue
+		for _, table := range tables {
+			values, err := scanTable(ctx, read, dialect, table)
+			if err != nil {
+				return nil, err
+			}
+			refused = append(refused, values...)
+		}
+		return refused, nil
+	}
+	if conn.Info().Provider.IsZero() {
+		return scanAll(func(ctx context.Context, query string, targets ...any) error {
+			return conn.QueryRowContext(ctx, query).Scan(targets...)
+		})
+	}
+	var refused []planrefusal.RoundedValue
+	err := conn.WithIsolatedQuerySession(ctx, nil, func(queryer dbschema.IsolatedQueryer) error {
+		var err error
+		refused, err = scanAll(statementRow(queryer))
+		return err
+	})
+	return refused, err
+}
+
+// rowReader runs query, one the scan composes, and scans the one row it
+// returns into targets.
+type rowReader func(ctx context.Context, query string, targets ...any) error
+
+// statementRow reads one row through queryer, as [sql.Row.Scan] reads it: a
+// query that returns no row is [sql.ErrNoRows].
+func statementRow(queryer dbschema.IsolatedQueryer) rowReader {
+	return func(ctx context.Context, query string, targets ...any) (err error) {
+		rows, err := queryer.QueryContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, rows.Close()) }()
+		if !rows.Next() {
+			return cmp.Or(rows.Err(), sql.ErrNoRows)
+		}
+		if err := rows.Scan(targets...); err != nil {
+			return err
+		}
+		return rows.Err()
+	}
+}
+
+// Unread is the refusal of changes on dialect when nothing states its rounding
+// conditions, the engine of an executable provider that declares none
+// ([roundingrules.Of]): a [*planrefusal.RoundedValuesError] marking every
+// column Unread. Ptah has no condition that reads the engine's values, so it
+// cannot tell whether a row holds one the change would round or cut, and the
+// server would convert them unread. It returns nil for a registered dialect,
+// for an engine whose provider declares conditions, and for no change. request
+// is how the caller asks for the changes without the scan, which the refusal
+// names.
 func Unread(dialect string, changes []Change, request string) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	if _, found := platform.Lookup(dialect); found {
+	if _, found := roundingrules.Of(dialect); found {
 		return nil
 	}
 	refused := make([]planrefusal.RoundedValue, len(changes))
@@ -860,7 +926,7 @@ func byTable(changes []Change) [][]Change {
 // is named with the server's error rather than ending the plan with it.
 func scanTable(
 	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
+	read rowReader,
 	dialect string,
 	changes []Change,
 ) ([]planrefusal.RoundedValue, error) {
@@ -884,7 +950,7 @@ func scanTable(
 	for i := range rows {
 		targets[i] = &rows[i]
 	}
-	err := conn.QueryRowContext(ctx, "SELECT "+strings.Join(counts, ", ")+from).Scan(targets...)
+	err := read(ctx, "SELECT "+strings.Join(counts, ", ")+from, targets...)
 	if err == nil {
 		var rounded []planrefusal.RoundedValue
 		for i, change := range scanned {
@@ -900,13 +966,13 @@ func scanTable(
 	// The table is read without a conversion first: an error there is not the
 	// conversion's, and no column is to blame for it.
 	var total int64
-	if probe := conn.QueryRowContext(ctx, "SELECT COUNT(*)"+from).Scan(&total); probe != nil {
+	if probe := read(ctx, "SELECT COUNT(*)"+from, &total); probe != nil {
 		return nil, fmt.Errorf("read the values of %s: %w", tableref.Phrase(changes[0].Table), errors.Join(err, probe))
 	}
 	var refused []planrefusal.RoundedValue
 	for i, change := range scanned {
 		var count int64
-		if err := conn.QueryRowContext(ctx, "SELECT "+counts[i]+from).Scan(&count); err != nil {
+		if err := read(ctx, "SELECT "+counts[i]+from, &count); err != nil {
 			// Only the server's refusal to convert a value is the type's to answer
 			// for; a timeout or a lost connection is reported as what it is.
 			if !servercode.ConversionRefused(err) {

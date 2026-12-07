@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/precedence"
+	"ptah.run/internal/roundingrules"
 )
 
 // The tables below hold what each descriptor of the process registry states
@@ -90,6 +91,19 @@ func checkWordFold(described descriptor.Dialect) func(word string) bool {
 		return nil
 	}
 	return func(word string) bool { return precedence.Keyword(scheme, word) }
+}
+
+// builtInsOf returns the names dialect's own types begin with, as its
+// descriptor lists them ([descriptor.Rounding.BuiltIns]), or as the provider of
+// an engine the registry does not describe declares them
+// ([roundingrules.Lookup]), so a provider's engine tells its own types from a
+// user's as a built-in engine does. Empty reads every name as the engine's own.
+func builtInsOf(dialect string) []string {
+	if describedDialects.Get(dialect) {
+		return roundingBuiltIns.Get(dialect)
+	}
+	declared, _ := roundingrules.Lookup(dialect)
+	return declared.BuiltIns
 }
 
 // comparisonOf returns what dialect's descriptor states about comparing a

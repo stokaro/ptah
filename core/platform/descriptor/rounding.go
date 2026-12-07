@@ -1,6 +1,7 @@
 package descriptor
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -131,15 +132,40 @@ const (
 )
 
 func (d Dialect) validateRounding() error {
-	rounding := d.Rounding
+	if err := d.Rounding.problem(); err != nil {
+		return fmt.Errorf("%w: dialect %q: %w", ErrInvalidDescriptor, d.Name, err)
+	}
+	return nil
+}
+
+// Validate reports whether r is rounding conditions a plan can fill in, and
+// an error wrapping [ErrInvalidDescriptor] that says why where it is not: each
+// condition holds the placeholders it needs, an array or a composite comes with
+// the round trip that reads its elements, every name and spelling key is
+// lowercase and not empty, every spelling is not blank, and where r lists
+// built-in names, each catalog name and synonym begins with one of them. The
+// zero value is valid and states no condition. A descriptor's conditions are
+// validated with the rest of the descriptor; Validate is for conditions that
+// arrive apart from one, such as those an executable provider states for its
+// engine.
+func (r Rounding) Validate() error {
+	if err := r.problem(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDescriptor, err)
+	}
+	return nil
+}
+
+// problem is what [Rounding.Validate] refuses r for, without the sentinel, or
+// nil.
+func (r Rounding) problem() error {
 	conditions := []struct {
 		kind, condition string
 		placeholders    []string
 	}{
-		{"a decimal", rounding.Decimal, []string{RoundingColumn, RoundingType}},
-		{"a temporal type", rounding.Temporal, []string{RoundingColumn, RoundingType}},
-		{"a round trip", rounding.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
-		{"an array", rounding.Arrays, []string{RoundingColumn}},
+		{"a decimal", r.Decimal, []string{RoundingColumn, RoundingType}},
+		{"a temporal type", r.Temporal, []string{RoundingColumn, RoundingType}},
+		{"a round trip", r.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
+		{"an array", r.Arrays, []string{RoundingColumn}},
 	}
 	for _, stated := range conditions {
 		if stated.condition == "" {
@@ -147,28 +173,24 @@ func (d Dialect) validateRounding() error {
 		}
 		for _, placeholder := range stated.placeholders {
 			if !strings.Contains(stated.condition, placeholder) {
-				return fmt.Errorf("%w: dialect %q: the rounding condition %q for %s has no %s",
-					ErrInvalidDescriptor, d.Name, stated.condition, stated.kind, placeholder)
+				return fmt.Errorf("the rounding condition %q for %s has no %s", stated.condition, stated.kind, placeholder)
 			}
 		}
 	}
-	if rounding.Arrays != "" && rounding.RoundTrip == "" {
-		return fmt.Errorf("%w: dialect %q: the rounding condition for an array needs a round trip to read its elements",
-			ErrInvalidDescriptor, d.Name)
+	if r.Arrays != "" && r.RoundTrip == "" {
+		return errors.New("the rounding condition for an array needs a round trip to read its elements")
 	}
-	if len(rounding.Composites) > 0 && rounding.RoundTrip == "" {
-		return fmt.Errorf("%w: dialect %q: the rounding condition for a composite needs a round trip to read its elements",
-			ErrInvalidDescriptor, d.Name)
+	if len(r.Composites) > 0 && r.RoundTrip == "" {
+		return errors.New("the rounding condition for a composite needs a round trip to read its elements")
 	}
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
-	}{{"cast type", rounding.CastTypes}, {"domain", rounding.Domains}, {"synonym", rounding.Synonyms}} {
+	}{{"cast type", r.CastTypes}, {"domain", r.Domains}, {"synonym", r.Synonyms}} {
 		for _, name := range slices.Sorted(maps.Keys(spellings.of)) {
 			spelling := spellings.of[name]
 			if name == "" || name != strings.ToLower(name) || strings.TrimSpace(spelling) == "" {
-				return fmt.Errorf("%w: dialect %q: the rounding %s %q -> %q needs a lowercase name and a spelling",
-					ErrInvalidDescriptor, d.Name, spellings.what, name, spelling)
+				return fmt.Errorf("the rounding %s %q -> %q needs a lowercase name and a spelling", spellings.what, name, spelling)
 			}
 		}
 	}
@@ -176,30 +198,28 @@ func (d Dialect) validateRounding() error {
 		what string
 		of   []string
 	}{
-		{"wrapper", rounding.Wrappers}, {"composite", rounding.Composites}, {"built-in name", rounding.BuiltIns},
-		{"catalog name", rounding.CatalogNames},
+		{"wrapper", r.Wrappers}, {"composite", r.Composites}, {"built-in name", r.BuiltIns},
+		{"catalog name", r.CatalogNames},
 	} {
 		for _, name := range names.of {
 			if strings.TrimSpace(name) == "" || name != strings.ToLower(name) {
-				return fmt.Errorf("%w: dialect %q: the rounding %s %q needs a lowercase name", ErrInvalidDescriptor, d.Name,
-					names.what, name)
+				return fmt.Errorf("the rounding %s %q needs a lowercase name", names.what, name)
 			}
 		}
 	}
-	return validateBuiltIns(d.Name, rounding)
+	return builtInsProblem(r)
 }
 
-// validateBuiltIns refuses a catalog name or a synonym that is not one of the
+// builtInsProblem refuses a catalog name or a synonym that is not one of the
 // dialect's own names, where the rounding lists them: the reader would read
 // the name as the user's type and the catalog name or synonym as nothing.
-func validateBuiltIns(dialect string, rounding Rounding) error {
+func builtInsProblem(rounding Rounding) error {
 	if len(rounding.BuiltIns) == 0 {
 		return nil
 	}
-	for _, name := range slices.Concat(rounding.CatalogNames, slices.Collect(maps.Keys(rounding.Synonyms))) {
+	for _, name := range slices.Concat(rounding.CatalogNames, slices.Sorted(maps.Keys(rounding.Synonyms))) {
 		if first, _, _ := strings.Cut(name, " "); !slices.Contains(rounding.BuiltIns, first) {
-			return fmt.Errorf("%w: dialect %q: the rounding name %q is not one of its built-in names",
-				ErrInvalidDescriptor, dialect, name)
+			return fmt.Errorf("the rounding name %q is not one of its built-in names", name)
 		}
 	}
 	return nil

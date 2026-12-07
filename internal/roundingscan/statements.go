@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -84,11 +84,11 @@ func StatementType(dialect string, statements []string, change Change, domains t
 	return target, nil
 }
 
-// roundingRules are dialect's rounding rules, and none for a dialect nobody
-// registered.
+// roundingRules are dialect's rounding rules: its descriptor's, the ones the
+// provider of its engine declares, or none ([roundingrules.Of]).
 func roundingRules(dialect string) descriptor.Rounding {
-	described, _ := platform.Lookup(dialect)
-	return described.Rounding
+	rules, _ := roundingrules.Of(dialect)
+	return rules
 }
 
 // sameTable compares parsed names without folding their case: a record names the
