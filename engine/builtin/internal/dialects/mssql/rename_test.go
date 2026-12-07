@@ -52,6 +52,21 @@ func TestMSSQL_Rename(t *testing.T) {
 			operation: &ast.RenameTableOperation{NewName: "o'k.t"},
 			want:      "EXEC sp_rename N'[app].[it''s.t]', N'o''k.t', N'OBJECT';\n",
 		},
+		{
+			// A constraint is a schema-scoped object, so its old name takes the
+			// table's schema and not the table: measured on SQL Server 2025,
+			// N'[dbo].[rich].[rich_pkey]' answers Msg 15248.
+			name:      "constraint",
+			table:     "dbo.rich",
+			operation: &ast.RenameConstraintOperation{From: "rich_pkey", To: "rich_pk"},
+			want:      "EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk', N'OBJECT';\n",
+		},
+		{
+			name:      "constraint of an unqualified table",
+			table:     "rich",
+			operation: &ast.RenameConstraintOperation{From: "[rich_pkey]", To: "[rich_pk]"},
+			want:      "EXEC sp_rename N'[rich_pkey]', N'rich_pk', N'OBJECT';\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

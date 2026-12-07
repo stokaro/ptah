@@ -81,6 +81,22 @@ func TestPrimaryKeyRename_HappyPath(t *testing.T) {
 			want:    make([]string, 0),
 		},
 		{
+			// SQL Server keeps the name a key was created with and renames it
+			// in place (stokaro/ptah#7172).
+			name:    "a table's key on SQL Server",
+			dialect: "sqlserver",
+			held:    `CREATE TABLE parent (id bigint CONSTRAINT parent_pkey PRIMARY KEY);`,
+			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`,
+			want:    []string{"EXEC sp_rename N'[parent_pkey]', N'parent_custom', N'OBJECT'"},
+		},
+		{
+			name:    "no name declared keeps the live one on SQL Server",
+			dialect: "sqlserver",
+			held:    `CREATE TABLE parent (id bigint CONSTRAINT parent_pkey PRIMARY KEY);`,
+			desired: `CREATE TABLE parent (id bigint NOT NULL, PRIMARY KEY (id));`,
+			want:    make([]string, 0),
+		},
+		{
 			name:    "a key the server names itself",
 			dialect: "mysql",
 			held:    keyedParent,
