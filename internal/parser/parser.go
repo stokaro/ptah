@@ -7792,33 +7792,11 @@ func (p *Parser) parseAddOperation() ([]ast.AlterOperation, error) {
 
 	p.skipWhitespace()
 
+	if p.takesAddList() && p.current.Type == lexer.TokenOperator && p.current.Value == "(" {
+		return p.parseAddList()
+	}
 	if p.isAlterAddConstraintStart() {
-		p.addingConstraint = true
-		p.addedNotValid = false
-		constraint, index, err := p.parseTableConstraint()
-		p.addingConstraint = false
-		if err != nil {
-			return nil, err
-		}
-		if p.addedNotNull != nil {
-			operation := p.addedNotNull
-			p.addedNotNull = nil
-			return []ast.AlterOperation{operation}, nil
-		}
-		if constraint != nil {
-			constraint.NotValid = p.addedNotValid
-		}
-		// The gate admits an index for the MySQL family, so one arrives here
-		// rather than being refused as it was while the gate held only the
-		// constraint keywords (stokaro/ptah#2713, widened by #2778).
-		var operations []ast.AlterOperation
-		if index != nil {
-			operations = append(operations, &ast.AddIndexOperation{Index: index})
-		}
-		if constraint != nil {
-			operations = append(operations, &ast.AddConstraintOperation{Constraint: constraint})
-		}
-		return operations, nil
+		return p.parseAddedConstraint()
 	}
 
 	// Optional COLUMN keyword, and after it the PostgreSQL IF NOT EXISTS.
@@ -7848,6 +7826,86 @@ func (p *Parser) parseAddOperation() ([]ast.AlterOperation, error) {
 	}
 
 	return []ast.AlterOperation{&ast.AddColumnOperation{Column: column, IfNotExists: ifNotExists}}, nil
+}
+
+// takesAddList reports whether the dialect reads ADD (element, ...)
+// ([descriptor.AlterTableGrammar.AddList]). A document read with no dialect
+// takes what any of them does.
+func (p *Parser) takesAddList() bool {
+	return !p.target.known || p.target.grammar.AlterTable.AddList
+}
+
+// parseAddList reads the parenthesized list of ADD (element, ...), from its
+// opening parenthesis, into one operation per column and constraint, in the
+// order the list states them. Each element is a table constraint or a column
+// definition without the COLUMN keyword. An empty list, a comma after the
+// last element and any text between an element and the comma or parenthesis
+// after it are refused, as Oracle refuses them.
+func (p *Parser) parseAddList() ([]ast.AlterOperation, error) {
+	p.advance()
+	var operations []ast.AlterOperation
+	for {
+		p.skipWhitespace()
+		added, err := p.parseAddListElement()
+		if err != nil {
+			return nil, err
+		}
+		operations = append(operations, added...)
+		p.skipWhitespace()
+		if p.current.Type != lexer.TokenOperator || p.current.Value != "," && p.current.Value != ")" {
+			return nil, fmt.Errorf("expected ',' or ')' after an element of the ADD list, got %q", p.current.Value)
+		}
+		closes := p.current.Value == ")"
+		p.advance()
+		if closes {
+			return operations, nil
+		}
+	}
+}
+
+// parseAddListElement reads one element of an ADD list: a table constraint, or
+// a column definition without the COLUMN keyword.
+func (p *Parser) parseAddListElement() ([]ast.AlterOperation, error) {
+	if p.isAlterAddConstraintStart() {
+		return p.parseAddedConstraint()
+	}
+	column, err := p.parseColumnDefinition(nil)
+	if err != nil {
+		return nil, err
+	}
+	return []ast.AlterOperation{&ast.AddColumnOperation{Column: column}}, nil
+}
+
+// parseAddedConstraint reads the table constraint, or the MySQL family's
+// index, that an ADD clause or an element of an ADD list states, from its
+// first word.
+func (p *Parser) parseAddedConstraint() ([]ast.AlterOperation, error) {
+	p.addingConstraint = true
+	p.addedNotValid = false
+	constraint, index, err := p.parseTableConstraint()
+	p.addingConstraint = false
+	if err != nil {
+		return nil, err
+	}
+	if p.addedNotNull != nil {
+		operation := p.addedNotNull
+		p.addedNotNull = nil
+		return []ast.AlterOperation{operation}, nil
+	}
+	if constraint != nil {
+		constraint.NotValid = p.addedNotValid
+	}
+	// The gate admits an index for the MySQL family, so one arrives here
+	// rather than being refused as it was while the gate held only the
+	// constraint keywords (stokaro/ptah#2713, widened by #2778).
+	var operations []ast.AlterOperation
+	if index != nil {
+		operations = append(operations, &ast.AddIndexOperation{Index: index})
+	}
+	if constraint != nil {
+		operations = append(operations, &ast.AddConstraintOperation{Constraint: constraint})
+	}
+	return operations, nil
 }
 
 // oneOperation is the list [Parser.parseAlterOperation] answers for a clause

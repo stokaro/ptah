@@ -30,14 +30,19 @@ import (
 // the same file planned `DROP TABLE "docs" CASCADE`.
 //
 // Other dialects keep an unquoted name as written. MySQL, MariaDB, SQL Server,
-// ClickHouse, SQLite and Oracle each have their own case rules, which this
-// package does not model. A read with no dialect keeps names as written too,
-// so a file mixing conventions can be read at all. One part of Oracle's rule
-// is kept: a quoted name that is a plain identifier and not in upper case
-// keeps its quotes, as [sqlident.CatalogName] writes it, because no unquoted
-// name reaches the object it creates. `CREATE TABLE "orders"` declares the
-// table stored as orders, which `orders` and ORDERS do not name
-// (stokaro/ptah#6243).
+// ClickHouse and SQLite each have their own case rules, which this package
+// does not model. A read with no dialect keeps names as written too, so a file
+// mixing conventions can be read at all.
+//
+// Oracle stores an unquoted name in upper case and a quoted one as written,
+// and a name is read the way [sqlident.CatalogName] spells the object it
+// creates. A quoted name that is a plain identifier and not in upper case
+// keeps its quotes, because no unquoted name reaches the object:
+// `CREATE TABLE "orders"` declares the table stored as orders, which `orders`
+// and ORDERS do not name (stokaro/ptah#6243). An unquoted name that
+// [sqlident.Ident] writes bare is kept as written, and any other unquoted name
+// is read as the server stores it, every letter folded: `été` is the table
+// ÉTÉ, which `"ÉTÉ"` names too; see [sqlident.UnquotedName].
 //
 // A dialect with quoting of its own, as YQL's backslash escapes are YDB's, is
 // read by internal/sqlident first; see [sqlident.ReadName].
@@ -70,7 +75,7 @@ func foldedIdentifierPart(sourcePlatform, part string) string {
 	if fold := factsOf(sourcePlatform).names.Unquoted; fold != "" {
 		return identifier.Comparison(fold).IdentityKey(part)
 	}
-	return part
+	return sqlident.UnquotedName(sourcePlatform, part)
 }
 
 // storedIdentifier is name as a server that cuts long identifiers stores it: at

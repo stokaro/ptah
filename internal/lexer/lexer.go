@@ -213,6 +213,14 @@ type Options struct {
 	// the same rule under a UTF-8 client character set.
 	NonASCIINames bool
 
+	// NameChars lists characters that continue a name after its first
+	// character, beside letters, digits, the underscore and the dollar sign,
+	// as the number sign does on Oracle: `a#b` is one name there, which
+	// Oracle Free 23.26 stores as A#B. A name never starts with one, so a
+	// character listed here that stands first is read by the rules for it
+	// alone, and Oracle refuses `#a` and `a # b` with ORA-00911 as well.
+	NameChars string
+
 	// LineCommentsEndAtLineFeed ends a line comment, a -- comment or one a
 	// declared marker opens, at a line feed alone, as MySQL and MariaDB end
 	// theirs: a carriage return is part of the comment there, so in
@@ -932,9 +940,11 @@ func (l *Lexer) scanParameter() Token {
 }
 
 // isNamePart is isIdentifierPart under this lexer's options: with
-// [Options.NonASCIINames], every character outside ASCII as well.
+// [Options.NonASCIINames], every character outside ASCII as well, and every
+// character [Options.NameChars] lists.
 func (l *Lexer) isNamePart(ch rune) bool {
-	return isIdentifierPart(ch) || l.opts.NonASCIINames && ch >= utf8.RuneSelf
+	return isIdentifierPart(ch) || l.opts.NonASCIINames && ch >= utf8.RuneSelf ||
+		strings.ContainsRune(l.opts.NameChars, ch)
 }
 
 func isASCIIDigit(ch rune) bool {
