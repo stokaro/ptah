@@ -25,7 +25,8 @@ import (
 // user_tables and user_tab_columns, since only the server can say which table a
 // statement reached (stokaro/ptah#6243). A name Ptah never writes bare is stored
 // as written and compared exactly (stokaro/ptah#7125), and a bare name is folded
-// letter by letter, non-ASCII letters included (stokaro/ptah#7123).
+// letter by letter, non-ASCII letters included (stokaro/ptah#7123). A bare name
+// may hold $ and # after its first character (stokaro/ptah#7122).
 //
 // Each case runs in an account of its own: a declarative apply plans a DROP for
 // every object the declaration leaves out, so a shared account would lose the
@@ -243,6 +244,15 @@ func TestOracleCaseSensitiveNamesE2E_HappyPath(t *testing.T) {
 			objects:  []string{"TABLE KEEP_ME"},
 			columns:  []string{"KEEP_ME.ID", "KEEP_ME.ÉTÉ"},
 			rows:     1,
+		},
+		{
+			// Oracle reads $ and # after a name's first character as part of
+			// a bare name: a#b is stored as A#B (stokaro/ptah#7122).
+			name:     "a table and columns named bare with a number sign are created as the server folds them",
+			held:     []string{`CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY)`},
+			declared: "CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY);\nCREATE TABLE a#b (c# NUMBER(10), d$e# NUMBER(10));\n",
+			objects:  []string{"TABLE A#B", "TABLE KEEP_ME"},
+			columns:  []string{"A#B.C#", "A#B.D$E#", "KEEP_ME.ID"},
 		},
 		{
 			name:     "a quoted column starting with an underscore is created quoted",
