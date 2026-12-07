@@ -1425,6 +1425,10 @@ CREATE TABLE "pets" (
   each session, and Ptah does not model such a table
   ```
 
+  A global temporary table already in the database is read as a table the read
+  does not describe; see
+  [Global temporary tables](../../databases/oracle/#global-temporary-tables).
+
 - A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,
   `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY` where the dialect's grammar
   takes one; the last two are read as the table constraint they describe, which
