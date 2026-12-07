@@ -272,6 +272,9 @@ func convertTablesAndFields(
 			Comment:    dbTable.Comment,
 			Collate:    dbTable.Collate,
 			PrimaryKey: primaryKey.columns,
+			// The name rides with the key where the dialect keeps one; see
+			// keptPrimaryKeyName.
+			PrimaryKeyName: primaryKey.name,
 			// The payload rides with the key it belongs to. Nothing else can
 			// carry it: convertConstraint refuses a PRIMARY KEY outright so the
 			// key renders once, and the column flag has no slot for it.
@@ -722,6 +725,7 @@ func convertRLSEnabledTables(
 // tablePrimaryKey is a primary key the description writes as a declaration of
 // its own rather than as a flag on one column.
 type tablePrimaryKey struct {
+	name       string
 	columns    []string
 	include    []string
 	deferrable bool
@@ -787,10 +791,13 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 		if described, _ := platform.Lookup(dialect); described.Conversion.ConstraintComments {
 			comment = constraint.Comment
 		}
-		if len(columns) == 1 && !partitions[constraint.QualifiedTableName()] && len(constraint.IncludeColumns) == 0 && !constraint.Deferrable && method == "" && comment == "" && constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
+		name := keptPrimaryKeyName(constraint, dialect)
+		if len(columns) == 1 && name == "" && !partitions[constraint.QualifiedTableName()] && len(constraint.IncludeColumns) == 0 &&
+			!constraint.Deferrable && method == "" && comment == "" && constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
 			continue
 		}
 		result[constraint.QualifiedTableName()] = tablePrimaryKey{
+			name:       name,
 			columns:    columns,
 			include:    slices.Clone(constraint.IncludeColumns),
 			deferrable: constraint.Deferrable,
@@ -803,6 +810,24 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 		}
 	}
 	return result
+}
+
+// keptPrimaryKeyName is the name a description gives the primary key
+// constraint: the name the catalog holds where the dialect keeps one
+// ([descriptor.Conversion.PrimaryKeyNames]), and none where the name is
+// table_pkey, which a key declared without a name is given anyway, so the
+// compact column spelling still reproduces it.
+//
+// Without it SQL Server's rich_pk reached the description unnamed, and a
+// database built from it held rich_pkey: a DROP CONSTRAINT rich_pk written
+// against the source failed against the copy (stokaro/ptah#7113).
+func keptPrimaryKeyName(constraint catalog.Constraint, dialect string) string {
+	described, _ := platform.Lookup(dialect)
+	if !described.Conversion.PrimaryKeyNames || constraint.GeneratedName ||
+		strings.TrimSpace(constraint.Name) == "" || constraint.Name == constraint.TableName+"_pkey" {
+		return ""
+	}
+	return constraint.Name
 }
 
 // generatedUniqueConstraintName reports whether a single-column UNIQUE carries

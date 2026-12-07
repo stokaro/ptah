@@ -131,3 +131,106 @@ func TestRead_ClickHouseRenderedMaterializedViewReadsBack(t *testing.T) {
 	c.Assert(found, qt.IsTrue)
 	c.Assert(refresh.Clause(), qt.Equals, "EVERY 2 HOUR RANDOMIZE FOR 10 MINUTE")
 }
+
+// readClickHouseTarget reads one materialized view from a ClickHouse schema
+// file and returns the table it sends its rows to, nil when it keeps them in
+// a table of its own.
+func readClickHouseTarget(c *qt.C, sql string) *chschema.DesiredViewStorage {
+	c.Helper()
+	database, _, err := readWithOwners([]byte(sql), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	c.Assert(database.MaterializedViews, qt.HasLen, 1)
+	c.Assert(database.MaterializedViews[0].Body, qt.Equals, "SELECT count() AS c FROM src")
+	target, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](database.MaterializedViews[0].Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	return target
+}
+
+// TestRead_ClickHouseMaterializedViewTarget_HappyPath reads TO the way the
+// server stores it: the view has no table of its own, and its rows go to the
+// table TO names. The reader refused TO with "expected 'AS', got 'TO'"
+// (stokaro/ptah#7109).
+func TestRead_ClickHouseMaterializedViewTarget_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want chschema.ViewTarget
+	}{
+		{
+			name: "a table of the view's database",
+			sql:  "CREATE MATERIALIZED VIEW mv TO dst AS SELECT count() AS c FROM src;",
+			want: chschema.ViewTarget{Table: "dst"},
+		},
+		{
+			name: "a table of another database, lower case",
+			sql:  "CREATE MATERIALIZED VIEW mv to archive.dst AS SELECT count() AS c FROM src;",
+			want: chschema.ViewTarget{Schema: "archive", Table: "dst"},
+		},
+		{
+			name: "quoted, as inspect writes it",
+			sql:  "CREATE MATERIALIZED VIEW `mv` TO `archive`.`my``dst` AS SELECT count() AS c FROM src;",
+			want: chschema.ViewTarget{Schema: "archive", Table: "my`dst"},
+		},
+		{
+			name: "after a refresh schedule",
+			sql:  "CREATE MATERIALIZED VIEW mv REFRESH EVERY 1 HOUR TO dst AS SELECT count() AS c FROM src;",
+			want: chschema.ViewTarget{Table: "dst"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := readClickHouseTarget(c, test.sql)
+
+			c.Assert(got, qt.DeepEquals, &chschema.DesiredViewStorage{ViewTarget: test.want})
+		})
+	}
+}
+
+// TestRead_ClickHouseMaterializedViewWithoutTarget is the control: a view
+// without TO keeps its rows in a table of its own and declares no target.
+func TestRead_ClickHouseMaterializedViewWithoutTarget(t *testing.T) {
+	c := qt.New(t)
+
+	got := readClickHouseTarget(c, "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;")
+
+	c.Assert(got, qt.IsNil)
+}
+
+// TestRead_ClickHouseMaterializedViewTarget_FailurePath refuses what TO
+// cannot be read with: a column list after the table, which Ptah does not
+// model, a storage clause beside TO, which ClickHouse 26.11 answers with Code:
+// 62, you can't declare both 'TO [db].[table]' and 'ENGINE', and a TO that
+// names no table.
+func TestRead_ClickHouseMaterializedViewTarget_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, sql, wantErr string
+	}{
+		{
+			name:    "a column list",
+			sql:     "CREATE MATERIALIZED VIEW mv TO dst (c UInt64) AS SELECT count() AS c FROM src;",
+			wantErr: `(?s).*materialized view mv: "\(c UInt64\)" after TO ` + "`dst`" + ` is not modeled.*`,
+		},
+		{
+			name:    "a storage clause",
+			sql:     "CREATE MATERIALIZED VIEW mv TO dst ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;",
+			wantErr: `(?s).*materialized view mv: "ENGINE = MergeTree ORDER BY tuple\(\)" after TO ` + "`dst`" + ` is not modeled.*`,
+		},
+		{
+			name:    "no table",
+			sql:     "CREATE MATERIALIZED VIEW mv TO AS SELECT count() AS c FROM src;",
+			wantErr: `(?s).*materialized view mv: TO: expected identifier, got EOF.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := readWithOwners([]byte(test.sql), platform.ClickHouse)
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(database.MaterializedViews, qt.HasLen, 0)
+		})
+	}
+}

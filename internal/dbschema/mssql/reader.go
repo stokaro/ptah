@@ -589,9 +589,17 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, err
 	return constraints, nil
 }
 
+// readKeyConstraints reads the primary keys and UNIQUE constraints. A
+// primary key the server named, because its declaration gave none, is marked
+// [catalog.Constraint.GeneratedName]: measured on SQL Server 2025, an unnamed
+// key on totals is held as PK__totals__3213E83F53FF44F9, a name that differs
+// from one database to the next, with is_system_named 1. A description then
+// leaves it unnamed, as its declaration did. A UNIQUE keeps its name: pairing
+// a server-named UNIQUE with an unnamed declaration is a comparison change of
+// its own.
 func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, kc.name, kc.type_desc, c.name, ic.key_ordinal
+		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, c.name, ic.key_ordinal
 		FROM sys.key_constraints AS kc
 		JOIN sys.tables AS t ON t.object_id = kc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -611,8 +619,9 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 	var order []catalogObjectKey
 	for rows.Next() {
 		var schemaName, tableName, name, typeDesc, column string
+		var systemNamed bool
 		var ordinal int
-		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &column, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &column, &ordinal); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -625,7 +634,10 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 			if strings.EqualFold(typeDesc, "PRIMARY_KEY_CONSTRAINT") {
 				constraintType = "PRIMARY KEY"
 			}
-			constraint = &catalog.Constraint{Name: name, TableName: tableName, Schema: r.outputSchema(schemaName), Type: constraintType}
+			constraint = &catalog.Constraint{
+				Name: name, TableName: tableName, Schema: r.outputSchema(schemaName), Type: constraintType,
+				GeneratedName: systemNamed && constraintType == "PRIMARY KEY",
+			}
 			byKey[key] = constraint
 			order = append(order, key)
 		}

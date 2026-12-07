@@ -61,6 +61,10 @@ type Parser struct {
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
+	// temporaryTriggers are the triggers a CREATE TEMP TRIGGER or CREATE
+	// TEMPORARY TRIGGER created, with the word as written; see
+	// [Parser.TemporaryTrigger].
+	temporaryTriggers map[*ast.CreateTriggerNode]string
 	// foreignKeyIndexName is the optional identifier the MySQL family allows
 	// between FOREIGN KEY and the column list. It lives on the parser because
 	// the keyword handler reads it, and the node it belongs to is not built
@@ -632,13 +636,28 @@ func (p *Parser) parseCreateDefinerRoutineBestEffort(statementStart int) (ast.No
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE DEFINER target"))
 }
 
+// parseCreateTemporary reads what follows CREATE TEMP or CREATE TEMPORARY.
+//
+// A temporary table or view is refused by name with [TemporaryRefusal], which
+// says why. A temporary trigger is read as the trigger it creates and noted
+// for the schema read to refuse ([Parser.TemporaryTrigger]): the linters read
+// a migration file with this parser, and they report a temporary trigger as
+// they report any other.
 func (p *Parser) parseCreateTemporary(target string, statementStart int) (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
 	// A T-SQL trigger is never temporary; SQL Server answers Msg 343, Unknown
 	// object type 'TEMP', so the target is refused as any other is.
 	if p.current.MatchIdentifierValue("TRIGGER") && !p.readsTransactSQLTriggers() {
-		return p.parseCreateTrigger(statementStart)
+		node, err := p.parseCreateTrigger(statementStart)
+		if trigger, ok := node.(*ast.CreateTriggerNode); ok && err == nil {
+			p.recordTemporaryTrigger(trigger, target)
+		}
+		return node, err
+	}
+	if p.current.MatchIdentifierValue("TABLE") || p.current.MatchIdentifierValue("VIEW") {
+		kind := strings.ToUpper(p.current.Value)
+		return nil, ptaherr.At(p.current.Start, TemporaryRefusal("CREATE "+target+" "+kind, strings.ToLower(kind)))
 	}
 	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE %s target: %s", target, p.current.Value))
 }
@@ -733,6 +752,26 @@ func (p *Parser) parseOptionalIfNotExists() (bool, error) {
 	return true, nil
 }
 
+// parseCreateViewIfNotExists reads the IF NOT EXISTS after CREATE VIEW where
+// the dialect's server takes it ([descriptor.StatementGrammar.ViewIfNotExists])
+// and refuses it by name where the server refuses it: PostgreSQL 18.7 and
+// YugabyteDB 2026.1 answer a syntax error at NOT, SQL Server 2025 Msg 156. A
+// view named if is read as a name. [replacingView] refuses the guard after OR
+// REPLACE.
+func (p *Parser) parseCreateViewIfNotExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") || !p.nextIsWord("NOT") {
+		return false, nil
+	}
+	if p.dialect != "" && !p.target.grammar.Statements.ViewIfNotExists {
+		return false, ptaherr.At(p.current.Start, fmt.Errorf("CREATE VIEW IF NOT EXISTS: %s takes no IF NOT EXISTS on CREATE VIEW", p.dialect))
+	}
+	if _, err := p.parseOptionalIfNotExists(); err != nil {
+		return false, err
+	}
+	p.skipWhitespace()
+	return true, nil
+}
+
 func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, error) {
 	if err := p.expect(lexer.TokenIdentifier, "OR"); err != nil {
 		return nil, err
@@ -764,14 +803,12 @@ func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, er
 		}
 	}
 	if p.current.MatchIdentifierValue("VIEW") {
-		return p.parseCreateOrReplaceView()
+		view, err := p.parseCreateView()
+		return replacingView(view, err, statementStart)
 	}
 	if p.current.MatchIdentifierValue("SQL") {
 		view, err := p.parseCreateSQLSecurityView()
-		if err != nil {
-			return nil, err
-		}
-		return view.SetReplace(), nil
+		return replacingView(view, err, statementStart)
 	}
 	if p.current.MatchIdentifierValue("FUNCTION") {
 		return replacingRoutine(p.parseCreateRoutine("FUNCTION", statementStart))
@@ -1241,13 +1278,19 @@ func (p *Parser) parseCreateView() (*ast.CreateViewNode, error) {
 	return p.parseCreateViewNode()
 }
 
-func (p *Parser) parseCreateOrReplaceView() (*ast.CreateViewNode, error) {
-	view, err := p.parseCreateViewNode()
+// replacingView marks a view read after CREATE OR REPLACE as a replacement.
+// One that also asks for IF NOT EXISTS is refused, as every server measured
+// refuses it: MariaDB 12.3.4 answers ERROR 1221, Oracle Free 23.26 ORA-11541,
+// and MySQL 26.10, ClickHouse 26.11 and CockroachDB 26.4 a syntax error.
+func replacingView(view *ast.CreateViewNode, err error, statementStart int) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	view.SetReplace()
-	return view, nil
+	if view.IfNotExists {
+		return nil, ptaherr.At(statementStart, fmt.Errorf(
+			"CREATE OR REPLACE VIEW IF NOT EXISTS: the server refuses OR REPLACE with IF NOT EXISTS"))
+	}
+	return view.SetReplace(), nil
 }
 
 // parseCreateSQLSecurityView reads the MySQL-family modifier before VIEW and
@@ -2286,6 +2329,10 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 	p.skipWhitespace()
 
+	ifNotExists, err := p.parseCreateViewIfNotExists()
+	if err != nil {
+		return nil, err
+	}
 	viewName, err := p.parseCreatedName("view name", pathRelation)
 	if err != nil {
 		return nil, err
@@ -2341,6 +2388,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 
 	view := ast.NewCreateView(viewName).SetBody(body).SetWithCheck(check != viewCheckNone)
+	view.IfNotExists = ifNotExists
 	view.LocalCheck = check == viewCheckLocal
 	view.Options = options
 	view.Security = security
@@ -3412,7 +3460,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 
 		p.skipWhitespace()
 
-		if p.current.Type != lexer.TokenIdentifier {
+		if p.current.Type != lexer.TokenIdentifier || p.endsAddClause() {
 			break
 		}
 
@@ -4692,6 +4740,9 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if tokens := p.nextValueTokens(); tokens > 0 {
 		return p.extendDefaultExpression(p.readSequenceReference(tokens), start)
 	}
+	if p.nationalStringFollows() {
+		return p.parseNationalStringDefault(start)
+	}
 	if p.current.MatchIdentifierValue("NOT") || p.opensWordOperand() {
 		return p.parseWordOpenedDefault(start)
 	}
@@ -4903,6 +4954,44 @@ func (p *Parser) opensWordOperand() bool {
 	columns := p.target.grammar.Columns
 	return columns.CaseDefaults && p.current.MatchIdentifierValue("CASE") ||
 		columns.IntervalDefaults && p.current.MatchIdentifierValue("INTERVAL")
+}
+
+// nationalStringFollows reports whether the cursor is at the N of a Unicode
+// string constant, N'x', on a dialect whose descriptor states
+// [descriptor.ColumnGrammar.NationalStringDefaults], and leaves the parser
+// where it is. The N is upper case and the quote follows it directly: SQL
+// Server 2025 answers Msg 128, The name "n" is not permitted in this context,
+// to DEFAULT n'x', and the same for "N" to DEFAULT N 'x'.
+func (p *Parser) nationalStringFollows() bool {
+	if !p.target.grammar.Columns.NationalStringDefaults || p.current.Type != lexer.TokenIdentifier || p.current.Value != "N" {
+		return false
+	}
+	scan := *p.lexer
+	next := scan.NextToken()
+	return next.Type == lexer.TokenString && strings.HasPrefix(next.Value, "'") && next.Start == p.current.End
+}
+
+// parseNationalStringDefault reads a default that opens with a Unicode string
+// constant, from the N at the cursor and at start. The constant alone is the
+// string it holds; followed by an operator, it is the first operand of an
+// expression kept as written, N and all.
+func (p *Parser) parseNationalStringDefault(start int) (*ast.DefaultValue, error) {
+	p.advance()
+	value, err := p.handleStringLiteral()
+	if err != nil {
+		return nil, err
+	}
+	operand := &ast.DefaultValue{Expression: "N" + value.Value}
+	extended, err := p.extendDefaultExpression(operand, start)
+	if err != nil {
+		return nil, err
+	}
+	// extendDefaultExpression hands back the operand it was given when no
+	// operator follows it.
+	if extended == operand {
+		return value, nil
+	}
+	return extended, nil
 }
 
 // signedOperandFollows reports whether the cursor is at a sign written before
@@ -7353,6 +7442,7 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 			break
 		}
 
+		clause := p.current
 		operations, err := p.parseAlterOperation(tableName)
 		if err != nil {
 			return nil, err
@@ -7361,6 +7451,16 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 
 		p.skipWhitespace()
 
+		if p.target.grammar.AlterTable.AddSequence {
+			next, err := p.nextAddClause(clause)
+			if err != nil {
+				return nil, err
+			}
+			if next {
+				continue
+			}
+			break
+		}
 		// Check for comma (multiple operations)
 		if p.current.Type == lexer.TokenOperator && p.current.Value == "," {
 			p.advance()
@@ -7371,6 +7471,38 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 	}
 
 	return alterNode, nil
+}
+
+// nextAddClause reports whether another clause of an ALTER TABLE follows the
+// one that began with clause, on an engine that writes its ADD clauses one
+// after another ([descriptor.AlterTableGrammar.AddSequence]). Measured on
+// Oracle Free 23.26: `ADD (i NUMBER) ADD (j NUMBER)`, `ADD m NUMBER ADD n
+// NUMBER` and `ADD CONSTRAINT c4 CHECK (x > -1) ADD (r NUMBER)` run; `ADD (k
+// NUMBER), ADD (l NUMBER)` answers ORA-01735, `ADD (p NUMBER) DROP COLUMN i`
+// ORA-12987, `ADD (d NUMBER) DROP CONSTRAINT cu` and `DROP COLUMN w ADD (a
+// NUMBER)` ORA-03048, `ADD (b NUMBER) RENAME COLUMN y TO y2` ORA-23290, and
+// `ADD (f NUMBER) RENAME TO ou2` ORA-14047.
+func (p *Parser) nextAddClause(clause lexer.Token) (bool, error) {
+	switch {
+	case p.isAtEnd() || p.current.Type == lexer.TokenSemicolon:
+		return false, nil
+	case p.current.MatchOperatorValue(","):
+		return false, ptaherr.At(p.current.Start, fmt.Errorf(
+			"ALTER TABLE: %s writes its clauses one after another, and refuses a comma between them", p.dialect))
+	case !clause.MatchIdentifierValue("ADD") || !p.current.MatchIdentifierValue("ADD"):
+		return false, ptaherr.At(p.current.Start, fmt.Errorf(
+			"ALTER TABLE: %s takes a clause after another only when both are ADD clauses, got %s after %s",
+			p.dialect, strings.ToUpper(p.current.Value), strings.ToUpper(clause.Value)))
+	}
+	return true, nil
+}
+
+// endsAddClause reports whether the next ADD clause of an ALTER TABLE begins at
+// the current word, on an engine that writes its ADD clauses one after another
+// ([Parser.nextAddClause]). ADD opens no column clause, so a column definition
+// ends there.
+func (p *Parser) endsAddClause() bool {
+	return p.target.grammar.AlterTable.AddSequence && p.current.MatchIdentifierValue("ADD")
 }
 
 func (p *Parser) parseDropStatement() (ast.Node, error) {

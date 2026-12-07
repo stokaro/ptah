@@ -210,9 +210,13 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 //     folds every letter and ignores trailing spaces: `t` and `T`, ä and Ä,
 //     and `[t ]` and `t` answer Msg 2714, and cafe beside café is accepted.
 //     Under Latin1_General_CS_AS `t` beside `T` is accepted and `[t ]` beside
-//     `t` still answers Msg 2714; the read has no collation to tell the two
+//     `t` still answers Msg 2714. The read has no collation to tell the two
 //     apart, so it compares the letters exactly and ignores trailing spaces,
-//     which both collations agree on (stokaro/ptah#7107).
+//     which both collations agree on. The comparison of a connection asks the
+//     server which names are one under COLLATE CATALOG_DEFAULT (the SQL Server
+//     connector's ResolveIdentifierSemantics) and refuses `t` beside `T` on a
+//     case-insensitive database before any statement runs, so the collision
+//     is refused once, where the collation is known.
 //   - MySQL 26.10 and MariaDB 12.3 under lower_case_table_names 0 keep `t`
 //     and `T` apart. A connection that read 1 or 2 is compared without the
 //     case of ASCII letters only. Under lower_case_table_names=1 both servers
@@ -237,8 +241,9 @@ func sharedNameKey(sourcePlatform string, folding catalog.NameFolding) func(stri
 		// in two cases are one name under a case-insensitive collation and
 		// two under a case-sensitive one. Compared exactly, the read refuses
 		// only what every collation refuses, such as a trailing space, and a
-		// file a case-sensitive database accepts is not refused
-		// (stokaro/ptah#7107).
+		// file a case-sensitive database accepts is not refused. The
+		// comparison of a connection refuses the pair a case-insensitive
+		// collation reads as one.
 		comparison = identifier.ComparisonExact
 	}
 	if folding == catalog.NameFoldingFolds {
@@ -339,6 +344,11 @@ const (
 	// the guard ([descriptor.TableNamespace.IndexGuardsApart]): it is skipped
 	// over an object of its own side and refused over one of the other.
 	skipOwnSide
+	// skipViewKinds is a CREATE VIEW or a CREATE MATERIALIZED VIEW guarded by
+	// IF NOT EXISTS on a server that skips it only over a view or a
+	// materialized view ([descriptor.TableNamespace.ViewGuardsOwnKinds]): it
+	// is refused over a table or a sequence.
+	skipViewKinds
 )
 
 // existingRule is the rule of a statement whose IF NOT EXISTS, or OR REPLACE,
@@ -363,6 +373,8 @@ func (rule onExisting) refuses(previousKind, kind string) bool {
 		return previousKind != kind && previousKind != seededKind
 	case skipOwnSide:
 		return (previousKind == indexKind) != (kind == indexKind)
+	case skipViewKinds:
+		return previousKind != "view" && previousKind != "materialized view" && previousKind != seededKind
 	default:
 		return true
 	}
@@ -718,16 +730,12 @@ func (s *storedNames) followShared(statement ast.Node) (declares bool, err error
 		if !shared.Views {
 			return true, nil
 		}
-		if node.Replace && shared.ReplaceTakesOtherKinds {
-			return true, s.replaceRelation("view", node.Name)
-		}
-		_, err := s.declareRelation("view", node.Name, replaceRule[node.Replace])
-		return true, err
+		return true, s.sharedView(node, shared)
 	case *ast.CreateMaterializedViewNode:
 		if !shared.MaterializedViews {
 			return true, nil
 		}
-		rule := s.guardRule(node.IfNotExists)
+		rule := s.viewGuardRule(node.IfNotExists)
 		return true, s.skipIfExisted(node, rule)(s.declareRelation("materialized view", node.Name, rule))
 	case *ast.CreateSequenceNode:
 		if !shared.Sequences {
@@ -787,6 +795,39 @@ func (s *storedNames) guardRule(ifNotExists bool) onExisting {
 	}
 }
 
+// sharedView records a CREATE VIEW on a server whose views take their names
+// from the tables' namespace: an OR REPLACE replaces an object of its own kind,
+// or of any kind where the descriptor says so, and IF NOT EXISTS skips the
+// statement where [storedNames.viewGuardRule] says the server skips it.
+func (s *storedNames) sharedView(node *ast.CreateViewNode, shared descriptor.TableNamespace) error {
+	switch {
+	case node.Replace && shared.ReplaceTakesOtherKinds:
+		return s.replaceRelation("view", node.Name)
+	case node.Replace:
+		_, err := s.declareRelation("view", node.Name, replaceRule[true])
+		return err
+	default:
+		rule := s.viewGuardRule(node.IfNotExists)
+		return s.skipIfExisted(node, rule)(s.declareRelation("view", node.Name, rule))
+	}
+}
+
+// viewGuardRule is [storedNames.guardRule] for a CREATE VIEW or a CREATE
+// MATERIALIZED VIEW. A server whose guard skips such a statement only over a
+// view or a materialized view refuses it over a table or a sequence
+// ([descriptor.TableNamespace.ViewGuardsOwnKinds]): measured on CockroachDB
+// 26.4, `CREATE VIEW IF NOT EXISTS t1` and `CREATE MATERIALIZED VIEW IF NOT
+// EXISTS t1` after a table t1 answer `"t1" is not a view`, and both are
+// skipped after a view or a materialized view of the name.
+func (s *storedNames) viewGuardRule(ifNotExists bool) onExisting {
+	switch {
+	case ifNotExists && factsOf(s.sourcePlatform).tableNamespace.ViewGuardsOwnKinds:
+		return skipViewKinds
+	default:
+		return s.guardRule(ifNotExists)
+	}
+}
+
 // replaceRelation records a CREATE OR REPLACE of kind on a server whose
 // replacement takes an object of another kind
 // ([descriptor.TableNamespace.ReplaceTakesOtherKinds]): the name is the new
@@ -819,7 +860,7 @@ func (s *storedNames) declareRelation(kind, raw string, rule onExisting) (existe
 // passes the error on.
 func (s *storedNames) skipIfExisted(statement ast.Node, rule onExisting) func(existed bool, err error) error {
 	return func(existed bool, err error) error {
-		if err == nil && existed && (rule == skipExisting || rule == skipOwnSide) {
+		if err == nil && existed && (rule == skipExisting || rule == skipOwnSide || rule == skipViewKinds) {
 			s.skipped[statement] = true
 		}
 		return err

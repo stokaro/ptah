@@ -585,13 +585,20 @@ var mysqlCheckNameFolds = []descriptor.CodePointRange{
 }
 
 // mysqlStatementGrammar is how MySQL spells the statements a schema file
-// holds: USE selects the database, CREATE ROLE takes IF NOT EXISTS, a grant
-// names a database as `db`.* and the selected one as *, a grant names a
-// routine by its name alone, and REVOKE names GRANT OPTION as a privilege.
+// holds: USE selects the database, CREATE ROLE and CREATE VIEW take IF NOT
+// EXISTS, a grant names a database as `db`.* and the selected one as *, a
+// grant names a routine by its name alone, and REVOKE names GRANT OPTION as a
+// privilege.
+//
+// CREATE VIEW IF NOT EXISTS over a table answers Note 1050 and keeps the table
+// on MySQL 9.7.4 and 26.10.0 and on MariaDB 12.3.4, and over a sequence on
+// MariaDB. MySQL 8.4.13 answers ERROR 1064. The read takes the guard as the
+// newer lines do: the model it builds carries no guard, so no plan writes
+// the statement 8.4 refuses.
 func mysqlStatementGrammar() descriptor.StatementGrammar {
 	return descriptor.StatementGrammar{
 		UseSelectsDatabase: true, RoleIfNotExists: true, DatabaseWildcards: true, RoutineGrantsByName: true,
-		GrantOptionPrivilege: true,
+		GrantOptionPrivilege: true, ViewIfNotExists: true,
 	}
 }
 

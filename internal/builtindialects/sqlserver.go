@@ -162,6 +162,10 @@ END`,
 			TableRefusal: "mssql: Cannot create, drop, enable, or disable more than one constraint, column, index, " +
 				"or trigger named '{name}' in this context. Duplicate names are not allowed. (8168)",
 		},
+		// Measured on SQL Server 2025 (17.0.5065.9): `CREATE UNIQUE CLUSTERED
+		// INDEX i ON dbo.v (a)` indexes a view created WITH SCHEMABINDING, and
+		// answers Msg 1939 for a view that is not schema bound.
+		Statements: descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
 		// A read lists every database role, whatever schemas it covers.
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
 		// A serial type is written with IDENTITY, and the server refuses a nullable identity
@@ -211,10 +215,20 @@ END`,
 			// precision float(53) and integer int.
 			Synonyms: map[string]string{"dec": "decimal", "double precision": "float", "integer": "int"},
 		},
+		// Measured on SQL Server 2025: a key declared CONSTRAINT rich_pk
+		// PRIMARY KEY is held as rich_pk, and an unnamed one under a name
+		// the server makes up, PK__rich__3213E83F2B3A1E5C, which differs
+		// from one database to the next. A description that names neither
+		// creates the key as rich_pkey.
+		Conversion: descriptor.Conversion{PrimaryKeyNames: true},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so
 		// neither backs the other.
 		Comparison: descriptor.Comparison{
+			// Measured on SQL Server 2025: dbo.u (t_id int REFERENCES
+			// app.t (id)) is accepted, and sys.foreign_keys reads it back
+			// into app.t. A read of dbo alone holds the key and not app.t.
+			ForeignKeysOutside:             true,
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 7},
 			TemporalDefaultFunctions:       true,
 			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 18, VariableLength: 1, FloatBits: 53, RealBits: 24},
@@ -300,6 +314,9 @@ END`,
 				// upper case and each name bracketed, as written otherwise:
 				// next value for dbo.Seq is (NEXT VALUE FOR [dbo].[Seq]).
 				NextValueClause: "NEXT VALUE FOR",
+				// sys.default_constraints holds (N'x') for DEFAULT N'x', the
+				// form an NVARCHAR default takes, measured on SQL Server 2025.
+				NationalStringDefaults: true,
 			},
 			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
 			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true},

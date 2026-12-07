@@ -690,6 +690,9 @@ func viewAttributeClause(attributes []string) string {
 }
 
 func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
+	if err := viewrefusal.IfNotExists(DialectName, node); err != nil {
+		return err
+	}
 	if err := viewrefusal.Security(DialectName, node); err != nil {
 		return err
 	}
@@ -1313,26 +1316,27 @@ func renderColumnForAlter(column *ast.ColumnNode) (string, error) {
 }
 
 func appendDefault(parts *[]string, column *ast.ColumnNode) {
-	if value, ok := defaultSQL(column.Type, column.Default); ok {
+	if value, ok := defaultSQL(column.Type, columnDeclaration(column), column.Default); ok {
 		*parts = append(*parts, "DEFAULT", value)
 	}
 }
 
 // defaultSQL spells a default of a column of columnType the way DEFAULT takes
 // it, or reports false for none: a literal beside a number type as a number,
-// where [sqlservertype.BareNumber] says it is one, and any other literal
-// quoted. CREATE TABLE and ADD DEFAULT ... FOR both write it through here, so
-// a default set by a migration reads back the way one created with the table
-// does. ADD DEFAULT carries no column type, so the planner hands it a number
-// as an expression.
-func defaultSQL(columnType string, value *ast.DefaultValue) (string, bool) {
+// where [sqlservertype.BareNumber] says it is one, and any other literal as
+// the string constant [sqlservertype.Declaration.StringLiteral] writes for
+// the column. CREATE TABLE and ADD DEFAULT ... FOR both write it through here,
+// so a default set by a migration reads back the way one created with the
+// table does. ADD DEFAULT carries no column type, so the planner hands it a
+// number or a Unicode constant as an expression.
+func defaultSQL(columnType string, declaration sqlservertype.Declaration, value *ast.DefaultValue) (string, bool) {
 	switch {
 	case value == nil:
 		return "", false
 	case value.HasLiteral() && sqlservertype.BareNumber(columnType, value.Value):
 		return strings.TrimSpace(value.Value), true
 	case value.HasLiteral():
-		return renderDefaultLiteral(value.Value), true
+		return declaration.StringLiteral(value.Value), true
 	case value.Expression != "":
 		return value.Expression, true
 	default:
@@ -1411,15 +1415,12 @@ func renderGeneratedColumn(column *ast.ColumnNode) (string, error) {
 // portable case, and deciding it differently is a separate question about which
 // #2147 has the measurements.
 func columnTypeFor(column *ast.ColumnNode) string {
-	return sqlservertype.Declaration{Type: column.Type, Verbatim: column.TypeIsDeclaredText || column.TypeRawSQL}.Rendered()
+	return columnDeclaration(column).Rendered()
 }
 
-func renderDefaultLiteral(value string) string {
-	value = strings.TrimSpace(value)
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-		return value
-	}
-	return escapeStringLiteral(value)
+// columnDeclaration is the column's declared type, as columnTypeFor reads it.
+func columnDeclaration(column *ast.ColumnNode) sqlservertype.Declaration {
+	return sqlservertype.Declaration{Type: column.Type, Verbatim: column.TypeIsDeclaredText || column.TypeRawSQL}
 }
 
 func renderConstraint(constraint *ast.ConstraintNode) (string, error) {

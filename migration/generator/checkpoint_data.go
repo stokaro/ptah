@@ -295,6 +295,10 @@ func bootstrapColumns(
 	}
 	structName := ""
 	found := false
+	// A key the read writes as a declaration of the table, rather than as a
+	// flag on its column, names its columns here: a composite key, and a
+	// SQL Server key whose name the description keeps.
+	var tableKey []string
 	for _, candidate := range schema.Tables {
 		if candidate.Name != table {
 			continue
@@ -303,6 +307,7 @@ func bootstrapColumns(
 			continue
 		}
 		structName = candidate.StructName
+		tableKey = candidate.PrimaryKey
 		found = true
 		break
 	}
@@ -342,6 +347,7 @@ func bootstrapColumns(
 			qualified,
 		)
 	}
+	keys = append(keys, tableKey...)
 	if len(keys) == 0 {
 		return bootstrapShape{}, fmt.Errorf(
 			"checkpoint generation failed: bootstrap table %s has no primary key, so its rows have no identity to reproduce",
@@ -358,6 +364,7 @@ func bootstrapColumns(
 	}
 	slices.Sort(columns)
 	slices.Sort(keys)
+	keys = slices.Compact(keys)
 	slices.SortFunc(counters, func(a, b sequenceCounter) int { return strings.Compare(a.column, b.column) })
 	return bootstrapShape{columns: columns, keys: keys, counters: counters}, nil
 }

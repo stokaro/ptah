@@ -260,7 +260,7 @@ func guardedDeclaration(statement ast.Node) (kind, name string, guarded bool) {
 	case *ast.CreateSequenceNode:
 		return Sequence, node.Name, node.IfNotExists
 	case *ast.CreateViewNode:
-		return View, node.Name, node.Replace
+		return View, node.Name, node.Replace || node.IfNotExists
 	case *ast.CreateTriggerNode:
 		return Trigger, node.Name, node.Replace
 	case *ast.CreatePolicyNode:

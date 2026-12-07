@@ -68,6 +68,13 @@ type Dialect struct {
 	// such as "public". Empty means the connection decides, or the engine has
 	// no schemas.
 	DefaultSchema string `json:"default_schema,omitempty"`
+	// TemporarySchema is the schema whose objects the server makes temporary,
+	// such as "temp" on SQLite and "pg_temp" on PostgreSQL. A table, a view or
+	// a sequence created in it, and an index or a trigger on one of its
+	// tables, belongs to the session that creates it and leaves with the
+	// session. The name compares as the engine compares table names. Empty
+	// means no schema name makes an object temporary.
+	TemporarySchema string `json:"temporary_schema,omitempty"`
 	// Identifiers states how the engine compares the names of indexes,
 	// tables and columns.
 	Identifiers Identifiers `json:"identifiers"`
@@ -582,6 +589,11 @@ type TableNamespace struct {
 	// holds. Without it IF NOT EXISTS skips the statement over every kind of
 	// object the tables' namespace holds.
 	IndexGuardsApart bool `json:"index_guards_apart,omitempty"`
+	// ViewGuardsOwnKinds reports that IF NOT EXISTS skips a CREATE VIEW or a
+	// CREATE MATERIALIZED VIEW only over a view or a materialized view, and
+	// that the server refuses it over a table or a sequence. Without it IF
+	// NOT EXISTS skips the statement over every kind the guard skips over.
+	ViewGuardsOwnKinds bool `json:"view_guards_own_kinds,omitempty"`
 }
 
 // Placeholder is how a statement marks a bound parameter.

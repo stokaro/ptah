@@ -404,7 +404,7 @@ func (p *Parser) parseGrantRoles() ([]string, error) {
 	var roles []string
 	for {
 		p.skipWhitespace()
-		role, err := p.expectIdentifier()
+		role, err := p.expectGrantee()
 		if err != nil {
 			return nil, fmt.Errorf("expected grantee role: %w", err)
 		}
@@ -457,7 +457,7 @@ func (p *Parser) parseRevokeStatement() (*ast.RevokePrivilegeNode, error) {
 		return nil, fmt.Errorf("expected FROM after REVOKE target: %w", err)
 	}
 	p.skipWhitespace()
-	role, err := p.expectIdentifier()
+	role, err := p.expectGrantee()
 	if err != nil {
 		return nil, fmt.Errorf("expected grantee role: %w", err)
 	}

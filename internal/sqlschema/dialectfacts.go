@@ -27,7 +27,10 @@ type readingFacts struct {
 	// calls a schema, so CREATE DATABASE declares one.
 	databaseIsSchema bool
 	// defaultSchema is the schema an unqualified name means offline.
-	defaultSchema    string
+	defaultSchema string
+	// temporarySchema is the descriptor's TemporarySchema: the schema whose
+	// objects the server makes temporary; see [temporaryObjectRefusal].
+	temporarySchema  string
 	constraintNaming descriptor.ConstraintNaming
 	foreignKeyNaming descriptor.ForeignKeyNaming
 	// foreignKeyNameRules and identifierLimit bound the names the server
@@ -74,6 +77,9 @@ type readingFacts struct {
 	// Identifiers.UnquotedFold: the server stores a bare name folded and a
 	// quoted one as written; see [resolveDeclaredName].
 	foldsUnquoted bool
+	// indexNames is the descriptor's Identifiers.IndexNames: how the server
+	// compares two index names; see [sameIndexName].
+	indexNames identifier.Comparison
 }
 
 // readingFactsCache keeps each dialect name's facts once read. A read asks
@@ -109,8 +115,10 @@ func factsOf(sourcePlatform string) readingFacts {
 			described.Schemas.ConnectedDatabaseOnly,
 
 		defaultSchema:       described.DefaultSchema,
+		temporarySchema:     described.TemporarySchema,
 		tableNamespace:      described.Identifiers.TableNamespace,
 		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
+		indexNames:          identifier.Comparison(described.Identifiers.IndexNames),
 		constraintNaming:    described.ConstraintNaming,
 		foreignKeyNaming:    described.ForeignKeyNaming,
 		foreignKeyNameRules: described.ForeignKeyNameRules,

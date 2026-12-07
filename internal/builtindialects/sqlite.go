@@ -9,6 +9,12 @@ func sqlite() descriptor.Dialect {
 		Name:          "sqlite",
 		Aliases:       []string{"sqlite3", "libsql", "libsql+ws"},
 		DefaultSchema: "main",
+		// Measured on sqlite3 3.54.0: after CREATE TABLE temp.t, TEMP.t,
+		// "temp".t or [TEMP].t, sqlite_schema is empty and sqlite_temp_schema
+		// holds t. CREATE TRIGGER temp.g ON t puts a trigger on the table t
+		// in sqlite_temp_schema. temporary.t answers "unknown database
+		// temporary".
+		TemporarySchema: "temp",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			// Measured on SQLite 3.54: a table, a view or an index under a name
@@ -168,8 +174,10 @@ func sqlite() descriptor.Dialect {
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// SQLite 3.51 accepts MATCH and records NONE, takes a deferral clause
 		// after a foreign key alone and INITIALLY only after [NOT] DEFERRABLE,
-		// and reserves INDEX in a table body.
+		// and reserves INDEX in a table body. SQLite 3.54 takes CREATE VIEW
+		// IF NOT EXISTS, and skips it over a table or a view.
 		Grammar: descriptor.Grammar{
+			Statements: descriptor.StatementGrammar{ViewIfNotExists: true},
 			Constraints: descriptor.ConstraintGrammar{
 				Match: descriptor.Match{
 					Clause: true,

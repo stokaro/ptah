@@ -12,8 +12,8 @@ import (
 
 // A view whose body holds an expression the server stores in a spelling of
 // its own plans nothing when the declaration asks the same query. The held
-// bodies are those MySQL 26.10 and MariaDB 12.3 store for the declared one,
-// read from one database: a unary minus over its operand in parentheses
+// bodies are those MySQL 26.10 and MariaDB 12.3 store for the declared one on
+// a session in utf8mb4, read from one database: a unary minus over its operand in parentheses
 // (stokaro/ptah#7082), a derived table's columns named by the server
 // (stokaro/ptah#7085), and COUNT(*), a condition in parentheses, EXTRACT,
 // SUBSTRING, CAST and a named window (stokaro/ptah#7059).
@@ -146,7 +146,8 @@ func TestMySQLViewExpression_HappyPath(t *testing.T) {
 				c := qt.New(t)
 				desired, held := mysqlLocalViewBodies(test.declared, engine.held)
 
-				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(engine.dialect), must.Must(builtin.New()))
+				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(engine.dialect, "utf8mb4", "utf8mb4_general_ci"),
+					must.Must(builtin.New()))
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -277,7 +278,8 @@ func TestMySQLViewExpression_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(test.dialect, "utf8mb4", "utf8mb4_general_ci"),
+				must.Must(builtin.New()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)

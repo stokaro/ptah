@@ -219,6 +219,12 @@ type Comparison struct {
 	// names of their own. A declared and a stored body are compared with those
 	// spellings read alike.
 	ViewExpressionsRewritten bool `json:"view_expressions_rewritten,omitempty"`
+	// ViewCastBinaryCollation reports that the server writes BINARY after the
+	// character set it names in a view's CAST to CHAR, where the session that
+	// creates the view has a binary collation, as MariaDB stores
+	// `cast(s as char charset latin1 binary)` under latin1_bin. A comparison
+	// reads that BINARY as part of what the session names.
+	ViewCastBinaryCollation bool `json:"view_cast_binary_collation,omitempty"`
 	// WindowOrderReadsSelectAliases reports that a name a window's ORDER BY
 	// holds as a whole item reads a name the select list gives before a
 	// column of the query's tables, as MariaDB reads k in `SELECT a AS k,

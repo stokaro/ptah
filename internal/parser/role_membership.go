@@ -94,7 +94,7 @@ func (p *Parser) parseRoleNameList(what string, check func() error) ([]string, e
 				return nil, err
 			}
 		}
-		name, err := p.expectIdentifier()
+		name, err := p.expectGrantee()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}

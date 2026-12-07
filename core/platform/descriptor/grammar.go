@@ -179,6 +179,12 @@ type ColumnGrammar struct {
 	// SQL Server have no such constructor, and ClickHouse reads it as an index
 	// on a column named array.
 	ArrayConstructors bool `json:"array_constructors,omitempty"`
+	// NationalStringDefaults reports that a DEFAULT may be a Unicode string
+	// constant, N'x', as T-SQL writes one: an upper-case N directly before
+	// the opening quote. The default is the string 'x', which a renderer writes back as a
+	// Unicode constant beside a Unicode character type. Without it the N is
+	// read as a name, and the column definition is refused at the quote.
+	NationalStringDefaults bool `json:"national_string_defaults,omitempty"`
 	// ElementAccess reports that an operand of a default may be followed by
 	// an index in brackets, `[1, 2][1]` or `tags[1]`, which reads one element
 	// of an array, a map or a tuple. The index belongs to the expression,
@@ -530,6 +536,12 @@ type AlterTableGrammar struct {
 	// or more, separated by commas, with no comma after the last, and ADD
 	// COLUMN takes no list. Without it a parenthesis after ADD is refused.
 	AddList bool `json:"add_list,omitempty"`
+	// AddSequence reports that ALTER TABLE writes its ADD clauses one after
+	// another with no comma between them, as Oracle does: ADD (c NUMBER) ADD
+	// CONSTRAINT ck CHECK (c > 0). A comma between two clauses is refused,
+	// and so is a clause of another kind beside another clause. Without it
+	// the clauses of one ALTER TABLE are separated by commas.
+	AddSequence bool `json:"add_sequence,omitempty"`
 }
 
 const (
@@ -579,6 +591,11 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// ViewIfNotExists reports that CREATE VIEW takes IF NOT EXISTS, which
+	// skips the statement where an object holds the name. Without it the
+	// guard is refused by name, as the server refuses it. OR REPLACE with IF
+	// NOT EXISTS is refused either way.
+	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
 	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
 	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
 	// does. The engine is then read with its arguments, and an empty list as
@@ -653,6 +670,13 @@ type StatementForms struct {
 	// the name of a role it grants; quoted, it is a role's name. ALL is
 	// refused there on every target and need not be listed.
 	PrivilegeKeywords []string `json:"privilege_keywords,omitempty"`
+	// AccountGrantees reports that GRANT and REVOKE may name a grantee as an
+	// account, user@host, as MySQL writes 'u'@'%': each part a name or a
+	// string, with nothing between the @ and the host. An account on host %
+	// is the principal its user names, as a grantee written without a host
+	// is, and an account on another host is refused, since a declaration
+	// names a principal by its name alone.
+	AccountGrantees bool `json:"account_grantees,omitempty"`
 	// GrantClasses are the object kinds GRANT and REVOKE may name as a class
 	// before `::`, in upper case, as T-SQL names SCHEMA in `ON SCHEMA::app`.
 	// Another kind is not followed by `::`.
