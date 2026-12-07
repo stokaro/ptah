@@ -168,8 +168,10 @@ func sqlite() descriptor.Dialect {
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// SQLite 3.51 accepts MATCH and records NONE, takes a deferral clause
 		// after a foreign key alone and INITIALLY only after [NOT] DEFERRABLE,
-		// and reserves INDEX in a table body.
+		// and reserves INDEX in a table body. SQLite 3.54 takes CREATE VIEW
+		// IF NOT EXISTS, and skips it over a table or a view.
 		Grammar: descriptor.Grammar{
+			Statements: descriptor.StatementGrammar{ViewIfNotExists: true},
 			Constraints: descriptor.ConstraintGrammar{
 				Match: descriptor.Match{
 					Clause: true,

@@ -393,6 +393,9 @@ func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 }
 
 func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
+	if err := viewrefusal.IfNotExists(DialectName, node); err != nil {
+		return err
+	}
 	if err := viewrefusal.Security(DialectName, node); err != nil {
 		return err
 	}

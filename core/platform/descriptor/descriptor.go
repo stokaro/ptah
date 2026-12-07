@@ -582,6 +582,11 @@ type TableNamespace struct {
 	// holds. Without it IF NOT EXISTS skips the statement over every kind of
 	// object the tables' namespace holds.
 	IndexGuardsApart bool `json:"index_guards_apart,omitempty"`
+	// ViewGuardsOwnKinds reports that IF NOT EXISTS skips a CREATE VIEW or a
+	// CREATE MATERIALIZED VIEW only over a view or a materialized view, and
+	// that the server refuses it over a table or a sequence. Without it IF
+	// NOT EXISTS skips the statement over every kind the guard skips over.
+	ViewGuardsOwnKinds bool `json:"view_guards_own_kinds,omitempty"`
 }
 
 // Placeholder is how a statement marks a bound parameter.

@@ -207,6 +207,17 @@ An empty list and a comma after the last element are refused, as Oracle
 refuses them with ORA-00931, and so is a list after `ADD COLUMN` (ORA-03050).
 Other dialects refuse a list after `ADD`.
 
+Oracle writes the `ADD` clauses of one `ALTER TABLE` one after another, with no
+comma between them, and the reader takes them in the same way:
+
+```sql
+ALTER TABLE t ADD (i NUMBER) ADD j NUMBER ADD CONSTRAINT t_ck2 CHECK (i > 0);
+```
+
+A comma between two clauses is refused, as Oracle refuses it with ORA-01735,
+and so is a `DROP` or `RENAME` clause beside another clause, which Oracle
+refuses too. Other dialects separate the clauses with commas.
+
 ## Limit ON DELETE to some columns
 
 PostgreSQL 15 and later take a column list after `ON DELETE SET NULL` and
@@ -384,6 +395,11 @@ holds is refused. `DROP INDEX` and `ALTER INDEX` find an index of a table or of
 a materialized view in the schema the name spells, and a bare name means the
 default schema, so `DROP INDEX app.items_idx` and `DROP INDEX items_idx` name
 two indexes.
+
+On SQLite, `DROP INDEX` finds an index the way SQLite compares index names:
+ASCII letters match in either case, quoted or not, so `DROP INDEX IX` drops
+the index `ix`. A non-ASCII letter in another case names another index, and
+the statement is refused, as SQLite refuses it with `no such index`.
 
 These operations are read:
 
@@ -1111,8 +1127,8 @@ a database built from the file and the file itself compare equal:
   last definition counts, and a comment on the first one stays.
 
 On other engines the reader skips a `CREATE TABLE`, `CREATE SEQUENCE`,
-`CREATE MATERIALIZED VIEW` or `CREATE INDEX ... IF NOT EXISTS` whose name the
-file already declares, as the server skips it. A table or a sequence of the
+`CREATE VIEW`, `CREATE MATERIALIZED VIEW` or `CREATE INDEX ... IF NOT EXISTS`
+whose name the file already declares, as the server skips it. A table or a sequence of the
 statement's own kind holds the name, and so does any object of a kind that
 shares the tables' namespace, listed below: on MySQL a `CREATE TABLE IF NOT
 EXISTS t` after a view `t` is skipped, as the server skips it with Note 1050. An
@@ -1163,10 +1179,19 @@ Two names are one name where the server compares them as one:
 - ClickHouse and CockroachDB keep `t` and `T` apart.
 
 SQLite keeps indexes apart from tables and views for `IF NOT EXISTS`: a guarded
-index is skipped over an index of its name, and a guarded table over a table or
-a view. A guarded table named like an index, or a guarded index named like a
-table or a view, is refused, as SQLite refuses it with `there is already an
-index named i1`.
+index is skipped over an index of its name, and a guarded table or view over a
+table or a view. A guarded table or view named like an index, or a guarded
+index named like a table or a view, is refused, as SQLite refuses it with
+`there is already an index named i1`.
+
+`CREATE VIEW IF NOT EXISTS` is read on SQLite, MySQL, MariaDB, ClickHouse,
+Oracle and CockroachDB. MySQL 8.4 refuses the guard, and MySQL 9.7 and later
+take it. The view the guard skips never reaches the schema, so no plan writes
+the guard. PostgreSQL, YugabyteDB and SQL Server refuse the guard, and so does
+the reader there. With `OR REPLACE` it is refused on every engine, as every
+server refuses it. CockroachDB skips a guarded view or materialized view only
+over a view or a materialized view of its name, and refuses it over a table
+or a sequence with `"t" is not a view`; the reader refuses the file there.
 
 A `CREATE OR REPLACE VIEW` replaces a view of its name and is refused over a
 table or a sequence, as these servers refuse it. ClickHouse replaces a table
@@ -1279,6 +1304,26 @@ CREATE TABLE "pets" (
   ```text
   schema.sql:1:42: unexpected NO after a table element: expected ',' or ')'
   ```
+- An index on a view is refused where the server indexes no view: SQLite,
+  PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
+  indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on
+  any other view is refused there:
+
+  ```text
+  schema.sql:3:1: CREATE INDEX i ON v: v is a view, and the server indexes no view
+  ```
+
+- A temporary table or view is refused. It belongs to the session that
+  creates it, and the server keeps it apart from the schema, so it has no
+  place in a schema file. Leaving it out would put a later statement on the
+  wrong object, such as an index SQLite puts on the temporary table:
+
+  ```text
+  schema.sql:1:13: CREATE TEMP TABLE: a temporary table belongs to the session
+  that creates it, and the server keeps it apart from the schema a file
+  declares; leave it out of the schema file
+  ```
+
 - A constraint name on `DEFAULT` is refused. Ptah keeps a name on `NOT NULL`,
   `CHECK`, `REFERENCES`, `UNIQUE` and `PRIMARY KEY` where the dialect's grammar
   takes one; the last two are read as the table constraint they describe, which

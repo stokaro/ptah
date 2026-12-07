@@ -23,8 +23,12 @@ func cockroachDB() descriptor.Dialect {
 			IndexNamespace: "table",
 			// Measured on CockroachDB 26.4: a table, a view, a materialized
 			// view or a sequence under a name another of them holds answers
-			// SQLSTATE 42P07. An index name is unique per table.
-			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, Sequences: true},
+			// SQLSTATE 42P07. An index name is unique per table. The server
+			// takes CREATE VIEW IF NOT EXISTS; it and CREATE MATERIALIZED VIEW
+			// IF NOT EXISTS are skipped over a view or a materialized view,
+			// and answer SQLSTATE 42809, `"t1" is not a view`, over a table
+			// or a sequence.
+			TableNamespace: descriptor.TableNamespace{Views: true, MaterializedViews: true, Sequences: true, ViewGuardsOwnKinds: true},
 			IndexNames:     "exact",
 			TableNames:     "exact",
 			ColumnNames:    "exact",
@@ -293,7 +297,7 @@ func cockroachDB() descriptor.Dialect {
 			// CREATE TABLE t, CREATE VIEW v and a REFERENCES t clause create
 			// and find app.t, app.v and app.t; after SET search_path = '' a
 			// CREATE TABLE fails with 42602.
-			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
+			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true, ViewIfNotExists: true},
 			Forms:      cockroachStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:                   descriptor.RoutineQuotedBody,

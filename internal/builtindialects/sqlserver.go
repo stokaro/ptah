@@ -162,6 +162,10 @@ END`,
 			TableRefusal: "mssql: Cannot create, drop, enable, or disable more than one constraint, column, index, " +
 				"or trigger named '{name}' in this context. Duplicate names are not allowed. (8168)",
 		},
+		// Measured on SQL Server 2025 (17.0.5065.9): `CREATE UNIQUE CLUSTERED
+		// INDEX i ON dbo.v (a)` indexes a view created WITH SCHEMABINDING, and
+		// answers Msg 1939 for a view that is not schema bound.
+		Statements: descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
 		// A read lists every database role, whatever schemas it covers.
 		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
 		// A serial type is written with IDENTITY, and the server refuses a nullable identity

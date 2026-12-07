@@ -104,6 +104,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			constraintNaming: descriptor.ConstraintNamingServerHash,
 			names:            descriptor.Names{Lookup: "unicode_case_insensitive", TrailingSpacesIgnored: true},
 			columns:          descriptor.Columns{AlterColumnKeepsRest: true},
+			statements:       descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
 		},
 		{
 			dialect: platform.CockroachDB,

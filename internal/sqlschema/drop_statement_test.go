@@ -402,6 +402,17 @@ func TestRead_DropIndex_HappyPath(t *testing.T) {
 			sql: "CREATE SCHEMA app;\nCREATE TABLE app.c (id int PRIMARY KEY, x int);\nCREATE INDEX ix ON app.c (x);\nDROP INDEX app.ix;",
 		},
 		{name: "SQLite", dialect: "sqlite", sql: "CREATE TABLE c (id integer PRIMARY KEY, x integer);\nCREATE INDEX ix ON c (x);\nDROP INDEX ix;"},
+		{
+			// SQLite 3.54 compares index names without the case of ASCII
+			// letters, quoted or not.
+			name: "SQLite, the name in another case", dialect: "sqlite",
+			sql:         "CREATE TABLE c (id integer PRIMARY KEY, x integer);\nCREATE INDEX ix ON c (x);\nCREATE INDEX \"Iy\" ON c (id, x);\nDROP INDEX IX;",
+			wantIndexes: []string{"Iy"},
+		},
+		{
+			name: "SQLite, a quoted name in another case", dialect: "sqlite",
+			sql: "CREATE TABLE c (id integer PRIMARY KEY, x integer);\nCREATE INDEX \"Ix\" ON c (x);\nDROP INDEX main.\"iX\";",
+		},
 		{name: "MySQL", dialect: "mysql", sql: "CREATE TABLE c (id int PRIMARY KEY, x int);\nCREATE INDEX ix ON c (x);\nDROP INDEX ix ON c;"},
 		{name: "SQL Server", dialect: "sqlserver", sql: "CREATE TABLE c (id int PRIMARY KEY, x int);\nCREATE INDEX ix ON c (x);\nDROP INDEX ix ON c;"},
 		{
@@ -487,6 +498,19 @@ func TestRead_DropIndex_FailurePath(t *testing.T) {
 			name: "MySQL, a table nothing declares", dialect: "mysql",
 			sql:     "CREATE TABLE c (id int PRIMARY KEY, x int);\nDROP INDEX ix ON nope;",
 			wantErr: `line 2, column 1: DROP INDEX ix ON nope names a table this schema does not declare`,
+		},
+		{
+			// no such index: ärger. SQLite 3.54 folds ASCII letters alone.
+			name: "SQLite, a non-ASCII letter in another case", dialect: "sqlite",
+			sql:     "CREATE TABLE c (id integer PRIMARY KEY, x integer);\nCREATE INDEX \"Ärger\" ON c (x);\nDROP INDEX \"ärger\";",
+			wantErr: `line 3, column 1: DROP INDEX "ärger" names an index this schema does not declare`,
+		},
+		{
+			// index "IX" does not exist: PostgreSQL compares index names
+			// exactly.
+			name: "PostgreSQL, a quoted name in another case", dialect: "postgres",
+			sql:     "CREATE TABLE c (id int PRIMARY KEY, x int);\nCREATE INDEX ix ON c (x);\nDROP INDEX \"IX\";",
+			wantErr: `line 3, column 1: DROP INDEX "IX" names an index this schema does not declare`,
 		},
 	}
 	for _, test := range tests {

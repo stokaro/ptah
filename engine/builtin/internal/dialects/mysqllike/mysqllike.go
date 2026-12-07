@@ -741,6 +741,9 @@ func (r *Renderer) renderDropType(node *ast.DropTypeNode) error {
 
 // renderCreateView renders a CREATE VIEW statement for MySQL/MariaDB.
 func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
+	if err := viewrefusal.IfNotExists(r.dialect, node); err != nil {
+		return err
+	}
 	if err := viewrefusal.Attributes(r.dialect, node.Name, node.Attributes); err != nil {
 		return err
 	}

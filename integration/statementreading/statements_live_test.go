@@ -417,6 +417,10 @@ var viewScripts = []struct {
 	{name: "a name a table holds", statements: []string{"DROP VIEW {t}"}},
 	{name: "a name a table holds, IF EXISTS", statements: []string{"DROP VIEW IF EXISTS {t}"}},
 	{name: "a view another view reads", statements: []string{"CREATE VIEW {c} AS SELECT id FROM {a}", "DROP VIEW {a}"}},
+	{name: "IF NOT EXISTS of a name nothing holds", statements: []string{"CREATE VIEW IF NOT EXISTS {c} AS SELECT id FROM {t}"}},
+	{name: "IF NOT EXISTS of a view", statements: []string{"CREATE VIEW IF NOT EXISTS {a} AS SELECT id FROM {t}"}},
+	{name: "IF NOT EXISTS of a name a table holds", statements: []string{"CREATE VIEW IF NOT EXISTS {t} AS SELECT 1 AS id"}},
+	{name: "IF NOT EXISTS after OR REPLACE", statements: []string{"CREATE OR REPLACE VIEW IF NOT EXISTS {c} AS SELECT id FROM {t}"}},
 }
 
 // TestASchemaReadOfADroppedViewEndsWhereTheServerDoes runs one script on a real server

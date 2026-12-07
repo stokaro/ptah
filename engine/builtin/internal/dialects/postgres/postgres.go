@@ -3209,6 +3209,9 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	if r.refuses(capability.Views, "view", node.Name) {
 		return nil
 	}
+	if err := viewrefusal.IfNotExists(r.dialect, node); err != nil {
+		return err
+	}
 	if err := viewrefusal.Security(r.dialect, node); err != nil {
 		return err
 	}

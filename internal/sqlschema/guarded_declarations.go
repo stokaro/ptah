@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -114,6 +115,9 @@ func appendCreateView(ctx context.Context, database *schemamodel.Database, docum
 	if err != nil {
 		return err
 	}
+	if skips, err := skipsCreateView(database, document, node, view, sourcePlatform); skips || err != nil {
+		return err
+	}
 	if node.Replace && factsOf(sourcePlatform).tableNamespace.ReplaceTakesOtherKinds {
 		if err := removeReplacedRelation(ctx, database, document, node.Name, sourcePlatform); err != nil {
 			return err
@@ -183,6 +187,32 @@ func skipsCreateTable(database *schemamodel.Database, document *Document, node *
 		return holdsRelation(declared, qualified, sourcePlatform)
 	}
 	return resolveTable(declared, qualified, sourcePlatform) != nil
+}
+
+// skipsCreateView reports whether the server skips node, a CREATE VIEW IF NOT
+// EXISTS whose name an object declared before it holds, on a dialect the
+// stored-name pass does not follow whole: a view or a materialized view, or a
+// table or a sequence where the guard skips over every kind. On a server whose
+// guard skips a view only over a view
+// ([descriptor.TableNamespace.ViewGuardsOwnKinds]) a table or a sequence of the
+// name refuses the statement, as the server refuses it.
+func skipsCreateView(
+	database *schemamodel.Database, document *Document, node *ast.CreateViewNode, view schemamodel.View, sourcePlatform string,
+) (bool, error) {
+	if !node.IfNotExists || document.followsNames(sourcePlatform) {
+		return false, nil
+	}
+	declared := declaredIn(database, document)
+	if resolveDeclaredName(sourcePlatform, unqualified(view.Name, sourcePlatform), declaredViews(declared, sourcePlatform).names) >= 0 {
+		return true, nil
+	}
+	if !holdsRelation(declared, view.Name, sourcePlatform) {
+		return false, nil
+	}
+	if factsOf(sourcePlatform).tableNamespace.ViewGuardsOwnKinds {
+		return false, fmt.Errorf("CREATE VIEW IF NOT EXISTS %s: a table or a sequence holds the name, and the server refuses the view over it", node.Name)
+	}
+	return true, nil
 }
 
 // skipsCreateSequence reports whether the server skips a CREATE SEQUENCE IF NOT
