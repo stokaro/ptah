@@ -48,7 +48,7 @@ Create an empty module and add the provider SDK and the SQLite driver:
 ```bash
 mkdir ptah-tutorial-provider && cd ptah-tutorial-provider
 go mod init example.com/ptah-tutorial-provider
-go get ptah.run/provider-sdk@v0.48.0 modernc.org/sqlite@v1.61.1
+go get ptah.run/provider-sdk@v0.49.0 modernc.org/sqlite@v1.61.1
 ```
 
 The SDK is a Go module of its own, `ptah.run/provider-sdk`,
@@ -70,7 +70,7 @@ require (
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.61.1
-	ptah.run/provider-sdk v0.48.0
+	ptah.run/provider-sdk v0.49.0
 )
 ```
 
