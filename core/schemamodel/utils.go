@@ -656,6 +656,28 @@ func ResolveIndexOwners(indexes []Index, tables []Table, views []MaterializedVie
 	return resolveIndexOwners(indexes, indexRelations(tables, views))
 }
 
+// IndexOwners resolves the owner of every index of r, in the order of
+// r.Indexes, against every relation an index can belong to: the tables,
+// the materialized views and the plain views r declares. It answers as
+// [ResolveIndexOwners] does, and also resolves an index on a plain view,
+// which SQL Server builds on a view created WITH SCHEMABINDING. An empty
+// entry means the owner is missing or ambiguous.
+//
+// Whether a plain view may hold an index is the dialect's question, and
+// IndexOwners does not ask it: a reader refuses the index the dialect
+// cannot build before a description holds one.
+func (r *Database) IndexOwners() []string {
+	relations := indexRelations(r.Tables, r.MaterializedViews)
+	for _, view := range r.Views {
+		relations = append(relations, indexRelation{
+			structName:    view.StructName,
+			name:          view.Name,
+			qualifiedName: view.Name,
+		})
+	}
+	return resolveIndexOwners(r.Indexes, relations)
+}
+
 func resolveIndexOwners(indexes []Index, relations []indexRelation) []string {
 	resolver := newIndexTableResolver(relations)
 	owners := make([]string, len(indexes))

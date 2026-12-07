@@ -561,6 +561,16 @@ func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Nod
 		}
 		p.skipNonclustered()
 		return p.parseCreateIndex()
+	case "CLUSTERED":
+		if p.target.known && !p.target.grammar.Indexes.Clustered {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE target: %s", target))
+		}
+		p.advance()
+		p.skipWhitespace()
+		if err := p.expect(lexer.TokenIdentifier, "INDEX"); err != nil {
+			return nil, err
+		}
+		return p.parseCreateIndexAfterKeyword(clusteredIndexType)
 	default:
 		return p.parseCreateSchemaObject(target)
 	}
@@ -572,13 +582,39 @@ func (p *Parser) parseCreateUniqueIndexStatement() (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
 	p.skipNonclustered()
+	clustered := p.skipClustered()
 	if word := strings.ToUpper(p.current.Value); p.current.Type == lexer.TokenIdentifier && word != "INDEX" {
 		return nil, p.refuseHead(p.current.Start, "CREATE UNIQUE", word, "unsupported CREATE UNIQUE target: %s")
 	}
 	if err := p.expect(lexer.TokenIdentifier, "INDEX"); err != nil {
 		return nil, err
 	}
+	if clustered {
+		index, err := p.parseCreateIndexAfterKeyword(clusteredIndexType)
+		if err != nil {
+			return nil, err
+		}
+		index.SetUnique()
+		return index, nil
+	}
 	return p.parseCreateUniqueIndex()
+}
+
+// clusteredIndexType is the index type T-SQL's CLUSTERED reads as: the index
+// that orders the rows of its table or view, which the SQL Server renderer
+// writes back as CLUSTERED.
+const clusteredIndexType = "CLUSTERED"
+
+// skipClustered steps over T-SQL's CLUSTERED before INDEX, where the target's
+// grammar has it ([descriptor.IndexGrammar.Clustered]) or no target is known,
+// and reports whether it did.
+func (p *Parser) skipClustered() bool {
+	if !p.current.MatchIdentifierValue("CLUSTERED") || p.target.known && !p.target.grammar.Indexes.Clustered {
+		return false
+	}
+	p.advance()
+	p.skipWhitespace()
+	return true
 }
 
 // skipNonclustered steps over T-SQL's word for the kind of index a plain CREATE INDEX
@@ -2349,6 +2385,10 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	attributes, err := p.parseViewAttributes()
+	if err != nil {
+		return nil, err
+	}
 	security := ""
 	if p.current.MatchIdentifierValue("SQL") && p.nextIsWord("SECURITY") {
 		if p.target.known {
@@ -2393,8 +2433,50 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	view.IfNotExists = ifNotExists
 	view.LocalCheck = check == viewCheckLocal
 	view.Options = options
+	view.Attributes = attributes
 	view.Security = security
 	return view, nil
+}
+
+// viewAttributeWords are the words a WITH clause before a view's AS may hold
+// where no target is known: SQL Server's, which no other engine writes there.
+var viewAttributeWords = []string{"SCHEMABINDING", "VIEW_METADATA"}
+
+// parseViewAttributes reads the WITH clause T-SQL writes before a view's AS,
+// `WITH SCHEMABINDING, VIEW_METADATA`, into the words it holds, upper case
+// and in the order written, and returns nil where no such clause stands. A
+// WITH followed by a parenthesis is the PostgreSQL family's option list,
+// which [Parser.parseRelationOptions] reads. A word the target's grammar does
+// not list ([descriptor.StatementGrammar.ViewAttributes]) is refused, as is
+// the clause on a target that lists none.
+func (p *Parser) parseViewAttributes() ([]string, error) {
+	if !p.current.MatchIdentifierValue("WITH") {
+		return nil, nil
+	}
+	if next := p.peekSignificantToken(); next.MatchOperatorValue("(") {
+		return nil, nil
+	}
+	allowed := viewAttributeWords
+	if p.target.known {
+		allowed = p.target.grammar.Statements.ViewAttributes
+	}
+	start := p.current.Start
+	p.advance()
+	var attributes []string
+	for {
+		p.skipWhitespace()
+		word := strings.ToUpper(p.current.Value)
+		if p.current.Type != lexer.TokenIdentifier || !slices.Contains(allowed, word) {
+			return nil, ptaherr.At(start, fmt.Errorf("unsupported CREATE VIEW clause: WITH %s", p.current.Value))
+		}
+		attributes = append(attributes, word)
+		p.advance()
+		p.skipWhitespace()
+		if !p.current.MatchOperatorValue(",") {
+			return attributes, nil
+		}
+		p.advance()
+	}
 }
 
 // viewCheck is the check option a view statement ends with.

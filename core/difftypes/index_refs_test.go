@@ -37,6 +37,30 @@ func TestSchemaDiff_SetIndexAdditionsPreservesDuplicateMultiset(t *testing.T) {
 	c.Assert(diff.HasChanges(), qt.IsTrue)
 }
 
+// TestSchemaDiff_SetIndexAdditionsPutsAClusteredIndexFirst orders a clustered
+// index ahead of the other additions of its table, whatever its name, and
+// leaves the tables in name order. SQL Server indexes a view only once it has a
+// unique clustered index: measured on SQL Server 2025 (17.0.5065.9), a
+// nonclustered index on a view without one answers Msg 1940.
+func TestSchemaDiff_SetIndexAdditionsPutsAClusteredIndexFirst(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{}
+
+	diff.SetIndexAdditions(difftypes.IndexChanges{
+		{TableName: "dbo.w", Index: schemamodel.Index{Name: "a_nonclustered"}},
+		{TableName: "dbo.v", Index: schemamodel.Index{Name: "b_nonclustered"}},
+		{TableName: "dbo.v", Index: schemamodel.Index{Name: "z_clustered", Type: "clustered"}},
+		{TableName: "dbo.v", Index: schemamodel.Index{Name: "a_nonclustered"}},
+	})
+
+	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
+		{TableName: "dbo.v", Name: "z_clustered"},
+		{TableName: "dbo.v", Name: "a_nonclustered"},
+		{TableName: "dbo.v", Name: "b_nonclustered"},
+		{TableName: "dbo.w", Name: "a_nonclustered"},
+	})
+}
+
 func TestSchemaDiff_SetIndexRefsAreSymmetricAndCloneInputs(t *testing.T) {
 	c := qt.New(t)
 	additionRefs := []difftypes.IndexRef{

@@ -10,6 +10,7 @@
 package modelast
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -1808,7 +1809,7 @@ func walkCommonDatabase(
 	//
 	// A target that declares a new table's indexes inside its CREATE TABLE
 	// takes them here, with the table; what remains is emitted after.
-	tableIndexes, viewIndexes := splitMaterializedViewIndexes(database)
+	tableIndexes, viewIndexes := splitViewIndexes(database)
 	inlineIndexes, tableIndexes := inlineTableIndexes(database.Tables, tableIndexes, targetPlatform)
 	tableRoutines, err := appendTableStatements(visit, database, allFields, targetPlatform, placements, inlineIndexes, resolves)
 	if err != nil {
@@ -1840,8 +1841,8 @@ func walkCommonDatabase(
 		return err
 	}
 
-	// 9a. A materialized view's indexes, once the view exists.
-	if err := appendMaterializedViewIndexStatements(visit, database, viewIndexes); err != nil {
+	// 9a. A view's indexes, once the view exists.
+	if err := appendViewIndexStatements(visit, database, viewIndexes); err != nil {
 		return err
 	}
 
@@ -2108,20 +2109,27 @@ func appendMatchingIndexStatements(
 	return nil
 }
 
-// appendMaterializedViewIndexStatements appends the indexes a materialized view
-// carries, after the view itself exists.
+// appendViewIndexStatements appends the indexes a view or a materialized view
+// carries, after the view itself exists, and a view's clustered index ahead of
+// its others.
 //
 // Ordering is the engine's rule rather than a preference: `CREATE INDEX ... ON
 // mv` before the view answers `relation "mv" does not exist` on PostgreSQL
 // 18.4. They cannot go with the table indexes for the same reason -- those are
 // emitted before views, so that a unique index can back a foreign key, and no
-// foreign key references a materialized view.
-func appendMaterializedViewIndexStatements(
+// foreign key references a view. SQL Server indexes a view only once it has a
+// unique clustered index: measured on SQL Server 2025 (17.0.5065.9), a
+// nonclustered index on a view without one answers Msg 1940.
+func appendViewIndexStatements(
 	visit func(ast.Node) error,
 	database schemamodel.Database,
 	viewIndexes []schemamodel.Index,
 ) error {
-	mapping := createStructToViewMap(database.MaterializedViews)
+	mapping := createStructToViewMap(database.MaterializedViews, database.Views)
+	viewIndexes = slices.Clone(viewIndexes)
+	slices.SortStableFunc(viewIndexes, func(a, b schemamodel.Index) int {
+		return cmp.Compare(clusteredRank(a), clusteredRank(b))
+	})
 	for _, index := range viewIndexes {
 		if err := visit(FromIndexWithTableMapping(index, mapping)); err != nil {
 			return err
@@ -2130,7 +2138,16 @@ func appendMaterializedViewIndexStatements(
 	return nil
 }
 
-// splitMaterializedViewIndexes separates the indexes a materialized view
+// clusteredRank orders an index T-SQL's CLUSTERED makes ahead of every other
+// index of its view.
+func clusteredRank(index schemamodel.Index) int {
+	if strings.EqualFold(index.Type, "CLUSTERED") {
+		return 0
+	}
+	return 1
+}
+
+// splitViewIndexes separates the indexes a view or a materialized view
 // carries from every other index.
 //
 // The split is deliberately narrow: an index resolves to a view only when the
@@ -2140,12 +2157,12 @@ func appendMaterializedViewIndexStatements(
 // FromIndexWithTableMapping's fall back to the struct name is what makes a
 // declaration writing the TABLE name in StructName work, and that spelling is
 // in the fixtures (stokaro/ptah#1725).
-func splitMaterializedViewIndexes(database schemamodel.Database) (tableIndexes, viewIndexes []schemamodel.Index) {
-	if len(database.MaterializedViews) == 0 {
+func splitViewIndexes(database schemamodel.Database) (tableIndexes, viewIndexes []schemamodel.Index) {
+	if len(database.MaterializedViews) == 0 && len(database.Views) == 0 {
 		return database.Indexes, nil
 	}
 	tableOwners := schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables)
-	relationOwners := schemamodel.ResolveIndexOwners(database.Indexes, database.Tables, database.MaterializedViews)
+	relationOwners := database.IndexOwners()
 	tableIndexes = make([]schemamodel.Index, 0, len(database.Indexes))
 	viewIndexes = make([]schemamodel.Index, 0)
 	for position, index := range database.Indexes {
@@ -2158,16 +2175,19 @@ func splitMaterializedViewIndexes(database schemamodel.Database) (tableIndexes, 
 	return tableIndexes, viewIndexes
 }
 
-// createStructToViewMap maps a struct name onto the materialized view it
-// declares.
+// createStructToViewMap maps a struct name onto the view or materialized view
+// it declares.
 //
 // Views alone, with no table entries merged in, because this map is consulted
-// only for indexes splitMaterializedViewIndexes already classified as a view's
+// only for indexes splitViewIndexes already classified as a view's
 // -- and an index whose struct also declares a table is never one of those. A
 // merged map would need a precedence rule for a collision that cannot occur,
 // and unreachable precedence rules are how the wrong one gets picked later.
-func createStructToViewMap(views []schemamodel.MaterializedView) map[string]string {
-	mapping := make(map[string]string, len(views))
+func createStructToViewMap(materialized []schemamodel.MaterializedView, views []schemamodel.View) map[string]string {
+	mapping := make(map[string]string, len(materialized)+len(views))
+	for _, view := range materialized {
+		mapping[view.StructName] = view.Name
+	}
 	for _, view := range views {
 		mapping[view.StructName] = view.Name
 	}

@@ -1674,6 +1674,9 @@ func (p *Planner) addNewIndexes(
 			continue
 		}
 		for _, removal := range removals {
+			if p.droppedByViewChange(diff, removal) {
+				continue
+			}
 			dropIndexNode := ast.NewDropIndex(removal.Name).SetTable(removal.TableName)
 			if guardedDrops {
 				dropIndexNode.SetIfExists()
@@ -1878,7 +1881,7 @@ func (p *Planner) removeIndexes(
 		if _, written := takenOver[ref]; written || replacements.Contains(ref) || autoIncrement.writes(ref) {
 			continue
 		}
-		if p.isMySQLFamily() && p.tableGoes(diff, ref.TableName) {
+		if p.isMySQLFamily() && p.tableGoes(diff, ref.TableName) || p.droppedByViewChange(diff, ref) {
 			continue
 		}
 		// A removal a UNIQUE constraint addition rebuilds was already emitted

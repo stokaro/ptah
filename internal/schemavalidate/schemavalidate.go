@@ -187,7 +187,7 @@ func CollectIndexProblems(database *schemamodel.Database, dialect string) []Prob
 	if len(database.Indexes) == 0 {
 		return nil
 	}
-	owners := schemamodel.ResolveIndexOwners(database.Indexes, database.Tables, database.MaterializedViews)
+	owners := database.IndexOwners()
 	columnsByTable := indexableColumns(database)
 	var problems []Problem
 	for position, index := range database.Indexes {
@@ -199,9 +199,9 @@ func CollectIndexProblems(database *schemamodel.Database, dialect string) []Prob
 			continue
 		}
 		if !known {
-			if isMaterializedViewOwner(database, owner) {
-				// A materialized view's columns come from its query, which is
-				// opaque here, so only its existence is checkable.
+			if isViewOwner(database, owner, dialect) {
+				// A view's columns come from its query, which is opaque here,
+				// so only its existence is checkable.
 				continue
 			}
 			problems = append(problems, Problem{
@@ -317,11 +317,28 @@ func collectParentProblems(database *schemamodel.Database, dialect string) []Pro
 	return problems
 }
 
-// isMaterializedViewOwner reports whether the resolved owner names a declared
-// materialized view.
-func isMaterializedViewOwner(database *schemamodel.Database, owner string) bool {
-	return slices.ContainsFunc(database.MaterializedViews, func(view schemamodel.MaterializedView) bool {
+// isViewOwner reports whether the resolved owner names a declared
+// materialized view, or a plain view dialect's server indexes: one carrying
+// the attribute the dialect's descriptor names for it in
+// Statements.ViewIndexAttribute, as SQL Server indexes a view
+// created WITH SCHEMABINDING. Any other plain view is not an index owner, and
+// the index is reported as naming no table: measured on SQL Server 2025
+// (17.0.5065.9), an index on a view created without SCHEMABINDING answers Msg
+// 1939, and the other servers refuse an index on any view.
+func isViewOwner(database *schemamodel.Database, owner, dialect string) bool {
+	if slices.ContainsFunc(database.MaterializedViews, func(view schemamodel.MaterializedView) bool {
 		return view.Name == owner || view.StructName == owner
+	}) {
+		return true
+	}
+	described, found := platform.Lookup(dialect)
+	if !found || described.Statements.ViewIndexAttribute == "" {
+		return false
+	}
+	attribute := described.Statements.ViewIndexAttribute
+	return slices.ContainsFunc(database.Views, func(view schemamodel.View) bool {
+		return (view.Name == owner || view.StructName == owner) &&
+			slices.ContainsFunc(view.Attributes, func(held string) bool { return strings.EqualFold(held, attribute) })
 	})
 }
 

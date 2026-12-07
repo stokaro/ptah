@@ -497,9 +497,14 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	query := `
-		SELECT s.name, t.name, i.name, i.is_unique, i.is_primary_key, c.name, ic.is_included_column, ic.is_descending_key, COALESCE(i.filter_definition, '')
+		SELECT s.name, t.name, i.name, i.is_unique, i.is_primary_key, c.name, ic.is_included_column, ic.is_descending_key, COALESCE(i.filter_definition, ''),
+			CASE WHEN i.type = 1 THEN 1 ELSE 0 END
 		FROM sys.indexes AS i
-		JOIN sys.tables AS t ON t.object_id = i.object_id
+		-- An index of a view is read with the indexes of tables: SQL Server
+		-- indexes a view created WITH SCHEMABINDING, and sys.indexes reports
+		-- it under the view's object_id, measured on SQL Server 2025
+		-- (17.0.5065.9).
+		JOIN sys.objects AS t ON t.object_id = i.object_id AND t.type IN ('U', 'V')
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
 		JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 		JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
@@ -528,9 +533,9 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	for rows.Next() {
 		var (
 			schemaName, tableName, indexName, columnName, filter string
-			unique, primary, included, desc                      bool
+			unique, primary, included, desc, clustered           bool
 		)
-		if err := rows.Scan(&schemaName, &tableName, &indexName, &unique, &primary, &columnName, &included, &desc, &filter); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &indexName, &unique, &primary, &columnName, &included, &desc, &filter, &clustered); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -546,6 +551,11 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 				IsUnique:  unique,
 				IsPrimary: primary,
 				Condition: filter,
+				// The parser reads CREATE CLUSTERED INDEX as this type, and
+				// the renderer writes it back, so a read renders the index
+				// it read. A nonclustered index is the kind a plain CREATE
+				// INDEX makes, and carries none.
+				Method: map[bool]string{true: "CLUSTERED"}[clustered],
 			}
 			indexByKey[key] = index
 			order = append(order, key)

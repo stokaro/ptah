@@ -9,6 +9,7 @@
 package difftypes
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -1845,20 +1846,34 @@ func (d *SchemaDiff) SetIndexAdditions(changes IndexChanges) {
 	d.IndexesAdded = sortedIndexChanges(changes)
 }
 
-// sortedIndexChanges orders additions by the same key their references sort by,
-// so a plan lists them in one order whatever built them.
+// sortedIndexChanges orders additions by table, then a clustered index ahead
+// of the others of its table, then by name, so a plan lists them in one order
+// whatever built them. SQL Server indexes a view only once it has a unique
+// clustered index: measured on SQL Server 2025 (17.0.5065.9), a nonclustered
+// index on a view without one answers Msg 1940, so a view's clustered index
+// is created first whatever its name.
 func sortedIndexChanges(changes IndexChanges) IndexChanges {
 	if len(changes) == 0 {
 		return nil
 	}
 	sorted := slices.Clone(changes)
 	slices.SortFunc(sorted, func(a, b IndexChange) int {
-		if c := strings.Compare(a.TableName, b.TableName); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Index.Name, b.Index.Name)
+		return cmp.Or(
+			strings.Compare(a.TableName, b.TableName),
+			cmp.Compare(clusteredRank(a.Index), clusteredRank(b.Index)),
+			strings.Compare(a.Index.Name, b.Index.Name),
+		)
 	})
 	return sorted
+}
+
+// clusteredRank orders an index of the type T-SQL's CLUSTERED makes ahead of
+// every other index.
+func clusteredRank(index schemamodel.Index) int {
+	if strings.EqualFold(index.Type, "CLUSTERED") {
+		return 0
+	}
+	return 1
 }
 
 // SetIndexRemovals replaces the removed index references with a sorted copy.
@@ -3630,7 +3645,7 @@ func IndexDeclarationsOf(db *schemamodel.Database) IndexChanges {
 	if db == nil || len(db.Indexes) == 0 {
 		return nil
 	}
-	owners := schemamodel.ResolveIndexOwners(db.Indexes, db.Tables, db.MaterializedViews)
+	owners := db.IndexOwners()
 	declarations := make(IndexChanges, 0, len(db.Indexes))
 	for position, index := range db.Indexes {
 		declarations = append(declarations, IndexChange{Index: index.Clone(), TableName: owners[position]})

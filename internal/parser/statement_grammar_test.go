@@ -100,6 +100,10 @@ var statementGrammarRows = []struct {
 	{sql: "CREATE UNIQUE INDEX i ON t (a) STORING (b)", reads: []string{platform.CockroachDB}},
 	{sql: "CREATE NONCLUSTERED INDEX i ON t (a)", reads: []string{platform.SQLServer}},
 	{sql: "CREATE UNIQUE NONCLUSTERED INDEX i ON t (a)", reads: []string{platform.SQLServer}},
+	{sql: "CREATE CLUSTERED INDEX i ON t (a)", reads: []string{platform.SQLServer}},
+	{sql: "CREATE UNIQUE CLUSTERED INDEX i ON t (a)", reads: []string{platform.SQLServer}},
+	{sql: "CREATE VIEW v WITH SCHEMABINDING AS SELECT a FROM t", reads: []string{platform.SQLServer}},
+	{sql: "CREATE VIEW v WITH VIEW_METADATA, SCHEMABINDING AS SELECT a FROM t", reads: []string{platform.SQLServer}},
 }
 
 // TestParser_StatementGrammar_HappyPath holds each statement to the dialects whose

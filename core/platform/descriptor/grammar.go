@@ -480,6 +480,10 @@ type IndexGrammar struct {
 	// Nonclustered reports that NONCLUSTERED may stand before INDEX, as T-SQL
 	// writes the kind of index a plain CREATE INDEX makes.
 	Nonclustered bool `json:"nonclustered,omitempty"`
+	// Clustered reports that CLUSTERED may stand before INDEX, as T-SQL makes
+	// the index that orders a table's or a view's rows. The parser reads it as
+	// the index type CLUSTERED. Without it the word is refused there.
+	Clustered bool `json:"clustered,omitempty"`
 }
 
 const (
@@ -591,6 +595,13 @@ type StatementGrammar struct {
 	GrantTargetLists bool `json:"grant_target_lists,omitempty"`
 	// RoleIfNotExists reports that CREATE ROLE takes IF NOT EXISTS.
 	RoleIfNotExists bool `json:"role_if_not_exists,omitempty"`
+	// ViewAttributes are the words a CREATE VIEW may carry in a WITH clause
+	// before AS, upper case, as SQL Server writes SCHEMABINDING and
+	// VIEW_METADATA. The parser reads them into the view's attributes, upper
+	// case and in the order written, and refuses a word the list does not
+	// hold. Empty means the engine has no such clause, and WITH before AS is
+	// read as the PostgreSQL family's option list or refused.
+	ViewAttributes []string `json:"view_attributes,omitempty"`
 	// ViewIfNotExists reports that CREATE VIEW takes IF NOT EXISTS, which
 	// skips the statement where an object holds the name. Without it the
 	// guard is refused by name, as the server refuses it. OR REPLACE with IF

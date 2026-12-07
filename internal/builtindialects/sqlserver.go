@@ -248,6 +248,10 @@ END`,
 			GeneratedColumnTypesDerived: true,
 			// An index renamed only in case is rebuilt under the declared spelling.
 			RespelledIndexReplaced: true,
+			// Measured on SQL Server 2025 (17.0.5065.9): CREATE OR ALTER VIEW
+			// on a view with a unique clustered and a nonclustered index
+			// leaves sys.indexes with no row for the view.
+			ViewChangeDropsIndexes: true,
 			// sys.objects holds every one of these kinds in one namespace per
 			// schema. Measured on SQL Server 2022 and 2025: CREATE TABLE beside
 			// a view of that name fails with error 2714, and CREATE OR ALTER
@@ -318,13 +322,20 @@ END`,
 				// form an NVARCHAR default takes, measured on SQL Server 2025.
 				NationalStringDefaults: true,
 			},
-			Keys:       descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
-			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true},
+			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
+			// Measured on SQL Server 2025 (17.0.5065.9): CREATE UNIQUE
+			// CLUSTERED INDEX i ON dbo.v (a) indexes a view created WITH
+			// SCHEMABINDING, and sys.indexes reports CLUSTERED for it.
+			Indexes:    descriptor.IndexGrammar{DropNamesTable: true, Nonclustered: true, Clustered: true},
 			AlterTable: descriptor.AlterTableGrammar{AlterColumnDefinition: true},
 			// Measured on SQL Server 2025: after USE other, CREATE VIEW t
 			// creates the view in the database other, which the schema of the
 			// connection's database does not hold.
-			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true},
+			// SQL Server 2025 takes CREATE VIEW v WITH VIEW_METADATA,
+			// SCHEMABINDING AS ..., and sys.sql_modules keeps the words in
+			// the order written. ENCRYPTION, the third word T-SQL has there,
+			// hides the body every read compares, so it is refused.
+			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true, ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"}},
 			Forms:      sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:    descriptor.RoutineTransactSQL,
