@@ -1841,12 +1841,9 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 		return p.parseTransactSQLTrigger()
 	}
 
-	guarded := p.current.MatchIdentifierValue("IF")
-	if guarded {
-		if err := p.parseTriggerIfNotExists(); err != nil {
-			return nil, err
-		}
-		p.skipWhitespace()
+	guarded, err := p.parseCreateTriggerIfNotExists()
+	if err != nil {
+		return nil, err
 	}
 
 	nameParts, err := p.parseIdentifierParts("trigger name")
@@ -2051,19 +2048,26 @@ func (p *Parser) parseTriggerExecuteClause(trigger *ast.CreateTriggerNode) (ast.
 	return trigger.SetFunctionName(functionName).SetFunctionArguments(arguments).SetExternalFunction(), nil
 }
 
-func (p *Parser) parseTriggerIfNotExists() error {
-	if err := p.expect(lexer.TokenIdentifier, "IF"); err != nil {
-		return err
+// parseCreateTriggerIfNotExists reads the IF NOT EXISTS after CREATE TRIGGER
+// where the dialect's server takes it
+// ([descriptor.StatementGrammar.TriggerIfNotExists]) and refuses it by name
+// where the server refuses it. PostgreSQL 18.7 and CockroachDB 26.4.2 answer
+// a syntax error at NOT; SQLite 3.54.0, MySQL 26.10, MariaDB 12.3 and Oracle
+// 23.26.4 take the guard.
+// Without the refusal the guard is dropped, and a file the server refuses
+// passes the read and is applied. A trigger named if is read as a name.
+func (p *Parser) parseCreateTriggerIfNotExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") || !p.nextIsWord("NOT") {
+		return false, nil
+	}
+	if p.dialect != "" && !p.target.grammar.Statements.TriggerIfNotExists {
+		return false, ptaherr.At(p.current.Start, fmt.Errorf("CREATE TRIGGER IF NOT EXISTS: %s takes no IF NOT EXISTS on CREATE TRIGGER", p.dialect))
+	}
+	if _, err := p.parseOptionalIfNotExists(); err != nil {
+		return false, err
 	}
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "NOT"); err != nil {
-		return fmt.Errorf("expected NOT after IF: %w", err)
-	}
-	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "EXISTS"); err != nil {
-		return fmt.Errorf("expected EXISTS after IF NOT: %w", err)
-	}
-	return nil
+	return true, nil
 }
 
 func (p *Parser) parseTriggerTiming() (string, error) {

@@ -1205,9 +1205,12 @@ routines, and a plan refuses two of one name. The guards follow the server:
 
 - `CREATE OR REPLACE TRIGGER` replaces the trigger of its name on its own
   table, and is refused over one on another table.
-- `CREATE TRIGGER IF NOT EXISTS` is skipped over a trigger of its name. MySQL
-  skips it only over a trigger on its own table and refuses it over one on
-  another table with `ERROR 4100`, and so does the reader.
+- `CREATE TRIGGER IF NOT EXISTS` is read on SQLite, MySQL, MariaDB and
+  Oracle, and skipped over a trigger of its name. MySQL skips it only over a
+  trigger on its own table and refuses it over one on another table with
+  `ERROR 4100`, and so does the reader. PostgreSQL and CockroachDB refuse the
+  guard with a syntax error, and the reader refuses it on the PostgreSQL
+  family, YugabyteDB included.
 - MySQL compares two trigger names without case, so `H` is refused beside `h`.
   MariaDB started with `lower_case_table_names` 0 keeps them apart.
 

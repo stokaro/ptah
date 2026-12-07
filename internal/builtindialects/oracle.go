@@ -350,7 +350,7 @@ END;`,
 			// Oracle Free 23.26 takes CREATE VIEW IF NOT EXISTS, and skips it
 			// over a table or a sequence. Oracle 21 has no such guard; that
 			// line is best effort.
-			Statements: descriptor.StatementGrammar{UserTypes: true, SequenceNoCache: true, ViewIfNotExists: true},
+			Statements: descriptor.StatementGrammar{UserTypes: true, SequenceNoCache: true, ViewIfNotExists: true, TriggerIfNotExists: true},
 			// A routine is PL/SQL: the body follows IS or AS, and the
 			// semicolon after its END ends the statement.
 			Routines: descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},

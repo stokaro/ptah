@@ -602,6 +602,10 @@ type StatementGrammar struct {
 	// guard is refused by name, as the server refuses it. OR REPLACE with IF
 	// NOT EXISTS is refused either way.
 	ViewIfNotExists bool `json:"view_if_not_exists,omitempty"`
+	// TriggerIfNotExists reports that CREATE TRIGGER takes IF NOT EXISTS,
+	// which skips the statement where a trigger holds the name. Without it the
+	// guard is refused by name, as the server refuses it.
+	TriggerIfNotExists bool `json:"trigger_if_not_exists,omitempty"`
 	// EngineArguments reports that the ENGINE of a CREATE TABLE may take an
 	// argument list after its name, as ClickHouse's ReplacingMergeTree(ver)
 	// does. The engine is then read with its arguments, and an empty list as
