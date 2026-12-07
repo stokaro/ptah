@@ -60,7 +60,7 @@ func TestUnquotedName_FoldsAsOracleStores(t *testing.T) {
 		folded[written] = sqlident.UnquotedName("oracle", written)
 	}
 
-	c.Assert(len(measured), qt.Equals, 2882)
+	c.Assert(measured, qt.HasLen, 2882)
 	c.Assert(folded, qt.DeepEquals, measured)
 }
 
