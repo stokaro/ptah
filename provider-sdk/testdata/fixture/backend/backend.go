@@ -336,7 +336,10 @@ func renderColumn(column *protocol.Column) (string, error) {
 	}
 	kind := strings.ToUpper(column.GetType())
 	switch kind {
-	case "INTEGER", "TEXT", "REAL", "BLOB":
+	// DOUBLE is the float a host with no descriptor of the engine reads as 53
+	// bits, so a change of it to INTEGER cuts digits; the rounding fixture's
+	// table holds one.
+	case "INTEGER", "TEXT", "REAL", "BLOB", "DOUBLE":
 	default:
 		return "", fmt.Errorf("unsupported fixture column type")
 	}
