@@ -1775,7 +1775,12 @@ The role reader applies the same rule to roles and memberships. A role is the
 account `CREATE ROLE` makes: on MySQL an account on host `%` that cannot log
 in, and on MariaDB an account marked as a role, which has no host. A MySQL
 account on another host, such as `reader@localhost`, is not the role `reader`
-even when it cannot log in, and the reader does not describe it as a role.
+even when it cannot log in, and the reader does not describe it as a role. A
+MySQL role on another host is left out the same way, and `ptah schema inspect`
+says so: the document's header carries
+`ptah:not-described role reason=unsupported provenance=observed "reader@localhost"`,
+in the HCL and the SQL format alike. A plan from that document neither creates
+nor drops the role.
 
 Each end of a membership is named the way ``GRANT `r` TO `name` `` names it:
 the user alone for an account on host `%`, and `user@host` for any other host.

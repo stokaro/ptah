@@ -3,6 +3,7 @@ package mssql
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -337,6 +338,16 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				Name:    append(nameParts(node.Name), unquoteIdentifier(op.OldName)),
 				NewName: unquoteIdentifier(op.NewName),
 				Type:    sqlserverexec.RenameColumn,
+			}.Statement())
+		case *ast.RenameConstraintOperation:
+			// A constraint is an object of the table's schema, so its name is
+			// qualified by that schema alone. Measured on SQL Server 2025:
+			// EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk', N'OBJECT'
+			// renames a primary key and the index that backs it.
+			r.w.WriteLine(sqlserverexec.Rename{
+				Name:    append(schemaParts(node.Name), unquoteIdentifier(op.From)),
+				NewName: unquoteIdentifier(op.To),
+				Type:    sqlserverexec.RenameObject,
 			}.Statement())
 		case *ast.RenameTableOperation:
 			// OBJECT, because sp_rename without a type looks the name up as a
@@ -1610,6 +1621,13 @@ func nameParts(identifier string) []string {
 		parts[i] = unquoteIdentifier(part)
 	}
 	return parts
+}
+
+// schemaParts is the parts of a qualified table name before the table's own
+// name: its schema, or none for a name written without one.
+func schemaParts(identifier string) []string {
+	parts := nameParts(identifier)
+	return slices.Clone(parts[:max(len(parts)-1, 0)])
 }
 
 func escapeIdentifierList(identifiers []string) []string {

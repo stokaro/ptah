@@ -3,6 +3,8 @@ package entities
 import "time"
 
 //ptah:schema:table name="products"
+//ptah:schema:index table="products" name="idx_products_name" columns="name"
+//ptah:schema:index table="products" name="idx_products_status" columns="status"
 type Product struct {
 	//ptah:schema:field name="id" type="SERIAL" primary="true"
 	ID int64
@@ -29,7 +31,5 @@ type Product struct {
 	UpdatedAt time.Time
 }
 
-//ptah:schema:index table="products" name="idx_products_name" columns="name"
-//ptah:schema:index table="products" name="idx_products_status" columns="status"
 //ptah:schema:check_constraint table="products" name="chk_products_price_positive" condition="price > 0"
 //ptah:schema:check_constraint table="products" name="chk_products_stock_non_negative" condition="stock_quantity >= 0"

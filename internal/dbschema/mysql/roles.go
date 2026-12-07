@@ -37,27 +37,34 @@ import (
 // scoped by the connected schema the way a table read is. That is a property of
 // the object: a role is a server principal, and there is no per-database one to
 // read instead.
-func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
-	predicate, err := r.rolePredicate(ctx)
+//
+// elsewhere is each MySQL role on a host other than %, which a declaration
+// cannot name ([Reader.rolePredicate]). The caller records each as a role the
+// read does not describe, so an inspected schema says what it leaves out.
+func (r *Reader) readRoles(ctx context.Context) (roles []catalog.Role, elsewhere []mysqlgrants.Account, err error) {
+	predicate, hosted, err := r.rolePredicate(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT user
+		SELECT user, host
 		FROM mysql.user
 		WHERE `+predicate+`
 		  AND user NOT LIKE 'mysql.%'
-		ORDER BY user`)
+		ORDER BY user, host`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
-	var roles []catalog.Role
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
+		var name, host string
+		if err := rows.Scan(&name, &host); err != nil {
+			return nil, nil, err
+		}
+		if hosted && host != "%" {
+			elsewhere = append(elsewhere, mysqlgrants.Account{User: name, Host: host})
+			continue
 		}
 		// The configurable Role attributes are PostgreSQL ones, and CREATE ROLE
 		// here takes a name and nothing else, so LOGIN, SUPERUSER and the rest
@@ -83,12 +90,13 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return roles, nil
+	return roles, elsewhere, nil
 }
 
-// rolePredicate picks the discriminator this server actually has.
+// rolePredicate picks the discriminator this server actually has, and reports
+// whether a role on this server has a host.
 //
 // The two engines record the same fact differently, and asking the catalog
 // which columns exist is what this reader already does elsewhere rather than
@@ -103,26 +111,25 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 // A MySQL role is an account, and two roles can share a user name on two
 // hosts. A declaration names a role by its name, which is the role on host %
 // ([mysqlgrants.Options.RoleHost]), so a role on another host is a principal a
-// declaration cannot name, and the read leaves it out as it leaves out a
-// login. Read by its user alone, 'mdup'@'localhost' and 'mdup'@'%' were one
-// role, and the grants of the first were printed as grants to the second:
-// measured on MySQL 8.4.13 and 26.10.0, after `GRANT SELECT ON dup_probe.* TO
+// declaration cannot name, and the read leaves it out of the roles. Read by its
+// user alone, 'mdup'@'localhost' and 'mdup'@'%' would be one role, and the
+// grants of the first would be printed as grants to the second: measured on
+// MySQL 8.4.13 and 26.10.0, after `GRANT SELECT ON dup_probe.* TO
 // 'mdup'@'localhost'`, a session with 'mdup'@'%' active is refused the table
-// with Error 1142. A MariaDB role has no host, so the predicate needs none
-// there.
-func (r *Reader) rolePredicate(ctx context.Context) (string, error) {
+// with Error 1142. A MariaDB role has no host.
+func (r *Reader) rolePredicate(ctx context.Context) (predicate string, hosted bool, err error) {
 	var hasIsRole int
-	err := r.db.QueryRowContext(ctx, `
+	err = r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM information_schema.columns
 		WHERE table_schema = 'mysql' AND table_name = 'user' AND column_name = 'is_role'`).Scan(&hasIsRole)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if hasIsRole > 0 {
-		return "is_role = 'Y'", nil
+		return "is_role = 'Y'", false, nil
 	}
-	return "account_locked = 'Y' AND password_expired = 'Y' AND authentication_string = '' AND host = '%'", nil
+	return "account_locked = 'Y' AND password_expired = 'Y' AND authentication_string = ''", true, nil
 }
 
 // readGrants reports the direct privileges held by grantees a declaration can
@@ -293,7 +300,7 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 		schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role))
 		return nil
 	}
-	roles, err := r.readRoles(ctx)
+	roles, elsewhere, err := r.readRoles(ctx)
 	if err != nil {
 		if !isRoleReadDenied(err) {
 			return fmt.Errorf("failed to read roles: %w", err)
@@ -306,6 +313,16 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	names := &mysqlgrants.Names{MariaDB: account.mariaDB}
 	for _, role := range roles {
 		names.Name(mysqlgrants.Account{User: role.Name, Host: mysqlgrants.Options{MariaDB: account.mariaDB}.RoleHost()})
+	}
+	// A role on another host is a role all the same, so it is named before any
+	// login, and a role whose own name reads as it collides with it. The
+	// description leaves it out and says so, under the name a grant to it
+	// reads as: without the record, `schema inspect` drops 'r'@'localhost'
+	// with no word, and a database built from the file has no such role.
+	for _, account := range elsewhere {
+		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
+			Kind: coverage.Role, Name: names.Name(account), Reason: coverage.Unsupported, Provenance: coverage.Observed,
+		})
 	}
 
 	source, err := r.grantSourceOf(ctx, account)

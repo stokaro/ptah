@@ -54,7 +54,7 @@ func inheritingPrivileges(next dbtest.QueryHandler) dbtest.QueryHandler {
 			Rows:    [][]driver.Value{{"parent", "", "member", "", int64(0)}},
 		}},
 		{marker: "FROM mysql.procs_priv", result: dbtest.QueryResult{Columns: []string{"User", "Host", "Routine_name", "Routine_type", "Proc_priv"}}},
-		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user"}, Rows: [][]driver.Value{{"member"}, {"parent"}}}},
+		{marker: "FROM mysql.user", result: dbtest.QueryResult{Columns: []string{"user", "host"}, Rows: [][]driver.Value{{"member", ""}, {"parent", ""}}}},
 	}
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		for _, answer := range answers {

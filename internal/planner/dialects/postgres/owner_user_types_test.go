@@ -100,7 +100,7 @@ func TestPlanner_PlansOwnerTypes(t *testing.T) {
 					{Name: "email_check", Expression: "a"}, {Name: "email_check1", Expression: "b"}}},
 				After:   &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Check: "VALUE <> ''", Comment: "mail"},
 				Differs: []string{pgtype.DiffCheck, pgtype.DiffDefault, pgtype.DiffNotNull}})},
-			want: "ALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check\";\nALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check1\";\nALTER DOMAIN \"app\".\"email\" ADD CONSTRAINT \"ptah_check\" CHECK (VALUE <> '');\nALTER DOMAIN \"app\".\"email\" SET DEFAULT 'it''s';\nALTER DOMAIN \"app\".\"email\" SET NOT NULL;\n",
+			want: "ALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check\";\nALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check1\";\nALTER DOMAIN \"app\".\"email\" ADD CONSTRAINT \"email_check\" CHECK (VALUE <> '');\nALTER DOMAIN \"app\".\"email\" SET DEFAULT 'it''s';\nALTER DOMAIN \"app\".\"email\" SET NOT NULL;\n",
 		},
 		{
 			name: "a composite type changed in place",

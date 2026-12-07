@@ -3,6 +3,9 @@ package entities
 import "time"
 
 //ptah:schema:table name="users"
+//ptah:schema:index table="users" name="idx_users_status" columns="status"
+//ptah:schema:index table="users" name="idx_users_name_email" columns="name,email"
+//ptah:schema:index table="users" name="idx_users_description" columns="description"
 type User struct {
 	//ptah:schema:field name="id" type="SERIAL" primary="true"
 	ID int64
@@ -29,7 +32,4 @@ type User struct {
 	UpdatedAt time.Time
 }
 
-//ptah:schema:index table="users" name="idx_users_status" columns="status"
-//ptah:schema:index table="users" name="idx_users_name_email" columns="name,email"
-//ptah:schema:index table="users" name="idx_users_description" columns="description"
 //ptah:schema:check_constraint table="users" name="chk_users_age_positive" condition="user_age >= 0 AND user_age <= 150"

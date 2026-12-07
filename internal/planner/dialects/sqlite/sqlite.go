@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/planner/sqliterebuild"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqliteforeignkeys"
+	"ptah.run/internal/tableref"
 )
 
 const DialectName = platform.SQLite
@@ -132,7 +133,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, modifiedTables...)
 	result = append(result, p.addViews(diff, semantics)...)
 	result = append(result, p.modifyViews(diff, semantics)...)
-	result = append(result, p.addTriggers(diff, rebuilds, semantics)...)
+	addedTriggers, movedTriggers := p.addTriggers(diff, rebuilds, semantics)
+	result = append(result, addedTriggers...)
 	result = append(result, p.modifyTriggers(diff, rebuilds, semantics)...)
 	addedIndexes, err := p.addIndexes(diff, rebuilds)
 	if err != nil {
@@ -141,6 +143,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, addedIndexes...)
 	result = append(result, p.removeIndexes(diff, rebuilds)...)
 	result = append(result, p.removeTriggers(diff)...)
+	result = append(result, movedTriggers...)
 	result = append(result, p.removeViews(diff)...)
 	result = append(result, p.removeTables(diff)...)
 	result = withRebuildForeignKeySession(result, rebuilds)
@@ -1224,12 +1227,19 @@ func (p *Planner) removeViews(diff *difftypes.SchemaDiff) []ast.Node {
 	return result
 }
 
+// addTriggers renders the triggers the diff adds, as added: those whose name
+// no removed trigger holds, and moved: those whose name a removed trigger
+// frees. SQLite keeps one trigger namespace per schema, so a
+// trigger that moves to another table under its name has to be created after
+// the old one is dropped. Measured on sqlite3 3.54.0: CREATE TRIGGER g ... ON
+// u while a trigger g is on t answers `trigger g already exists`, so a plan
+// that writes the create first fails on every apply (stokaro/ptah#7183).
 func (p *Planner) addTriggers(
 	diff *difftypes.SchemaDiff,
 	rebuilds tableRebuilds,
 	semantics identifier.Semantics,
-) []ast.Node {
-	var result []ast.Node
+) (added, moved []ast.Node) {
+	freed := freedTriggerNames(diff, semantics)
 	for _, ref := range diff.TriggersAdded {
 		// A rebuilt table recreates every desired trigger already; CREATE
 		// TRIGGER carries no IF NOT EXISTS here, so a second copy would fail.
@@ -1237,11 +1247,15 @@ func (p *Planner) addTriggers(
 			continue
 		}
 		// The definition travels WITH the entry (stokaro/ptah#2315).
-		if ref.Desired.Name != "" {
-			result = append(result, modelast.FromTrigger(ref.Desired))
+		switch {
+		case ref.Desired.Name == "":
+		case freed[triggerNameKey(ref.TriggerName, ref.TableName, semantics)]:
+			moved = append(moved, modelast.FromTrigger(ref.Desired))
+		default:
+			added = append(added, modelast.FromTrigger(ref.Desired))
 		}
 	}
-	return result
+	return added, moved
 }
 
 func (p *Planner) modifyTriggers(
@@ -1259,6 +1273,25 @@ func (p *Planner) modifyTriggers(
 		}
 	}
 	return result
+}
+
+// freedTriggerNames is the set of trigger names the diff's removals free, keyed
+// by [triggerNameKey].
+func freedTriggerNames(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[string]bool {
+	freed := make(map[string]bool, len(diff.TriggersRemoved))
+	for _, ref := range diff.TriggersRemoved {
+		freed[triggerNameKey(ref.TriggerName, ref.TableName, semantics)] = true
+	}
+	return freed
+}
+
+// triggerNameKey is the key of the trigger name on table, in the schema of
+// its table, compared as SQLite compares names: in either ASCII letter case.
+func triggerNameKey(name, table string, semantics identifier.Semantics) string {
+	if ref, ok := tableref.Parse(table); ok && ref.Qualified {
+		name = ref.Schema + "." + name
+	}
+	return semantics.QualifiedTableIdentityKey(name)
 }
 
 func (p *Planner) removeTriggers(diff *difftypes.SchemaDiff) []ast.Node {
