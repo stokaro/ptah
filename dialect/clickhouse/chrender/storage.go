@@ -60,7 +60,7 @@ func renderStorage(ctx renderer.ExtensionContext, op *chast.AlterStorage) ([]str
 		return nil, err
 	}
 	changed := chsql.Changed(op.Change.Before, after)
-	if err := refuseStorageNot(ctx.Parent.Name, op, after, changed); err != nil {
+	if err := refuseStorageNot(ctx.Capabilities, ctx.Parent.Name, op, after, changed); err != nil {
 		return nil, err
 	}
 	if err := refuseStorageNullSafe(ctx.Capabilities, ctx.Parent.Name, op, after, changed); err != nil {
@@ -117,18 +117,24 @@ func renderStorage(ctx renderer.ExtensionContext, op *chast.AlterStorage) ([]str
 // engine, PARTITION BY and PRIMARY KEY too, although validation refuses a
 // change to those three before rendering, so the set read is the set
 // [chsql.Changed] reports.
-func refuseStorageNot(table string, op *chast.AlterStorage, after *chschema.ObservedTable, changed []chsql.Clause) error {
+func refuseStorageNot(
+	caps capability.Capabilities,
+	table string,
+	op *chast.AlterStorage,
+	after *chschema.ObservedTable,
+	changed []chsql.Clause,
+) error {
 	text := map[chsql.Clause]string{
 		chsql.Engine: after.Engine, chsql.PartitionBy: after.PartitionBy, chsql.PrimaryKey: after.PrimaryKey,
 		chsql.OrderBy: after.OrderBy, chsql.SampleBy: after.SampleBy, chsql.TTL: after.TTL,
 	}
 	for _, clause := range changed {
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s of table %q", clause, table), text[clause]); err != nil {
+		if err := chkey.RefuseQuotedNot(caps, fmt.Sprintf("the %s of table %q", clause, table), text[clause]); err != nil {
 			return err
 		}
 	}
 	for _, column := range op.Columns {
-		if err := chkey.RefuseQuotedNot(fmt.Sprintf("the %s expression of column %q", column.Value, column.Name), column.Expression); err != nil {
+		if err := chkey.RefuseQuotedNot(caps, fmt.Sprintf("the %s expression of column %q", column.Value, column.Name), column.Expression); err != nil {
 			return err
 		}
 	}

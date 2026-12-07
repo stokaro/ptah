@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 )
 
@@ -25,8 +26,8 @@ import (
 // its own text, so CREATE ROW POLICY fails with code 62. `not` + 1 reads back as NOT 1, another expression, in
 // ORDER BY, in a DEFAULT and in a view body, which is what a view that
 // aliases a column as not and then names the alias stores. ClickHouse 26.11
-// keeps the quotes and reads every one of these back, but a renderer does not
-// know the release it writes for. Other words the server reads as operators,
+// keeps the quotes and reads every one of these back, which is what
+// [capability.StoredQuotedNot] records. Other words the server reads as operators,
 // such as and, or, in and like, read back on every release measured.
 func QuotedNot(expression string) (string, bool) {
 	tokens := significantTokens(expression)
@@ -45,15 +46,22 @@ func QuotedNot(expression string) (string, bool) {
 }
 
 // RefuseQuotedNot refuses expression, the text written in subject, such as
-// "the ORDER BY of table events", when it names not; see [QuotedNot]. The
-// error wraps [ptaherr.ErrUnsupportedFeature] and names the name as it is
-// written.
-func RefuseQuotedNot(subject, expression string) error {
+// "the ORDER BY of table events", when it names not ([QuotedNot]) and caps
+// lack [capability.StoredQuotedNot]. The error wraps
+// [ptaherr.ErrUnsupportedFeature], names the name as it is written, and says
+// what to do on a newer and on an older server. It answers nil where caps
+// hold the key or the expression names no such name.
+func RefuseQuotedNot(caps capability.Capabilities, subject, expression string) error {
+	if caps.Has(capability.StoredQuotedNot) {
+		return nil
+	}
 	name, found := QuotedNot(expression)
 	if !found {
 		return nil
 	}
 	return fmt.Errorf("%w: ClickHouse: %s names %s; releases before 26.11 store that name as the bare word not, "+
-		"the NOT operator, so the statement or every later read of the schema fails, or the definition means another expression; "+
-		"rename it", ptaherr.ErrUnsupportedFeature, subject, name)
+		"the NOT operator, so the statement or every later read of the schema fails, or the definition means another expression. "+
+		"This run plans for a release before 26.11: for a server on 26.11 or newer, name its version with "+
+		"--server-version or plan against the server itself; on an older server, rename it",
+		ptaherr.ErrUnsupportedFeature, subject, name)
 }

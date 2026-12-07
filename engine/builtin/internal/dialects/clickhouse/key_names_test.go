@@ -7,7 +7,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 )
 
 // A table without ORDER BY takes its sorting key from its primary-key columns,
@@ -403,4 +405,51 @@ func nestedNullTable(orderBy string) *ast.CreateTableNode {
 	tbl.SetOption("ENGINE", "MergeTree")
 	tbl.SetOption("ORDER_BY", orderBy)
 	return tbl
+}
+
+// A target that keeps a quoted not quoted, as ClickHouse 26.11 does
+// (capability.StoredQuotedNot), takes every expression the refusals above
+// stop: each renders with the name as written. The same nodes are refused
+// under ClickHouse2510, so the key, not the node, decides.
+func TestRender_AQuotedNotRendersWhereTheTargetKeepsIt(t *testing.T) {
+	sorted := ast.NewCreateTable("t").
+		AddColumn(ast.NewColumn("id", "BIGINT").SetPrimary()).
+		AddColumn(ast.NewColumn("not", "BIGINT").SetNotNull())
+	sorted.SetOption("ENGINE", "MergeTree")
+	sorted.SetOption("ORDER_BY", "(id, `not`)")
+
+	checked := ast.NewCreateTable("t").AddColumn(ast.NewColumn("id", "BIGINT").SetPrimary()).AddColumn(ast.NewColumn("not", "BIGINT").SetNotNull())
+	checked.SetOption("ENGINE", "MergeTree")
+	checked.AddConstraint(&ast.ConstraintNode{Type: ast.CheckConstraint, Name: "c", Expression: "`not` > 0"})
+
+	for _, test := range []struct {
+		name string
+		node ast.Node
+		want string
+	}{
+		{
+			name: "an ORDER BY tuple",
+			node: sorted,
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `not` Int64\n) ENGINE = MergeTree ORDER BY (id, `not`);\n\n",
+		},
+		{
+			name: "a CHECK",
+			node: checked,
+			want: "CREATE TABLE `t` (\n  `id` Int64,\n  `not` Int64,\n  CONSTRAINT `c` CHECK (`not` > 0)\n) ENGINE = MergeTree ORDER BY (`id`);\n\n",
+		},
+		{
+			name: "a view body",
+			node: ast.NewCreateView("v").SetBody("SELECT `not` FROM t"),
+			want: "CREATE VIEW `v` AS\nSELECT `not` FROM t\n;\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := clickhouse.NewWithCapabilities(capability.ClickHouse2611()).Render(test.node)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
+			_, refused := clickhouse.NewWithCapabilities(capability.ClickHouse2510()).Render(test.node)
+			c.Assert(refused, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		})
+	}
 }

@@ -174,6 +174,21 @@ func TestRenderModifyColumn_AColumnNamedNotIsRefused(t *testing.T) {
 	}
 }
 
+// On a target that keeps a quoted not quoted, as 26.11 does, a column named
+// not is made NOT NULL like any other: measured on 26.11.9, the UPDATE fills
+// its NULL rows with the default and the MODIFY COLUMN follows.
+func TestRenderModifyColumn_AColumnNamedNotIsMadeNotNullWhereTheTargetKeepsIt(t *testing.T) {
+	c := qt.New(t)
+
+	got, err := clickhouse.NewWithCapabilities(capability.ClickHouse2611()).Render(
+		modifyColumn(ast.NewColumn("not", "INTEGER").SetNotNull().SetDefault("7"), true),
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.Equals, "ALTER TABLE `asn` UPDATE `not` = '7' WHERE `not` IS NULL SETTINGS mutations_sync = 2;\n"+
+		"ALTER TABLE `asn` MODIFY COLUMN `not` Int32 DEFAULT '7';\n")
+}
+
 // A column named not that keeps its nullability is changed like any other,
 // since no mutation names it.
 func TestRenderModifyColumn_AColumnNamedNotThatStaysNullable(t *testing.T) {
