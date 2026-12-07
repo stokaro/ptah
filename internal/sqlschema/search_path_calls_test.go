@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -179,6 +180,87 @@ func TestRead_SearchPath_CallsAndCasts_KeepsNamesTheFileDoesNotDeclare(t *testin
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// shadowingDeclaration declares lower(text) in app after the path, under the
+// name of a function pg_catalog holds.
+const shadowingDeclaration = "SET search_path TO app;\n" +
+	"CREATE FUNCTION lower(s text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'mine' $$;\n"
+
+// TestRead_SearchPath_ABuiltInName_HappyPath reads a document that declares a
+// function in the path's schema under a built-in function's name and calls
+// it with its schema written, or not at all, as the document that writes
+// every name with its schema.
+func TestRead_SearchPath_ABuiltInName_HappyPath(t *testing.T) {
+	rows := []struct {
+		name      string
+		document  string
+		qualified string
+	}{
+		{
+			name:      "no call",
+			document:  shadowingDeclaration + "CREATE TABLE t (id int PRIMARY KEY, s text);\n",
+			qualified: "CREATE FUNCTION app.lower(s text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'mine' $$;\nCREATE TABLE app.t (id int PRIMARY KEY, s text);\n",
+		},
+		{
+			name:     "calls written with a schema",
+			document: shadowingDeclaration + "CREATE TABLE t (id int PRIMARY KEY, s text DEFAULT app.lower('X'), u text DEFAULT pg_catalog.lower('X'));\n",
+			qualified: "CREATE FUNCTION app.lower(s text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'mine' $$;\n" +
+				"CREATE TABLE app.t (id int PRIMARY KEY, s text DEFAULT app.lower('X'), u text DEFAULT pg_catalog.lower('X'));\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, err := sqlschema.Read([]byte(row.qualified), platform.Postgres)
+			c.Assert(err, qt.IsNil)
+
+			got, _, err := sqlschema.Read([]byte(row.document), platform.Postgres)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// TestRead_SearchPath_ABuiltInName_FailurePath pins the refusal of a call by
+// one part, after the path, of a function the document declares in the
+// path's schema under the name of a function pg_catalog holds, wherever the
+// call stands. Measured on PostgreSQL 19 with psql: after `SET search_path TO
+// app`, with app.lower(text) and app.lower(integer) declared, a default
+// lower('X'::text) keeps pg_catalog.lower and a default lower(1) keeps
+// app.lower(1), so neither spelling is right for every call.
+func TestRead_SearchPath_ABuiltInName_FailurePath(t *testing.T) {
+	const refusal = `.*lower is called by one name part after the search path selected app, where the file declares a function of ` +
+		`that name, and pg_catalog holds one too; the server searches pg_catalog first, and the types of the call's ` +
+		`arguments decide which one binds, which the reader does not follow; write app.lower or pg_catalog.lower`
+	rows := []struct {
+		name, dialect, document string
+	}{
+		{name: "a default", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE TABLE t (id int, s text DEFAULT lower('X'::text));\n"},
+		{name: "a check", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE TABLE t (s text CHECK (lower(s) = s));\n"},
+		{name: "an index", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE TABLE t (s text);\nCREATE INDEX t_s ON t (lower(s));\n"},
+		{name: "an index condition", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE TABLE t (s text);\nCREATE INDEX t_s ON t (s) WHERE lower(s) <> '';\n"},
+		{name: "a generated column", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE TABLE t (s text, g text GENERATED ALWAYS AS (lower(s)) STORED);\n"},
+		{name: "a view", dialect: platform.Postgres, document: shadowingDeclaration + "CREATE VIEW v AS SELECT lower('X') AS x;\n"},
+		{name: "another argument type", dialect: platform.Postgres, document: "SET search_path TO app;\n" +
+			"CREATE FUNCTION lower(i int) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'int' $$;\nCREATE TABLE t (n int, s text DEFAULT lower(n));\n"},
+		{name: "declared with its schema before the path", dialect: platform.Postgres, document: "CREATE FUNCTION app.lower(s text) RETURNS text LANGUAGE sql " +
+			"IMMUTABLE AS $$ SELECT 'mine' $$;\nSET search_path TO app;\nCREATE TABLE t (s text DEFAULT lower('X'));\n"},
+		{name: "YugabyteDB", dialect: platform.YugabyteDB, document: shadowingDeclaration + "CREATE TABLE t (id int, s text DEFAULT lower('X'::text));\n"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, statements, err := sqlschema.Read([]byte(row.document), row.dialect)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, refusal)
+			c.Assert(got.Tables, qt.HasLen, 0)
+			c.Assert(statements, qt.IsNil)
 		})
 	}
 }

@@ -792,10 +792,11 @@ reader follows the path for these names of one part:
   PostgreSQL binds both when it creates the object that names them:
   `DEFAULT 'x'::mood` after `SET search_path TO app` is read as
   `DEFAULT 'x'::app.mood`. A built-in function or type, and any name the file
-  does not declare in that schema, stays as written. A function the file
-  declares with a built-in function's name and argument types is read with
-  the path's schema, where PostgreSQL binds the built-in
-  (stokaro/ptah#7165).
+  does not declare in that schema, stays as written. A call by one part of a
+  function the file declares there under the name of a function `pg_catalog`
+  holds, such as `lower`, is refused: PostgreSQL searches `pg_catalog` first,
+  and the types of the call's arguments decide which function binds. Write
+  `app.lower(...)` or `pg_catalog.lower(...)`.
 
 On PostgreSQL and YugabyteDB, a `LANGUAGE sql` function or procedure body
 that reads or writes a relation of one name part after a path that names a

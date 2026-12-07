@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -175,7 +176,10 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
 		return body, nil
 	}
-	body = p.expressionOnPath(body)
+	body, err := p.expressionOnPath(body)
+	if err != nil {
+		return "", ptaherr.At(start, err)
+	}
 	onPath := func(name string) bool { return !strings.HasPrefix(strings.ToLower(name), "pg_") }
 	if !slices.ContainsFunc(sqlqualifier.BareRelations(body, p.dialect), onPath) {
 		return body, nil
@@ -242,9 +246,21 @@ func (p *Parser) pathName(written string) string {
 // pg_catalog in both sessions, and nothing in the text tells a function the
 // document does not declare from a built-in one. A type name that is a
 // built-in type's stays as written too, because pg_catalog comes first on the
-// path. A function the document declares with a built-in function's name and
-// argument types is qualified, where the server binds the built-in; telling
-// them apart needs pg_catalog's signatures (stokaro/ptah#7165).
+// path.
+//
+// A call of a function the document declares in the schema under the name of
+// a function pg_catalog holds is refused, whatever arguments either takes.
+// pg_catalog comes first on a path that does not name it, so of two functions
+// with the same argument types the built-in binds; of two with different
+// ones, the types of the call's arguments decide, and the reader does not know
+// them. Neither the call as written nor the call qualified gives what the
+// server binds for every call.
+//
+// Measured on PostgreSQL 19 with psql: after `SET search_path TO app`, with
+// app.lower(text) and app.lower(integer) declared, a default lower('X'::text)
+// and a default lower('X') keep pg_catalog.lower, and a default lower(1)
+// keeps app.lower(1). After `SET search_path TO app, pg_catalog`, both keep
+// app.lower.
 //
 // Measured on PostgreSQL 19 with psql, and with SHOW CREATE TABLE on
 // CockroachDB v26.4.2 and pg_get_expr on YugabyteDB 2026.1.2.0: after `SET
@@ -252,28 +268,45 @@ func (p *Parser) pathName(written string) string {
 // `f(1)`, a check, an index and a view that call f keep app.mood and app.f.
 // Created as written in a session with the default path, the column type
 // fails with 42704 and the default with 42883.
-func (p *Parser) expressionOnPath(expression string) string {
+func (p *Parser) expressionOnPath(expression string) (string, error) {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath || p.usedDatabase == "" || len(p.pathObjects) == 0 {
-		return expression
+		return expression, nil
 	}
 	schema := p.pathName(p.usedDatabase)
+	shadowed := ""
 	declared := func(kind string) func(string) bool {
 		return func(written string) bool {
 			if kind == pathType && schemaprep.NamesBuiltInType(p.dialect, written) {
 				return false
 			}
-			return p.pathObjects[pathObject{kind, schema, p.pathName(written)}]
+			name := p.pathName(written)
+			if !p.pathObjects[pathObject{kind, schema, name}] {
+				return false
+			}
+			if kind == pathFunction && schemaprep.NamesBuiltInFunction(p.dialect, name) {
+				shadowed = cmp.Or(shadowed, written)
+				return false
+			}
+			return true
 		}
 	}
-	return sqlqualifier.QualifiedPathNames(expression, p.dialect, p.usedDatabase, declared(pathFunction), declared(pathType))
+	qualified := sqlqualifier.QualifiedPathNames(expression, p.dialect, p.usedDatabase, declared(pathFunction), declared(pathType))
+	if shadowed != "" {
+		return "", fmt.Errorf("%w: %s is called by one name part after the search path selected %s, where the file declares a "+
+			"function of that name, and pg_catalog holds one too; the server searches pg_catalog first, and the types of "+
+			"the call's arguments decide which one binds, which the reader does not follow; write %s.%s or pg_catalog.%s",
+			ptaherr.ErrUnsupportedFeature, shadowed, p.usedDatabase, p.usedDatabase, shadowed, shadowed)
+	}
+	return qualified, nil
 }
 
 // columnTypeOnPath is a column's type as [Parser.expressionOnPath] reads a
 // cast to it: an enum the document declared in the schema a SET search_path
 // selected, named by one part, is written with that schema.
-func (p *Parser) columnTypeOnPath(columnType string) string {
+func (p *Parser) columnTypeOnPath(columnType string) (string, error) {
 	const cast = "NULL::"
-	return strings.TrimPrefix(p.expressionOnPath(cast+columnType), cast)
+	qualified, err := p.expressionOnPath(cast + columnType)
+	return strings.TrimPrefix(qualified, cast), err
 }
 
 // parseCheckExpressionOnPath is [Parser.parseCheckExpression] with the calls
@@ -281,7 +314,10 @@ func (p *Parser) columnTypeOnPath(columnType string) string {
 // [Parser.expressionOnPath].
 func (p *Parser) parseCheckExpressionOnPath() (string, error) {
 	expression, err := p.parseCheckExpression()
-	return p.expressionOnPath(expression), err
+	if err != nil {
+		return expression, err
+	}
+	return p.expressionOnPath(expression)
 }
 
 // routineBodyOnPath is the body of a routine on an engine whose routines

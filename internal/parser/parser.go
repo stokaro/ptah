@@ -1944,7 +1944,11 @@ func (p *Parser) parseTriggerExecuteClause(trigger *ast.CreateTriggerNode) (ast.
 	if err != nil {
 		return nil, err
 	}
-	functionName = strings.TrimSuffix(p.expressionOnPath(functionName+"()"), "()")
+	called, err := p.expressionOnPath(functionName + "()")
+	if err != nil {
+		return nil, ptaherr.At(p.current.Start, err)
+	}
+	functionName = strings.TrimSuffix(called, "()")
 	p.skipWhitespace()
 	if !p.current.MatchOperatorValue("(") {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected '(' after trigger function name"))
@@ -3151,7 +3155,11 @@ func (p *Parser) handleAs(column *ast.ColumnNode) error {
 		generatedKind = "VIRTUAL"
 	}
 
-	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
+	generated, err := p.expressionOnPath(expr.String())
+	if err != nil {
+		return ptaherr.At(p.current.Start, err)
+	}
+	column.SetGenerated(generated, generatedKind)
 	return nil
 }
 
@@ -3226,7 +3234,11 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 		}
 	}
 
-	column.SetGenerated(p.expressionOnPath(expr.String()), generatedKind)
+	generated, err := p.expressionOnPath(expr.String())
+	if err != nil {
+		return ptaherr.At(p.current.Start, err)
+	}
+	column.SetGenerated(generated, generatedKind)
 
 	return nil
 }
@@ -3852,7 +3864,9 @@ func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, colu
 	if err != nil {
 		return nil, fmt.Errorf("expected column type: %w", err)
 	}
-	columnType = p.columnTypeOnPath(columnType)
+	if columnType, err = p.columnTypeOnPath(columnType); err != nil {
+		return nil, ptaherr.At(p.current.Start, err)
+	}
 
 	column := ast.NewColumn(columnName, columnType)
 	// Added before its constraints are read, so the table body records the
@@ -4582,8 +4596,12 @@ func (p *Parser) parseDefaultValue() (*ast.DefaultValue, error) {
 	if err != nil || value == nil {
 		return value, err
 	}
-	value.Expression = p.expressionOnPath(p.sequencesOnPath(value.Expression))
-	value.Value = p.expressionOnPath(value.Value)
+	if value.Expression, err = p.expressionOnPath(p.sequencesOnPath(value.Expression)); err != nil {
+		return nil, ptaherr.At(p.current.Start, err)
+	}
+	if value.Value, err = p.expressionOnPath(value.Value); err != nil {
+		return nil, ptaherr.At(p.current.Start, err)
+	}
 	return value, nil
 }
 
@@ -8521,6 +8539,23 @@ func (p *Parser) parseCreateIndex() (*ast.IndexNode, error) {
 // without a MySQL-family FULLTEXT or SPATIAL prefix.
 const regularIndexType = ""
 
+// indexExpressionsOnPath reads each key expression of an index, in place, and
+// its condition along the search path; see [Parser.expressionOnPath].
+func (p *Parser) indexExpressionsOnPath(columns []string, condition string) (string, error) {
+	for i := range columns {
+		column, err := p.expressionOnPath(columns[i])
+		if err != nil {
+			return "", ptaherr.At(p.current.Start, err)
+		}
+		columns[i] = column
+	}
+	condition, err := p.expressionOnPath(condition)
+	if err != nil {
+		return "", ptaherr.At(p.current.Start, err)
+	}
+	return condition, nil
+}
+
 func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode, error) {
 	p.skipWhitespace()
 	concurrently := false
@@ -8616,15 +8651,15 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		}
 	}
 
-	for i := range columns {
-		columns[i] = p.expressionOnPath(columns[i])
+	if condition, err = p.indexExpressionsOnPath(columns, condition); err != nil {
+		return nil, err
 	}
 	index := ast.NewIndex(indexName, tableName, columns...)
 	index.Type = indexType
 	index.IncludeColumns = includeColumns
 	index.NullsDistinct = nullsDistinct
 	index.StorageParams = storageParams
-	index.Condition = p.expressionOnPath(condition)
+	index.Condition = condition
 	index.Concurrently = concurrently
 	index.IfNotExists = ifNotExists
 	index.Only = only
