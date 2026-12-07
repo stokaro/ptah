@@ -370,8 +370,9 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | Category | Rules | What it covers |
 | --- | --- | --- |
 | `capability` | 4 | the target server version lacks a capability the statement needs |
+| `complexity` | 4 | a routine body measures above a limit the project configured: its control flow, nesting, statements or parameters |
 | `correctness` | 3 | the statement is wrong as written: malformed, naming a column the schema does not declare, or declaring a property its body breaks |
-| `coverage` | 6 | something the linter did not read, so a clean result does not mean it was checked |
+| `coverage` | 7 | something the linter did not read, so a clean result does not mean it was checked |
 | `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
 | `design` | 3 | a schema choice that applies cleanly and costs later, in row padding, table bloat or rows with no key to address them by; silencing it hides advice, never a statement that fails or blocks |
@@ -390,7 +391,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-121 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+126 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -402,8 +403,13 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
+| `complexity/control-flow` | a routine's IF, ELSIF, CASE WHEN, loop and exception handler conditions open more paths than the configured limit, and the routine is new or more complex than before | both | — |
+| `complexity/nesting-depth` | a routine nests branches, loops and exception handlers deeper than the configured limit, and the routine is new or more deeply nested than before | both | — |
+| `complexity/parameter-count` | a routine declares more parameters than the configured limit, and the routine is new or declares more than before | both | — |
+| `complexity/statement-count` | a routine body holds more statements than the configured limit, and the routine is new or longer than before | both | — |
 | `correctness/immutable-calls-volatile` | a routine declared immutable calls something whose result changes between two calls with the same arguments | both | — |
 | `coverage/routine-body` | the migration defines a routine whose body is not analyzed, so a clean result says nothing about what the body does | both | — |
+| `coverage/unmeasured-routine` | a routine body the complexity limits could not measure, such as one in a language Ptah does not split or one holding a statement it could not split | both | — |
 | `coverage/unparsed-statement` | the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it | both | — |
 | `data-dependent/add-not-null-column` | adding a NOT NULL column without a default fails or blocks on a populated table | both | `MF103` |
 | `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
@@ -640,8 +646,13 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 
 | Rule | On YDB | What it rests on |
 | --- | --- | --- |
+| `complexity/control-flow` | no such statement in YQL | YQL stores no routine |
+| `complexity/nesting-depth` | no such statement in YQL | YQL stores no routine |
+| `complexity/parameter-count` | no such statement in YQL | YQL stores no routine |
+| `complexity/statement-count` | no such statement in YQL | YQL stores no routine |
 | `correctness/immutable-calls-volatile` | no such statement in YQL | YQL stores no routine |
 | `coverage/routine-body` | no such statement in YQL | YQL stores no routine |
+| `coverage/unmeasured-routine` | no such statement in YQL | YQL stores no routine |
 | `coverage/unparsed-statement` | read by the provider | the rule is about Ptah's SQL parser, and YQL is read by its provider |
 | `data-dependent/add-not-null-column` | replaced | `ydb/add-column-form`, since YDB refuses a NOT NULL column without a default even on an empty table |
 | `data-dependent/add-unique-index` | applies | `ADD INDEX ... UNIQUE` where the target adds one to an existing table; `capability/unique-index-on-existing-table` replaces it where it does not |
@@ -740,7 +751,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 92 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 97 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 

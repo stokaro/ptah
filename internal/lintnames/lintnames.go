@@ -45,6 +45,7 @@ type Category struct {
 // category no rule uses.
 var categories = []Category{
 	{Name: "capability", Summary: "the target server version lacks a capability the statement needs"},
+	{Name: "complexity", Summary: "a routine body measures above a limit the project configured: its control flow, nesting, statements or parameters"},
 	{Name: "correctness", Summary: "the statement is wrong as written: malformed, naming a column the schema does not declare, " +
 		"or declaring a property its body breaks"},
 	{Name: "coverage", Summary: "something the linter did not read, so a clean result does not mean it was checked"},

@@ -75,7 +75,7 @@ func TestNameSelectors_DisableRefusesAnUnknownName(t *testing.T) {
 		{
 			name:     "the beginning of a category",
 			disabled: []string{"file/"},
-			wantErr:  `rule selector "file/" is not a rule category; the categories are capability, correctness, .*`,
+			wantErr:  `rule selector "file/" is not a rule category; the categories are capability, complexity, correctness, .*`,
 		},
 		{
 			name:     "a name only SQL lint has",

@@ -101,6 +101,7 @@ func builtinRules() []Rule {
 	rules = append(rules, uniqueRules()...)
 	rules = append(rules, notNullRules()...)
 	rules = append(rules, namingRules()...)
+	rules = append(rules, complexityRules()...)
 	rules = append(rules, injectionRules()...)
 	rules = append(rules, sqliteRules()...)
 	rules = append(rules, transactionControlRules()...)
