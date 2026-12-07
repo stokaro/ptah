@@ -5613,6 +5613,10 @@ data only. Beside its names and aliases, protocol family, default schema,
 identifier rules and placeholder style, it carries what shared packages read
 in place of a dialect's name:
 
+- `TemporarySchema`: the schema whose objects the server makes temporary,
+  `temp` on SQLite and `pg_temp` on PostgreSQL. A schema file that names an
+  object in it is refused, as `CREATE TEMP TABLE` is. Empty means no schema
+  name makes an object temporary.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
 - `Query`: how `core/query` spells what engines spell differently.

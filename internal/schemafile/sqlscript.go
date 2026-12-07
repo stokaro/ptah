@@ -107,7 +107,7 @@ func (s *sqlScript) read(ctx context.Context, opts Options) (*schemamodel.Databa
 		return nil, err
 	}
 	for _, dir := range s.dirs {
-		ledger := newDirDeclarations()
+		ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
 		for i, name := range dir.names {
 			if err := ledger.admit(name, load.Files[dir.first+i]); err != nil {
 				return nil, err

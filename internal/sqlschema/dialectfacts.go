@@ -27,7 +27,10 @@ type readingFacts struct {
 	// calls a schema, so CREATE DATABASE declares one.
 	databaseIsSchema bool
 	// defaultSchema is the schema an unqualified name means offline.
-	defaultSchema    string
+	defaultSchema string
+	// temporarySchema is the descriptor's TemporarySchema: the schema whose
+	// objects the server makes temporary; see [temporaryObjectRefusal].
+	temporarySchema  string
 	constraintNaming descriptor.ConstraintNaming
 	foreignKeyNaming descriptor.ForeignKeyNaming
 	// foreignKeyNameRules and identifierLimit bound the names the server
@@ -112,6 +115,7 @@ func factsOf(sourcePlatform string) readingFacts {
 			described.Schemas.ConnectedDatabaseOnly,
 
 		defaultSchema:       described.DefaultSchema,
+		temporarySchema:     described.TemporarySchema,
 		tableNamespace:      described.Identifiers.TableNamespace,
 		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
 		indexNames:          identifier.Comparison(described.Identifiers.IndexNames),
