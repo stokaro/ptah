@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -40,9 +41,10 @@ func refuseTemporaryObjects(statements *ast.StatementList, notes temporaryNotes,
 // the server of dialect makes temporary, and nil otherwise. TEMP or TEMPORARY
 // after CREATE makes an object temporary, and the parser refuses it for a table
 // or a view and notes it for a trigger ([parser.Parser.TemporaryTrigger]). So
-// does a name in the schema the server keeps temporary objects in
-// ([descriptor.Dialect.TemporarySchema]). Each is refused with
-// [parser.TemporaryRefusal], the one refusal of a temporary object.
+// does a name in a schema the server keeps temporary objects in
+// ([temporarySchemaRefusal]), and a table name the server makes temporary
+// ([temporaryTableRefusal]). Each is refused
+// with [parser.TemporaryRefusal], the one refusal of a temporary object.
 //
 // Measured on sqlite3 3.54.0: `CREATE TABLE temp.t`, `CREATE VIEW temp.v` and
 // `CREATE TEMP TRIGGER g AFTER INSERT ON t` each leave sqlite_schema without
@@ -57,45 +59,83 @@ func refuseTemporaryObjects(statements *ast.StatementList, notes temporaryNotes,
 func temporaryObjectRefusal(statement ast.Node, notes temporaryNotes, dialect string) error {
 	switch node := statement.(type) {
 	case *ast.CreateTableNode:
-		return temporaryNameRefusal(dialect, "CREATE TABLE "+node.Name, node.Name, "table")
+		statement := "CREATE TABLE " + node.Name
+		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Name, "table"), temporaryTableRefusal(dialect, statement, node.Name, "table"))
 	case *ast.CreateViewNode:
-		return temporaryNameRefusal(dialect, "CREATE VIEW "+node.Name, node.Name, "view")
+		return temporarySchemaRefusal(dialect, "CREATE VIEW "+node.Name, node.Name, "view")
 	case *ast.CreateSequenceNode:
 		name := node.Name
 		if node.Schema != "" {
 			name = node.Schema + "." + node.Name
 		}
-		return temporaryNameRefusal(dialect, "CREATE SEQUENCE "+name, name, "sequence")
+		return temporarySchemaRefusal(dialect, "CREATE SEQUENCE "+name, name, "sequence")
 	case *ast.IndexNode:
-		return temporaryNameRefusal(dialect, fmt.Sprintf("CREATE INDEX %s ON %s", node.Name, node.Table), node.Table, "index")
+		statement := fmt.Sprintf("CREATE INDEX %s ON %s", node.Name, node.Table)
+		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Table, "index"), temporaryTableRefusal(dialect, statement, node.Table, "index"))
 	case *ast.CreateTriggerNode:
 		if word, temporary := notes.TemporaryTrigger(node); temporary {
 			return parser.TemporaryRefusal("CREATE "+word+" TRIGGER", "trigger")
 		}
-		return temporaryNameRefusal(dialect, fmt.Sprintf("CREATE TRIGGER %s ON %s", node.Name, node.Table), node.Table, "trigger")
+		statement := fmt.Sprintf("CREATE TRIGGER %s ON %s", node.Name, node.Table)
+		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Table, "trigger"), temporaryTableRefusal(dialect, statement, node.Table, "trigger"))
 	}
 	return nil
 }
 
-// temporaryNameRefusal is the refusal of statement, which creates an object of
-// kind in the schema of name, when that schema is the one dialect's server
-// keeps temporary objects in, and nil otherwise. The schema compares as the
-// server compares table names: SQLite takes temp, TEMP, "temp" and [TEMP]
-// alike, and PostgreSQL folds an unquoted PG_TEMP to pg_temp and keeps a
-// quoted "PG_TEMP" apart.
-func temporaryNameRefusal(dialect, statement, name, kind string) error {
-	temporary := factsOf(dialect).temporarySchema
-	if temporary == "" {
-		return nil
-	}
+// temporarySchemaRefusal is the refusal of statement, which creates an
+// object of kind in the schema of name, when that schema is one dialect's
+// server keeps temporary objects in, and nil otherwise.
+//
+// A schema is temporary when it is the descriptor's TemporarySchema or begins
+// with its TemporarySchemaPrefix, compared as the server compares table names:
+// SQLite takes temp, TEMP, "temp" and [TEMP] alike, and PostgreSQL folds an
+// unquoted PG_TEMP to pg_temp and keeps a quoted "PG_TEMP" apart. Measured on
+// PostgreSQL 18.7: a table, a view, a sequence or an index created in the
+// session's own pg_temp_9 is temporary, as in pg_temp, and one created in
+// pg_temp_8 or PG_TEMP_8, which no session of the server holds, answers
+// "cannot create relations in temporary schemas of other sessions"; a quoted
+// "PG_TEMP_8" is an ordinary name. YugabyteDB 2026.1.2 names a session's
+// schema pg_temp_<uuid>_2 and CockroachDB v26.4.2 pg_temp_<session>_1, and
+// each makes a table, a view, a sequence and an index in pg_temp temporary,
+// CockroachDB only with experimental_enable_temp_tables on. Without the
+// refusal, `ptah schema apply` of `CREATE TABLE pg_temp.t` reports success on
+// YugabyteDB, and on CockroachDB with the setting in the URL, and every apply
+// creates the table again in its own session.
+func temporarySchemaRefusal(dialect, statement, name, kind string) error {
+	facts := factsOf(dialect)
 	parts := splitSQLIdentifier(strings.TrimSpace(name))
 	if len(parts) < 2 {
 		return nil
 	}
 	schema := strings.TrimSpace(parts[len(parts)-2])
 	key := identifier.ForDialect(dialect).TableIdentityKey
-	if key(foldedIdentifierPart(dialect, schema)) != key(temporary) {
+	stored := key(foldedIdentifierPart(dialect, schema))
+	named := facts.temporarySchema != "" && stored == key(facts.temporarySchema)
+	prefixed := facts.temporarySchemaPrefix != "" && strings.HasPrefix(stored, key(facts.temporarySchemaPrefix))
+	if !named && !prefixed {
 		return nil
 	}
 	return parser.TemporaryRefusal(fmt.Sprintf("%s, in the temporary schema %s", statement, schema), kind)
+}
+
+// temporaryTableRefusal is the refusal of statement, which creates an object
+// of kind on or as the table table, when the table's own name begins with the
+// descriptor's TemporaryTablePrefix, and nil otherwise.
+//
+// Measured on SQL Server 2025: CREATE TABLE #t, dbo.#t2, [#q] and ##g each
+// create the table in tempdb, and an index on #t is the temporary table's.
+// `ptah schema apply` of `CREATE TABLE #t` reported success on every run, and
+// the database never held the table. The server refuses a view or a sequence
+// of such a name itself, with Msg 4103 and Msg 11714, so only a table's name
+// is read for the prefix.
+func temporaryTableRefusal(dialect, statement, table, kind string) error {
+	prefix := factsOf(dialect).temporaryTablePrefix
+	parts := splitSQLIdentifier(strings.TrimSpace(table))
+	if prefix == "" || len(parts) == 0 {
+		return nil
+	}
+	if !strings.HasPrefix(foldedIdentifierPart(dialect, strings.TrimSpace(parts[len(parts)-1])), prefix) {
+		return nil
+	}
+	return parser.TemporaryRefusal(statement, kind)
 }

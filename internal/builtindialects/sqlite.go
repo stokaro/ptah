@@ -206,6 +206,10 @@ func sqlite() descriptor.Dialect {
 			// and answers `trigger trg cannot reference objects in database
 			// aux` to `CREATE TRIGGER main.trg ... ON aux.u`.
 			Routines: descriptor.RoutineGrammar{TriggerNameSchema: true},
+			// SQLite 3.54 creates `CREATE INDEX main.i ON t` on main.t, and
+			// answers `cannot create a TEMP index on non-TEMP table "t"` to
+			// `CREATE INDEX temp.i ON t` where only main holds t.
+			Indexes: descriptor.IndexGrammar{NameSchema: true},
 		},
 
 		// Clean checks: what internal/migrateclean reads. Measured against

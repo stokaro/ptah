@@ -19,6 +19,14 @@ func cockroachDB() descriptor.Dialect {
 		Aliases:       []string{"cockroach", "crdb"},
 		Family:        "postgres",
 		DefaultSchema: "public",
+		// Measured on CockroachDB v26.4.2: CREATE TABLE in pg_temp answers
+		// "temporary tables are only supported experimentally". With
+		// experimental_enable_temp_tables on, CREATE TABLE, CREATE VIEW and
+		// CREATE SEQUENCE in pg_temp create the object in the session's
+		// pg_temp_<session>_1 with relpersistence t. CREATE SCHEMA refuses a
+		// name that begins with pg_.
+		TemporarySchema:       "pg_temp",
+		TemporarySchemaPrefix: "pg_temp_",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
 			// Measured on CockroachDB 26.4: a table, a view, a materialized

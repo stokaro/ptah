@@ -28,11 +28,15 @@ type readingFacts struct {
 	databaseIsSchema bool
 	// defaultSchema is the schema an unqualified name means offline.
 	defaultSchema string
-	// temporarySchema is the descriptor's TemporarySchema: the schema whose
-	// objects the server makes temporary; see [temporaryObjectRefusal].
-	temporarySchema  string
-	constraintNaming descriptor.ConstraintNaming
-	foreignKeyNaming descriptor.ForeignKeyNaming
+	// temporarySchema, temporarySchemaPrefix and temporaryTablePrefix are the
+	// descriptor's TemporarySchema, TemporarySchemaPrefix and
+	// TemporaryTablePrefix: the names that make an object temporary; see
+	// [temporaryObjectRefusal].
+	temporarySchema       string
+	temporarySchemaPrefix string
+	temporaryTablePrefix  string
+	constraintNaming      descriptor.ConstraintNaming
+	foreignKeyNaming      descriptor.ForeignKeyNaming
 	// foreignKeyNameRules and identifierLimit bound the names the server
 	// keeps for an unnamed foreign key and an unnamed CHECK.
 	foreignKeyNameRules descriptor.ForeignKeyNameRules
@@ -118,22 +122,24 @@ func factsOf(sourcePlatform string) readingFacts {
 		databaseIsSchema: described.Schemas.Selection == descriptor.SchemaSelectionDatabase ||
 			described.Schemas.ConnectedDatabaseOnly,
 
-		defaultSchema:       described.DefaultSchema,
-		temporarySchema:     described.TemporarySchema,
-		tableNamespace:      described.Identifiers.TableNamespace,
-		triggerNames:        described.Identifiers.Triggers,
-		foldsUnquoted:       described.Identifiers.UnquotedFold != "",
-		indexNames:          identifier.Comparison(described.Identifiers.IndexNames),
-		constraintNaming:    described.ConstraintNaming,
-		foreignKeyNaming:    described.ForeignKeyNaming,
-		foreignKeyNameRules: described.ForeignKeyNameRules,
-		identifierLimit:     described.IdentifierLimit,
-		columns:             described.Columns,
-		statements:          described.Statements,
-		grammarDrops:        described.Grammar.Forms.Drops,
-		routines:            described.Grammar.Routines.Body,
-		serialOwnsSequence:  described.Comparison.SerialOwnsSequence,
-		indexNamesPerTable:  identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
+		defaultSchema:         described.DefaultSchema,
+		temporarySchema:       described.TemporarySchema,
+		temporarySchemaPrefix: described.TemporarySchemaPrefix,
+		temporaryTablePrefix:  described.TemporaryTablePrefix,
+		tableNamespace:        described.Identifiers.TableNamespace,
+		triggerNames:          described.Identifiers.Triggers,
+		foldsUnquoted:         described.Identifiers.UnquotedFold != "",
+		indexNames:            identifier.Comparison(described.Identifiers.IndexNames),
+		constraintNaming:      described.ConstraintNaming,
+		foreignKeyNaming:      described.ForeignKeyNaming,
+		foreignKeyNameRules:   described.ForeignKeyNameRules,
+		identifierLimit:       described.IdentifierLimit,
+		columns:               described.Columns,
+		statements:            described.Statements,
+		grammarDrops:          described.Grammar.Forms.Drops,
+		routines:              described.Grammar.Routines.Body,
+		serialOwnsSequence:    described.Comparison.SerialOwnsSequence,
+		indexNamesPerTable:    identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
 
 		grantOptionRevokedWithPrivilege: described.GrantOptionRevokedWithPrivilege,
 		sequenceGrantsByName:            described.Conversion.SequenceGrantsByName,
