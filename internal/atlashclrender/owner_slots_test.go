@@ -159,19 +159,23 @@ func TestRender_GivesAnOwnersAttributesToTheBlockThatHoldsTheFacets(t *testing.T
 }
 
 // TestRender_RefusesAnOwnersAttribute_FailurePath refuses an attribute a
-// block has no place for, and two blocks of one name that both hold an
-// owner's facets, which HCL cannot tell apart.
+// block has no place for or writes itself, and two blocks of one name that
+// both hold an owner's facets, which HCL cannot tell apart.
 func TestRender_RefusesAnOwnersAttribute_FailurePath(t *testing.T) {
 	misplaced := slotWriter{attributes: map[string][]hclext.EncodedAttribute{
-		"column": {{Name: "comment", Value: hclext.Value{Kind: hclext.String, Text: "c"}}}}}
+		"column": {{Name: "comment", Value: hclext.Value{Kind: hclext.String, Text: "c"}}},
+		"key":    {{Name: "comment", Value: hclext.Value{Kind: hclext.String, Text: "c"}}}}}
 	tests := []struct {
-		name    string
-		indexes []schemamodel.Index
-		field   schemaext.Facets
-		wantErr string
+		name       string
+		indexes    []schemamodel.Index
+		field      schemaext.Facets
+		primaryKey schemaext.Facets
+		wantErr    string
 	}{
-		{name: "an attribute with no place", field: gadgetFacets("column"),
-			wantErr: `an HCL encoder wrote attribute "comment" of column "id" of table "t", which the writer has no place for`},
+		{name: "an attribute with no place", primaryKey: gadgetFacets("key"),
+			wantErr: `an HCL encoder wrote attribute "comment" of the primary key of table "t", which the writer has no place for`},
+		{name: "a column attribute the writer writes", field: gadgetFacets("column"),
+			wantErr: `an HCL encoder wrote attribute "comment" of column "id" of table "t", which the writer writes itself`},
 		{name: "two indexes of one name", indexes: []schemamodel.Index{{StructName: "T", Name: "i", Fields: []string{"id"}, Facets: gadgetFacets("index")},
 			{StructName: "T", Name: "i", Fields: []string{"id"}, Facets: gadgetFacets("other")}},
 			wantErr: `the document writes index "i" of table "t" twice with owner settings, which HCL cannot tell apart`},
@@ -181,6 +185,7 @@ func TestRender_RefusesAnOwnersAttribute_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			db := gadgetDocument()
 			db.Fields[0].Facets = test.field
+			db.Tables[0].PrimaryKey, db.Tables[0].PrimaryKeyFacets = []string{"id"}, test.primaryKey
 			db.Indexes = test.indexes
 
 			result, err := atlashclrender.Render(db, atlashclrender.Options{HCL: gadgetOwners(misplaced)})
@@ -219,6 +224,55 @@ func TestRender_WritesAnOwnersOtherIndexAttributesAfterInclude(t *testing.T) {
     columns = [column.v]
   }
 `)
+}
+
+// TestRender_WritesAnOwnersOtherColumnAttributesAfterComment writes the
+// attributes an owner gives a column that the Atlas layout places nowhere
+// after the column's comment and before its platform overrides, in the
+// owner's order, SQL text as an sql() call.
+func TestRender_WritesAnOwnersOtherColumnAttributesAfterComment(t *testing.T) {
+	c := qt.New(t)
+	db := gadgetDocument()
+	db.Fields[0].Comment, db.Fields[0].Collate = "c", "co"
+	db.Fields[0].Overrides = map[string]map[string]string{"sqlite": {"type": "INT"}}
+	db.Fields[0].Facets = gadgetFacets("column")
+	owner := slotWriter{attributes: map[string][]hclext.EncodedAttribute{"column": {
+		{Name: "zeta", Value: hclext.Value{Kind: hclext.SQL, Text: "Delta(8), ZSTD(1)"}},
+		{Name: "charset", Value: hclext.Value{Kind: hclext.String, Text: "latin1"}},
+		{Name: "alpha", Value: hclext.Value{Kind: hclext.String, Text: "a"}},
+	}}}
+
+	result, err := atlashclrender.Render(db, atlashclrender.Options{HCL: gadgetOwners(owner)})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(result.Data), qt.Contains, `  column "id" {
+    type = INTEGER
+    charset = "latin1"
+    collate = "co"
+    comment = "c"
+    zeta = sql("Delta(8), ZSTD(1)")
+    alpha = "a"
+    platform "sqlite" {
+`)
+}
+
+// TestRender_RefusesAColumnAttributeTheWriterWrites_FailurePath refuses an
+// owner's column attribute of a name the column block writes itself, whether
+// or not the block writes it this time.
+func TestRender_RefusesAColumnAttributeTheWriterWrites_FailurePath(t *testing.T) {
+	for _, name := range []string{"type", "null", "default", "comment", "identity", "platform"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := gadgetDocument()
+			db.Fields[0].Facets = gadgetFacets("column")
+			owner := slotWriter{attributes: map[string][]hclext.EncodedAttribute{"column": {{Name: name, Value: hclext.Value{Kind: hclext.String, Text: "x"}}}}}
+
+			result, err := atlashclrender.Render(db, atlashclrender.Options{HCL: gadgetOwners(owner)})
+
+			c.Assert(err, qt.ErrorMatches, `an HCL encoder wrote attribute "`+name+`" of column "id" of table "t", which the writer writes itself`)
+			c.Assert(result.Data, qt.IsNil)
+		})
+	}
 }
 
 // TestRender_RefusesAnIndexAttributeTheWriterWrites_FailurePath refuses an

@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
@@ -394,6 +395,33 @@ func TestStrictCEValidatesDesiredSchemaExtensions(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches,
 				`Atlas Community Edition strict compatibility does not support desired schema `+test.name)
+		})
+	}
+}
+
+// A facet bound to an engine the Community Edition has no driver for is
+// refused as an object bound to it is, before a dev database of another
+// dialect leaves it out. Full compatibility keeps it.
+func TestStrictCEValidatesDesiredFacetTargets(t *testing.T) {
+	codec := must.Must(must.Must(schemaext.NewFacets(&chschema.DesiredColumn{Codec: "ZSTD(3)"})).WithTargetScope(chschema.ColumnKind, "clickhouse"))
+	tests := []struct {
+		name     string
+		database *schemamodel.Database
+	}{
+		{name: "a column", database: &schemamodel.Database{Fields: []schemamodel.Field{{Name: "body", Facets: codec}}}},
+		{name: "a table", database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "t", Facets: codec}}}},
+		{name: "a value the target left out", database: &schemamodel.Database{Fields: []schemamodel.Field{{Name: "body",
+			Facets: must.Must(codec.ForTarget(must.Must(schemaext.NewTargetSelection("sqlite"))))}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := atlascompatpolicy.StrictCE().ValidateDesiredSchema(test.database)
+
+			c.Assert(err, qt.ErrorMatches,
+				`desired schema facet ptah.run/clickhouse/column: Atlas Community Edition strict compatibility does not support database dialect "clickhouse"`)
+			c.Assert(atlascompatpolicy.Full().ValidateDesiredSchema(test.database), qt.IsNil)
 		})
 	}
 }

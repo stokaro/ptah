@@ -267,6 +267,18 @@ func (p Policy) validateSchemaObjects(database *schemamodel.Database, source str
 			}
 		}
 	}
+	// A facet binds itself to an engine the same way, as a ClickHouse
+	// column's codec in an HCL column block does, and a dev database of
+	// another dialect would leave it out just as silently.
+	for _, facets := range database.FacetSlots() {
+		for _, kind := range facets.DeclaredKinds() {
+			for _, target := range facets.TargetScope(kind) {
+				if err := p.ValidateDialect(target); err != nil {
+					return fmt.Errorf("%s schema facet %s: %w", source, kind, err)
+				}
+			}
+		}
+	}
 	return nil
 }
 

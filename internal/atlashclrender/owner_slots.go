@@ -51,10 +51,13 @@ var slotPositions = map[hclext.SlotKind][]string{
 // slotOwnNames are the attributes and nested blocks a kind of block the
 // writer writes has a place for its owners' other attributes in, and writes
 // itself, so an owner may not write them: an index writes its owners' other
-// attributes after its include list, such as a YDB vector index's settings.
+// attributes after its include list, such as a YDB vector index's settings,
+// and a column after its comment, such as a ClickHouse column's codec.
 // A kind of block missing here has no such place, and refuses every
 // attribute its positions do not name.
 var slotOwnNames = map[hclext.SlotKind][]string{
+	hclext.SlotColumn: {"type", "api_name", "openapi_name", "graphql_name", "proto_name", "api_type", "api_expose", "null", "auto_increment",
+		"unique", "default", "as", "identity", "unique_expr", "enum", "check", "check_name", "collate", "comment", "unsigned", "platform"},
 	hclext.SlotTable: {"schema", "qualifier", "depends_on", "api_name", "openapi_name", "graphql_name", "proto_name", "collate", "comment",
 		"checks", "custom", "platform", "row_security", "column", "primary_key", "index", "foreign_key", "check", "partition"},
 	hclext.SlotMaterializedView: {"schema", "as", "refresh_strategy", "comment", "depends_on", "column"},

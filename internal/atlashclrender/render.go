@@ -987,6 +987,7 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 	r.slotAttr(2, slot, "charset")
 	r.stringAttr(2, "collate", field.Collate)
 	r.stringAttr(2, "comment", field.Comment)
+	r.slotOthers(2, slot, hclext.SlotColumn)
 	r.renderPlatformOverrides(2, field.Overrides)
 	r.line("  }")
 }

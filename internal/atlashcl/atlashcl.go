@@ -776,6 +776,9 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 			return err
 		}
 		p.db.Fields = append(p.db.Fields, field)
+		if err := p.claimOwnerColumn(block, table, len(p.db.Fields)-1); err != nil {
+			return err
+		}
 	case "primary_key":
 		primaryKey, err := p.parsePrimaryKey(block)
 		if err != nil {
@@ -1994,8 +1997,26 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 	}, "primary_key on")
 }
 
+// rejectUnsupportedColumnAttrs refuses an attribute neither this package nor
+// the owner of column attributes reads. An owner attribute named as one of
+// this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	supported := columnAttributeNames()
+	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
+		for _, attribute := range shape.Block.Attributes {
+			if supported[attribute.Name] {
+				return p.blockError(block, "owner attribute %q conflicts with a column attribute", attribute.Name)
+			}
+			supported[attribute.Name] = true
+		}
+	}
+	return p.rejectUnsupportedAttrs(block, supported, "column")
+}
+
+// columnAttributeNames are the attributes this package reads on a column
+// block.
+func columnAttributeNames() map[string]bool {
+	return map[string]bool{
 		"type":           true,
 		"api_name":       true,
 		"openapi_name":   true,
@@ -2017,7 +2038,7 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 		"collate":        true,
 		"comment":        true,
 		"unsigned":       true,
-	}, "column")
+	}
 }
 
 func (p *parser) rejectUnsupportedGeneratedColumnAttrs(block *hclsyntax.Block) error {

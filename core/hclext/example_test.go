@@ -83,6 +83,40 @@ func ExampleTableAttributes() {
 	// table app.cache: "temporary data"
 }
 
+// ExampleColumnAttributes registers attributes on a table's common column
+// block. Every column is claimed with its name and its table, so equal column
+// names in two tables stay apart.
+func ExampleColumnAttributes() {
+	var claims []hclext.Claim
+	set, err := hclext.NewSet(hclext.Extension{
+		Owner: "example.org/notes",
+		Blocks: []hclext.Block{{Site: hclext.ColumnAttributes, Type: "column",
+			Attributes: []hclext.Attribute{{Name: "text", Kind: hclext.String}}}},
+		Decoder: noteReader{claims: &claims},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	shape, found := set.Lookup(hclext.ColumnAttributes, "column")
+	fmt.Println(found)
+	_, err = set.Decode(context.Background(), []hclext.Match{{Shape: shape, Claim: hclext.Claim{
+		Block: "column", Name: "body",
+		Table:      &hclext.Table{Schema: "app", Name: "cache", Struct: "app.cache"},
+		Attributes: map[string]hclext.Value{"text": {Kind: hclext.String, Text: "compressed"}},
+	}}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, claim := range claims {
+		fmt.Printf("%s %s of %s.%s: %q\n", claim.Site, claim.Name, claim.Table.Schema, claim.Table.Name, claim.Attributes["text"].Text)
+	}
+	// Output:
+	// true
+	// column-attributes body of app.cache: "compressed"
+}
+
 // ExampleSet_ForDialect selects a custom target without changing the
 // unscoped view. Owners publish dialect names as data.
 func ExampleSet_ForDialect() {

@@ -69,6 +69,13 @@ const (
 	// MaterializedViewAttributes adds owner attributes to a materialized block.
 	// The frontend attaches Declaration.Facets to the exact view declaration.
 	MaterializedViewAttributes Site = "materialized-view-attributes"
+	// ColumnAttributes adds owner attributes to the frontend's `column` block
+	// of a table. The block's Type is "column" and its Naming is empty. Every
+	// column of a table is claimed, with the column's name as [Claim.Name] and
+	// its table in [Claim.Table], whether or not it writes one of the owner's
+	// attributes; Declaration.Facets attach to that column. An owner attribute
+	// named as one of the frontend's own column attributes is refused.
+	ColumnAttributes Site = "column-attributes"
 	// InTable is a block inside a `table` block, beside its columns. The
 	// [Block] has no naming, and the block takes no labels. Its claim carries
 	// the table in [Claim.Table], and its [Declaration] carries facets of the
@@ -318,8 +325,8 @@ type Claim struct {
 	// Index is the index an [IndexAttributes] claim is about, whose name is
 	// Name, and nil for a claim at another site.
 	Index *Index
-	// Table identifies an [InTable], [TableAttributes] or [TablePlatform]
-	// claim, and is nil for a claim at another site.
+	// Table identifies an [InTable], [TableAttributes], [TablePlatform] or
+	// [ColumnAttributes] claim, and is nil for a claim at another site.
 	Table *Table
 	// Children are the blocks nested in the block whose type is one of the
 	// shape's Children, in the order the document writes them.
@@ -430,8 +437,9 @@ type Declaration struct {
 	// Facets are settings of the claim's index, for an [IndexAttributes]
 	// claim, or of its table, for an [InTable], [TableAttributes] or
 	// [TablePlatform] claim. Each
-	// facet has one of the extension's Kinds. RoutineAttributes and
-	// MaterializedViewAttributes attach facets to their declared object.
+	// facet has one of the extension's Kinds. RoutineAttributes,
+	// MaterializedViewAttributes and ColumnAttributes attach facets to their
+	// declared object.
 	Facets schemaext.Facets
 }
 
@@ -791,6 +799,10 @@ func validateNaming(owner string, block Block) error {
 	case MaterializedViewAttributes:
 		if block.Type != "materialized" || block.Naming != "" {
 			return fmt.Errorf("HCL %s block of %s must be materialized with no naming", block.Site, owner)
+		}
+	case ColumnAttributes:
+		if block.Type != "column" || block.Naming != "" {
+			return fmt.Errorf("HCL %s block of %s must be a column with no naming", block.Site, owner)
 		}
 	case InTable:
 		if block.Naming != "" {
