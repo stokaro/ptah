@@ -444,10 +444,11 @@ since Ptah cannot leave tables out of one engine alone. Other attributes are
 reported as ignored, so strict CE mode refuses them, and a label that names no
 engine Ptah knows is refused.
 
-`env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values. Both are
-no-ops because Ptah does not emit sensitive values through the supported local
-workflows. Ptah records either spelling as an ignored compatibility construct
-and warns that it has no effect.
+`env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values, in the
+unlabeled block and in an engine's block. Ptah does not emit sensitive values
+through the supported local workflows, so `DENY` describes what Ptah already
+does and is accepted without a word. `ALLOW` is recorded as an ignored
+compatibility construct, with a warning that it has no effect.
 
 Ptah accepts Atlas's `atlas`, `golang-migrate`, `goose`, `flyway`,
 `liquibase`, and `dbmate` values while evaluating `atlas.hcl`, and
