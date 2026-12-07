@@ -68,6 +68,9 @@ type targetGrammar struct {
 	// quotedNamesKeepCase is the descriptor's Comparison.QuotedNamesKeepCase:
 	// a bare name folds to lower case and a quoted one keeps its case.
 	quotedNamesKeepCase bool
+	// temporaryDatabase is the descriptor's TemporaryDatabase, whose objects
+	// the schema read refuses as temporary; see [Parser.databaseQualified].
+	temporaryDatabase string
 }
 
 // targetGrammars derives each dialect's grammar once per registry. A parser is
@@ -92,6 +95,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		operatorPrecedence:  described.Comparison.OperatorPrecedence,
 		quotedNamesKeepCase: described.Comparison.QuotedNamesKeepCase,
 		schemaAttributes:    described.SchemaAttributesQuery != "",
+		temporaryDatabase:   described.TemporaryDatabase,
 	}
 })
 

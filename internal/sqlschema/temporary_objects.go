@@ -60,24 +60,29 @@ func temporaryObjectRefusal(statement ast.Node, notes temporaryNotes, dialect st
 	switch node := statement.(type) {
 	case *ast.CreateTableNode:
 		statement := "CREATE TABLE " + node.Name
-		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Name, "table"), temporaryTableRefusal(dialect, statement, node.Name, "table"))
+		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, node.Name, "table"),
+			temporarySchemaRefusal(dialect, statement, node.Name, "table"), temporaryTableRefusal(dialect, statement, node.Name, "table"))
 	case *ast.CreateViewNode:
-		return temporarySchemaRefusal(dialect, "CREATE VIEW "+node.Name, node.Name, "view")
+		statement := "CREATE VIEW " + node.Name
+		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, node.Name, "view"), temporarySchemaRefusal(dialect, statement, node.Name, "view"))
 	case *ast.CreateSequenceNode:
 		name := node.Name
 		if node.Schema != "" {
 			name = node.Schema + "." + node.Name
 		}
-		return temporarySchemaRefusal(dialect, "CREATE SEQUENCE "+name, name, "sequence")
+		statement := "CREATE SEQUENCE " + name
+		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, name, "sequence"), temporarySchemaRefusal(dialect, statement, name, "sequence"))
 	case *ast.IndexNode:
 		statement := fmt.Sprintf("CREATE INDEX %s ON %s", node.Name, node.Table)
-		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Table, "index"), temporaryTableRefusal(dialect, statement, node.Table, "index"))
+		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, node.Table, "index"),
+			temporarySchemaRefusal(dialect, statement, node.Table, "index"), temporaryTableRefusal(dialect, statement, node.Table, "index"))
 	case *ast.CreateTriggerNode:
 		if word, temporary := notes.TemporaryTrigger(node); temporary {
 			return parser.TemporaryRefusal("CREATE "+word+" TRIGGER", "trigger")
 		}
 		statement := fmt.Sprintf("CREATE TRIGGER %s ON %s", node.Name, node.Table)
-		return cmp.Or(temporarySchemaRefusal(dialect, statement, node.Table, "trigger"), temporaryTableRefusal(dialect, statement, node.Table, "trigger"))
+		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, node.Table, "trigger"),
+			temporarySchemaRefusal(dialect, statement, node.Table, "trigger"), temporaryTableRefusal(dialect, statement, node.Table, "trigger"))
 	}
 	return nil
 }
@@ -127,6 +132,29 @@ func temporarySchemaRefusal(dialect, statement, name, kind string) error {
 		namespace = "database"
 	}
 	return parser.TemporaryRefusal(fmt.Sprintf("%s, in the temporary %s %s", statement, namespace, schema), kind)
+}
+
+// temporaryDatabaseRefusal is the refusal of statement, which creates an
+// object of kind named name, or on the table name, when the name's database
+// part is the descriptor's TemporaryDatabase, and nil otherwise. The parser
+// keeps a database part only when it names that database; see
+// parser.Parser.databaseQualified.
+//
+// Measured on SQL Server 2025: CREATE TABLE tempdb.dbo.t4 and tempdb..t3, run
+// from another database, create the table in tempdb, which the server creates
+// again, empty, each time it starts. Without the refusal tempdb.dbo.t4 is read
+// as a table of the file's database in a schema named tempdb.dbo.
+func temporaryDatabaseRefusal(dialect, statement, name, kind string) error {
+	temporary := factsOf(dialect).temporaryDatabase
+	parts := splitSQLIdentifier(strings.TrimSpace(name))
+	if temporary == "" || len(parts) < 3 {
+		return nil
+	}
+	database := strings.TrimSpace(parts[len(parts)-3])
+	if !strings.EqualFold(foldedIdentifierPart(dialect, database), temporary) {
+		return nil
+	}
+	return parser.TemporaryRefusal(fmt.Sprintf("%s, in the temporary database %s", statement, database), kind)
 }
 
 // temporaryTableRefusal is the refusal of statement, which creates an object

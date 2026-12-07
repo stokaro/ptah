@@ -570,6 +570,12 @@ type StatementGrammar struct {
 	// UseSelectsDatabase reports that USE selects the database an unqualified
 	// table name later in the document is in.
 	UseSelectsDatabase bool `json:"use_selects_database,omitempty"`
+	// DatabaseNames reports that a name may carry the database of its object
+	// in front of its schema, database.schema.name, and leave the schema
+	// empty for the default one, database..name, as T-SQL writes it. A schema
+	// holds the objects of one database, so a database part is read and
+	// checked rather than taken for part of the schema's name.
+	DatabaseNames bool `json:"database_names,omitempty"`
 	// UseSwitchesDatabase reports that USE selects another database of the
 	// server, which the schema of one database does not hold, as SQL
 	// Server's does. A USE after the document declared an object, naming a

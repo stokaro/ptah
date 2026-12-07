@@ -21,7 +21,8 @@ const temporaryReason = `belongs to the session that creates it, and the server 
 // schema with relpersistence t, and refuses one in another session's
 // pg_temp_N. YugabyteDB 2026.1.2 and CockroachDB v26.4.2 name the session's
 // schema pg_temp_<uuid>_2 and pg_temp_<session>_1. SQL Server 2025 creates
-// #t, ##g and [#q] in tempdb. ClickHouse 26.11.9.22 hides a table or a view
+// #t, ##g and [#q] in tempdb, and so do tempdb.dbo.t and tempdb..t run from
+// another database. ClickHouse 26.11.9.22 hides a table or a view
 // created in _temporary_and_external_tables from system.tables and drops it on
 // restart. Without the refusal each is read as an object of the schema, and a
 // plan leaves the database without it.
@@ -176,6 +177,26 @@ func TestRead_TemporaryObject_FailurePath(t *testing.T) {
 			name: "SQL Server, a bracketed temporary table in dbo", dialect: "sqlserver",
 			sql:     "CREATE TABLE dbo.[#q] (a int);",
 			wantErr: `line 1, column 1: CREATE TABLE dbo.\[#q\]: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a table in tempdb with a schema", dialect: "sqlserver",
+			sql:     "CREATE TABLE tempdb.dbo.t4 (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE tempdb.dbo.t4, in the temporary database tempdb: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a table in a bracketed TempDB with an empty schema", dialect: "sqlserver",
+			sql:     "CREATE TABLE [TempDB]..t3 (a int);",
+			wantErr: `line 1, column 1: CREATE TABLE \[TempDB\]..t3, in the temporary database \[TempDB\]: a temporary table ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, a view in tempdb", dialect: "sqlserver",
+			sql:     "CREATE VIEW tempdb.dbo.v AS SELECT 1 AS x;",
+			wantErr: `line 1, column 1: CREATE VIEW tempdb.dbo.v, in the temporary database tempdb: a temporary view ` + temporaryReason,
+		},
+		{
+			name: "SQL Server, an index on a table in tempdb", dialect: "sqlserver",
+			sql:     "CREATE TABLE t (a int);\nCREATE INDEX i ON tempdb..t (a);",
+			wantErr: `line 2, column 1: CREATE INDEX i ON tempdb..t, in the temporary database tempdb: a temporary index ` + temporaryReason,
 		},
 		{
 			name: "SQL Server, an index on a temporary table", dialect: "sqlserver",

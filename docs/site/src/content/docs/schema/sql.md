@@ -919,6 +919,13 @@ Write the objects of each database in a file of its own. A statement the
 reader steps over, such as `SET ANSI_NULLS ON`, ends at the `GO` line of its
 batch.
 
+A SQL Server table, view, index or trigger name may carry its database, as
+`app.dbo.t` and `app..t` do, the second in the default schema. The database
+part is dropped where it names the database a `USE` before the first
+declaration selected. A name in `tempdb` is refused as a temporary object. A
+name in any other database, or on a linked server, is refused too, because the
+file declares the objects of one database.
+
 On ClickHouse, `USE` selects the database a name of one part after it is in. A
 run reaches the one database its URL names, so a `USE` of the connected
 database changes nothing, and an object a `USE` places in another database is
@@ -1398,8 +1405,9 @@ CREATE TABLE "pets" (
   SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
   ON t` is refused too. On SQL Server a table whose name begins with `#`, as
   `#t` and `##t` do, is created in `tempdb`, and it is refused with any index
-  or trigger on it. `main` is SQLite's default schema, and a schema named
-  `temp` is an ordinary schema on PostgreSQL:
+  or trigger on it. So is a table, view or sequence whose name places it in
+  `tempdb`, as `tempdb.dbo.t` and `tempdb..t` do. `main` is SQLite's default
+  schema, and a schema named `temp` is an ordinary schema on PostgreSQL:
 
   ```text
   schema.sql:1:1: CREATE TABLE temp.t, in the temporary schema temp: a

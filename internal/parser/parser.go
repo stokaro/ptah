@@ -1093,10 +1093,13 @@ func (p *Parser) inUsedDatabase(start int, parts []string) (string, error) {
 // SET search_path selected in front of a name of one part. After a selection
 // the parser cannot follow, a name of one part is refused; start is where the
 // name begins. Every statement that names such an object reads the name
-// through it, so no statement kind resolves a name in a way of its own.
+// through it, so no statement kind resolves a name in a way of its own. A
+// database part in front of the schema is read first; see
+// [Parser.databaseQualified].
 func (p *Parser) onPath(start int, parts []string) ([]string, error) {
-	if len(parts) != 1 {
-		return parts, nil
+	parts, err := p.databaseQualified(start, parts)
+	if err != nil || len(parts) != 1 {
+		return parts, err
 	}
 	if p.unfollowed != nil {
 		return nil, ptaherr.At(start, p.unfollowed)
@@ -1215,7 +1218,10 @@ func (p *Parser) parseQualifiedIdentifier(label string) (string, error) {
 }
 
 // parseIdentifierParts reads a name and the parts a dot qualifies it with,
-// each as written, quotes and brackets included.
+// each as written, quotes and brackets included. Where a name may carry its
+// database ([descriptor.StatementGrammar.DatabaseNames]), an empty part
+// between two dots is the default schema; [Parser.onPath] reads the database
+// part of the name of an object in a schema.
 func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 	first, err := p.expectIdentifier()
 	if err != nil {
@@ -1226,6 +1232,10 @@ func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 	for p.current.Type == lexer.TokenOperator && p.current.Value == "." {
 		p.advance()
 		p.skipWhitespace()
+		if p.target.grammar.Statements.DatabaseNames && p.current.MatchOperatorValue(".") {
+			parts = append(parts, "")
+			continue
+		}
 		part, err := p.expectIdentifier()
 		if err != nil {
 			return nil, fmt.Errorf("expected identifier after '.' in %s: %w", label, err)
@@ -1233,6 +1243,51 @@ func (p *Parser) parseIdentifierParts(label string) ([]string, error) {
 		parts = append(parts, part)
 	}
 	return parts, nil
+}
+
+// databaseQualified reads the database part of parts, a name of three parts
+// or more on a dialect whose names carry their database
+// ([descriptor.StatementGrammar.DatabaseNames]), and returns the name the
+// schema reads. Any other name is returned as written.
+//
+// A schema holds the objects of one database, the one the file is applied
+// to. So a database part that names the database a USE selected before the
+// document declared anything is dropped, with an empty schema part after it
+// ([Parser.parseSwitchingUse]). One that names the descriptor's
+// TemporaryDatabase is kept, and the schema read refuses the object as
+// temporary. Any other database, and a fourth part that names a linked
+// server, is refused. SQL Server compares database names without case under
+// its default collation.
+//
+// Measured on SQL Server 2025: `CREATE TABLE tempdb.dbo.t4 (a int)` and
+// `CREATE TABLE tempdb..t3 (a int)`, run from database master, create the
+// table in tempdb, and master.sys.objects has no such table. Without this,
+// tempdb.dbo.t4 is read as a table in a schema named tempdb.dbo of the
+// file's database, and tempdb..t3 does not parse.
+func (p *Parser) databaseQualified(start int, parts []string) ([]string, error) {
+	if !p.target.grammar.Statements.DatabaseNames || len(parts) < 3 {
+		return parts, nil
+	}
+	written := strings.Join(parts, ".")
+	if len(parts) > 3 {
+		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names an object on the linked server %s, and a schema file "+
+			"declares the objects of one database; write the name without the server and the database",
+			ptaherr.ErrUnsupportedFeature, written, unquotedDatabaseName(parts[0])))
+	}
+	database := unquotedDatabaseName(parts[0])
+	switch {
+	case p.target.temporaryDatabase != "" && strings.EqualFold(database, p.target.temporaryDatabase):
+		return parts, nil
+	case p.switchedDatabase != "" && strings.EqualFold(database, p.switchedDatabase):
+		if parts[1] == "" {
+			return parts[2:], nil
+		}
+		return parts[1:], nil
+	default:
+		return nil, ptaherr.At(start, fmt.Errorf("%w: %s names database %s, and a schema file declares the objects of "+
+			"the one database it is applied to; write the name without the database", ptaherr.ErrUnsupportedFeature,
+			written, database))
+	}
 }
 
 // skipWhitespace skips whitespace and comment tokens.

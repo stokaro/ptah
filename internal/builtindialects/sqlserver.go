@@ -19,6 +19,10 @@ func sqlServer() descriptor.Dialect {
 		// each create the table in tempdb rather than the connected database,
 		// and an index on #t is the temporary table's.
 		TemporaryTablePrefix: "#",
+		// Measured on SQL Server 2025: CREATE TABLE tempdb.dbo.t and
+		// tempdb..t, run from another database, each create t in tempdb,
+		// where tempdb.sys.objects lists it as USER_TABLE.
+		TemporaryDatabase: "tempdb",
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "table",
 			// Measured on SQL Server 2025: a table, a view or a sequence under
@@ -333,7 +337,7 @@ END`,
 			// Measured on SQL Server 2025: after USE other, CREATE VIEW t
 			// creates the view in the database other, which the schema of the
 			// connection's database does not hold.
-			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true},
+			Statements: descriptor.StatementGrammar{UseSwitchesDatabase: true, DatabaseNames: true},
 			Forms:      sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:    descriptor.RoutineTransactSQL,
