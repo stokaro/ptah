@@ -51,6 +51,11 @@ type Parser struct {
 	// index rather than anything a renderer writes. See
 	// [Parser.ForeignKeyIndex].
 	foreignKeyIndexes map[*ast.IndexNode]bool
+	// session is the sql_mode the document's SET statements leave the session
+	// in, and savedModes the modes its user variables hold, by lower-case
+	// name; see [Parser.carrySessionMode].
+	session    sessionMode
+	savedModes map[string]sessionMode
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
@@ -201,6 +206,7 @@ func NewParser(input string, opts ...Option) *Parser {
 	}
 	options := lexerOptions(p.dialect)
 	p.input, p.origins = normalizeClientDelimiters(input, p.dialect)
+	p.input = unwrapDumpStatements(p.input, p.dialect)
 	normalized := p.input
 	p.target = grammarOf(p.dialect)
 	p.lexer = lexer.NewLexerWithOptions(normalized, options)
@@ -294,6 +300,10 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		// separate question with its own answer; what matters here is that
 		// naming the dialect must not make a dump unreadable.
 		if p.current.Type == lexer.TokenUnknown {
+			if err := p.refuseGatedDumpStatement(p.current); err != nil {
+				return nil, err
+			}
+			p.readGatedSet(p.current)
 			p.advance()
 			continue
 		}
@@ -325,6 +335,9 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			statements.Statements = append(statements.Statements, stmt)
 		}
 		p.recordStatementStarts(statements.Statements[read:], start)
+		if err := p.carrySessionMode(statements.Statements[read:], start); err != nil {
+			return nil, err
+		}
 
 		// A word after a statement with no semicolon in between is not known to
 		// open anything: it may be a clause this parser's reading stopped short of.
@@ -383,7 +396,7 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 	case "USE":
 		return nil, p.parseUse()
 	case "SET", "RESET", "SELECT":
-		if read, err := p.parseSearchPathStatement(keyword); read || err != nil {
+		if read, err := p.parseSessionStatement(keyword); read || err != nil {
 			return nil, err
 		}
 	}
@@ -476,7 +489,7 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 	case "FUNCTION", "PROC", "PROCEDURE":
 		return p.parseCreateRoutine(target, statementStart)
 	case "DEFINER":
-		return p.parseCreateDefinerRoutine(statementStart)
+		return p.parseCreateDefinerObject(statementStart)
 	case "TRIGGER":
 		return p.parseCreateTrigger(statementStart)
 	case "INDEX":
@@ -510,6 +523,8 @@ func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Nod
 		return p.parseCreateOrReplaceStatement(statementStart)
 	case "SQL":
 		return p.parseCreateSQLSecurityView()
+	case "ALGORITHM":
+		return p.parseCreateAlgorithmView(statementStart)
 	case "TEMP", "TEMPORARY":
 		return p.parseCreateTemporary(target, statementStart)
 	case "UNIQUE":

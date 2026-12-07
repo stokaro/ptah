@@ -811,6 +811,16 @@ refuses those with `Error 1302`, and MySQL keeps the last one and drops the
 other. MariaDB's `COMMENT` and MySQL's `ENCRYPTION` are refused, because Ptah
 does not model them.
 
+`mysqldump --databases` and `mariadb-dump --databases` write the options in
+version guards, and each guard the server runs is read:
+
+```sql
+CREATE DATABASE /*!32312 IF NOT EXISTS*/ `app` /*!40100 DEFAULT CHARACTER SET latin1 */ /*!80016 DEFAULT ENCRYPTION='N' */;
+```
+
+A guard on a version after 50700, such as the `ENCRYPTION` one, is stepped
+over as any such guard is, because its effect depends on the server's version.
+
 ## Table partitioning
 
 Ptah does not model MySQL or MariaDB partitioning
@@ -2725,8 +2735,32 @@ mode. A declaration without `sql_mode` leaves the mode the server holds
 alone: the comparison ignores it, and an object created again for another
 change keeps it. A new object without one is created under the session's
 mode. A schema read from a database, as `--to` takes it, states the mode of
-each object. A SQL schema file states none: the `SET sql_mode` a dump writes
-before an object is not read as the object's mode.
+each object.
+
+A SQL schema file states the mode its `SET sql_mode` statements leave the
+session in, for each routine and trigger after them, until the next one. A
+`SET` inside an executable comment counts where the server runs it, so the
+lines mysqldump and mariadb-dump write around each object read as written:
+
+```sql
+/*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
+/*!50003 SET sql_mode              = 'NO_ENGINE_SUBSTITUTION' */ ;
+DELIMITER ;;
+CREATE FUNCTION f_loose() RETURNS tinyint DETERMINISTIC RETURN 200 ;;
+DELIMITER ;
+/*!50003 SET sql_mode              = @saved_sql_mode */ ;
+```
+
+`f_loose` states `NO_ENGINE_SUBSTITUTION`, and an object after the last line
+states none, as before the first. The value read is a string literal, a user
+variable the file sets, or the session's own mode. Every value of one `SET`
+is read before any is assigned, and `GLOBAL` holds for the
+assignments after it that name no scope, as on MySQL 26.10 and MariaDB 12.3.
+A routine or a trigger after any other value, such as `DEFAULT` or an
+expression, is refused, because the mode it is created under is not known.
+So is one whose text holds a double quote under `ANSI_QUOTES`, or a
+backslash under `NO_BACKSLASH_ESCAPES`, since Ptah reads the statement
+without those modes.
 
 A dev or shadow database that Ptah builds from a migration directory or a
 schema file is read the same way, except for an object that holds the mode

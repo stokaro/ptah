@@ -881,12 +881,37 @@ On PostgreSQL, CockroachDB and YugabyteDB a block comment may hold another, as
 reads it. The same holds for a migration body, which `migrations up` splits into
 statements by these rules. Every other dialect ends a comment at the first `*/`.
 
-**A version-guarded span is stepped over, except among a key's options, where
-it is read as options.** `mysqldump` writes ``KEY `k` (`a`) /*!80000 INVISIBLE
-*/`` and ``FULLTEXT KEY `ft` (`bio`) /*!50100 WITH PARSER `ngram` */``, and
+**A version-guarded span is stepped over, except where it holds a key's
+options, a database's defaults, a trigger, a view or a `SET`.** `mysqldump` writes
+``KEY `k` (`a`) /*!80000 INVISIBLE */`` and ``FULLTEXT KEY `ft` (`bio`) /*!50100 WITH PARSER `ngram` */``, and
 both reach the schema. Other guards hold version-conditional fragments Ptah
 does not model, and `mariadb-dump` opens every file with `/*M!999999\- enable
 the sandbox mode */`, a guard no server executes.
+
+`mysqldump` and `mariadb-dump` write each trigger and view in guards alone,
+a view after a stand-in view and a `DROP VIEW`:
+
+```sql
+/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `tr` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.n = 1 */;
+/*!50001 DROP VIEW IF EXISTS `v`*/;
+/*!50001 CREATE ALGORITHM=UNDEFINED */
+/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
+/*!50001 VIEW `v` AS select `t`.`id` AS `id` from `t` */;
+```
+
+Such a statement is read as the server runs it, so the stand-in is dropped
+and the view after it stays. The `DEFINER` of a trigger or a view is not kept,
+as it is not for a routine: a plan creates the object as the account that runs
+it. `ALGORITHM=UNDEFINED` lets the server choose, as a view without the clause
+does; another algorithm is refused, since the schema keeps none. A guard of
+this kind whose effect cannot be told, such as one on a version after 50700,
+is refused rather than stepped over. A `SET sql_mode` in a guard sets the mode
+of the routines and triggers after it; see
+[stored program SQL modes](../../databases/mysql/#stored-program-sql-modes).
+The guards inside a `CREATE DATABASE` or `CREATE SCHEMA` are read where the
+server runs them, so ``CREATE DATABASE /*!32312 IF NOT EXISTS*/ `dv` /*!40100
+DEFAULT CHARACTER SET latin1 */`` states the database's character set; see
+[a database's character set](../../databases/mysql/#a-databases-character-set).
 
 **An unquoted name folds the way the engine folds it.** PostgreSQL and
 YugabyteDB lower the ASCII letters of an unquoted name, so `CREATE TABLE Docs
