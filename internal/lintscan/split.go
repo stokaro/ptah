@@ -59,7 +59,7 @@ func splitSemicolons(sql string, mode Mode) []lintext.Statement {
 		statements = append(statements, statement(sql[start:end], start, end, startLine, active, mode))
 	}
 	for _, tok := range batchEnds(sql, scanSQL(sql, mode), mode) {
-		observeCompoundToken(&compound, tok, mode)
+		observeCompoundToken(&compound, tok)
 		switch tok.kind {
 		case tokBatchEnd:
 			compound.Reset()
@@ -132,16 +132,22 @@ func statement(text string, start, end, line int, comments []string, mode Mode) 
 // core/sqlutil feeds it the same text, so the linter and the migrator cut a
 // statement at the same semicolon. Words and punctuation are fed on every
 // dialect: YQL reads the braces around a lambda's body, PL/SQL reads the
-// parentheses inside a unit, and every other grammar ignores punctuation. YQL also needs its backticked names, which core/sqlutil
-// feeds as words because the YQL lexer reads them as identifiers; that changes
-// no answer for another dialect, whose quoted names were never fed.
-func observeCompoundToken(compound *sqlcompound.State, tok lintToken, mode Mode) {
+// parentheses inside a unit, and every other grammar ignores punctuation.
+//
+// The shared lexer reads a backticked name as an identifier and a
+// double-quoted one as a string, on every dialect, so core/sqlutil feeds the
+// first as a word and the second as a literal, and so does this. Both matter
+// to MySQL. Left out, the backticked label of CREATE PROCEDURE p() `l`: BEGIN
+// and the backticked name of ALTER EVENT `e` DO BEGIN leave BEGIN opening no
+// body, and the quoted operand of ELSE `c` END leaves its END reading as a
+// column.
+func observeCompoundToken(compound *sqlcompound.State, tok lintToken) {
 	switch {
-	case tok.kind == tokWord, mode.yql && tok.kind == tokQuotedIdent:
+	case tok.kind == tokWord, tok.kind == tokQuotedIdent && strings.HasPrefix(tok.text, "`"):
 		compound.Word(tok.text)
 	case tok.kind == tokOp:
 		compound.Symbol(tok.text)
-	case tok.kind == tokString:
+	case tok.kind == tokString, tok.kind == tokQuotedIdent:
 		compound.Literal()
 	}
 }

@@ -186,6 +186,13 @@ func (b *statementBody) symbol(value string) {
 	}
 }
 
+// literal reads one string literal of the body.
+func (b *statementBody) literal() {
+	if !b.closed {
+		b.blocks.Literal()
+	}
+}
+
 // semicolon reads a semicolon and reports whether it is body text: one that
 // ends a statement inside the body rather than the trigger after it.
 func (b *statementBody) semicolon() bool {

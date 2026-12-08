@@ -98,6 +98,16 @@ func TestParseCreateTrigger_CompoundBody_HappyPath(t *testing.T) {
 			want:    []string{"BEGIN IF NEW.a > 1 THEN SET NEW.a = 1; END IF; END"},
 		},
 		{
+			name:    "a block whose CASE expressions follow each other and end with literals",
+			dialect: "mysql",
+			sql: "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.s = CONCAT(CASE WHEN NEW.a THEN 'a' END, " +
+				"CASE WHEN NEW.b THEN 'b' ELSE '' END); SET NEW.n = 1; END;\nCREATE TRIGGER tr2 AFTER INSERT ON t FOR EACH ROW BEGIN END;",
+			want: []string{
+				"BEGIN SET NEW.s = CONCAT(CASE WHEN NEW.a THEN 'a' END, CASE WHEN NEW.b THEN 'b' ELSE '' END); SET NEW.n = 1; END",
+				"BEGIN END",
+			},
+		},
+		{
 			name:    "a SQLite block whose statements hold CASE expressions",
 			dialect: "sqlite",
 			sql: "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN\n" +
