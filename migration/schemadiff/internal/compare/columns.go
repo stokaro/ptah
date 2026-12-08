@@ -2690,11 +2690,30 @@ func gainedKeyNames(
 // holds and receives, so they are what a change that rounds the values is read
 // from; without the rounding a provider's type change never reached the value
 // scan, and its server rounded every value unread.
+//
+// Where the owner's provider states readings for the engine's type names
+// ([typechange.Engine.Readings]), a forward conversion this build still cannot
+// read, where one type holds digits, is recorded Unread, as typeChangeRounding
+// records it, and the apply refuses it. Without readings nothing tells a name
+// the engine spells its own way from one whose values nobody reads, so such a
+// conversion is planned as the owner answered it: recorded Unread, YDB's Int32
+// under Utf8, which keeps every value, would be refused on every engine whose
+// provider has not stated what its names hold.
 func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacomparison.ColumnDifference, dialect string) {
 	applyColumnDifference(colDiff.Changes, "type", difference)
-	if difference.Relation == schemacomparison.ColumnChanged {
-		colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
-		colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	if difference.Relation != schemacomparison.ColumnChanged {
+		return
+	}
+	colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
+	colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	engine := typeEngineOf(dialect)
+	if colDiff.Rounding != nil || len(engine.Readings) == 0 {
+		return
+	}
+	if _, _, unread := engine.Conversion(builtInsOf(dialect), difference.Current, difference.Desired); unread {
+		colDiff.Rounding = &difftypes.Rounding{
+			HeldType: strings.TrimSpace(difference.Current), DeclaredType: strings.TrimSpace(difference.Desired), Unread: true,
+		}
 	}
 }
 
