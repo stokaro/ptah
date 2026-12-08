@@ -473,6 +473,12 @@ func (s *State) observeCreateModifier(value string) {
 	if value == "OR" || value == "ALTER" || value == "REPLACE" {
 		return
 	}
+	// MariaDB's CREATE AGGREGATE FUNCTION. Read as the object kind, the word
+	// ends the compound CREATE, and the function is cut at the first
+	// semicolon inside its body (stokaro/ptah#7271).
+	if s.routines && value == "AGGREGATE" {
+		return
+	}
 	// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
 	// BODY, and NONEDITIONABLE takes the same place.
 	if s.plsql() && (value == "EDITIONABLE" || value == "NONEDITIONABLE") {
@@ -755,6 +761,12 @@ func (s State) isCompoundCreateObject(value string) bool {
 		return s.transactSQL()
 	case "PACKAGE", "TYPE":
 		return s.plsql()
+	case "EVENT":
+		// MySQL's CREATE EVENT ... DO BEGIN ... END holds statements in its
+		// body. Read as no compound object, the event is cut at the first
+		// semicolon inside it (stokaro/ptah#7270). PostgreSQL's CREATE EVENT
+		// TRIGGER holds no BEGIN, and its grammar is not this one.
+		return s.routines
 	default:
 		return false
 	}
