@@ -98,6 +98,10 @@ func TestOracleResolution(t *testing.T) {
 // catalog_schema_privileges is a catalog shape too: DBA_SCHEMA_PRIVS exists on
 // 23.26.3.0.0 and is absent from 21.3, where the server answers ORA-00942, the
 // code it also answers an account the view is refused to.
+//
+// catalog_keep_sequence_grants is a catalog shape as well: TABLE_PRIVILEGE_MAP
+// names KEEP SEQUENCE on 23.26 and not on 21.3, so no *_TAB_PRIVS view there
+// reports a grant the server took.
 func TestOraclePresets_DifferOnlyInTheGuardsAndDomains(t *testing.T) {
 	c := qt.New(t)
 
@@ -115,6 +119,7 @@ func TestOraclePresets_DifferOnlyInTheGuardsAndDomains(t *testing.T) {
 		names = append(names, string(key))
 	}
 	c.Assert(names, qt.ContentEquals, []string{
+		string(capability.CatalogKeepSequenceGrants),
 		string(capability.CatalogSchemaPrivileges),
 		string(capability.CatalogVectorInfo),
 		string(capability.DomainTypes),

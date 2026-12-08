@@ -7,6 +7,13 @@ on:
         description: Run the tagged contour and the suite runner under the race detector.
         type: boolean
         default: false
+    # The Oracle 19c leg logs in to the Oracle Container Registry. A called
+    # workflow receives only the secrets its caller passes.
+    secrets:
+      ORACLE_REGISTRY_USER:
+        required: false
+      ORACLE_REGISTRY_TOKEN:
+        required: false
   push:
     branches:
       - master
@@ -28,6 +35,8 @@ jobs:
     outputs:
       code: ${{ steps.decide.outputs.code }}
       reason: ${{ steps.decide.outputs.reason }}
+      oracle19c: ${{ steps.oracle19c.outputs.run }}
+      oracle19c-reason: ${{ steps.oracle19c.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,15 +68,46 @@ jobs:
             "${{ github.event.pull_request.base.sha }}" \
             "${{ github.event.pull_request.head.sha }}"
 
+      # The Oracle 19c leg pulls its image after a login that comes from
+      # organization secrets, and GitHub passes no secrets to a pull request
+      # from a fork. There the leg is not started, and this step says so in
+      # the summary: a leg that started and skipped would read as a pass, and
+      # internal/testcontour refuses a skipped test. Everywhere else the leg
+      # follows the contour's own decision.
+      - name: Decide whether the Oracle 19c leg runs
+        id: oracle19c
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_CONTOUR: ${{ steps.decide.outputs.code }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            run=true reason="not a pull request, so everything runs"
+          elif [ "$RUN_CONTOUR" != true ]; then
+            run=false reason="the diff cannot affect the contour"
+          elif [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            run=false reason="the pull request comes from the fork $HEAD_REPO, which receives no secrets, so the leg cannot log in to the Oracle Container Registry"
+          else
+            run=true reason="the diff can affect the contour, and the pull request comes from a branch of this repository"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "oracle 19c leg: run=$run ($reason)"
+
       - name: Report the decision in the job summary
         env:
           RUN_CONTOUR: ${{ steps.decide.outputs.code }}
           SCOPE_REASON: ${{ steps.decide.outputs.reason }}
+          RUN_ORACLE19C: ${{ steps.oracle19c.outputs.run }}
+          ORACLE19C_REASON: ${{ steps.oracle19c.outputs.reason }}
         run: |
           {
             printf "### Contour scope\n\n"
             printf -- "- run the contour: \`%s\`\n" "$RUN_CONTOUR"
             printf -- "- because: %s\n" "$SCOPE_REASON"
+            printf -- "- run the Oracle 19c leg: \`%s\`\n" "$RUN_ORACLE19C"
+            printf -- "- because: %s\n" "$ORACLE19C_REASON"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The contour is split across parallel runners, and testcontour owns the
@@ -91,6 +131,7 @@ jobs:
       actions: read
     outputs:
       legs: ${{ steps.legs.outputs.legs }}
+      oracle19c-legs: ${{ steps.legs.outputs.oracle19c-legs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,6 +162,10 @@ jobs:
       # the shards' manifests. The smoke suites through ./integration-test are
       # one more leg beside the shards, so they start the same databases and
       # sit on no shard's critical path.
+      #
+      # The Oracle 19c leg is split the same way, over the tests it selects,
+      # with a count of its own: about an hour of tests against one server,
+      # where each shard starts a server of its own.
       - name: Lay out the shards
         id: legs
         run: |
@@ -129,6 +174,11 @@ jobs:
             '[range(1; $shards + 1) | {kind: "contour", shard: ., shards: $shards}] + [{kind: "smoke"}]')
           echo "legs=$legs" >> "$GITHUB_OUTPUT"
           echo "contour legs: $legs"
+          oracle19c_shards=4
+          oracle19c_legs=$(jq -cn --argjson shards "$oracle19c_shards" \
+            '[range(1; $shards + 1) | {shard: ., shards: $shards}]')
+          echo "oracle19c-legs=$oracle19c_legs" >> "$GITHUB_OUTPUT"
+          echo "oracle 19c legs: $oracle19c_legs"
 
   contour:
     # The name is fixed rather than built from the matrix: a skipped job is
@@ -960,6 +1010,9 @@ jobs:
           SQLSERVER_TEST_DSN: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           SQLSERVER_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           ORACLE_TEST_URL: "oracle://ptah:ptah_password@localhost:1521/FREEPDB1"
+          # The same account, for a test that needs a construct Oracle 19c
+          # lacks. The Oracle 19c leg does not offer it.
+          ORACLE_23_TEST_URL: "oracle://ptah:ptah_password@localhost:1521/FREEPDB1"
           # A DEV account on the same server, and never the target's.
           #
           # Oracle stores a rewrite of a generated column's expression rather
@@ -989,6 +1042,9 @@ jobs:
           # ORACLE_TEST_URL stays plain, because the contour's Oracle test
           # calls DropAllTables (stokaro/ptah#1920).
           ORACLE_ADMIN_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
+          # The same account again, for a test that needs a privilege Oracle
+          # 19c lacks. The Oracle 19c leg does not offer it either.
+          ORACLE_ADMIN_23_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
           PTAH_SQLSERVER_TEST_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           PTAH_OCI_TEST_REGISTRY: "127.0.0.1:5000"
         run: |
@@ -1069,6 +1125,157 @@ jobs:
           path: |
             reports/
           retention-days: 7
+
+  # Oracle 19c, on legs of their own. Its image is Oracle's Enterprise Edition
+  # image behind a registry login, 3.6 GB to pull, and it creates its database
+  # on the first start, so it is not one more service of the contour's shards.
+  # Each 19c shard starts a server of its own through the action that restores
+  # the database directory from the cache (stokaro/ptah#6609).
+  #
+  # testcontour selects what the legs run: every integration test whose
+  # requested internal/dbtarget engines are all Oracle ones. It partitions
+  # that selection, as the contour's shards partition the listing, balanced
+  # by the same timings, and refuses a skipped or unreported test here as
+  # there. A test that needs a construct 19c lacks asks for dbtarget.Oracle23
+  # or dbtarget.OracleAdmin23, which these legs do not offer, so the legs
+  # leave it to the contour's shards.
+  oracle-19c:
+    # The name is fixed for the reason the contour's is: GitHub adds the
+    # matrix values, as in "Oracle 19c leg (2, 4)".
+    name: Oracle 19c leg
+    needs: [scope, plan]
+    if: needs.scope.outputs.oracle19c == 'true'
+    runs-on: ubuntu-latest
+    # On a cache miss, which is every pull request, each shard creates its own
+    # database: 2 to 4 minutes to pull and 12 to 14 to create, measured at 17
+    # minutes for the whole step. The whole selection ran 65 minutes of tests
+    # unsharded, so a quarter of it with a creation in front stays far below
+    # this limit, and the test binaries' --timeout sits below it too, so a
+    # hang ends with a goroutine dump rather than a canceled job.
+    timeout-minutes: 75
+    strategy:
+      # Every shard runs to its end, as on the contour, so the gate below can
+      # say how each one's tests fared.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.oracle19c-legs) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Install dependencies
+        run: go mod download
+
+      - name: Download the contour timings
+        uses: actions/download-artifact@v8
+        with:
+          name: integration-weights
+          path: ${{ runner.temp }}/integration-weights
+
+      # One shard saves the database directory on master, so the shards do not
+      # race to save one cache entry.
+      - name: Start Oracle 19c
+        uses: ./.github/actions/oracle-19c-database
+        with:
+          registry-user: ${{ secrets.ORACLE_REGISTRY_USER }}
+          registry-token: ${{ secrets.ORACLE_REGISTRY_TOKEN }}
+          container-name: ptah-oracle-19c
+          save-archive: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 1 }}
+
+      # The same three variables the contour's shards set for Oracle 23,
+      # pointed at the 19c server, with the same accounts: the ordinary schema
+      # owner for the tests, and SYSTEM as the dev schema and as the account
+      # that may create users and roles.
+      - name: Run the integration tests that ask for an Oracle server
+        env:
+          ORACLE_TEST_URL: "oracle://ptah:ptah_password@localhost:1521/ORCLPDB1"
+          ORACLE_DEV_TEST_URL: "oracle://system:ptah_password@localhost:1521/ORCLPDB1"
+          ORACLE_ADMIN_TEST_URL: "oracle://system:ptah_password@localhost:1521/ORCLPDB1"
+        run: |
+          go run ./internal/cmd/testcontour \
+            --engines Oracle,OracleDev,OracleAdmin \
+            --tags integration \
+            --race=${{ inputs.race == true }} \
+            --timeout 40m \
+            --shard ${{ matrix.shard }} \
+            --shards ${{ matrix.shards }} \
+            --timings "$RUNNER_TEMP/integration-weights/timings.json" \
+            --report-dir "$RUNNER_TEMP/oracle-19c-contour"
+
+      - name: Upload the leg report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-oracle-19c-${{ matrix.shard }}
+          path: ${{ runner.temp }}/oracle-19c-contour
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: ignore
+
+      - name: Server log
+        if: failure()
+        run: docker logs --tail 200 ptah-oracle-19c 2>&1 || true
+
+  # The 19c legs' verdict: their reports must add up to the selection they
+  # partitioned, each test run once and passed, as integration-tests proves for
+  # the contour. The floor is far above zero and below what the legs select.
+  oracle-19c-gate:
+    name: Oracle 19c legs
+    needs: [scope, plan, oracle-19c]
+    if: ${{ !cancelled() && needs.scope.outputs.oracle19c == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # A failed download leaves fewer reports, and the next step refuses a
+      # selection with a shard missing.
+      - name: Download every 19c shard report
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: integration-oracle-19c-*
+          path: ${{ runner.temp }}/oracle-19c-contour
+
+      - name: Prove the 19c shards ran the selection exactly once
+        run: |
+          go run ./internal/cmd/testcontour verify \
+            --reports "$RUNNER_TEMP/oracle-19c-contour" \
+            --floor 120 \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      # A shard can fail without a test failing, such as a database that never
+      # came up, and a re-run can leave an earlier attempt's report in place;
+      # the legs' own results say which attempt each report is.
+      - name: Require every 19c shard to have succeeded
+        if: ${{ !cancelled() }}
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          ORACLE19C_RESULT: ${{ needs.oracle-19c.result }}
+        run: |
+          status=0
+          if [ "$PLAN_RESULT" != success ]; then
+            echo "the plan job concluded $PLAN_RESULT" >&2
+            status=1
+          fi
+          if [ "$ORACLE19C_RESULT" != success ]; then
+            echo "an Oracle 19c shard concluded $ORACLE19C_RESULT" >&2
+            status=1
+          fi
+          exit "$status"
 
   # The contour's verdict, under the name the single unsharded job carried. It
   # runs whenever the shards were due, on every event, and is the one place that
@@ -1160,7 +1367,7 @@ jobs:
   integration-gate:
     name: Integration gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [scope, contour-gate]
+    needs: [scope, contour-gate, oracle-19c-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1170,9 +1377,17 @@ jobs:
           SCOPE_RESULT: ${{ needs.scope.result }}
           CODE_SCOPE: ${{ needs.scope.outputs.code }}
           INTEGRATION_RESULT: ${{ needs.contour-gate.result }}
+          ORACLE19C_SCOPE: ${{ needs.scope.outputs.oracle19c }}
+          ORACLE19C_RESULT: ${{ needs.oracle-19c-gate.result }}
         run: |
           scripts/check-ci-scope-gate.sh --selftest
           scripts/check-ci-scope-gate.sh \
             --scope-result "$SCOPE_RESULT" \
             --scope "$CODE_SCOPE" \
             --scoped "integration-tests=$INTEGRATION_RESULT"
+          # The 19c leg has a decision of its own: it is absent on a pull
+          # request from a fork, which the scope job reports.
+          scripts/check-ci-scope-gate.sh \
+            --scope-result "$SCOPE_RESULT" \
+            --scope "$ORACLE19C_SCOPE" \
+            --scoped "oracle-19c=$ORACLE19C_RESULT"

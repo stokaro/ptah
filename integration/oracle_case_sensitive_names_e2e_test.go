@@ -3,7 +3,9 @@
 package integration_test
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -508,9 +510,9 @@ func TestOracleCaseSensitiveNamesE2E_InspectReplays(t *testing.T) {
 		`SELECT constraint_name || ' ' || search_condition_vc FROM user_constraints `+
 			`WHERE table_name = 'Cust' AND constraint_type = 'C' AND constraint_name NOT LIKE 'SYS%'`),
 		qt.DeepEquals, []string{`ck_st "Status" IN ('a','b')`})
-	c.Assert(accountNames(c, ctx, replicaConn,
-		`SELECT column_name || ' ' || data_default_vc FROM user_tab_cols `+
-			`WHERE table_name = 'Cust' AND data_default_vc IS NOT NULL ORDER BY column_name`),
+	c.Assert(accountDefaults(c, ctx, replicaConn,
+		`SELECT column_name, data_default FROM user_tab_cols `+
+			`WHERE table_name = 'Cust' AND data_default IS NOT NULL ORDER BY column_name`),
 		qt.DeepEquals, []string{`Status 'a'`, `Twice "Id"*2`})
 }
 
@@ -606,6 +608,29 @@ func accountNames(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnectio
 	}
 	c.Assert(rows.Err(), qt.IsNil)
 	return names
+}
+
+// accountDefaults runs a query that selects a name and a column's
+// DATA_DEFAULT, and returns each row as the name, a space and the default with
+// its surrounding white space removed, or "-" where there is none.
+//
+// DATA_DEFAULT is a LONG, which SQL cannot trim or concatenate, so the text is
+// shaped here. DATA_DEFAULT_VC, the VARCHAR2 copy that SQL could shape, exists
+// on Oracle 23 and answers ORA-00904 on 19c and 21.
+func accountDefaults(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, query string) []string {
+	c.Helper()
+	rows, err := conn.QueryContext(ctx, query)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(rows.Close(), qt.IsNil) }()
+	defaults := make([]string, 0)
+	for rows.Next() {
+		var name string
+		var value sql.NullString
+		c.Assert(rows.Scan(&name, &value), qt.IsNil)
+		defaults = append(defaults, name+" "+cmp.Or(strings.TrimSpace(value.String), "-"))
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return defaults
 }
 
 // keepMeRows counts the rows of KEEP_ME, the table a declared keep_me names.

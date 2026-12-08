@@ -3,6 +3,7 @@ package oracle
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -1018,6 +1019,9 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := grantrefusal.Columns("oracle", "GRANT", node.ObjectName, node.Columns); err != nil {
 		return err
 	}
+	if err := r.refuseUnreadableKeepSequence(node); err != nil {
+		return err
+	}
 	if node.WithOption {
 		return unsupportedFeaturef(
 			"grant to %q carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: the server "+
@@ -1032,6 +1036,29 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 		oracleGrantTarget(node.ObjectName),
 		escapeIdentifier(node.Role))
 	return nil
+}
+
+// refuseUnreadableKeepSequence refuses a KEEP SEQUENCE grant on a server whose
+// catalog does not report one ([capability.CatalogKeepSequenceGrants]). The
+// server would take the grant, but the read never sees it, so every plan would
+// grant it again and none would report the schema synced. A refusal before
+// any statement runs says so; a revoke is rendered as asked, since a grant
+// the read does not see is never planned away.
+func (r *Renderer) refuseUnreadableKeepSequence(node *ast.GrantPrivilegeNode) error {
+	if r.capabilities().Has(capability.CatalogKeepSequenceGrants) {
+		return nil
+	}
+	keep := slices.ContainsFunc(node.Privileges, func(privilege string) bool {
+		return strings.EqualFold(strings.Join(strings.Fields(privilege), " "), "KEEP SEQUENCE")
+	})
+	if !keep {
+		return nil
+	}
+	return unsupportedFeaturef(
+		"GRANT KEEP SEQUENCE ON %s TO %q: this server's catalog does not report a KEEP SEQUENCE grant, "+
+			"because TABLE_PRIVILEGE_MAP names no such privilege before Oracle 23, so the read would never "+
+			"see the grant and every plan would grant it again; scope the grant to Oracle 23 or later, "+
+			"or grant it outside the declaration", node.ObjectName, node.Role)
 }
 
 // renderRevokePrivilege mirrors the grant, with the same two shapes.

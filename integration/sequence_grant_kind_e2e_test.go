@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
@@ -57,10 +58,13 @@ func TestDBReadSequenceGrantsReadBackPostgresE2E(t *testing.T) {
 // not match the sequence grant the read reports: the plan grants the
 // privileges and revokes them in the same run, and the role holds nothing on
 // the sequence after the apply.
+//
+// The grant is SELECT and ALTER, which every Oracle line reports. KEEP
+// SEQUENCE has its own test, because the lines before 23 do not report it.
 func TestDBReadSequenceGrantsReadBackOracleE2E(t *testing.T) {
 	c := qt.New(t)
-	server, account := newOracleSequenceGrantServer(c, "GRANT KEEP SEQUENCE, SELECT ON s1 TO {role}")
-	held := []string{"KEEP SEQUENCE", "SELECT"}
+	server, account := newOracleSequenceGrantServer(c, "GRANT ALTER, SELECT ON s1 TO {role}")
+	held := []string{"ALTER", "SELECT"}
 
 	trip := roundTripGrants(c, server.url, `(?m)^GRANT [A-Z, ]+ ON [^ ]*S1 .*\n`, func() []string {
 		return grantRows(c, server.catalog, oracleSequencePrivileges, server.role, account)
@@ -68,7 +72,7 @@ func TestDBReadSequenceGrantsReadBackOracleE2E(t *testing.T) {
 
 	c.Assert(trip.before, qt.DeepEquals, held)
 	c.Assert(trip.read.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", trip.read.Stdout, trip.read.Stderr))
-	c.Assert(trip.read.Stdout, qt.Matches, `(?s).*GRANT KEEP SEQUENCE.* ON [^ ]*S1 .*`)
+	c.Assert(trip.read.Stdout, qt.Matches, `(?s).*GRANT ALTER.* ON [^ ]*S1 .*`)
 	c.Assert(trip.synced.Stdout, qt.Contains, "Schema is synced, no changes to be made.", qt.Commentf("read:\n%s\nstderr:\n%s", trip.read.Stdout, trip.synced.Stderr))
 	c.Assert(trip.revoked.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", trip.revoked.Stdout, trip.revoked.Stderr))
 	c.Assert(trip.afterRevoke, qt.HasLen, 0)
@@ -101,8 +105,51 @@ func TestSchemaApplyOracleGrantsOnASequenceByNameE2E(t *testing.T) {
 	c := qt.New(t)
 	server, account := newOracleSequenceGrantServer(c)
 	declared := strings.ReplaceAll("CREATE TABLE t1 (id NUMBER(10) PRIMARY KEY, name VARCHAR2(50));\nCREATE SEQUENCE s1;\n"+
+		"GRANT SELECT ON t1 TO {role};\nGRANT ALTER, SELECT ON s1 TO {role};\n", "{role}", server.role)
+
+	applied := applyReadBack(c, server.url, declared, "--auto-approve")
+	held := grantRows(c, server.catalog, oracleSequencePrivileges, server.role, account)
+	replanned := applyReadBack(c, server.url, declared, "--dry-run")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(held, qt.DeepEquals, []string{"ALTER", "SELECT"})
+	c.Assert(replanned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", qt.Commentf("stdout:\n%s\nstderr:\n%s", replanned.Stdout, replanned.Stderr))
+}
+
+// A declared KEEP SEQUENCE grant converges on a line whose catalog reports
+// one, and is refused before any statement runs on a line whose catalog does
+// not: before Oracle 23 no *_TAB_PRIVS view names the privilege, so the read
+// would never see the grant and every plan would grant it again. Each line is
+// asserted on its own server rather than one skipped: Oracle 23 on the
+// contour's shards and 19c on its own leg.
+func TestSchemaApplyOracleKeepSequenceGrantE2E(t *testing.T) {
+	c := qt.New(t)
+	server, account := newOracleSequenceGrantServer(c)
+	declared := strings.ReplaceAll("CREATE TABLE t1 (id NUMBER(10) PRIMARY KEY, name VARCHAR2(50));\nCREATE SEQUENCE s1;\n"+
 		"GRANT SELECT ON t1 TO {role};\nGRANT KEEP SEQUENCE, SELECT ON s1 TO {role};\n", "{role}", server.role)
 
+	assertOracleKeepSequenceGrant(c, server, account, declared)
+}
+
+// assertOracleKeepSequenceGrant dispatches on the capability the server's line
+// resolves to, so the branch lives here rather than in the test body.
+func assertOracleKeepSequenceGrant(c *qt.C, server revokeAllServer, account, declared string) {
+	c.Helper()
+	conn, err := dbschema.ConnectToDatabase(c.Context(), server.url)
+	c.Assert(err, qt.IsNil)
+	reported := conn.Info().Capabilities.Has(capability.CatalogKeepSequenceGrants)
+	dbschema.CloseAndWarn(conn)
+	if reported {
+		assertOracleKeepSequenceGrantConverges(c, server, account, declared)
+		return
+	}
+	assertOracleKeepSequenceGrantIsRefused(c, server, account, declared)
+}
+
+// assertOracleKeepSequenceGrantConverges is the Oracle 23 half: the apply
+// grants both privileges, the read reports both, and the next plan is empty.
+func assertOracleKeepSequenceGrantConverges(c *qt.C, server revokeAllServer, account, declared string) {
+	c.Helper()
 	applied := applyReadBack(c, server.url, declared, "--auto-approve")
 	held := grantRows(c, server.catalog, oracleSequencePrivileges, server.role, account)
 	replanned := applyReadBack(c, server.url, declared, "--dry-run")
@@ -110,6 +157,20 @@ func TestSchemaApplyOracleGrantsOnASequenceByNameE2E(t *testing.T) {
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(held, qt.DeepEquals, []string{"KEEP SEQUENCE", "SELECT"})
 	c.Assert(replanned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", qt.Commentf("stdout:\n%s\nstderr:\n%s", replanned.Stdout, replanned.Stderr))
+}
+
+// assertOracleKeepSequenceGrantIsRefused is the half for 19c and 21. The
+// refusal comes before any statement runs, so the SELECT declared beside KEEP
+// SEQUENCE is not granted either, and the role holds nothing on the sequence.
+func assertOracleKeepSequenceGrantIsRefused(c *qt.C, server revokeAllServer, account, declared string) {
+	c.Helper()
+	applied := applyReadBack(c, server.url, declared, "--auto-approve")
+	held := grantRows(c, server.catalog, oracleSequencePrivileges, server.role, account)
+
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", applied.Stdout))
+	c.Assert(applied.Stderr, qt.Matches, `(?s).*oracle: GRANT KEEP SEQUENCE ON \S+ TO "`+server.role+`": this server's catalog `+
+		`does not report a KEEP SEQUENCE grant, because TABLE_PRIVILEGE_MAP names no such privilege before Oracle 23.*`)
+	c.Assert(held, qt.HasLen, 0)
 }
 
 // newOracleSequenceGrantServer is [newOracleRevokeAllServer] with the role

@@ -46,7 +46,8 @@ func TestOracleDomainAlterationIsRefusedLive(t *testing.T) {
 			want: `(?s).*oracle: domain dal_email: Oracle cannot change its NOT NULL in place, .*`},
 	}
 
-	dbURL := dbtarget.URL(t, dbtarget.Oracle)
+	// Oracle 23: the test needs CREATE DOMAIN, which Oracle 19c and 21 answer with ORA-00901.
+	dbURL := dbtarget.URL(t, dbtarget.Oracle23)
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -96,7 +97,8 @@ func TestOracleDomainAlterationIsRefusedLive(t *testing.T) {
 // written, nine of these spellings planned a base type change on every run,
 // measured on 23.26.3.0.0.
 func TestOracleDomainBaseTypeSpellingsConvergeLive(t *testing.T) {
-	dbURL := dbtarget.URL(t, dbtarget.Oracle)
+	// Oracle 23: the test needs CREATE DOMAIN, which Oracle 19c and 21 answer with ORA-00901.
+	dbURL := dbtarget.URL(t, dbtarget.Oracle23)
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

@@ -5,6 +5,13 @@
 // the runner then lists every test with go test -list, partitions the listing
 // with package shard, writes a manifest of the partition and runs only its
 // part. The gate that proves the parts add up to the contour is shard.Verify.
+//
+// A run that names engines is an engine leg instead: a job that starts only
+// some databases runs the tests that ask internal/dbtarget for those engines
+// and for no others. The selection is read from the source, through the
+// declarations each test reaches in its own package, and the selected tests
+// are judged as a whole contour is: a skip or a missing result fails the leg,
+// and so does a leg that selects nothing.
 package testcontour
 
 import (
@@ -52,6 +59,11 @@ type Config struct {
 	// and the run balances by test count instead. A run of the whole contour
 	// has no partition to balance and refuses one.
 	TimingsFile string
+	// Engines makes the run an engine leg: it runs only the tests that reach
+	// at least one of these internal/dbtarget Engine constants and no other
+	// one, named by their Go identifiers. A leg may be sharded: Shards then
+	// splits the selected tests, not the whole contour.
+	Engines []string
 	// Report, when set, receives the raw go test -json stream.
 	Report io.Writer
 	// Manifest, when set, receives the sharded run's shard.Manifest as JSON
@@ -129,6 +141,9 @@ func Run(ctx context.Context, config Config) error {
 		if err != nil {
 			return err
 		}
+	}
+	if len(config.Engines) != 0 {
+		return runLeg(ctx, config, packages, expected)
 	}
 	if config.Shards == 0 {
 		return run(ctx, config, config.Package, expected, [][]string{{config.Package}})
@@ -306,15 +321,8 @@ func normalizeConfig(config Config) (Config, error) {
 			config.Package,
 		)
 	}
-	if config.Shard < 0 || config.Shards < 0 || (config.Shards == 0) != (config.Shard == 0) ||
-		config.Shard > config.Shards {
-		return Config{}, fmt.Errorf("shard %d of %d does not name a part of the contour", config.Shard, config.Shards)
-	}
-	if config.Manifest != nil && config.Shards == 0 {
-		return Config{}, errors.New("a shard manifest is written only by a sharded run")
-	}
-	if config.TimingsFile != "" && config.Shards == 0 {
-		return Config{}, errors.New("contour timings balance a sharded run, and a run of the whole contour reads none")
+	if err := validateSelection(config); err != nil {
+		return Config{}, err
 	}
 	if config.Stdout == nil {
 		config.Stdout = io.Discard
@@ -328,7 +336,26 @@ func normalizeConfig(config Config) (Config, error) {
 	config.Tags = slices.Clone(config.Tags)
 	sort.Strings(config.Tags)
 	config.Tags = slices.Compact(config.Tags)
+	config.Engines = slices.Clone(config.Engines)
+	sort.Strings(config.Engines)
+	config.Engines = slices.Compact(config.Engines)
 	return config, nil
+}
+
+// validateSelection checks that the run names one way of choosing its tests:
+// the whole contour, one shard of it, or an engine leg.
+func validateSelection(config Config) error {
+	if config.Shard < 0 || config.Shards < 0 || (config.Shards == 0) != (config.Shard == 0) ||
+		config.Shard > config.Shards {
+		return fmt.Errorf("shard %d of %d does not name a part of the contour", config.Shard, config.Shards)
+	}
+	if config.Manifest != nil && config.Shards == 0 {
+		return errors.New("a shard manifest is written only by a sharded run")
+	}
+	if config.TimingsFile != "" && config.Shards == 0 {
+		return errors.New("contour timings balance a sharded run, and a run of the whole contour reads none")
+	}
+	return nil
 }
 
 func validBuildTag(tag string) bool {

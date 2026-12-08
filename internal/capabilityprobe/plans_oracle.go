@@ -2,6 +2,7 @@ package capabilityprobe
 
 import (
 	"context"
+	"strings"
 
 	"ptah.run/core/platform/capability"
 )
@@ -151,6 +152,9 @@ func oraclePlan() plan {
 			"ALTER TABLE rls ENABLE ROW LEVEL SECURITY",
 		),
 		oracleRoleManagement(),
+		// After oracleRoleManagement, whose key it requires: an experiment
+		// runs only on the observations of the ones before it.
+		oracleKeepSequenceGrants(),
 		acceptance(capability.ForeignKeys,
 			[]string{
 				"CREATE TABLE fk_parent (id NUMBER(10) PRIMARY KEY)",
@@ -302,6 +306,52 @@ func oraclePlan() plan {
 		capability.ShowRoutinePrivilege: "the key names a MySQL global privilege. The probe connects as one account and " +
 			"cannot ask whether a privilege exists without granting it, and Oracle has no SHOW_ROUTINE at all",
 	})}
+}
+
+// oracleKeepSequenceGrants decides CatalogKeepSequenceGrants: every Oracle
+// line takes `GRANT KEEP SEQUENCE` and records it, so the key turns on whether
+// the catalog names the grant afterwards.
+//
+// The grantee is a role the probe creates and registers for cleanup, as
+// [oracleRoleManagement] does. PUBLIC is refused with ORA-28034, "cannot
+// grant KEEP SEQUENCE to an Oracle supplied user", and so is every account
+// the image ships. The count reads DBA_TAB_PRIVS rather than the
+// ALL_TAB_PRIVS the reader asks, because the probe connection is neither the
+// grantor nor holds the role, so ALL_TAB_PRIVS hides the row from it on
+// every line. Both views name a privilege by joining TABLE_PRIVILEGE_MAP,
+// which is what differs. Measured as SYSTEM: DBA_TAB_PRIVS answers 1 on
+// 23.26 and 0 on 21.3.
+func oracleKeepSequenceGrants() experiment {
+	const role = "ptah_capprobe_ksr"
+	return experiment{
+		decides:  []capability.Capability{capability.CatalogKeepSequenceGrants},
+		requires: []capability.Capability{capability.RoleManagement},
+		setup:    []string{"CREATE SEQUENCE kspg"},
+		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			created := s.exec(ctx, "CREATE ROLE "+role)
+			attempts := []Attempt{created}
+			if !created.Accepted {
+				return verdicts{capability.CatalogKeepSequenceGrants: decided(false)}, attempts
+			}
+			s.roles = append(s.roles, role)
+			granted := s.exec(ctx, "GRANT KEEP SEQUENCE ON kspg TO "+role)
+			attempts = append(attempts, granted)
+			if !granted.Accepted {
+				return verdicts{capability.CatalogKeepSequenceGrants: decided(false)}, attempts
+			}
+			evidence := counts("SELECT COUNT(*) FROM dba_tab_privs "+
+				"WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'KSPG' "+
+				"AND grantee = '"+strings.ToUpper(role)+"' AND privilege = 'KEEP SEQUENCE'", 1)
+			attempt, held, did := evidence.run(ctx, s)
+			attempts = append(attempts, attempt)
+			if !held {
+				return verdicts{capability.CatalogKeepSequenceGrants: annotated(false,
+					"the server took the grant and DBA_TAB_PRIVS "+did+" rows for it: the catalog does not name KEEP SEQUENCE",
+				)}, attempts
+			}
+			return verdicts{capability.CatalogKeepSequenceGrants: decided(true)}, attempts
+		},
+	}
 }
 
 // oracleRoleManagement decides RoleManagement and registers the role it created

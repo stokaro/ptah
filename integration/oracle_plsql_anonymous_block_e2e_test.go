@@ -29,8 +29,10 @@ import (
 // and no error of its is a PL/SQL one.
 func TestMigrationsOracleAnonymousBlocksAndInlineCodeE2E(t *testing.T) {
 	c := qt.New(t)
-	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE, CREATE MLE")
-	grantOracleJavaScript(c, account.name)
+	// Oracle 23: CREATE MLE is a privilege 19c and 21 do not have, and the
+	// grant answers ORA-00990 there.
+	account := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE PROCEDURE, CREATE MLE")
+	grantOracleJavaScript(c, dbtarget.OracleAdmin23, account.name)
 	dir := c.TempDir()
 	writeRoutineMigration(c, dir, "1700000000_blocks.up.sql", `CREATE TABLE plu_anon (id NUMBER);
 BEGIN
@@ -209,9 +211,9 @@ CREATE TABLE after_literal (id NUMBER);
 // grantOracleJavaScript lets account create inline MLE code, which needs the
 // EXECUTE privilege on the JAVASCRIPT language beside CREATE MLE: without it
 // CREATE FUNCTION fails with ORA-01031.
-func grantOracleJavaScript(c *qt.C, account string) {
+func grantOracleJavaScript(c *qt.C, engine dbtarget.Engine, account string) {
 	c.Helper()
-	admin, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.OracleAdmin))
+	admin, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, engine))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(admin)
 	execOracle(context.Background(), c, admin, "GRANT EXECUTE ON JAVASCRIPT TO "+account)

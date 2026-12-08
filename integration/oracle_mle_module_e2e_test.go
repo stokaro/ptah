@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 // TestMigrationsOracleMLEModuleE2E applies CREATE MLE MODULE, whose JavaScript
@@ -21,8 +22,10 @@ import (
 // statement after it is never sent.
 func TestMigrationsOracleMLEModuleE2E(t *testing.T) {
 	c := qt.New(t)
-	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE, CREATE MLE")
-	grantOracleJavaScript(c, account.name)
+	// Oracle 23: CREATE MLE is a privilege 19c and 21 do not have, and the
+	// grant answers ORA-00990 there.
+	account := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE PROCEDURE, CREATE MLE")
+	grantOracleJavaScript(c, dbtarget.OracleAdmin23, account.name)
 	const module = "CREATE OR REPLACE MLE MODULE plu_mod LANGUAGE JAVASCRIPT AS\n" +
 		"// the next number; read whole\n" +
 		"export function next(a) {\n" +

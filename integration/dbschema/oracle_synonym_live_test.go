@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/planext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -88,15 +89,19 @@ func oracleSynonymDeclaration(target string) *schemamodel.Database {
 
 // oracleSynonymPlan compares the declaration with the live schema and plans
 // the synonym changes alone, so a difference in how the two tables are
-// described cannot pass for a synonym statement.
+// described cannot pass for a synonym statement. It plans with the
+// connection's capabilities, as schema apply does: a drop carries IF EXISTS on
+// Oracle 23 and none on 19c, which refuses the guard with ORA-00933.
 func oracleSynonymPlan(c *qt.C, conn *dbschema.DatabaseConnection, declared *schemamodel.Database) []string {
 	c.Helper()
 	live, err := conn.Reader().ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, declared, live, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
-	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(),
-		&difftypes.SchemaDiff{FeatureChanges: diff.FeatureChanges}, conn.Info().Dialect)
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(),
+		&difftypes.SchemaDiff{FeatureChanges: diff.FeatureChanges}, conn.Info().Dialect,
+		planext.Options{Capabilities: conn.Info().Capabilities},
+	)
 	c.Assert(err, qt.IsNil)
 	return statements
 }

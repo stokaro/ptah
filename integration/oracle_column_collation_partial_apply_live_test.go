@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func openOraclePartialApply(
 	c.Assert(err, qt.IsNil)
 	drop := func(ctx context.Context) {
 		for _, table := range tables {
-			_, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+table+" PURGE")
+			_, err := conn.ExecContext(ctx, fmt.Sprintf(oracleDropTableIfExists, table+" PURGE"))
 			c.Check(err, qt.IsNil)
 		}
 	}

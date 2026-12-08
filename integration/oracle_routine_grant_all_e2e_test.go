@@ -298,8 +298,16 @@ func newOracleRoutineAccount(c *qt.C) oracleRoutineAccount {
 // DBA_ROLES, even when the routine has grants the owner cannot describe.
 func newOracleRoutineAccountWithPrivileges(c *qt.C, privileges string) oracleRoutineAccount {
 	c.Helper()
+	return newOracleRoutineAccountOn(c, dbtarget.OracleAdmin, privileges)
+}
+
+// newOracleRoutineAccountOn is newOracleRoutineAccountWithPrivileges on the
+// server the administrative engine names, for a case that needs a privilege
+// only one Oracle line has.
+func newOracleRoutineAccountOn(c *qt.C, engine dbtarget.Engine, privileges string) oracleRoutineAccount {
+	c.Helper()
 	ctx := c.Context()
-	adminURL := dbtarget.URL(c, dbtarget.OracleAdmin)
+	adminURL := dbtarget.URL(c, engine)
 	admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(admin) })

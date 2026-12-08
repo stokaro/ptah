@@ -22,11 +22,24 @@ const (
 	// oracleFractionRead keeps every digit a TIMESTAMP(9) can hold, whatever the
 	// session's NLS format says.
 	oracleFractionRead = "SELECT TO_CHAR(c, 'YYYY-MM-DD HH24:MI:SS.FF6') FROM t"
+	// oracleDropTypeTable drops the table oracleTypeTable creates where it
+	// exists. Oracle 19c and 21 have no DROP TABLE IF EXISTS, so it is a block
+	// that ignores ORA-00942, table or view does not exist.
+	oracleDropTypeTable = `BEGIN
+    EXECUTE IMMEDIATE 'DROP TABLE t';
+EXCEPTION
+    WHEN OTHERS THEN
+        IF SQLCODE != -942 THEN
+            RAISE;
+        END IF;
+END;`
 )
 
 var (
-	oracleNumber = temporalEngine{engine: dbtarget.OracleAdmin, read: "SELECT TO_CHAR(c, 'TM') FROM t", table: oracleTypeTable}
-	oracleTime   = temporalEngine{engine: dbtarget.OracleAdmin, read: oracleFractionRead, table: oracleTypeTable}
+	oracleNumber = temporalEngine{
+		engine: dbtarget.OracleAdmin, read: "SELECT TO_CHAR(c, 'TM') FROM t", table: oracleTypeTable, drop: oracleDropTypeTable,
+	}
+	oracleTime = temporalEngine{engine: dbtarget.OracleAdmin, read: oracleFractionRead, table: oracleTypeTable, drop: oracleDropTypeTable}
 )
 
 // oracleScratch is an account of its own, dropped when the test ends. A schema is a user
