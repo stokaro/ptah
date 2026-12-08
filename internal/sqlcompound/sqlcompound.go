@@ -111,6 +111,10 @@ type State struct {
 	// written without BEGIN, which statement follows to its closing END.
 	compoundStatement bool
 	statement         statementBody
+	// routines records that the dialect writes a routine's body as one
+	// compound statement, which may be written without BEGIN.
+	routines bool
+	routine  routineHeader
 }
 
 // yqlBodies tracks the YQL constructs whose body holds statements:
@@ -194,7 +198,7 @@ func (b *yqlBodies) inside() bool {
 // forms, as the zero value does.
 func New(dialect string) State {
 	scripts := scriptsByDialect.Get(dialect)
-	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine}
+	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine, routines: compoundRoutinesByDialect.Get(dialect)}
 }
 
 // AtTriggerBody returns the state for a reader that has read the header of a
@@ -220,9 +224,15 @@ var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) de
 	return described.Scripts
 })
 
+// compoundRoutinesByDialect reports whether a dialect writes a routine's body
+// as one compound statement, the MySQL family's grammar.
+var compoundRoutinesByDialect = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Grammar.Routines.Body == descriptor.RoutineCompoundStatement
+})
+
 // Reset returns to the start of a statement, keeping the grammar.
 func (s *State) Reset() {
-	*s = State{bodies: s.bodies, terminator: s.terminator}
+	*s = State{bodies: s.bodies, terminator: s.terminator, routines: s.routines}
 }
 
 // Word feeds one identifier-like word, in the spelling it was written.
@@ -344,9 +354,27 @@ func (s *State) Symbol(value string) {
 		s.headerParens = parenDepth(s.headerParens, value)
 	case s.compoundStatement:
 		s.statement.symbol(value)
+	case s.readsRoutineHeader():
+		s.routine.symbol(value)
 	case s.readsTriggerHeader():
 		s.trigger.symbol(value)
 	}
+}
+
+// Literal feeds one string literal. Only a routine's header reads one: the
+// string after COMMENT is part of the header, and a string in the place of a
+// word ends it.
+func (s *State) Literal() {
+	if s.readsRoutineHeader() {
+		s.routine.literal()
+	}
+}
+
+// readsRoutineHeader reports whether the state stands in the header of a
+// CREATE FUNCTION or CREATE PROCEDURE whose body may be one compound
+// statement without BEGIN, before any body opened.
+func (s State) readsRoutineHeader() bool {
+	return !s.inCompoundCreate && s.routine.reading()
 }
 
 // readsTriggerHeader reports whether the state stands in the header of a
@@ -403,6 +431,11 @@ func (s *State) observeCreatePrefix(value string) {
 		if s.plsql() && (value == "IS" || value == "AS") {
 			s.observePLSQLBeforeBody(value)
 		}
+		// So is the first word after a routine's parameter list, in CREATE
+		// PROCEDURE `p`() IF.
+		if s.routine.stage >= routineCharacteristics {
+			s.observeBeforeBody(value)
+		}
 		return
 
 	case createPrefixCreateObjectBeforeBody:
@@ -417,6 +450,9 @@ func (s *State) observeCreateModifier(value string) {
 	if s.isCompoundCreateObject(value) {
 		s.createPrefix = createPrefixCreateObject
 		s.createObject = value
+		if s.routines && (value == "FUNCTION" || value == "PROCEDURE") {
+			s.routine = routineHeaderOf(value)
+		}
 		return
 	}
 	if value == "DEFINER" {
@@ -463,6 +499,13 @@ func (s *State) observeBeforeBody(value string) {
 	}
 	if s.plsql() {
 		s.observePLSQLBeforeBody(value)
+		return
+	}
+	if s.readsRoutineHeader() && s.routine.word(value) {
+		s.inCompoundCreate = true
+		s.compoundStatement = true
+		s.statement = newStatementBody()
+		s.statement.word(value)
 		return
 	}
 	if s.readsTriggerHeader() && s.trigger.word(value) {

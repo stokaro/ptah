@@ -114,3 +114,70 @@ func TestMariaDBForLoopProcedureE2E(t *testing.T) {
 	c.Assert(runPtahNative(c, "schema", "apply", "--db-url", appliedURL, "--schema-file", file, "--dry-run"),
 		qt.Contains, "Schema is synced")
 }
+
+// beginlessProcedure is a procedure whose body is an IF statement written
+// without BEGIN.
+const beginlessProcedure = "CREATE PROCEDURE mark(IN a INT)\n" +
+	"IF (SELECT COUNT(*) FROM t) > 0 THEN\n" +
+	"  UPDATE t SET note = 'seen';\n" +
+	"ELSE\n" +
+	"  INSERT INTO t (id, note) VALUES (a, 'first');\n" +
+	"END IF;\n"
+
+// TestMigrationsUpRunsRoutinesWithoutBeginE2E runs a migration that creates a
+// procedure and a function whose bodies are IF statements written without
+// BEGIN, the function's after RETURNS. On MariaDB the function states no
+// characteristic. MySQL 26.10 logs binary changes by default and then refuses
+// such a function with Error 1418, so there it states DETERMINISTIC. Read
+// only by BEGIN, each body is cut at its first semicolon, and migrations up
+// refuses the END IF left over as a statement that "controls transaction
+// state" (stokaro/ptah#7265).
+func TestMigrationsUpRunsRoutinesWithoutBeginE2E(t *testing.T) {
+	tests := []struct {
+		name     string
+		engine   dbtarget.Engine
+		function string
+	}{
+		{
+			name:     "MySQL",
+			engine:   dbtarget.MySQLAdmin,
+			function: "CREATE FUNCTION sign1(a INT) RETURNS INT DETERMINISTIC\nIF a > 0 THEN RETURN 1; ELSE RETURN 0; END IF;\n",
+		},
+		{
+			name:     "MariaDB",
+			engine:   dbtarget.MariaDBAdmin,
+			function: "CREATE FUNCTION sign1(a INT) RETURNS INT\nIF a > 0 THEN RETURN 1; ELSE RETURN 0; END IF;\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, test.engine)
+			name, target := scratch.database(c, "beginless")
+			dir := c.TempDir()
+			for file, body := range map[string]string{
+				"1700000001_t.up.sql":      "CREATE TABLE t (id int PRIMARY KEY, note varchar(40));\n",
+				"1700000001_t.down.sql":    "DROP TABLE t;\n",
+				"1700000002_code.up.sql":   "-- +ptah no_transaction\n" + beginlessProcedure + test.function,
+				"1700000002_code.down.sql": "DROP FUNCTION sign1;\nDROP PROCEDURE mark;\n",
+			} {
+				c.Assert(os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600), qt.IsNil)
+			}
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, name))
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(conn.Close(), qt.IsNil) }()
+			for _, statement := range []string{"CALL mark(1)", "CALL mark(2)"} {
+				_, err = conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			var positive, zero int
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT sign1(5), sign1(-5)").Scan(&positive, &zero), qt.IsNil)
+
+			c.Assert(readTriggerNotes(c, conn), qt.DeepEquals, []string{"seen"})
+			c.Assert([]int{positive, zero}, qt.DeepEquals, []int{1, 0})
+		})
+	}
+}
