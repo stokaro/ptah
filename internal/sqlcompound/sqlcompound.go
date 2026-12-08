@@ -105,8 +105,11 @@ type State struct {
 	// BEGIN opens, to the first word of the body.
 	trigger triggerHeader
 	// definer records a DEFINER clause after CREATE, whose account words come
-	// before the object kind; see [State.observeCreateModifier].
+	// before the object kind; see [State.observeDefinerWord].
 	definer bool
+	// definerName records the = or the @ of a DEFINER clause, after which a
+	// word names the account's user or host.
+	definerName bool
 	// compoundStatement records a trigger body that is one compound statement
 	// written without BEGIN, which statement follows to its closing END.
 	compoundStatement bool
@@ -358,16 +361,27 @@ func (s *State) Symbol(value string) {
 		s.routine.symbol(value)
 	case s.readsTriggerHeader():
 		s.trigger.symbol(value)
+	case s.readsDefiner():
+		s.definerName = value == "=" || value == "@"
 	}
 }
 
-// Literal feeds one string literal. Only a routine's header reads one: the
-// string after COMMENT is part of the header, and a string in the place of a
-// word ends it.
+// Literal feeds one string literal. A routine's header reads one: the string
+// after COMMENT is part of the header, and a string in the place of a word
+// ends it. So does a DEFINER clause, whose user and host may be strings.
 func (s *State) Literal() {
-	if s.readsRoutineHeader() {
+	switch {
+	case s.readsRoutineHeader():
 		s.routine.literal()
+	case s.readsDefiner():
+		s.definerName = false
 	}
+}
+
+// readsDefiner reports whether the state stands in a DEFINER clause after
+// CREATE, before the object kind.
+func (s State) readsDefiner() bool {
+	return s.definer && s.createPrefix == createPrefixCreate
 }
 
 // readsRoutineHeader reports whether the state stands in the header of a
@@ -379,10 +393,11 @@ func (s State) readsRoutineHeader() bool {
 
 // readsTriggerHeader reports whether the state stands in the header of a
 // CREATE TRIGGER whose body may be one compound statement without BEGIN: a
-// grammar with no body opener of its own, before any body opened.
+// grammar with no body opener of its own, before any body opened. A MySQL
+// event's header is read the same way.
 func (s State) readsTriggerHeader() bool {
 	return !s.inCompoundCreate && s.createPrefix == createPrefixCreateObjectBeforeBody &&
-		s.createObject == "TRIGGER" && !s.transactSQL() && !s.plsql()
+		(s.createObject == "TRIGGER" || s.createObject == "EVENT") && !s.transactSQL() && !s.plsql()
 }
 
 // parenDepth is the depth of parentheses after value, read at depth.
@@ -453,21 +468,17 @@ func (s *State) observeCreateModifier(value string) {
 		if s.routines && (value == "FUNCTION" || value == "PROCEDURE") {
 			s.routine = routineHeaderOf(value)
 		}
+		if value == "EVENT" {
+			s.trigger = triggerHeader{stage: eventBeforeDo}
+		}
 		return
 	}
-	if value == "DEFINER" {
+	if value == "DEFINER" && !s.definer {
 		s.definer = true
 		return
 	}
-	// MySQL's DEFINER = account names a user and a host, `root`@`localhost`,
-	// and a scanner that feeds quoted names gives each as a word. Every word
-	// after DEFINER belongs to that clause until a compound object kind ends
-	// it. Read as the object kind, the user's name ends the compound CREATE,
-	// and the body is cut at its first semicolon (stokaro/ptah#7263). A view
-	// or an event after the clause holds no body this tracker opens, and its
-	// words open nothing here either: FUNCTION, PROCEDURE and TRIGGER are
-	// reserved, so none of them names a column.
 	if s.definer {
+		s.observeDefinerWord(value)
 		return
 	}
 	if value == "OR" || value == "ALTER" || value == "REPLACE" {
@@ -494,8 +505,40 @@ func (s *State) observeCreateModifier(value string) {
 	s.createPrefix = createPrefixNone
 }
 
+// observeDefinerWord reads a word of MySQL's DEFINER clause, before the object
+// kind. The clause is `DEFINER = account`, where the account is CURRENT_USER,
+// CURRENT_ROLE, or a user and a host, `root`@`localhost`; a scanner that feeds
+// quoted names gives each as a word, and one that does not gives neither. SQL
+// SECURITY and its DEFINER or INVOKER, and MariaDB's AGGREGATE, may follow.
+// Read as the object kind, the user's name ends the compound CREATE, and the
+// body is cut at its first semicolon (stokaro/ptah#7263). Any other word ends
+// the clause, and the statement is no compound CREATE: a VIEW holds no body,
+// and FUNCTION, EVENT, BEGIN and END are not reserved, so each may name a
+// column in the view's query.
+func (s *State) observeDefinerWord(value string) {
+	name := s.definerName
+	s.definerName = false
+	switch {
+	case value == "VIEW":
+		s.createPrefix = createPrefixNone
+	case name:
+	case value == "SQL", value == "SECURITY", value == "DEFINER", value == "INVOKER",
+		value == "AGGREGATE", value == "CURRENT_USER", value == "CURRENT_ROLE":
+	default:
+		s.createPrefix = createPrefixNone
+	}
+}
+
 // observeBeforeBody watches the words of a compound CREATE after its object
 // kind for the one that opens the body.
+//
+// In the MySQL family a routine's, a trigger's and an event's header says
+// where the body starts, so a BEGIN anywhere else opens nothing: a body that
+// is a plain statement may name a column begin, as `DO DELETE FROM sessions
+// WHERE begin < NOW()` does, and opened as a block it takes every statement
+// after the CREATE into it (stokaro/ptah#7280). The other grammars open the
+// body at any BEGIN after the object kind: a SQLite trigger may have no FOR
+// EACH ROW, and a WHEN clause before its BEGIN.
 func (s *State) observeBeforeBody(value string) {
 	if s.transactSQLRoutineObject() && value == "AS" {
 		s.inCompoundCreate = true
@@ -507,24 +550,34 @@ func (s *State) observeBeforeBody(value string) {
 		s.observePLSQLBeforeBody(value)
 		return
 	}
-	if s.readsRoutineHeader() && s.routine.word(value) {
-		s.inCompoundCreate = true
-		s.compoundStatement = true
-		s.statement = newStatementBody()
-		s.statement.word(value)
+	if s.routine.stage != routineNone {
+		s.openBody(s.routine.word(value), value)
 		return
 	}
-	if s.readsTriggerHeader() && s.trigger.word(value) {
-		s.inCompoundCreate = true
-		s.compoundStatement = true
-		s.statement = newStatementBody()
-		s.statement.word(value)
-		return
+	if s.readsTriggerHeader() {
+		opening := s.trigger.word(value)
+		if s.routines || opening == opensStatement {
+			s.openBody(opening, value)
+			return
+		}
 	}
 	if value == "BEGIN" {
+		s.openBody(opensBlock, value)
+	}
+}
+
+// openBody opens the body a header's word opens, at that word.
+func (s *State) openBody(opening bodyOpening, value string) {
+	switch opening {
+	case opensBlock:
 		s.inCompoundCreate = true
 		s.compoundDepth = 1
 		s.pendingEndKeyword = false
+	case opensStatement:
+		s.inCompoundCreate = true
+		s.compoundStatement = true
+		s.statement = newStatementBody()
+		s.statement.word(value)
 	}
 }
 

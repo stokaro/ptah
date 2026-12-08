@@ -35,9 +35,10 @@ const (
 // CONTAINS SQL, NO SQL, READS SQL DATA, MODIFIES SQL DATA and SQL SECURITY
 // with the word after it. A procedure body that starts with AS is read the way
 // a function's is. A function's body starts at the first IF, CASE, LOOP,
-// WHILE, REPEAT, BEGIN or RETURN, at a label before BEGIN, LOOP, WHILE or
-// REPEAT, or at an AS before the string that holds a source in another
-// language. The RETURNS type before it holds none of those words.
+// WHILE, REPEAT, FOR, BEGIN or RETURN, at a label before BEGIN, LOOP, WHILE,
+// REPEAT or FOR, or at an AS before the string that holds a source in another
+// language. FOR is MariaDB's loop. The RETURNS type before it holds none of
+// those words.
 type BodyStart struct {
 	// characteristics records that a procedure's characteristics are read.
 	characteristics bool
@@ -95,10 +96,10 @@ func (b *BodyStart) Word(value string) Start {
 	label := b.label
 	b.label, b.as, b.word = false, false, true
 	switch {
-	case label && slices.Contains([]string{"BEGIN", "LOOP", "WHILE", "REPEAT"}, value):
+	case label && slices.Contains([]string{"BEGIN", "LOOP", "WHILE", "REPEAT", "FOR"}, value):
 		b.done = true
 		return AtLabel
-	case slices.Contains([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT", "BEGIN", "RETURN"}, value):
+	case slices.Contains([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR", "BEGIN", "RETURN"}, value):
 		b.done = true
 		return AtToken
 	}

@@ -33,50 +33,55 @@ const (
 	// triggerRead has read the first word of the body, or the colon that ends
 	// a label, and watches nothing more.
 	triggerRead
+	// eventBeforeDo is anywhere in an event's header before its DO, after
+	// which the event's body starts as a trigger's does after FOR EACH ROW.
+	eventBeforeDo
 )
 
 // triggerHeader follows a CREATE TRIGGER's header to the first word of its
-// body, to tell a body that is one compound statement from one that is a plain
-// statement.
+// body, to tell a body that is one compound statement from one that is a
+// BEGIN block and from one that is a plain statement. It reads the header of a
+// MySQL CREATE EVENT or ALTER EVENT the same way, from the DO.
 type triggerHeader struct {
 	stage triggerStage
 }
 
-// word reads one word of the header and reports whether it opens a body that
-// is one compound statement. A BEGIN is not one: the caller opens it as a block
-// wherever the header has it.
+// word reads one word of the header and reports what it opens.
 //
 // A trigger named after FOLLOWS or PRECEDES may be quoted, and a scanner that
 // does not feed quoted names gives the body's first word next. IF, CASE, LOOP,
-// WHILE and REPEAT are reserved, so no unquoted trigger name is one of them,
-// and read there each opens the body.
-func (h *triggerHeader) word(value string) bool {
+// WHILE, REPEAT and BEGIN are reserved, so no unquoted trigger name is one of
+// them, and read there each opens the body.
+func (h *triggerHeader) word(value string) bodyOpening {
 	switch h.stage {
 	case triggerBody:
-		switch {
-		case opensCompoundStatement(value):
+		if opening := openingOf(value); opening != opensNothing {
 			h.stage = triggerRead
-			return true
-		case value == "FOLLOWS" || value == "PRECEDES":
+			return opening
+		}
+		h.stage = triggerWord
+		if value == "FOLLOWS" || value == "PRECEDES" {
 			h.stage = triggerOrder
-		default:
-			h.stage = triggerWord
 		}
 	case triggerOrder:
-		if opensCompoundStatement(value) {
+		if opening := openingOf(value); opening != opensNothing {
 			h.stage = triggerRead
-			return true
+			return opening
 		}
 		h.stage = triggerBody
 	case triggerLabel:
 		h.stage = triggerRead
-		return opensCompoundStatement(value)
+		return openingOf(value)
 	case triggerWord, triggerRead:
 		h.stage = triggerRead
+	case eventBeforeDo:
+		if value == "DO" {
+			h.stage = triggerBody
+		}
 	default:
 		h.stage = nextRowStage(h.stage, value)
 	}
-	return false
+	return opensNothing
 }
 
 // symbol reads one punctuation token of the header. A colon after the body's
@@ -107,6 +112,33 @@ func nextRowStage(stage triggerStage, value string) triggerStage {
 		return triggerBody
 	default:
 		return triggerBeforeRow
+	}
+}
+
+// bodyOpening is what the word a header reads opens.
+type bodyOpening uint8
+
+const (
+	// opensNothing is a word of the header, or of a body that is a plain
+	// statement.
+	opensNothing bodyOpening = iota
+	// opensBlock is the BEGIN that starts a body.
+	opensBlock
+	// opensStatement is the first word of a body that is one compound
+	// statement written without BEGIN, or of its label.
+	opensStatement
+)
+
+// openingOf is what a body that starts with value, or with a label and value,
+// opens.
+func openingOf(value string) bodyOpening {
+	switch {
+	case value == "BEGIN":
+		return opensBlock
+	case opensCompoundStatement(value):
+		return opensStatement
+	default:
+		return opensNothing
 	}
 }
 

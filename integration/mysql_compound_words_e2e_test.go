@@ -1,0 +1,179 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/dbtarget"
+)
+
+// wordsTable is a table whose columns begin and end are named by words MySQL
+// and MariaDB do not reserve.
+const wordsTable = "CREATE TABLE t (id int PRIMARY KEY, begin int, end int, note varchar(40));\n"
+
+// writeWordsMigrations writes a migration that creates wordsTable, and a
+// second one, run without a transaction, whose up file holds code and then
+// creates a table after1, which reads back only when the code ended where it
+// should.
+func writeWordsMigrations(c *qt.C, code, down string) string {
+	c.Helper()
+	dir := c.TempDir()
+	for file, body := range map[string]string{
+		"1700000001_t.up.sql":      wordsTable,
+		"1700000001_t.down.sql":    "DROP TABLE t;\n",
+		"1700000002_code.up.sql":   "-- +ptah no_transaction\n" + code + "CREATE TABLE after1 (id int);\n",
+		"1700000002_code.down.sql": "DROP TABLE after1;\n" + down,
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600), qt.IsNil)
+	}
+	return dir
+}
+
+// handlerRoutines declares a procedure whose handlers run the IF() and
+// REPEAT() functions and a CASE expression, after SQLEXCEPTION, NOT FOUND and
+// SQLWARNING, and a function whose EXIT handler returns an IF() call.
+const handlerRoutines = "CREATE PROCEDURE handled()\n" +
+	"BEGIN\n" +
+	"  DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SELECT IF(1, 2, 3);\n" +
+	"  DECLARE CONTINUE HANDLER FOR NOT FOUND SELECT REPEAT('a', 2);\n" +
+	"  DECLARE CONTINUE HANDLER FOR SQLWARNING SELECT CASE WHEN 1 THEN REPEAT('x', 2) END;\n" +
+	"  INSERT INTO t (id, note) VALUES (1, 'handled');\n" +
+	"END;\n" +
+	"CREATE FUNCTION guarded() RETURNS INT DETERMINISTIC\n" +
+	"BEGIN\n" +
+	"  DECLARE EXIT HANDLER FOR SQLEXCEPTION RETURN IF(@x, 1, 0);\n" +
+	"  RETURN 1;\n" +
+	"END;\n"
+
+// TestHandlerStatementsCallingIfAndRepeatE2E creates handlerRoutines through
+// schema apply and through a migration file, on MySQL and MariaDB, and runs
+// both routines. Read as a condition name, a handler's SELECT or RETURN leaves
+// the IF() or REPEAT() call after it to open a block that no END closes, and
+// schema apply refuses the file as an unterminated routine body.
+func TestHandlerStatementsCallingIfAndRepeatE2E(t *testing.T) {
+	for _, engine := range singleStatementTriggerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			applied, appliedURL := scratch.database(c, "handler_apply")
+			migrated, migratedURL := scratch.database(c, "handler_up")
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte(wordsTable+handlerRoutines), 0o600), qt.IsNil)
+			dir := writeWordsMigrations(c, handlerRoutines, "DROP FUNCTION guarded;\nDROP PROCEDURE handled;\n")
+
+			runPtahNative(c, "schema", "apply", "--db-url", appliedURL, "--schema-file", file, "--auto-approve")
+			up := runPtahIn(c, "migrations", "up", "--db-url", migratedURL, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			for _, database := range []string{applied, migrated} {
+				conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, database))
+				c.Assert(err, qt.IsNil)
+				_, err = conn.ExecContext(c.Context(), "CALL handled()")
+				c.Assert(err, qt.IsNil)
+				var guarded int
+				c.Assert(conn.QueryRowContext(c.Context(), "SELECT guarded()").Scan(&guarded), qt.IsNil)
+				c.Assert(readTriggerNotes(c, conn), qt.DeepEquals, []string{"handled"})
+				c.Assert(guarded, qt.Equals, 1)
+				c.Assert(conn.Close(), qt.IsNil)
+			}
+		})
+	}
+}
+
+// plainBodiesNamingBegin declares a procedure, a function, a trigger and an
+// event whose bodies are each one plain statement naming the column begin.
+const plainBodiesNamingBegin = "CREATE PROCEDURE p3() DELETE FROM t WHERE begin < 0;\n" +
+	"CREATE FUNCTION f1() RETURNS INT DETERMINISTIC RETURN (SELECT begin FROM t LIMIT 1);\n" +
+	"CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.note = NEW.begin;\n" +
+	"CREATE EVENT e1 ON SCHEDULE EVERY 1 DAY DISABLE DO DELETE FROM t WHERE begin < 0;\n"
+
+// TestMigrationsUpEndsPlainBodiesNamingBeginE2E runs a migration that holds
+// plainBodiesNamingBegin and a table after it, on MySQL and MariaDB. Opened as
+// a block at the column begin, each body takes the statements after it, and
+// the server refuses them as one statement with Error 1064
+// (stokaro/ptah#7280).
+func TestMigrationsUpEndsPlainBodiesNamingBeginE2E(t *testing.T) {
+	for _, engine := range singleStatementTriggerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			name, target := scratch.database(c, "plain_begin")
+			dir := writeWordsMigrations(c, plainBodiesNamingBegin,
+				"DROP EVENT e1;\nDROP TRIGGER tr;\nDROP FUNCTION f1;\nDROP PROCEDURE p3;\n")
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, name))
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(conn.Close(), qt.IsNil) }()
+			for _, statement := range []string{"INSERT INTO t (id, begin) VALUES (1, 7)", "CALL p3()", "INSERT INTO after1 VALUES (1)"} {
+				_, err = conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			var first, events int
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT f1()").Scan(&first), qt.IsNil)
+			c.Assert(conn.QueryRowContext(c.Context(),
+				"SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'e1'").Scan(&events), qt.IsNil)
+
+			c.Assert(readTriggerNotes(c, conn), qt.DeepEquals, []string{"7"})
+			c.Assert([]int{first, events}, qt.DeepEquals, []int{7, 1})
+		})
+	}
+}
+
+// TestMigrationsUpEndsADefinerViewE2E runs a migration that creates a view
+// with a DEFINER clause, and a table after it. The MariaDB view's query names
+// a column function and calls IF(). Read as an account word, the VIEW leaves
+// function to open a routine's header and IF to open its body, the view takes
+// the statements after it, and the server refuses them as one statement.
+// MySQL 26.10 refuses function as a column name with Error 1064, so its view
+// names the columns event and begin instead, a control: an event's header
+// opens nothing before its DO.
+func TestMigrationsUpEndsADefinerViewE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		view   string
+	}{
+		{
+			name:   "MySQL",
+			engine: dbtarget.MySQLAdmin,
+			view:   "CREATE DEFINER=`root`@`%` VIEW v AS SELECT id AS event, begin AS b, IF(id > 1, 'b', 'a') AS k FROM t;\n",
+		},
+		{
+			name:   "MariaDB",
+			engine: dbtarget.MariaDBAdmin,
+			view:   "CREATE DEFINER=`root`@`%` VIEW v AS SELECT id AS function, count(*) AS n, IF(id > 1, 'b', 'a') AS k FROM t GROUP BY id;\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, test.engine)
+			name, target := scratch.database(c, "definer_view")
+			dir := writeWordsMigrations(c, test.view, "DROP VIEW v;\n")
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, name))
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(conn.Close(), qt.IsNil) }()
+			for _, statement := range []string{"INSERT INTO t (id, begin) VALUES (2, 5)", "INSERT INTO after1 VALUES (1)"} {
+				_, err = conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			var k string
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT k FROM v").Scan(&k), qt.IsNil)
+
+			c.Assert(k, qt.Equals, "b")
+		})
+	}
+}
