@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -45,6 +46,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -371,16 +373,13 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 			return fmt.Errorf("error rendering safety report: %w", err)
 		}
-		if opts.checkDestructive && safety.HasDestructiveAssessment(assessments) && !opts.allowDestructive {
-			return fmt.Errorf("destructive migration statements require --allow-destructive")
-		}
-		return nil
+		return planDestructiveRefusal(opts, assessments)
 	}
 	if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 		return fmt.Errorf("error rendering safety report: %w", err)
 	}
-	if opts.checkDestructive && safety.HasDestructiveAssessment(assessments) && !opts.allowDestructive {
-		return fmt.Errorf("destructive migration statements require --allow-destructive")
+	if err := planDestructiveRefusal(opts, assessments); err != nil {
+		return err
 	}
 
 	if !diff.HasChanges() {
@@ -577,4 +576,21 @@ func comparePlannedSchemas(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	return diff, undecided, nil
+}
+
+// planDestructiveRefusal refuses a plan whose assessments hold a destructive
+// statement when --check-destructive is set and --allow-destructive is not,
+// in the words migrations generate refuses one with, and returns nil
+// otherwise.
+func planDestructiveRefusal(opts *options, assessments []safety.StatementAssessment) error {
+	if !opts.checkDestructive || opts.allowDestructive {
+		return nil
+	}
+	destructive := slices.DeleteFunc(slices.Clone(assessments), func(assessment safety.StatementAssessment) bool {
+		return assessment.Severity != safety.Destructive
+	})
+	if len(destructive) == 0 {
+		return nil
+	}
+	return refuseDestructive(checkDestructiveFlag, allowDestructiveFlag, &generator.DestructiveStatementsError{Destructive: destructive})
 }

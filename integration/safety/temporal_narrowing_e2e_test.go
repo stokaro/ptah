@@ -167,6 +167,11 @@ type temporalRow struct {
 
 const narrowsReasonPrefix = "column type narrows from "
 
+// checkDestructiveRefusal opens the refusal of migrations plan and migrations
+// generate under --check-destructive, up to the first destructive statement.
+const checkDestructiveRefusal = "the generated migration holds destructive statements, and --check-destructive " +
+	"refuses them; rerun with --allow-destructive after review: "
+
 // TestSchemaPlanE2E_TheRatingAnswersToWhatTheServerKeeps runs each engine's rows through
 // `schema plan` and `schema apply`. The values under wantAfter are the server's: it was
 // asked to change a type, and nothing here writes them.
@@ -421,7 +426,8 @@ func TestRatingE2E_ANarrowingReachesEveryReader(t *testing.T) {
 			c.Assert(narrowReport.Stdout, qt.Contains, narrowsReasonPrefix)
 			refused := ptah(planFlags(narrow, "--check-destructive")...)
 			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-			c.Assert(refused.Stderr, qt.Contains, "destructive migration statements require --allow-destructive")
+			c.Assert(refused.Stderr, qt.Contains, checkDestructiveRefusal)
+			c.Assert(refused.Stderr, qt.Contains, "("+narrowsReasonPrefix)
 			c.Assert(ptah(planFlags(narrow, "--check-destructive", "--allow-destructive")...).ExitCode, qt.Equals, 0)
 			widenReport := ptah(planFlags(widen, "--report", "json", "--check-destructive")...)
 			c.Assert(widenReport.ExitCode, qt.Equals, 0, qt.Commentf("%s", widenReport.Stderr))

@@ -566,10 +566,11 @@ a lower precision. [How a column change is rated](../../direct/plan-and-approve/
 lists the rest.
 
 With `--check-destructive` set, `plan` and `generate` refuse to proceed and
-exit `2`:
+exit `2`. Both name the first destructive statement, why it is destructive,
+and how many more there are:
 
 ```text
-error: destructive migration statements require AllowDestructive
+error: the generated migration holds destructive statements, and --check-destructive refuses them; rerun with --allow-destructive after review: DROP TABLE "public"."users" (DROP TABLE removes the table and all rows)
 ```
 
 Review the plan, then rerun with `--allow-destructive` to accept it. Use the
