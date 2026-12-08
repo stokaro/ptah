@@ -74,7 +74,7 @@ runs:
         REGISTRY_TOKEN: ${{ inputs.registry-token }}
       run: |
         if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
-          echo "::error::the Oracle Container Registry login is empty in this run. It comes from the ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, which a pull request from a fork does not receive." >&2
+          echo "::error::the Oracle Container Registry login is empty in this run. It comes from the ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, which a pull request from a fork and a Dependabot pull request do not receive." >&2
           exit 1
         fi
 

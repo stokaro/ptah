@@ -68,12 +68,17 @@ jobs:
             "${{ github.event.pull_request.base.sha }}" \
             "${{ github.event.pull_request.head.sha }}"
 
-      # The Oracle 19c leg pulls its image after a login that comes from
-      # organization secrets, and GitHub passes no secrets to a pull request
-      # from a fork. There the leg is not started, and this step says so in
-      # the summary: a leg that started and skipped would read as a pass, and
-      # internal/testcontour refuses a skipped test. Everywhere else the leg
-      # follows the contour's own decision.
+      # The Oracle 19c leg pulls its image after a login that comes from the
+      # ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN Actions secrets. GitHub
+      # passes no Actions secrets to a pull request from a fork, nor to a
+      # Dependabot pull request, whose branch is in this repository. So the
+      # decision reads whether this run received the login, not where the
+      # branch lives. A pull request without it does not start the leg, and
+      # this step and the integration gate say why: a leg that started and
+      # skipped would read as a pass, and internal/testcontour refuses a
+      # skipped test. A push always starts the leg, so a missing login there
+      # fails it at its login step. Everywhere else the leg follows the
+      # contour's own decision.
       - name: Decide whether the Oracle 19c leg runs
         id: oracle19c
         env:
@@ -81,15 +86,22 @@ jobs:
           RUN_CONTOUR: ${{ steps.decide.outputs.code }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
+          # Whether the login reached this run, never the login itself.
+          HAS_LOGIN: ${{ secrets.ORACLE_REGISTRY_USER != '' && secrets.ORACLE_REGISTRY_TOKEN != '' }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
+          if [ "$EVENT" != pull_request ] && [ "$HAS_LOGIN" != true ]; then
+            run=true reason="not a pull request, so everything runs; this run received no Oracle Container Registry login, so the leg fails at its login step"
+            echo "::error::the ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets are empty in a $EVENT run, so the Oracle 19c leg cannot log in"
+          elif [ "$EVENT" != pull_request ]; then
             run=true reason="not a pull request, so everything runs"
           elif [ "$RUN_CONTOUR" != true ]; then
             run=false reason="the diff cannot affect the contour"
           elif [ "$HEAD_REPO" != "$BASE_REPO" ]; then
             run=false reason="the pull request comes from the fork $HEAD_REPO, which receives no secrets, so the leg cannot log in to the Oracle Container Registry"
+          elif [ "$HAS_LOGIN" != true ]; then
+            run=false reason="this run received no ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, as a Dependabot pull request does not, so the leg cannot log in to the Oracle Container Registry"
           else
-            run=true reason="the diff can affect the contour, and the pull request comes from a branch of this repository"
+            run=true reason="the diff can affect the contour, the pull request comes from a branch of this repository, and the run received the registry login"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
@@ -1378,6 +1390,7 @@ jobs:
           CODE_SCOPE: ${{ needs.scope.outputs.code }}
           INTEGRATION_RESULT: ${{ needs.contour-gate.result }}
           ORACLE19C_SCOPE: ${{ needs.scope.outputs.oracle19c }}
+          ORACLE19C_REASON: ${{ needs.scope.outputs.oracle19c-reason }}
           ORACLE19C_RESULT: ${{ needs.oracle-19c-gate.result }}
         run: |
           scripts/check-ci-scope-gate.sh --selftest
@@ -1386,8 +1399,14 @@ jobs:
             --scope "$CODE_SCOPE" \
             --scoped "integration-tests=$INTEGRATION_RESULT"
           # The 19c leg has a decision of its own: it is absent on a pull
-          # request from a fork, which the scope job reports.
+          # request that received no registry login. The gate passes then, so
+          # it says that the leg did not run and why, on the check and in the
+          # summary, rather than reading like a leg that passed.
           scripts/check-ci-scope-gate.sh \
             --scope-result "$SCOPE_RESULT" \
             --scope "$ORACLE19C_SCOPE" \
             --scoped "oracle-19c=$ORACLE19C_RESULT"
+          if [ "$ORACLE19C_SCOPE" != true ]; then
+            echo "::notice title=Oracle 19c leg not run::$ORACLE19C_REASON"
+            printf '### Oracle 19c leg not run\n\n%s\n' "$ORACLE19C_REASON" >> "$GITHUB_STEP_SUMMARY"
+          fi
