@@ -29,7 +29,6 @@ func TestAlterRowTTL_CodecRoundTripsAndClonesIndependently(t *testing.T) {
 	cloned := op.CloneExtension().(*crdbast.AlterRowTTL)
 	cloned.Change.After.Policy.ExpirationExpression = "mutated"
 	c.Assert(op.Change.After.Policy.ExpirationExpression, qt.Equals, "b")
-	c.Assert(op.Effect().Impact, qt.Equals, schemaext.Behavioral)
 }
 
 func TestAlterRowTTL_CodecFailurePath(t *testing.T) {
@@ -48,5 +47,117 @@ func TestAlterRowTTL_CodecFailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(decoded, qt.IsNil)
 		})
+	}
+}
+
+// A change that puts rows past their time is destructive: an expression set
+// or changed, and an expression removed while ttl_expire_after stays, since
+// the hidden column it fills then decides and can hold times already past. A
+// ttl_expire_after set or changed puts no row past its time, and the other
+// parameters set when and how the job deletes, so those changes are
+// behavioral, as a removed policy is.
+func TestAlterRowTTL_Effect(t *testing.T) {
+	const (
+		expiresRows = "the TTL job deletes the rows already past their time under the new expiry on its next run, and restoring a prior policy does not recover them"
+		removedTTL  = "without a row-level TTL every row is kept, including the rows already past their time, and no job deletes them"
+		keepsExpiry = "the change puts no row past its time: ttl_expire_after applies to rows as they are written, a new one gives the rows the table holds its full interval, and the other parameters set when and how the job deletes"
+	)
+	observed := func(p crdbschema.Policy) *crdbschema.ObservedRowTTL { return &crdbschema.ObservedRowTTL{Policy: p} }
+	desired := func(p crdbschema.Policy) *crdbschema.DesiredRowTTL { return &crdbschema.DesiredRowTTL{Policy: p} }
+	tests := []struct {
+		name   string
+		change crdbdiff.RowTTL
+		impact schemaext.Impact
+		reason string
+	}{
+		{
+			name:   "an expression set",
+			change: crdbdiff.RowTTL{After: desired(crdbschema.Policy{ExpirationExpression: "expires_at"})},
+			impact: schemaext.Destructive, reason: expiresRows,
+		},
+		{
+			name: "an expression changed",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpirationExpression: "ts + INTERVAL '90 days'"}),
+				After:  desired(crdbschema.Policy{ExpirationExpression: "ts + INTERVAL '30 days'"}),
+			},
+			impact: schemaext.Destructive, reason: expiresRows,
+		},
+		{
+			name: "an expression set beside ttl_expire_after",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpireAfter: "72:00:00"}),
+				After:  desired(crdbschema.Policy{ExpireAfter: "72 hours", ExpirationExpression: "expires_at"}),
+			},
+			impact: schemaext.Destructive, reason: expiresRows,
+		},
+		{
+			name: "an expression removed while ttl_expire_after stays",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpireAfter: "72:00:00", ExpirationExpression: "expires_at"}),
+				After:  desired(crdbschema.Policy{ExpireAfter: "72 hours"}),
+			},
+			impact: schemaext.Destructive, reason: expiresRows,
+		},
+		{
+			name: "an expression replaced by ttl_expire_after",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpirationExpression: "expires_at"}),
+				After:  desired(crdbschema.Policy{ExpireAfter: "72 hours"}),
+			},
+			impact: schemaext.Behavioral, reason: keepsExpiry,
+		},
+		{
+			name:   "ttl_expire_after set",
+			change: crdbdiff.RowTTL{After: desired(crdbschema.Policy{ExpireAfter: "30 days"})},
+			impact: schemaext.Behavioral, reason: keepsExpiry,
+		},
+		{
+			name: "ttl_expire_after shortened",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpireAfter: "90 days"}),
+				After:  desired(crdbschema.Policy{ExpireAfter: "30 days"}),
+			},
+			impact: schemaext.Behavioral, reason: keepsExpiry,
+		},
+		{
+			name: "the job's schedule changed",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpirationExpression: "expires_at", JobCron: "@daily"}),
+				After:  desired(crdbschema.Policy{ExpirationExpression: "expires_at", JobCron: "@hourly"}),
+			},
+			impact: schemaext.Behavioral, reason: keepsExpiry,
+		},
+		{
+			name: "the job resumed",
+			change: crdbdiff.RowTTL{
+				Before: observed(crdbschema.Policy{ExpirationExpression: "expires_at", Pause: true}),
+				After:  desired(crdbschema.Policy{ExpirationExpression: "expires_at"}),
+			},
+			impact: schemaext.Behavioral, reason: keepsExpiry,
+		},
+		{
+			name:   "the policy removed",
+			change: crdbdiff.RowTTL{Before: observed(crdbschema.Policy{ExpirationExpression: "expires_at"})},
+			impact: schemaext.Behavioral, reason: removedTTL,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			effect := (&crdbast.AlterRowTTL{Change: test.change}).Effect()
+
+			c.Assert(effect, qt.DeepEquals, schemaext.Effect{Impact: test.impact, Reason: test.reason})
+		})
+	}
+}
+
+// An operation whose change has no operand, or no operation at all, reports
+// no effect, which the safety classifier reads as unknown.
+func TestAlterRowTTL_EffectOfAnInvalidChangeIsUnknown(t *testing.T) {
+	for _, op := range []*crdbast.AlterRowTTL{nil, {}} {
+		c := qt.New(t)
+		c.Assert(op.Effect(), qt.DeepEquals, schemaext.Effect{})
 	}
 }

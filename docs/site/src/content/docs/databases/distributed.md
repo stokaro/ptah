@@ -326,6 +326,25 @@ statement and leaves the table alone. A table in a Go or YAML schema that names
 no TTL property declares no TTL, so a policy on the live table is removed.
 `ptah introspect` writes a read policy back as the same properties.
 
+A plan rates a policy change by what it does to the rows the table already
+holds. Which rows have expired is decided by `ttl_expiration_expression` when
+the policy names one, and otherwise by the hidden `crdb_internal_expiration`
+column that `ttl_expire_after` fills.
+
+- **Destructive**: setting or changing `ttl_expiration_expression`, and
+  removing it while `ttl_expire_after` stays. The next run of the TTL job
+  deletes every row the new rule puts in the past, and restoring the old
+  policy does not recover them.
+- **Warning**: setting or changing `ttl_expire_after`. CockroachDB gives every
+  row the table holds the full interval from the statement, and a changed
+  interval leaves the times it already stored alone, so no row is past its
+  time.
+- **Warning**: a change to the job's schedule, batch sizes, rate limits or
+  `ttl_pause`, which set when and how fast the job deletes rather than which
+  rows have expired. Resuming a paused job is in this group, although its next
+  run deletes the rows that expired while it was paused.
+- **Warning**: removing the policy, which keeps every row.
+
 ### What Ptah manages
 
 Eleven parameters. One of the two enablers is required; the rest are refused
