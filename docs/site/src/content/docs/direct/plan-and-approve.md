@@ -122,15 +122,22 @@ The file is what a reviewer reads:
 
 A statement that a feature owner's operation renders is marked `owned` and
 records the owner's verdict when it is higher than what the SQL text says,
-because the text of such a statement says little about its effect. A ClickHouse
-sorting key that loses an expression on an engine that merges rows by it, such
-as `ReplacingMergeTree`, is saved as destructive. A ClickHouse storage change such as a TTL change, and a
-skipping-index addition, are saved as a warning. The text of each reads as
-safe. When the owner assesses what the statement does to access, the
-statement also carries `access` -- `widens`, `narrows`, `unchanged` or
-`unknown` -- and `access_reason`. A widening or unknown access effect makes the
-statement destructive. Each owner operation is planned on its own, so its
-verdict reaches the statements it rendered and no others.
+because the text of such a statement says little about its effect. The text of
+each of these ClickHouse statements reads as safe:
+
+- A sorting key that loses an expression on an engine that merges rows by it,
+  such as `ReplacingMergeTree`, is saved as destructive.
+- A column TTL that the plan sets or changes is saved as destructive, and so is
+  a table TTL unless its rules only move or recompress rows: the statement
+  deletes, aggregates or resets the data already past its time.
+- A removed TTL, a codec change and a skipping-index addition are saved as a
+  warning.
+
+When the owner assesses what the statement does to access, the statement also
+carries `access` -- `widens`, `narrows`, `unchanged` or `unknown` -- and
+`access_reason`. A widening or unknown access effect makes the statement
+destructive. Each owner operation is planned on its own, so its verdict reaches
+the statements it rendered and no others.
 
 A statement Ptah can describe also records `effects`: the value of each
 property it reports before and after the statement, such as a view's

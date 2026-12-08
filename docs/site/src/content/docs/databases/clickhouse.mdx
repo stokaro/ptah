@@ -471,6 +471,16 @@ comment and values:
 | Set or change a TTL | `ALTER TABLE t MODIFY COLUMN c <type> TTL ...` |
 | Remove a TTL | `ALTER TABLE t MODIFY COLUMN c REMOVE TTL` |
 
+The plan marks a TTL it sets or changes as destructive. With the server's
+default `materialize_ttl_after_modify = 1`, the statement starts a
+`MATERIALIZE TTL` mutation at once, and every value already past its time is
+reset to the column's default; on both release lines, a `String` value older
+than the new TTL reads as `''` right after the statement. Two TTL expressions
+cannot be ranked as shorter or longer in general, so a changed TTL gets the same
+rating as a new one. A removed TTL and a codec change keep every value and are a
+warning. When one column changes both clauses, each of its statements carries
+the stronger rating and a reason for each clause.
+
 The TTL statement names the type the server holds, because 24.10 refuses
 `MODIFY COLUMN c TTL ...` without one, so it runs before a change of the
 column's type. A codec fits some types and not others: both release lines refuse
@@ -593,6 +603,13 @@ made by creating the table again. On an
 engine that merges rows by its sorting key, such as `ReplacingMergeTree`,
 dropping an expression lets rows that differed only in it merge into one, so the
 plan marks that change destructive.
+
+The plan also marks a table TTL it sets or changes as destructive, unless every
+rule only moves or recompresses rows with `TO DISK`, `TO VOLUME` or
+`RECOMPRESS CODEC`. With the server's default `materialize_ttl_after_modify = 1`,
+`MODIFY TTL` starts a `MATERIALIZE TTL` mutation at once, which deletes the rows
+already past their time, or aggregates them under `GROUP BY`. A removed TTL keeps
+every row and is a warning.
 
 The plan refuses a change of the type or the nullability of a column that
 `ENGINE`, `PARTITION BY`, `ORDER BY`, `PRIMARY KEY`, `SAMPLE BY` or the

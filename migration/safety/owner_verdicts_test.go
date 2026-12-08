@@ -206,7 +206,7 @@ func TestOwnerVerdicts_RaiseFeatureOwnerStatementsTheirTextReadsAsSafe(t *testin
 			node:         alter("items", &chast.AlterStorage{Change: chdiff.Table{Before: ttl, After: noTTL}}),
 			wantSQL:      "ALTER TABLE `items` REMOVE TTL",
 			wantSeverity: safety.Warning,
-			wantReason:   "TTL changes can expire, move, or aggregate existing data; restoring the rule cannot recover that data",
+			wantReason:   "without a TTL every row is kept, including the rows already past their time, and nothing deletes, moves or aggregates them",
 		},
 		{
 			name: "a ClickHouse merging engine's sorting key shortened", dialect: platform.ClickHouse,
