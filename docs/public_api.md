@@ -5007,9 +5007,13 @@ the same check for each column whose reverse conversion changes a value that way
 On an engine an executable provider serves, the read and the check use the
 rounding conditions the provider states for the engine (`engine.rounding`) and run
 on its statement service; where the provider states none, such a change is refused
-unless the field is set. `core/platform/descriptor.Rounding.Validate` holds
-conditions that arrive apart from a descriptor to the rules a descriptor's must
-meet, and its error wraps `descriptor.ErrInvalidDescriptor`.
+unless the field is set. The provider can state readings of its engine's type
+names too (`engine.rounding-readings`), which say the values a name holds, such
+as YDB's 32-bit `Float`, and which the classification of a change reads in place
+of the name. `core/platform/descriptor.Rounding.Validate` holds conditions that
+arrive apart from a descriptor to the rules a descriptor's must meet and accepts
+`Rounding.Readings`, which a descriptor refuses; its error wraps
+`descriptor.ErrInvalidDescriptor`.
 
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed
