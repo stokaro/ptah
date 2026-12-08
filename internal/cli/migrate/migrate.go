@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -586,9 +585,7 @@ func planDestructiveRefusal(opts *options, assessments []safety.StatementAssessm
 	if !opts.checkDestructive || opts.allowDestructive {
 		return nil
 	}
-	destructive := slices.DeleteFunc(slices.Clone(assessments), func(assessment safety.StatementAssessment) bool {
-		return assessment.Severity != safety.Destructive
-	})
+	destructive := safety.DestructiveAssessments(assessments)
 	if len(destructive) == 0 {
 		return nil
 	}

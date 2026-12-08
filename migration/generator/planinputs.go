@@ -218,7 +218,7 @@ func checkDestructiveAllowed(opts GenerateMigrationOptions, assessments []safety
 	if !opts.CheckDestructive || opts.AllowDestructive {
 		return nil
 	}
-	if destructive := destructiveAssessments(assessments); len(destructive) > 0 {
+	if destructive := safety.DestructiveAssessments(assessments); len(destructive) > 0 {
 		return &DestructiveStatementsError{Destructive: destructive}
 	}
 	return nil

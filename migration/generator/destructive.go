@@ -24,18 +24,28 @@ type DestructiveStatementsError struct {
 	Destructive []safety.StatementAssessment
 }
 
+// destructiveRefusal is the text of every refusal, before the summary.
+const destructiveRefusal = "destructive migration statements require AllowDestructive"
+
 // Error names the first destructive statement, why it is destructive, and how
-// many more there are, in the terms of [GenerateMigrationOptions].
+// many more there are, in the terms of [GenerateMigrationOptions]. An error
+// with no statement, a nil one included, says only that destructive statements
+// require AllowDestructive.
 func (e *DestructiveStatementsError) Error() string {
-	return "destructive migration statements require AllowDestructive: " + e.Summary()
+	summary := e.Summary()
+	if summary == "" {
+		return destructiveRefusal
+	}
+	return destructiveRefusal + ": " + summary
 }
 
 // Summary describes the destructive statements in one line and names no
 // option: the first statement, why it is destructive, and how many more there
 // are. A statement of more than one line is named by its first line, and a
-// native operation, which has no statement, by its kind and its subject.
+// native operation, which has no statement, by its kind and its subject. An
+// error with no statement, a nil one included, has an empty summary.
 func (e *DestructiveStatementsError) Summary() string {
-	if len(e.Destructive) == 0 {
+	if e == nil || len(e.Destructive) == 0 {
 		return ""
 	}
 	first := e.Destructive[0]
@@ -52,16 +62,4 @@ func (e *DestructiveStatementsError) Summary() string {
 	default:
 		return fmt.Sprintf("%s, and %d more", description, more)
 	}
-}
-
-// destructiveAssessments returns the assessments of the destructive
-// statements, in order.
-func destructiveAssessments(assessments []safety.StatementAssessment) []safety.StatementAssessment {
-	var destructive []safety.StatementAssessment
-	for _, assessment := range assessments {
-		if assessment.Severity == safety.Destructive {
-			destructive = append(destructive, assessment)
-		}
-	}
-	return destructive
 }

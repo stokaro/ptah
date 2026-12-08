@@ -84,3 +84,25 @@ func TestDestructiveStatementsError_ReadThroughAWrap(t *testing.T) {
 	c.Assert(wrapped, qt.ErrorAs, &refusal)
 	c.Assert(refusal.Destructive, qt.DeepEquals, []safety.StatementAssessment{dropAudit})
 }
+
+// TestDestructiveStatementsError_NoStatement says only that destructive
+// statements require AllowDestructive when the error holds no statement, a
+// nil error included, and leaves no colon behind for a summary that is not
+// there.
+func TestDestructiveStatementsError_NoStatement(t *testing.T) {
+	tests := []struct {
+		name    string
+		refusal *generator.DestructiveStatementsError
+	}{
+		{name: "nil", refusal: nil},
+		{name: "empty", refusal: &generator.DestructiveStatementsError{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.refusal.Summary(), qt.Equals, "")
+			c.Assert(test.refusal.Error(), qt.Equals, "destructive migration statements require AllowDestructive")
+		})
+	}
+}
