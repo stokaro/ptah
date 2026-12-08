@@ -2843,6 +2843,12 @@ connections it holds. When the read ends, Ptah closes every connection it
 opened for the bodies, so `ptah schema diff` between two databases of one
 server can still open its connection to the second.
 
+In an SQL schema file or a migration, a trigger's body is one statement, as
+the server's grammar has it: a `BEGIN ... END` block, a plain statement such
+as `SET NEW.n = 1`, or a compound statement written without `BEGIN`, such as
+`IF ... END IF` or a labeled `LOOP`. Ptah reads such a body to the `END` that
+closes it, and a migration sends the whole trigger as one statement.
+
 ## Replacing a trigger
 
 A plan runs every trigger change in one block, after the columns a new trigger
