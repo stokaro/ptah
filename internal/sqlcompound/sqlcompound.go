@@ -108,8 +108,13 @@ type State struct {
 	// before the object kind; see [State.observeDefinerWord].
 	definer bool
 	// definerName records the = or the @ of a DEFINER clause, after which a
-	// word names the account's user or host.
+	// word names the account's user or host, and a dot inside the host.
 	definerName bool
+	// definerHost records the @ of a DEFINER clause and the words and dots of
+	// the host after it, `db.example.com` or `127.0.0.1` written without
+	// quotes. Read as the end of the clause, the word after a dot ends the
+	// compound CREATE, and the body is cut at its first semicolon.
+	definerHost bool
 	// altering records an ALTER that starts the statement, after which only
 	// an EVENT holds a body; see [State.Word].
 	altering bool
@@ -384,19 +389,25 @@ func (s *State) Symbol(value string) {
 	case s.readsTriggerHeader():
 		s.trigger.symbol(value)
 	case s.readsDefiner():
-		s.definerName = value == "=" || value == "@"
+		s.definerHost = value == "@" || (value == "." && s.definerHost)
+		s.definerName = value == "=" || s.definerHost
 	}
 }
 
 // Literal feeds one string literal. A routine's header reads one: the string
 // after COMMENT is part of the header, and a string in the place of a word
-// ends it. So does a DEFINER clause, whose user and host may be strings.
+// ends it. So does a DEFINER clause, whose user and host may be strings. A
+// compound body reads one as an operand, after which an END closes a CASE
+// expression ([compound.Blocks]).
 func (s *State) Literal() {
 	switch {
+	case s.compoundStatement:
+		s.statement.literal()
 	case s.readsRoutineHeader():
 		s.routine.literal()
 	case s.readsDefiner():
 		s.definerName = false
+		s.definerHost = false
 	}
 }
 
@@ -549,6 +560,7 @@ func (s *State) observeCreateObject(value string) bool {
 func (s *State) observeDefinerWord(value string) {
 	name := s.definerName
 	s.definerName = false
+	s.definerHost = s.definerHost && name
 	switch {
 	case value == "VIEW":
 		s.createPrefix = createPrefixNone

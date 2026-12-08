@@ -64,13 +64,16 @@ func (p *Parser) collectTriggerBody() (string, error) {
 	return text, nil
 }
 
-// observeCompound feeds the block tracker the words and the operators of a
-// token.
+// observeCompound feeds the block tracker the words, the operators and the
+// string literals of a token. A literal completes an operand, after which an
+// END closes a CASE expression.
 func observeCompound(state *sqlcompound.State, token lexer.Token) {
 	switch token.Type {
 	case lexer.TokenIdentifier:
 		state.Word(token.Value)
 	case lexer.TokenOperator:
 		state.Symbol(token.Value)
+	case lexer.TokenString:
+		state.Literal()
 	}
 }

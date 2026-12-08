@@ -255,3 +255,112 @@ func TestBlocksNamingBeginAndEndE2E(t *testing.T) {
 		})
 	}
 }
+
+// namedWordBodies declares a table whose columns are named until and end, and
+// one routine for each word a body holds as a name: a CASE expression after
+// another one and a comma, a column named end inside a CASE expression, a
+// column named until before one named end, user variables named case, loop
+// and while, a backquoted body label, and DEFINER hosts written with dots.
+const namedWordBodies = "CREATE TABLE marks (id int PRIMARY KEY, until int, end int);\n" +
+	"CREATE PROCEDURE two_cases(OUT r VARCHAR(40))\n" +
+	"BEGIN\n" +
+	"  SELECT CONCAT(CASE WHEN id > 0 THEN 'a' END, CASE WHEN id > 5 THEN IF(id > 9, 'x', 'y') ELSE 'z' END) INTO r FROM t WHERE id = 1;\n" +
+	"  SET r = CONCAT(r, '!');\n" +
+	"END;\n" +
+	"CREATE PROCEDURE ended(OUT r VARCHAR(40))\n" +
+	"BEGIN\n" +
+	"  SELECT CASE WHEN t.end < 0 THEN 'past' ELSE 'future' END INTO r FROM t WHERE id = 1;\n" +
+	"  SELECT CONCAT(r, CASE WHEN end > 0 THEN '+' ELSE '-' END) INTO r FROM t WHERE id = 1;\n" +
+	"END;\n" +
+	"CREATE PROCEDURE untils(OUT r INT)\n" +
+	"BEGIN\n" +
+	"  SELECT until INTO r FROM marks ORDER BY end LIMIT 1;\n" +
+	"  SET r = r + 1;\n" +
+	"END;\n" +
+	"CREATE PROCEDURE variables(OUT r INT)\n" +
+	"BEGIN\n" +
+	"  SET @case = 1;\n" +
+	"  SET @loop = 2;\n" +
+	"  SET @while = @case + @loop;\n" +
+	"  SELECT @while INTO r;\n" +
+	"END;\n" +
+	"CREATE PROCEDURE labeled(OUT r INT)\n" +
+	"`body`: BEGIN\n" +
+	"  SET r = 1;\n" +
+	"  SET r = r + 1;\n" +
+	"END `body`;\n" +
+	"CREATE DEFINER=root@db.example.com PROCEDURE hosted(OUT r INT) SQL SECURITY INVOKER\n" +
+	"BEGIN\n" +
+	"  SET r = 3;\n" +
+	"  SET r = r + 4;\n" +
+	"END;\n" +
+	"CREATE DEFINER=root@127.0.0.1 PROCEDURE addressed(OUT r INT) SQL SECURITY INVOKER\n" +
+	"BEGIN\n" +
+	"  SET r = 5;\n" +
+	"  SET r = r + 4;\n" +
+	"END;\n"
+
+// namedEvent is an event altered under a backquoted name. Schema files hold no
+// event, so only a migration creates it.
+const namedEvent = "CREATE EVENT `swept` ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;\n" +
+	"ALTER EVENT `swept` DO BEGIN DELETE FROM marks WHERE id = 9; DELETE FROM marks WHERE id = 8; END;\n"
+
+// TestBodiesHoldingWordsAsNamesE2E creates namedWordBodies through schema
+// apply and through a migration file, and namedEvent through the migration,
+// on MySQL and MariaDB, calls each procedure and reads the event's body back. Read by spelling alone, each name
+// ends its routine at a semicolon inside the body, so the server refuses the
+// fragment, or leaves a block open that takes the statements after the routine
+// into it (stokaro/ptah#7286).
+func TestBodiesHoldingWordsAsNamesE2E(t *testing.T) {
+	for _, engine := range singleStatementTriggerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			applied, appliedURL := scratch.database(c, "names_apply")
+			migrated, migratedURL := scratch.database(c, "names_up")
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte(wordsTable+namedWordBodies), 0o600), qt.IsNil)
+			dir := writeWordsMigrations(c, namedWordBodies+namedEvent,
+				"DROP EVENT swept;\nDROP PROCEDURE addressed;\nDROP PROCEDURE hosted;\nDROP PROCEDURE labeled;\n"+
+					"DROP PROCEDURE variables;\nDROP PROCEDURE untils;\nDROP PROCEDURE ended;\nDROP PROCEDURE two_cases;\nDROP TABLE marks;\n")
+
+			runPtahNative(c, "schema", "apply", "--db-url", appliedURL, "--schema-file", file, "--auto-approve")
+			up := runPtahIn(c, "migrations", "up", "--db-url", migratedURL, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			for _, database := range []string{applied, migrated} {
+				conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, database))
+				c.Assert(err, qt.IsNil)
+				for _, statement := range []string{"INSERT INTO t (id, begin, end) VALUES (1, 4, -3)", "INSERT INTO marks VALUES (1, 10, 2), (2, 20, 1)"} {
+					_, err = conn.ExecContext(c.Context(), statement)
+					c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+				}
+				// The OUT parameters are session variables, so the CALLs and
+				// the SELECT share a connection.
+				session, err := conn.Conn(c.Context())
+				c.Assert(err, qt.IsNil)
+				for _, call := range []string{
+					"CALL two_cases(@cases)", "CALL ended(@ended)", "CALL untils(@until)", "CALL variables(@variables)",
+					"CALL labeled(@labeled)", "CALL hosted(@hosted)", "CALL addressed(@addressed)",
+				} {
+					_, err = session.ExecContext(c.Context(), call)
+					c.Assert(err, qt.IsNil, qt.Commentf("%s", call))
+				}
+				var cases, ended string
+				var until, variables, labeled, hosted, addressed int
+				c.Assert(session.QueryRowContext(c.Context(), "SELECT @cases, @ended, @until, @variables, @labeled, @hosted, @addressed").
+					Scan(&cases, &ended, &until, &variables, &labeled, &hosted, &addressed), qt.IsNil)
+				c.Assert(session.Close(), qt.IsNil)
+				c.Assert(conn.Close(), qt.IsNil)
+
+				c.Assert([]string{cases, ended}, qt.DeepEquals, []string{"az!", "past-"})
+				c.Assert([]int{until, variables, labeled, hosted, addressed}, qt.DeepEquals, []int{21, 3, 2, 7, 9})
+			}
+			var event string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(),
+				"SELECT EVENT_DEFINITION FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? AND EVENT_NAME = 'swept'", migrated).Scan(&event), qt.IsNil)
+
+			c.Assert(event, qt.Equals, "BEGIN DELETE FROM marks WHERE id = 9; DELETE FROM marks WHERE id = 8; END")
+		})
+	}
+}
