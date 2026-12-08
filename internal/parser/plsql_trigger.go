@@ -293,7 +293,7 @@ func (p *Parser) collectPLSQLUnitBody(statementStart int) (string, error) {
 	state := sqlcompound.New(p.dialect)
 	prefix := lexer.NewLexerWithOptions(p.input[statementStart:bodyStart], routineCursor{parser: p}.FamilyOptions())
 	for token := prefix.NextToken(); token.Type != lexer.TokenEOF; token = prefix.NextToken() {
-		observePLSQL(&state, token)
+		observeCompound(&state, token)
 	}
 	for !p.isAtEnd() {
 		if err := p.checkTimeout(); err != nil {
@@ -309,23 +309,13 @@ func (p *Parser) collectPLSQLUnitBody(statementStart int) (string, error) {
 			p.advance()
 			return body, nil
 		}
-		observePLSQL(&state, token)
+		observeCompound(&state, token)
 		p.advance()
 	}
 	if state.Unterminated() {
 		return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated trigger body"))
 	}
 	return p.rawStatementFragment(bodyStart, p.previous.End), nil
-}
-
-// observePLSQL feeds the block tracker the words and the operators of a token.
-func observePLSQL(state *sqlcompound.State, token lexer.Token) {
-	switch token.Type {
-	case lexer.TokenIdentifier:
-		state.Word(token.Value)
-	case lexer.TokenOperator:
-		state.Symbol(token.Value)
-	}
 }
 
 // atPLSQLUnitTerminator reports whether the current token is a slash alone on
