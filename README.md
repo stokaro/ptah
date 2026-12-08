@@ -2,6 +2,8 @@
 
 <h1 align="center">Ptah</h1>
 
+<p align="center">Pronounced <strong>puh-TAH</strong> (/pəˈtɑː/).</p>
+
 <p align="center">Open-source database change management for schemas and persistent inference state.</p>
 
 <p align="center"><strong>English</strong> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a></p>
