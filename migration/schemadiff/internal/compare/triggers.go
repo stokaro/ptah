@@ -431,10 +431,20 @@ func TriggerDefinitions(
 }
 
 // sameRowAlias reports whether two row aliases name one row: a missing one is
-// the default name, and Oracle reads an alias without regard to case, since
-// it is written bare.
+// the default name, and each is compared as Oracle stores it, the only target
+// that renders row aliases. A bare alias is stored in upper case and a quoted
+// one as written, so `n` and `N` name one alias and `"n"` another.
 func sameRowAlias(declared, observed, defaultName string) bool {
-	return strings.EqualFold(rowAlias(declared, defaultName), rowAlias(observed, defaultName))
+	return storedRowAlias(rowAlias(declared, defaultName)) == storedRowAlias(rowAlias(observed, defaultName))
+}
+
+// storedRowAlias is alias as Oracle stores it: a quoted name as written inside
+// its quotes, and a bare one in upper case.
+func storedRowAlias(alias string) string {
+	if inner, quoted := strings.CutPrefix(alias, `"`); quoted {
+		return strings.ReplaceAll(strings.TrimSuffix(inner, `"`), `""`, `"`)
+	}
+	return strings.ToUpper(alias)
 }
 
 // rowAlias is alias, or defaultName where alias is empty.

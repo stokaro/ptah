@@ -528,6 +528,13 @@ func TestOracleTriggersE2E_FailurePath(t *testing.T) {
 			triggers: make([]string, 0),
 		},
 		{
+			name: "a WHEN condition on an INSTEAD OF trigger, which Oracle refuses with ORA-25004",
+			declared: oracleTriggerTable + "CREATE VIEW orders_v AS SELECT id, note FROM orders;\n" +
+				"CREATE TRIGGER orders_vi INSTEAD OF INSERT ON orders_v FOR EACH ROW WHEN (NEW.id > 0)\nBEGIN\n  NULL;\nEND;\n/\n",
+			wantErr:  "trigger orders_vi fires INSTEAD OF and has a WHEN condition; Oracle takes a WHEN only on a BEFORE or AFTER trigger",
+			triggers: make([]string, 0),
+		},
+		{
 			name: "a body that does not compile",
 			declared: oracleTriggerTable + "CREATE TRIGGER orders_bad BEFORE INSERT ON orders FOR EACH ROW\n" +
 				"BEGIN\n  :NEW.missing := 1;\nEND;\n/\n",
@@ -550,6 +557,47 @@ func TestOracleTriggersE2E_FailurePath(t *testing.T) {
 			c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, test.triggers)
 		})
 	}
+}
+
+// oracleQuotedAliasTrigger declares a trigger whose NEW row is named by alias,
+// as REFERENCING writes it, and read by the WHEN condition.
+func oracleQuotedAliasTrigger(alias string) string {
+	return oracleTriggerTable + "CREATE TRIGGER orders_bi BEFORE INSERT ON orders REFERENCING NEW AS " + alias +
+		" FOR EACH ROW WHEN (" + alias + ".amount > 0)\nBEGIN\n  NULL;\nEND;\n/\n"
+}
+
+// TestOracleTriggersE2E_QuotedRowAlias declares a NEW row alias quoted in
+// lower case. USER_TRIGGERS stores it as REFERENCING NEW AS n, without the
+// quotes, and stores a bare n as N. A second apply plans nothing, and a bare n
+// declared against it is a different alias, which the plan replaces. Compared
+// without regard to quotes and case, the quoted alias reads as changed on
+// every apply, and the bare one as the same alias.
+func TestOracleTriggersE2E_QuotedRowAlias(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	quoted := writeDeclaredSchema(c, oracleQuotedAliasTrigger(`"n"`))
+	bare := writeDeclaredSchema(c, oracleQuotedAliasTrigger("n"))
+
+	applied, appliedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", quoted, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied, appliedStderr))
+	again, againStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", quoted, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", againStderr))
+	renamed, renamedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", bare, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", renamedStderr))
+	var referencing string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT referencing_names FROM user_triggers WHERE trigger_name = 'ORDERS_BI'").
+		Scan(&referencing), qt.IsNil)
+
+	c.Assert(referencing, qt.Equals, "REFERENCING NEW AS n OLD AS OLD")
+	c.Assert(again, qt.Contains, "Schema is synced")
+	c.Assert(renamed, qt.Contains, "REFERENCING NEW AS n\n", qt.Commentf("stdout:\n%s", renamed))
 }
 
 // oracleAccountTriggers lists the account's triggers as name, type, status and

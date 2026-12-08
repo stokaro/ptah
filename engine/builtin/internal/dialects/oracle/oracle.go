@@ -866,6 +866,9 @@ func checkTriggerShape(node *ast.CreateTriggerNode, timing, forEach string) erro
 	switch {
 	case timing == "INSTEAD OF" && forEach != "ROW":
 		return unsupportedFeaturef("trigger %q fires INSTEAD OF for each statement; Oracle runs an INSTEAD OF trigger for each row", node.Name)
+	case timing == "INSTEAD OF" && strings.TrimSpace(node.When) != "":
+		// ORA-25004 on 23: the statement fails and no trigger is created.
+		return unsupportedFeaturef("trigger %q has a WHEN condition and fires INSTEAD OF; Oracle takes a WHEN only on a BEFORE or AFTER trigger", node.Name)
 	case forEach != "ROW" && strings.TrimSpace(node.When) != "":
 		return unsupportedFeaturef("trigger %q has a WHEN condition and fires for each statement; Oracle takes a WHEN only on a row trigger", node.Name)
 	case forEach != "ROW" && (node.OldAlias != "" || node.NewAlias != ""):
