@@ -1,125 +1,289 @@
-// Package compound reads compound-statement boundaries shared by the
-// compound routine owner and the permissive SQL function grammar.
+// Package compound follows the blocks of a compound statement in the SQL/PSM
+// form: the bodies of MySQL and MariaDB routines and triggers, and SQL-standard
+// BEGIN ATOMIC function bodies. The statement splitter's reader of a trigger
+// body written without BEGIN, the SQL parser's BEGIN ATOMIC reader, the MySQL
+// routine reader and the MySQL routine statement splitter all read a body's
+// blocks through [Blocks], so none of them closes a block another leaves
+// open.
 package compound
 
 import (
+	"strings"
+
 	"ptah.run/internal/lexer"
 )
 
-// ScalarIF distinguishes IF(...) expressions from IF ... THEN blocks. The
-// fragment is read with options, the lexer options of the dialect the routine
-// is written in, so a comment that holds a parenthesis or a quote ends where the
-// dialect ends it.
-func ScalarIF(fragment string, options lexer.Options) bool {
-	l := lexer.NewLexerWithOptions(fragment, options)
-	tok := nextNonTriviaToken(l)
-	if !tok.MatchOperatorValue("(") {
-		return false
-	}
+// construct is a compound construct open in a body.
+type construct uint8
 
-	depth := 1
-	for depth > 0 {
-		tok = l.NextToken()
-		switch {
-		case tok.Type == lexer.TokenEOF:
-			return true
-		case tok.MatchOperatorValue("("):
-			depth++
-		case tok.MatchOperatorValue(")"):
-			depth--
-		}
-	}
+const (
+	// constructBlock is BEGIN, IF, LOOP, REPEAT, or a WHILE or FOR past its
+	// DO: END closes it, followed by the keyword that opened it except after
+	// BEGIN.
+	constructBlock construct = iota
+	// constructLoopHeader is a WHILE or a FOR whose header has not reached its
+	// DO.
+	constructLoopHeader
+	// constructCaseStatement is a CASE that starts a statement, closed by END
+	// CASE.
+	constructCaseStatement
+	// constructCaseExpression is a CASE inside an expression, closed by END
+	// alone. Its THEN and ELSE start no statement, so an IF or a REPEAT after
+	// one is the function.
+	constructCaseExpression
+)
 
-	tok = nextNonTriviaToken(l)
-	return !tok.MatchIdentifierValue("THEN")
-}
-
-func nextNonTriviaToken(l *lexer.Lexer) lexer.Token {
-	for {
-		tok := l.NextToken()
-		if tok.Type != lexer.TokenWhitespace && tok.Type != lexer.TokenComment {
-			return tok
-		}
-	}
-}
-
-// OpensBlock reports whether keyword, a word read in a compound statement,
-// opens a block that an END closes. The statement is a MySQL routine body or
-// an SQL-standard BEGIN ATOMIC function body. rest is the text after the
-// keyword, read with options, the lexer options of the dialect the body is
-// written in.
+// Blocks follows the blocks a compound statement opens and closes, word by
+// word, from the first word of a body. Its zero value is not ready: start
+// from [NewBlocks].
 //
-// An IF and a REPEAT also stand inside a statement, where they open nothing:
-// the functions IF(a, b, c) and REPEAT(s, n), and the IF of the guard IF
-// EXISTS or IF NOT EXISTS, as in DROP TEMPORARY TABLE IF EXISTS tmp, which is
-// followed by a name. An IF EXISTS or IF NOT EXISTS followed by a parenthesis
-// is the IF statement whose condition is an EXISTS subquery. A REPEAT
-// statement whose first statement starts with a parenthesis reads as the
-// function. Counted as blocks, either kind of word leaves a body the END of a
-// block that is not open: MySQL 26.10 bodies that call REPEAT() or guard a
-// DROP with IF EXISTS, and a PostgreSQL BEGIN ATOMIC body that calls repeat(),
-// are refused as unterminated (stokaro/ptah#7254, stokaro/ptah#7255,
-// stokaro/ptah#7258).
+// An IF, a REPEAT, a CASE statement and a MariaDB FOR open a block only where
+// a statement starts, which a word's position decides without reading ahead:
+// at the body's first word, after a semicolon, after BEGIN, LOOP, REPEAT and
+// the DO of a WHILE or a FOR, after a label's colon, after a THEN or an ELSE
+// outside a CASE expression, and at the statement of a DECLARE ... HANDLER.
+// So the functions IF(a, b, c) and REPEAT(s, n), the guard of DROP TABLE IF
+// EXISTS, and an IF whose condition starts with a parenthesis, IF (SELECT
+// COUNT(*) FROM t) > 0 THEN, are each read for what they are. A reader that
+// told the IF() function from an IF statement by the THEN after a closing
+// parenthesis read `IF (a) OR (b) THEN` as the function, and the routine's
+// END IF closed a block that was not open (stokaro/ptah#7262).
 //
-// Every reader that follows such a body's blocks asks this one predicate, so
-// none of them reads a block another does not see. Every other keyword is
-// answered true.
-func OpensBlock(keyword, rest string, options lexer.Options) bool {
-	switch keyword {
-	case "IF":
-		return !ScalarIF(rest, options) && !existsGuard(rest, options)
-	case "REPEAT":
-		next := nextNonTriviaToken(lexer.NewLexerWithOptions(rest, options))
-		return !next.MatchOperatorValue("(")
-	default:
-		return true
-	}
+// Every END closes the innermost open construct. The IF, CASE, LOOP, WHILE,
+// REPEAT or FOR after it names what it closed and opens nothing.
+type Blocks struct {
+	open []construct
+	// start records that the next word starts a statement.
+	start bool
+	// labelable records that the last word started a statement, so a colon
+	// after it ends a label.
+	labelable bool
+	// afterBegin records that the last word was BEGIN or BEGIN NOT, so an
+	// ATOMIC or a NOT after it leaves the first statement still to start.
+	afterBegin bool
+	// trailer records an END, so an IF, CASE, LOOP, WHILE, REPEAT or FOR
+	// after it names what the END closed and opens nothing.
+	trailer bool
+	handler handlerHeader
 }
 
-// existsGuard reports whether the text after an IF is EXISTS or NOT EXISTS
-// followed by a name rather than by a parenthesis.
-func existsGuard(rest string, options lexer.Options) bool {
-	l := lexer.NewLexerWithOptions(rest, options)
-	tok := nextNonTriviaToken(l)
-	if tok.MatchIdentifierValue("NOT") {
-		tok = nextNonTriviaToken(l)
-	}
-	if !tok.MatchIdentifierValue("EXISTS") {
-		return false
-	}
-	after := nextNonTriviaToken(l)
-	return !after.MatchOperatorValue("(")
+// NewBlocks returns a Blocks that stands at the first word of a body, where a
+// statement starts.
+func NewBlocks() Blocks {
+	return Blocks{start: true}
 }
 
-// TrackKeyword advances block and CASE depths and recognizes END trailers.
-// Its caller asks [OpensBlock] first and passes no IF or REPEAT that opens
-// nothing.
-func TrackKeyword(keyword string, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	if *pendingEndTrailer {
-		*pendingEndTrailer = false
-		if isRoutineEndTrailerKeyword(keyword) {
+// Depth returns the number of constructs open: zero before the first one opens
+// and after the END that closes the outermost one.
+func (b *Blocks) Depth() int {
+	return len(b.open)
+}
+
+// Word reads one word of the body, in upper case. A quoted name is no word,
+// and a reader that feeds one as a word changes nothing here, since no keyword
+// this reads is a name.
+func (b *Blocks) Word(value string) {
+	start := b.handler.word(value) || b.start
+	b.start = false
+	b.labelable = start
+	afterBegin := b.afterBegin
+	b.afterBegin = false
+	if b.trailer {
+		b.trailer = false
+		if closesWithKeyword(value) {
 			return
 		}
 	}
-
-	switch keyword {
-	case "BEGIN", "IF", "LOOP", "REPEAT", "WHILE":
-		(*blockDepth)++
-	case "CASE":
-		(*caseDepth)++
-	case "END":
-		if *caseDepth > 0 {
-			(*caseDepth)--
-		} else if *blockDepth > 0 {
-			(*blockDepth)--
+	if start && value == "DECLARE" {
+		b.handler.stage = handlerDeclare
+	}
+	switch value {
+	case "ATOMIC", "NOT":
+		// BEGIN ATOMIC and MariaDB's BEGIN NOT ATOMIC.
+		b.start = afterBegin
+		b.afterBegin = afterBegin && value == "NOT"
+	case "DO":
+		if b.top() == constructLoopHeader {
+			b.open[len(b.open)-1] = constructBlock
+			b.start = true
 		}
-		*pendingEndTrailer = true
+	case "THEN", "ELSE":
+		b.start = b.top() != constructCaseExpression
+	case "END":
+		b.open = b.open[:max(len(b.open)-1, 0)]
+		b.trailer = true
+	default:
+		if start {
+			b.openStatement(value)
+		} else {
+			b.openWithin(value)
+		}
 	}
 }
 
-func isRoutineEndTrailerKeyword(keyword string) bool {
-	switch keyword {
-	case "CASE", "IF", "LOOP", "REPEAT", "WHILE":
+// openStatement opens the construct value opens where it starts a statement.
+func (b *Blocks) openStatement(value string) {
+	switch value {
+	case "FOR":
+		b.open = append(b.open, constructLoopHeader)
+	case "IF":
+		b.open = append(b.open, constructBlock)
+	case "REPEAT":
+		b.open = append(b.open, constructBlock)
+		b.start = true
+	case "CASE":
+		b.open = append(b.open, constructCaseStatement)
+	default:
+		b.openAnywhere(value)
+	}
+}
+
+// openWithin opens the construct value opens inside a statement: a CASE there
+// is an expression, and an IF, a REPEAT or a FOR opens nothing.
+func (b *Blocks) openWithin(value string) {
+	if value == "CASE" {
+		b.open = append(b.open, constructCaseExpression)
+		return
+	}
+	b.openAnywhere(value)
+}
+
+// openAnywhere opens the construct a BEGIN, a LOOP or a WHILE opens wherever
+// it stands.
+func (b *Blocks) openAnywhere(value string) {
+	switch value {
+	case "BEGIN":
+		b.open = append(b.open, constructBlock)
+		b.start = true
+		b.afterBegin = true
+	case "LOOP":
+		b.open = append(b.open, constructBlock)
+		b.start = true
+	case "WHILE":
+		b.open = append(b.open, constructLoopHeader)
+	}
+}
+
+// Token reads one lexer token of the body: a word, a punctuation token or a
+// semicolon. Whitespace, comments and literals change nothing.
+func (b *Blocks) Token(tok lexer.Token) {
+	switch tok.Type {
+	case lexer.TokenIdentifier:
+		b.Word(strings.ToUpper(tok.Value))
+	case lexer.TokenOperator:
+		b.Symbol(tok.Value)
+	case lexer.TokenSemicolon:
+		b.Semicolon()
+	}
+}
+
+// Symbol reads one punctuation token other than a semicolon. A colon after a
+// word that started a statement ends a label, and the statement it names
+// starts next.
+func (b *Blocks) Symbol(value string) {
+	b.start = value == ":" && b.labelable
+	b.labelable = false
+	b.afterBegin = false
+	b.handler.symbol(value)
+}
+
+// Semicolon reads a semicolon, after which a statement starts.
+func (b *Blocks) Semicolon() {
+	b.start = true
+	b.labelable = false
+	b.afterBegin = false
+	b.trailer = false
+	b.handler = handlerHeader{}
+}
+
+// top returns the innermost open construct, or constructBlock when none is.
+func (b *Blocks) top() construct {
+	if len(b.open) == 0 {
+		return constructBlock
+	}
+	return b.open[len(b.open)-1]
+}
+
+// closesWithKeyword reports whether value, read after an END, names the kind
+// of construct that END closed.
+func closesWithKeyword(value string) bool {
+	switch value {
+	case "IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR":
+		return true
+	default:
+		return false
+	}
+}
+
+// handlerStage is where a DECLARE stands relative to the statement a handler
+// runs.
+type handlerStage uint8
+
+const (
+	// handlerNone is outside a DECLARE ... HANDLER header.
+	handlerNone handlerStage = iota
+	// handlerDeclare follows a DECLARE that starts a statement.
+	handlerDeclare
+	// handlerFor follows the HANDLER of a DECLARE.
+	handlerFor
+	// handlerConditions follows the FOR of a handler, among its conditions.
+	handlerConditions
+)
+
+// handlerHeader follows `DECLARE {CONTINUE | EXIT | UNDO} HANDLER FOR
+// condition [, condition] ... statement` to the statement, which may be an IF,
+// a CASE or a loop written without BEGIN. A condition is an error number, a
+// SQLSTATE [VALUE] string, SQLWARNING, NOT FOUND, SQLEXCEPTION or a condition
+// name. IF, CASE, LOOP, WHILE, REPEAT, FOR and BEGIN are reserved, so none of
+// them is a condition name, and the first of them starts the statement. A
+// second word after a condition name, with no comma between them, starts a
+// statement that opens no block.
+type handlerHeader struct {
+	stage handlerStage
+	// named records a word read as a condition name since the last comma.
+	named bool
+}
+
+// word reads one word and reports whether it starts the handler's statement.
+func (h *handlerHeader) word(value string) bool {
+	switch h.stage {
+	case handlerDeclare:
+		if value == "HANDLER" {
+			h.stage = handlerFor
+		}
+	case handlerFor:
+		h.stage = handlerNone
+		if value == "FOR" {
+			h.stage = handlerConditions
+			h.named = false
+		}
+	case handlerConditions:
+		switch {
+		case value == "BEGIN" || closesWithKeyword(value):
+			h.stage = handlerNone
+			return true
+		case handlerConditionWord(value):
+		case h.named:
+			h.stage = handlerNone
+		default:
+			h.named = true
+		}
+	}
+	return false
+}
+
+// symbol reads one punctuation token: a comma starts the next condition.
+func (h *handlerHeader) symbol(value string) {
+	if value == "," {
+		h.named = false
+	}
+}
+
+// handlerConditionWord reports whether value is a keyword of a handler's
+// condition rather than a condition name.
+func handlerConditionWord(value string) bool {
+	switch value {
+	case "SQLSTATE", "VALUE", "SQLWARNING", "NOT", "FOUND", "SQLEXCEPTION":
 		return true
 	default:
 		return false

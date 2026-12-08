@@ -468,7 +468,7 @@ func (s *State) observeBeforeBody(value string) {
 	if s.readsTriggerHeader() && s.trigger.word(value) {
 		s.inCompoundCreate = true
 		s.compoundStatement = true
-		s.statement = statementBody{start: true}
+		s.statement = newStatementBody()
 		s.statement.word(value)
 		return
 	}
@@ -1101,9 +1101,12 @@ func (s State) plsql() bool {
 	return s.bodies == descriptor.BodiesPLSQL
 }
 
+// isEndContinuationKeyword reports whether value, read after an END, names
+// the construct the END closes rather than ending a block: END IF, END LOOP,
+// END REPEAT, END WHILE, END CASE and MariaDB's END FOR.
 func isEndContinuationKeyword(value string) bool {
 	switch value {
-	case "IF", "LOOP", "REPEAT", "WHILE", "CASE":
+	case "IF", "LOOP", "REPEAT", "WHILE", "CASE", "FOR":
 		return true
 	default:
 		return false
