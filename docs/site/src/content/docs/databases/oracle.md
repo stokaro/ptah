@@ -902,6 +902,11 @@ END;
 A Go declaration names the aliases with `old_alias` and `new_alias`, the
 condition with `when`, and a trigger created disabled with `disabled`.
 
+`ptah db read` writes every trigger it reads back as SQL in this form. The HCL
+that `ptah schema inspect` writes has a trigger block with no attribute for an
+`UPDATE OF` list, a `WHEN` condition, row aliases or a status, so a trigger
+that has one is reported as a warning and left out of the HCL.
+
 The comparison pairs triggers by their stored name. A change to the body, the
 events, the timing, the level, the condition or the aliases replaces the
 trigger with `CREATE OR REPLACE TRIGGER`, so the table is never without it.

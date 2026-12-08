@@ -513,6 +513,17 @@ func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 		r.warn(path, "trigger transition tables cannot be represented in HCL schema output")
 		return
 	}
+	// Nor for Oracle's row aliases and status: without the aliases the body
+	// names rows the trigger does not have, and without the status a disabled
+	// trigger fires.
+	if trigger.OldAlias != "" || trigger.NewAlias != "" {
+		r.warn(path, "trigger row aliases cannot be represented in HCL schema output")
+		return
+	}
+	if trigger.Disabled {
+		r.warn(path, "a disabled trigger cannot be represented in HCL schema output")
+		return
+	}
 	r.linef(`trigger %s {`, quote(trigger.Name))
 	// A trigger's target is a relation, not a table: `INSTEAD OF` triggers only
 	// exist on views, and Trigger.Table is where the reader puts one. Measured
