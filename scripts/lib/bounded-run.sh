@@ -12,11 +12,16 @@
 # coreutils timeout uses, so a caller can tell a hang from a refusal. This is
 # written for bash 3.2 and BSD userland, where timeout(1) does not exist.
 #
-# The watchdog sleeps the whole limit in the background and has no trap of its
-# own: a TERM that reaches it at any moment ends it at once, so it can neither
-# delay the caller nor report a command that finished as hung. Its sleep reads
-# and writes nothing, so a sleep left behind by that TERM holds no pipe of the
-# caller's open and ends on its own.
+# The watchdog sleeps the whole limit in the background and has no trap: the
+# caller's traps are taken off while it is forked and put back at once. A forked
+# shell keeps its parent's traps until it resets them, and a TERM that reached
+# the watchdog in that window ran the caller's EXIT trap there. The install gate
+# lost its work directory, fixture site and all, in the middle of a run, and a
+# TERM the window swallowed left the watchdog asleep for the whole limit, so a
+# command that had finished was reported as hung. Without a trap, a TERM ends
+# the watchdog at any moment. Its sleep reads and writes nothing, so a sleep
+# left behind by that TERM holds no pipe of the caller's open and ends on its
+# own.
 #
 # A command that ignores TERM is sent KILL after a grace period. A process
 # that left the tree before the limit (a daemon that forked twice) is out of
@@ -63,22 +68,28 @@ bounded_run_stop() {
 #
 #   bounded_wait SECONDS PID
 bounded_wait() {
-	local limit="$1" pid="$2" marker watchdog status=0
+	local limit="$1" pid="$2" marker watchdog saved status=0
 	marker="$(mktemp "${TMPDIR:-/tmp}/bounded-run.XXXXXX")"
 	rm -f "$marker"
-	# The watchdog writes nothing a caller wants: bash 3.2 reports a TERM that
-	# lands before the trap reset on stderr, and that stderr is often the
+	saved="$(trap -p EXIT INT TERM)"
+	trap - EXIT INT TERM
+	# The watchdog writes nothing a caller wants, and its stderr is often the
 	# command's captured output.
 	(
-		trap - TERM INT
 		# The redirections close the caller's descriptors in the sleep; they are
 		# not input for it.
 		# shellcheck disable=SC2217
 		sleep "$limit" </dev/null >/dev/null 2>&1 || exit 0
 		: >"$marker"
+		# From here on the watchdog stops the tree, and the caller's TERM must
+		# not cut that short: the direct child dies of the first TERM, the
+		# caller's wait returns, and a descendant that ignores TERM would never
+		# see the KILL.
+		trap '' TERM
 		bounded_run_stop "$pid"
 	) 2>/dev/null &
 	watchdog=$!
+	eval "$saved"
 	wait "$pid" 2>/dev/null || status=$?
 	kill -TERM "$watchdog" 2>/dev/null || true
 	wait "$watchdog" 2>/dev/null || true
