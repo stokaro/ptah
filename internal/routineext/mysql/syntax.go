@@ -195,32 +195,29 @@ func (p mysqlRoutineParser) matchingParen(openParenIdx int) (int, error) {
 // SELECT id FROM t` and store `SELECT id FROM t` as its body, as they store a
 // trigger's single statement. A function's header holds a return type a
 // characteristic word may follow, so its body is found by the word that opens
-// it: BEGIN, RETURN, the AS of a source, or a flow-control statement
-// ([mysqlRoutineParser.opensFlowControl]), whose RETURN is inside it.
+// it: BEGIN, RETURN, the AS of a source, or a flow-control statement, whose
+// RETURN is inside it. [compound.BodyStart] decides both, and the statement
+// splitter asks it too, so a body written without BEGIN is one statement to
+// both.
 //
 // A body that is a flow-control statement is refused, so the routine is kept
 // as text the schema model refuses by name. Read from its first RETURN, a
-// function's body was cut short. Read whole, it holds semicolons outside a
-// BEGIN ... END block, and the plan that creates it is cut into statements at
-// them: MySQL 26.10 and MariaDB 12.3 refuse the first part with Error 1064.
+// function's body is cut short.
 func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
+	start := compound.FunctionBodyStart()
 	if p.kind == ast.RoutineKindProcedure {
-		// No statement opens with AS: the AS of a source is found below, and a
-		// procedure written in another dialect's form, AS $$ BEGIN ... END $$,
-		// keeps its block read as the body.
-		if idx := p.afterCharacteristics(startIdx); idx == -1 || !p.tokens[idx].MatchIdentifierValue("AS") {
-			return idx
-		}
+		start = compound.ProcedureBodyStart()
 	}
-	for i := startIdx; i < len(p.tokens); i++ {
-		if p.tokens[i].Type != lexer.TokenIdentifier {
-			continue
-		}
-		if p.isOuterBodyLabel(i) || p.opensFlowControl(i) {
+	var read []int
+	for i := p.nextSignificant(startIdx); i != -1; i = p.nextSignificant(i + 1) {
+		read = append(read, i)
+		switch start.Token(p.tokens[i]) {
+		case compound.AtToken:
 			return i
-		}
-		if p.tokens[i].MatchIdentifierValue("BEGIN") || p.tokens[i].MatchIdentifierValue("RETURN") || p.isSourceAfterAS(i) {
-			return i
+		case compound.AtLabel:
+			return read[len(read)-3]
+		case compound.AtPrevious:
+			return read[len(read)-2]
 		}
 	}
 	return -1
@@ -238,20 +235,6 @@ func (p mysqlRoutineParser) opensFlowControl(idx int) bool {
 		return next != -1 && slices.ContainsFunc([]string{"LOOP", "WHILE", "REPEAT"}, p.tokens[next].MatchIdentifierValue)
 	}
 	return slices.ContainsFunc([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue)
-}
-
-// afterCharacteristics returns the index of the first significant token from
-// startIdx on that is not part of a routine characteristic, or -1 where none
-// follows them.
-func (p mysqlRoutineParser) afterCharacteristics(startIdx int) int {
-	end := len(p.tokens) - 1
-	for i := p.nextSignificant(startIdx); i != -1; i = p.nextSignificant(i) {
-		if !isMySQLRoutineCharacteristicStart(p.tokens[i]) {
-			return i
-		}
-		i = p.routineCharacteristicEnd(i, end)
-	}
-	return -1
 }
 
 // isSourceAfterAS reports whether idx is the AS that introduces the source of

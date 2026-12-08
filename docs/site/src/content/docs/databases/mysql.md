@@ -2847,7 +2847,9 @@ In an SQL schema file or a migration, a trigger's body is one statement, as
 the server's grammar has it: a `BEGIN ... END` block, a plain statement such
 as `SET NEW.n = 1`, or a compound statement written without `BEGIN`, such as
 `IF ... END IF` or a labeled `LOOP`. Ptah reads such a body to the `END` that
-closes it, and a migration sends the whole trigger as one statement.
+closes it, and a migration sends the whole trigger as one statement. A
+migration sends a procedure or a function whose body is written without
+`BEGIN`, such as `CREATE PROCEDURE p() IF ... END IF`, whole in the same way.
 
 ## Replacing a trigger
 

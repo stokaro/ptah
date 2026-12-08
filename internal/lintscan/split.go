@@ -141,6 +141,8 @@ func observeCompoundToken(compound *sqlcompound.State, tok lintToken, mode Mode)
 		compound.Word(tok.text)
 	case tok.kind == tokOp:
 		compound.Symbol(tok.text)
+	case tok.kind == tokString:
+		compound.Literal()
 	}
 }
 
