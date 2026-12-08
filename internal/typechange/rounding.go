@@ -41,6 +41,11 @@ type Rounding struct {
 // array: what the question is asked of is a
 // value, and an array holds several. [Engine.Loses] reads an array by its elements.
 func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
+	return e.rounds(e.Reading(oldType), e.Reading(newType))
+}
+
+// rounds is [Engine.Rounds] for two types already read ([Engine.Reading]).
+func (e Engine) rounds(oldType, newType string) (Rounding, bool) {
 	if old, ok := parseTemporal(oldType); ok {
 		updated, ok := parseTemporal(newType)
 		if !ok || old.array || updated.array || old.family != updated.family {
@@ -168,6 +173,7 @@ func (e Engine) Loses(oldType, newType string) (Loss, bool) {
 		array = true
 		oldType, newType = oldElement, newElement
 	}
+	oldType, newType = e.Reading(oldType), e.Reading(newType)
 	loss, loses, composite := e.losesComposite(oldType, newType)
 	if !composite {
 		loss, loses = e.losesElement(oldType, newType)
@@ -355,7 +361,7 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if DropsTimeZone(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeZone}, true
 	}
-	if rounding, rounds := e.Rounds(oldType, newType); rounds {
+	if rounding, rounds := e.rounds(oldType, newType); rounds {
 		return Loss{Temporal: rounding.Temporal, Kind: LossFraction}, true
 	}
 	if dropsTimeOfDay(oldType, newType) {

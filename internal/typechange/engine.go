@@ -27,6 +27,13 @@ type Engine struct {
 	// value is a described engine that states nothing about bare types, as
 	// ClickHouse's descriptor states nothing, where such a decimal is not read.
 	Undescribed bool
+	// Readings maps a type name of an engine no descriptor describes, in lower
+	// case, to the spelling of a type this package reads that holds the same
+	// values ([descriptor.Rounding.Readings]): YDB's Float is a 32-bit float,
+	// so it reads float4. Every method reads a type whose name has a reading
+	// as the reading; see [Engine.Reading]. Nil reads every type as it is
+	// spelled.
+	Readings map[string]string
 }
 
 // EngineOf is the engine a dialect descriptor's comparison states: the digits of a
@@ -40,15 +47,50 @@ func EngineOf(comparison descriptor.Comparison) Engine {
 	}
 }
 
+// Reading is typ as this package reads it on the engine ([Engine.Readings]):
+// the name it begins with, in lower case and up to its parentheses or
+// brackets, replaced by the name's reading. What follows the name is kept, so
+// `Float[]` reads `float4[]`, except a parenthesized list where the reading
+// writes one of its own, since the reading then states the whole type. The
+// type inside a ClickHouse Nullable, LowCardinality or Array is read the same
+// way. A type whose name has no reading, and every type on an engine that
+// states none, is returned as it is.
+func (e Engine) Reading(typ string) string {
+	if len(e.Readings) == 0 {
+		return typ
+	}
+	trimmed := strings.TrimSpace(typ)
+	for _, wrapper := range []string{"nullable(", "lowcardinality(", "array("} {
+		if hasWrapper(trimmed, wrapper) {
+			return trimmed[:len(wrapper)] + e.Reading(trimmed[len(wrapper):len(trimmed)-1]) + ")"
+		}
+	}
+	end := strings.IndexAny(trimmed, "([")
+	if end < 0 {
+		end = len(trimmed)
+	}
+	reading, found := e.Readings[strings.Join(strings.Fields(strings.ToLower(trimmed[:end])), " ")]
+	if !found {
+		return typ
+	}
+	rest := trimmed[end:]
+	if strings.Contains(reading, "(") && strings.HasPrefix(rest, "(") {
+		if closing := strings.Index(rest, ")"); closing >= 0 {
+			rest = rest[closing+1:]
+		}
+	}
+	return reading + rest
+}
+
 // Narrows is [IsNarrowing], as the engine reads a type that declares no size. It also
 // answers a transition that declares a size on one side only, which [IsNarrowing] cannot.
 func (e Engine) Narrows(oldType, newType string) bool {
-	return narrows(oldType, newType, &e)
+	return narrows(e.Reading(oldType), e.Reading(newType), &e)
 }
 
 // Widens is [IsWidening], as the engine reads a type that declares no size.
 func (e Engine) Widens(oldType, newType string) bool {
-	return widens(oldType, newType, &e)
+	return widens(e.Reading(oldType), e.Reading(newType), &e)
 }
 
 // Same reports that two spellings name one type, where a size one of them leaves out is
@@ -59,8 +101,8 @@ func (e Engine) Same(left, right string) bool {
 	if !e.Bare.Stated {
 		return false
 	}
-	leftSize, leftOK := e.resolvedSize(left)
-	rightSize, rightOK := e.resolvedSize(right)
+	leftSize, leftOK := e.resolvedSize(e.Reading(left))
+	rightSize, rightOK := e.resolvedSize(e.Reading(right))
 	return leftOK && rightOK && leftSize == rightSize
 }
 

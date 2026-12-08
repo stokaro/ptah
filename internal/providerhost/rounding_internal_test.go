@@ -35,6 +35,7 @@ func statedRounding() *protocol.EngineRounding {
 		Synonyms:     map[string]string{"fixed": "decimal"},
 		BuiltIns:     []string{"decimal", "fixed", "int", "datetime", "nullable", "tuple"},
 		CatalogNames: []string{"decimal"},
+		Readings:     map[string]string{"datetime": "timestamp(0)"},
 	}
 }
 
@@ -50,6 +51,7 @@ var mappedRounding = descriptor.Rounding{
 	Synonyms:     map[string]string{"fixed": "decimal"},
 	BuiltIns:     []string{"decimal", "fixed", "int", "datetime", "nullable", "tuple"},
 	CatalogNames: []string{"decimal"},
+	Readings:     map[string]string{"datetime": "timestamp(0)"},
 }
 
 // TestDeclareRounding_HappyPath registers what an engine states under its ID
@@ -101,6 +103,15 @@ func TestDeclareRounding_FailurePath(t *testing.T) {
 			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +
 				`that the host cannot use: invalid rounding conditions: invalid dialect descriptor: the rounding condition ` +
 				`"{column} <> CAST({column} AS {type})" for a round trip has no {held}`},
+		{name: "a reading on two lines", stated: &protocol.EngineRounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Readings: map[string]string{"float": "float4\nfloat8"}},
+			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +
+				`that the host cannot use: invalid rounding conditions: "float4\nfloat8" is not one line of printable text`},
+		{name: "a reading outside the built-in names", stated: &protocol.EngineRounding{Decimal: "{column} <> CAST({column} AS {type})",
+			BuiltIns: []string{"decimal"}, Readings: map[string]string{"float": "float4"}},
+			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +
+				`that the host cannot use: invalid rounding conditions: invalid dialect descriptor: the rounding name "float" is not one ` +
+				`of its built-in names`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -119,8 +130,10 @@ func TestDeclareRounding_FailurePath(t *testing.T) {
 }
 
 // TestHostListsTheRoundingFeature lists engine.rounding, without which the SDK
-// negotiates every engine's conditions away before the host reads them.
+// negotiates every engine's conditions away before the host reads them, and
+// engine.rounding-readings, without which it negotiates their readings away.
 func TestHostListsTheRoundingFeature(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(hostFeatures, qt.Contains, provider.RoundingFeature)
+	c.Assert(hostFeatures, qt.Contains, provider.RoundingReadingsFeature)
 }

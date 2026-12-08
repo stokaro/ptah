@@ -130,6 +130,14 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			},
 			want: `invalid dialect descriptor: dialect "alpha": the rounding name "dec" is not one of its built-in names`,
 		},
+		{
+			name: "a reading, which a descriptor's comparison states instead",
+			rounding: descriptor.Rounding{
+				RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})", Readings: map[string]string{"float": "float4"},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": a descriptor states no rounding readings; its comparison's bare ` +
+				`types say what its types hold`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -157,6 +165,10 @@ func TestRounding_Validate_HappyPath(t *testing.T) {
 			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 			BuiltIns:  []string{"decimal", "real"}, Synonyms: map[string]string{"real precise": "decimal"},
 		}},
+		{name: "readings of the engine's own names", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			BuiltIns:  []string{"float", "datetime"}, Readings: map[string]string{"float": "float4", "datetime": "timestamp(0)"},
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -182,6 +194,12 @@ func TestRounding_Validate_FailurePath(t *testing.T) {
 		{name: "a catalog name outside the built-in names", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
 			BuiltIns: []string{"decimal"}, CatalogNames: []string{"real"}},
 			want: `invalid dialect descriptor: the rounding name "real" is not one of its built-in names`},
+		{name: "a reading outside the built-in names", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			BuiltIns: []string{"decimal"}, Readings: map[string]string{"float": "float4"}},
+			want: `invalid dialect descriptor: the rounding name "float" is not one of its built-in names`},
+		{name: "a reading with no spelling", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Readings: map[string]string{"float": " "}},
+			want: `invalid dialect descriptor: the rounding reading "float" -> " " needs a lowercase name and a spelling`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

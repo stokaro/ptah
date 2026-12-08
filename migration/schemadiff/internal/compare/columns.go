@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/precedence"
+	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sequenceref"
 	"ptah.run/internal/sqlident"
@@ -1901,10 +1902,12 @@ func writtenColumnTypeChange(genCol schemamodel.Field, written, dbRawType, diale
 
 // typeEngineOf is what dialect's descriptor says a type that declares no size holds, and
 // an undescribed engine for a dialect the registry does not know, such as a provider's
-// ([typechange.Engine.Undescribed]).
+// ([typechange.Engine.Undescribed]), read with the readings its provider states
+// ([roundingrules.Lookup]): YDB's Float is read as the 32-bit float it holds.
 func typeEngineOf(dialect string) typechange.Engine {
 	if !describedDialects.Get(dialect) {
-		return typechange.Engine{Undescribed: true}
+		declared, _ := roundingrules.Lookup(dialect)
+		return typechange.Engine{Undescribed: true, Readings: declared.Readings}
 	}
 	return typechange.EngineOf(comparisonOf(dialect))
 }

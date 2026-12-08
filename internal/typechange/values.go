@@ -118,7 +118,7 @@ func (e Engine) HoldsDigits(typ string) bool {
 // values reads typ for [Engine.Reads] and [Engine.HoldsDigits]. A composite is
 // read where every element is, and holds digits where one element does.
 func (e Engine) values(typ string) (read, digits bool) {
-	element, _ := unwrappedType(typ)
+	element, _ := unwrappedType(e.Reading(typ))
 	if _, elements, composite := compositeOf(element); composite {
 		read = true
 		for _, inner := range elements {

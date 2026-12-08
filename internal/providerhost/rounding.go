@@ -63,6 +63,7 @@ func roundingConditions(stated *protocol.EngineRounding) descriptor.Rounding {
 		Synonyms:     ownedMap(stated.GetSynonyms()),
 		BuiltIns:     ownedList(stated.GetBuiltIns()),
 		CatalogNames: ownedList(stated.GetCatalogNames()),
+		Readings:     ownedMap(stated.GetReadings()),
 	}
 }
 
