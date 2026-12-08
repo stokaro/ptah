@@ -1,6 +1,6 @@
 ---
 title: Oracle
-description: Oracle in Ptah - what renders, plans and reads back on the 23 and 21 release lines, bare identifiers, type mappings, object types, PL/SQL routines, and versioned migrations.
+description: Oracle in Ptah - what renders, plans and reads back on the 23, 21 and 19c release lines, bare identifiers, type mappings, object types, PL/SQL routines, and versioned migrations.
 type: reference
 audience:
   - "database-engineer"
@@ -15,9 +15,10 @@ overlaps: []
 disposition: keep
 ---
 
-Oracle renders, plans, connects to a live database and reads its catalog,
-against two measured release lines, 23 and 21. A schema Ptah applies reads back
-as itself on both:
+Oracle renders, plans, connects to a live database and reads its catalog on
+three release lines: 23, 21 and 19c. The
+[support matrix](../support-matrix/) says which of them continuous integration
+runs. A schema Ptah applies reads back as itself:
 
 ```bash
 ptah schema inspect --db-url oracle://user:pass@host:1521/FREEPDB1 > live.hcl
@@ -269,17 +270,24 @@ writes it back. Oracle answers `CACHE 0` and `CACHE 1` with `ORA-04010`, so a
 declared cache of 1 or below 0 is refused before anything runs: declare 0 for
 `NOCACHE`, or 2 or more. Measured on 21.3 and 23.26.3.
 
-## What the 23 and 21 lines do differently
+## What the release lines do differently
 
-The `IF [NOT] EXISTS` guards are a 23-line feature. On 21 they are refused, and
-the capability preset for that line reflects it, so a plan for a 21 server omits
-them.
+The `IF [NOT] EXISTS` guards are a 23-line feature. On 21 and 19c they are
+refused, and the capability preset for each line reflects it, so a plan for one
+of those servers omits them.
 
-**Domains are a 23-line feature too**, and the only object where the two lines
-differ rather than the spelling of a guard. Oracle 21 answers `ORA-00901` to
-`CREATE DOMAIN` and has no `ALL_DOMAINS` view. So a declared domain is planned,
-rendered, read back and compared on 23, and on 21 it is refused before any SQL,
-since a column typed by it would name a type the server cannot create.
+**Domains are a 23-line feature too**, and the only object where the lines
+differ rather than the spelling of a guard. Oracle 21 and 19c answer
+`ORA-00901` to `CREATE DOMAIN` and have no `ALL_DOMAINS` view. So a declared
+domain is planned, rendered, read back and compared on 23, and on 21 and 19c it
+is refused before any SQL, since a column typed by it would name a type the
+server cannot create.
+
+The `VECTOR` column type is a 23-line type, and Oracle 19c has no `JSON`
+column type, which 21 added. Ptah writes either type as declared, so such a
+column fails on a server that lacks the type, and no capability key refuses it
+before the statement runs. On 19c, store JSON in a `CLOB` or `VARCHAR2` column
+with an `IS JSON` check.
 
 A Go annotation declares an Oracle domain or object type with
 `dialects="oracle"`: a `domain` or `composite` declaration without a scope is

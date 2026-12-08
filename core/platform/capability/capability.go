@@ -5380,9 +5380,10 @@ func buildOracle21() Capabilities {
 // Oracle19 is the capability set for Oracle Database 19c, the oldest Oracle
 // release line Ptah declares.
 //
-// It starts from [Oracle21]: every construct 21 lacks, 19c lacks too. The
-// native JSON column type arrived with 21, so 19c differs from 21 there, and
-// no capability key carries that difference yet (stokaro/ptah#6609).
+// It is [Oracle21]: measured on 19.3.0.0.0, every key the probe decides
+// agrees with that set, including the keys Oracle21 turns off against
+// [Oracle23]. The native JSON column type arrived with 21, so 19c differs from
+// 21 there, and no capability key carries that difference (stokaro/ptah#6609).
 func Oracle19() Capabilities { return presetOracle19() }
 
 var presetOracle19 = sync.OnceValue(buildOracle19)

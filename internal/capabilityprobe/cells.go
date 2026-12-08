@@ -668,7 +668,11 @@ var Cells = []Cell{
 		Note: "in premier support until 2029-12-31 and extended support until 2032-12-31. The only " +
 			"19c image is Oracle's Enterprise Edition image behind a registry login, so the probe " +
 			"and the integration leg start it through the oracle-19c-database action, which " +
-			"restores a cached database directory (stokaro/ptah#6609)",
+			"restores a cached database directory. Measured on 19.3.0.0.0 by probe run 48062741454: " +
+			"163 rows, 118 agreements, 0 disagreements, and the cell's floor of 118 met against " +
+			"Oracle19. domain_types, drop_index_if_exists, object_existence_guards, " +
+			"catalog_vector_info and catalog_schema_privileges agree at false, as Oracle21 declares " +
+			"them. 19c also lacks the JSON column type 21 added, which no key carries (stokaro/ptah#6609)",
 	},
 
 	// CockroachDB resolves through a version ladder and both YugabyteDB lines
