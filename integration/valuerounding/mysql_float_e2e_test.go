@@ -26,6 +26,9 @@ var mysqlFamily = []struct {
 // counts every value that is not NULL and refuses, and 12.345 stays. Read as a
 // lower scale, the condition casts the value to DOUBLE, which keeps 12.345,
 // and the server stores 12.35 with exit 0.
+//
+// REAL is a synonym the server stores as double, so the refusal names the
+// column's new type double(10,2), as SHOW CREATE TABLE prints it.
 func TestSchemaApplyRefusesAFloatOfDigitsE2E(t *testing.T) {
 	for _, engine := range mysqlFamily {
 		t.Run(engine.name, func(t *testing.T) {
@@ -41,7 +44,7 @@ func TestSchemaApplyRefusesAFloatOfDigitsE2E(t *testing.T) {
 			c.Assert(applied.Stderr, qt.Contains, `column "a" of table "prices" from decimal(10,3) to DOUBLE(10,2) `+
 				`(MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them)`)
 			c.Assert(applied.Stderr, qt.Contains, `column "b" of table "prices" from decimal(10,3) to FLOAT(10,2)`)
-			c.Assert(applied.Stderr, qt.Contains, `column "r" of table "prices" from decimal(10,3) to REAL(10,2)`)
+			c.Assert(applied.Stderr, qt.Contains, `column "r" of table "prices" from decimal(10,3) to double(10,2)`)
 			c.Assert(read(c, target, "SELECT CONCAT_WS('|', a, b, r) FROM prices"), qt.Equals, "12.345|12.345|12.345")
 		})
 	}
