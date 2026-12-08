@@ -128,12 +128,15 @@ func receiptColumn(c *qt.C, dialect, held, declared string) difftypes.ColumnDiff
 	return diff.TablesModified[0].ColumnsModified[0]
 }
 
-// receiptRules are the rounding conditions of YDB's provider, and
-// receiptReadings the readings it states for its type names.
+// receiptRules are the rounding conditions of YDB's provider, each a round
+// trip in the type the column holds, and receiptReadings the readings it
+// states for its type names.
 var (
 	receiptRules = descriptor.Rounding{
-		Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
-		RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+		Decimal:   "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		Temporal:  "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		RoundTrip: "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		Domains:   map[string]string{"decimal": "Decimal{args}"},
 	}
 	receiptReadings = map[string]string{
 		"float": "float4", "double": "float8", "timestamp": "timestamp(6)", "datetime": "timestamp(0)", "utf8": "text",

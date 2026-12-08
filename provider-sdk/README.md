@@ -2110,6 +2110,16 @@ The host looks a type up by its words without what its parentheses hold, so
 `timestamp(3) with time zone` is read by a reading of `timestamp with time
 zone`, and a name such as `timestamp(3)` would never be read.
 
+With readings, each condition compares in `{held}`, the type the column holds,
+which keeps every value the column holds whatever its name means. `{domain}` is
+the declared type's spelling, which a reading may say keeps fewer values: under
+a `Datetime`, `CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS
+{domain})` converts both sides to `Datetime` and is false on every row, so the
+check never refuses and the change rounds. YDB states
+`{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})` for every
+condition. The SDK and the host refuse a condition holding `{domain}` beside
+readings.
+
 ### Query-builder spelling
 
 `Engine.query_dialect` declares, as data, what the host's query builder reads

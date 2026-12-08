@@ -166,12 +166,15 @@ func TestProviderRulesStatementType_FailurePath(t *testing.T) {
 }
 
 // readingEngine is an engine whose provider declares readingRules: YDB's
-// conditions and the readings of its Float, Double, Timestamp and Datetime.
+// conditions, each a round trip in the type the column holds, and the
+// readings of its Float, Double, Timestamp and Datetime.
 const readingEngine = "provider-reading-engine"
 
 var readingRules = descriptor.Rounding{
-	Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
-	RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+	Decimal:   "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+	Temporal:  "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+	RoundTrip: "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+	Domains:   map[string]string{"decimal": "Decimal{args}"},
 	Readings:  map[string]string{"float": "float4", "double": "float8", "timestamp": "timestamp(6)", "datetime": "timestamp(0)"},
 }
 
@@ -190,21 +193,24 @@ func TestProviderRulesReadings_HappyPath(t *testing.T) {
 		wantLoss string
 	}{
 		{name: "a double under a 32-bit float",
-			change:   roundingscan.Change{Table: "prices", Column: "ratio", HeldType: "Double", DeclaredType: "Float"},
-			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "prices" WHERE "ratio" <> CAST(CAST("ratio" AS Float) AS Double)) THEN 0 ELSE 1 END`,
+			change: roundingscan.Change{Table: "prices", Column: "ratio", HeldType: "Double", DeclaredType: "Float"},
+			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "prices" WHERE "ratio" IS DISTINCT FROM CAST(CAST("ratio" AS Float) AS Double)) ` +
+				`THEN 0 ELSE 1 END`,
 			wantLoss: "keeps fewer significant digits"},
 		{name: "a timestamp under a datetime of whole seconds",
 			change: roundingscan.Change{Table: "events", Column: "at", HeldType: "Timestamp", DeclaredType: "Datetime", Temporal: true},
-			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE CAST("at" AS Datetime) <> CAST(CAST("at" AS Datetime) AS Datetime)) ` +
+			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" IS DISTINCT FROM CAST(CAST("at" AS Datetime) AS Timestamp)) ` +
 				`THEN 0 ELSE 1 END`,
 			wantLoss: "keeps fewer digits after the point"},
 		{name: "a datetime under an integer, read with the round trip",
-			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Int32", Temporal: true},
-			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Int32) AS Datetime)) THEN 0 ELSE 1 END`,
+			change: roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Int32", Temporal: true},
+			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" IS DISTINCT FROM CAST(CAST("at" AS Int32) AS Datetime)) ` +
+				`THEN 0 ELSE 1 END`,
 			wantLoss: "converts a time to a number"},
 		{name: "an integer under a datetime, read with the round trip",
-			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Int64", DeclaredType: "Datetime", Temporal: true},
-			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Datetime) AS Int64)) THEN 0 ELSE 1 END`,
+			change: roundingscan.Change{Table: "events", Column: "at", HeldType: "Int64", DeclaredType: "Datetime", Temporal: true},
+			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" IS DISTINCT FROM CAST(CAST("at" AS Datetime) AS Int64)) ` +
+				`THEN 0 ELSE 1 END`,
 			wantLoss: "converts a number to a time"},
 		{name: "a datetime under a float, which no round trip reads, so every value counts",
 			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Float", Unread: true},
@@ -229,10 +235,8 @@ func TestProviderRulesReadings_HappyPath(t *testing.T) {
 
 // TestProviderRulesReadings_FailurePath refuses the same records on the
 // engine of a provider that states the conditions without the readings. Read
-// as spelled, Float is a float of no size Ptah knows, so the record reads as
-// the fewer digits after the point it claims, which no stated condition reads;
-// and Datetime holds the digits Timestamp does, so that change alters no
-// stored value.
+// as spelled, Double and Float are floats of no size Ptah knows, and Datetime
+// holds the digits Timestamp does, so neither change alters a stored value.
 func TestProviderRulesReadings_FailurePath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -241,7 +245,7 @@ func TestProviderRulesReadings_FailurePath(t *testing.T) {
 	}{
 		{name: "a double under a float",
 			change: roundingscan.Change{Table: "prices", Column: "ratio", HeldType: "Double", DeclaredType: "Float"},
-			want:   `dialect "provider-reading-engine" reads no value of such a change`},
+			want:   `Double under Float is not a change that alters a stored value without an error`},
 		{name: "a timestamp under a datetime",
 			change: roundingscan.Change{Table: "events", Column: "at", HeldType: "Timestamp", DeclaredType: "Datetime", Temporal: true},
 			want:   `Timestamp under Datetime is not a change that alters a stored value without an error`},
