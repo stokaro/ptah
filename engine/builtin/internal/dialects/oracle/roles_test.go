@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
 )
@@ -123,6 +124,75 @@ func TestOracleRevokesNoGrantOptionAlone(t *testing.T) {
 		`privilege: Oracle has no statement for it, and a REVOKE also takes the privilege from everyone "U48" granted it `+
 		`to; revoke the privilege and grant it again by hand`)
 	c.Assert(rendered, qt.Equals, "")
+}
+
+// A KEEP SEQUENCE grant renders where the catalog reports one, and a revoke of
+// it renders on every line: a grant the read does not see is never planned
+// away, so nothing about the revoke depends on the read.
+func TestOracleKeepSequenceGrant_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		caps capability.Capabilities
+		node ast.Node
+		want string
+	}{
+		{
+			name: "a grant on Oracle 23",
+			caps: capability.Oracle23(),
+			node: ast.NewGrantPrivilege("app_reader", "SEQUENCE", "s1", []string{"KEEP SEQUENCE", "SELECT"}),
+			want: "GRANT KEEP SEQUENCE, SELECT ON s1 TO app_reader;\n",
+		},
+		{
+			name: "a grant of another privilege on Oracle 19c",
+			caps: capability.Oracle19(),
+			node: ast.NewGrantPrivilege("app_reader", "SEQUENCE", "s1", []string{"SELECT"}),
+			want: "GRANT SELECT ON s1 TO app_reader;\n",
+		},
+		{
+			name: "a revoke on Oracle 19c",
+			caps: capability.Oracle19(),
+			node: ast.NewRevokePrivilege("app_reader", "SEQUENCE", "s1", []string{"KEEP SEQUENCE"}),
+			want: "REVOKE KEEP SEQUENCE ON s1 FROM app_reader;\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			rendered, err := builtin.RenderSQLWithCapabilities(platform.Oracle, test.caps, test.node)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(rendered, qt.Equals, test.want)
+		})
+	}
+}
+
+// Before Oracle 23 no *_TAB_PRIVS view names KEEP SEQUENCE, so the read never
+// sees the grant and a plan would grant it again on every run. The grant is
+// refused before any statement runs, on both lines without the key.
+func TestOracleKeepSequenceGrant_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		caps capability.Capabilities
+	}{
+		{name: "Oracle 21", caps: capability.Oracle21()},
+		{name: "Oracle 19c", caps: capability.Oracle19()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := ast.NewGrantPrivilege("app_reader", "SEQUENCE", "s1", []string{"SELECT", "keep  sequence"})
+
+			rendered, err := builtin.RenderSQLWithCapabilities(platform.Oracle, test.caps, node)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*oracle: GRANT KEEP SEQUENCE ON s1 TO "app_reader": this server's catalog `+
+				`does not report a KEEP SEQUENCE grant, because TABLE_PRIVILEGE_MAP names no such privilege before `+
+				`Oracle 23, so the read would never see the grant and every plan would grant it again; scope the `+
+				`grant to Oracle 23 or later, or grant it outside the declaration`)
+			c.Assert(rendered, qt.Equals, "")
+		})
+	}
 }
 
 func renderErrorText(err error) string {

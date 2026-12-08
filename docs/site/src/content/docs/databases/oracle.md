@@ -289,6 +289,14 @@ column fails on a server that lacks the type, and no capability key refuses it
 before the statement runs. On 19c, store JSON in a `CLOB` or `VARCHAR2` column
 with an `IS JSON` check.
 
+**A `KEEP SEQUENCE` grant reads back only on 23.** Every line takes
+`GRANT KEEP SEQUENCE ON s TO r`, but before 23 no `*_TAB_PRIVS` view reports
+it, because `TABLE_PRIVILEGE_MAP` has no row for the privilege. A plan could
+never see the grant and would grant it again on every run, so on 21 and 19c a
+declared `KEEP SEQUENCE` grant is refused before any statement runs. Grant it
+outside the declaration there. A plan never removes a grant the read cannot
+see, so a `KEEP SEQUENCE` grant made by hand on those lines stays in place.
+
 A Go annotation declares an Oracle domain or object type with
 `dialects="oracle"`: a `domain` or `composite` declaration without a scope is
 a PostgreSQL type, and an Oracle plan refuses it. An SQL file or an HCL

@@ -386,6 +386,25 @@ const (
 	// a query naming either fails with ORA-00942.
 	CatalogSchemaPrivileges Capability = "catalog_schema_privileges"
 
+	// CatalogKeepSequenceGrants marks a catalog that reports an Oracle
+	// `GRANT KEEP SEQUENCE ON s TO r`, so a declared one is read back and
+	// converges.
+	//
+	// The server takes the grant on every Oracle line and records it, as
+	// privilege 19 in SYS.OBJAUTH$, but every *_TAB_PRIVS view names a
+	// privilege by joining TABLE_PRIVILEGE_MAP, and before Oracle 23 the map
+	// has no row 19. Measured on Oracle 21.3 after
+	// `GRANT KEEP SEQUENCE, SELECT ON s1 TO r`: OBJAUTH$ holds privileges 9
+	// and 19, and DBA_TAB_PRIVS, ALL_TAB_PRIVS, ROLE_TAB_PRIVS,
+	// USER_TAB_PRIVS and USER_TAB_PRIVS_MADE all report SELECT alone; on
+	// 19.3 ALL_TAB_PRIVS answers the same. Oracle Free 23.26 reports both.
+	//
+	// Where the key is false, a declared KEEP SEQUENCE grant is refused when
+	// it is planned: the read never sees it, so the plan would grant it again
+	// on every run and never report the schema synced. A revoke is not
+	// affected, because a grant the read does not see is never planned away.
+	CatalogKeepSequenceGrants Capability = "catalog_keep_sequence_grants"
+
 	// CatalogDependencies marks that the catalog exposes pg_depend, the
 	// dependency table the user-defined-type read joins to tell a type an
 	// extension owns from one the user declared.
@@ -2213,6 +2232,9 @@ var registry = map[Capability]spec{
 	CatalogSchemaPrivileges: {
 		doc: "the catalog reports a system privilege granted on one schema (Oracle's DBA_SCHEMA_PRIVS)",
 	},
+	CatalogKeepSequenceGrants: {
+		doc: "the catalog reports a KEEP SEQUENCE grant (Oracle's *_TAB_PRIVS views)",
+	},
 	CatalogDefaultPrivileges: {
 		doc: "the catalog has pg_default_acl, the relation recording ALTER DEFAULT PRIVILEGES grants",
 	},
@@ -2874,6 +2896,7 @@ func buildMySQL84() Capabilities {
 		CatalogRowStatistics:            false,
 		CatalogVectorInfo:               false,
 		CatalogSchemaPrivileges:         false,
+		CatalogKeepSequenceGrants:       false,
 		CatalogDependencies:             false,
 		CatalogDefaultPrivileges:        false,
 		CatalogTriggerDefinitions:       false,
@@ -3218,6 +3241,7 @@ func buildMariaDB1011() Capabilities {
 		CatalogRowStatistics:            false,
 		CatalogVectorInfo:               false,
 		CatalogSchemaPrivileges:         false,
+		CatalogKeepSequenceGrants:       false,
 		CatalogDependencies:             false,
 		CatalogDefaultPrivileges:        false,
 		CatalogTriggerDefinitions:       false,
@@ -3486,6 +3510,7 @@ func buildPostgres16() Capabilities {
 		CatalogRowStatistics:            true,
 		CatalogVectorInfo:               false,
 		CatalogSchemaPrivileges:         false,
+		CatalogKeepSequenceGrants:       false,
 		CatalogDependencies:             true,
 		CatalogDefaultPrivileges:        true,
 		CatalogTriggerDefinitions:       true,
@@ -3862,16 +3887,17 @@ func buildClickHouse24() Capabilities {
 		// FOR covers ALL and SELECT and nothing else, and WITH CHECK parses and
 		// is then ignored, so a declaration carrying either is named and skipped
 		// rather than rendered into something weaker than it says.
-		RowLevelSecurity:         true,
-		Hypertables:              false,
-		ContinuousAggregates:     false,
-		CoordinationNodes:        false,
-		PostgresCatalogFunctions: false,
-		CatalogRowStatistics:     false,
-		CatalogVectorInfo:        false,
-		CatalogSchemaPrivileges:  false,
-		CatalogDependencies:      false,
-		CatalogDefaultPrivileges: false,
+		RowLevelSecurity:          true,
+		Hypertables:               false,
+		ContinuousAggregates:      false,
+		CoordinationNodes:         false,
+		PostgresCatalogFunctions:  false,
+		CatalogRowStatistics:      false,
+		CatalogVectorInfo:         false,
+		CatalogSchemaPrivileges:   false,
+		CatalogKeepSequenceGrants: false,
+		CatalogDependencies:       false,
+		CatalogDefaultPrivileges:  false,
 		// pg_get_triggerdef is a PostgreSQL catalog function (stokaro/ptah#3707).
 		CatalogTriggerDefinitions: false,
 		// Measured live on 24.10.4.191 and 26.7.3.19: CREATE ROLE, DROP ROLE,
@@ -4167,6 +4193,7 @@ func buildSQLite3() Capabilities {
 		CatalogRowStatistics:            false,
 		CatalogVectorInfo:               false,
 		CatalogSchemaPrivileges:         false,
+		CatalogKeepSequenceGrants:       false,
 		CatalogDependencies:             false,
 		CatalogDefaultPrivileges:        false,
 		CatalogTriggerDefinitions:       false,
@@ -4464,16 +4491,17 @@ func buildSQLServer2022() Capabilities {
 		// What the key does not claim is that a PostgreSQL policy runs here
 		// unchanged. It cannot: T-SQL rejects an inline predicate expression
 		// outright, so a declaration carrying one is refused at its source.
-		RowLevelSecurity:         true,
-		Hypertables:              false,
-		ContinuousAggregates:     false,
-		CoordinationNodes:        false,
-		PostgresCatalogFunctions: false,
-		CatalogRowStatistics:     false,
-		CatalogVectorInfo:        false,
-		CatalogSchemaPrivileges:  false,
-		CatalogDependencies:      false,
-		CatalogDefaultPrivileges: false,
+		RowLevelSecurity:          true,
+		Hypertables:               false,
+		ContinuousAggregates:      false,
+		CoordinationNodes:         false,
+		PostgresCatalogFunctions:  false,
+		CatalogRowStatistics:      false,
+		CatalogVectorInfo:         false,
+		CatalogSchemaPrivileges:   false,
+		CatalogKeepSequenceGrants: false,
+		CatalogDependencies:       false,
+		CatalogDefaultPrivileges:  false,
 		// pg_get_triggerdef is a PostgreSQL catalog function (stokaro/ptah#3707).
 		CatalogTriggerDefinitions: false,
 		// RoleManagement is on for the same reason Sequences is: the three
@@ -5140,9 +5168,13 @@ func buildOracle23() Capabilities {
 		// as GRANTEE=R, PRIVILEGE=SELECT ANY TABLE, SCHEMA=APP. Measured on
 		// 23.26.3.0.0; the view does not exist on 21.3, which is what Oracle21
 		// turns off.
-		CatalogSchemaPrivileges:  true,
-		CatalogDependencies:      false,
-		CatalogDefaultPrivileges: false,
+		CatalogSchemaPrivileges: true,
+		// ALL_TAB_PRIVS reports `GRANT KEEP SEQUENCE ON s1 TO r` as
+		// PRIVILEGE=KEEP SEQUENCE, TYPE=SEQUENCE. Measured on 23.26; the views
+		// leave it out on 21.3 and 19.3, which is what Oracle21 turns off.
+		CatalogKeepSequenceGrants: true,
+		CatalogDependencies:       false,
+		CatalogDefaultPrivileges:  false,
 		// pg_get_triggerdef is a PostgreSQL catalog function (stokaro/ptah#3707).
 		CatalogTriggerDefinitions: false,
 		// CREATE ROLE, DROP ROLE, GRANT and REVOKE are all rendered
@@ -5374,7 +5406,11 @@ func buildOracle21() Capabilities {
 		With(CatalogVectorInfo, false).
 		// A privilege granted on a schema is new in Oracle 23, and
 		// DBA_SCHEMA_PRIVS answers ORA-00942 here, so the reader does not ask.
-		With(CatalogSchemaPrivileges, false)
+		With(CatalogSchemaPrivileges, false).
+		// TABLE_PRIVILEGE_MAP has no row for KEEP SEQUENCE on this line, so
+		// no *_TAB_PRIVS view reports the grant, and a declared one is
+		// refused rather than planned again on every run.
+		With(CatalogKeepSequenceGrants, false)
 }
 
 // Oracle19 is the capability set for Oracle Database 19c, the oldest Oracle

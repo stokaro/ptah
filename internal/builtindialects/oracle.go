@@ -365,7 +365,9 @@ END;`,
 			Forms: descriptor.StatementForms{
 				// The object privileges of more than one word on a table, a
 				// view and a sequence, as TABLE_PRIVILEGE_MAP lists them on
-				// Oracle 21.3 and 23.26.3. Oracle 21 has no KEEP SEQUENCE.
+				// Oracle 23.26.3. Every line takes KEEP SEQUENCE, and the map
+				// names it only from 23, which
+				// capability.CatalogKeepSequenceGrants records.
 				MultiWordPrivileges: []string{"KEEP SEQUENCE", "MERGE VIEW", "ON COMMIT REFRESH", "QUERY REWRITE"},
 			},
 		},
