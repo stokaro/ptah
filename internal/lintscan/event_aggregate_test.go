@@ -72,3 +72,51 @@ func TestSplitSQLStatementsForDialect_PostgresEventTrigger(t *testing.T) {
 
 	c.Assert(statements, qt.DeepEquals, want)
 }
+
+// alterEventStatements are MySQL and MariaDB statements, written without their
+// semicolons, that start with ALTER: events whose new bodies are BEGIN ... END
+// blocks, one with a DEFINER, and statements that hold no body.
+var alterEventStatements = []string{
+	"ALTER EVENT ev DO BEGIN\n  INSERT INTO t VALUES (3, 'c');\n  INSERT INTO t VALUES (4, 'd');\nEND",
+	"ALTER DEFINER=root@localhost EVENT ev ON SCHEDULE EVERY 2 DAY DO BEGIN DELETE FROM t; DELETE FROM t; END",
+	"ALTER EVENT ev RENAME TO ev2",
+	"ALTER PROCEDURE p COMMENT 'BEGIN'",
+	"ALTER TABLE t ADD COLUMN begin int",
+	"GRANT ALTER, EVENT ON db.* TO someone",
+	"SELECT 1",
+}
+
+// alterEventScript is alterEventStatements as a script.
+var alterEventScript = strings.Join(alterEventStatements, ";\n") + ";"
+
+// TestSplitSQLStatementsForDialect_AlterEvent keeps each event's new body
+// whole. Read only after CREATE, an event's body is cut at its first semicolon
+// (stokaro/ptah#7281).
+func TestSplitSQLStatementsForDialect_AlterEvent(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements := sqlutil.SplitSQLStatementsForDialect(alterEventScript, dialect)
+
+			c.Assert(statements, qt.DeepEquals, alterEventStatements)
+		})
+	}
+}
+
+// TestSplit_AlterEvent cuts the same script where the migrator does.
+func TestSplit_AlterEvent(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements := lintscan.Split(alterEventScript, lintscan.ForDialect(dialect))
+
+			got := make([]string, 0, len(statements))
+			for _, statement := range statements {
+				got = append(got, statement.SQL)
+			}
+			c.Assert(got, qt.DeepEquals, alterEventStatements)
+		})
+	}
+}

@@ -110,6 +110,9 @@ type State struct {
 	// definerName records the = or the @ of a DEFINER clause, after which a
 	// word names the account's user or host.
 	definerName bool
+	// altering records an ALTER that starts the statement, after which only
+	// an EVENT holds a body; see [State.Word].
+	altering bool
 	// compoundStatement records a trigger body that is one compound statement
 	// written without BEGIN, which statement follows to its closing END.
 	compoundStatement bool
@@ -248,12 +251,7 @@ func (s *State) Word(value string) {
 	begun := s.begun
 	s.begun = true
 	if !s.inCompoundCreate {
-		// An anonymous PL/SQL block is a statement that starts with BEGIN, or
-		// with DECLARE and a declaration section. Oracle's SQL has no
-		// statement of its own that starts with either word, and the block's
-		// statements end at semicolons until its outermost END.
-		if s.plsql() && !begun && (value == "BEGIN" || value == "DECLARE") {
-			s.openPLSQL(value == "DECLARE")
+		if !begun && s.observeStatementStart(value) {
 			return
 		}
 		s.observeCreatePrefix(value)
@@ -299,6 +297,29 @@ func (s *State) Word(value string) {
 		}
 		s.pendingCaseEndKeyword = false
 	}
+}
+
+// observeStatementStart reads the first token of a statement, a word, and
+// reports whether it opened what the statement holds.
+func (s *State) observeStatementStart(value string) bool {
+	// An anonymous PL/SQL block is a statement that starts with BEGIN, or with
+	// DECLARE and a declaration section. Oracle's SQL has no statement of its
+	// own that starts with either word, and the block's statements end at
+	// semicolons until its outermost END.
+	if s.plsql() && (value == "BEGIN" || value == "DECLARE") {
+		s.openPLSQL(value == "DECLARE")
+		return true
+	}
+	// MySQL's ALTER EVENT ... DO holds a body as CREATE EVENT does. Read as no
+	// compound statement, the event is cut at the first semicolon inside its
+	// body (stokaro/ptah#7281). ALTER FUNCTION and ALTER PROCEDURE change
+	// characteristics and hold no body.
+	if s.routines && value == "ALTER" {
+		s.createPrefix = createPrefixCreate
+		s.altering = true
+		return true
+	}
+	return false
 }
 
 // transactSQLWord follows the blocks of a T-SQL routine body, which differ from
@@ -462,15 +483,7 @@ func (s *State) observeCreatePrefix(value string) {
 // object, a modifier that may stand before one, or a word that makes the
 // statement no compound CREATE.
 func (s *State) observeCreateModifier(value string) {
-	if s.isCompoundCreateObject(value) {
-		s.createPrefix = createPrefixCreateObject
-		s.createObject = value
-		if s.routines && (value == "FUNCTION" || value == "PROCEDURE") {
-			s.routine = routineHeaderOf(value)
-		}
-		if value == "EVENT" {
-			s.trigger = triggerHeader{stage: eventBeforeDo}
-		}
+	if s.observeCreateObject(value) {
 		return
 	}
 	if value == "DEFINER" && !s.definer {
@@ -503,6 +516,23 @@ func (s *State) observeCreateModifier(value string) {
 		return
 	}
 	s.createPrefix = createPrefixNone
+}
+
+// observeCreateObject reads value as the kind of a compound object and reports
+// whether it is one. After ALTER only an EVENT is.
+func (s *State) observeCreateObject(value string) bool {
+	if !s.isCompoundCreateObject(value) || (s.altering && value != "EVENT") {
+		return false
+	}
+	s.createPrefix = createPrefixCreateObject
+	s.createObject = value
+	if s.routines && (value == "FUNCTION" || value == "PROCEDURE") {
+		s.routine = routineHeaderOf(value)
+	}
+	if value == "EVENT" {
+		s.trigger = triggerHeader{stage: eventBeforeDo}
+	}
+	return true
 }
 
 // observeDefinerWord reads a word of MySQL's DEFINER clause, before the object
