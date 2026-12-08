@@ -13,9 +13,9 @@ sourceOfTruth:
 generated: true
 generator: internal/cmd/capmatrix
 editSource: internal/capabilityprobe/cells.go
-lastVerified: "2026-11-25"
+lastVerified: "2026-12-08"
 evidence:
-  - "https://github.com/stokaro/ptah/actions/runs/45571737759"
+  - "https://github.com/stokaro/ptah/actions/runs/48119192443"
 searchAliases:
   - database capability status
   - which database versions pass
@@ -31,11 +31,11 @@ What the tier 2 capability matrix measured, one row per declared
 release line, in the run named below. Regenerate it with `capmatrix status`
 over that run's cell results.
 
-- Measured: 2026-11-25T07:53:58Z
-- Commit: `73346e8f6d54157d3091a224234b762317963dba`
-- Run: [45571737759](https://github.com/stokaro/ptah/actions/runs/45571737759)
-- Declared release lines: 36. Runnable cells: 31. Results received: 31.
-- 31 passed, 0 capability disagreements, 0 suite failures, 0 missing.
+- Measured: 2026-12-08T17:30:56Z
+- Commit: `69e7af81fa40b267fa48b8baa687e693dd331ce5`
+- Run: [48119192443](https://github.com/stokaro/ptah/actions/runs/48119192443)
+- Declared release lines: 37. Runnable cells: 32. Results received: 32.
+- 32 passed, 0 capability disagreements, 0 suite failures, 0 missing.
 
 | Cell | Engine | Line | Verdict |
 | --- | --- | --- | --- |
@@ -62,6 +62,7 @@ over that run's cell results.
 | `sqlserver-16-0` | sqlserver | 16.0 | PASS |
 | `sqlserver-15-0` | sqlserver | 15.0 | PASS |
 | `oracle-23` | oracle | 23 | PASS |
+| `oracle-19` | oracle | 19 | PASS |
 | `cockroachdb-26-4` | cockroachdb | 26.4 | PASS |
 | `cockroachdb-26-3` | cockroachdb | 26.3 | PASS |
 | `cockroachdb-26-2` | cockroachdb | 26.2 | PASS |
