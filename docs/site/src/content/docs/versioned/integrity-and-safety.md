@@ -772,8 +772,13 @@ The assertion compares the server's own `CAST` with the stored value. For a chan
 to or from a float, to a date, or of an array, it reads the converted value back in
 the type the column holds, and the comment names what the change takes: fewer
 digits after the point, fewer significant digits, the time of day, the date, a
-time converted to a number, or a value outside the range of the new type. With
-`--replay`, generation scans forward conversions on the dev database the directory
+time converted to a number, or a value outside the
+range of the new type.
+
+A conversion from or to a type Ptah reads no values of carries a check that the
+column holds no value that is not NULL.
+
+With `--replay`, generation scans forward conversions on the dev database the directory
 was replayed on, which holds only the rows the migrations insert. Each direction's
 check reads the database the file runs on.
 The migration command evaluates it before the body like any other check, so a row
@@ -822,9 +827,9 @@ too.
 A reading only says what a name holds: the check still
 converts with the engine's own type. With readings, `Int32` to `Utf8` keeps
 every value and is planned, while `Utf8` or `String` declared as a number or a
-time is text the server parses and is refused unless the request to round is
-made. A change between a type that holds numbers or times and a name no reading
-covers and Ptah reads no values of is refused the same way.
+time is text the server parses, and the check counts every value that is not
+NULL. A change between a type that holds numbers or times and a name no reading
+covers and Ptah reads no values of counts the same way.
 
 Without readings, each type name is read as Ptah spells it. Where the provider
 compares column types itself (`schema.columns`), a change one of whose types

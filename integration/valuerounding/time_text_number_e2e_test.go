@@ -109,47 +109,75 @@ func TestSchemaApplyConvertsATimeTheNumberKeepsE2E(t *testing.T) {
 
 // textUnderNumberEngines are servers that parse text into a number in place
 // and round what the number does not keep: '0.1234567891' is stored as
-// 0.123457 under MySQL's and MariaDB's FLOAT and as 0.12345679 under
-// ClickHouse's Float32.
+// 0.123457 under MySQL's and MariaDB's FLOAT, as 0.12345679 under
+// ClickHouse's Float32 and as 0.1234568 under SQL Server's real. No pair of
+// types says which digits the text holds, so a plan counts every value that is
+// not NULL.
 var textUnderNumberEngines = []struct {
 	name                string
 	server              server
 	table, row, desired string
 	read, held, refused string
+	// empty inserts a row whose column is NULL.
+	empty string
+	// readType reads the column's type, which is converted after the change.
+	readType, converted string
 }{
 	{
 		name:    "mysql",
 		server:  server{engine: dbtarget.MySQLAdmin, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s`"}},
 		table:   "CREATE TABLE prices (id INT PRIMARY KEY, amount VARCHAR(40))",
 		row:     "INSERT INTO prices VALUES (1, '0.1234567891')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
 		desired: "CREATE TABLE prices (id INT PRIMARY KEY, amount FLOAT);\n",
 		read:    "SELECT amount FROM prices", held: "0.1234567891",
 		refused: `column "amount" of table "prices" from varchar(40) to FLOAT (the server parses text into a number or a time`,
+		readType: "SELECT DATA_TYPE FROM information_schema.COLUMNS " +
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "float",
 	},
 	{
 		name:    "mariadb",
 		server:  server{engine: dbtarget.MariaDBAdmin, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s`"}},
 		table:   "CREATE TABLE prices (id INT PRIMARY KEY, amount VARCHAR(40))",
 		row:     "INSERT INTO prices VALUES (1, '0.1234567891')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
 		desired: "CREATE TABLE prices (id INT PRIMARY KEY, amount FLOAT);\n",
 		read:    "SELECT amount FROM prices", held: "0.1234567891",
 		refused: `column "amount" of table "prices" from varchar(40) to FLOAT (the server parses text into a number or a time`,
+		readType: "SELECT DATA_TYPE FROM information_schema.COLUMNS " +
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "float",
 	},
 	{
 		name:    "clickhouse",
 		server:  server{engine: dbtarget.ClickHouse, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s` SYNC"}},
-		table:   "CREATE TABLE prices (id Int32, amount String) ENGINE = MergeTree ORDER BY id",
+		table:   "CREATE TABLE prices (id Int32, amount Nullable(String)) ENGINE = MergeTree ORDER BY id",
 		row:     "INSERT INTO prices VALUES (1, '0.1234567891')",
-		desired: "CREATE TABLE prices (id Int32, amount Float32) ENGINE = MergeTree ORDER BY id;\n",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id Int32, amount Nullable(Float32)) ENGINE = MergeTree ORDER BY id;\n",
 		read:    "SELECT toString(amount) FROM prices", held: "0.1234567891",
-		refused: `column "amount" of table "prices" from String to Float32 (the server parses text into a number or a time`,
+		refused:  `column "amount" of table "prices" from String to Float32 (the server parses text into a number or a time`,
+		readType: "SELECT toTypeName(amount) FROM prices", converted: "Nullable(Float32)",
+	},
+	{
+		name:    "sqlserver",
+		server:  sqlServerServer,
+		table:   "CREATE TABLE prices (id int PRIMARY KEY, amount nvarchar(40))",
+		row:     "INSERT INTO prices VALUES (1, N'0.1234567891')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id int PRIMARY KEY, amount real);\n",
+		read:    "SELECT amount FROM prices", held: "0.1234567891",
+		refused:   `column "amount" of table "prices" from NVARCHAR(40) to real (the server parses text into a number or a time`,
+		readType:  "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "real",
 	},
 }
 
-// TestSchemaApplyRefusesTextUnderANumberE2E converts a column of text to a
-// number. No pair of types says which digits the text holds, so the apply
-// refuses the change as one Ptah reads no values of, names why and the request
-// that makes it, and the text reads back unchanged.
+// TestSchemaApplyRefusesTextUnderANumberE2E converts a column of text holding
+// a value to a number. The apply counts every value that is not NULL, refuses
+// with the count, names why and the request that makes it, and the text reads
+// back unchanged.
 func TestSchemaApplyRefusesTextUnderANumberE2E(t *testing.T) {
 	for _, engine := range textUnderNumberEngines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -159,9 +187,29 @@ func TestSchemaApplyRefusesTextUnderANumberE2E(t *testing.T) {
 			applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, engine.desired), "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-			c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+			c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
 			c.Assert(applied.Stderr, qt.Contains, engine.refused)
+			c.Assert(applied.Stderr, qt.Contains, "where 1 row holds a value that Ptah cannot tell the new type keeps")
+			c.Assert(applied.Stderr, qt.Contains, "or ask for the change with --allow-value-rounding")
 			c.Assert(read(c, target, engine.read), qt.Equals, engine.held)
+		})
+	}
+}
+
+// TestSchemaApplyConvertsTextUnderANumberOverNoValueE2E converts a column of
+// text whose only row holds NULL to a number, without --allow-value-rounding.
+// The count of values that are not NULL is zero, so the apply converts the
+// column. A count of every row would refuse it.
+func TestSchemaApplyConvertsTextUnderANumberOverNoValueE2E(t *testing.T) {
+	for _, engine := range textUnderNumberEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := engine.server.scratch(c, engine.table, engine.empty)
+
+			applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, engine.desired), "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+			c.Assert(read(c, target, engine.readType), qt.Equals, engine.converted)
 		})
 	}
 }

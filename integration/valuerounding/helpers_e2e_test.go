@@ -85,6 +85,11 @@ func schemaFile(c *qt.C, text string) string {
 	return path
 }
 
+// unreadRefusal opens the refusal of a change Ptah reads no values of, over a
+// column that holds a value: the scan counts every value that is not NULL.
+const unreadRefusal = "refusing a type change that converts from or to a type Ptah reads no values of " +
+	"while the table holds values it would change"
+
 // ptah runs the native binary in a directory of its own.
 func ptah(c *qt.C, args ...string) clirun.Result {
 	c.Helper()

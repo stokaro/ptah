@@ -527,23 +527,26 @@ takes domains too, but Ptah does not read their base type there, so a conversion
 or out of a CockroachDB domain is refused unread.
 
 A conversion from or to a type Ptah reads no values of, where the other type holds
-numbers or times, is refused before any row is read, whether it fits or not. On
+numbers or times, counts every value that is not NULL, since no condition can say
+which values the conversion keeps. A column that holds only NULL plans as usual, and
+one that holds a value is refused with the count. On
 PostgreSQL this covers any type whose name is neither one of PostgreSQL's own nor a
 domain whose base type Ptah knows: a name such as `number` or `datetime` is not read as
 Oracle's or MySQL's type of that name, and a quoted `"float"` names a type of the
 user's, while `"numeric"` and `"float8"` are PostgreSQL's types. MySQL's `FLOAT(M,D)`,
 `DOUBLE(M,D)` and `REAL(M,D)` round a value on every write, and no `CAST` reads them,
-so a conversion to one is refused too, unless it keeps every value. Declare a type Ptah
-reads, or ask for the change with `--allow-value-rounding`.
+so a conversion to one counts the same way, unless it keeps every value. Declare a type
+Ptah reads, or ask for the change with `--allow-value-rounding`.
 
-Text or bytes declared as a number or a time is refused the same way, on an empty
-table too: the server parses each value, and `'0.1234567891'` reads `0.123457` under
-MySQL's `FLOAT` and `0.12345679` under ClickHouse's `Float32`, while no type of the
-column says how many digits the text holds. Ask for the change with
-`--allow-value-rounding` to have the server parse the values.
+Text or bytes declared as a number or a time counts the same way: the server parses
+each value, and `'0.1234567891'` reads `0.123457` under MySQL's `FLOAT` and
+`0.12345679` under ClickHouse's `Float32`, while no type of the column says how many
+digits the text holds. Ask for the change with `--allow-value-rounding` to have the
+server parse the values. PostgreSQL refuses such a change itself, since Ptah writes
+no `USING` clause, and Oracle refuses a change of type while the column holds a value.
 
 A domain whose base type neither the database nor the declared schema holds, such as
-one in a schema the apply does not read, is refused the same way. So is a domain named
+one in a schema the apply does not read, counts the same way. So does a domain named
 without its schema where the search path cannot say which one the server finds: the
 server converts into the first schema of the path that holds the name, and a schema
 before it that the apply did not read may hold a type of that name.
@@ -922,9 +925,9 @@ skips the scan. The statements are read under these rules:
   `DECIMAL`, PostgreSQL's `dec` as `numeric`, ClickHouse's `DOUBLE PRECISION` as
   `Float64`. A PostgreSQL array written with `ARRAY` or a size is read as `[]`.
 - An operation that changes a type in a form this build cannot read refuses the
-  plan, and so does a conversion from or to a type Ptah reads no values of, such as
-  a boolean, ClickHouse's `Dynamic` or MySQL's `DOUBLE(10,2)`, where either type
-  holds numbers or times.
+  plan. A conversion from or to a type Ptah reads no values of, such as a boolean,
+  ClickHouse's `Dynamic` or MySQL's `DOUBLE(10,2)`, where either type holds numbers
+  or times, counts every value that is not NULL.
 - A PostgreSQL domain is read as its base type: the one an earlier `CREATE DOMAIN`
   in the plan declares, or else the one the database holds. A domain whose base type
   neither declares refuses the plan.

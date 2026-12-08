@@ -74,7 +74,7 @@ func TestSchemaApplyRefusesATupleOfOtherNamesClickHouseE2E(t *testing.T) {
 	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-	c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+	c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
 	c.Assert(applied.Stderr, qt.Contains, `column "pair" of table "prices" from Tuple(a Decimal(8, 3)) to Tuple(a Decimal(8, 1), b String) `+
 		`(the server converts Tuples whose element names do not match by a rule Ptah does not read)`)
 	c.Assert(read(c, target, pairRead), qt.Equals, "(1.2)")

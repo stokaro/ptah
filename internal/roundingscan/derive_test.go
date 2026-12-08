@@ -578,39 +578,37 @@ func TestFromStatements_FailurePath(t *testing.T) {
 	}
 }
 
-// TestFromStatements_RefusesAConversionItCannotRead refuses a conversion from
-// or to a type this build reads no values of, where either type holds digits:
-// that the engine answers no loss for it says only that it cannot read it.
-func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
+// TestFromStatements_ListsAConversionItCannotReadAsUnread lists a conversion
+// from or to a type this build reads no values of, where either type holds
+// digits, and text the server parses into a number or a time, as unread: no
+// comparison says whether a value survives, so the scan and the check count
+// every non-NULL value.
+func TestFromStatements_ListsAConversionItCannotReadAsUnread(t *testing.T) {
 	rows := []struct {
-		name      string
-		dialect   string
-		statement string
-		held      string
-		wantErr   string
+		name                   string
+		dialect                string
+		statement              string
+		held                   string
+		wantHeld, wantDeclared string
 	}{
 		{"a decimal under a boolean", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE boolean USING amount <> 0", "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, or a domain whose base type neither the database nor the plan declares, so it cannot tell whether the conversion rounds stored values`},
-		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price",
-			`statement 1 of the plan converts column amount of table prices from price to numeric\(8,1\), a type this build reads no values of, .*`},
+			"numeric(8,3)", "boolean"},
+		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price", "price", "numeric(8,1)"},
 		{"a PostgreSQL domain named like Oracle's number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE number", "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to number, a type this build reads no values of, .*`},
-		{"a PostgreSQL domain named like MySQL's datetime", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE datetime", "timestamp(6) without time zone",
-			`statement 1 of the plan converts column amount of table prices from timestamp\(6\) without time zone to datetime, a type this build reads no values of, .*`},
+			"numeric(8,3)", "number"},
+		{"a PostgreSQL domain named like MySQL's datetime", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE datetime",
+			"timestamp(6) without time zone", "timestamp(6) without time zone", "datetime"},
 		{"a PostgreSQL domain quoted as float", "postgres", `ALTER TABLE prices ALTER COLUMN amount TYPE "float"`, "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to "float", a type this build reads no values of, .*`},
+			"numeric(8,3)", `"float"`},
 		{"a PostgreSQL column of a domain named number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "number",
-			`statement 1 of the plan converts column amount of table prices from number to numeric\(8,1\), a type this build reads no values of, .*`},
+			"number", "numeric(8,1)"},
 		{"a ClickHouse decimal under Dynamic", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Dynamic", "Decimal(8, 3)",
-			`statement 1 of the plan converts column amount of table prices from Decimal\(8, 3\) to Dynamic, a type this build reads no values of, .*`},
+			"Decimal(8, 3)", "Dynamic"},
 		{"a SQL Server type this build does not know", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount sql_variant", "decimal(8,3)",
-			`statement 1 of the plan converts column amount of table prices from decimal\(8,3\) to sql_variant, .*`},
-		{"MySQL text under a float", "mysql", "ALTER TABLE prices MODIFY COLUMN amount float NULL", "varchar(40)",
-			`statement 1 of the plan converts column amount of table prices from varchar\(40\) to float, and the server parses ` +
-				`text into a number or a time and rounds or cuts the digits the new type does not keep, which no type of the ` +
-				`column states, so it cannot tell whether the conversion rounds stored values`},
-		{"PostgreSQL text under a timestamp", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(0) USING amount::timestamp(0)", "text",
-			`statement 1 of the plan converts column amount of table prices from text to timestamp\(0\), and the server parses text .*`},
+			"decimal(8,3)", "sql_variant"},
+		{"MySQL text under a float", "mysql", "ALTER TABLE prices MODIFY COLUMN amount float NULL", "varchar(40)", "varchar(40)", "float"},
+		{"PostgreSQL text under a timestamp", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(0) USING amount::timestamp(0)",
+			"text", "text", "timestamp(0)"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -619,8 +617,10 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 			changes, err := roundingscan.FromStatements(row.dialect, []string{row.statement},
 				heldIn(map[string]string{"prices.amount": row.held}), typechange.Domains{})
 
-			c.Assert(err, qt.ErrorMatches, row.wantErr)
-			c.Assert(changes, qt.IsNil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.DeepEquals, []roundingscan.Change{
+				{Table: "prices", Column: "amount", HeldType: row.wantHeld, DeclaredType: row.wantDeclared, Unread: true},
+			})
 		})
 	}
 }
@@ -718,24 +718,23 @@ func TestFromStatementsDomains_HappyPath(t *testing.T) {
 	}
 }
 
-// TestFromStatementsDomains_FailurePath refuses a conversion into a domain
-// whose base type cannot be known: one neither the database nor the plan
+// TestFromStatementsDomains_ListsAnUnresolvedDomainAsUnread lists as unread a
+// conversion into a domain whose base type cannot be known, whose check counts
+// every non-NULL value: one neither the database nor the plan
 // declares, one named without its schema whose schemas are off the search
 // path, and one named without its schema where the first schema of the search
 // path was not read, which may hold a type of that name the server finds.
-func TestFromStatementsDomains_FailurePath(t *testing.T) {
+func TestFromStatementsDomains_ListsAnUnresolvedDomainAsUnread(t *testing.T) {
 	rows := []struct {
 		name, statement string
 		domains         typechange.Domains
-		wantErr         string
+		wantTable       string
+		wantDeclared    string
 	}{
-		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price", heldDomains,
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to price, a type this build reads ` +
-				`no values of, or a domain whose base type neither the database nor the plan declares, .*`},
-		{"a domain two schemas off the path hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin", heldDomains,
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to twin, .*`},
+		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price", heldDomains, "prices", "price"},
+		{"a domain two schemas off the path hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin", heldDomains, "prices", "twin"},
 		{"a domain the search path may find in a schema not read", "ALTER TABLE billing.prices ALTER COLUMN amount TYPE amt",
-			billingDomains, `statement 1 of the plan converts column amount of table billing.prices from numeric\(8,3\) to amt, .*`},
+			billingDomains, "billing.prices", "amt"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -744,8 +743,10 @@ func TestFromStatementsDomains_FailurePath(t *testing.T) {
 			changes, err := roundingscan.FromStatements("postgres", []string{row.statement},
 				heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), row.domains)
 
-			c.Assert(err, qt.ErrorMatches, row.wantErr)
-			c.Assert(changes, qt.IsNil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.DeepEquals, []roundingscan.Change{
+				{Table: row.wantTable, Column: "amount", HeldType: "numeric(8,3)", DeclaredType: row.wantDeclared, Unread: true},
+			})
 		})
 	}
 }

@@ -329,9 +329,9 @@ func readingConnection(c *qt.C, f providerCLI) (*dbschema.DatabaseConnection, *e
 // TestProviderRoundingReadings_FailurePath runs migrations generate for a
 // change the host cannot read. On the engine of a provider that states its
 // conditions without readings, FLOAT and UTF8 are names Ptah reads no values
-// of, so a change to either from a column that holds numbers is refused; with
-// the readings, a name they leave out is still refused. No file is written,
-// and the value stays as it was.
+// of, so a change to either counts every value the column holds and is
+// refused over one; with the readings, a name they leave out is counted the
+// same way. No file is written, and the value stays as it was.
 func TestProviderRoundingReadings_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, rounding, held, declared string
@@ -339,11 +339,11 @@ func TestProviderRoundingReadings_FailurePath(t *testing.T) {
 		want                           string
 	}{
 		{name: "a double under a float, without readings", rounding: "stated", held: "DOUBLE", declared: "FLOAT", value: 2.5,
-			want: `refusing a type change from or to a type Ptah reads no values of: column "amount" of table "prices" from DOUBLE to FLOAT.`},
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from DOUBLE to FLOAT, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
 		{name: "an integer under text, without readings", rounding: "stated", held: "INTEGER", declared: "UTF8", value: 7,
-			want: `refusing a type change from or to a type Ptah reads no values of: column "amount" of table "prices" from INTEGER to UTF8.`},
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from INTEGER to UTF8, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
 		{name: "an integer under a name the readings leave out", rounding: "read", held: "INTEGER", declared: "JSON", value: 7,
-			want: `refusing a type change from or to a type Ptah reads no values of: column "amount" of table "prices" from INTEGER to JSON.`},
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from INTEGER to JSON, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
