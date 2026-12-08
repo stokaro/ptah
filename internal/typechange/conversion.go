@@ -73,7 +73,7 @@ func (e Engine) parsesText(held, declared string) bool {
 	if e.HoldsDigits(declared) {
 		return true
 	}
-	declaredElement, _ := unwrappedType(e.Reading(declared))
+	declaredElement, _ := unwrappedType(declared)
 	return slices.Contains(floatNames, parseSpec(declaredElement).name)
 }
 

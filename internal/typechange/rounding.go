@@ -449,26 +449,20 @@ func dropsDate(oldType, newType string) bool {
 // and MariaDB 12.3, MODIFY stores a DATETIME(6) of 2024-01-01 10:00:01.123456
 // as 20240101100001.125 under DOUBLE and 20240101100001 under BIGINT, and a
 // DATE of 2024-01-01 as 20240100 under FLOAT. Measured on ClickHouse 26.11,
-// MODIFY COLUMN stores a DateTime of 2024-01-01 10:00:01 as 1704103200 under
-// Float32, and CAST reads a DateTime64(6) as whole seconds under Int64. The
+// MODIFY COLUMN stores a DateTime of 2024-01-01 10:00:01 as 1704103168 under
+// Float32, which it prints as 1704103200, and CAST reads a DateTime64(6) as whole seconds under Int64. The
 // same server keeps a DateTime under Float64 and a Date under Float32, which
 // the rows show. PostgreSQL 19 and SQL Server 2025 convert no time to a
-// number in place, and refuse the ALTER.
+// number in place, and refuse the ALTER. [Engine.Loses] reads an array's
+// element, so neither type is an array here.
 func (e Engine) timeAsNumber(oldType, newType string) bool {
 	if !e.ConvertsTimeToNumber && !e.Undescribed {
 		return false
 	}
-	old, ok := parseTemporal(oldType)
-	if !ok || old.array {
+	if _, temporal := parseTemporal(oldType); !temporal {
 		return false
 	}
-	if _, temporal := parseTemporal(newType); temporal {
-		return false
-	}
-	raw, isArray := unwrappedType(newType)
-	if isArray {
-		return false
-	}
+	raw, _ := unwrappedType(newType)
 	_, number := numericOf(raw, parseSpec(raw), &e)
 	return number
 }

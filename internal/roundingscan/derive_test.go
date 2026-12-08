@@ -444,7 +444,8 @@ func TestFromStatements_HappyPath(t *testing.T) {
 
 // TestFromStatements_NoChange lists no conversion where no stored value would
 // change: a wider type, a column the database does not hold yet, a statement
-// that changes no type, and an engine that refuses the conversion itself.
+// that changes no type, an engine that refuses the conversion itself, and text
+// under a type of the user's, which holds no number Ptah reads.
 func TestFromStatements_NoChange(t *testing.T) {
 	rows := []struct {
 		name       string
@@ -463,6 +464,8 @@ func TestFromStatements_NoChange(t *testing.T) {
 		{"only a default", "postgres", []string{`ALTER TABLE "prices" ALTER COLUMN "amount" SET DEFAULT 1;`}, map[string]string{"prices.amount": "numeric(8,3)"}},
 		{"an engine that refuses the conversion itself", "oracle", []string{`ALTER TABLE "PRICES" MODIFY ("AMOUNT" NUMBER(8,1));`}, map[string]string{"PRICES.AMOUNT": "NUMBER(8,3)"}},
 		{"no statements", "postgres", nil, map[string]string{"prices.amount": "numeric(8,3)"}},
+		{"text under a PostgreSQL type of the user's named like Oracle's number, read as no type at all", "postgres",
+			[]string{`ALTER TABLE "prices" ALTER COLUMN "amount" TYPE number;`}, map[string]string{"prices.amount": "text"}},
 		{"a table the plan creates", "postgres", []string{
 			`CREATE TABLE "drafts" ("amount" numeric(8,3));`,
 			`ALTER TABLE "drafts" ALTER COLUMN "amount" TYPE numeric(8,1);`,
