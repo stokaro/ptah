@@ -928,9 +928,10 @@ that has one is reported as a warning and left out of the HCL.
 The comparison pairs triggers by their stored name. A change to the body, the
 events, the timing, the level, the condition or the aliases replaces the
 trigger with `CREATE OR REPLACE TRIGGER`, so the table is never without it.
-The aliases are compared as Oracle stores them: a bare alias in upper case and
-a quoted one as written, so `NEW AS n` and `NEW AS N` are one alias and
-`NEW AS "n"` is another.
+The aliases and the columns of an `UPDATE OF` list are compared as Oracle
+stores them: a bare name in upper case and a quoted one as written. So
+`NEW AS n` and `NEW AS N` are one alias and `NEW AS "n"` is another, and
+`UPDATE OF note` names another column than `UPDATE OF "note"`.
 
 A change of the status alone is `ALTER TRIGGER orders_bu ENABLE` or `DISABLE`,
 which keeps the compiled trigger. A schema file may hold that statement after
