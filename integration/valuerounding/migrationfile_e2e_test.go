@@ -29,13 +29,6 @@ const roundingCheck = "-- +ptah check kind=rounded-values "
 const checkRefusal = "the migration converts a column to a type that would change a value the table holds, which " +
 	"the server rounds, cuts or replaces without an error"
 
-// unqualified is how `migrations plan` names a column: it compares the table
-// under the bare name the connection resolves. `migrations generate` keeps
-// the catalog's schema qualifier, as `schema apply` does.
-func unqualified(column string) string {
-	return strings.Replace(column, `of table "public.`, `of table "`, 1)
-}
-
 // generate runs `migrations generate` from target to engine's desired schema
 // into a migration directory of its own, with the extra arguments, and returns
 // the run and the directory.
@@ -104,7 +97,8 @@ func hashed(c *qt.C, dir string) string {
 }
 
 // TestMigrationsPlanRefusesToRoundStoredValuesE2E plans the change over rows with
-// digits the new types have no room for. The plan names each column, exits 2 and
+// digits the new types have no room for. The plan names each column as
+// `migrations generate` does, schema qualifier included, exits 2 and
 // prints no SQL; asked with --allow-value-rounding, it warns of each column and
 // prints the statements.
 func TestMigrationsPlanRefusesToRoundStoredValuesE2E(t *testing.T) {
@@ -120,7 +114,7 @@ func TestMigrationsPlanRefusesToRoundStoredValuesE2E(t *testing.T) {
 			c.Assert(refused.ExitCode, qt.Equals, 2, outcome(refused))
 			c.Assert(refused.Stderr, qt.Contains, refusal)
 			for _, column := range engine.refused {
-				c.Assert(refused.Stderr, qt.Contains, unqualified(column))
+				c.Assert(refused.Stderr, qt.Contains, column)
 			}
 			c.Assert(refused.Stderr, qt.Contains, "or ask for the change with --allow-value-rounding")
 			c.Assert(refused.Stdout, qt.Not(qt.Contains), "=== MIGRATION SQL ===")

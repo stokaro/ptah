@@ -61,7 +61,7 @@ func databaseOf(c *qt.C, databaseURL string) string {
 // otherwise is planned again on every run with nothing to say why. The
 // owner's plan is the control: its probe runs, and it warns about nothing.
 func TestPlanWarnsWhereTheRoleMayNotCreateTheCheckProbeTableE2E(t *testing.T) {
-	const warning = "warning: CHECK t_amount_check on t is compared as written, not in the form the server stores: " +
+	const warning = "warning: CHECK t_amount_check on public.t is compared as written, not in the form the server stores: " +
 		"the probe that spells it does not run, because the role lacks a privilege the probe statement needs: "
 	for _, test := range []struct {
 		name     string
