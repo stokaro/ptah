@@ -574,8 +574,17 @@ func destructiveRefusal(err error) error {
 	if !errors.As(err, &destructive) {
 		return err
 	}
+	return refuseDestructive(generateCheckDestructiveFlag, generateAllowDestructiveFlag, destructive)
+}
+
+// refuseDestructive words the refusal of the destructive statements the
+// command's check flag found: the check flag, the flag that allows them, and
+// the first statement, why it is destructive and how many more there are.
+// migrations generate and migrations plan refuse in these words, so a script
+// that reads one refusal reads the other.
+func refuseDestructive(checkFlag, allowFlag string, destructive *generator.DestructiveStatementsError) error {
 	return fmt.Errorf("the generated migration holds destructive statements, and --%s refuses them; "+
-		"rerun with --%s after review: %s", generateCheckDestructiveFlag, generateAllowDestructiveFlag, destructive.Summary())
+		"rerun with --%s after review: %s", checkFlag, allowFlag, destructive.Summary())
 }
 
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {

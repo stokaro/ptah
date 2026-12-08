@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/routineext/compound"
 )
 
 // kind is what a statement of a MySQL compound statement is, by the word it
@@ -92,8 +93,8 @@ func (p bodyParser) parseStatements() []statement {
 
 		if tok.Type == lexer.TokenIdentifier {
 			keyword := strings.ToUpper(tok.Value)
-			if keyword != "IF" || !p.isScalarIF(i) {
-				trackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
+			if p.opensBlock(i) {
+				compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
 			}
 		}
 
@@ -158,7 +159,7 @@ func (p bodyParser) classifyStatement(startIdx int) kind {
 	case "DECLARE":
 		return p.classifyDeclareStatement(startIdx)
 	case "IF":
-		if p.isScalarIF(startIdx) {
+		if !p.opensBlock(startIdx) {
 			return kindRaw
 		}
 		return kindIf
@@ -238,10 +239,10 @@ func (p bodyParser) outerBlockRange() (beginIdx, endIdx int) {
 			continue
 		}
 		keyword := strings.ToUpper(tok.Value)
-		if keyword == "IF" && p.isScalarIF(i) {
+		if !p.opensBlock(i) {
 			continue
 		}
-		trackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
+		compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
 		if depth == 0 && keyword == "END" {
 			return beginIdx, i
 		}
@@ -254,9 +255,12 @@ func (p bodyParser) isLabelStatement(startIdx int) bool {
 	return nextIdx != -1 && p.tokens[nextIdx].MatchOperatorValue(":")
 }
 
-func (p bodyParser) isScalarIF(idx int) bool {
-	nextIdx := p.nextSignificant(idx + 1)
-	return scalarIFAt(p.tokens, nextIdx)
+// opensBlock reports whether the word at idx opens a block an END closes,
+// which an IF or a REPEAT does not as a function call or an IF EXISTS guard;
+// see [compound.OpensBlock].
+func (p bodyParser) opensBlock(idx int) bool {
+	tok := p.tokens[idx]
+	return compound.OpensBlock(strings.ToUpper(tok.Value), p.input[tok.End:], dialectlexer.Options(platform.MySQL))
 }
 
 func (p bodyParser) nextSignificant(startIdx int) int {
@@ -281,37 +285,6 @@ func tokenize(sql string) []lexer.Token {
 	}
 }
 
-// scalarIFAt reports whether the IF before the token at openParenIdx is the
-// IF() function rather than an IF statement: a parenthesis follows, and no
-// THEN follows its closing one.
-func scalarIFAt(tokens []lexer.Token, openParenIdx int) bool {
-	if openParenIdx == -1 || openParenIdx >= len(tokens) || !tokens[openParenIdx].MatchOperatorValue("(") {
-		return false
-	}
-	closeParenIdx := matchingParen(tokens, openParenIdx)
-	if closeParenIdx == -1 {
-		return true
-	}
-	nextIdx := nextToken(tokens, closeParenIdx+1)
-	return nextIdx == -1 || !tokens[nextIdx].MatchIdentifierValue("THEN")
-}
-
-func matchingParen(tokens []lexer.Token, openParenIdx int) int {
-	depth := 0
-	for i := openParenIdx; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
 // nextToken returns the index of the first token from startIdx on that is
 // neither whitespace, a comment nor the end of the body, or -1.
 func nextToken(tokens []lexer.Token, startIdx int) int {
@@ -332,38 +305,4 @@ func fragment(input string, start, end int) string {
 		return ""
 	}
 	return input[start:end]
-}
-
-// trackKeyword follows the nesting a keyword opens or closes: BEGIN, IF,
-// LOOP, REPEAT and WHILE open a block and END closes one, CASE opens a CASE,
-// and the keyword after END that names what it closes is not an opener.
-func trackKeyword(keyword string, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	if *pendingEndTrailer {
-		*pendingEndTrailer = false
-		if isEndTrailer(keyword) {
-			return
-		}
-	}
-	switch keyword {
-	case "BEGIN", "IF", "LOOP", "REPEAT", "WHILE":
-		(*blockDepth)++
-	case "CASE":
-		(*caseDepth)++
-	case "END":
-		if *caseDepth > 0 {
-			(*caseDepth)--
-		} else if *blockDepth > 0 {
-			(*blockDepth)--
-		}
-		*pendingEndTrailer = true
-	}
-}
-
-func isEndTrailer(keyword string) bool {
-	switch keyword {
-	case "CASE", "IF", "LOOP", "REPEAT", "WHILE":
-		return true
-	default:
-		return false
-	}
 }

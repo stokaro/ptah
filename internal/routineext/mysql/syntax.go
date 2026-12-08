@@ -211,12 +211,8 @@ func (p mysqlRoutineParser) opensFlowControl(idx int) bool {
 		next := p.nextSignificant(colonIdx + 1)
 		return next != -1 && slices.ContainsFunc([]string{"LOOP", "WHILE", "REPEAT"}, p.tokens[next].MatchIdentifierValue)
 	}
-	switch {
-	case p.tokens[idx].MatchIdentifierValue("IF"):
-		return !p.isScalarIF(idx)
-	default:
-		return slices.ContainsFunc([]string{"CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue)
-	}
+	return slices.ContainsFunc([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue) &&
+		p.opensBlock(idx)
 }
 
 // afterCharacteristics returns the index of the first significant token from
@@ -442,7 +438,7 @@ func (p mysqlRoutineParser) collectCompoundBodySQL(beginIdx int) (string, error)
 		}
 
 		keyword := strings.ToUpper(tok.Value)
-		if keyword == "IF" && p.isScalarIF(i) {
+		if !p.opensBlock(i) {
 			continue
 		}
 		compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
@@ -472,39 +468,12 @@ func (p mysqlRoutineParser) statementEndFrom(startIdx int) int {
 	return len(p.input)
 }
 
-func (p mysqlRoutineParser) isScalarIF(idx int) bool {
-	nextIdx := p.nextSignificant(idx + 1)
-	return isScalarMySQLRoutineIF(p.tokens, nextIdx)
-}
-
-func isScalarMySQLRoutineIF(tokens []lexer.Token, openParenIdx int) bool {
-	if openParenIdx == -1 || openParenIdx >= len(tokens) || !tokens[openParenIdx].MatchOperatorValue("(") {
-		return false
-	}
-
-	closeParenIdx := matchingMySQLRoutineParen(tokens, openParenIdx)
-	if closeParenIdx == -1 {
-		return true
-	}
-
-	nextIdx := nextSignificantMySQLRoutineToken(tokens, closeParenIdx+1)
-	return nextIdx == -1 || !tokens[nextIdx].MatchIdentifierValue("THEN")
-}
-
-func matchingMySQLRoutineParen(tokens []lexer.Token, openParenIdx int) int {
-	depth := 0
-	for i := openParenIdx; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+// opensBlock reports whether the word at idx opens a block an END closes,
+// which an IF or a REPEAT does not as a function call or an IF EXISTS guard;
+// see [compound.OpensBlock].
+func (p mysqlRoutineParser) opensBlock(idx int) bool {
+	tok := p.tokens[idx]
+	return compound.OpensBlock(strings.ToUpper(tok.Value), p.input[tok.End:], dialectlexer.Options(p.dialect))
 }
 
 func (p mysqlRoutineParser) findFirstIdentifier(value string) int {
@@ -627,8 +596,7 @@ func Collect(p routineext.Cursor, statementStart int) (string, error) {
 
 func trackCurrent(p routineext.Cursor, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
 	keyword := strings.ToUpper(p.Current().Value)
-	if keyword == "IF" && compound.ScalarIF(p.Input()[p.Current().End:], p.FamilyOptions()) {
-		// MySQL scalar IF(...) calls are not compound IF ... END IF blocks.
+	if !compound.OpensBlock(keyword, p.Input()[p.Current().End:], p.FamilyOptions()) {
 		return
 	}
 	compound.TrackKeyword(keyword, blockDepth, caseDepth, pendingEndTrailer)

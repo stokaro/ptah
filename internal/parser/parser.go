@@ -1858,8 +1858,7 @@ func (p *Parser) collectFunctionBeginBody() (string, bool, error) {
 
 func (p *Parser) trackCurrentRoutineCompoundKeyword(blockDepth, caseDepth *int, pendingEndTrailer *bool) {
 	keyword := strings.ToUpper(p.current.Value)
-	if keyword == "IF" && compound.ScalarIF(p.input[p.current.End:], lexerOptions(p.dialect)) {
-		// MySQL scalar IF(...) calls are not compound IF ... END IF blocks.
+	if !compound.OpensBlock(keyword, p.input[p.current.End:], lexerOptions(p.dialect)) {
 		return
 	}
 	compound.TrackKeyword(keyword, blockDepth, caseDepth, pendingEndTrailer)

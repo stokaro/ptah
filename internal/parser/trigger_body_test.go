@@ -120,6 +120,79 @@ func TestParseCreateTrigger_CompoundBody_HappyPath(t *testing.T) {
 	}
 }
 
+// compoundStatementBodies are MySQL trigger bodies that are each one compound
+// statement written without BEGIN, the shapes MySQL 26.10 and MariaDB 12.3
+// store as written.
+var compoundStatementBodies = []string{
+	"IF NEW.a > 1 THEN\n  IF NEW.a > 5 THEN SET NEW.note = 'big'; END IF;\nELSE\n  SET NEW.note = IF(NEW.a = 1, 'one', REPEAT('o', 2));\nEND IF",
+	"CASE NEW.a WHEN 1 THEN SET NEW.note = CASE WHEN NEW.id > 1 THEN 'x' ELSE 'y' END; ELSE BEGIN SET NEW.note = 'z'; END; END CASE",
+	"counter: LOOP SET NEW.a = NEW.a + 1; IF NEW.a > 3 THEN LEAVE counter; END IF; END LOOP counter",
+	"WHILE NEW.a < 3 DO SET NEW.a = NEW.a + 1; END WHILE",
+	"steps: REPEAT SET NEW.a = NEW.a + 1; UNTIL NEW.a > 3 END REPEAT steps",
+}
+
+// TestParseCreateTrigger_CompoundStatementBody_HappyPath reads a MySQL-family
+// trigger body that is one compound statement without BEGIN to the END that
+// closes it, and the statement after the trigger as one of its own. A FOLLOWS
+// clause stands between the header and such a body. Reading the body as one
+// plain statement would end it at its first semicolon and refuse the ELSE,
+// END or UNTIL after it (stokaro/ptah#7253).
+func TestParseCreateTrigger_CompoundStatementBody_HappyPath(t *testing.T) {
+	const next = "\nCREATE TRIGGER tr2 AFTER INSERT ON t FOR EACH ROW SET @n = 1;"
+	tests := []struct {
+		name    string
+		dialect string
+		sql     string
+		want    []string
+	}{
+		{
+			name:    "an IF on MySQL",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW " + compoundStatementBodies[0] + ";" + next,
+			want:    []string{compoundStatementBodies[0], "SET @n = 1"},
+		},
+		{
+			name:    "a CASE on MariaDB",
+			dialect: "mariadb",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW " + compoundStatementBodies[1] + ";" + next,
+			want:    []string{compoundStatementBodies[1], "SET @n = 1"},
+		},
+		{
+			name:    "a labeled LOOP with no dialect",
+			dialect: "",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW " + compoundStatementBodies[2] + ";" + next,
+			want:    []string{compoundStatementBodies[2], "SET @n = 1"},
+		},
+		{
+			name:    "a WHILE after FOLLOWS",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW FOLLOWS other " + compoundStatementBodies[3] + ";" + next,
+			want:    []string{compoundStatementBodies[3], "SET @n = 1"},
+		},
+		{
+			name:    "a labeled REPEAT after a quoted PRECEDES name",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW PRECEDES `other` " + compoundStatementBodies[4] + ";" + next,
+			want:    []string{compoundStatementBodies[4], "SET @n = 1"},
+		},
+		{
+			name:    "an IF ending at the end of the input",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW " + compoundStatementBodies[0],
+			want:    []string{compoundStatementBodies[0]},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			bodies := triggerBodies(c, tt.dialect, tt.sql)
+
+			c.Assert(bodies, qt.DeepEquals, tt.want)
+		})
+	}
+}
+
 // TestParseCreateTrigger_CompoundBody_FailurePath refuses a block the input
 // ends inside, where an END IF is the last word: it closes no block.
 func TestParseCreateTrigger_CompoundBody_FailurePath(t *testing.T) {
@@ -139,6 +212,18 @@ func TestParseCreateTrigger_CompoundBody_FailurePath(t *testing.T) {
 			name:    "an input ending inside a nested block",
 			dialect: "mysql",
 			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN inner_block: BEGIN SET NEW.a = 1; END inner_block;",
+			wantErr: `(?s).*unterminated trigger body.*`,
+		},
+		{
+			name:    "an input ending inside an IF body",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW IF NEW.a > 1 THEN IF NEW.a > 5 THEN SET NEW.a = 5; END IF;",
+			wantErr: `(?s).*unterminated trigger body.*`,
+		},
+		{
+			name:    "an input ending inside a WHILE condition",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW WHILE NEW.a < 3",
 			wantErr: `(?s).*unterminated trigger body.*`,
 		},
 		{

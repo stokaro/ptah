@@ -442,7 +442,7 @@ func narrowingReachesEveryReader(c *qt.C, address, declaration string) {
 	c.Assert(report.Stdout, qt.Contains, narrowsReasonPrefix)
 	refused := ptah(planFlags("--check-destructive")...)
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(refused.Stderr, qt.Contains, "destructive migration statements require --allow-destructive")
+	c.Assert(refused.Stderr, qt.Contains, checkDestructiveRefusal)
 	c.Assert(ptah(planFlags("--check-destructive", "--allow-destructive")...).ExitCode, qt.Equals, 0)
 	generated := ptah("migrations", "generate", "--db-url", address, "--schema-file", narrow, "--migrations-dir", c.TempDir(), "--check-destructive")
 	c.Assert(generated.ExitCode, qt.Not(qt.Equals), 0)

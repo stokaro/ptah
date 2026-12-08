@@ -101,6 +101,13 @@ type State struct {
 	// yql is the YQL position, which shares nothing with the routine bodies
 	// above.
 	yql yqlBodies
+	// trigger follows a CREATE TRIGGER's header in a grammar whose bodies
+	// BEGIN opens, to the first word of the body.
+	trigger triggerHeader
+	// compoundStatement records a trigger body that is one compound statement
+	// written without BEGIN, which statement follows to its closing END.
+	compoundStatement bool
+	statement         statementBody
 }
 
 // yqlBodies tracks the YQL constructs whose body holds statements:
@@ -199,6 +206,7 @@ func AtTriggerBody(dialect string) State {
 	state.createPrefix = createPrefixCreateObjectBeforeBody
 	state.createObject = "TRIGGER"
 	state.begun = true
+	state.trigger.stage = triggerBody
 	return state
 }
 
@@ -241,6 +249,10 @@ func (s *State) Word(value string) {
 	}
 	if s.plsqlBody {
 		s.blocks.word(value)
+		return
+	}
+	if s.compoundStatement {
+		s.statement.word(value)
 		return
 	}
 
@@ -327,7 +339,19 @@ func (s *State) Symbol(value string) {
 		s.blocks.symbol(value)
 	case s.plsql() && (s.createPrefix == createPrefixCreateObject || s.createPrefix == createPrefixCreateObjectBeforeBody):
 		s.headerParens = parenDepth(s.headerParens, value)
+	case s.compoundStatement:
+		s.statement.symbol(value)
+	case s.readsTriggerHeader():
+		s.trigger.symbol(value)
 	}
+}
+
+// readsTriggerHeader reports whether the state stands in the header of a
+// CREATE TRIGGER whose body may be one compound statement without BEGIN: a
+// grammar with no body opener of its own, before any body opened.
+func (s State) readsTriggerHeader() bool {
+	return !s.inCompoundCreate && s.createPrefix == createPrefixCreateObjectBeforeBody &&
+		s.createObject == "TRIGGER" && !s.transactSQL() && !s.plsql()
 }
 
 // parenDepth is the depth of parentheses after value, read at depth.
@@ -421,6 +445,13 @@ func (s *State) observeBeforeBody(value string) {
 	}
 	if s.plsql() {
 		s.observePLSQLBeforeBody(value)
+		return
+	}
+	if s.readsTriggerHeader() && s.trigger.word(value) {
+		s.inCompoundCreate = true
+		s.compoundStatement = true
+		s.statement = statementBody{start: true}
+		s.statement.word(value)
 		return
 	}
 	if value == "BEGIN" {
@@ -1087,7 +1118,18 @@ func (s State) InsideBody() bool {
 	if !s.inCompoundCreate || s.plsqlBody {
 		return false
 	}
+	if s.compoundStatement {
+		return !s.statement.closed
+	}
 	return !s.pendingEndKeyword || s.compoundDepth > 1
+}
+
+// BodyOpened reports that the statement read so far has opened a compound
+// body: a BEGIN ... END block, a PL/SQL unit's body, or a trigger body that is
+// one compound statement. It stays true after the body's closing END, up to
+// the semicolon that ends the statement.
+func (s State) BodyOpened() bool {
+	return s.inCompoundCreate
 }
 
 // TerminatorBelongsToStatement reports that the semicolon just declined by
@@ -1124,6 +1166,13 @@ func (s *State) KeepSemicolonInsideStatement() bool {
 		}
 		s.inCompoundCreate = false
 		s.terminatorBelongsToStatement = true
+		return false
+	}
+	if s.compoundStatement {
+		if s.statement.semicolon() {
+			return true
+		}
+		s.inCompoundCreate = false
 		return false
 	}
 	if s.blocksClosed {
