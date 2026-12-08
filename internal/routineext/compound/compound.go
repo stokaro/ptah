@@ -285,8 +285,8 @@ func (b *Blocks) top() construct {
 // takesOperand reports whether value is a reserved word that an operand
 // follows: the words of a CASE expression and of an UNTIL condition, the word
 // operators of a condition, and the SELECT of a subquery. None of them ends an
-// operand, so the closing
-// END of a CASE expression never follows one, and an END there is a column.
+// operand, so the closing END of a CASE expression never follows one, and an
+// END there is a column.
 // MySQL 8.4 and MariaDB 11.8 create `CASE end WHEN NULL THEN 1 ELSE end END`
 // and `CASE WHEN a = 1 AND end IS NULL THEN 1 END` whole.
 func takesOperand(value string) bool {
