@@ -471,7 +471,10 @@ engine that converts it, so every non-NULL value counts. An integer declared as 
 of fewer values or of the other sign is stored as another value on ClickHouse, which
 wraps it: `300` under `Int8` reads `44`, and `-5` under `UInt64` reads
 `18446744073709551611`. SQL Server stores every number other than `0` under `bit` as
-`1`. The other engines refuse an integer out of range with an error.
+`1`. The other engines refuse an integer out of range with an error. ClickHouse wraps a
+`Date32` or a `DateTime64` declared as `Date` or `DateTime` the same way: `1950-01-01`
+under `Date` reads `2129-06-07`. MySQL and SQL Server refuse a date their narrower types
+cannot hold.
 
 A time or an interval declared as a number is stored as a number of the engine's own
 reckoning, and what the number has no room for is rounded or cut. MySQL and MariaDB

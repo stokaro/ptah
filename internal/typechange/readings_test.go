@@ -18,6 +18,15 @@ var ydbReadings = map[string]string{
 	"utf8": "text", "string": "bytea", "real": "float", "bignum": "numeric", "cash": "decimal(19,4)",
 }
 
+// ydbWideReadings adds the readings of YDB's 64-bit times and its intervals,
+// as the provider states them: a Datetime64 keeps whole seconds and a
+// Timestamp64 six digits over the range of a DateTime64, and an Interval keeps
+// five digits of days where an Interval64 keeps nine.
+var ydbWideReadings = map[string]string{
+	"datetime": "timestamp(0)", "timestamp": "timestamp(6)", "datetime64": "datetime64(0)", "timestamp64": "datetime64(6)",
+	"interval": "interval day(5) to second(6)", "interval64": "interval day(9) to second(6)",
+}
+
 var (
 	// readEngine is a provider's engine whose provider states ydbReadings, and
 	// unreadEngine the same engine without them.
@@ -161,4 +170,75 @@ func TestEngineReadings_Widens(t *testing.T) {
 	c.Assert(unreadEngine.Widens("Cash", "decimal(20,4)"), qt.IsFalse)
 	c.Assert(stated.Same("Cash", "numeric(19,4)"), qt.IsTrue)
 	c.Assert(postgresEngine.Same("Cash", "numeric(19,4)"), qt.IsFalse)
+}
+
+// TestEngineLoses_WideRangeUnderANarrowerOne reads a wide date, datetime or
+// interval under a narrower one as a change that stores a value outside the new
+// range as another value: YDB reads 1950-01-01 as NULL under Datetime, Timestamp
+// or Date, and an Interval64 of 50000 days as NULL under Interval, and
+// ClickHouse stores a Date32 of 1950-01-01 as 2129-06-07 under Date. A change
+// that also drops the fraction of a second is read as that.
+func TestEngineLoses_WideRangeUnderANarrowerOne(t *testing.T) {
+	wideEngine := typechange.Engine{Undescribed: true, Readings: ydbWideReadings}
+	tests := []struct {
+		name           string
+		engine         typechange.Engine
+		held, declared string
+		want           typechange.Loss
+	}{
+		{"a YDB Datetime64 under Datetime", wideEngine, "Datetime64", "Datetime", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a YDB Timestamp64 under Timestamp", wideEngine, "Timestamp64", "Timestamp", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a YDB Date32 under Date", wideEngine, "Date32", "Date", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a YDB Date32 under Datetime", wideEngine, "Date32", "Datetime", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a YDB Interval64 under Interval", wideEngine, "Interval64", "Interval", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a YDB Timestamp64 under Datetime, which drops the fraction", wideEngine, "Timestamp64", "Datetime",
+			typechange.Loss{Temporal: true, Kind: typechange.LossFraction}},
+		{"a ClickHouse Date32 under Date", clickHouseEngine, "Date32", "Date", typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a ClickHouse DateTime64(0) under DateTime", clickHouseEngine, "DateTime64(0, 'UTC')", "DateTime('UTC')",
+			typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a ClickHouse Nullable(Date32) under a Nullable(Date)", clickHouseEngine, "Nullable(Date32)", "Nullable(Date)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossRange}},
+		{"a ClickHouse array of Date32 under an array of Date", clickHouseEngine, "Array(Date32)", "Array(Date)",
+			typechange.Loss{Temporal: true, Kind: typechange.LossRange, Array: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses := test.engine.Loses(test.held, test.declared)
+
+			c.Assert(loses, qt.IsTrue)
+			c.Assert(loss, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestEngineLoses_RangeANarrowerTypeHolds reads no loss in a date, datetime or
+// interval under one whose range holds it, nor in a narrower range on an
+// engine that refuses a value outside it with an error: MySQL's TIMESTAMP and
+// SQL Server's datetime refuse a DATETIME or a datetime2 they cannot hold.
+func TestEngineLoses_RangeANarrowerTypeHolds(t *testing.T) {
+	wideEngine := typechange.Engine{Undescribed: true, Readings: ydbWideReadings}
+	tests := []struct {
+		name           string
+		engine         typechange.Engine
+		held, declared string
+	}{
+		{"a YDB Datetime under Datetime64", wideEngine, "Datetime", "Datetime64"},
+		{"a YDB Date under Date32", wideEngine, "Date", "Date32"},
+		{"a YDB Interval under Interval64", wideEngine, "Interval", "Interval64"},
+		{"a ClickHouse Date32 under DateTime64", clickHouseEngine, "Date32", "DateTime64(0)"},
+		{"a MySQL DATETIME under TIMESTAMP", mysqlEngine, "datetime", "TIMESTAMP"},
+		{"a SQL Server datetime2(0) under datetime", sqlServerEngine, "datetime2(0)", "datetime"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses := test.engine.Loses(test.held, test.declared)
+
+			c.Assert(loses, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
 }

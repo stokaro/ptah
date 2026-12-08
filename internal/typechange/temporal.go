@@ -72,6 +72,35 @@ var temporalRangeRank = map[string]int{
 	"date": 1, "date32": 2,
 }
 
+// wideRanges are the temporal names whose values span a wider range than the
+// other names of their family: ClickHouse's DateTime64 and Date32, and YDB's
+// Datetime64, Timestamp64 and Date32 as its readings spell them. A server
+// converts such a value to a narrower type without an error.
+var wideRanges = map[string]bool{"datetime64": true, "date32": true}
+
+// narrowsRange reports a wide date or datetime ([wideRanges]) under a date or a
+// datetime of a narrower range, and an interval under one whose leading field
+// declares fewer digits. Measured on ClickHouse 26.11, MODIFY COLUMN stores a
+// Date32 of 1950-01-01 as 2129-06-07 under Date, and a DateTime64(0) of
+// 1950-01-01 10:00:00 as 2086-02-06 16:28:16 under DateTime, without an error.
+// Measured on YDB 26.2.1.14, CAST reads a Datetime64, a Timestamp64 or a Date32
+// of 1950-01-01 as NULL under Datetime, Timestamp or Date, and an Interval64 of
+// 50000 days as NULL under Interval, which ends at 49672 days. Other engines
+// refuse a value outside the new range with an error.
+func narrowsRange(oldType, newType string) bool {
+	old, oldOK := parseTemporal(oldType)
+	updated, newOK := parseTemporal(newType)
+	if !oldOK || !newOK || old.array || updated.array {
+		return false
+	}
+	if old.family == familyInterval {
+		return updated.family == familyInterval && old.leading != undeclared && updated.leading != undeclared &&
+			updated.leading < old.leading
+	}
+	return wideRanges[old.name] && !wideRanges[updated.name] &&
+		(updated.family == familyDateTime || updated.family == familyDate)
+}
+
 // parseTemporal reads raw as a temporal type. Nullable, LowCardinality and Array are
 // looked inside, since they change what a column admits and not the values it holds.
 func parseTemporal(raw string) (temporalType, bool) {

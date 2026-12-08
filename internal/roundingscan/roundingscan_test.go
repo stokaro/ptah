@@ -449,6 +449,7 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"ClickHouse an element of a tuple", "clickhouse", roundingscan.Change{Table: "prices", Column: "pair", HeldType: "Tuple(Decimal(8, 3), String)", DeclaredType: "Tuple(Decimal(8, 1), String)"}},
 		{"MySQL a time under a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true}},
 		{"ClickHouse a time under a number", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime", DeclaredType: "Float32", Temporal: true}},
+		{"ClickHouse a wide date under a narrower one", "clickhouse", roundingscan.Change{Table: "prices", Column: "d", HeldType: "Date32", DeclaredType: "Date", Temporal: true}},
 		{"MySQL a number under a time", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "double", DeclaredType: "DATETIME", Temporal: true}},
 		{"SQL Server a number under datetime", "sqlserver", roundingscan.Change{Table: "prices", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true}},
 		{"MySQL text under a number, unread", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT", Unread: true}},
@@ -721,6 +722,9 @@ func TestAssertion_HappyPath(t *testing.T) {
 		{"ClickHouse a number under a time", "clickhouse",
 			roundingscan.Change{Table: "events", Column: "at", HeldType: "Float64", DeclaredType: "DateTime", Temporal: true},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `events` WHERE `at` != CAST(CAST(assumeNotNull(`at`) AS DateTime) AS Float64)) THEN 0 ELSE 1 END"},
+		{"ClickHouse a wide date under a narrower one", "clickhouse",
+			roundingscan.Change{Table: "events", Column: "d", HeldType: "Date32", DeclaredType: "Date", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `events` WHERE `d` != CAST(CAST(assumeNotNull(`d`) AS Date) AS Date32)) THEN 0 ELSE 1 END"},
 		{"SQL Server a number under datetime", "sqlserver",
 			roundingscan.Change{Table: "dbo.events", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[events] WHERE CAST([at] AS float) <> CAST(CAST([at] AS datetime) AS float)) " +

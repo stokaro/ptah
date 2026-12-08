@@ -110,9 +110,10 @@ const (
 	// LossRange is a value outside the range of the new type, which the
 	// server stores as another value: an integer under a fixed-width integer
 	// of fewer values or of the other sign ([Engine.Narrows]), which
-	// ClickHouse wraps, and a number under a boolean BIT
+	// ClickHouse wraps, a number under a boolean BIT
 	// ([Engine.BitStoresBoolean]), which stores every value other than 0 as
-	// 1.
+	// 1, and a wide date, datetime or interval under a narrower one, which
+	// ClickHouse wraps and YDB reads as NULL ([narrowsRange]).
 	LossRange
 	// LossDate is a timestamp, a datetime or a date under a time of day, which
 	// removes the date from every value.
@@ -392,6 +393,9 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	}
 	if dropsDate(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossDate}, true
+	}
+	if narrowsRange(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossRange}, true
 	}
 	if e.timeAsNumber(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeAsNumber}, true
