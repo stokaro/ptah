@@ -23,7 +23,14 @@ import (
 // trigger states, which the model does not hold.
 //
 // TRIGGER_BODY is a LONG, so it is selected bare and last: NVL over it answers
-// ORA-00932, as over DATA_DEFAULT in columnQuery.
+// ORA-00932, as over DATA_DEFAULT in columnQuery. The driver reads it whole: a
+// 47 KB body reads back as written on Oracle 21.3 and 23.26.4.
+//
+// WHEN_CLAUSE and DESCRIPTION are VARCHAR2(4000), and each holds the whole
+// value. Measured on 21.3 and 23.26.4, CREATE TRIGGER refuses a WHEN condition
+// longer than 4000 bytes with ORA-04096 and a header whose description would
+// be longer with ORA-04086, both counted in bytes, so no trigger has a value
+// these columns cut. A value of exactly 4000 bytes is complete.
 const triggerQuery = `
 SELECT t.trigger_name, t.trigger_type, t.triggering_event, t.base_object_type,
        NVL(t.table_owner, ' '), NVL(t.table_name, ' '), t.referencing_names, t.when_clause,
