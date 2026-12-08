@@ -2,8 +2,6 @@
 
 <h1 align="center">Ptah</h1>
 
-<p align="center">Pronounced <strong>puh-TAH</strong> (/pəˈtɑː/).</p>
-
 <p align="center">Open-source database change management for schemas and persistent inference state.</p>
 
 <p align="center"><strong>English</strong> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a></p>
@@ -49,7 +47,7 @@ schemas, it compares a desired schema with a live database and either writes
 versioned migrations or applies an approved plan directly. For inference state,
 it builds a candidate generation beside the active one, calls an external
 embedding endpoint, verifies the result, and switches consumers with a rollback
-path.
+path. Ptah is pronounced **puh-TAH** (/pəˈtɑː/).
 
 The command-line interface runs without a Go toolchain, and the same planning
 components are available as Go packages.
