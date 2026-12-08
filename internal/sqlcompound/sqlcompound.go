@@ -104,6 +104,9 @@ type State struct {
 	// trigger follows a CREATE TRIGGER's header in a grammar whose bodies
 	// BEGIN opens, to the first word of the body.
 	trigger triggerHeader
+	// definer records a DEFINER clause after CREATE, whose account words come
+	// before the object kind; see [State.observeCreateModifier].
+	definer bool
 	// compoundStatement records a trigger body that is one compound statement
 	// written without BEGIN, which statement follows to its closing END.
 	compoundStatement bool
@@ -416,7 +419,22 @@ func (s *State) observeCreateModifier(value string) {
 		s.createObject = value
 		return
 	}
-	if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
+	if value == "DEFINER" {
+		s.definer = true
+		return
+	}
+	// MySQL's DEFINER = account names a user and a host, `root`@`localhost`,
+	// and a scanner that feeds quoted names gives each as a word. Every word
+	// after DEFINER belongs to that clause until a compound object kind ends
+	// it. Read as the object kind, the user's name ends the compound CREATE,
+	// and the body is cut at its first semicolon (stokaro/ptah#7263). A view
+	// or an event after the clause holds no body this tracker opens, and its
+	// words open nothing here either: FUNCTION, PROCEDURE and TRIGGER are
+	// reserved, so none of them names a column.
+	if s.definer {
+		return
+	}
+	if value == "OR" || value == "ALTER" || value == "REPLACE" {
 		return
 	}
 	// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
