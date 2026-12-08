@@ -30,6 +30,14 @@ cd "$repo_root"
 installer="$repo_root/docs/site/public/install.sh"
 gate="$repo_root/scripts/check-install-script.sh"
 
+# shellcheck source=scripts/lib/bounded-run.sh
+source "$repo_root/scripts/lib/bounded-run.sh"
+
+# A whole gate run takes under ten seconds with one shell. The gate bounds each
+# installer run itself, so a run of the gate still going after this long is
+# the gate hanging, which is a failure of its own and not a refusal.
+gate_limit=300
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/ptah-install-selftest.XXXXXX")"
 trap 'rm -rf "$work"' EXIT INT TERM
 
@@ -57,8 +65,23 @@ run_mutation() {
 
 	local status=0
 	PTAH_INSTALL_SCRIPT="$copy" PTAH_INSTALL_TEST_SHELLS=/bin/sh \
-		bash "$gate" >"$work/gate.log" 2>&1 || status=$?
+		bounded_run "$gate_limit" bash "$gate" >"$work/gate.log" 2>&1 || status=$?
 
+	if [ "$status" -eq 124 ]; then
+		echo "check-install-script-selftest: the gate did not finish within $gate_limit seconds with $description" >&2
+		sed 's/^/    | /' "$work/gate.log" >&2
+		failures=$((failures + 1))
+		return
+	fi
+	# A refusal that came from a hung installer run says nothing about the
+	# assertion this mutation exists to exercise, so it is not counted as one.
+	if grep -q "the installer did not finish within" "$work/gate.log"; then
+		echo "check-install-script-selftest: an installer run hung with $description;" >&2
+		echo "  the gate refused it for that reason, not for the property under test" >&2
+		sed 's/^/    | /' "$work/gate.log" >&2
+		failures=$((failures + 1))
+		return
+	fi
 	if [ "$status" -eq 0 ]; then
 		echo "check-install-script-selftest: the gate PASSED with $description" >&2
 		sed 's/^/    | /' "$work/gate.log" >&2
@@ -69,7 +92,7 @@ run_mutation() {
 }
 
 echo "check-install-script-selftest: the gate must accept the installer as it stands"
-if ! PTAH_INSTALL_TEST_SHELLS=/bin/sh bash "$gate" >"$work/control.log" 2>&1; then
+if ! PTAH_INSTALL_TEST_SHELLS=/bin/sh bounded_run "$gate_limit" bash "$gate" >"$work/control.log" 2>&1; then
 	echo "check-install-script-selftest: the gate fails on the UNMODIFIED installer;" >&2
 	echo "  the mutations below would prove nothing" >&2
 	sed 's/^/    | /' "$work/control.log" >&2
