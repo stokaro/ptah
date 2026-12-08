@@ -117,6 +117,12 @@ sboms:
 #   cosign verify-blob --bundle <artifact>.sigstore.json <artifact> \
 #     --certificate-identity https://github.com/stokaro/ptah/.github/workflows/release.yml@refs/tags/<tag> \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+#
+# The signers run in parallel and read the signing config and the trusted
+# root from files the release job fetched once, so none of them writes the
+# TUF cache; release.yml's "Fetch the Sigstore signing config and trusted
+# root" step says why both files are needed. A run without the two variables
+# stops at the template rather than signing through TUF.
 signs:
   - id: checksums
     cmd: cosign
@@ -124,6 +130,8 @@ signs:
     args:
       - sign-blob
       - "--yes"
+      - "--signing-config={{ .Env.RELEASE_SIGNING_CONFIG }}"
+      - "--trusted-root={{ .Env.RELEASE_TRUSTED_ROOT }}"
       - "--bundle=${signature}"
       - "${artifact}"
     artifacts: checksum
@@ -134,6 +142,8 @@ signs:
     args:
       - sign-blob
       - "--yes"
+      - "--signing-config={{ .Env.RELEASE_SIGNING_CONFIG }}"
+      - "--trusted-root={{ .Env.RELEASE_TRUSTED_ROOT }}"
       - "--bundle=${signature}"
       - "${artifact}"
     artifacts: sbom

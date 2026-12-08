@@ -297,6 +297,39 @@ jobs:
 
       - uses: sigstore/cosign-installer@v4.1.4
 
+      # GoReleaser runs the `signs:` entries in parallel, one `cosign
+      # sign-blob` per checksum file and SBOM. Each cosign reads its signing
+      # config and trusted root from the Sigstore TUF repository and writes
+      # what it fetched to the TUF cache, so on a fresh runner the processes
+      # write the same files at once, and one can fail after the whole build
+      # with `tuf refresh failed: failed to persist metadata` (release run
+      # 48022890149, stokaro/ptah#7234).
+      #
+      # `cosign initialize` alone does not stop the writes. Measured with
+      # cosign v3.1.5, the version cosign-installer v4.1.4 installs, on an
+      # empty cache: after `initialize`, each of eight parallel `sign-blob`
+      # processes refreshed the metadata again and rewrote root.json and the
+      # cache's lastTimestamp file. Given --signing-config alone they still
+      # fetched the trusted root through TUF. Given --signing-config and
+      # --trusted-root they wrote nothing to the cache.
+      #
+      # So the TUF client runs once, here, and every signer reads the two
+      # targets it verified as files: .goreleaser.yaml passes them with
+      # --signing-config and --trusted-root, from the two variables this
+      # step exports. When Sigstore is unreachable, this step fails in
+      # seconds rather than after the build.
+      - name: Fetch the Sigstore signing config and trusted root
+        run: |
+          set -euo pipefail
+          export TUF_ROOT="${RUNNER_TEMP}/sigstore-tuf"
+          cosign initialize
+          targets="${TUF_ROOT}/tuf-repo-cdn.sigstore.dev/targets"
+          mkdir -p "${RUNNER_TEMP}/sigstore"
+          cp "${targets}/signing_config.v0.2.json" "${RUNNER_TEMP}/sigstore/signing-config.json"
+          cp "${targets}/trusted_root.json" "${RUNNER_TEMP}/sigstore/trusted-root.json"
+          echo "RELEASE_SIGNING_CONFIG=${RUNNER_TEMP}/sigstore/signing-config.json" >>"${GITHUB_ENV}"
+          echo "RELEASE_TRUSTED_ROOT=${RUNNER_TEMP}/sigstore/trusted-root.json" >>"${GITHUB_ENV}"
+
       - uses: anchore/sbom-action/download-syft@v0.24.4
 
       # GoReleaser writes the changelog from the tag `git describe` finds
