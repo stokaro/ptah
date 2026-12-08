@@ -37,8 +37,9 @@ const (
 // word, from the first word of a body. Its zero value is not ready: start
 // from [NewBlocks].
 //
-// An IF, a REPEAT, a CASE statement and a MariaDB FOR open a block only where
-// a statement starts, which a word's position decides without reading ahead:
+// A BEGIN, an IF, a REPEAT, a CASE statement and a MariaDB FOR open a block
+// only where a statement starts, which a word's position decides without
+// reading ahead:
 // at the body's first word, after a semicolon, after BEGIN, LOOP, REPEAT and
 // the DO of a WHILE or a FOR, after a label's colon, after a THEN or an ELSE
 // outside a CASE expression, and at the statement of a DECLARE ... HANDLER.
@@ -49,8 +50,12 @@ const (
 // parenthesis read `IF (a) OR (b) THEN` as the function, and the routine's
 // END IF closed a block that was not open (stokaro/ptah#7262).
 //
-// Every END closes the innermost open construct. The IF, CASE, LOOP, WHILE,
-// REPEAT or FOR after it names what it closed and opens nothing.
+// An END closes the innermost open construct where a statement starts, inside
+// a CASE expression, and after the UNTIL of a REPEAT. The IF, CASE, LOOP,
+// WHILE, REPEAT or FOR after it names what it closed and opens nothing. BEGIN
+// and END are not reserved in MySQL or MariaDB, so either may name a column:
+// `SELECT begin FROM t` opens nothing, and `SET x = (SELECT end FROM t)`
+// closes nothing (stokaro/ptah#7282).
 type Blocks struct {
 	open []construct
 	// start records that the next word starts a statement.
@@ -61,10 +66,16 @@ type Blocks struct {
 	// afterBegin records that the last word was BEGIN or BEGIN NOT, so an
 	// ATOMIC or a NOT after it leaves the first statement still to start.
 	afterBegin bool
-	// trailer records an END, so an IF, CASE, LOOP, WHILE, REPEAT or FOR
-	// after it names what the END closed and opens nothing.
+	// trailer records an END that closed a construct, so an IF, CASE, LOOP,
+	// WHILE, REPEAT or FOR after it names what the END closed and opens
+	// nothing.
 	trailer bool
-	handler handlerHeader
+	// untilDepth is the depth of the REPEAT whose UNTIL condition is being
+	// read, zero outside one. The REPEAT's END follows the condition with no
+	// statement start before it, and an END of a CASE expression inside the
+	// condition stands deeper, so only an END at this depth closes the REPEAT.
+	untilDepth int
+	handler    handlerHeader
 }
 
 // NewBlocks returns a Blocks that stands at the first word of a body, where a
@@ -109,9 +120,16 @@ func (b *Blocks) Word(value string) {
 		}
 	case "THEN", "ELSE":
 		b.start = b.top() != constructCaseExpression
+	case "UNTIL":
+		b.untilDepth = len(b.open)
 	case "END":
-		b.open = b.open[:max(len(b.open)-1, 0)]
-		b.trailer = true
+		if start || b.top() == constructCaseExpression || (b.untilDepth > 0 && len(b.open) == b.untilDepth) {
+			b.open = b.open[:max(len(b.open)-1, 0)]
+			b.trailer = true
+			if len(b.open) < b.untilDepth {
+				b.untilDepth = 0
+			}
+		}
 	default:
 		if start {
 			b.openStatement(value)
@@ -124,6 +142,10 @@ func (b *Blocks) Word(value string) {
 // openStatement opens the construct value opens where it starts a statement.
 func (b *Blocks) openStatement(value string) {
 	switch value {
+	case "BEGIN":
+		b.open = append(b.open, constructBlock)
+		b.start = true
+		b.afterBegin = true
 	case "FOR":
 		b.open = append(b.open, constructLoopHeader)
 	case "IF":
@@ -139,7 +161,7 @@ func (b *Blocks) openStatement(value string) {
 }
 
 // openWithin opens the construct value opens inside a statement: a CASE there
-// is an expression, and an IF, a REPEAT or a FOR opens nothing.
+// is an expression, and a BEGIN, an IF, a REPEAT or a FOR opens nothing.
 func (b *Blocks) openWithin(value string) {
 	if value == "CASE" {
 		b.open = append(b.open, constructCaseExpression)
@@ -148,14 +170,10 @@ func (b *Blocks) openWithin(value string) {
 	b.openAnywhere(value)
 }
 
-// openAnywhere opens the construct a BEGIN, a LOOP or a WHILE opens wherever
-// it stands.
+// openAnywhere opens the construct a LOOP or a WHILE opens wherever it
+// stands. Both are reserved, so neither names a column.
 func (b *Blocks) openAnywhere(value string) {
 	switch value {
-	case "BEGIN":
-		b.open = append(b.open, constructBlock)
-		b.start = true
-		b.afterBegin = true
 	case "LOOP":
 		b.open = append(b.open, constructBlock)
 		b.start = true
@@ -179,9 +197,10 @@ func (b *Blocks) Token(tok lexer.Token) {
 
 // Symbol reads one punctuation token other than a semicolon. A colon after a
 // word that started a statement ends a label, and the statement it names
-// starts next.
+// starts next. So does a colon where a statement starts: a scanner that does
+// not feed quoted names gives no word for a label written `l`.
 func (b *Blocks) Symbol(value string) {
-	b.start = value == ":" && b.labelable
+	b.start = value == ":" && (b.labelable || b.start)
 	b.labelable = false
 	b.afterBegin = false
 	b.handler.symbol(value)
@@ -193,6 +212,7 @@ func (b *Blocks) Semicolon() {
 	b.labelable = false
 	b.afterBegin = false
 	b.trailer = false
+	b.untilDepth = 0
 	b.handler = handlerHeader{}
 }
 

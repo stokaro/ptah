@@ -2853,7 +2853,10 @@ closes it, and a migration sends the whole trigger as one statement. A
 migration sends a procedure or a function whose body is written without
 `BEGIN`, such as `CREATE PROCEDURE p() IF ... END IF`, whole in the same way,
 and so it sends an event's `DO BEGIN ... END` body, in `CREATE EVENT` and in
-`ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`.
+`ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`. `BEGIN` and `END`
+are not reserved, so a body may name a column `begin` or `end`. Ptah reads
+either word as a block keyword only where a statement starts, and an `END`
+also where it closes a `CASE` expression or follows the `UNTIL` of a `REPEAT`.
 
 ## Replacing a trigger
 

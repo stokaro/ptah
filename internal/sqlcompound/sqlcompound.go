@@ -113,8 +113,9 @@ type State struct {
 	// altering records an ALTER that starts the statement, after which only
 	// an EVENT holds a body; see [State.Word].
 	altering bool
-	// compoundStatement records a trigger body that is one compound statement
-	// written without BEGIN, which statement follows to its closing END.
+	// compoundStatement records a body that statement follows to its closing
+	// END: one compound statement written without BEGIN, and in the MySQL
+	// family a BEGIN block too.
 	compoundStatement bool
 	statement         statementBody
 	// routines records that the dialect writes a routine's body as one
@@ -597,13 +598,19 @@ func (s *State) observeBeforeBody(value string) {
 }
 
 // openBody opens the body a header's word opens, at that word.
+//
+// In the MySQL family a BEGIN block is followed through [statementBody], as a
+// compound statement written without BEGIN is, so the two cannot disagree
+// about which BEGIN and which END is a keyword. BEGIN and END are not reserved
+// there, and counted wherever they stand, a column begin opens a block that no
+// END closes (stokaro/ptah#7282).
 func (s *State) openBody(opening bodyOpening, value string) {
-	switch opening {
-	case opensBlock:
+	switch {
+	case opening == opensBlock && !s.routines:
 		s.inCompoundCreate = true
 		s.compoundDepth = 1
 		s.pendingEndKeyword = false
-	case opensStatement:
+	case opening != opensNothing:
 		s.inCompoundCreate = true
 		s.compoundStatement = true
 		s.statement = newStatementBody()

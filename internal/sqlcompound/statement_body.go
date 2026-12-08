@@ -156,10 +156,10 @@ func opensCompoundStatement(value string) bool {
 	}
 }
 
-// statementBody follows a body that is one compound statement, from its first
-// word to the END that closes it, through the block reader every compound
-// body reader shares ([compound.Blocks]). The body ends when an END leaves no
-// construct open.
+// statementBody follows a body that is one compound statement, a MySQL BEGIN
+// block among them, from its first word to the END that closes it, through the
+// block reader every compound body reader shares ([compound.Blocks]). The body
+// ends when an END leaves no construct open.
 type statementBody struct {
 	blocks compound.Blocks
 	closed bool
