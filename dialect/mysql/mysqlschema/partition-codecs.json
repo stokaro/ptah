@@ -1,0 +1,68 @@
+{
+  "$id": "ptah.run/mysql/table-partition/v1",
+  "$defs": {
+    "partitioning": {
+      "type": "object",
+      "required": ["method"],
+      "properties": {
+        "method": {
+          "enum": ["RANGE", "LIST", "HASH", "KEY"]
+        },
+        "linear": {
+          "const": true
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "partitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "values": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "values": {
+    "desired": {
+      "ptah.run/mysql/table-partition": {
+        "$ref": "#/$defs/partitioning",
+        "constraint": "The partitioning a declaration states for a table: its method, LINEAR for HASH and KEY, the expression of RANGE, LIST and HASH or the columns of the COLUMNS forms and KEY, and the partitions, each with the bound of a RANGE or LIST partition, or the count of HASH and KEY partitions the server names p0 to pn-1."
+      }
+    },
+    "observed": {
+      "ptah.run/mysql/table-partition": {
+        "$ref": "#/$defs/partitioning",
+        "constraint": "The partitioning a read of information_schema.PARTITIONS found the table holding, in the shape of the declaration. HASH and KEY partitions the server named p0 to pn-1 are read as a count."
+      }
+    }
+  },
+  "canonicalization": "Keys are written in the order above, and a field left out is omitted. Expressions and bounds keep the spelling they were written or read in; a comparison reads them without letter case, backticks and white space outside quoted literals."
+}

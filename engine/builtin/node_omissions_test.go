@@ -80,10 +80,10 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesADroppedTablePartitio
 }
 
 // TestGetOrderedCreateStatementsReportingOmissions_RefusesATablePartitionOnMySQL
-// renders a declared partitioning for MySQL and MariaDB, which have a
-// partition grammar Ptah does not model. Dropped, it would create one ordinary
-// table and compare as synced with one, so the render refuses it and returns
-// no statements.
+// renders a PostgreSQL partition key for MySQL and MariaDB, whose partitioning
+// is the MySQL owner's model with partition definitions the key does not
+// hold. Dropped, it would create one ordinary table and compare as synced with
+// one, so the render refuses it and returns no statements.
 func TestGetOrderedCreateStatementsReportingOmissions_RefusesATablePartitionOnMySQL(t *testing.T) {
 	database := nodeSchema()
 	database.Tables[0].Facets = must.Must(schemaext.NewFacets(&pgtable.DesiredPartition{
@@ -98,7 +98,7 @@ func TestGetOrderedCreateStatementsReportingOmissions_RefusesATablePartitionOnMy
 			statements, omissions, err := builtin.GetOrderedCreateStatementsReportingOmissions(database, dialect, capability.ForDialect(dialect))
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*table partition on `+dialect+`: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+			c.Assert(err, qt.ErrorMatches, `.*a partition key without partition definitions, such as an HCL partition block, on `+dialect+`; .*`)
 			c.Assert(statements, qt.IsNil)
 			c.Assert(omissions, qt.IsNil)
 		})

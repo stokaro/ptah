@@ -450,6 +450,10 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if err != nil {
 		return fmt.Errorf("table %q: %w", node.Name, err)
 	}
+	partitioning, err := mysqlrender.PartitionClause(node.Facets)
+	if err != nil {
+		return fmt.Errorf("table %q: %w", node.Name, err)
+	}
 
 	if len(node.Columns) == 0 && len(node.Constraints) == 0 && node.SelectBody != "" {
 		r.w.Writef("CREATE TABLE%s %s", guard, escapeQualifiedIdentifier(node.Name))
@@ -460,6 +464,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			r.w.Write(options)
 		}
 		writeCustomSQL(r.w, node)
+		writePartitioning(r.w, partitioning)
 		r.w.WriteLinef(" %s;", strings.TrimSpace(node.SelectBody))
 		r.w.WriteLine("")
 		return nil
@@ -523,8 +528,11 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	}
 
 	// The author's own raw tail follows the table options and precedes any
-	// SELECT the table is populated from (stokaro/ptah#2590).
+	// SELECT the table is populated from (stokaro/ptah#2590). The
+	// partitioning follows both, as MySQL's grammar places partition options
+	// after the table options.
 	writeCustomSQL(r.w, node)
+	writePartitioning(r.w, partitioning)
 
 	if node.SelectBody != "" {
 		r.w.Write(" ")
@@ -547,6 +555,14 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 func writeCustomSQL(w *bufwriter.Writer, node *ast.CreateTableNode) {
 	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
 		w.Write(" " + custom)
+	}
+}
+
+// writePartitioning writes the table's PARTITION BY clause, preceded by one
+// space, and nothing for a table that is not partitioned.
+func writePartitioning(w *bufwriter.Writer, clause string) {
+	if clause != "" {
+		w.Write(" " + clause)
 	}
 }
 

@@ -148,15 +148,16 @@ func partitionChangeError(subject objectidentity.ID) error {
 // RefuseForeignPartition checks a target's policy for a present declaration.
 // Supported targets and targets that report an omission return nil. Targets
 // with a different partition grammar return ErrUnsupportedFeature by name.
-// MySQL and MariaDB have a partition grammar Ptah does not model, so they
-// refuse rather than create one ordinary table where a partitioned one was
-// declared.
+// MySQL and MariaDB model partitioning with the MySQL owner's own model,
+// which holds partition definitions this key does not, so they refuse rather
+// than create one ordinary table where a partitioned one was declared.
 func RefuseForeignPartition(target string) error {
 	switch platform.NormalizeDialect(target) {
 	case platform.Postgres, platform.YugabyteDB, platform.SQLite, platform.SQLServer, platform.Oracle, platform.ClickHouse:
 		return nil
 	case platform.MySQL, platform.MariaDB:
-		return mysqlpartition.Refusal("table partition on " + target)
+		return mysqlpartition.Refusal("a partition key without partition definitions, such as an HCL partition block, on " + target +
+			"; declare it with PARTITION BY in SQL or the platform property " + mysqlpartition.Property)
 	case platform.CockroachDB:
 		return fmt.Errorf("%w: PostgreSQL PARTITION BY cannot be rendered on %s", ptaherr.ErrUnsupportedFeature, target)
 	default:

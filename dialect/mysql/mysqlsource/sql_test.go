@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/mysql/mysqlsource"
@@ -160,11 +161,9 @@ func TestSQL_AnOptionEndsAtAClauseOfAConstraint(t *testing.T) {
 	}
 }
 
-// A MySQL or MariaDB document's PARTITION BY is claimed by the owner and
-// refused by name, since Ptah does not model MySQL partitioning. Read as the
-// grammar every target shares, it would land among the table options as
-// PARTITION_BY and render as PARTITION_BY=, which no server parses.
-func TestSQL_RefusesPartitionBy(t *testing.T) {
+// A table's PARTITION BY in a MySQL or MariaDB document is read as the
+// table's declared partitioning.
+func TestSQL_ReadsPartitionBy(t *testing.T) {
 	const sql = "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) " +
 		"PARTITION BY LIST COLUMNS(region) (PARTITION p_east VALUES IN ('east'), PARTITION p_west VALUES IN ('west'));"
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
@@ -173,25 +172,52 @@ func TestSQL_RefusesPartitionBy(t *testing.T) {
 
 			statements, err := parseMySQL(dialect, sql)
 
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements.Statements, qt.HasLen, 1)
+			table := statements.Statements[0].(*ast.CreateTableNode)
+			declared, found, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](table.Facets, mysqlschema.PartitionKind)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(declared, qt.DeepEquals, &mysqlschema.DesiredPartition{Method: "LIST", Columns: []string{"region"},
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p_east", Values: "'east'"}, {Name: "p_west", Values: "'west'"}}})
+			c.Assert(table.Options, qt.Not(qt.Contains), "PARTITION_BY")
+		})
+	}
+}
+
+// A form the model does not hold is refused by name, placed in the document.
+func TestSQL_RefusesAnUnmodeledPartitionForm(t *testing.T) {
+	rows := []struct{ name, clause, wantErr string }{
+		{name: "subpartitions", clause: "PARTITION BY RANGE (id) SUBPARTITION BY HASH (id) SUBPARTITIONS 2 (PARTITION p0 VALUES LESS THAN (10))",
+			wantErr: `line 1, column 62: PARTITION BY on table sales: unsupported feature: SUBPARTITION BY: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "system time", clause: "PARTITION BY SYSTEM_TIME INTERVAL 1 MONTH",
+			wantErr: `line 1, column 51: PARTITION BY on table sales: unsupported feature: PARTITION BY SYSTEM_TIME: Ptah does not model this form of MySQL or MariaDB partitioning`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseMySQL(platform.MariaDB, "CREATE TABLE sales (id int NOT NULL) "+row.clause+";")
+
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*PARTITION BY on table sales: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(statements, qt.IsNil)
 		})
 	}
 }
 
 // An ALTER TABLE that opens with an operation on the table's partitions is
-// refused with the same message, naming the operation and the table as the
-// statement writes it.
+// refused, naming the operation and the table as the statement writes it: a
+// schema document declares the partitioning in CREATE TABLE.
 func TestSQL_RefusesAnAlterTableOfPartitions(t *testing.T) {
 	const create = "CREATE TABLE app.sales (id int NOT NULL, PRIMARY KEY (id));\n"
 	rows := []struct{ name, alter, wantErr string }{
-		{name: "PARTITION BY", alter: "ALTER TABLE app.sales PARTITION BY HASH (id) PARTITIONS 2;", wantErr: `PARTITION BY on table app\.sales`},
-		{name: "REMOVE PARTITIONING", alter: "ALTER TABLE app.sales REMOVE PARTITIONING;", wantErr: `REMOVE PARTITIONING on table app\.sales`},
-		{name: "ADD PARTITION", alter: "ALTER TABLE app.sales ADD PARTITION (PARTITION p2);", wantErr: `ADD PARTITION on table app\.sales`},
-		{name: "DROP PARTITION", alter: "ALTER TABLE `app`.`sales` DROP PARTITION p0;", wantErr: "DROP PARTITION on table `app`\\.`sales`"},
-		{name: "a maintenance operation", alter: "ALTER TABLE app.sales OPTIMIZE PARTITION p0;", wantErr: `OPTIMIZE PARTITION on table app\.sales`},
-		{name: "CONVERT TABLE", alter: "ALTER TABLE app.sales CONVERT TABLE old TO PARTITION p2 VALUES LESS THAN (40);", wantErr: `CONVERT TABLE on table app\.sales`},
+		{name: "PARTITION BY", alter: "ALTER TABLE app.sales PARTITION BY HASH (id) PARTITIONS 2;", wantErr: `PARTITION BY in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "REMOVE PARTITIONING", alter: "ALTER TABLE app.sales REMOVE PARTITIONING;", wantErr: `REMOVE PARTITIONING in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "ADD PARTITION", alter: "ALTER TABLE app.sales ADD PARTITION (PARTITION p2);", wantErr: `ADD PARTITION in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "DROP PARTITION", alter: "ALTER TABLE `app`.`sales` DROP PARTITION p0;", wantErr: "DROP PARTITION in an ALTER TABLE statement of a schema document, on table `app`\\.`sales`"},
+		{name: "a maintenance operation", alter: "ALTER TABLE app.sales OPTIMIZE PARTITION p0;", wantErr: `OPTIMIZE PARTITION in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "CONVERT TABLE", alter: "ALTER TABLE app.sales CONVERT TABLE old TO PARTITION p2 VALUES LESS THAN (40);", wantErr: `CONVERT TABLE in an ALTER TABLE statement of a schema document, on table app\.sales`},
 	}
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		for _, row := range rows {
@@ -201,7 +227,7 @@ func TestSQL_RefusesAnAlterTableOfPartitions(t *testing.T) {
 				statements, err := parseMySQL(dialect, create+row.alter)
 
 				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-				c.Assert(err, qt.ErrorMatches, `.*`+row.wantErr+`: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+				c.Assert(err, qt.ErrorMatches, `.*`+row.wantErr+`; declare the partitioning with PARTITION BY in its CREATE TABLE: Ptah does not model this form .*`)
 				c.Assert(statements, qt.IsNil)
 			})
 		}
