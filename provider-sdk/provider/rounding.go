@@ -131,8 +131,9 @@ func validateRoundingConditions(engine string, rounding *protocol.EngineRounding
 }
 
 // validateRoundingNames checks the type names of rounding: each is
-// lowercase and not empty, and each spelling a map gives it is one line of
-// text.
+// lowercase and not empty, each spelling a map gives it is one line of text,
+// and a reading names a type without parentheses, brackets or angle brackets,
+// since the host looks a type up by its name without them.
 func validateRoundingNames(engine string, rounding *protocol.EngineRounding) error {
 	for _, spellings := range []struct {
 		what string
@@ -147,6 +148,12 @@ func validateRoundingNames(engine string, rounding *protocol.EngineRounding) err
 				return fmt.Errorf("%w: the rounding %s %q of engine %s needs a lowercase name and one line of spelling",
 					ErrProtocol, spellings.what, name, engine)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rounding.GetReadings())) {
+		if strings.ContainsAny(name, "([<") {
+			return fmt.Errorf("%w: the rounding reading %q of engine %s names a type with its arguments; a reading names the type alone",
+				ErrProtocol, name, engine)
 		}
 	}
 	for _, names := range []struct {

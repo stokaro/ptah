@@ -174,6 +174,10 @@ func TestRounding_Validate_HappyPath(t *testing.T) {
 			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 			BuiltIns:  []string{"float", "datetime"}, Readings: map[string]string{"float": "float4", "datetime": "timestamp(0)"},
 		}},
+		{name: "a reading of a name of several words", rounding: descriptor.Rounding{
+			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+			Readings:  map[string]string{"timestamp with time zone": "timestamptz"},
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -205,6 +209,18 @@ func TestRounding_Validate_FailurePath(t *testing.T) {
 		{name: "a reading with no spelling", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
 			Readings: map[string]string{"float": " "}},
 			want: `invalid dialect descriptor: the rounding reading "float" -> " " needs a lowercase name and a spelling`},
+		{name: "a reading named with parentheses", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Readings: map[string]string{"timestamp(3)": "timestamp(3)"}},
+			want: `invalid dialect descriptor: the rounding reading "timestamp(3)" names a type with its arguments; ` +
+				`a reading names the type alone, which a plan reads without them`},
+		{name: "a reading named with brackets", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Readings: map[string]string{"float[]": "float4[]"}},
+			want: `invalid dialect descriptor: the rounding reading "float[]" names a type with its arguments; ` +
+				`a reading names the type alone, which a plan reads without them`},
+		{name: "a reading named with angle brackets", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
+			Readings: map[string]string{"optional<float>": "float4"}},
+			want: `invalid dialect descriptor: the rounding reading "optional<float>" names a type with its arguments; ` +
+				`a reading names the type alone, which a plan reads without them`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

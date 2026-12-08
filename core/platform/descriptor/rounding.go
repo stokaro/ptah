@@ -125,8 +125,10 @@ type Rounding struct {
 	// 32 bits, where Ptah reads a bare float as 64, so its reading is float4.
 	// A plan reads the kind, size, sign and precision of a change from the
 	// reading, and never writes the reading into a condition or a statement:
-	// a condition converts with the engine's own type. A name not listed is
-	// read as it is spelled. A descriptor states none, since its comparison
+	// a condition converts with the engine's own type. A name is the type's
+	// words without what its parentheses, brackets or angle brackets hold, so
+	// a name such as timestamp(3) is refused: a plan never looks it up. A name
+	// not listed is read as it is spelled. A descriptor states none, since its comparison
 	// says what its types hold ([Comparison.BareTypes]); see [Rounding.Validate].
 	Readings map[string]string `json:"readings,omitempty"`
 }
@@ -217,6 +219,12 @@ func (r Rounding) problem() error {
 			if name == "" || name != strings.ToLower(name) || strings.TrimSpace(spelling) == "" {
 				return fmt.Errorf("the rounding %s %q -> %q needs a lowercase name and a spelling", spellings.what, name, spelling)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Readings)) {
+		if strings.ContainsAny(name, "([<") {
+			return fmt.Errorf("the rounding reading %q names a type with its arguments; a reading names the type alone, "+
+				"which a plan reads without them", name)
 		}
 	}
 	for _, names := range []struct {

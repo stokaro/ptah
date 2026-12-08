@@ -2102,8 +2102,13 @@ beside `engine.rounding`, and so does the host. A host that does not list it
 receives the conditions without the readings and reads each type as it is
 spelled, as a host of contract 26.5 does. The SDK refuses readings without the
 feature and the feature without readings, a reading whose name is not
-lowercase or whose spelling is not one line of text, and, where the engine
-lists built-in names, a reading whose name does not begin with one.
+lowercase, holds parentheses, brackets or angle brackets, or whose spelling is
+not one line of text, and, where the engine lists built-in names, a reading
+whose name does not begin with one.
+
+The host looks a type up by its words without what its parentheses hold, so
+`timestamp(3) with time zone` is read by a reading of `timestamp with time
+zone`, and a name such as `timestamp(3)` would never be read.
 
 ### Query-builder spelling
 
