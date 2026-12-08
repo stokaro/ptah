@@ -521,7 +521,7 @@ func TestPartitionMoveRatingE2E(t *testing.T) {
 		out, err := ptah("migrations", "generate", "--schema-file", writeSchema(c, parent+"CREATE TABLE e1 (id bigint NOT NULL, day date NOT NULL);\n"),
 			"--db-url", dev.url, "--migrations-dir", c.TempDir(), "--name", "move", "--check-destructive")
 
-		c.Assert(err, qt.ErrorMatches, "destructive migration statements require AllowDestructive", qt.Commentf("%s", out))
+		c.Assert(err, qt.ErrorMatches, checkDestructiveRefusal, qt.Commentf("%s", out))
 	})
 	t.Run("a bound change under the same parent", func(t *testing.T) {
 		c := qt.New(t)
@@ -595,7 +595,7 @@ CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-
 	time.Sleep(1100 * time.Millisecond)
 	shrink := writeSchema(c, kept)
 	out, err = ptah("migrations", "generate", "--schema-file", shrink, "--db-url", dev.url, "--migrations-dir", dir, "--name", "checked", "--check-destructive")
-	c.Assert(err, qt.ErrorMatches, "destructive migration statements require AllowDestructive", qt.Commentf("%s", out))
+	c.Assert(err, qt.ErrorMatches, checkDestructiveRefusal, qt.Commentf("%s", out))
 	out, err = ptah("migrations", "generate", "--schema-file", shrink, "--db-url", dev.url, "--migrations-dir", dir, "--name", "shrink")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	up, down := migrationFile(c, dir, "shrink", "up"), migrationFile(c, dir, "shrink", "down")
@@ -770,3 +770,9 @@ CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO (
 	c.Assert(out, qt.Contains, `table "events_2026"`)
 	c.Assert(out, qt.Contains, "feature facet ptah.run/postgres/table-partition-member is not represented in HCL")
 }
+
+// checkDestructiveRefusal is the refusal of migrations generate
+// --check-destructive: it names the flag that allows the statements and the
+// first of them.
+const checkDestructiveRefusal = `the generated migration holds destructive statements, and --check-destructive refuses them; ` +
+	`rerun with --allow-destructive after review: .+`

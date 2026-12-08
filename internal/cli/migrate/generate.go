@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -112,7 +113,9 @@ time zone or offset is likewise refused while the column holds a non-NULL
 value, with a check of kind time-zone-loss in each affected direction.
 --allow-value-rounding writes the file without reading the rows, and with a
 note in place of each check; it permits both rounding and time-zone loss.`,
-		RunE: migrateGenerateCommand,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return destructiveRefusal(migrateGenerateCommand(cmd, args))
+		},
 	}
 
 	flags := cmd.Flags()
@@ -561,6 +564,18 @@ func resolveGenerateDatabases(
 			releaseDev()
 		},
 	}, nil
+}
+
+// destructiveRefusal names the flag that allows the destructive statements
+// --check-destructive found, where the generator's refusal names its option.
+// Any other error is returned as it is.
+func destructiveRefusal(err error) error {
+	var destructive *generator.DestructiveStatementsError
+	if !errors.As(err, &destructive) {
+		return err
+	}
+	return fmt.Errorf("the generated migration holds destructive statements, and --%s refuses them; "+
+		"rerun with --%s after review: %s", generateCheckDestructiveFlag, generateAllowDestructiveFlag, destructive.Summary())
 }
 
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
