@@ -187,6 +187,21 @@ func New(dialect string) State {
 	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine}
 }
 
+// AtTriggerBody returns the state for a reader that has read the header of a
+// CREATE TRIGGER with a grammar of its own and stands at the body, in a dialect
+// whose trigger body BEGIN opens. The state then reads the body as it reads
+// one after a header: a reader and a splitter of one script end the trigger at
+// the same semicolon. Fed the header instead, the state would also have to
+// read every modifier a header may carry -- SQLite's TEMP, MySQL's DEFINER and
+// its account -- and a modifier it does not read leaves it outside any body.
+func AtTriggerBody(dialect string) State {
+	state := New(dialect)
+	state.createPrefix = createPrefixCreateObjectBeforeBody
+	state.createObject = "TRIGGER"
+	state.begun = true
+	return state
+}
+
 // scriptsByDialect holds every dialect's Scripts. A splitter builds a state
 // for every script it reads, so the grammars are read once per registry
 // rather than copied out of a descriptor per call.
@@ -1054,6 +1069,25 @@ func isEndContinuationKeyword(value string) bool {
 // statement after it inside its text.
 func (s State) Unterminated() bool {
 	return s.pendingBody || s.inlineOpen || s.plsqlBody && s.inCompoundCreate
+}
+
+// InsideBody reports that the text read so far is inside a compound body no
+// END has closed: a BEGIN ... END block whose outermost END is not yet read,
+// or a PL/SQL unit [State.Unterminated] reports. An END followed by IF, CASE,
+// LOOP, WHILE or REPEAT closes no block, so a text that ends with END IF is
+// still inside its body. A reader that stops at the end of its input without
+// the semicolon after the END asks it to tell a complete body from a cut one.
+func (s State) InsideBody() bool {
+	if s.bodies == descriptor.BodiesYQL {
+		return s.yql.inside()
+	}
+	if s.Unterminated() {
+		return true
+	}
+	if !s.inCompoundCreate || s.plsqlBody {
+		return false
+	}
+	return !s.pendingEndKeyword || s.compoundDepth > 1
 }
 
 // TerminatorBelongsToStatement reports that the semicolon just declined by

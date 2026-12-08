@@ -1429,6 +1429,8 @@ func FromTrigger(trigger schemamodel.Trigger) *ast.CreateTriggerNode {
 		SetEvent(trigger.Event).
 		SetForEach(trigger.ForEach).
 		SetReferencing(trigger.OldTable, trigger.NewTable).
+		SetRowAliases(trigger.OldAlias, trigger.NewAlias).
+		SetDisabled(trigger.Disabled).
 		SetFollows(trigger.Follows).
 		SetSQLMode(trigger.SQLMode).
 		SetWhen(trigger.When).

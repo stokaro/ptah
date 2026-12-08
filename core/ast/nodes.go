@@ -2126,6 +2126,21 @@ type CreateTriggerNode struct {
 	// none. A target without transition tables refuses them.
 	OldTable string
 	NewTable string
+	// OldAlias and NewAlias are the names a row trigger's body and WHEN
+	// condition give the old and the new row, written REFERENCING OLD AS o
+	// NEW AS n on Oracle. Empty means the default name, OLD or NEW. A target
+	// without row aliases refuses them.
+	OldAlias string
+	NewAlias string
+	// Disabled creates the trigger disabled, so that it does not fire until it
+	// is enabled: Oracle writes DISABLE in the CREATE TRIGGER. A target that
+	// keeps no trigger status refuses it.
+	Disabled bool
+	// StatusOnly asks for the status of a trigger that is in place, and
+	// nothing else, to be set to the one Disabled states: Oracle writes ALTER
+	// TRIGGER name ENABLE or DISABLE. A target that keeps no trigger status
+	// refuses it.
+	StatusOnly bool
 	// Follows names the trigger of the same table, timing and event this one
 	// runs after, written FOLLOWS on a target that orders such triggers.
 	// Empty writes no order clause.
@@ -2209,6 +2224,36 @@ func (n *CreateTriggerNode) SetReferencing(oldTable, newTable string) *CreateTri
 	n.OldTable = oldTable
 	n.NewTable = newTable
 	return n
+}
+
+// SetRowAliases names the old and the new row the REFERENCING clause gives a
+// row trigger; either may be empty, which keeps the default name. It returns
+// the node for chaining.
+func (n *CreateTriggerNode) SetRowAliases(oldAlias, newAlias string) *CreateTriggerNode {
+	n.OldAlias = oldAlias
+	n.NewAlias = newAlias
+	return n
+}
+
+// SetDisabled sets whether the trigger is created disabled and returns the
+// node for chaining.
+func (n *CreateTriggerNode) SetDisabled(disabled bool) *CreateTriggerNode {
+	n.Disabled = disabled
+	return n
+}
+
+// SetStatusOnly asks for the status Disabled states to be set on the trigger
+// in place, and nothing else, and returns the node for chaining.
+func (n *CreateTriggerNode) SetStatusOnly() *CreateTriggerNode {
+	n.StatusOnly = true
+	return n
+}
+
+// StatesRowAliasesOrStatus reports whether the node names a row alias, asks
+// for a disabled trigger, or asks only for a status change: what a target
+// without Oracle's trigger status and REFERENCING row aliases refuses.
+func (n *CreateTriggerNode) StatesRowAliasesOrStatus() bool {
+	return n.OldAlias != "" || n.NewAlias != "" || n.Disabled || n.StatusOnly
 }
 
 // SetBody sets the trigger code and returns the node for chaining.

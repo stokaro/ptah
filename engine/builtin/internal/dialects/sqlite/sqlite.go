@@ -497,6 +497,8 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 		return unsupportedFeaturef("trigger %q has a PostgreSQL WHEN condition", node.Name)
 	case node.OldTable != "" || node.NewTable != "":
 		return unsupportedFeaturef("trigger %q declares transition tables, which SQLite does not have", node.Name)
+	case node.StatesRowAliasesOrStatus():
+		return unsupportedFeaturef("trigger %q names Oracle row aliases or a trigger status, which SQLite does not have", node.Name)
 	}
 
 	if node.Replace {

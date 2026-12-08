@@ -77,7 +77,7 @@ func TestMigrateGenerateWritesTheUndeclaredPartitionDropUnlessAskedToCheck(t *te
 			"--check-destructive",
 		})
 
-		c.Assert(err, qt.ErrorMatches, "destructive migration statements require AllowDestructive")
+		c.Assert(err, qt.ErrorMatches, checkDestructiveRefusal)
 		c.Assert(migrateGenerateSQLFiles(c, migrationsDir), qt.HasLen, 0)
 	})
 
@@ -186,3 +186,9 @@ type Event struct {
 	c.Assert(os.WriteFile(filepath.Join(entitiesDir, "schema.go"), []byte(content), 0o600), qt.IsNil)
 	return entitiesDir
 }
+
+// checkDestructiveRefusal is the refusal of migrations generate
+// --check-destructive: it names the flag that allows the statements and the
+// first of them.
+const checkDestructiveRefusal = `the generated migration holds destructive statements, and --check-destructive refuses them; ` +
+	`rerun with --allow-destructive after review: .+`

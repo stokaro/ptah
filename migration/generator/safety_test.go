@@ -15,14 +15,14 @@ func TestCheckDestructiveAllowed(t *testing.T) {
 	c := qt.New(t)
 
 	destructive := []safety.StatementAssessment{
-		{Severity: safety.Destructive, Reason: "DROP TABLE removes the table and all rows"},
+		{Statement: "DROP TABLE audit;", Severity: safety.Destructive, Reason: "DROP TABLE removes the table and all rows"},
 	}
 	warning := []safety.StatementAssessment{
 		{Severity: safety.Warning, Reason: "CREATE UNIQUE INDEX can fail on existing duplicate values"},
 	}
 
 	err := checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: true}, destructive)
-	c.Assert(err, qt.ErrorMatches, "destructive migration statements require AllowDestructive")
+	c.Assert(err, qt.ErrorMatches, `destructive migration statements require AllowDestructive: DROP TABLE audit \(DROP TABLE removes the table and all rows\)`)
 
 	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: true, AllowDestructive: true}, destructive)
 	c.Assert(err, qt.IsNil)

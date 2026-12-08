@@ -215,8 +215,11 @@ func normalizeGenerateMigrationOptions(opts GenerateMigrationOptions) (GenerateM
 }
 
 func checkDestructiveAllowed(opts GenerateMigrationOptions, assessments []safety.StatementAssessment) error {
-	if opts.CheckDestructive && safety.HasDestructiveAssessment(assessments) && !opts.AllowDestructive {
-		return fmt.Errorf("destructive migration statements require AllowDestructive")
+	if !opts.CheckDestructive || opts.AllowDestructive {
+		return nil
+	}
+	if destructive := destructiveAssessments(assessments); len(destructive) > 0 {
+		return &DestructiveStatementsError{Destructive: destructive}
 	}
 	return nil
 }

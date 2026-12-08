@@ -5148,6 +5148,13 @@ composition of planning and publication and propagates its context through
 both phases. The returned `generator.MigrationFiles.Files` slice is the
 authoritative list of generated pairs and published paths, in apply order.
 
+With `GenerateMigrationOptions.CheckDestructive` set and `AllowDestructive`
+unset, a plan holding a destructive statement is refused with a
+`*generator.DestructiveStatementsError` before any file is written. Its
+`Destructive` field carries the assessment of each destructive statement, in
+run order, and `Summary` describes them in one line without naming an option,
+so a command line reads the error with `errors.As` and names its own flag.
+
 `MigrationPlan.Close` releases the migration directory the plan holds without
 publishing anything, for an embedder that builds a plan and then decides
 against it. It is a no-op on a published plan and a no-op called twice, so it

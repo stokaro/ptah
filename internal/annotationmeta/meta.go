@@ -726,11 +726,16 @@ var directives = []Directive{
 			attr("timing", "Trigger timing, such as BEFORE or AFTER.", valueString, true, false),
 			attr("event", "Trigger event, such as INSERT or UPDATE.", valueString, true, false),
 			attr("for", "Trigger granularity; defaults to ROW.", valueString, false, false),
-			attr("when", "WHEN condition; the trigger fires only where it is true. PostgreSQL family.", valueSQL, false, false),
+			attr("when", "WHEN condition; the trigger fires only where it is true. PostgreSQL family and Oracle.", valueSQL, false, false),
 			attr("old_table", "Transition table holding the rows before the change "+
 				"(REFERENCING OLD TABLE). PostgreSQL family.", valueString, false, false),
 			attr("new_table", "Transition table holding the rows after the change "+
 				"(REFERENCING NEW TABLE). PostgreSQL family.", valueString, false, false),
+			attr("old_alias", "Name the body and the WHEN condition give the old row "+
+				"(REFERENCING OLD AS name). Oracle.", valueString, false, false),
+			attr("new_alias", "Name the body and the WHEN condition give the new row "+
+				"(REFERENCING NEW AS name). Oracle.", valueString, false, false),
+			attr("disabled", "Creates the trigger disabled, so that it does not fire. Oracle.", valueBoolean, false, true),
 			attr("sql_mode", "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. "+
 				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
 			attr("body", "Trigger body SQL.", valueSQL, true, false),

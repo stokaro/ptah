@@ -1,0 +1,161 @@
+package parser_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/ast"
+	"ptah.run/internal/parser"
+)
+
+// compoundTriggerBody is a MySQL trigger body holding every compound statement
+// MySQL 26.10.0 and MariaDB 12.3.3 run in a trigger: a labeled block, IF with
+// ELSEIF, a CASE statement, a labeled LOOP, WHILE, REPEAT and a labeled nested
+// block, beside the IF() and REPEAT() functions and a CASE expression, whose
+// words close nothing.
+const compoundTriggerBody = "body: BEGIN\n" +
+	"  DECLARE i INT DEFAULT 0;\n" +
+	"  IF NEW.a > 1 THEN\n" +
+	"    SET NEW.note = 'big';\n" +
+	"  ELSEIF NEW.a = 1 THEN\n" +
+	"    SET NEW.note = 'one';\n" +
+	"  ELSE\n" +
+	"    SET NEW.note = IF(NEW.a IS NULL, 'none', 'small');\n" +
+	"  END IF;\n" +
+	"  CASE NEW.a WHEN 0 THEN SET NEW.note = CONCAT(NEW.note, '!'); ELSE SET NEW.note = NEW.note; END CASE;\n" +
+	"  counter: LOOP\n" +
+	"    SET i = i + 1;\n" +
+	"    IF i >= 2 THEN LEAVE counter; END IF;\n" +
+	"  END LOOP counter;\n" +
+	"  WHILE i < 4 DO\n" +
+	"    SET i = i + 1;\n" +
+	"  END WHILE;\n" +
+	"  REPEAT\n" +
+	"    SET i = i + 1;\n" +
+	"  UNTIL i >= 5 END REPEAT;\n" +
+	"  inner_block: BEGIN\n" +
+	"    SET NEW.note = CONCAT(NEW.note, REPEAT('.', CASE WHEN i > 4 THEN 1 ELSE 0 END));\n" +
+	"  END inner_block;\n" +
+	"END body"
+
+// triggerBodies parses sql as dialect and returns the body of every statement
+// in it, in order, failing on a statement that is not a trigger.
+func triggerBodies(c *qt.C, dialect, sql string) []string {
+	c.Helper()
+	statements, err := parser.NewParser(sql, parser.WithDialect(dialect)).Parse()
+	c.Assert(err, qt.IsNil)
+	bodies := make([]string, 0, len(statements.Statements))
+	for _, statement := range statements.Statements {
+		trigger, ok := statement.(*ast.CreateTriggerNode)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("parsed %T", statement))
+		bodies = append(bodies, trigger.Body)
+	}
+	return bodies
+}
+
+// TestParseCreateTrigger_CompoundBody_HappyPath reads a MySQL-family trigger
+// body to the END that closes it: an END IF, END CASE, END LOOP, END WHILE or
+// END REPEAT closes no block, and the statement after the trigger is read as
+// one of its own. Counting BEGIN and END alone would cut the body at the END
+// of the first END IF and refuse the IF after it (stokaro/ptah#7247).
+func TestParseCreateTrigger_CompoundBody_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		sql     string
+		want    []string
+	}{
+		{
+			name:    "every compound statement on MySQL",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW\n" + compoundTriggerBody + ";\nCREATE TRIGGER tr2 AFTER INSERT ON t FOR EACH ROW BEGIN END;",
+			want:    []string{compoundTriggerBody, "BEGIN END"},
+		},
+		{
+			name:    "every compound statement on MariaDB",
+			dialect: "mariadb",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW\n" + compoundTriggerBody + ";",
+			want:    []string{compoundTriggerBody},
+		},
+		{
+			name:    "every compound statement with no dialect",
+			dialect: "",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW\n" + compoundTriggerBody + ";",
+			want:    []string{compoundTriggerBody},
+		},
+		{
+			name:    "a client delimiter",
+			dialect: "mysql",
+			sql: "DELIMITER $$\nCREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN\n" +
+				"  IF NEW.a > 1 THEN SET NEW.note = 'big'; END IF;\nEND$$\nDELIMITER ;\n",
+			want: []string{"BEGIN\n  IF NEW.a > 1 THEN SET NEW.note = 'big'; END IF;\nEND"},
+		},
+		{
+			name:    "a body ending at the end of the input",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN IF NEW.a > 1 THEN SET NEW.a = 1; END IF; END",
+			want:    []string{"BEGIN IF NEW.a > 1 THEN SET NEW.a = 1; END IF; END"},
+		},
+		{
+			name:    "a SQLite block whose statements hold CASE expressions",
+			dialect: "sqlite",
+			sql: "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN\n" +
+				"  UPDATE t SET note = CASE NEW.a WHEN 1 THEN 'one' ELSE 'many' END WHERE id = NEW.id;\nEND;\n" +
+				"CREATE TRIGGER tr2 AFTER DELETE ON t BEGIN DELETE FROM u; END;",
+			want: []string{
+				"BEGIN\n  UPDATE t SET note = CASE NEW.a WHEN 1 THEN 'one' ELSE 'many' END WHERE id = NEW.id;\nEND",
+				"BEGIN DELETE FROM u; END",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			bodies := triggerBodies(c, tt.dialect, tt.sql)
+
+			c.Assert(bodies, qt.DeepEquals, tt.want)
+		})
+	}
+}
+
+// TestParseCreateTrigger_CompoundBody_FailurePath refuses a block the input
+// ends inside, where an END IF is the last word: it closes no block.
+func TestParseCreateTrigger_CompoundBody_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		sql     string
+		wantErr string
+	}{
+		{
+			name:    "an input ending after END IF",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN IF NEW.a > 1 THEN SET NEW.a = 1; END IF",
+			wantErr: `(?s).*unterminated trigger body.*`,
+		},
+		{
+			name:    "an input ending inside a nested block",
+			dialect: "mysql",
+			sql:     "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN inner_block: BEGIN SET NEW.a = 1; END inner_block;",
+			wantErr: `(?s).*unterminated trigger body.*`,
+		},
+		{
+			name:    "a SQLite body without BEGIN",
+			dialect: "sqlite",
+			sql:     "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW UPDATE t SET a = 1;",
+			wantErr: `(?s).*expected trigger body BEGIN.*`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(tt.sql, parser.WithDialect(tt.dialect)).Parse()
+
+			c.Assert(err, qt.ErrorMatches, tt.wantErr)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}

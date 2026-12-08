@@ -155,7 +155,8 @@ type GenerateMigrationOptions struct {
 	// holds.
 	EnvironmentPublications []string
 	// CheckDestructive refuses to generate destructive up migrations unless
-	// AllowDestructive is set.
+	// AllowDestructive is set. The refusal is a [*DestructiveStatementsError],
+	// and no file is written.
 	CheckDestructive bool
 	// AllowDestructive permits destructive up migrations when CheckDestructive is set.
 	AllowDestructive bool

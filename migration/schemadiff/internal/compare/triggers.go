@@ -382,6 +382,15 @@ func TriggerDefinitions(
 		triggerDiff.Changes["referencing"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
 			dbTrigger.OldTable, dbTrigger.NewTable, genTrigger.OldTable, genTrigger.NewTable)
 	}
+	if !sameRowAlias(genTrigger.OldAlias, dbTrigger.OldAlias, "OLD") ||
+		!sameRowAlias(genTrigger.NewAlias, dbTrigger.NewAlias, "NEW") {
+		triggerDiff.Changes["aliases"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
+			rowAlias(dbTrigger.OldAlias, "OLD"), rowAlias(dbTrigger.NewAlias, "NEW"),
+			rowAlias(genTrigger.OldAlias, "OLD"), rowAlias(genTrigger.NewAlias, "NEW"))
+	}
+	if genTrigger.Disabled != dbTrigger.Disabled {
+		triggerDiff.Changes[difftypes.TriggerStatusChange] = fmt.Sprintf("%s -> %s", triggerStatuses[dbTrigger.Disabled], triggerStatuses[genTrigger.Disabled])
+	}
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
 		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
 	}
@@ -420,6 +429,25 @@ func TriggerDefinitions(
 
 	return triggerDiff
 }
+
+// sameRowAlias reports whether two row aliases name one row: a missing one is
+// the default name, and Oracle reads an alias without regard to case, since
+// it is written bare.
+func sameRowAlias(declared, observed, defaultName string) bool {
+	return strings.EqualFold(rowAlias(declared, defaultName), rowAlias(observed, defaultName))
+}
+
+// rowAlias is alias, or defaultName where alias is empty.
+func rowAlias(alias, defaultName string) string {
+	if alias = strings.TrimSpace(alias); alias != "" {
+		return alias
+	}
+	return defaultName
+}
+
+// triggerStatuses names a trigger's status, keyed by whether it is disabled,
+// the way Oracle's USER_TRIGGERS does.
+var triggerStatuses = map[bool]string{false: "ENABLED", true: "DISABLED"}
 
 // sameTriggerEvent reports whether two event lists name the same events. The
 // members are compared in PostgreSQL's order, and each UPDATE column is folded

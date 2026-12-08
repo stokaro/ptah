@@ -74,7 +74,13 @@ func TestRenderCreateTrigger_Clauses_HappyPath(t *testing.T) {
 			name:    "oracle event list with an update column list",
 			dialect: platform.Oracle,
 			spec:    triggerSpec{timing: "BEFORE", event: "INSERT OR UPDATE OF a", forEach: "ROW"},
-			want:    `CREATE TRIGGER t BEFORE INSERT OR UPDATE OF a ON x FOR EACH ROW`,
+			want:    "CREATE TRIGGER t BEFORE INSERT OR UPDATE OF a ON x\nFOR EACH ROW\n",
+		},
+		{
+			name:    "oracle condition",
+			dialect: platform.Oracle,
+			spec:    triggerSpec{timing: "BEFORE", event: "UPDATE", forEach: "ROW", when: "NEW.a > 0"},
+			want:    "FOR EACH ROW\nWHEN (NEW.a > 0)\nBEGIN SELECT 1; END;\n",
 		},
 	}
 	for _, test := range tests {
@@ -182,10 +188,10 @@ func TestRenderCreateTrigger_Clauses_FailurePath(t *testing.T) {
 			wantErr: `.*trigger "t" fires on TRUNCATE, which has no row trigger on Oracle`,
 		},
 		{
-			name:    "oracle postgres when",
+			name:    "oracle condition on a statement trigger",
 			dialect: platform.Oracle,
-			spec:    triggerSpec{timing: "BEFORE", event: "UPDATE", forEach: "ROW", when: "NEW.a > 0"},
-			wantErr: `.*trigger "t" has a PostgreSQL WHEN condition`,
+			spec:    triggerSpec{timing: "BEFORE", event: "UPDATE", forEach: "STATEMENT", when: "NEW.a > 0"},
+			wantErr: `.*trigger "t" has a WHEN condition and fires for each statement; Oracle takes a WHEN only on a row trigger`,
 		},
 		{
 			name:    "oracle transition tables",

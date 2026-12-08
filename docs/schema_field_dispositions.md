@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-531 fields are reachable from the desired schema, and each one carries
+534 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 426 | reaches rendered SQL on at least one target |
+| `ddl` | 429 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -757,6 +757,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.Body` | `ddl` | — |
 | `schemamodel.Trigger.Comment` | `ddl` | — |
 | `schemamodel.Trigger.Dialects` | `ddl` | — |
+| `schemamodel.Trigger.Disabled` | `ddl` | — |
 | `schemamodel.Trigger.Event` | `ddl` | — |
 | `schemamodel.Trigger.ExecuteFunction` | `ddl` | — |
 | `schemamodel.Trigger.Facets` | `ddl` | — |
@@ -765,7 +766,9 @@ migration nobody asked for.
 | `schemamodel.Trigger.FunctionArguments` | `ddl` | — |
 | `schemamodel.Trigger.FunctionReference` | `ddl` | — |
 | `schemamodel.Trigger.Name` | `ddl` | — |
+| `schemamodel.Trigger.NewAlias` | `ddl` | — |
 | `schemamodel.Trigger.NewTable` | `ddl` | — |
+| `schemamodel.Trigger.OldAlias` | `ddl` | — |
 | `schemamodel.Trigger.OldTable` | `ddl` | — |
 | `schemamodel.Trigger.SQLMode` | `ddl` | — |
 | `schemamodel.Trigger.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |

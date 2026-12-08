@@ -91,6 +91,8 @@ var booleanAttributeCases = []booleanAttributeCase{
 	{"ptah:schema:hypertable", "if_not_exists", booleanHypertable},
 	{"ptah:schema:continuousaggregate", "materialized_only", strings.ReplaceAll(booleanHypertable, "ATTR", "") +
 		"\n//ptah:schema:continuousaggregate name=\"agg\" body=\"SELECT 1\" ATTR\ntype A struct{}\n"},
+	{"ptah:schema:trigger", "disabled", booleanTable + "//ptah:schema:trigger name=\"t_bi\" table=\"t\" timing=\"BEFORE\" " +
+		"event=\"INSERT\" for=\"ROW\" body=\"BEGIN NULL; END;\" ATTR\ntype TR struct{}\n"},
 }
 
 // parseBooleanCase parses the case's source with spelling written for ATTR.

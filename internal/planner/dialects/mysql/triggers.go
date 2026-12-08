@@ -84,6 +84,18 @@ func (p *Planner) planTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []
 		if triggerDiff.Desired.Name == "" {
 			continue
 		}
+		// A trigger whose status alone differs is enabled or disabled where it
+		// stands: creating it again would compile it again for nothing. Only
+		// a target that keeps a trigger status reads one, so only there does
+		// such a change arise.
+		if triggerDiff.StatusOnly() {
+			replaced = append(replaced, triggerStatement{
+				node:       modelast.FromTrigger(triggerDiff.Desired).SetStatusOnly(),
+				table:      triggerDiff.TableName,
+				statements: 1,
+			})
+			continue
+		}
 		replaced = append(replaced, triggerStatement{
 			node:       modelast.FromTrigger(triggerDiff.Desired).SetReplace(),
 			table:      triggerDiff.TableName,

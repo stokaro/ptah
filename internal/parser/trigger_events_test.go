@@ -195,9 +195,8 @@ func TestParseCreateTrigger_PostgresEventForms_FailurePath(t *testing.T) {
 }
 
 // TestParseCreateTrigger_OtherDialectsKeepTheirWhenInTheBody shows that WHEN
-// and REFERENCING are PostgreSQL's only on a PostgreSQL-family read. SQLite
-// writes a WHEN without parentheses and Oracle a REFERENCING of row aliases;
-// both stay in the body text those renderers write back.
+// is PostgreSQL's only on a PostgreSQL-family read. SQLite writes a WHEN
+// without parentheses, which stays in the body text its renderer writes back.
 func TestParseCreateTrigger_OtherDialectsKeepTheirWhenInTheBody(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -210,12 +209,6 @@ func TestParseCreateTrigger_OtherDialectsKeepTheirWhenInTheBody(t *testing.T) {
 			dialect:  platform.SQLite,
 			sql:      `CREATE TRIGGER t BEFORE UPDATE OF a ON x FOR EACH ROW WHEN NEW.a > 0 BEGIN SELECT 1; END;`,
 			wantBody: `(?s)WHEN NEW\.a > 0\s+BEGIN.*END`,
-		},
-		{
-			name:     "oracle referencing",
-			dialect:  platform.Oracle,
-			sql:      `CREATE TRIGGER t BEFORE UPDATE ON x REFERENCING OLD AS o FOR EACH ROW BEGIN NULL; END;`,
-			wantBody: `(?s)REFERENCING OLD AS o\s+FOR EACH ROW\s+BEGIN.*END`,
 		},
 	}
 	for _, test := range tests {
