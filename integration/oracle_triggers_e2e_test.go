@@ -528,6 +528,13 @@ func TestOracleTriggersE2E_FailurePath(t *testing.T) {
 			triggers: make([]string, 0),
 		},
 		{
+			name: "a WHEN condition on an INSTEAD OF trigger, which Oracle refuses with ORA-25004",
+			declared: oracleTriggerTable + "CREATE VIEW orders_v AS SELECT id, note FROM orders;\n" +
+				"CREATE TRIGGER orders_vi INSTEAD OF INSERT ON orders_v FOR EACH ROW WHEN (NEW.id > 0)\nBEGIN\n  NULL;\nEND;\n/\n",
+			wantErr:  "trigger orders_vi fires INSTEAD OF and has a WHEN condition; Oracle takes a WHEN only on a BEFORE or AFTER trigger",
+			triggers: make([]string, 0),
+		},
+		{
 			name: "a body that does not compile",
 			declared: oracleTriggerTable + "CREATE TRIGGER orders_bad BEFORE INSERT ON orders FOR EACH ROW\n" +
 				"BEGIN\n  :NEW.missing := 1;\nEND;\n/\n",

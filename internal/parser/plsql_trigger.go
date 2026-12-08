@@ -181,6 +181,11 @@ func (p *Parser) parsePLSQLTriggerClauses(trigger *ast.CreateTriggerNode, writte
 	if !p.current.MatchIdentifierValue("WHEN") {
 		return nil
 	}
+	if trigger.Timing == "INSTEAD OF" {
+		// ORA-25004 on 23: the statement fails and no trigger is created.
+		return ptaherr.At(p.current.Start, fmt.Errorf("trigger %s fires INSTEAD OF and has a WHEN condition; "+
+			"Oracle takes a WHEN only on a BEFORE or AFTER trigger", written))
+	}
 	p.advance()
 	p.skipWhitespace()
 	when, err := p.collectParenthesizedBody("trigger WHEN condition")

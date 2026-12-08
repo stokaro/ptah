@@ -68,9 +68,9 @@ func TestRenderCreateTrigger_Oracle_HappyPath(t *testing.T) {
 }
 
 // TestRenderCreateTrigger_Oracle_FailurePath refuses by name a trigger Ptah
-// does not model on Oracle and a clause Oracle refuses on a statement trigger,
-// rather than sending a statement the server answers with an error or creates
-// as a different program.
+// does not model on Oracle and a clause Oracle refuses on a statement trigger
+// or an INSTEAD OF trigger, rather than sending a statement the server answers
+// with an error or creates as a different program.
 func TestRenderCreateTrigger_Oracle_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -91,6 +91,12 @@ func TestRenderCreateTrigger_Oracle_FailurePath(t *testing.T) {
 			name:    "an instead of trigger for each statement",
 			node:    ast.NewCreateTrigger("v_io", "v").SetTiming("INSTEAD OF").SetEvent("INSERT").SetForEach("STATEMENT").SetBody("BEGIN NULL; END;"),
 			wantErr: `.*trigger "v_io" fires INSTEAD OF for each statement; Oracle runs an INSTEAD OF trigger for each row`,
+		},
+		{
+			name: "a WHEN condition on an instead of trigger",
+			node: ast.NewCreateTrigger("v_iw", "v").SetTiming("INSTEAD OF").SetEvent("INSERT").SetForEach("ROW").
+				SetWhen("NEW.id > 0").SetBody("BEGIN NULL; END;"),
+			wantErr: `.*trigger "v_iw" has a WHEN condition and fires INSTEAD OF; Oracle takes a WHEN only on a BEFORE or AFTER trigger`,
 		},
 		{
 			name: "row aliases on a statement trigger",

@@ -202,7 +202,8 @@ func TestParseCreateTrigger_PLSQL_FailurePath(t *testing.T) {
 }
 
 // TestParseCreateTrigger_PLSQL_MalformedFailurePath refuses a header the
-// grammar does not have and a slash that ends no PL/SQL unit.
+// grammar does not have, a WHEN that Oracle refuses on an INSTEAD OF trigger
+// with ORA-25004, and a slash that ends no PL/SQL unit.
 func TestParseCreateTrigger_PLSQL_MalformedFailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -213,6 +214,11 @@ func TestParseCreateTrigger_PLSQL_MalformedFailurePath(t *testing.T) {
 			name:    "a row named twice",
 			sql:     "CREATE TRIGGER t_bi BEFORE INSERT ON t REFERENCING OLD AS a OLD AS b FOR EACH ROW BEGIN NULL; END;",
 			wantErr: `.*REFERENCING names the OLD row twice`,
+		},
+		{
+			name:    "a WHEN condition on an INSTEAD OF trigger",
+			sql:     "CREATE TRIGGER v_ioi INSTEAD OF INSERT ON v FOR EACH ROW WHEN (NEW.id > 0) BEGIN NULL; END;",
+			wantErr: `line 1, column 58: trigger v_ioi fires INSTEAD OF and has a WHEN condition; Oracle takes a WHEN only on a BEFORE or AFTER trigger`,
 		},
 		{
 			name:    "a body that is not a block",

@@ -900,7 +900,9 @@ END;
 ```
 
 A Go declaration names the aliases with `old_alias` and `new_alias`, the
-condition with `when`, and a trigger created disabled with `disabled`.
+condition with `when`, and a trigger created disabled with `disabled`. Oracle
+refuses a `WHEN` condition on an `INSTEAD OF` trigger with ORA-25004, so a
+declaration that has one is refused before anything runs.
 
 `ptah db read` writes every trigger it reads back as SQL in this form. The HCL
 that `ptah schema inspect` writes has a trigger block with no attribute for an
