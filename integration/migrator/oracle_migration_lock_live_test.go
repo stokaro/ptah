@@ -83,7 +83,7 @@ func (o *oracleLockTarget) rows(c *qt.C, table string) int {
 }
 
 // waitForSessions reports whether, within half a minute, the server shows want
-// sessions of the account that query reads from v$session counts.
+// sessions of the account that query counts.
 func (o *oracleLockTarget) waitForSessions(c *qt.C, query string, want int) bool {
 	c.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -98,10 +98,25 @@ func (o *oracleLockTarget) waitForSessions(c *qt.C, query string, want int) bool
 	return false
 }
 
-// lockWaiters counts the sessions whose last statement asked for a lock row:
-// the holder, and every run still asking.
-const lockWaiters = `SELECT COUNT(DISTINCT s.sid) FROM v$session s JOIN v$sql q ON q.sql_id IN (s.sql_id, s.prev_sql_id)
-WHERE s.username = :1 AND q.sql_text LIKE 'SELECT name FROM ptah_locks%'`
+// lockWaiters counts the sessions of the account that asked for a lock row
+// again and again: the runs waiting for a lock another session holds.
+//
+// The lock never waits on the server. It asks with FOR UPDATE NOWAIT every
+// 25 milliseconds and reads ORA-00054 while the row is held, so a waiting run
+// is idle between two attempts, in "SQL*Net message from client", and no
+// enqueue wait, blocking_session or DBA_WAITERS row shows it. What does show
+// it is the cursor: Oracle caches a session's cursor once the session has
+// parsed the statement three times, and v$open_cursor lists it as SESSION
+// CURSOR CACHED. A run that waits passes three attempts within 75
+// milliseconds; the holder asked once and got the row, and so is not counted.
+// Measured through go-ora on 21.3 and 23.26 with one holder and two waiting
+// sessions: v$open_cursor lists the statement for the two waiters and not for
+// the holder on both lines. v$session.prev_sql_id does not serve: on 21.3 it
+// is empty for a session whose last statement failed, so a waiting run never
+// names the statement there, and a count through it never reached the two
+// runs and the holder on 19.3.
+const lockWaiters = `SELECT COUNT(DISTINCT sid) FROM v$open_cursor
+WHERE user_name = :1 AND sql_text LIKE 'SELECT name FROM ptah_locks%'`
 
 // blockedSessions counts the sessions of the account that wait for a row
 // another transaction holds. The event is what says so: Oracle sets
@@ -143,7 +158,7 @@ func TestOracleMigrationLockLive_HappyPath(t *testing.T) {
 		wg.Go(func() { errs[i] = run.MigrateUp(context.Background()) })
 	}
 
-	bothWaited := o.waitForSessions(c, lockWaiters, 3)
+	bothWaited := o.waitForSessions(c, lockWaiters, len(runs))
 	c.Assert(holder.Release(context.Background()), qt.IsNil)
 	wg.Wait()
 
