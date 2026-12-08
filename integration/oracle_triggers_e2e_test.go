@@ -3,9 +3,12 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -242,6 +245,83 @@ func TestOracleTriggersE2E_ReadLeavesOutWhatItDoesNotModel(t *testing.T) {
 		"DDL_WATCH AFTER EVENT ENABLED VALID",
 		"ORDERS_COMP COMPOUND ENABLED VALID",
 	})
+}
+
+// TestOracleTriggersE2E_UndeclaredTriggerIsKeptByExclusion holds a trigger an
+// operator created by hand beside a declared table, and a schema that does not
+// declare it. The plan drops it, and the DROP is rated destructive: schema
+// apply names it and asks for YES, and cancels on any other answer, and
+// migrations up refuses a migration holding it without --allow-destructive.
+// The trigger survives both. Excluded by its table and its name, it is left
+// out of both plans, so the apply plans nothing and the trigger stays without
+// being declared.
+func TestOracleTriggersE2E_UndeclaredTriggerIsKeptByExclusion(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	runAsAccount(c, ctx, conn, []string{
+		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, amount NUMBER(10), note VARCHAR2(100))",
+		"CREATE TRIGGER orders_audit BEFORE INSERT ON orders FOR EACH ROW BEGIN :NEW.note := 'audited'; END;",
+	})
+	schemaPath := writeDeclaredSchema(c, oracleTriggerTable)
+	kept := []string{"ORDERS_AUDIT BEFORE EACH ROW ENABLED VALID"}
+
+	prompted, promptedStderr, err := runCLIProcessAnswering(ctx, c.TempDir(), binary, "no\n",
+		"schema", "apply", "--db-url", dbURL, "--schema-file", schemaPath)
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", prompted, promptedStderr))
+	c.Assert(prompted, qt.Contains, "Planned schema changes:\nDROP TRIGGER ORDERS_AUDIT;\n")
+	c.Assert(prompted, qt.Contains, "Plan rating: destructive\n"+
+		"Statement 1 of 1, destructive: DROP TRIGGER removes executable behavior from every write to its table\n"+
+		"  DROP TRIGGER ORDERS_AUDIT\n")
+	c.Assert(prompted, qt.Contains, "Schema apply canceled.")
+	c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, kept)
+
+	migrations := c.TempDir()
+	generated, generatedStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "migrations", "generate",
+		"--db-url", dbURL, "--schema-file", schemaPath, "--migrations-dir", migrations, "--name", "drop_audit")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated, generatedStderr))
+	up, upStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "migrations", "up",
+		"--db-url", dbURL, "--migrations-dir", migrations)
+	c.Assert(err, qt.IsNotNil, qt.Commentf("stdout:\n%s", up))
+	c.Assert(upStderr, qt.Matches, `(?s).*pending migrations contain destructive statements; rerun with --allow-destructive after review:\n`+
+		`- [^\n]*_drop_audit\.up\.sql:5 destructive/drop-object .*`)
+	c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, kept)
+
+	excluded := "ORDERS.ORDERS_AUDIT[type=trigger]"
+	applied, appliedStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "schema", "apply",
+		"--db-url", dbURL, "--schema-file", schemaPath, "--auto-approve", "--exclude", excluded)
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied, appliedStderr))
+	c.Assert(applied, qt.Contains, "Schema is synced")
+	c.Assert(applied, qt.Not(qt.Contains), "DROP TRIGGER")
+	unchanged := c.TempDir()
+	regenerated, regeneratedStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "migrations", "generate",
+		"--db-url", dbURL, "--schema-file", schemaPath, "--migrations-dir", unchanged, "--exclude", excluded)
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", regenerated, regeneratedStderr))
+	c.Assert(regenerated, qt.Contains, "no migration files generated")
+	c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, kept)
+}
+
+// runCLIProcessAnswering runs the binary as runCLIProcess does, with answer
+// on its standard input, as a person typing at a prompt would.
+func runCLIProcessAnswering(
+	ctx context.Context,
+	dir,
+	binaryPath,
+	answer string,
+	args ...string,
+) (stdoutText, stderrText string, err error) {
+	cmd := exec.CommandContext(ctx, binaryPath, args...)
+	cmd.Dir = dir
+	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Stdin = strings.NewReader(answer)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 // TestOracleTriggersE2E_FailurePath refuses a declared trigger Ptah does not

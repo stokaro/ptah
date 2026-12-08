@@ -914,6 +914,16 @@ A change of the status alone is `ALTER TRIGGER orders_bu ENABLE` or `DISABLE`,
 which keeps the compiled trigger. A trigger the schema leaves out is dropped
 with `DROP TRIGGER`, without `IF EXISTS`, which Oracle 21 and 19 do not take.
 
+The read takes every trigger the account owns, so a trigger created by hand
+that the schema does not declare, such as an audit trigger, is planned as a
+`DROP TRIGGER` and rated destructive. `ptah schema apply` prints the rating
+and the statement and runs it only after you type `YES`; `--auto-approve`
+skips that question. `ptah migrations up` refuses a pending migration that
+holds the `DROP` unless `--allow-destructive` is passed. To keep the trigger,
+declare it, or leave it out of the comparison by its table and its stored
+name, `--exclude 'ORDERS.ORDERS_AUDIT[type=trigger]'`, and the plan neither
+drops it nor creates it.
+
 Some triggers have no place in the model: a compound trigger, a trigger on the
 schema, the database or a nested table column, a system or DDL event, a parent
 row alias, `FOLLOWS` and `PRECEDES`, a crossedition trigger, a trigger whose
