@@ -64,8 +64,10 @@ func EngineOf(comparison descriptor.Comparison) Engine {
 }
 
 // Reading is typ as this package reads it on the engine ([Engine.Readings]):
-// the name it begins with, in lower case and up to its parentheses or
-// brackets, replaced by the name's reading. What follows the name is kept, so
+// its name, in lower case, replaced by the name's reading. The name is every
+// word of the type outside its parentheses and up to its brackets, so
+// `timestamp(3) with time zone` is named `timestamp with time zone`, as
+// `timestamp with time zone` is. The parentheses and the brackets are kept, so
 // `Float[]` reads `float4[]`, except a parenthesized list where the reading
 // writes one of its own, since the reading then states the whole type. The
 // type inside a ClickHouse Nullable, LowCardinality or Array is read the same
@@ -85,17 +87,25 @@ func (e Engine) Reading(typ string) string {
 	if end < 0 {
 		end = len(trimmed)
 	}
-	reading, found := e.Readings[strings.Join(strings.Fields(strings.ToLower(trimmed[:end])), " ")]
+	name, rest := trimmed[:end], trimmed[end:]
+	arguments := ""
+	if strings.HasPrefix(rest, "(") {
+		if closing := strings.Index(rest, ")"); closing >= 0 {
+			arguments, rest = rest[:closing+1], rest[closing+1:]
+		}
+	}
+	words, brackets := rest, ""
+	if open := strings.Index(rest, "["); open >= 0 {
+		words, brackets = rest[:open], rest[open:]
+	}
+	reading, found := e.Readings[strings.Join(strings.Fields(strings.ToLower(name+" "+words)), " ")]
 	if !found {
 		return typ
 	}
-	rest := trimmed[end:]
-	if strings.Contains(reading, "(") && strings.HasPrefix(rest, "(") {
-		if closing := strings.Index(rest, ")"); closing >= 0 {
-			rest = rest[closing+1:]
-		}
+	if strings.Contains(reading, "(") {
+		arguments = ""
 	}
-	return reading + rest
+	return reading + arguments + brackets
 }
 
 // Narrows is [IsNarrowing], as the engine reads a type that declares no size. It also

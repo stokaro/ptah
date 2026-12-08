@@ -158,6 +158,16 @@ func TestRoundingReadings_FailurePath(t *testing.T) {
 			wantErr:  `.*the rounding reading "float" of engine rows needs a lowercase name and one line of spelling`,
 		},
 		{
+			name:     "a name with parentheses",
+			readings: map[string]string{"timestamp(3)": "timestamp(3)"},
+			wantErr:  `.*the rounding reading "timestamp\(3\)" of engine rows names a type with its arguments; a reading names the type alone`,
+		},
+		{
+			name:     "a name with angle brackets",
+			readings: map[string]string{"optional<float>": "float4"},
+			wantErr:  `.*the rounding reading "optional<float>" of engine rows names a type with its arguments; a reading names the type alone`,
+		},
+		{
 			name:     "a name that is not a built-in name",
 			readings: map[string]string{"float": "float4"},
 			builtIns: []string{"decimal"},
