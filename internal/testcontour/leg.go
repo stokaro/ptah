@@ -2,6 +2,7 @@ package testcontour
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"ptah.run/internal/testcontour/shard"
 )
@@ -95,11 +97,71 @@ func runLeg(ctx context.Context, config Config, packages []packageFiles, declare
 		return fmt.Errorf("engine leg %s selects no test of %s: no declared test asks %s for these engines alone",
 			engineList, config.Package, dbtargetImportPath)
 	}
+	if config.Shards != 0 {
+		var selected []shard.Test
+		for _, id := range assigned {
+			selected = append(selected, shard.Test{Package: id.Package, Name: id.Name})
+		}
+		return runLegShard(ctx, config, listed, selected)
+	}
 	invocations := part.Invocations(listed, maxRunPattern)
 	_, _ = fmt.Fprintf(config.Stderr, "testcontour: engine leg %s runs %d of %d tests in %d go test invocations\n",
 		engineList, len(assigned), len(listed), len(invocations))
 	label := fmt.Sprintf("%s engine leg %s", config.Package, engineList)
 	return run(ctx, config, label, assigned, invocations)
+}
+
+// runLegShard runs one shard of the tests an engine leg selected. The
+// partition covers the selection only, so every shard of the leg computes the
+// same parts from the same inputs. listed is the whole listing, which orders
+// the invocations.
+func runLegShard(ctx context.Context, config Config, listed, selected []shard.Test) error {
+	engineList := strings.Join(config.Engines, ",")
+	partition, err := shard.Plan(selected, readTimings(config), config.Shards)
+	if err != nil {
+		return fmt.Errorf("partition engine leg %s of %s: %w", engineList, config.Package, err)
+	}
+	partition = selectedUnits(partition)
+	if config.Manifest != nil {
+		manifest := shard.Manifest{Shard: config.Shard, Shards: config.Shards, Partition: partition}
+		if err := json.NewEncoder(config.Manifest).Encode(manifest); err != nil {
+			return fmt.Errorf("write shard manifest: %w", err)
+		}
+	}
+	part := partition.Parts[config.Shard-1]
+	var assigned []testID
+	for _, test := range part.Tests() {
+		assigned = append(assigned, testID{Package: test.Package, Name: test.Name})
+	}
+	invocations := part.Invocations(listed, maxRunPattern)
+	_, _ = fmt.Fprintf(
+		config.Stderr,
+		"testcontour: engine leg %s shard %d of %d runs %d of %d selected tests in %d go test invocations, planned at %s; partition %s, balanced by %s\n",
+		engineList, config.Shard, config.Shards, len(assigned), len(selected), len(invocations),
+		time.Duration(part.WeightMS)*time.Millisecond, partition.Digest, partition.Weighting,
+	)
+	label := fmt.Sprintf("%s engine leg %s shard %d of %d", config.Package, engineList, config.Shard, config.Shards)
+	return run(ctx, config, label, assigned, invocations)
+}
+
+// selectedUnits marks every unit of the partition as a subset of its package
+// and recomputes the digest. A whole unit runs its package without a -run
+// filter, and an engine leg selects only some tests of a package, so a whole
+// unit would run tests the leg did not select: tests that ask for engines the
+// job never started. Every shard applies the same rewrite to the same plan, so
+// the digests agree, and verification recomputes the digest from the manifest.
+func selectedUnits(partition shard.Partition) shard.Partition {
+	parts := make([]shard.Part, len(partition.Parts))
+	for i, part := range partition.Parts {
+		part.Units = slices.Clone(part.Units)
+		for j := range part.Units {
+			part.Units[j].Whole = false
+		}
+		parts[i] = part
+	}
+	partition.Parts = parts
+	partition.Digest = partition.ComputeDigest()
+	return partition
 }
 
 // requestsOnlyLeg is the leg's selection rule: the test asks for at least one

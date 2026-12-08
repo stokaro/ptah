@@ -61,7 +61,8 @@ type Config struct {
 	TimingsFile string
 	// Engines makes the run an engine leg: it runs only the tests that reach
 	// at least one of these internal/dbtarget Engine constants and no other
-	// one, named by their Go identifiers. A leg runs unsharded.
+	// one, named by their Go identifiers. A leg may be sharded: Shards then
+	// splits the selected tests, not the whole contour.
 	Engines []string
 	// Report, when set, receives the raw go test -json stream.
 	Report io.Writer
@@ -344,9 +345,6 @@ func normalizeConfig(config Config) (Config, error) {
 // validateSelection checks that the run names one way of choosing its tests:
 // the whole contour, one shard of it, or an engine leg.
 func validateSelection(config Config) error {
-	if len(config.Engines) != 0 && (config.Shard != 0 || config.Shards != 0 || config.TimingsFile != "" || config.Manifest != nil) {
-		return errors.New("an engine leg runs unsharded, and takes no shard, timings or manifest")
-	}
 	if config.Shard < 0 || config.Shards < 0 || (config.Shards == 0) != (config.Shard == 0) ||
 		config.Shard > config.Shards {
 		return fmt.Errorf("shard %d of %d does not name a part of the contour", config.Shard, config.Shards)
