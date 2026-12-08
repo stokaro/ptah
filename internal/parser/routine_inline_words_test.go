@@ -12,25 +12,38 @@ import (
 // routineBodiesWithInlineWords are MySQL routine bodies holding an IF or a
 // REPEAT that opens no block: the REPEAT() function and the IF EXISTS and IF NOT
 // EXISTS guards, beside an IF statement whose condition is an EXISTS subquery
-// and a REPEAT statement.
+// and a REPEAT statement. The last two run the IF() and REPEAT() functions, and
+// a CASE expression, in the statement of a DECLARE ... HANDLER, after each kind
+// of condition.
 var routineBodiesWithInlineWords = []string{
 	"BEGIN\n  DECLARE r VARCHAR(40);\n  SET r = CONCAT(s, REPEAT('x', 3));\n  RETURN r;\nEND",
 	"BEGIN\n  DROP TEMPORARY TABLE IF EXISTS tmp;\n  CREATE TEMPORARY TABLE IF NOT EXISTS tmp (id INT);\n" +
 		"  IF NOT EXISTS (SELECT 1 FROM tmp) THEN INSERT INTO tmp VALUES (1); END IF;\n" +
 		"  REPEAT SET n = n - 1; UNTIL n < 1 END REPEAT;\nEND",
+	"BEGIN\n  DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SELECT IF(1, 2, 3);\n" +
+		"  DECLARE CONTINUE HANDLER FOR NOT FOUND SELECT REPEAT('a', 2);\n" +
+		"  DECLARE CONTINUE HANDLER FOR SQLWARNING SELECT CASE WHEN a THEN REPEAT('x', 2) END;\n" +
+		"  DECLARE CONTINUE HANDLER FOR 1062 SELECT IF(1, 2, 3);\n" +
+		"  DECLARE CONTINUE HANDLER FOR SQLSTATE VALUE '22012' SELECT REPEAT('b', 2);\n" +
+		"  DECLARE CONTINUE HANDLER FOR dup_key, SQLSTATE '22003' SELECT IF(1, 2, 3);\n" +
+		"  SELECT 1;\nEND",
+	"BEGIN\n  DECLARE EXIT HANDLER FOR SQLEXCEPTION RETURN IF(@x, 1, 0);\n  RETURN 1;\nEND",
 }
 
 // TestParse_MySQLRoutineInlineWords_HappyPath ends each routine at its own END
 // and reads the routine after it, on MySQL and MariaDB. Counted as blocks, the
 // REPEAT() call and the IF EXISTS guard are never closed, and the file is
 // refused as an unterminated routine body (stokaro/ptah#7254,
-// stokaro/ptah#7255).
+// stokaro/ptah#7255). So is a handler's SELECT read as a condition name, which
+// leaves the IF() or REPEAT() call after it to open a block.
 func TestParse_MySQLRoutineInlineWords_HappyPath(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 			script := "CREATE FUNCTION pad3(s VARCHAR(10)) RETURNS VARCHAR(40) DETERMINISTIC\n" + routineBodiesWithInlineWords[0] + ";\n" +
-				"CREATE PROCEDURE scratch(IN n INT)\n" + routineBodiesWithInlineWords[1] + ";\n"
+				"CREATE PROCEDURE scratch(IN n INT)\n" + routineBodiesWithInlineWords[1] + ";\n" +
+				"CREATE PROCEDURE handled(IN a INT)\n" + routineBodiesWithInlineWords[2] + ";\n" +
+				"CREATE FUNCTION guarded() RETURNS INT DETERMINISTIC\n" + routineBodiesWithInlineWords[3] + ";\n"
 
 			statements, err := parser.NewParser(script, parser.WithDialect(dialect)).Parse()
 
@@ -122,4 +135,27 @@ func TestParse_MySQLRoutineStatementStart_HappyPath(t *testing.T) {
 			c.Assert(bodies, qt.DeepEquals, statementStartBodies)
 		})
 	}
+}
+
+// forLoopFunction is a MariaDB function whose body is a FOR loop written
+// without BEGIN.
+const forLoopFunction = "CREATE FUNCTION first3() RETURNS INT DETERMINISTIC\nFOR i IN 1 .. 3 DO RETURN i; END FOR"
+
+// TestParse_MariaDBForLoopFunction_HappyPath keeps forLoopFunction whole and
+// reads the table after it. A function's body starts at a FOR as a procedure's
+// does. Read only from an IF, CASE, LOOP, WHILE, REPEAT, BEGIN or RETURN, the
+// body starts at none of them, and the END FOR left after the function's first
+// semicolon is refused.
+func TestParse_MariaDBForLoopFunction_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	statements, err := parser.NewParser(forLoopFunction+";\nCREATE TABLE t (id int);\n", parser.WithDialect("mariadb")).Parse()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements.Statements, qt.HasLen, 2)
+	routine, ok := statements.Statements[0].(*ast.OpaqueRoutineNode)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("parsed %T", statements.Statements[0]))
+	c.Assert(routine.SQL, qt.Equals, forLoopFunction)
+	_, ok = statements.Statements[1].(*ast.CreateTableNode)
+	c.Assert(ok, qt.IsTrue)
 }

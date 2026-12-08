@@ -22,7 +22,8 @@ const (
 	routineBodyWord
 	// routineLabel follows a label and its colon.
 	routineLabel
-	// routineRead has found the body's start and watches nothing more.
+	// routineRead has found the body's start, or that the body is a plain
+	// statement, and watches nothing more.
 	routineRead
 )
 
@@ -32,7 +33,10 @@ const (
 // a BEGIN block. Where the header ends is the routine reader's answer
 // ([compound.BodyStart]), so the splitter cuts a routine where the reader
 // reads one. Read only by BEGIN, such a body is cut at its first semicolon,
-// and `END IF` is sent as a statement of its own (stokaro/ptah#7265).
+// and `END IF` is sent as a statement of its own (stokaro/ptah#7265). A BEGIN
+// anywhere else opens nothing: in `CREATE PROCEDURE p() DELETE FROM t WHERE
+// begin < NOW()`, begin is a column, and opened as a block it takes every
+// statement after the routine into it (stokaro/ptah#7280).
 type routineHeader struct {
 	stage  routineStage
 	parens int
@@ -54,32 +58,28 @@ func (h routineHeader) reading() bool {
 	return h.stage != routineNone && h.stage != routineRead
 }
 
-// word reads one word, in upper case, and reports whether it opens a body that
-// is one compound statement. A BEGIN is not one: the caller opens it as a
-// block wherever the header has it.
-func (h *routineHeader) word(value string) bool {
+// word reads one word, in upper case, and reports what it opens.
+func (h *routineHeader) word(value string) bodyOpening {
 	switch h.stage {
 	case routineCharacteristics:
 		switch h.start.Word(value) {
 		case compound.AtToken:
 			h.stage = routineRead
-			if opensCompoundStatement(value) {
-				return true
+			if opening := openingOf(value); opening != opensNothing {
+				return opening
 			}
-			if value != "BEGIN" {
-				h.stage = routineBodyWord
-			}
+			h.stage = routineBodyWord
 		case compound.AtLabel:
 			h.stage = routineRead
-			return opensCompoundStatement(value)
+			return openingOf(value)
 		}
 	case routineLabel:
 		h.stage = routineRead
-		return opensCompoundStatement(value)
+		return openingOf(value)
 	case routineBodyWord:
 		h.stage = routineRead
 	}
-	return false
+	return opensNothing
 }
 
 // symbol reads one punctuation token.

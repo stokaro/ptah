@@ -234,14 +234,19 @@ const (
 // condition [, condition] ... statement` to the statement, which may be an IF,
 // a CASE or a loop written without BEGIN. A condition is an error number, a
 // SQLSTATE [VALUE] string, SQLWARNING, NOT FOUND, SQLEXCEPTION or a condition
-// name. IF, CASE, LOOP, WHILE, REPEAT, FOR and BEGIN are reserved, so none of
-// them is a condition name, and the first of them starts the statement. A
-// second word after a condition name, with no comma between them, starts a
-// statement that opens no block.
+// name, and every scanner gives an error number as a word.
+//
+// The statement starts at the first word after a whole condition with no comma
+// between them, and at any word that starts a statement and names no
+// condition: IF, CASE, LOOP, WHILE, REPEAT, FOR, BEGIN and the words
+// [handlerStatementWord] lists. Read as a condition name, the SELECT of
+// `FOR SQLEXCEPTION SELECT IF(1, 2, 3)` leaves the IF() call to open a block
+// that no END closes.
 type handlerHeader struct {
 	stage handlerStage
-	// named records a word read as a condition name since the last comma.
-	named bool
+	// whole records a whole condition since the last comma: a condition name,
+	// an error number, SQLWARNING, SQLEXCEPTION or NOT FOUND.
+	whole bool
 }
 
 // word reads one word and reports whether it starts the handler's statement.
@@ -255,18 +260,17 @@ func (h *handlerHeader) word(value string) bool {
 		h.stage = handlerNone
 		if value == "FOR" {
 			h.stage = handlerConditions
-			h.named = false
+			h.whole = false
 		}
 	case handlerConditions:
 		switch {
-		case value == "BEGIN" || closesWithKeyword(value):
+		case h.whole || value == "BEGIN" || closesWithKeyword(value) || handlerStatementWord(value):
 			h.stage = handlerNone
 			return true
 		case handlerConditionWord(value):
-		case h.named:
-			h.stage = handlerNone
+			h.whole = value == "SQLWARNING" || value == "SQLEXCEPTION" || value == "FOUND"
 		default:
-			h.named = true
+			h.whole = true
 		}
 	}
 	return false
@@ -275,7 +279,7 @@ func (h *handlerHeader) word(value string) bool {
 // symbol reads one punctuation token: a comma starts the next condition.
 func (h *handlerHeader) symbol(value string) {
 	if value == "," {
-		h.named = false
+		h.whole = false
 	}
 }
 
@@ -284,6 +288,21 @@ func (h *handlerHeader) symbol(value string) {
 func handlerConditionWord(value string) bool {
 	switch value {
 	case "SQLSTATE", "VALUE", "SQLWARNING", "NOT", "FOUND", "SQLEXCEPTION":
+		return true
+	default:
+		return false
+	}
+}
+
+// handlerStatementWord reports whether value starts a statement a handler may
+// run. Each is reserved in MySQL and MariaDB, so none names a condition, except
+// DO, which a condition is not named in practice. A statement after a SQLSTATE
+// string starts with no comma and no whole condition before it, since no
+// scanner gives the string to [Blocks].
+func handlerStatementWord(value string) bool {
+	switch value {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "SET", "CALL", "RETURN", "DO",
+		"LEAVE", "ITERATE", "SIGNAL", "RESIGNAL", "WITH", "VALUES", "TABLE", "FETCH":
 		return true
 	default:
 		return false
