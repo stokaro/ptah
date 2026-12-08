@@ -19,6 +19,18 @@ import (
 // conditions. Contract 26.5.
 const RoundingFeature = "engine.rounding"
 
+// RoundingReadingsFeature has an engine state, beside its rounding
+// conditions, EngineRounding.readings: a type name of the engine mapped to the
+// host's spelling of a type that holds the same values, such as float to
+// float4 where the engine's float holds 32 bits. The host reads the kind,
+// size, sign and precision of a change from the spelling, so it can tell a
+// change that keeps every value from one that rounds or cuts one, and never
+// writes the spelling into a condition or a statement. A host that does not
+// list it receives the conditions without the readings and reads each type as
+// it is spelled. It is a two-way feature: the provider lists it, and so does
+// each engine that states readings, beside RoundingFeature. Contract 26.6.
+const RoundingReadingsFeature = "engine.rounding-readings"
+
 // The placeholders an EngineRounding condition holds, which the host's plan
 // replaces; see EngineRounding.
 const (
@@ -32,8 +44,11 @@ const (
 // too, and the conditions are ones a host can fill in. Each condition is one
 // line of text holding the placeholders it needs, an array or a composite is
 // read only with a round trip, and every name is lowercase. Where the
-// conditions list built-in names, a catalog name and a synonym begin with
-// one of them. The host reads the SQL of a condition; the SDK does not.
+// conditions list built-in names, a catalog name, a synonym and a reading
+// begin with one of them. The engine states readings exactly when it lists
+// RoundingReadingsFeature, and the provider lists that feature too. The host
+// reads the SQL of a condition and the spelling of a reading; the SDK does
+// not.
 func validateRounding(description *protocol.Description, engine *protocol.Engine) error {
 	listed := slices.Contains(engine.GetFeatures(), RoundingFeature)
 	rounding := engine.GetRounding()
@@ -42,8 +57,9 @@ func validateRounding(description *protocol.Description, engine *protocol.Engine
 		return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, RoundingFeature)
 	case listed != (rounding != nil):
 		return fmt.Errorf("%w: engine %s states rounding conditions exactly when it lists %s", ErrProtocol, engine.GetId(), RoundingFeature)
-	case rounding == nil:
-		return nil
+	}
+	if err := validateRoundingReadingsFeature(description, engine); err != nil || rounding == nil {
+		return err
 	}
 	if err := validateRoundingConditions(engine.GetId(), rounding); err != nil {
 		return err
@@ -52,6 +68,20 @@ func validateRounding(description *protocol.Description, engine *protocol.Engine
 		return err
 	}
 	return validateRoundingBuiltIns(engine.GetId(), rounding)
+}
+
+// validateRoundingReadingsFeature checks that an engine states rounding
+// readings exactly when it lists RoundingReadingsFeature, and that the
+// provider lists the feature too.
+func validateRoundingReadingsFeature(description *protocol.Description, engine *protocol.Engine) error {
+	listed := slices.Contains(engine.GetFeatures(), RoundingReadingsFeature)
+	switch {
+	case listed && !slices.Contains(description.GetFeatures(), RoundingReadingsFeature):
+		return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, RoundingReadingsFeature)
+	case listed != (len(engine.GetRounding().GetReadings()) > 0):
+		return fmt.Errorf("%w: engine %s states rounding readings exactly when it lists %s", ErrProtocol, engine.GetId(), RoundingReadingsFeature)
+	}
+	return nil
 }
 
 // validateRoundingConditions checks the four conditions of rounding: at least
@@ -107,7 +137,10 @@ func validateRoundingNames(engine string, rounding *protocol.EngineRounding) err
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
-	}{{"cast type", rounding.GetCastTypes()}, {"domain", rounding.GetDomains()}, {"synonym", rounding.GetSynonyms()}} {
+	}{
+		{"cast type", rounding.GetCastTypes()}, {"domain", rounding.GetDomains()}, {"synonym", rounding.GetSynonyms()},
+		{"reading", rounding.GetReadings()},
+	} {
 		for _, name := range slices.Sorted(maps.Keys(spellings.of)) {
 			spelling := spellings.of[name]
 			if !roundingName(name) || !comparisonReason(spelling) || len(spelling) > maxQuerySpelling {
@@ -138,16 +171,17 @@ func roundingName(name string) bool {
 	return comparisonReason(name) && len(name) <= maxQuerySpelling && name == strings.ToLower(name)
 }
 
-// validateRoundingBuiltIns refuses a catalog name or a synonym that does not
-// begin with one of the engine's built-in names, where the rounding lists
-// them: the host would read the name as the user's type, and the catalog name
-// or the synonym as nothing.
+// validateRoundingBuiltIns refuses a catalog name, a synonym or a reading
+// that does not begin with one of the engine's built-in names, where the
+// rounding lists them: the host would read the name as the user's type, and
+// the catalog name, the synonym or the reading as nothing.
 func validateRoundingBuiltIns(engine string, rounding *protocol.EngineRounding) error {
 	builtIns := rounding.GetBuiltIns()
 	if len(builtIns) == 0 {
 		return nil
 	}
-	for _, name := range slices.Concat(rounding.GetCatalogNames(), slices.Sorted(maps.Keys(rounding.GetSynonyms()))) {
+	names := slices.Concat(rounding.GetCatalogNames(), slices.Sorted(maps.Keys(rounding.GetSynonyms())), slices.Sorted(maps.Keys(rounding.GetReadings())))
+	for _, name := range names {
 		if first, _, _ := strings.Cut(name, " "); !slices.Contains(builtIns, first) {
 			return fmt.Errorf("%w: the rounding name %q of engine %s is not one of its built-in names", ErrProtocol, name, engine)
 		}
@@ -156,9 +190,18 @@ func validateRoundingBuiltIns(engine string, rounding *protocol.EngineRounding) 
 }
 
 // negotiateRounding removes an engine's rounding conditions unless the host
-// lists RoundingFeature.
+// lists RoundingFeature, and their readings unless it lists
+// RoundingReadingsFeature. An engine left without readings loses
+// RoundingReadingsFeature, as one whose conditions the host did not ask for
+// does.
 func negotiateRounding(engine *protocol.Engine, hostFeatures []string) {
 	if !slices.Contains(hostFeatures, RoundingFeature) {
 		engine.Rounding = nil
+	}
+	if rounding := engine.GetRounding(); rounding != nil && !slices.Contains(hostFeatures, RoundingReadingsFeature) {
+		rounding.Readings = nil
+	}
+	if len(engine.GetRounding().GetReadings()) == 0 {
+		engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == RoundingReadingsFeature })
 	}
 }

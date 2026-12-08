@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.5. Each released SDK speaks one contract:
+speaks contract 26.6. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -278,8 +278,8 @@ does not oblige a peer to use it.
   `security.advisory-snapshot`, `database.dev-replay-trust`,
   `sessions.repeatable-record`, `schema.reserved-repeatable-record`,
   `query.lexical-dollars`, `source.sql-statements`,
-  `schema.index-storage-parameters`, `query.lexical-identifier-escapes` and
-  `engine.rounding`. The
+  `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
+  `engine.rounding` and `engine.rounding-readings`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -2073,6 +2073,36 @@ SQL of a condition; the SDK does not. The host holds the conditions to the
 same rules as a built-in engine's, and refuses, naming the provider and the
 engine, conditions it cannot use: none stated, a condition, spelling or name
 that is not one line of printable text, or a placeholder a condition lacks.
+
+`EngineRounding.readings` (contract 26.6, `engine.rounding-readings`) says
+what the engine's type names hold. A reading maps a lowercase type name of the
+engine to the host's spelling of a type that holds the same values. The host
+reads the kind, size, sign and precision of a change from that spelling, and
+never writes the spelling into a condition or a statement: a condition still
+converts with the engine's own type. A name with no reading is read as it is
+spelled, so a name that holds other values than the host's type of that name
+needs one. YDB's `Float` is a 32-bit float where the host reads a bare `float`
+as a 64-bit one, and YDB's `Datetime` keeps whole seconds, so YDB states these
+readings:
+
+| Type | Reading |
+| --- | --- |
+| `float` | `float4` |
+| `double` | `float8` |
+| `datetime` | `timestamp(0)` |
+| `timestamp` | `timestamp(6)` |
+| `utf8` | `text` |
+| `string` | `bytea` |
+
+With them the host can read `Double` to `Float` as a change that keeps fewer
+digits, and `Timestamp` to `Datetime` as one that drops the fraction of a
+second. The provider and each engine that states readings list the feature
+beside `engine.rounding`, and so does the host. A host that does not list it
+receives the conditions without the readings and reads each type as it is
+spelled, as a host of contract 26.5 does. The SDK refuses readings without the
+feature and the feature without readings, a reading whose name is not
+lowercase or whose spelling is not one line of text, and, where the engine
+lists built-in names, a reading whose name does not begin with one.
 
 ### Query-builder spelling
 

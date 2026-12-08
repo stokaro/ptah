@@ -147,7 +147,7 @@ func TestNewHostRefusesAProviderOfContract25(t *testing.T) {
 	_, err := startProvider(c.Context(), newHostOptions(c, buildContract25Fixture(c, "provider")))
 
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
-	c.Assert(err, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.5; rebuild the provider with an SDK of revision 26.*`)
+	c.Assert(err, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.6; rebuild the provider with an SDK of revision 26.*`)
 }
 
 // A host built from the SDK of contract 25 announces revision 25, and a

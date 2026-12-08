@@ -5216,4 +5216,11 @@ message EngineRounding {
   // be. A quoted name not listed is the user's own type. Empty reads every
   // quoted name without its quotes.
   repeated string catalog_names = 11;
+  // A lowercase type name of the engine to the host's spelling of a type
+  // that holds the same values, such as float to float4 where the engine's
+  // float holds 32 bits. The host reads the kind, size, sign and precision
+  // of a change from the spelling and never writes it into a condition or a
+  // statement. A name not listed is read as it is spelled. Contract 26.6,
+  // under engine.rounding-readings.
+  map<string, string> readings = 12;
 }
