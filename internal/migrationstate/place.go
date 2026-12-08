@@ -1,15 +1,15 @@
-// Package migrationnames decides how a migration planned against a live
-// database names the objects it changes. The file runs later, on a session
-// whose search path nobody knows when it is planned, so on an engine that
-// resolves a bare name along a search path every name it writes carries a
-// schema.
+// Package migrationstate reads the two states a migration is planned from:
+// the desired schema, named as the migration file will name it, and the
+// database, read at the scope a comparison with that schema needs and
+// narrowed by the run's selection. [Read] is the whole step and [Place] is
+// the part that decides names.
 //
-// `ptah migrations generate` writes such a migration through
+// `ptah migrations generate` writes a migration from these states through
 // [ptah.run/migration/generator.PlanMigration], and `ptah migrations plan`
-// prints it. Both take their names from [Place], which is what keeps the
-// printed plan a preview of the written file: two copies of the placement
-// agree when the second is written and stop agreeing when the first changes.
-package migrationnames
+// prints one from them. Both call [Read], which is what keeps the printed
+// plan a preview of the written file: two copies of the read agree when the
+// second is written and stop agreeing when the first changes.
+package migrationstate
 
 import (
 	"context"
@@ -26,13 +26,14 @@ import (
 // Place returns desired with every name it writes without a schema placed in
 // the current schema of the connection info describes, and ctx asking the read
 // of that database to name every object's schema, the current schema's
-// included, even when the connection's URL pins search_path. Both sides of the
-// comparison then name each object by its schema, and so does every statement
-// planned from them: an ALTER, a COMMENT, a GRANT, a foreign key and a
-// user-type reference reach the object compared, and not a same-named object
-// the search path of the session the file runs on finds first, such as one in
-// pg_catalog. Placing only a rendered DROP would leave the others free to
-// resolve elsewhere.
+// included, even when the connection's URL pins search_path. A migration file
+// runs later, on a session whose search path nobody knows when it is planned,
+// so both sides of the comparison name each object by its schema, and so does
+// every statement planned from them: an ALTER, a COMMENT, a GRANT, a foreign
+// key and a user-type reference reach the object compared, and not a
+// same-named object the search path of the session the file runs on finds
+// first, such as one in pg_catalog. Placing only a rendered DROP would leave
+// the others free to resolve elsewhere.
 //
 // On an engine that does not resolve names along a search path, desired is
 // returned as it is; the context asks for qualified names there too, and a

@@ -3,9 +3,14 @@
 package integration_test
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -73,6 +78,61 @@ func TestMigrationsPlanPrintsTheGeneratedUpFileE2E(t *testing.T) {
 			c.Assert(up, qt.Contains, `REFERENCES "public"."accounts"`)
 		})
 	}
+}
+
+// planMatchesGenerateGrantedEntities declares the role a MySQL test creates,
+// the table it grants on, and one of the two privileges the database holds on
+// the table. The role's name is the one argument.
+const planMatchesGenerateGrantedEntities = `package entities
+
+//ptah:schema:role name="%[1]s" dialects="mysql"
+type Reader struct{}
+
+//ptah:schema:table name="items"
+type Item struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+}
+
+//ptah:schema:grant role="%[1]s" privilege="SELECT" on_table="items" dialects="mysql"
+type ItemsRead struct{}
+`
+
+// TestMigrationsPlanPrintsTheGeneratedGrantsE2E runs the shipped binary's
+// `migrations plan` and `migrations generate` against one MySQL database whose
+// role holds a privilege on the whole database and one on a table that the
+// desired schema does not declare, and holds the statements plan prints equal
+// to the statements of the up file generate writes. The read reports both
+// grants with the database's name; the file names the database a statement
+// runs in, `ON *` and the bare table, so it applies to a database of another
+// name, and the plan has to print that too (stokaro/ptah#7273).
+func TestMigrationsPlanPrintsTheGeneratedGrantsE2E(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLScratch(c)
+	role := fmt.Sprintf("ptah_rdr_%d", time.Now().UnixNano())
+	_, err := scratch.admin.ExecContext(c.Context(), "CREATE ROLE "+role)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, err := scratch.admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+		c.Check(err, qt.IsNil)
+	})
+	_, target := scratch.builtAs(c, "plan_grants", "CREATE TABLE items (id int PRIMARY KEY);\n"+
+		"GRANT SELECT, INSERT ON items TO "+role+";\nGRANT SELECT ON * TO "+role+";\n")
+	root := filepath.Join(c.TempDir(), "entities")
+	c.Assert(os.MkdirAll(root, 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "models.go"), fmt.Appendf(nil, planMatchesGenerateGrantedEntities, role), 0o600), qt.IsNil)
+	dir := c.TempDir()
+
+	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "plan", "--db-url", target, "--root-dir", root)
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{},
+		"migrations", "generate", "--db-url", target, "--root-dir", root, "--migrations-dir", dir, "--name", "revoke")
+
+	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	up := readText(c, migrationFile(c, dir, "*_revoke.up.sql"))
+	c.Assert(plannedStatements(c, plan.Stdout), qt.DeepEquals, sqlStatements(up), qt.Commentf("plan:\n%s\nup file:\n%s", plan.Stdout, up))
+	c.Assert(up, qt.Contains, "REVOKE SELECT ON * FROM `"+role+"`;")
+	c.Assert(up, qt.Contains, "REVOKE INSERT ON `items` FROM `"+role+"`;")
 }
 
 // plannedStatements are the statements under the migration SQL heading of

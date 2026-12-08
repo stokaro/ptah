@@ -1954,6 +1954,8 @@ selected `app`. A migration planned against a dev database, and a checkpoint,
 write such a grant as `ON *`, and a grant on a table or a routine of the
 database by its name alone, so the file grants on the database it is applied
 to. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+`migrations plan` prints such grants the same way, since it shows the SQL
+`migrations generate` writes; measured on MySQL 26.10.
 
 A grant may name columns of a table or a view, as in
 ``GRANT SELECT (id, name) ON t1 TO `reader` ``. The server holds it as a
