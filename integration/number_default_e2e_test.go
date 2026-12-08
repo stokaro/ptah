@@ -67,9 +67,10 @@ func TestApplyOracleNumberDefaultE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
-	// DATA_DEFAULT keeps the line break after the last column's default.
-	stored := "SELECT column_name || ' ' || RTRIM(data_default_vc, CHR(10)) FROM user_tab_cols " +
-		"WHERE table_name = 'TALLIES' AND data_default_vc IS NOT NULL ORDER BY column_name"
+	// DATA_DEFAULT keeps the line break after the last column's default, and
+	// accountDefaults trims it.
+	stored := "SELECT column_name, data_default FROM user_tab_cols " +
+		"WHERE table_name = 'TALLIES' AND data_default IS NOT NULL ORDER BY column_name"
 	declared := func(below string) string {
 		return "CREATE TABLE tallies (\n" +
 			"  id NUMBER(10) PRIMARY KEY,\n" +
@@ -96,6 +97,6 @@ func TestApplyOracleNumberDefaultE2E(t *testing.T) {
 		c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 		c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
 		c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
-		c.Assert(accountNames(c, ctx, conn, stored), qt.DeepEquals, step.want)
+		c.Assert(accountDefaults(c, ctx, conn, stored), qt.DeepEquals, step.want)
 	}
 }

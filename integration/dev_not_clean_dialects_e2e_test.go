@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dbtarget"
@@ -197,8 +198,13 @@ func oracleDevDatabase(c *qt.C) devDialectDatabase {
 	createOracleUser(c.Context(), c, admin, account)
 	c.Cleanup(func() { dropOracleUser(context.Background(), c, admin, account) })
 	// The objects the reset drops besides tables and views, so a test can
-	// leave one of each.
-	execOracle(c.Context(), c, admin, "GRANT CREATE SEQUENCE, CREATE SYNONYM, CREATE TYPE, CREATE DOMAIN TO "+account)
+	// leave one of each. CREATE DOMAIN is a privilege only a line with domains
+	// has: Oracle 19c and 21 answer ORA-00990 to the grant.
+	privileges := "CREATE SEQUENCE, CREATE SYNONYM, CREATE TYPE"
+	if admin.Info().Capabilities.Has(capability.DomainTypes) {
+		privileges += ", CREATE DOMAIN"
+	}
+	execOracle(c.Context(), c, admin, "GRANT "+privileges+" TO "+account)
 	devURL := oracleURLAs(c, adminURL, account)
 	return devDialectDatabase{
 		url:      devURL,

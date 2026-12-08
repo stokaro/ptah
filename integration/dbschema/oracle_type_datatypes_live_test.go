@@ -23,7 +23,8 @@ func TestOracleNativeTypeDimensionsLive(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, dbtarget.Oracle))
+	// Oracle 23: the test needs CREATE DOMAIN, which Oracle 19c and 21 answer with ORA-00901.
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, dbtarget.Oracle23))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	defer func() {

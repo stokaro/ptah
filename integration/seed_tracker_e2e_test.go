@@ -21,9 +21,9 @@ import (
 const (
 	// sqlServerDropTableIfExists removes a table when it exists.
 	sqlServerDropTableIfExists = "DROP TABLE IF EXISTS %s"
-	// oracleDropTableIfExists is the same statement for Oracle. Oracle 21 has
-	// no DROP TABLE IF EXISTS, so it is a block that ignores ORA-00942, table
-	// or view does not exist.
+	// oracleDropTableIfExists is the same statement for Oracle. Oracle 19c
+	// and 21 have no DROP TABLE IF EXISTS, so it is a block that ignores
+	// ORA-00942, table or view does not exist.
 	oracleDropTableIfExists = `BEGIN
     EXECUTE IMMEDIATE 'DROP TABLE %s';
 EXCEPTION

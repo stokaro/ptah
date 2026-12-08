@@ -35,7 +35,8 @@ func TestApplyOraclePredicateDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 	defer cancel()
-	dbURL := dbtarget.URL(c, dbtarget.Oracle)
+	// Oracle 23: the test needs the BOOLEAN type, which Oracle 19c and 21 refuse.
+	dbURL := dbtarget.URL(c, dbtarget.Oracle23)
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)

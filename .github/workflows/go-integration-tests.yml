@@ -1000,6 +1000,9 @@ jobs:
           SQLSERVER_TEST_DSN: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           SQLSERVER_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           ORACLE_TEST_URL: "oracle://ptah:ptah_password@localhost:1521/FREEPDB1"
+          # The same account, for a test that needs a construct Oracle 19c
+          # lacks. The Oracle 19c leg does not offer it.
+          ORACLE_23_TEST_URL: "oracle://ptah:ptah_password@localhost:1521/FREEPDB1"
           # A DEV account on the same server, and never the target's.
           #
           # Oracle stores a rewrite of a generated column's expression rather
@@ -1029,6 +1032,9 @@ jobs:
           # ORACLE_TEST_URL stays plain, because the contour's Oracle test
           # calls DropAllTables (stokaro/ptah#1920).
           ORACLE_ADMIN_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
+          # The same account again, for a test that needs a privilege Oracle
+          # 19c lacks. The Oracle 19c leg does not offer it either.
+          ORACLE_ADMIN_23_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
           PTAH_SQLSERVER_TEST_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           PTAH_OCI_TEST_REGISTRY: "127.0.0.1:5000"
         run: |
@@ -1119,16 +1125,19 @@ jobs:
   # testcontour selects what the leg runs: every integration test whose
   # requested internal/dbtarget engines are all Oracle ones. It refuses a
   # skipped or unreported test here as on the shards, and an empty selection.
-  # A test that needs a construct 19c lacks asks for dbtarget.Oracle23, which
-  # this leg does not offer, so the leg leaves it to the shards.
+  # A test that needs a construct 19c lacks asks for dbtarget.Oracle23 or
+  # dbtarget.OracleAdmin23, which this leg does not offer, so the leg leaves
+  # it to the shards.
   oracle-19c:
     name: Oracle 19c leg
     needs: [scope]
     if: needs.scope.outputs.oracle19c == 'true'
     runs-on: ubuntu-latest
     # On a cache miss the database is created here: 2 to 4 minutes to pull,
-    # 12 to 14 to create. The tests run on top of that.
-    timeout-minutes: 90
+    # 12 to 14 to create. The tests run on top of that, unsharded, because
+    # they share the one database: the integration package alone took 45
+    # minutes on the first run.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v7
 
@@ -1164,7 +1173,7 @@ jobs:
             --engines Oracle,OracleDev,OracleAdmin \
             --tags integration \
             --race=${{ inputs.race == true }} \
-            --timeout 50m \
+            --timeout 80m \
             --report-dir "$RUNNER_TEMP/oracle-19c-contour"
 
       - name: Upload the leg report

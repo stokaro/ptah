@@ -133,9 +133,12 @@ func applyOracleCleanupFixture(c *qt.C, ctx context.Context, conn *dbschema.Data
 	})
 }
 
+// newOracleCleanupLiveConnection connects to Oracle 23: the fixture creates
+// domains and a flexible domain, which Oracle 19c and 21 refuse with
+// ORA-00901.
 func newOracleCleanupLiveConnection(c *qt.C, ctx context.Context) *dbschema.DatabaseConnection {
 	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, dbtarget.Oracle))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, dbtarget.Oracle23))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 	return conn

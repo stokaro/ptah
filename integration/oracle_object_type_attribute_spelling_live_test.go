@@ -34,7 +34,8 @@ import (
 // second plan carried CREATE OR REPLACE TYPE, which Oracle refuses with
 // ORA-02303 while the table uses the type, measured on 23.26.3.0.0.
 func TestOracleObjectTypeAttributeSpellingsConvergeLive(t *testing.T) {
-	dbURL := dbtarget.URL(t, dbtarget.Oracle)
+	// Oracle 23: the test needs the BOOLEAN type, which Oracle 19c and 21 refuse.
+	dbURL := dbtarget.URL(t, dbtarget.Oracle23)
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

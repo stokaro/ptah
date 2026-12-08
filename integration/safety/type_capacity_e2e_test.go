@@ -261,8 +261,8 @@ func TestSchemaPlanE2E_ClickHouseLeavesAColumnItCannotConvertUnreadable(t *testi
 // change of type needs an empty column and a lower precision does too. The rating answers
 // to the type in every case.
 func TestSchemaPlanE2E_OracleChangesACapacityAsTheServerAllows(t *testing.T) {
-	number := temporalEngine{engine: dbtarget.OracleAdmin, read: "SELECT TO_CHAR(c) FROM t", table: oracleTypeTable}
-	raw := temporalEngine{engine: dbtarget.OracleAdmin, read: "SELECT RAWTOHEX(c) FROM t", table: oracleTypeTable}
+	number := temporalEngine{engine: dbtarget.OracleAdmin, read: "SELECT TO_CHAR(c) FROM t", table: oracleTypeTable, drop: oracleDropTypeTable}
+	raw := temporalEngine{engine: dbtarget.OracleAdmin, read: "SELECT RAWTOHEX(c) FROM t", table: oracleTypeTable, drop: oracleDropTypeTable}
 	const byteValue = "HEXTORAW('01')"
 	rows := []struct {
 		name            string

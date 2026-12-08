@@ -98,11 +98,6 @@ func (o *oracleLockTarget) waitForSessions(c *qt.C, query string, want int) bool
 	return false
 }
 
-// lockWaiters counts the sessions whose last statement asked for a lock row:
-// the holder, and every run still asking.
-const lockWaiters = `SELECT COUNT(DISTINCT s.sid) FROM v$session s JOIN v$sql q ON q.sql_id IN (s.sql_id, s.prev_sql_id)
-WHERE s.username = :1 AND q.sql_text LIKE 'SELECT name FROM ptah_locks%'`
-
 // blockedSessions counts the sessions of the account that wait for a row
 // another transaction holds. The event is what says so: Oracle sets
 // blocking_session for other waits too, and a commit waiting for the log
@@ -143,7 +138,11 @@ func TestOracleMigrationLockLive_HappyPath(t *testing.T) {
 		wg.Go(func() { errs[i] = run.MigrateUp(context.Background()) })
 	}
 
-	bothWaited := o.waitForSessions(c, lockWaiters, 3)
+	// Both runs wait on the row the holder keeps. Counted by the statement a
+	// session ran last instead, through v$sql, the holder and the runs never
+	// reached three sessions on Oracle 19c within the half minute, while both
+	// runs waited and applied the migration once.
+	bothWaited := o.waitForSessions(c, blockedSessions, 2)
 	c.Assert(holder.Release(context.Background()), qt.IsNil)
 	wg.Wait()
 

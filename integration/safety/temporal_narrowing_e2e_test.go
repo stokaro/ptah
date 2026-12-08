@@ -3,6 +3,7 @@
 package safety_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,8 @@ type temporalEngine struct {
 	engine dbtarget.Engine
 	read   string
 	table  string
+	// drop removes table t where it exists. Empty means DROP TABLE IF EXISTS t.
+	drop string
 }
 
 var (
@@ -141,7 +144,7 @@ func applySchema(c *qt.C, address, schema string) {
 // builtColumn replaces table t with one whose column c is of the type, holding one row.
 func builtColumn(c *qt.C, conn *dbschema.DatabaseConnection, engine temporalEngine, columnType, value string) {
 	c.Helper()
-	_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
+	_, err := conn.ExecContext(c.Context(), cmp.Or(engine.drop, "DROP TABLE IF EXISTS t"))
 	c.Assert(err, qt.IsNil)
 	_, err = conn.ExecContext(c.Context(), fmt.Sprintf(engine.table, columnType))
 	c.Assert(err, qt.IsNil)

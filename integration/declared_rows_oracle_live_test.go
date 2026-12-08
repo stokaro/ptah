@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -169,7 +170,7 @@ func openOracleDeclaredRows(c *qt.C, ctx context.Context, table string) *dbschem
 
 func dropOracleDeclaredRowsTable(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, table string) {
 	c.Helper()
-	_, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+table+" PURGE")
+	_, err := conn.ExecContext(ctx, fmt.Sprintf(oracleDropTableIfExists, table+" PURGE"))
 	c.Check(err, qt.IsNil)
 }
 
@@ -192,8 +193,10 @@ func oracleDeclaredRowsPlan(
 }
 
 // applyOracleDeclaredRows runs the plan statement by statement, in the order the
-// plan carries them. A statement the server refuses fails the test at that
-// statement, which is the measurement.
+// plan carries them, split as schema apply splits it: a plan statement ends in
+// a semicolon, which Oracle 23 accepts and 19c refuses with ORA-00933. A
+// statement the server refuses fails the test at that statement, which is the
+// measurement.
 func applyOracleDeclaredRows(
 	c *qt.C,
 	ctx context.Context,
@@ -202,7 +205,8 @@ func applyOracleDeclaredRows(
 	table string,
 ) {
 	c.Helper()
-	for _, statement := range oracleDeclaredRowsPlan(c, ctx, conn, desired, table) {
+	plan := oracleDeclaredRowsPlan(c, ctx, conn, desired, table)
+	for _, statement := range atlasschema.SplitApplyStatements(atlasschema.FormatMigrationSQL(plan), conn.Info()) {
 		_, err := conn.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}

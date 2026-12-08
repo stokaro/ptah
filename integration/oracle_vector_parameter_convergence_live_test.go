@@ -34,7 +34,8 @@ import (
 // to is still the spelling this server reports.
 func TestOracleVectorDeclarationConvergesLive(t *testing.T) {
 	c := qt.New(t)
-	dbURL := dbtarget.URL(c, dbtarget.Oracle)
+	// Oracle 23: the test needs the VECTOR type, which Oracle 19c and 21 refuse.
+	dbURL := dbtarget.URL(c, dbtarget.Oracle23)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -117,7 +118,8 @@ func TestOracleVectorParameterChangeIsReportedLive(t *testing.T) {
 	}
 
 	parent := qt.New(t)
-	dbURL := dbtarget.URL(parent, dbtarget.Oracle)
+	// Oracle 23: the test needs the VECTOR type, which Oracle 19c and 21 refuse.
+	dbURL := dbtarget.URL(parent, dbtarget.Oracle23)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
