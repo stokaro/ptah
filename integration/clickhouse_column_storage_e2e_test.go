@@ -67,7 +67,9 @@ const columnTTLRead = "SELECT arrayJoin(extractAll(create_table_query, '(`[a-z]+
 // each clause in place and applies again. Measured on master, the parser
 // refuses CODEC and TTL with `unsupported column attribute`. The row written
 // before the changes is kept, and a TTL on a key column is refused before any
-// statement runs.
+// statement runs. Every apply passes --allow-value-rounding, because u turns
+// from String into UInt64 over a row, and Ptah reads no values of text a
+// change converts to a number.
 func TestApplyClickHouseColumnStorageE2E(t *testing.T) {
 	c := qt.New(t)
 	tests := []struct {
@@ -82,7 +84,7 @@ func TestApplyClickHouseColumnStorageE2E(t *testing.T) {
 			c := qt.New(t)
 			database := createdDevDialectDatabase(c, test.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			file := filepath.Join(c.TempDir(), "schema.sql")
-			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}
+			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve", "--allow-value-rounding"}
 			apply := func(schema string) [2]string {
 				c.Helper()
 				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
