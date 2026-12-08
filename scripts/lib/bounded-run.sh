@@ -12,16 +12,49 @@
 # coreutils timeout uses, so a caller can tell a hang from a refusal. This is
 # written for bash 3.2 and BSD userland, where timeout(1) does not exist.
 #
-# The watchdog sleeps the whole limit in the background. When the command ends
-# first, the watchdog and its sleep are stopped, so a gate calling this dozens
-# of times pays nothing for it and leaves no sleep behind.
+# The watchdog sleeps the whole limit in the background and has no trap of its
+# own: a TERM that reaches it at any moment ends it at once, so it can neither
+# delay the caller nor report a command that finished as hung. Its sleep reads
+# and writes nothing, so a sleep left behind by that TERM holds no pipe of the
+# caller's open and ends on its own.
+#
+# A command that ignores TERM is sent KILL after a grace period. A process
+# that left the tree before the limit (a daemon that forked twice) is out of
+# reach, as it is for timeout(1).
 
-bounded_run_kill_tree() {
+# bounded_run_tree prints a process and every process below it, parents first.
+bounded_run_tree() {
 	local pid="$1" child
+	printf '%s\n' "$pid"
 	for child in $(pgrep -P "$pid" 2>/dev/null); do
-		bounded_run_kill_tree "$child"
+		bounded_run_tree "$child"
 	done
-	kill -TERM "$pid" 2>/dev/null || true
+}
+
+# bounded_run_stop sends TERM to a process and everything below it, and KILL to
+# whatever of them is still running five seconds later. The tree is listed
+# before the first signal, because a child whose parent dies is no longer below
+# anything.
+bounded_run_stop() {
+	local pids p alive waited=0
+	pids="$(bounded_run_tree "$1")"
+	for p in $pids; do
+		kill -TERM "$p" 2>/dev/null || true
+	done
+	while [ "$waited" -lt 5 ]; do
+		alive=""
+		for p in $pids; do
+			if kill -0 "$p" 2>/dev/null; then
+				alive="$alive $p"
+			fi
+		done
+		[ -z "$alive" ] && return 0
+		sleep 1
+		waited=$((waited + 1))
+	done
+	for p in $pids; do
+		kill -KILL "$p" 2>/dev/null || true
+	done
 }
 
 # bounded_wait waits for a background job the caller already started, with the
@@ -33,16 +66,18 @@ bounded_wait() {
 	local limit="$1" pid="$2" marker watchdog status=0
 	marker="$(mktemp "${TMPDIR:-/tmp}/bounded-run.XXXXXX")"
 	rm -f "$marker"
-	# The trap is set before the sleep starts and names the sleep through the
-	# subshell's own job table, so a stop that arrives at any moment, even
-	# between starting the sleep and recording its pid, takes the sleep with it.
+	# The watchdog writes nothing a caller wants: bash 3.2 reports a TERM that
+	# lands before the trap reset on stderr, and that stderr is often the
+	# command's captured output.
 	(
-		trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
-		sleep "$limit" &
-		wait $! || exit 0
+		trap - TERM INT
+		# The redirections close the caller's descriptors in the sleep; they are
+		# not input for it.
+		# shellcheck disable=SC2217
+		sleep "$limit" </dev/null >/dev/null 2>&1 || exit 0
 		: >"$marker"
-		bounded_run_kill_tree "$pid"
-	) &
+		bounded_run_stop "$pid"
+	) 2>/dev/null &
 	watchdog=$!
 	wait "$pid" 2>/dev/null || status=$?
 	kill -TERM "$watchdog" 2>/dev/null || true
