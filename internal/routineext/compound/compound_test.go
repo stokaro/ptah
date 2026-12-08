@@ -30,9 +30,9 @@ func closedBody(body string) (closed string, depth int) {
 	return body[:ends[opened+slices.Index(depths[opened:], 0)]], depth
 }
 
-// TestBlocks_ClosesAtTheLastEnd reads bodies in the SQL/PSM form whose IF,
-// REPEAT, CASE and FOR words open a block only where a statement starts, and
-// finds each body closed at its own last END, not before it.
+// TestBlocks_ClosesAtTheLastEnd reads bodies in the SQL/PSM form whose BEGIN,
+// IF, REPEAT, CASE and FOR words open a block only where a statement starts,
+// and finds each body closed at its own last END, not before it.
 func TestBlocks_ClosesAtTheLastEnd(t *testing.T) {
 	tests := []struct {
 		name string
@@ -59,6 +59,11 @@ func TestBlocks_ClosesAtTheLastEnd(t *testing.T) {
 		{name: "a MariaDB FOR loop over a cursor", body: "BEGIN l: FOR r IN c DO SET a = r.id; END FOR l; END"},
 		{name: "a BEGIN ATOMIC body calling repeat()", body: "BEGIN ATOMIC SELECT s || repeat('x', 3); END"},
 		{name: "a BEGIN NOT ATOMIC body", body: "BEGIN NOT ATOMIC IF a THEN SET b = 1; END IF; END"},
+		{name: "columns named begin and end", body: "BEGIN SELECT begin, end FROM t; SET x = (SELECT end FROM t LIMIT 1); END"},
+		{name: "a trigger setting a column named end", body: "BEGIN SET NEW.end = NEW.begin + 1; END"},
+		{name: "labeled blocks around a column named begin", body: "BEGIN l: BEGIN SELECT begin FROM t; END l; END"},
+		{name: "a REPEAT whose UNTIL holds a CASE expression", body: "BEGIN REPEAT SET n = n - 1; UNTIL CASE WHEN n > 0 THEN 0 ELSE 1 END = 1 END REPEAT; SELECT 1; END"},
+		{name: "nested REPEATs, the inner UNTIL holding a CASE expression", body: "BEGIN REPEAT REPEAT SET n = n - 1; UNTIL CASE n WHEN 0 THEN 1 END = 1 END REPEAT; UNTIL m < 1 END REPEAT; END"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -82,6 +87,8 @@ func TestBlocks_StaysOpen(t *testing.T) {
 		{name: "inside an IF", body: "BEGIN IF (a) OR (b) THEN SET c = 1;", wantDepth: 2},
 		{name: "inside a WHILE condition", body: "BEGIN WHILE a < 3", wantDepth: 2},
 		{name: "inside a FOR loop", body: "BEGIN FOR i IN 1 .. 3 DO SET a = i;", wantDepth: 2},
+		{name: "after a column named begin", body: "BEGIN SELECT begin FROM t;", wantDepth: 1},
+		{name: "after a column named end", body: "BEGIN IF a THEN SELECT end FROM t;", wantDepth: 2},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

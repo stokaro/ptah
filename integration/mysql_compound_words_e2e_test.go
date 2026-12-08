@@ -177,3 +177,81 @@ func TestMigrationsUpEndsADefinerViewE2E(t *testing.T) {
 		})
 	}
 }
+
+// blocksNamingBeginAndEnd declares two procedures whose BEGIN blocks name the
+// columns begin and end, a trigger whose block reads NEW.begin, and a
+// procedure whose REPEAT ends after an UNTIL holding a CASE expression, whose
+// END stands where no statement starts.
+const blocksNamingBeginAndEnd = "CREATE PROCEDURE countdown(INOUT n INT)\n" +
+	"BEGIN\n" +
+	"  REPEAT\n" +
+	"    SET n = n - 1;\n" +
+	"  UNTIL CASE WHEN n > 0 THEN 0 ELSE 1 END = 1 END REPEAT;\n" +
+	"END;\n" +
+	"CREATE PROCEDURE latest(OUT b INT)\n" +
+	"BEGIN\n" +
+	"  SELECT begin INTO b FROM t ORDER BY id DESC LIMIT 1;\n" +
+	"END;\n" +
+	"CREATE PROCEDURE finish()\n" +
+	"BEGIN\n" +
+	"  DECLARE x INT;\n" +
+	"  SET x = (SELECT end FROM t ORDER BY id LIMIT 1);\n" +
+	"  UPDATE t SET note = CONCAT('end ', x);\n" +
+	"END;\n" +
+	"CREATE TRIGGER copy_begin BEFORE INSERT ON t FOR EACH ROW\n" +
+	"BEGIN\n" +
+	"  SET NEW.end = NEW.begin + 1;\n" +
+	"END;\n"
+
+// TestBlocksNamingBeginAndEndE2E creates blocksNamingBeginAndEnd and the
+// procedure of plainBodiesNamingBegin through schema apply and through a
+// migration file, on MySQL and MariaDB, and runs them. Counted as block words,
+// the column begin opens a block no END closes and the column end closes the
+// routine early: migrations up sends the server a statement it refuses, and
+// schema apply refuses the file as an unterminated routine body
+// (stokaro/ptah#7282, stokaro/ptah#7280).
+func TestBlocksNamingBeginAndEndE2E(t *testing.T) {
+	const plain = "CREATE PROCEDURE p3() DELETE FROM t WHERE begin < 0;\n"
+	for _, engine := range singleStatementTriggerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			applied, appliedURL := scratch.database(c, "words_apply")
+			migrated, migratedURL := scratch.database(c, "words_up")
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte(wordsTable+blocksNamingBeginAndEnd+plain), 0o600), qt.IsNil)
+			dir := writeWordsMigrations(c, blocksNamingBeginAndEnd+plain,
+				"DROP PROCEDURE p3;\nDROP TRIGGER copy_begin;\nDROP PROCEDURE finish;\nDROP PROCEDURE latest;\nDROP PROCEDURE countdown;\n")
+
+			runPtahNative(c, "schema", "apply", "--db-url", appliedURL, "--schema-file", file, "--auto-approve")
+			up := runPtahIn(c, "migrations", "up", "--db-url", migratedURL, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			for _, database := range []string{applied, migrated} {
+				conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, database))
+				c.Assert(err, qt.IsNil)
+				for _, statement := range []string{"INSERT INTO t (id, begin) VALUES (1, 4), (2, -1)", "CALL p3()", "CALL finish()"} {
+					_, err = conn.ExecContext(c.Context(), statement)
+					c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+				}
+				// @b is a session variable, so the CALL and the SELECT share a
+				// connection.
+				session, err := conn.Conn(c.Context())
+				c.Assert(err, qt.IsNil)
+				_, err = session.ExecContext(c.Context(), "CALL latest(@b)")
+				c.Assert(err, qt.IsNil)
+				_, err = session.ExecContext(c.Context(), "SET @n = 3")
+				c.Assert(err, qt.IsNil)
+				_, err = session.ExecContext(c.Context(), "CALL countdown(@n)")
+				c.Assert(err, qt.IsNil)
+				var latest, counted int
+				c.Assert(session.QueryRowContext(c.Context(), "SELECT @b, @n").Scan(&latest, &counted), qt.IsNil)
+				c.Assert(session.Close(), qt.IsNil)
+				c.Assert(readTriggerNotes(c, conn), qt.DeepEquals, []string{"end 5"})
+				c.Assert(latest, qt.Equals, 4)
+				c.Assert(counted, qt.Equals, 0)
+				c.Assert(conn.Close(), qt.IsNil)
+			}
+		})
+	}
+}
