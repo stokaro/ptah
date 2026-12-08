@@ -33,7 +33,7 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 		held = storedFloat(held)
 	}
 	heldOwn, declaredOwn := ownType(builtIns, held), ownType(builtIns, declared)
-	read := heldOwn && declaredOwn && e.Reads(held) && e.Reads(declared) && !convertsUnread(held, declared)
+	read := heldOwn && declaredOwn && e.readsHeld(held) && e.Reads(declared) && !convertsUnread(held, declared)
 	if read {
 		if loss, loses = e.Loses(held, declared); loses {
 			return loss, true, false
@@ -44,6 +44,16 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 	}
 	digits := heldOwn && e.HoldsDigits(held) || declaredOwn && e.HoldsDigits(declared)
 	return Loss{}, false, digits && !read
+}
+
+// readsHeld is [Engine.Reads] for the type a column holds, which also reads a
+// bare decimal of a size the engine does not state ([heldNumericOf]).
+func (e Engine) readsHeld(typ string) bool {
+	if e.Reads(typ) {
+		return true
+	}
+	element, _ := unwrappedType(typ)
+	return unsizedDecimal(parseSpec(element), &e)
 }
 
 // OwnType reports whether typ is one of the dialect's own types, by the names

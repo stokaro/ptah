@@ -91,11 +91,15 @@ func Loss(dialect string, change Change) (typechange.Loss, bool) {
 }
 
 // engineOf is how dialect's descriptor reads a type change, and how a type
-// change reads with no descriptor for a dialect the registry does not know.
-// A provider states rounding conditions, not how its engine reads types, so
-// its engine is read with no descriptor here, as the comparison reads it.
+// change reads with no descriptor for a dialect the registry does not know
+// ([typechange.Engine.Undescribed]). A provider states rounding conditions,
+// not how its engine reads types, so its engine is read with no descriptor
+// here, as the comparison reads it.
 func engineOf(dialect string) typechange.Engine {
-	described, _ := platform.Lookup(dialect)
+	described, found := platform.Lookup(dialect)
+	if !found {
+		return typechange.Engine{Undescribed: true}
+	}
 	return typechange.EngineOf(described.Comparison)
 }
 

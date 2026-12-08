@@ -57,6 +57,38 @@ func TestProviderRules_HappyPath(t *testing.T) {
 	c.Assert(got, qt.Equals, `SELECT CASE WHEN EXISTS (SELECT 1 FROM "prices" WHERE "ratio" <> CAST(CAST("ratio" AS INTEGER) AS DOUBLE)) THEN 0 ELSE 1 END`)
 }
 
+// TestProviderRulesReadUndescribedTypes_HappyPath reads the changes a
+// provider's engine has no descriptor to classify by: YDB's unsigned integer
+// made narrower, which a round trip reads, and a plain numeric under bigint,
+// which the decimal condition reads because nothing states that the numeric
+// holds no fraction. A record of either holds, and the assertion a migration
+// file carries asks the declared condition.
+func TestProviderRulesReadUndescribedTypes_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		change roundingscan.Change
+		want   string
+	}{
+		{name: "a narrower unsigned integer",
+			change: roundingscan.Change{Table: "stock", Column: "units", HeldType: "Uint64", DeclaredType: "Uint32"},
+			want:   `SELECT CASE WHEN EXISTS (SELECT 1 FROM "stock" WHERE "units" <> CAST(CAST("units" AS Uint32) AS Uint64)) THEN 0 ELSE 1 END`},
+		{name: "a plain numeric under bigint",
+			change: roundingscan.Change{Table: "prices", Column: "amount", HeldType: "numeric", DeclaredType: "bigint"},
+			want:   `SELECT CASE WHEN EXISTS (SELECT 1 FROM "prices" WHERE "amount" <> CAST("amount" AS bigint)) THEN 0 ELSE 1 END`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declareProviderRules(c)
+
+			c.Assert(roundingscan.Check(providerEngine, test.change), qt.IsNil)
+			got, err := roundingscan.Assertion(providerEngine, test.change)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
 // TestProviderRules_FailurePath refuses what the declared conditions do not
 // read: a temporal change where the provider states no temporal condition, as
 // a built-in engine's is refused, and every change once the declaration ends,

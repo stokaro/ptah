@@ -1899,8 +1899,13 @@ func writtenColumnTypeChange(genCol schemamodel.Field, written, dbRawType, diale
 	return declaredColumnTypeChange(genCol, dbRawType, dialect)
 }
 
-// typeEngineOf is what dialect's descriptor says a type that declares no size holds.
+// typeEngineOf is what dialect's descriptor says a type that declares no size holds, and
+// an undescribed engine for a dialect the registry does not know, such as a provider's
+// ([typechange.Engine.Undescribed]).
 func typeEngineOf(dialect string) typechange.Engine {
+	if !describedDialects.Get(dialect) {
+		return typechange.Engine{Undescribed: true}
+	}
 	return typechange.EngineOf(comparisonOf(dialect))
 }
 

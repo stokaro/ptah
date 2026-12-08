@@ -344,15 +344,17 @@ func integerRank(name string) int {
 }
 
 // fixedWidthIntegerRe matches the integer names ClickHouse and YDB give their
-// fixed-width types, in the case both spell them.
+// fixed-width types, in the case each spells them: Int64 on both, and the
+// unsigned UInt64 on ClickHouse and Uint64 on YDB.
 //
 // The case is the point. Lowered, ClickHouse's 8-bit Int8 is PostgreSQL's
 // 64-bit int8, which integerRank ranks as bigint, and Int16, Int32 and Int64
-// are not ranked at all. So a ClickHouse column planned from Int64 to Int32 was
-// not called a narrowing, although measured on 24.10 and 26.9 the server
-// accepts it and stores 30000000000 as -64771072 (stokaro/ptah#4105). Both
-// sides have to match: no engine's catalog reports PostgreSQL's int8 as Int8.
-var fixedWidthIntegerRe = regexp.MustCompile(`^(U?)Int(8|16|32|64|128|256)$`)
+// are not ranked at all. So without the case a ClickHouse column planned from
+// Int64 to Int32 is not called a narrowing, although measured on 24.10 and
+// 26.9 the server accepts it and stores 30000000000 as -64771072
+// (stokaro/ptah#4105). Both sides have to match: no engine's catalog reports
+// PostgreSQL's int8 as Int8.
+var fixedWidthIntegerRe = regexp.MustCompile(`^(UI|Ui|I)nt(8|16|32|64|128|256)$`)
 
 type fixedWidthInteger struct {
 	unsigned bool
@@ -376,7 +378,7 @@ func parseFixedWidthInteger(raw string) (fixedWidthInteger, bool) {
 		return fixedWidthInteger{}, false
 	}
 	bits, _ := strconv.Atoi(match[2])
-	return fixedWidthInteger{unsigned: match[1] == "U", bits: bits}, true
+	return fixedWidthInteger{unsigned: match[1] != "I", bits: bits}, true
 }
 
 // fixedWidthNarrows reports whether some value of oldInt is not a value of
