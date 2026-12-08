@@ -482,6 +482,16 @@ rounds a `Datetime` under `Float` the same way. Whether a value survives depends
 the value, so the rows are read as for a float. PostgreSQL and SQL Server refuse
 such a change themselves, and Oracle refuses it while a row exists.
 
+A number declared as a time is read in the engine's own reckoning the same way, and
+what the time does not keep is rounded or cut. MySQL and MariaDB read the digits of a
+date and time, so `20240101100001.625` under `DATETIME` reads `10:00:02` on MySQL and
+`10:00:01` on MariaDB, and both refuse a number that names no date. ClickHouse reads
+the seconds since 1970 and cuts the fraction. SQL Server reads days since 1900 under
+`datetime` and `smalldatetime`, so `1.0000001` under `datetime` reads back as
+`1.0000001157407408`, and it refuses the change to `datetime2`, `date` and `time`.
+The rows are read as for a time declared as a number. PostgreSQL refuses such a
+change itself.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.

@@ -772,7 +772,7 @@ The assertion compares the server's own `CAST` with the stored value. For a chan
 to or from a float, to a date, or of an array, it reads the converted value back in
 the type the column holds, and the comment names what the change takes: fewer
 digits after the point, fewer significant digits, the time of day, the date, a
-time converted to a number, or a value outside the
+time converted to a number, a number converted to a time, or a value outside the
 range of the new type.
 
 A conversion from or to a type Ptah reads no values of carries a check that the
@@ -820,9 +820,11 @@ The provider can also state what its engine's type names hold
 and its `Datetime` keeps whole seconds, so with YDB's readings Ptah reads
 `Double` to `Float` as a change that keeps fewer significant digits and
 `Timestamp` to `Datetime` as one that drops the fraction of a second, and reads
-the rows of both. A `Datetime`, `Timestamp` or `Interval` declared as `Float` or
-another number is read as a time converted to a number, and its rows are read
-too.
+the rows of both. A `Datetime`, `Timestamp` or `Interval` declared as an integer
+is read as a time converted to a number, and an integer declared as one of them
+as a number converted to a time; the rows of both are read too. YDB's
+`CAST` takes no `Float`, `Double` or `Decimal` back to a time, so a change between
+a time and one of them counts every value that is not NULL.
 
 A reading only says what a name holds: the check still
 converts with the engine's own type. With readings, `Int32` to `Utf8` keeps

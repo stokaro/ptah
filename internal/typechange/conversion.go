@@ -37,7 +37,8 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 	}
 	heldOwn, declaredOwn := ownType(builtIns, held), ownType(builtIns, declared)
 	parsed := heldOwn && declaredOwn && e.parsesText(held, declared)
-	read := heldOwn && declaredOwn && e.readsHeld(held) && e.Reads(declared) && !convertsUnread(held, declared) && !parsed
+	read := heldOwn && declaredOwn && e.readsHeld(held) && e.Reads(declared) && !convertsUnread(held, declared) && !parsed &&
+		!e.unreadTimeAndFraction(held, declared)
 	if read {
 		if loss, loses = e.Loses(held, declared); loses {
 			return loss, true, false

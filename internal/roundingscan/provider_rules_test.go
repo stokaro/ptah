@@ -177,8 +177,9 @@ var readingRules = descriptor.Rounding{
 
 // TestProviderRulesReadings_HappyPath holds a record to the readings its
 // provider declares: Double under Float keeps fewer significant digits, and
-// Timestamp under Datetime drops the fraction of a second, and Datetime under
-// Float converts a time to a number, read with the round trip. The check a
+// Timestamp under Datetime drops the fraction of a second, a Datetime and an
+// integer convert a time and a number, read with the round trip, and Datetime
+// under Float counts every value, since no round trip reads it. The check a
 // migration file carries converts with the engine's own types, never with a
 // reading, and names the loss the reading shows.
 func TestProviderRulesReadings_HappyPath(t *testing.T) {
@@ -197,10 +198,18 @@ func TestProviderRulesReadings_HappyPath(t *testing.T) {
 			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE CAST("at" AS Datetime) <> CAST(CAST("at" AS Datetime) AS Datetime)) ` +
 				`THEN 0 ELSE 1 END`,
 			wantLoss: "keeps fewer digits after the point"},
-		{name: "a datetime under a 32-bit float, read with the round trip",
-			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Float", Temporal: true},
-			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Float) AS Datetime)) THEN 0 ELSE 1 END`,
+		{name: "a datetime under an integer, read with the round trip",
+			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Int32", Temporal: true},
+			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Int32) AS Datetime)) THEN 0 ELSE 1 END`,
 			wantLoss: "converts a time to a number"},
+		{name: "an integer under a datetime, read with the round trip",
+			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Int64", DeclaredType: "Datetime", Temporal: true},
+			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Datetime) AS Int64)) THEN 0 ELSE 1 END`,
+			wantLoss: "converts a number to a time"},
+		{name: "a datetime under a float, which no round trip reads, so every value counts",
+			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Float", Unread: true},
+			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" IS NOT NULL) THEN 0 ELSE 1 END`,
+			wantLoss: "converts from or to a type Ptah reads no values of"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

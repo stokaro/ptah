@@ -449,6 +449,8 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"ClickHouse an element of a tuple", "clickhouse", roundingscan.Change{Table: "prices", Column: "pair", HeldType: "Tuple(Decimal(8, 3), String)", DeclaredType: "Tuple(Decimal(8, 1), String)"}},
 		{"MySQL a time under a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true}},
 		{"ClickHouse a time under a number", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime", DeclaredType: "Float32", Temporal: true}},
+		{"MySQL a number under a time", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "double", DeclaredType: "DATETIME", Temporal: true}},
+		{"SQL Server a number under datetime", "sqlserver", roundingscan.Change{Table: "prices", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true}},
 		{"MySQL text under a number, unread", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT", Unread: true}},
 		{"Oracle a record of no change, unread", "oracle", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "NUMBER(8,3)", DeclaredType: "NUMBER(8,3)", Unread: true}},
 		{"PostgreSQL a domain named with its schema, unread", "postgres", roundingscan.Change{Table: "public.prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "billing.amount", Unread: true}},
@@ -509,6 +511,10 @@ func TestCheck_FailurePath(t *testing.T) {
 			`timestamp\(6\) under double precision is not a change that alters a stored value without an error`},
 		{"a time under a number called a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE"},
 			`datetime\(6\) under DOUBLE converts a temporal type, and the record says a number`},
+		{"a number under a time on an engine that refuses one", "postgres", roundingscan.Change{Table: "prices", Column: "at", HeldType: "bigint", DeclaredType: "timestamp(6)", Temporal: true},
+			`bigint under timestamp\(6\) is not a change that alters a stored value without an error`},
+		{"a number under datetime2 on SQL Server", "sqlserver", roundingscan.Change{Table: "prices", Column: "at", HeldType: "float", DeclaredType: "datetime2(7)", Temporal: true},
+			`float under datetime2\(7\) is not a change that alters a stored value without an error`},
 		{"an unread record whose type breaks the line", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT\nDROP TABLE prices", Unread: true},
 			`the declared type is not a type spelling: "FLOAT\\nDROP TABLE prices"`},
 		{"an unread record of no held type", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: " ", DeclaredType: "FLOAT", Unread: true},
@@ -709,6 +715,16 @@ func TestAssertion_HappyPath(t *testing.T) {
 		{"SQL Server text under a number counts every value", "sqlserver",
 			roundingscan.Change{Table: "dbo.prices", Column: "amount", HeldType: "nvarchar(40)", DeclaredType: "real", Unread: true},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[prices] WHERE [amount] IS NOT NULL) THEN 0 ELSE 1 END"},
+		{"MySQL a number under a time, read null-safe", "mysql",
+			roundingscan.Change{Table: "prices", Column: "at", HeldType: "double", DeclaredType: "DATETIME", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `prices` WHERE NOT (`at` <=> CAST(CAST(`at` AS DATETIME) AS DOUBLE))) THEN 0 ELSE 1 END"},
+		{"ClickHouse a number under a time", "clickhouse",
+			roundingscan.Change{Table: "events", Column: "at", HeldType: "Float64", DeclaredType: "DateTime", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `events` WHERE `at` != CAST(CAST(assumeNotNull(`at`) AS DateTime) AS Float64)) THEN 0 ELSE 1 END"},
+		{"SQL Server a number under datetime", "sqlserver",
+			roundingscan.Change{Table: "dbo.events", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[events] WHERE CAST([at] AS float) <> CAST(CAST([at] AS datetime) AS float)) " +
+				"THEN 0 ELSE 1 END"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -13,17 +13,31 @@ import (
 const parsedText = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
 	"does not keep, which no type of the column states"
 
+// timeAndFraction is the reason [typechange.Engine.UnreadReason] gives for a
+// time and a float or a decimal on an engine no descriptor describes.
+const timeAndFraction = "a time and a float or a decimal, which no condition the provider states can read back"
+
 var (
-	// mysqlTimeEngine and clickHouseTimeEngine convert a time to a number in
-	// place, as their descriptors state.
-	mysqlTimeEngine      = func() typechange.Engine { e := mysqlEngine; e.ConvertsTimeToNumber = true; return e }()
-	clickHouseTimeEngine = typechange.Engine{ConvertsTimeToNumber: true}
+	// mysqlTimeEngine and clickHouseTimeEngine convert a time to a number and
+	// a number to a time in place, as their descriptors state, and
+	// sqlServerTimeEngine a number to a datetime or a smalldatetime alone.
+	mysqlTimeEngine = func() typechange.Engine {
+		e := mysqlEngine
+		e.ConvertsTimeToNumber, e.ConvertsNumberToTime = true, true
+		return e
+	}()
+	clickHouseTimeEngine = typechange.Engine{ConvertsTimeToNumber: true, ConvertsNumberToTime: true}
+	sqlServerTimeEngine  = func() typechange.Engine {
+		e := sqlServerEngine
+		e.ConvertsNumberToTime, e.NumberTimeTypes = true, []string{"datetime", "smalldatetime"}
+		return e
+	}()
 )
 
 // TestEngineConversion_TimeAsNumber reads a temporal or interval type under a
 // number as a change that can round or cut a value, on an engine that converts
-// one in place and on a provider's engine, with its readings or without them:
-// only the rows say whether a value survives.
+// one in place, and under an integer on a provider's engine, with its readings
+// or without them: only the rows say whether a value survives.
 func TestEngineConversion_TimeAsNumber(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -41,9 +55,8 @@ func TestEngineConversion_TimeAsNumber(t *testing.T) {
 			held: "Nullable(Date)", declared: "Nullable(Float32)"},
 		{name: "a ClickHouse array of DateTime under an array of Float32", engine: clickHouseTimeEngine,
 			held: "Array(DateTime)", declared: "Array(Float32)", wantArray: true},
-		{name: "a YDB Datetime under a 32-bit Float", engine: readEngine, held: "Datetime", declared: "Float"},
-		{name: "a YDB Timestamp under Double", engine: readEngine, held: "Timestamp", declared: "Double"},
 		{name: "a YDB Interval under Int64", engine: readEngine, held: "Interval", declared: "Int64"},
+		{name: "a YDB Datetime under Uint32", engine: readEngine, held: "Datetime", declared: "Uint32"},
 		{name: "a provider's datetime under an integer, without readings", engine: unreadEngine, held: "Datetime",
 			declared: "Int64"},
 	}
@@ -86,6 +99,104 @@ func TestEngineConversion_TimeAsNumberRefused(t *testing.T) {
 			c.Assert(loses, qt.IsFalse)
 			c.Assert(unread, qt.IsFalse)
 			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
+}
+
+// TestEngineConversion_NumberAsTime reads a number under a temporal or
+// interval type as a change that can round or cut a value, on an engine that
+// converts one in place to that type, and an integer under a time on a
+// provider's engine: the server reads the number in its own reckoning, and
+// only the rows say whether a value survives.
+func TestEngineConversion_NumberAsTime(t *testing.T) {
+	tests := []struct {
+		name           string
+		engine         typechange.Engine
+		held, declared string
+		wantArray      bool
+	}{
+		{name: "a MySQL DOUBLE under DATETIME", engine: mysqlTimeEngine, held: "DOUBLE", declared: "DATETIME"},
+		{name: "a MySQL BIGINT under DATE", engine: mysqlTimeEngine, held: "BIGINT", declared: "DATE"},
+		{name: "a MySQL decimal under TIME(6)", engine: mysqlTimeEngine, held: "DECIMAL(20,6)", declared: "TIME(6)"},
+		{name: "a ClickHouse Float64 under DateTime", engine: clickHouseTimeEngine, held: "Float64", declared: "DateTime"},
+		{name: "a ClickHouse Int64 under DateTime64(3)", engine: clickHouseTimeEngine, held: "Int64", declared: "DateTime64(3)"},
+		{name: "a ClickHouse Nullable(Float64) under a Nullable(Date)", engine: clickHouseTimeEngine,
+			held: "Nullable(Float64)", declared: "Nullable(Date)"},
+		{name: "a ClickHouse array of Float64 under an array of DateTime", engine: clickHouseTimeEngine,
+			held: "Array(Float64)", declared: "Array(DateTime)", wantArray: true},
+		{name: "a SQL Server float under datetime", engine: sqlServerTimeEngine, held: "float", declared: "datetime"},
+		{name: "a SQL Server int under smalldatetime", engine: sqlServerTimeEngine, held: "int", declared: "smalldatetime"},
+		{name: "a SQL Server decimal under datetime", engine: sqlServerTimeEngine, held: "decimal(18,7)", declared: "datetime"},
+		{name: "a YDB Int64 under Datetime", engine: readEngine, held: "Int64", declared: "Datetime"},
+		{name: "a YDB Int64 under Interval", engine: readEngine, held: "Int64", declared: "Interval"},
+		{name: "a provider's integer under a datetime, without readings", engine: unreadEngine, held: "Int64", declared: "Datetime"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses, unread := test.engine.Conversion(nil, test.held, test.declared)
+
+			c.Assert(loses, qt.IsTrue)
+			c.Assert(unread, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{Temporal: true, Kind: typechange.LossNumberAsTime, Array: test.wantArray})
+		})
+	}
+}
+
+// TestEngineConversion_NumberAsTimeRefused reads no loss in a number under a
+// time on an engine whose ALTER refuses one: PostgreSQL has no cast from a
+// number to a timestamp, and SQL Server none to datetime2, date or time.
+func TestEngineConversion_NumberAsTimeRefused(t *testing.T) {
+	tests := []struct {
+		name           string
+		engine         typechange.Engine
+		held, declared string
+	}{
+		{"a PostgreSQL bigint under a timestamp", postgresEngine, "bigint", "timestamp(6)"},
+		{"a SQL Server int under datetime2", sqlServerTimeEngine, "int", "datetime2(7)"},
+		{"a SQL Server float under date", sqlServerTimeEngine, "float", "date"},
+		{"a SQL Server datetime under float", sqlServerTimeEngine, "datetime", "float"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses, unread := test.engine.Conversion(nil, test.held, test.declared)
+
+			c.Assert(loses, qt.IsFalse)
+			c.Assert(unread, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{})
+		})
+	}
+}
+
+// TestEngineConversion_TimeAndFractionUnreadOnAProvider reads a time under a
+// float or a decimal, and a float or a decimal under a time, as unread on a
+// provider's engine, and names why: the provider states one round trip, and
+// YDB's CAST takes no float or decimal back to a time.
+func TestEngineConversion_TimeAndFractionUnreadOnAProvider(t *testing.T) {
+	tests := []struct {
+		name           string
+		engine         typechange.Engine
+		held, declared string
+	}{
+		{"a YDB Datetime under a 32-bit Float", readEngine, "Datetime", "Float"},
+		{"a YDB Timestamp under Double", readEngine, "Timestamp", "Double"},
+		{"a YDB Double under Datetime", readEngine, "Double", "Datetime"},
+		{"a YDB Decimal under Timestamp", readEngine, "Decimal(22,9)", "Timestamp"},
+		{"a YDB Datetime under a Decimal", readEngine, "Datetime", "Decimal(22,9)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			loss, loses, unread := test.engine.Conversion(nil, test.held, test.declared)
+
+			c.Assert(unread, qt.IsTrue)
+			c.Assert(loses, qt.IsFalse)
+			c.Assert(loss, qt.Equals, typechange.Loss{})
+			c.Assert(test.engine.UnreadReason(test.held, test.declared), qt.Equals, timeAndFraction)
 		})
 	}
 }

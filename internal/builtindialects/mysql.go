@@ -684,7 +684,7 @@ var mysqlFamilyRounding = descriptor.Rounding{
 	// MariaDB 12.3 reads it back as NULL too, and a DATE under FLOAT as
 	// 2024-01-00. Under DOUBLE the same value reads back as 10:00:01.125000,
 	// and a DATETIME of whole seconds reads back as itself.
-	TimeAsNumber: "NOT ({column} <=> CAST(CAST({column} AS {type}) AS {held}))",
+	TimeAndNumber: "NOT ({column} <=> CAST(CAST({column} AS {type}) AS {held}))",
 	CastTypes: map[string]string{
 		"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
 		"bigint": "SIGNED", "serial": "UNSIGNED",
@@ -722,6 +722,7 @@ func mysqlComparison() descriptor.Comparison {
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
 		ConvertsTimeToNumber:           true,
+		ConvertsNumberToTime:           true,
 		ColumnPrimaryKeyIsTheTablesKey: true,
 		ForeignKeysOutside:             true,
 		ForeignKeyBackingIndex:         true,

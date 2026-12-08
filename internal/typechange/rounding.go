@@ -124,6 +124,11 @@ const (
 	// changes depends on the value, the engine and the number
 	// ([Engine.Loses]).
 	LossTimeAsNumber
+	// LossNumberAsTime is a number under a temporal or interval type. The
+	// server reads each number in its own reckoning, such as the digits of a
+	// date and time, seconds since an epoch or days, and rounds or cuts what
+	// the time does not keep ([Engine.Loses]).
+	LossNumberAsTime
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -288,10 +293,11 @@ func allNamed(elements []Element) bool {
 
 // The reasons [UnreadReason] names.
 const (
-	unpairedTuples = "the server converts Tuples whose element names do not match by a rule Ptah does not read"
-	signedUInt256  = "a negative value stored under UInt256 reads back as itself, so no condition can count it"
-	declaredDigits = "MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"
-	parsedText     = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
+	unpairedTuples  = "the server converts Tuples whose element names do not match by a rule Ptah does not read"
+	signedUInt256   = "a negative value stored under UInt256 reads back as itself, so no condition can count it"
+	declaredDigits  = "MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"
+	timeAndFraction = "a time and a float or a decimal, which no condition the provider states can read back"
+	parsedText      = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
 		"does not keep, which no type of the column states"
 	noUnreadReason = ""
 )
@@ -317,6 +323,9 @@ func (e Engine) UnreadReason(held, declared string) string {
 	}
 	if e.parsesText(held, declared) {
 		return parsedText
+	}
+	if e.unreadTimeAndFraction(held, declared) {
+		return timeAndFraction
 	}
 	return noUnreadReason
 }
@@ -387,6 +396,9 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if e.timeAsNumber(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossTimeAsNumber}, true
 	}
+	if e.numberAsTime(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossNumberAsTime}, true
+	}
 	if e.outOfRange(oldType, newType) {
 		return Loss{Kind: LossRange}, true
 	}
@@ -441,30 +453,90 @@ func dropsDate(oldType, newType string) bool {
 
 // timeAsNumber reports a temporal or interval type under a number whose size
 // the spelling or the engine states, on an engine that converts one in place
-// ([Engine.ConvertsTimeToNumber]) or that no descriptor describes, where
-// nothing says it refuses. Each engine that converts one stores a
-// number of its own reckoning and rounds or cuts it without an error, so only
-// the value says whether it survives. Measured on YDB 26.2.1.14, a Datetime
-// of 2024-01-01 10:00:01 reads 1704103200 as a Float. Measured on MySQL 26.10
-// and MariaDB 12.3, MODIFY stores a DATETIME(6) of 2024-01-01 10:00:01.123456
-// as 20240101100001.125 under DOUBLE and 20240101100001 under BIGINT, and a
-// DATE of 2024-01-01 as 20240100 under FLOAT. Measured on ClickHouse 26.11,
-// MODIFY COLUMN stores a DateTime of 2024-01-01 10:00:01 as 1704103168 under
-// Float32, which it prints as 1704103200, and CAST reads a DateTime64(6) as whole seconds under Int64. The
-// same server keeps a DateTime under Float64 and a Date under Float32, which
-// the rows show. PostgreSQL 19 and SQL Server 2025 convert no time to a
-// number in place, and refuse the ALTER. [Engine.Loses] reads an array's
+// ([Engine.ConvertsTimeToNumber]), and an integer on an engine no descriptor
+// describes ([Engine.Undescribed]), where nothing says it refuses. Each engine
+// that converts one stores a number of its own reckoning and rounds or cuts it
+// without an error, so only the value says whether it survives. Measured on
+// MySQL 26.10 and MariaDB 12.3, MODIFY stores a DATETIME(6) of 2024-01-01
+// 10:00:01.123456 as 20240101100001.125 under DOUBLE and 20240101100001 under
+// BIGINT, and a DATE of 2024-01-01 as 20240100 under FLOAT. Measured on
+// ClickHouse 26.11, MODIFY COLUMN stores a DateTime of 2024-01-01 10:00:01 as
+// 1704103168 under Float32, which it prints as 1704103200, and CAST reads a
+// DateTime64(6) as whole seconds under Int64. The same server keeps a DateTime
+// under Float64 and a Date under Float32, which the rows show. PostgreSQL 19
+// and SQL Server 2025 convert no time to a number in place, and refuse the
+// ALTER. Measured on YDB 26.2.1.14, CAST takes a Datetime to an Int64 and back
+// and reads 1704103201 as itself, but takes no Float, Double or Decimal back to
+// a time ([Engine.unreadTimeAndFraction]). [Engine.Loses] reads an array's
 // element, so neither type is an array here.
 func (e Engine) timeAsNumber(oldType, newType string) bool {
-	if !e.ConvertsTimeToNumber && !e.Undescribed {
-		return false
-	}
 	if _, temporal := parseTemporal(oldType); !temporal {
 		return false
 	}
-	raw, _ := unwrappedType(newType)
-	_, number := numericOf(raw, parseSpec(raw), &e)
-	return number
+	return e.convertsNumber(newType, e.ConvertsTimeToNumber)
+}
+
+// numberAsTime reports a number under a temporal or interval type, on an
+// engine that converts one in place ([Engine.ConvertsNumberToTime]) to that
+// type ([Engine.NumberTimeTypes]), and an integer on an engine no descriptor
+// describes. The server reads the number in its own reckoning and rounds or
+// cuts what the time does not keep. Measured on MySQL 26.10, MODIFY stores
+// 20240101100001.625 under DATETIME as 10:00:02, and MariaDB 12.3 as
+// 10:00:01; MariaDB stores 20240101 of a FLOAT, which holds 20240100, as
+// 2024-01-00 under DATE, and both refuse a number that is no date in a strict
+// sql_mode. ClickHouse 26.11 reads a number as seconds since 1970 under
+// DateTime and cuts the fraction. SQL Server 2025 reads one as days since 1900
+// under datetime, storing 1.0000001 as 00:00:00.010, and under smalldatetime,
+// which rounds to the minute; it refuses the ALTER to datetime2, date and
+// time. PostgreSQL 19 converts no number to a time in place.
+func (e Engine) numberAsTime(oldType, newType string) bool {
+	updated, temporal := parseTemporal(newType)
+	if !temporal {
+		return false
+	}
+	converts := e.ConvertsNumberToTime && (len(e.NumberTimeTypes) == 0 || slices.Contains(e.NumberTimeTypes, updated.name))
+	return e.convertsNumber(oldType, converts)
+}
+
+// convertsNumber reports whether typ is a number a conversion with a time
+// rounds: any number whose size is stated where converts says the engine
+// converts one, and an integer on an engine no descriptor describes, whose
+// round trip the server can read back.
+func (e Engine) convertsNumber(typ string, converts bool) bool {
+	raw, _ := unwrappedType(typ)
+	number, ok := numericOf(raw, parseSpec(raw), &e)
+	switch {
+	case !ok:
+		return false
+	case e.Undescribed:
+		return number.kind == numericInteger
+	default:
+		return converts
+	}
+}
+
+// unreadTimeAndFraction reports, on an engine no descriptor describes, a
+// conversion between a temporal or interval type and a float or a decimal,
+// read through the engine's readings. A provider states one round trip for
+// every kind of change, and measured on YDB 26.2.1.14 it cannot read this one:
+// CAST takes a Datetime to a Float but takes no Float, Double or Decimal to a
+// time, and no time to a Decimal, so the condition fails before it reads a
+// row.
+func (e Engine) unreadTimeAndFraction(held, declared string) bool {
+	if !e.Undescribed {
+		return false
+	}
+	heldElement, _ := unwrappedType(e.Reading(held))
+	declaredElement, _ := unwrappedType(e.Reading(declared))
+	_, heldTime := parseTemporal(heldElement)
+	_, declaredTime := parseTemporal(declaredElement)
+	return heldTime && fractionalNumber(declaredElement) || declaredTime && fractionalNumber(heldElement)
+}
+
+// fractionalNumber reports a float or a decimal, sized or not.
+func fractionalNumber(typ string) bool {
+	s := parseSpec(typ)
+	return s.kind == "decimal" || floatOfDigits(s) || slices.Contains(floatNames, s.name)
 }
 
 // outOfRange reports an integer under a fixed-width integer that does not

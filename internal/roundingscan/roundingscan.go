@@ -498,9 +498,10 @@ func countsEveryValue(loss typechange.Loss) bool {
 // date counts every non-NULL value, on an engine that reads temporal values at
 // all. A change inside a composite is read through the round trip where rules
 // list the composite ([descriptor.Rounding.Composites]), and not at all where
-// they do not. A time under a number is read with the condition rules state for
-// one ([descriptor.Rounding.TimeAsNumber]), and through the round trip where
-// they state none.
+// they do not. A time under a number, and a number under a time, is read with
+// the condition rules state for such a change
+// ([descriptor.Rounding.TimeAndNumber]), and through the round trip where they
+// state none.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
 	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
@@ -511,10 +512,11 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
-	case loss.Kind == typechange.LossTimeAsNumber && rules.TimeAsNumber != "":
-		return rules.TimeAsNumber
+	case (loss.Kind == typechange.LossTimeAsNumber || loss.Kind == typechange.LossNumberAsTime) && rules.TimeAndNumber != "":
+		return rules.TimeAndNumber
 	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
-		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange, loss.Kind == typechange.LossTimeAsNumber:
+		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange, loss.Kind == typechange.LossTimeAsNumber,
+		loss.Kind == typechange.LossNumberAsTime:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -1158,6 +1160,13 @@ func WordingOf(dialect string, change Change) Wording {
 			Values:  "the number does not keep, which the server rounds or cuts without an error",
 			Result:  "converts each value to a number and rounds or cuts what the number does not keep",
 			Refused: "a row holds a value the number would not keep",
+		}
+	case typechange.LossNumberAsTime:
+		return Wording{
+			Loss:    "converts a number to a time",
+			Values:  "the time does not keep, which the server rounds or cuts without an error",
+			Result:  "reads each value as a time and rounds or cuts what the time does not keep",
+			Refused: "a row holds a value the time would not keep",
 		}
 	case typechange.LossRange:
 		return Wording{
