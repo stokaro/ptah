@@ -241,6 +241,10 @@ jobs:
     # request leaves the detector out to keep the contour short.
     with:
       race: true
+    # The Oracle 19c leg logs in to the Oracle Container Registry.
+    secrets:
+      ORACLE_REGISTRY_USER: ${{ secrets.ORACLE_REGISTRY_USER }}
+      ORACLE_REGISTRY_TOKEN: ${{ secrets.ORACLE_REGISTRY_TOKEN }}
 
   report-nightly-failure:
     name: Report a failed nightly run

@@ -411,7 +411,10 @@ jobs:
     # everything else on every pull request.
     if: needs.cells.outputs.selected != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # A cell's own start and probe take minutes. The ceiling is set by the
+    # Oracle 19c cell on a cache miss, which pulls 3.6 GB and creates its
+    # database first: 15 to 18 minutes before the probe begins.
+    timeout-minutes: 45
     env:
       CELL_ID: ${{ matrix.cell }}
     strategy:
@@ -431,6 +434,34 @@ jobs:
       - name: Build the matrix driver
         run: go build -o "${RUNNER_TEMP}/capmatrix" ./internal/cmd/capmatrix
 
+      # A cell whose image a plain docker run cannot start names the repository
+      # action that does, and the declaration is read here rather than written
+      # into this file. An action this workflow does not know fails the step,
+      # so a new one cannot leave its cell probing a server nobody started.
+      - name: Ask how this cell's server starts
+        id: provision
+        run: |
+          set -euo pipefail
+          provision="$("${RUNNER_TEMP}/capmatrix" provision --cell "${CELL_ID}")"
+          echo "action=${provision}" >>"${GITHUB_OUTPUT}"
+          case "${provision}" in
+            ""|oracle-19c-database) ;;
+            *) echo "cell ${CELL_ID} names the action ${provision}, which this workflow does not run" >&2; exit 1 ;;
+          esac
+
+      # continue-on-error for the reason given on the next step. The archive
+      # this action restores is saved only from a push to master.
+      - name: Start the Oracle 19c server for this cell
+        if: steps.provision.outputs.action == 'oracle-19c-database'
+        continue-on-error: true
+        uses: ./.github/actions/oracle-19c-database
+        with:
+          registry-user: ${{ secrets.ORACLE_REGISTRY_USER }}
+          registry-token: ${{ secrets.ORACLE_REGISTRY_TOKEN }}
+          container-name: capability-probe-server
+          save-archive: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          docker-args-file: ${{ runner.temp }}/docker-args
+
       # continue-on-error is deliberate. A cell whose container cannot start —
       # measured on run 2, where `yugabytedb/yugabyte:2025.2.0.0-b0` answered
       # "manifest unknown" — must still reach the reporting job as a named
@@ -439,6 +470,7 @@ jobs:
       # what actually happened to it. The probe below fails on the unreachable
       # server instead, with the error in the cell's result.
       - name: Start the server for this cell
+        if: steps.provision.outputs.action == ''
         continue-on-error: true
         run: |
           set -euo pipefail

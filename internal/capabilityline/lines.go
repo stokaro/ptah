@@ -80,8 +80,12 @@ const (
 	SQLServer2022 = "16.0"
 	// SQLServer2025 is the newest measured SQL Server release line.
 	SQLServer2025 = "17.0"
-	// Oracle21 is the measured Oracle 21 release line, and the only one below
-	// the step that added the IF [NOT] EXISTS guards.
+	// Oracle19 is the measured Oracle 19c release line, the oldest one Ptah
+	// declares and the only one below the step that added the native JSON
+	// type.
+	Oracle19 = "19.3"
+	// Oracle21 is the measured Oracle 21 release line, the first one carrying
+	// the native JSON type and the only one between the two steps.
 	Oracle21 = "21.3"
 	// Oracle23 is the newest measured Oracle release line, and the first one
 	// carrying those guards.
@@ -123,5 +127,5 @@ func SQLServerMeasured() []string {
 
 // OracleMeasured returns every Oracle release line with direct matrix evidence.
 func OracleMeasured() []string {
-	return []string{Oracle21, Oracle23}
+	return []string{Oracle19, Oracle21, Oracle23}
 }

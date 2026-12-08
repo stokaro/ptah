@@ -1,0 +1,315 @@
+name: Oracle 19c database
+description: >-
+  Start an Oracle Database 19c Enterprise Edition server for this repository's
+  continuous integration, from a cached database directory when one exists.
+
+# The only Oracle 19c image is container-registry.oracle.com/database/enterprise,
+# behind a login, and it creates its database on the first start, which takes
+# 12 to 14 minutes on ubuntu-latest. The stopped database directory is about
+# 3.7 GB and compresses to about 600 MB with zstd, so the archive is kept in the
+# Actions cache and a start over it takes about 30 seconds (stokaro/ptah#6609).
+#
+# The cache key names the image digest and the creation options below. Only a
+# caller that passes save-archive: "true" writes an entry, so a pull request
+# reads the entry a push to master saved and never writes one per branch. A
+# miss creates the database in this job and goes on with it.
+#
+# The archive keeps the passwords the database was created with. Every start
+# sets them again with the image's setPassword.sh rather than trusting them.
+#
+# A pull request from a fork gets no secrets, so a caller must not start this
+# action there. The first step refuses an empty login, so a run that reaches it
+# without one fails here with that reason rather than in the registry.
+inputs:
+  registry-user:
+    description: User name for container-registry.oracle.com.
+    required: true
+  registry-token:
+    description: Authentication token for container-registry.oracle.com.
+    required: true
+  password:
+    description: >-
+      Password set for SYS, SYSTEM and PDBADMIN, and for the application
+      account, on every start.
+    required: false
+    default: ptah_password
+  app-user:
+    description: Ordinary schema owner created in the pluggable database.
+    required: false
+    default: ptah
+  container-name:
+    description: Name of the container this action starts and leaves running.
+    required: true
+  port:
+    description: Host port published for the listener.
+    required: false
+    default: "1521"
+  save-archive:
+    description: >-
+      "true" saves the database archive on a cache miss. Pass it only from a
+      push to the default branch.
+    required: false
+    default: "false"
+  docker-args-file:
+    description: >-
+      Optional file that receives the docker run arguments of the final start,
+      one per line, so a caller can start the same container again.
+    required: false
+    default: ""
+outputs:
+  pdb:
+    description: The pluggable database service name.
+    value: ORCLPDB1
+  cache-hit:
+    description: Whether the database directory came from the cache.
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Require the registry login
+      shell: bash
+      env:
+        REGISTRY_USER: ${{ inputs.registry-user }}
+        REGISTRY_TOKEN: ${{ inputs.registry-token }}
+      run: |
+        if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
+          echo "::error::the Oracle Container Registry login is empty in this run. It comes from the ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, which a pull request from a fork does not receive." >&2
+          exit 1
+        fi
+
+    - name: Pull the Oracle 19c image
+      id: image
+      shell: bash
+      env:
+        REGISTRY_USER: ${{ inputs.registry-user }}
+        REGISTRY_TOKEN: ${{ inputs.registry-token }}
+        IMAGE: container-registry.oracle.com/database/enterprise:19.3.0.0
+      run: |
+        set -euo pipefail
+        printf '%s' "$REGISTRY_TOKEN" | docker login container-registry.oracle.com --username "$REGISTRY_USER" --password-stdin
+        started=$SECONDS
+        docker pull --quiet "$IMAGE"
+        docker logout container-registry.oracle.com
+        echo "pulled $IMAGE in $((SECONDS - started)) s"
+        digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+        digest="${digest##*@}"
+        case "$digest" in
+          sha256:*) ;;
+          *) echo "::error::cannot read the digest of $IMAGE: '$digest'" >&2; exit 1 ;;
+        esac
+        # The options the database is created with. A change to any of them,
+        # or to the steps below that write into the archive, is a new layout,
+        # and raising layout is what keys a new archive.
+        options="layout=1 sid=ORCLCDB pdb=ORCLPDB1 edition=enterprise charset=AL32UTF8 max_string_size=EXTENDED app_user=${{ inputs.app-user }}"
+        options_hash="$(printf '%s' "$options" | sha256sum | cut -c1-16)"
+        dir="$RUNNER_TEMP/oracle-19c"
+        mkdir -p "$dir"
+        {
+          echo "image=$IMAGE"
+          echo "digest=$digest"
+          echo "key=oracle-19c-oradata-${digest#sha256:}-$options_hash"
+          echo "data=$dir/oradata"
+          echo "archive=$dir/oradata.tar.zst"
+        } >>"$GITHUB_OUTPUT"
+        echo "image digest $digest; creation options: $options"
+
+    - name: Restore the database archive
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.image.outputs.archive }}
+        key: ${{ steps.image.outputs.key }}
+
+    - name: Unpack the database directory
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        DATA: ${{ steps.image.outputs.data }}
+        ARCHIVE: ${{ steps.image.outputs.archive }}
+      run: |
+        set -euo pipefail
+        started=$SECONDS
+        sudo mkdir -p "$DATA"
+        zstd -dc "$ARCHIVE" | sudo tar -C "$DATA" --numeric-owner -xpf -
+        rm -f "$ARCHIVE"
+        echo "unpacked $(sudo du -sh "$DATA" | cut -f1) in $((SECONDS - started)) s"
+
+    # The image runs as oracle, uid 54321 and group oinstall, gid 54321, and
+    # writes the new database into the mounted directory.
+    - name: Prepare an empty database directory
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DATA: ${{ steps.image.outputs.data }}
+      run: |
+        set -euo pipefail
+        sudo mkdir -p "$DATA"
+        sudo chown 54321:54321 "$DATA"
+
+    - name: Start the server
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+        PORT: ${{ inputs.port }}
+        PASSWORD: ${{ inputs.password }}
+        IMAGE: ${{ steps.image.outputs.image }}
+        DATA: ${{ steps.image.outputs.data }}
+        HIT: ${{ steps.restore.outputs.cache-hit }}
+        ARGS_FILE: ${{ inputs.docker-args-file }}
+      run: |
+        set -euo pipefail
+        args=(
+          --publish "$PORT:1521"
+          --env ORACLE_SID=ORCLCDB
+          --env ORACLE_PDB=ORCLPDB1
+          --env ORACLE_EDITION=enterprise
+          --env ORACLE_CHARACTERSET=AL32UTF8
+          --env "ORACLE_PWD=$PASSWORD"
+          --volume "$DATA:/opt/oracle/oradata"
+          "$IMAGE"
+        )
+        if [ -n "$ARGS_FILE" ]; then
+          printf '%s\n' "${args[@]}" >"$ARGS_FILE"
+        fi
+        docker run --detach --name "$NAME" "${args[@]}"
+        # A start over an existing directory takes about 30 seconds and a
+        # creation 12 to 14 minutes, so the deadline follows what is due.
+        deadline=600
+        if [ "$HIT" != true ]; then
+          deadline=2400
+        fi
+        started=$SECONDS
+        until docker logs "$NAME" 2>&1 | grep -q 'DATABASE IS READY TO USE!'; do
+          if [ "$(docker inspect --format '{{.State.Running}}' "$NAME")" != true ]; then
+            docker logs --tail 80 "$NAME" >&2 || true
+            echo "::error::the Oracle 19c container exited before its database was ready" >&2
+            exit 1
+          fi
+          if docker logs "$NAME" 2>&1 | grep -q 'DATABASE SETUP WAS NOT SUCCESSFUL'; then
+            docker logs --tail 80 "$NAME" >&2 || true
+            echo "::error::the Oracle 19c image reports that creating the database failed" >&2
+            exit 1
+          fi
+          if [ $((SECONDS - started)) -ge "$deadline" ]; then
+            docker logs --tail 80 "$NAME" >&2 || true
+            echo "::error::the Oracle 19c database was not ready after $deadline s" >&2
+            exit 1
+          fi
+          sleep 10
+        done
+        echo "database ready in $((SECONDS - started)) s (from the cache: ${HIT:-false})"
+
+    # The 23 job converts its pluggable database in the integration workflow;
+    # here it is a creation option, so it is done once and kept in the archive.
+    # The steps are Oracle's own for a database that holds no data yet.
+    - name: Convert the new database to MAX_STRING_SIZE=EXTENDED
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+      run: |
+        set -euo pipefail
+        docker exec -i "$NAME" sqlplus -s / as sysdba <<'SQL'
+        whenever sqlerror exit failure
+        set termout off
+        ALTER PLUGGABLE DATABASE ORCLPDB1 CLOSE IMMEDIATE;
+        ALTER PLUGGABLE DATABASE ORCLPDB1 OPEN UPGRADE;
+        ALTER SESSION SET CONTAINER=ORCLPDB1;
+        ALTER SYSTEM SET MAX_STRING_SIZE=EXTENDED;
+        @?/rdbms/admin/utl32k.sql
+        ALTER SESSION SET CONTAINER=CDB$ROOT;
+        ALTER PLUGGABLE DATABASE ORCLPDB1 CLOSE IMMEDIATE;
+        ALTER PLUGGABLE DATABASE ORCLPDB1 OPEN;
+        ALTER PLUGGABLE DATABASE ORCLPDB1 SAVE STATE;
+        SQL
+
+    - name: Create the application account
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+        APP_USER: ${{ inputs.app-user }}
+        PASSWORD: ${{ inputs.password }}
+      run: |
+        set -euo pipefail
+        docker exec -i "$NAME" sqlplus -s / as sysdba <<SQL
+        whenever sqlerror exit failure
+        ALTER SESSION SET CONTAINER=ORCLPDB1;
+        CREATE USER $APP_USER IDENTIFIED BY "$PASSWORD" DEFAULT TABLESPACE USERS QUOTA UNLIMITED ON USERS;
+        GRANT CONNECT, RESOURCE, CREATE VIEW, CREATE MATERIALIZED VIEW, CREATE SYNONYM TO $APP_USER;
+        SQL
+
+    # A push to master saves what a pull request restores. The server stops
+    # with SHUTDOWN IMMEDIATE, which the image runs on SIGTERM, so the archive
+    # holds a closed database, and then starts again over the same directory.
+    - name: Archive the stopped database directory
+      id: archive
+      if: steps.restore.outputs.cache-hit != 'true' && inputs.save-archive == 'true'
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+        DATA: ${{ steps.image.outputs.data }}
+        ARCHIVE: ${{ steps.image.outputs.archive }}
+      run: |
+        set -euo pipefail
+        docker stop --time 300 "$NAME"
+        started=$SECONDS
+        sudo tar -C "$DATA" --numeric-owner -cf - . | zstd -3 -T0 -q -o "$ARCHIVE"
+        echo "archived into $(du -h "$ARCHIVE" | cut -f1) in $((SECONDS - started)) s"
+        docker start "$NAME"
+        # The log already holds the first start's ready line, so the image's
+        # own status check is what says the database is open again.
+        started=$SECONDS
+        until docker exec "$NAME" /opt/oracle/checkDBStatus.sh >/dev/null 2>&1; do
+          if [ "$(docker inspect --format '{{.State.Running}}' "$NAME")" != true ] || [ $((SECONDS - started)) -ge 600 ]; then
+            docker logs --tail 80 "$NAME" >&2 || true
+            echo "::error::the Oracle 19c database did not open again after it was archived" >&2
+            exit 1
+          fi
+          sleep 5
+        done
+        echo "open again in $((SECONDS - started)) s"
+
+    - name: Save the database archive
+      if: steps.archive.outcome == 'success'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.image.outputs.archive }}
+        key: ${{ steps.image.outputs.key }}
+
+    - name: Set the passwords
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+        APP_USER: ${{ inputs.app-user }}
+        PASSWORD: ${{ inputs.password }}
+      run: |
+        set -euo pipefail
+        docker exec "$NAME" bash -c '"$ORACLE_BASE/setPassword.sh" "$1"' setPassword "$PASSWORD" | tee "$RUNNER_TEMP/oracle-19c/set-password.log"
+        if grep -q 'ORA-' "$RUNNER_TEMP/oracle-19c/set-password.log"; then
+          echo "::error::setPassword.sh reported an Oracle error" >&2
+          exit 1
+        fi
+        docker exec -i "$NAME" sqlplus -s / as sysdba <<SQL
+        whenever sqlerror exit failure
+        ALTER SESSION SET CONTAINER=ORCLPDB1;
+        ALTER USER $APP_USER IDENTIFIED BY "$PASSWORD" ACCOUNT UNLOCK;
+        SQL
+
+    - name: Check the server
+      shell: bash
+      env:
+        NAME: ${{ inputs.container-name }}
+        APP_USER: ${{ inputs.app-user }}
+        PASSWORD: ${{ inputs.password }}
+      run: |
+        set -euo pipefail
+        docker exec -i "$NAME" sqlplus -s "$APP_USER/$PASSWORD@//localhost:1521/ORCLPDB1" <<'SQL' | tee "$RUNNER_TEMP/oracle-19c/check.txt"
+        whenever sqlerror exit failure
+        set heading off feedback off pagesize 0 linesize 200
+        SELECT banner FROM v$version WHERE banner LIKE 'Oracle%';
+        SELECT property_value FROM database_properties WHERE property_name = 'MAX_STRING_SIZE';
+        SQL
+        grep -q 'Oracle Database 19c' "$RUNNER_TEMP/oracle-19c/check.txt"
+        grep -qx 'EXTENDED' "$RUNNER_TEMP/oracle-19c/check.txt"

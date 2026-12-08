@@ -81,16 +81,18 @@ func oracle() descriptor.Dialect {
 
 		// An Oracle banner carries two numbers, and the first is not the
 		// version: "Oracle AI Database 26ai Free Release 23.26.2.0.0". The
-		// version is read after "Release". The IF [NOT] EXISTS guards arrived
-		// with the 23 line, and the step is the whole major: 23.0 through
-		// 23.25 were never measured.
+		// version is read after "Release". The native JSON type arrived with
+		// the 21 line and the IF [NOT] EXISTS guards with the 23 line, and each
+		// step is the whole major: no release between the measured lines was
+		// measured. A server older than 19c falls to the floor.
 		Capabilities: descriptor.Capabilities{
 			DefaultPreset: "Oracle23",
 			BannerTokens:  []string{"oracle"},
 			Versions: descriptor.Versions{
 				Scheme: "after-release",
-				Floor:  "Oracle21",
+				Floor:  "Oracle19",
 				Steps: []descriptor.VersionStep{
+					{Min: "21", Preset: "Oracle21"},
 					{Min: "23", Preset: "Oracle23"},
 				},
 				Attribution: "measured-lines",

@@ -47,6 +47,7 @@ func TestStoredNullSafeComparison_PresetValues(t *testing.T) {
 		"SQLite352":      true,
 		"SQLite3":        true,
 		"SQLServer2022":  true,
+		"Oracle19":       true,
 		"Oracle21":       true,
 		"Oracle23":       true,
 	}

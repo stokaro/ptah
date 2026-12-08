@@ -108,6 +108,11 @@ type CICell struct {
 	// as a cell that ran.
 	SuiteSkip string `json:"suite_skip,omitempty"`
 
+	// Provision names the repository action that starts this cell's server
+	// in place of DockerRun, empty when DockerRun starts it. See
+	// [Cell.Provision].
+	Provision string `json:"provision,omitempty"`
+
 	// Note carries the declaring cell's own note.
 	Note string `json:"note,omitempty"`
 }
@@ -271,6 +276,13 @@ type launcher struct {
 	command []string
 	// url addresses the container from the runner's own host namespace.
 	url string
+	// flagsByLine overrides flags for a line whose image takes different
+	// options from the rest of its dialect's.
+	//
+	// Oracle's 19c line is the one that needs it: Oracle's own Enterprise
+	// Edition image reads ORACLE_PWD, where the gvenzl images the other lines
+	// run read ORACLE_PASSWORD and create an application account.
+	flagsByLine map[string][]string
 	// urlByLine overrides url for a line whose address differs from the rest of
 	// its dialect's.
 	//
@@ -463,6 +475,13 @@ var launchers = map[string]launcher{
 		urlByLine: map[string]string{
 			"23": "oracle://system:ptah_password@127.0.0.1:1521/FREEPDB1",
 			"21": "oracle://system:ptah_password@127.0.0.1:1521/XEPDB1",
+			"19": "oracle://system:ptah_password@127.0.0.1:1521/ORCLPDB1",
+		},
+		flagsByLine: map[string][]string{
+			"19": {
+				"--publish", "1521:1521",
+				"--env", "ORACLE_PWD=ptah_password",
+			},
 		},
 		// The integration runner has no Oracle target, and the round trip that
 		// would be its scenario already runs elsewhere: TestOracleDeclarationConvergesE2E
@@ -521,8 +540,9 @@ func toCICell(cell Cell) CICell {
 	// A cell with no image has no container to assemble, and dockerRun would
 	// otherwise produce a one-element list holding the empty image name.
 	if cell.Image != "" {
-		converted.DockerRun = recipe.dockerRun(cell.Image)
+		converted.DockerRun = recipe.dockerRun(cell.Line, cell.Image)
 	}
+	converted.Provision = cell.Provision
 	converted.URL = recipe.urlFor(cell.Line)
 	converted.SuiteDatabase = recipe.suiteDatabase
 	converted.SuiteURLEnv = recipe.suiteURLEnv
@@ -581,8 +601,12 @@ func (l launcher) urlFor(line string) string {
 	return l.url
 }
 
-func (l launcher) dockerRun(image string) []string {
-	argv := slices.Clone(l.flags)
+func (l launcher) dockerRun(line, image string) []string {
+	flags := l.flags
+	if byLine, ok := l.flagsByLine[line]; ok {
+		flags = byLine
+	}
+	argv := slices.Clone(flags)
 	argv = append(argv, image)
 	return append(argv, l.command...)
 }

@@ -102,6 +102,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `sqlserver` | 16.0 (SQL Server 2022) | certified | `SQLServer2022` | yes |
 | `sqlserver` | 15.0 (SQL Server 2019) | certified | `SQLServer2022` | yes |
 | `oracle` | 23 | certified | `Oracle23` | yes |
+| `oracle` | 19 (Oracle 19c) | certified | `Oracle19` | yes |
 | `cockroachdb` | 26.4 | certified | `CockroachDB263` | yes |
 | `cockroachdb` | 26.3 | certified | `CockroachDB263` | yes |
 | `cockroachdb` | 26.2 | certified | `CockroachDB26` | yes |
@@ -116,9 +117,9 @@ the declared set cannot say one thing here and another in a workflow file.
 | `clickhouse` | 25.8 | best-effort | `ClickHouse2411` | no |
 | `oracle` | 21 | best-effort | `Oracle21` | no |
 
-Declared release lines: 36. Probed on every pull request: 31.
+Declared release lines: 37. Probed on every pull request: 32.
 
-Support levels across the 36 declared lines: 29 certified, 2 legacy-tested, 5 best-effort.
+Support levels across the 37 declared lines: 30 certified, 2 legacy-tested, 5 best-effort.
 
 Lines that are declared and not probed, and why:
 
@@ -134,6 +135,7 @@ Lines whose container tag does not name the line, so which patch it resolves to 
 - `sqlserver` 16.0, pinned as `mcr.microsoft.com/mssql/server:2022-latest`.
 - `sqlserver` 15.0, pinned as `mcr.microsoft.com/mssql/server:2019-latest`.
 - `oracle` 23, pinned as `gvenzl/oracle-free:slim`.
+- `oracle` 19, pinned as `container-registry.oracle.com/database/enterprise:19.3.0.0`.
 - `cockroachdb` 26.4, pinned as `cockroachdb/cockroach:v26.4.2`.
 - `oracle` 21, pinned as `gvenzl/oracle-xe:21-slim`.
 <!-- END GENERATED VERSION MATRIX -->

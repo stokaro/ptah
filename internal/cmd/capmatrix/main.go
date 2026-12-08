@@ -52,7 +52,7 @@ func newCommand() *cobra.Command {
 	}
 	root.AddCommand(
 		newMatrixCommand(), newMarkdownCommand(), newPresetsCommand(),
-		newDockerArgsCommand(), newSuiteEnvCommand(),
+		newDockerArgsCommand(), newProvisionCommand(), newSuiteEnvCommand(),
 		newSuiteSkipCommand(),
 		newProbeCommand(), newRecordCommand(), newReportCommand(),
 		newStatusCommand(),
@@ -133,6 +133,33 @@ func newDockerArgsCommand() *cobra.Command {
 			}
 			for _, argument := range arguments {
 				fmt.Fprintln(cmd.OutOrStdout(), argument)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&cellID, "cell", "", "matrix cell id")
+	return cmd
+}
+
+// newProvisionCommand prints the repository action that starts one cell's
+// server, and nothing at all when its docker run arguments start it.
+//
+// A workflow asks before it starts the server, and runs the named action in
+// place of docker run. The output is empty-or-name so the workflow can branch
+// on it with no parsing, the way it branches on suite-skip.
+func newProvisionCommand() *cobra.Command {
+	var cellID string
+	cmd := &cobra.Command{
+		Use:   "provision",
+		Short: "Print the repository action that starts one cell's server, if docker run cannot",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cell, err := runnableCell(cellID)
+			if err != nil {
+				return err
+			}
+			if cell.Provision != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), cell.Provision)
 			}
 			return nil
 		},

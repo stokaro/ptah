@@ -5377,6 +5377,21 @@ func buildOracle21() Capabilities {
 		With(CatalogSchemaPrivileges, false)
 }
 
+// Oracle19 is the capability set for Oracle Database 19c, the oldest Oracle
+// release line Ptah declares.
+//
+// It starts from [Oracle21]: every construct 21 lacks, 19c lacks too. The
+// native JSON column type arrived with 21, so 19c differs from 21 there, and
+// no capability key carries that difference yet (stokaro/ptah#6609).
+func Oracle19() Capabilities { return presetOracle19() }
+
+var presetOracle19 = sync.OnceValue(buildOracle19)
+
+// buildOracle19 builds the [Oracle19] set; the preset builds it once and shares it.
+func buildOracle19() Capabilities {
+	return Oracle21()
+}
+
 // DefaultDialects returns the normalized names of the dialects for which
 // [ForDialect] has a default capability preset: every dialect of the process
 // registry whose descriptor names one. The names are sorted.
@@ -5434,6 +5449,7 @@ func NamedPresets() []NamedPreset {
 		{"SQLite352", SQLite352()},
 		{"SQLite3", SQLite3()},
 		{"SQLServer2022", SQLServer2022()},
+		{"Oracle19", Oracle19()},
 		{"Oracle21", Oracle21()},
 		{"Oracle23", Oracle23()},
 	}

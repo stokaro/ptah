@@ -79,6 +79,7 @@
         "yugabytedb/yugabyte",
         "gvenzl/oracle-free",
         "gvenzl/oracle-xe",
+        "container-registry.oracle.com/database/enterprise",
         "mcr.microsoft.com/mssql/server"
       ],
       "groupName": "database server images",

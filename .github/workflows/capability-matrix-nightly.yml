@@ -93,10 +93,33 @@ jobs:
           go build -o "${RUNNER_TEMP}/capmatrix" ./internal/cmd/capmatrix
           go build -o "${RUNNER_TEMP}/integration-test" ./cmd/integration-test
 
+      # The same reading of the declaration as in capability-matrix.yml.
+      - name: Ask how this cell's server starts
+        id: provision
+        run: |
+          set -euo pipefail
+          provision="$("${RUNNER_TEMP}/capmatrix" provision --cell "${CELL_ID}")"
+          echo "action=${provision}" >>"${GITHUB_OUTPUT}"
+          case "${provision}" in
+            ""|oracle-19c-database) ;;
+            *) echo "cell ${CELL_ID} names the action ${provision}, which this workflow does not run" >&2; exit 1 ;;
+          esac
+
+      - name: Start the Oracle 19c server for this cell
+        if: steps.provision.outputs.action == 'oracle-19c-database'
+        continue-on-error: true
+        uses: ./.github/actions/oracle-19c-database
+        with:
+          registry-user: ${{ secrets.ORACLE_REGISTRY_USER }}
+          registry-token: ${{ secrets.ORACLE_REGISTRY_TOKEN }}
+          container-name: capability-probe-server
+          docker-args-file: ${{ runner.temp }}/docker-args
+
       # continue-on-error for the same reason as in capability-matrix.yml: a
       # container that cannot start has to reach the report as a named result
       # rather than as an absent one.
       - name: Start the server for this cell
+        if: steps.provision.outputs.action == ''
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -130,9 +153,11 @@ jobs:
         run: |
           set -euo pipefail
           skip="$("${RUNNER_TEMP}/capmatrix" suite-skip --cell "${CELL_ID}")"
-          echo "skip<<EOF" >>"${GITHUB_OUTPUT}"
-          echo "${skip}" >>"${GITHUB_OUTPUT}"
-          echo "EOF" >>"${GITHUB_OUTPUT}"
+          {
+            echo "skip<<EOF"
+            echo "${skip}"
+            echo "EOF"
+          } >>"${GITHUB_OUTPUT}"
           test -z "${skip}" || echo "no integration suite for ${CELL_ID}: ${skip}"
 
       - name: Wire the integration runner to this cell

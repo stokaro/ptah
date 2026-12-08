@@ -165,6 +165,18 @@ type Cell struct {
 	// a missing container would be naming a gap nobody can close.
 	CompiledIn bool
 
+	// Provision names the repository action under .github/actions that starts
+	// this line's server, for an image a plain docker run cannot start. Empty
+	// means the cell's own docker run arguments start it.
+	//
+	// The Oracle 19c image is the case: it is pulled after a registry login,
+	// and it creates its database on the first start, which takes 12 to 14
+	// minutes, so the action restores a cached database directory instead and
+	// sets the passwords again. Image still names the image, so the line is
+	// reproducible by hand, and the cell's docker run arguments still start it,
+	// slowly, for someone who holds a login.
+	Provision string
+
 	// Note records why a line is shaped the way it is: a missing preset, a
 	// missing server, a version axis that does not exist.
 	Note string
@@ -602,14 +614,14 @@ var Cells = []Cell{
 			"carry the same preset as the newest (stokaro/ptah#3190)",
 	},
 
-	// Oracle resolves through a version ladder of one step. Both lines below
-	// were measured directly, statement by statement, against the images named
-	// here. Of Oracle Database's releases, Ptah tests only the long-term ones.
-	// 23 is the one declared, and 19c is not declared yet (stokaro/ptah#6609).
-	// The 23 line starts its own server in the capability probe on every run of
-	// the tiered workflows, and the tagged integration contour runs the
-	// declaration-convergence round trip against the same image
-	// (stokaro/ptah#1875). The 21 line is an Innovation Release, so no job is
+	// Oracle resolves through a version ladder of two steps. Every line below
+	// was measured directly, statement by statement, against the image named
+	// here. Of Oracle Database's releases, Ptah tests only the long-term ones,
+	// 23 and 19c. Each starts its own server in the capability probe on every
+	// run of the tiered workflows, and the tagged integration contour runs
+	// against both: the 23 image on every shard (stokaro/ptah#1875), and 19c on
+	// a leg of its own that runs the tests asking for an Oracle server
+	// (stokaro/ptah#6609). The 21 line is an Innovation Release, so no job is
 	// spent on it and it declares best-effort; its preset stands on the
 	// measurement its note names.
 	{
@@ -645,6 +657,18 @@ var Cells = []Cell{
 			"met against Oracle21. Every IF [NOT] EXISTS guard is refused -- ORA-00922, ORA-00969 and " +
 			"ORA-00933 -- while a bare CREATE TABLE in the same session is accepted, and there is no " +
 			"BOOLEAN and no VECTOR type, both ORA-00902",
+	},
+
+	{
+		Dialect: platform.Oracle, Line: "19", Label: "Oracle 19c",
+		Preset: capability.Oracle19, PresetName: "Oracle19",
+		Refinement: RefinedByVersion, Support: capability.Certified,
+		Image:     "container-registry.oracle.com/database/enterprise:19.3.0.0",
+		Provision: "oracle-19c-database",
+		Note: "in premier support until 2029-12-31 and extended support until 2032-12-31. The only " +
+			"19c image is Oracle's Enterprise Edition image behind a registry login, so the probe " +
+			"and the integration leg start it through the oracle-19c-database action, which " +
+			"restores a cached database directory (stokaro/ptah#6609)",
 	},
 
 	// CockroachDB resolves through a version ladder and both YugabyteDB lines
