@@ -138,16 +138,15 @@ func TestOracleCaseSensitiveNamesE2E_HappyPath(t *testing.T) {
 			columns:  []string{"KEEP_ME.ID"},
 		},
 		{
-			// The Oracle read does not report triggers, so the comparison names
-			// none and neither trigger may go.
-			name: "a quoted trigger and its folded namesake are both left alone",
+			name: "a quoted trigger and its folded namesake are each dropped by their own name",
 			held: []string{
 				`CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY)`,
 				`CREATE TRIGGER "t1" BEFORE INSERT ON keep_me FOR EACH ROW BEGIN NULL; END;`,
 				`CREATE TRIGGER t1 BEFORE INSERT ON keep_me FOR EACH ROW BEGIN NULL; END;`,
 			},
 			declared: "CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY);\n",
-			objects:  []string{"TABLE KEEP_ME", "TRIGGER T1", "TRIGGER t1"},
+			planned:  []string{`DROP TRIGGER "t1";`, `DROP TRIGGER T1;`},
+			objects:  []string{"TABLE KEEP_ME"},
 			columns:  []string{"KEEP_ME.ID"},
 		},
 		{

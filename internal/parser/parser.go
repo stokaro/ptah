@@ -340,11 +340,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			continue
 		}
 
-		if p.atDumpRestriction() {
-			p.skipLine()
-			continue
-		}
-		if len(statements.Statements) > 0 && p.atPLSQLUnitTerminator(statements.Statements[len(statements.Statements)-1]) {
+		if p.atDumpRestriction() || p.atPLSQLUnitTerminator(statements.Statements) {
 			p.skipLine()
 			continue
 		}

@@ -151,10 +151,8 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.MatViews = matViews
 
-	if r.caps.Has(capability.Triggers) {
-		if err := r.readTriggers(ctx, schema); err != nil {
-			return nil, fmt.Errorf("oracle: read triggers: %w", err)
-		}
+	if err := r.readTriggers(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read triggers: %w", err)
 	}
 
 	if err := r.readSynonyms(ctx, schema); err != nil {

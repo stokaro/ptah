@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/oracletrigger"
 	"ptah.run/internal/sqlident"
 )
@@ -63,8 +64,11 @@ type triggerRow struct {
 // whose body is a CALL, a crossedition trigger, one that states FOLLOWS or
 // PRECEDES, and one on a table of another schema. Each such record names the
 // trigger and why, so a report of no differences does not read as one that
-// compared it.
+// compared it. A target without the triggers capability reads none.
 func (r *Reader) readTriggers(ctx context.Context, schema *catalog.Database) error {
+	if !r.caps.Has(capability.Triggers) {
+		return nil
+	}
 	columns, err := r.readTriggerColumns(ctx)
 	if err != nil {
 		return err
@@ -141,8 +145,7 @@ func (r *Reader) triggerFromRow(row triggerRow, updateColumns []string) (catalog
 		Ordered: row.ordered > 0, Referencing: row.referencing.String,
 	})
 	if err != nil {
-		var refusal *oracletrigger.NotModeled
-		if errors.As(err, &refusal) {
+		if refusal, ok := errors.AsType[*oracletrigger.NotModeled](err); ok {
 			return catalog.Trigger{}, unmodeled(refusal.Kind, refusal.Reason)
 		}
 		return catalog.Trigger{}, unmodeled("trigger", err.Error())

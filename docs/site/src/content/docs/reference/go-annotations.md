@@ -842,15 +842,18 @@ Declares a database trigger.
 | `body` | Yes | Trigger body SQL. |
 | `comment` | No | Trigger comment. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `disabled` | No | Creates the trigger disabled, so that it does not fire. Oracle. |
 | `event` | Yes | Trigger event, such as INSERT or UPDATE. |
 | `for` | No | Trigger granularity; defaults to ROW. |
 | `name` | Yes | Trigger name. |
+| `new_alias` | No | Name the body and the WHEN condition give the new row (REFERENCING NEW AS name). Oracle. |
 | `new_table` | No | Transition table holding the rows after the change (REFERENCING NEW TABLE). PostgreSQL family. |
+| `old_alias` | No | Name the body and the WHEN condition give the old row (REFERENCING OLD AS name). Oracle. |
 | `old_table` | No | Transition table holding the rows before the change (REFERENCING OLD TABLE). PostgreSQL family. |
 | `sql_mode` | No | The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `table` | Yes | Target table. |
 | `timing` | Yes | Trigger timing, such as BEFORE or AFTER. |
-| `when` | No | WHEN condition; the trigger fires only where it is true. PostgreSQL family. |
+| `when` | No | WHEN condition; the trigger fires only where it is true. PostgreSQL family and Oracle. |
 
 ### `//ptah:schema:view`
 

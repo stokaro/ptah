@@ -57,61 +57,19 @@ func (p *Parser) parsePLSQLTrigger(statementStart int) (ast.Node, error) {
 	}
 	written := strings.Join(nameParts, ".")
 	p.skipWhitespace()
-	if p.current.MatchIdentifierValue("FOR") {
-		return nil, p.notModeledTrigger(written, "is a compound trigger, which Ptah does not model")
-	}
-	timing, err := p.parseTriggerTiming()
+	target, err := p.parsePLSQLTriggerTarget(written)
 	if err != nil {
 		return nil, err
 	}
+	triggerName, tableName, err := p.triggerSchema(nameParts, target.table)
+	if err != nil {
+		return nil, err
+	}
+	trigger := ast.NewCreateTrigger(triggerName, tableName).SetTiming(target.timing).SetEvent(target.event)
+	trigger.IfNotExists = guarded
 	p.skipWhitespace()
-	if word := strings.ToUpper(p.current.Value); p.current.Type == lexer.TokenIdentifier && systemTriggerEvents[word] {
-		return nil, p.notModeledTrigger(written, fmt.Sprintf("fires on the %s event of a schema or a database, and Ptah models triggers on a table or a view", word))
-	}
-	event, err := p.parseTriggerEvents()
-	if err != nil {
+	if err := p.parsePLSQLTriggerClauses(trigger, written); err != nil {
 		return nil, err
-	}
-	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "ON"); err != nil {
-		return nil, fmt.Errorf("expected ON after trigger event: %w", err)
-	}
-	p.skipWhitespace()
-	if p.onSchemaOrDatabase() {
-		return nil, p.notModeledTrigger(written, fmt.Sprintf("fires on %s, and Ptah models triggers on a table or a view", strings.ToUpper(p.current.Value)))
-	}
-	tableName, err := p.parseFoundName("trigger table name", pathRelation)
-	if err != nil {
-		return nil, err
-	}
-	if ref, ok := tableref.Parse(tableName); ok && ref.Schema != "" && strings.EqualFold(ref.Name, "SCHEMA") {
-		return nil, p.notModeledTrigger(written, "fires on a schema, and Ptah models triggers on a table or a view")
-	}
-	triggerName, tableName, err := p.triggerSchema(nameParts, tableName)
-	if err != nil {
-		return nil, err
-	}
-	p.skipWhitespace()
-	oldAlias, newAlias, err := p.parsePLSQLTriggerReferencing(written)
-	if err != nil {
-		return nil, err
-	}
-	forEach, err := p.parsePLSQLTriggerLevel(timing)
-	if err != nil {
-		return nil, err
-	}
-	if err := p.refusePLSQLTriggerClause(written); err != nil {
-		return nil, err
-	}
-	disabled := p.parsePLSQLTriggerStatus()
-	when := ""
-	if p.current.MatchIdentifierValue("WHEN") {
-		p.advance()
-		p.skipWhitespace()
-		if when, err = p.collectParenthesizedBody("trigger WHEN condition"); err != nil {
-			return nil, err
-		}
-		p.skipWhitespace()
 	}
 	if p.current.MatchIdentifierValue("CALL") {
 		return nil, p.notModeledTrigger(written, "runs a CALL of a routine, and Ptah models a trigger whose body is a PL/SQL block")
@@ -123,16 +81,83 @@ func (p *Parser) parsePLSQLTrigger(statementStart int) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	trigger := ast.NewCreateTrigger(triggerName, tableName).
-		SetTiming(timing).
-		SetEvent(event).
-		SetForEach(forEach).
-		SetRowAliases(oldAlias, newAlias).
-		SetDisabled(disabled).
-		SetWhen(when).
-		SetBody(body)
-	trigger.IfNotExists = guarded
-	return trigger, nil
+	return trigger.SetBody(body), nil
+}
+
+// plsqlTriggerTarget is what an Oracle trigger fires on: its timing, its events
+// and its table, as written.
+type plsqlTriggerTarget struct {
+	timing, event, table string
+}
+
+// parsePLSQLTriggerTarget reads the timing, the events and the table of the
+// trigger written as written, refusing a compound trigger and a trigger on a
+// schema or a database event by name.
+func (p *Parser) parsePLSQLTriggerTarget(written string) (plsqlTriggerTarget, error) {
+	var target plsqlTriggerTarget
+	if p.current.MatchIdentifierValue("FOR") {
+		return target, p.notModeledTrigger(written, "is a compound trigger, which Ptah does not model")
+	}
+	timing, err := p.parseTriggerTiming()
+	if err != nil {
+		return target, err
+	}
+	p.skipWhitespace()
+	if word := strings.ToUpper(p.current.Value); p.current.Type == lexer.TokenIdentifier && systemTriggerEvents[word] {
+		return target, p.notModeledTrigger(written,
+			fmt.Sprintf("fires on the %s event of a schema or a database, and Ptah models triggers on a table or a view", word))
+	}
+	event, err := p.parseTriggerEvents()
+	if err != nil {
+		return target, err
+	}
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "ON"); err != nil {
+		return target, fmt.Errorf("expected ON after trigger event: %w", err)
+	}
+	p.skipWhitespace()
+	if p.onSchemaOrDatabase() {
+		return target, p.notModeledTrigger(written,
+			fmt.Sprintf("fires on %s, and Ptah models triggers on a table or a view", strings.ToUpper(p.current.Value)))
+	}
+	table, err := p.parseFoundName("trigger table name", pathRelation)
+	if err != nil {
+		return target, err
+	}
+	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" && strings.EqualFold(ref.Name, "SCHEMA") {
+		return target, p.notModeledTrigger(written, "fires on a schema, and Ptah models triggers on a table or a view")
+	}
+	return plsqlTriggerTarget{timing: timing, event: event, table: table}, nil
+}
+
+// parsePLSQLTriggerClauses reads the clauses between the table and the body
+// into trigger: REFERENCING, FOR EACH ROW, ENABLE or DISABLE, and WHEN. An
+// edition clause and an order clause are refused by name.
+func (p *Parser) parsePLSQLTriggerClauses(trigger *ast.CreateTriggerNode, written string) error {
+	oldAlias, newAlias, err := p.parsePLSQLTriggerReferencing(written)
+	if err != nil {
+		return err
+	}
+	forEach, err := p.parsePLSQLTriggerLevel(trigger.Timing)
+	if err != nil {
+		return err
+	}
+	if err := p.refusePLSQLTriggerClause(written); err != nil {
+		return err
+	}
+	trigger.SetRowAliases(oldAlias, newAlias).SetForEach(forEach).SetDisabled(p.parsePLSQLTriggerStatus())
+	if !p.current.MatchIdentifierValue("WHEN") {
+		return nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	when, err := p.collectParenthesizedBody("trigger WHEN condition")
+	if err != nil {
+		return err
+	}
+	trigger.SetWhen(when)
+	p.skipWhitespace()
+	return nil
 }
 
 // notModeledTrigger refuses the trigger written as name, saying why.
@@ -166,7 +191,7 @@ func (p *Parser) parsePLSQLTriggerReferencing(trigger string) (oldAlias, newAlia
 	}
 	p.advance()
 	p.skipWhitespace()
-	seen := map[string]bool{}
+	seen := make(map[string]bool, 2)
 	for p.current.MatchIdentifierValue("OLD") || p.current.MatchIdentifierValue("NEW") || p.current.MatchIdentifierValue("PARENT") {
 		row := strings.ToUpper(p.current.Value)
 		if row == "PARENT" {
@@ -305,13 +330,14 @@ func observePLSQL(state *sqlcompound.State, token lexer.Token) {
 
 // atPLSQLUnitTerminator reports whether the current token is a slash alone on
 // its line right after a PL/SQL unit, the line SQL*Plus and SQLcl take as the
-// end of the unit and the order to run it. The statement before it is last.
+// end of the unit and the order to run it. read is the statements read so
+// far, the unit last.
 //
 // After any other statement such a line runs the statement a second time in
 // those tools, so it is not skipped there and the read refuses it as it
 // refuses any statement it cannot read.
-func (p *Parser) atPLSQLUnitTerminator(last ast.Node) bool {
-	if !p.readsPLSQLTriggers() || !p.current.MatchOperatorValue("/") || !plsqlUnit(last) {
+func (p *Parser) atPLSQLUnitTerminator(read []ast.Node) bool {
+	if len(read) == 0 || !p.readsPLSQLTriggers() || !p.current.MatchOperatorValue("/") || !plsqlUnit(read[len(read)-1]) {
 		return false
 	}
 	if p.previous.Type != lexer.TokenWhitespace || !strings.ContainsAny(p.previous.Value, "\r\n") {

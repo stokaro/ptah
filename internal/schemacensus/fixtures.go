@@ -231,6 +231,7 @@ func corpus() []Fixture {
 		{Name: "trigger-generated-function-reference", Schema: triggerGeneratedFunctionReferenceFixture()},
 		{Name: "trigger-transition-tables", Schema: triggerTransitionTablesFixture()},
 		{Name: "trigger-order", Schema: triggerOrderFixture()},
+		{Name: "trigger-oracle-aliases-status", Schema: triggerOracleAliasesStatusFixture()},
 		{Name: "function-procedure", Schema: functionProcedureFixture()},
 		{Name: "partition-expression", Schema: partitionExpressionFixture()},
 		{Name: "partition-modifiers", Schema: partitionModifiersFixture()},
@@ -1497,6 +1498,19 @@ func triggerFixture() schemamodel.Database {
 		ForEach: "ROW", ExecuteFunction: "touch()", Body: "BEGIN RETURN NEW; END;",
 		When:    "NEW.id IS DISTINCT FROM OLD.id",
 		Comment: "touch", Dialects: []string{"postgres", "cockroachdb", "yugabytedb"},
+	}}
+	return db
+}
+
+// triggerOracleAliasesStatusFixture declares an Oracle trigger that names its
+// row aliases and is created disabled, the two parts of a trigger only Oracle
+// renders.
+func triggerOracleAliasesStatusFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Triggers = []schemamodel.Trigger{{
+		StructName: "TR", Name: "t_check", Table: "t", Timing: "BEFORE", Event: "UPDATE",
+		ForEach: "ROW", OldAlias: "o", NewAlias: "n", Disabled: true,
+		Body: "BEGIN :n.id := :o.id; END;", Dialects: []string{"oracle"},
 	}}
 	return db
 }

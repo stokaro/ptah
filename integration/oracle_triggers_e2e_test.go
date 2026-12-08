@@ -1,0 +1,312 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/dbschema"
+)
+
+// oracleTriggerTable is the table every declaration in these tests holds.
+const oracleTriggerTable = "CREATE TABLE orders (\n  id NUMBER(10) PRIMARY KEY,\n  amount NUMBER(10),\n  note VARCHAR2(100)\n);\n"
+
+// oracleTriggersV1 declares a row trigger ended by the slash line SQL*Plus
+// reads, a row trigger with an UPDATE OF list in an order other than the
+// stored one, row aliases, a WHEN condition and a block holding an END IF, a
+// statement trigger, and a trigger created disabled.
+const oracleTriggersV1 = oracleTriggerTable + `
+CREATE TRIGGER orders_bi BEFORE INSERT ON orders FOR EACH ROW
+BEGIN
+  :NEW.note := 'new';
+END;
+/
+
+CREATE OR REPLACE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders
+REFERENCING OLD AS o NEW AS n
+FOR EACH ROW WHEN (n.amount > 0)
+DECLARE
+  v NUMBER;
+BEGIN
+  IF :n.amount > 10 THEN
+    :n.note := 'big';
+  END IF;
+END;
+/
+
+CREATE TRIGGER orders_as AFTER INSERT OR DELETE ON orders
+BEGIN
+  NULL;
+END;
+/
+
+CREATE TRIGGER orders_ad AFTER DELETE ON orders FOR EACH ROW DISABLE
+BEGIN
+  NULL;
+END;
+`
+
+// oracleTriggersV2 changes the body of orders_bi, enables orders_ad and
+// leaves orders_as out.
+const oracleTriggersV2 = oracleTriggerTable + `
+CREATE TRIGGER orders_bi BEFORE INSERT ON orders FOR EACH ROW
+BEGIN
+  :NEW.note := 'newer';
+END;
+/
+
+CREATE OR REPLACE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders
+REFERENCING OLD AS o NEW AS n
+FOR EACH ROW WHEN (n.amount > 0)
+DECLARE
+  v NUMBER;
+BEGIN
+  IF :n.amount > 10 THEN
+    :n.note := 'big';
+  END IF;
+END;
+/
+
+CREATE TRIGGER orders_ad AFTER DELETE ON orders FOR EACH ROW ENABLE
+BEGIN
+  NULL;
+END;
+`
+
+// oracleTriggersV3 disables orders_bi and changes nothing else.
+const oracleTriggersV3 = oracleTriggerTable + `
+CREATE TRIGGER orders_bi BEFORE INSERT ON orders FOR EACH ROW DISABLE
+BEGIN
+  :NEW.note := 'newer';
+END;
+/
+
+CREATE OR REPLACE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders
+REFERENCING OLD AS o NEW AS n
+FOR EACH ROW WHEN (n.amount > 0)
+DECLARE
+  v NUMBER;
+BEGIN
+  IF :n.amount > 10 THEN
+    :n.note := 'big';
+  END IF;
+END;
+/
+
+CREATE TRIGGER orders_ad AFTER DELETE ON orders FOR EACH ROW
+BEGIN
+  NULL;
+END;
+`
+
+// TestOracleTriggersE2E_Lifecycle applies a declaration of triggers to an
+// account of its own, then a body change, a removal and a status change, and
+// reads each result back from USER_TRIGGERS and USER_OBJECTS. After every
+// apply a second one plans nothing: without the trigger read every declared
+// trigger is planned again and fails with ORA-04081, and a removed trigger
+// stays. The read of the account round-trips through the SQL reader, and the
+// replaced trigger fires with its new body.
+func TestOracleTriggersE2E_Lifecycle(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+
+	steps := []struct {
+		name     string
+		declared string
+		// planned is each statement the plan prints, in order.
+		planned []string
+		// absent is a statement the plan must not print.
+		absent []string
+		// triggers is each trigger as name, type, status and validity.
+		triggers []string
+	}{
+		{
+			name:     "create",
+			declared: oracleTriggersV1,
+			planned: []string{
+				"CREATE TRIGGER orders_ad AFTER DELETE ON orders\nFOR EACH ROW\nDISABLE\n",
+				"CREATE TRIGGER orders_as AFTER INSERT OR DELETE ON orders\nBEGIN",
+				"CREATE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders\nREFERENCING OLD AS o NEW AS n\nFOR EACH ROW\nWHEN (n.amount > 0)\nDECLARE",
+			},
+			triggers: []string{
+				"ORDERS_AD AFTER EACH ROW DISABLED VALID",
+				"ORDERS_AS AFTER STATEMENT ENABLED VALID",
+				"ORDERS_BI BEFORE EACH ROW ENABLED VALID",
+				"ORDERS_BU BEFORE EACH ROW ENABLED VALID",
+			},
+		},
+		{
+			name:     "replace a body, drop a trigger and enable another",
+			declared: oracleTriggersV2,
+			planned: []string{
+				"ALTER TRIGGER orders_ad ENABLE;",
+				"CREATE OR REPLACE TRIGGER orders_bi BEFORE INSERT ON orders\nFOR EACH ROW\nBEGIN\n  :NEW.note := 'newer';\nEND;",
+				"DROP TRIGGER ORDERS_AS;",
+			},
+			absent: []string{"orders_bu", "CREATE OR REPLACE TRIGGER orders_ad"},
+			triggers: []string{
+				"ORDERS_AD AFTER EACH ROW ENABLED VALID",
+				"ORDERS_BI BEFORE EACH ROW ENABLED VALID",
+				"ORDERS_BU BEFORE EACH ROW ENABLED VALID",
+			},
+		},
+		{
+			name:     "disable in place",
+			declared: oracleTriggersV3,
+			planned:  []string{"ALTER TRIGGER orders_bi DISABLE;"},
+			absent:   []string{"CREATE OR REPLACE TRIGGER", "DROP TRIGGER", "orders_ad", "orders_bu"},
+			triggers: []string{
+				"ORDERS_AD AFTER EACH ROW ENABLED VALID",
+				"ORDERS_BI BEFORE EACH ROW DISABLED VALID",
+				"ORDERS_BU BEFORE EACH ROW ENABLED VALID",
+			},
+		},
+	}
+	for _, step := range steps {
+		schemaPath := writeDeclaredSchema(c, step.declared)
+		stdout, stderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+			"schema", "apply", "--db-url", dbURL, "--schema-file", schemaPath, "--auto-approve")
+
+		comment := qt.Commentf("step %s\nstdout:\n%s\nstderr:\n%s", step.name, stdout, stderr)
+		c.Assert(err, qt.IsNil, comment)
+		for _, statement := range step.planned {
+			c.Assert(stdout, qt.Contains, statement, comment)
+		}
+		for _, statement := range step.absent {
+			c.Assert(stdout, qt.Not(qt.Contains), statement, comment)
+		}
+		c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, step.triggers, comment)
+
+		again, againStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+			"schema", "apply", "--db-url", dbURL, "--schema-file", schemaPath, "--dry-run")
+		c.Assert(err, qt.IsNil, qt.Commentf("step %s\nstdout:\n%s\nstderr:\n%s", step.name, again, againStderr))
+		c.Assert(again, qt.Contains, "Schema is synced", qt.Commentf("step %s\nstdout:\n%s", step.name, again))
+	}
+
+	// The account read back as SQL is the account: applied, it plans nothing.
+	read, readStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "db", "read", "--db-url", dbURL)
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", readStderr))
+	c.Assert(read, qt.Contains, "CREATE TRIGGER ORDERS_BU BEFORE UPDATE OF NOTE, AMOUNT ON ORDERS\nREFERENCING OLD AS O NEW AS N\nFOR EACH ROW\nWHEN (n.amount > 0)\n")
+	c.Assert(read, qt.Contains, "CREATE TRIGGER ORDERS_BI BEFORE INSERT ON ORDERS\nFOR EACH ROW\nDISABLE\n")
+	readPath := filepath.Join(c.TempDir(), "read.sql")
+	c.Assert(os.WriteFile(readPath, []byte(read), 0o600), qt.IsNil)
+	replayed, replayedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", readPath, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", replayed, replayedStderr))
+	c.Assert(replayed, qt.Contains, "Schema is synced")
+
+	// The replaced body fires once the trigger is enabled again.
+	runAsAccount(c, ctx, conn, []string{"ALTER TRIGGER orders_bi ENABLE", "INSERT INTO orders (id, amount) VALUES (1, 5)"})
+	var note string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT note FROM orders WHERE id = 1").Scan(&note), qt.IsNil)
+	c.Assert(note, qt.Equals, "newer")
+}
+
+// TestOracleTriggersE2E_ReadLeavesOutWhatItDoesNotModel holds a compound
+// trigger and a DDL trigger on the schema beside a declared table. The read
+// names both as left out, so the apply neither drops them nor reports a
+// comparison it did not make, and both stay.
+func TestOracleTriggersE2E_ReadLeavesOutWhatItDoesNotModel(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	runAsAccount(c, ctx, conn, []string{
+		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, amount NUMBER(10), note VARCHAR2(100))",
+		"CREATE TRIGGER orders_comp FOR INSERT ON orders COMPOUND TRIGGER\n" +
+			"  BEFORE EACH ROW IS BEGIN :NEW.note := 'c'; END BEFORE EACH ROW;\nEND orders_comp;",
+		"CREATE TRIGGER ddl_watch AFTER DDL ON SCHEMA BEGIN NULL; END;",
+	})
+	schemaPath := writeDeclaredSchema(c, oracleTriggerTable)
+
+	stdout, stderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", schemaPath, "--auto-approve")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
+	c.Assert(stdout, qt.Contains, "Schema is synced")
+	c.Assert(stderr, qt.Contains, `compound trigger "ORDERS_COMP" in the database (Ptah does not model compound triggers)`)
+	c.Assert(stderr, qt.Contains, `schema trigger "DDL_WATCH" in the database (it fires on a schema event, and Ptah models triggers on a table or a view)`)
+	c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, []string{
+		"DDL_WATCH AFTER EVENT ENABLED VALID",
+		"ORDERS_COMP COMPOUND ENABLED VALID",
+	})
+}
+
+// TestOracleTriggersE2E_FailurePath refuses a declared trigger Ptah does not
+// model before it changes the account, and refuses to report as applied a
+// trigger the server created INVALID.
+func TestOracleTriggersE2E_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+
+	tests := []struct {
+		name     string
+		declared string
+		wantErr  string
+		// triggers is each trigger the account holds after the refusal, as
+		// name, type, status and validity.
+		triggers []string
+	}{
+		{
+			name: "a compound trigger",
+			declared: oracleTriggerTable + "CREATE TRIGGER orders_comp FOR INSERT ON orders COMPOUND TRIGGER\n" +
+				"  BEFORE EACH ROW IS BEGIN :NEW.note := 'c'; END BEFORE EACH ROW;\nEND orders_comp;\n/\n",
+			wantErr:  "trigger orders_comp is a compound trigger, which Ptah does not model; keep it out of the schema",
+			triggers: make([]string, 0),
+		},
+		{
+			name:     "a DDL trigger on the schema",
+			declared: oracleTriggerTable + "CREATE TRIGGER ddl_watch AFTER DDL ON SCHEMA BEGIN NULL; END;\n/\n",
+			wantErr:  "trigger ddl_watch fires on the DDL event of a schema or a database, and Ptah models triggers on a table or a view",
+			triggers: make([]string, 0),
+		},
+		{
+			name: "a body that does not compile",
+			declared: oracleTriggerTable + "CREATE TRIGGER orders_bad BEFORE INSERT ON orders FOR EACH ROW\n" +
+				"BEGIN\n  :NEW.missing := 1;\nEND;\n/\n",
+			wantErr:  "TRIGGER ORDERS_BAD was created with compilation errors and is INVALID\n  line 2, column 3: PLS-00049: bad bind variable 'NEW.MISSING'",
+			triggers: []string{"ORDERS_BAD BEFORE EACH ROW ENABLED INVALID"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+			schemaPath := writeDeclaredSchema(c, test.declared)
+
+			stdout, stderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+				"schema", "apply", "--db-url", dbURL, "--schema-file", schemaPath, "--auto-approve")
+
+			c.Assert(err, qt.IsNotNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
+			c.Assert(stderr, qt.Contains, test.wantErr, qt.Commentf("stdout:\n%s", stdout))
+			c.Assert(stdout, qt.Not(qt.Contains), "Schema apply completed successfully")
+			c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, test.triggers)
+		})
+	}
+}
+
+// oracleAccountTriggers lists the account's triggers as name, type, status and
+// validity: USER_TRIGGERS.STATUS says ENABLED of a trigger that did not
+// compile, so USER_OBJECTS.STATUS is read beside it.
+func oracleAccountTriggers(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection) []string {
+	c.Helper()
+	return accountNames(c, ctx, conn,
+		"SELECT t.trigger_name || ' ' || t.trigger_type || ' ' || t.status || ' ' || o.status "+
+			"FROM user_triggers t JOIN user_objects o ON o.object_name = t.trigger_name AND o.object_type = 'TRIGGER' "+
+			"ORDER BY t.trigger_name")
+}

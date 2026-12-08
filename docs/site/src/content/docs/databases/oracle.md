@@ -114,9 +114,9 @@ covers tables, columns, indexes, constraints, views, materialized views,
 sequences, functions and procedures. A procedure created as `"MixedCase"` is
 inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
 OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
-"MixedCase"`. Triggers follow the rule too, but the Oracle read does not report
-them, so a plan never names one. A catalog name that equals its upper-case fold
-is written bare:
+"MixedCase"`. Triggers follow the rule too: a trigger created as `"t1"` is
+dropped with `DROP TRIGGER "t1"`, and its folded namesake `T1` with `DROP
+TRIGGER T1`. A catalog name that equals its upper-case fold is written bare:
 
 ```sql
 DROP TABLE "orders" PURGE;
@@ -777,7 +777,9 @@ leaves the object `INVALID`: `USER_TRIGGERS` still reports such a trigger
 semicolon on every statement it sends.
 
 A migration file may keep the `/` lines of a script written for SQL*Plus or
-SQLcl; a desired-schema file may not, and `schema render` refuses one. A line
+SQLcl. A desired-schema file may keep one only directly after a trigger, a
+function or a procedure; after any other statement those clients run the
+statement a second time, and `schema render` refuses the line. A line
 holding only `/`, with nothing but spaces beside it, ends the statement before
 it and is sent nowhere, as those clients read it. A statement still open there
 ends there, and after a block whose semicolon already ended it the line ends
@@ -876,6 +878,51 @@ table before the routine. Plans order routine creation after the tables and
 views its body reads, so those references resolve when Oracle compiles the
 routine. A routine that a table expression calls precedes that table, and a
 cycle between new objects is refused before SQL is returned.
+
+## Triggers
+
+The read takes the account's triggers from `ALL_TRIGGERS`: the name, the table
+or view, the timing, the events with the columns of an `UPDATE OF` list in the
+order the trigger names them, the level, the `WHEN` condition, the row aliases
+of `REFERENCING`, the status and the PL/SQL body. A trigger Oracle created for
+a constraint goes with its table and is not read. A declaration in a schema
+file is written as Oracle writes it, and a trigger without `FOR EACH ROW` fires
+once for each statement:
+
+```sql
+CREATE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders
+REFERENCING OLD AS o NEW AS n
+FOR EACH ROW WHEN (n.amount > 0)
+BEGIN
+  :n.note := 'changed';
+END;
+/
+```
+
+A Go declaration names the aliases with `old_alias` and `new_alias`, the
+condition with `when`, and a trigger created disabled with `disabled`.
+
+The comparison pairs triggers by their stored name. A change to the body, the
+events, the timing, the level, the condition or the aliases replaces the
+trigger with `CREATE OR REPLACE TRIGGER`, so the table is never without it.
+A change of the status alone is `ALTER TRIGGER orders_bu ENABLE` or `DISABLE`,
+which keeps the compiled trigger. A trigger the schema leaves out is dropped
+with `DROP TRIGGER`, without `IF EXISTS`, which Oracle 21 and 19 do not take.
+
+Some triggers have no place in the model: a compound trigger, a trigger on the
+schema, the database or a nested table column, a system or DDL event, a parent
+row alias, `FOLLOWS` and `PRECEDES`, a crossedition trigger, a trigger whose
+body is a `CALL`, and a trigger on a table of another account. A schema file
+that declares one is refused before anything runs, and the error names the
+trigger and the reason. The read lists one it finds as left out, by kind and
+name, and a plan neither drops it nor creates it:
+
+```text
+warning: 2 objects were left out: compound trigger "ORDERS_COMP" in the database (Ptah does not model compound triggers); schema trigger "DDL_WATCH" in the database (it fires on a schema event, and Ptah models triggers on a table or a view); PTAH_LOG_LEVEL=debug lists them
+```
+
+A trigger whose body does not compile fails the apply, as a routine does; see
+[Functions and procedures](#functions-and-procedures).
 
 ## Revokes on a table
 

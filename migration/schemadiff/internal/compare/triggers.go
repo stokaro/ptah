@@ -389,7 +389,7 @@ func TriggerDefinitions(
 			rowAlias(genTrigger.OldAlias, "OLD"), rowAlias(genTrigger.NewAlias, "NEW"))
 	}
 	if genTrigger.Disabled != dbTrigger.Disabled {
-		triggerDiff.Changes[difftypes.TriggerStatusChange] = fmt.Sprintf("%s -> %s", triggerStatus(dbTrigger.Disabled), triggerStatus(genTrigger.Disabled))
+		triggerDiff.Changes[difftypes.TriggerStatusChange] = fmt.Sprintf("%s -> %s", triggerStatuses[dbTrigger.Disabled], triggerStatuses[genTrigger.Disabled])
 	}
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
 		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
@@ -445,13 +445,9 @@ func rowAlias(alias, defaultName string) string {
 	return defaultName
 }
 
-// triggerStatus names a trigger's status the way Oracle's USER_TRIGGERS does.
-func triggerStatus(disabled bool) string {
-	if disabled {
-		return "DISABLED"
-	}
-	return "ENABLED"
-}
+// triggerStatuses names a trigger's status, keyed by whether it is disabled,
+// the way Oracle's USER_TRIGGERS does.
+var triggerStatuses = map[bool]string{false: "ENABLED", true: "DISABLED"}
 
 // sameTriggerEvent reports whether two event lists name the same events. The
 // members are compared in PostgreSQL's order, and each UPDATE column is folded
