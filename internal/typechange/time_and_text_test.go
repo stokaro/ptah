@@ -115,6 +115,7 @@ func TestEngineConversion_TextUnderDigits(t *testing.T) {
 		{"a SQLite TEXT under a REAL of no stated size", typechange.Engine{}, "TEXT", "REAL"},
 		{"a SQLite TEXT under INTEGER", typechange.Engine{}, "TEXT", "INTEGER"},
 		{"a bare FLOAT on an engine that states no float sizes", typechange.Engine{}, "varchar(40)", "float"},
+		{"a provider's array of text under an array of floats of no stated size", unreadEngine, "text[]", "float[]"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
