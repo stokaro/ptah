@@ -736,10 +736,10 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 // migrator reads a migration file's checks; a provider that runs no statement
 // refuses the scan as a feature it does not support.
 func scanTables(ctx context.Context, conn *dbschema.DatabaseConnection, dialect string, tables [][]Change) ([]planrefusal.RoundedValue, error) {
-	scanAll := func(read rowReader) ([]planrefusal.RoundedValue, error) {
+	scanAll := func(read rowReader, unconvertible conversionFailure) ([]planrefusal.RoundedValue, error) {
 		var refused []planrefusal.RoundedValue
 		for _, table := range tables {
-			values, err := scanTable(ctx, read, dialect, table)
+			values, err := scanTable(ctx, read, dialect, table, unconvertible)
 			if err != nil {
 				return nil, err
 			}
@@ -750,15 +750,42 @@ func scanTables(ctx context.Context, conn *dbschema.DatabaseConnection, dialect 
 	if conn.Info().Provider.IsZero() {
 		return scanAll(func(ctx context.Context, query string, targets ...any) error {
 			return conn.QueryRowContext(ctx, query).Scan(targets...)
-		})
+		}, serverRefusal)
 	}
 	var refused []planrefusal.RoundedValue
 	err := conn.WithIsolatedQuerySession(ctx, nil, func(queryer dbschema.IsolatedQueryer) error {
 		var err error
-		refused, err = scanAll(statementRow(queryer))
+		refused, err = scanAll(statementRow(queryer), storedValueRefusal)
 		return err
 	})
 	return refused, err
+}
+
+// conversionFailure reports whether err, the failure of count, the query that
+// counts the rows of one column, is the server refusing to convert a value
+// the column holds, which the plan's refusal names, rather than a failure of
+// the read, which is reported as what it is. read runs a query on the same
+// connection.
+type conversionFailure func(ctx context.Context, read rowReader, count string, err error) bool
+
+// serverRefusal reads the error of a built-in engine's driver: the server's
+// code says a value could not be converted ([servercode.ConversionRefused]).
+func serverRefusal(_ context.Context, _ rowReader, _ string, err error) bool {
+	return servercode.ConversionRefused(err)
+}
+
+// storedValueRefusal reads the failure of a provider's engine by running the
+// same count over no row. A provider's error code is its engine's own, which
+// no table of Ptah's reads: measured on the Spanner emulator behind PGAdapter
+// 0.56.2, a bigint near the top of its range cast to double precision and back
+// fails with "int64 out of range" under P0001, the code PGAdapter gives an
+// error Spanner raises. A condition the engine refuses whatever the rows hold,
+// by its syntax, a function or a type it lacks, or a privilege, fails over no
+// row too, and so does a read that cannot reach the table. Only a failure that
+// needs a stored value is the conversion's.
+func storedValueRefusal(ctx context.Context, read rowReader, count string, _ error) bool {
+	var none int64
+	return read(ctx, count+" WHERE 1 = 0", &none) == nil
 }
 
 // rowReader runs query, one the scan composes, and scans the one row it
@@ -927,12 +954,14 @@ func byTable(changes []Change) [][]Change {
 // scanTable counts the rows of every change of one table in one query, and
 // returns the columns with a row the change would alter. Where the query
 // fails, each column is read alone, so a value the declared type cannot hold
-// is named with the server's error rather than ending the plan with it.
+// is named with the server's error rather than ending the plan with it;
+// unconvertible tells such a failure from any other.
 func scanTable(
 	ctx context.Context,
 	read rowReader,
 	dialect string,
 	changes []Change,
+	unconvertible conversionFailure,
 ) ([]planrefusal.RoundedValue, error) {
 	ref, parsed := tableref.Parse(changes[0].Table)
 	if !parsed {
@@ -946,7 +975,7 @@ func scanTable(
 		if err != nil {
 			return nil, fmt.Errorf("read the values of %s: %w", column(change), err)
 		}
-		counts = append(counts, "COUNT(CASE WHEN "+condition+" THEN 1 END)")
+		counts = append(counts, countOf(condition))
 		scanned = append(scanned, change)
 	}
 	rows := make([]int64, len(scanned))
@@ -976,10 +1005,11 @@ func scanTable(
 	var refused []planrefusal.RoundedValue
 	for i, change := range scanned {
 		var count int64
-		if err := read(ctx, "SELECT "+counts[i]+from, &count); err != nil {
+		query := "SELECT " + counts[i] + from
+		if err := read(ctx, query, &count); err != nil {
 			// Only the server's refusal to convert a value is the type's to answer
 			// for; a timeout or a lost connection is reported as what it is.
-			if !servercode.ConversionRefused(err) {
+			if !unconvertible(ctx, read, query, err) {
 				return nil, fmt.Errorf("read the values of %s: %w", column(change), err)
 			}
 			refused = append(refused, refusedValue(change, 0, err.Error()))
@@ -993,6 +1023,14 @@ func scanTable(
 		return nil, fmt.Errorf("read the values of %s: %w", tableref.Phrase(changes[0].Table), err)
 	}
 	return refused, nil
+}
+
+// countOf is the aggregate that counts the rows where condition holds. The
+// CASE writes its ELSE, which YQL requires: measured on YDB 26.2.1.14, the
+// same count without it fails with "ELSE is required". Every built-in engine
+// reads ELSE NULL as the CASE without one.
+func countOf(condition string) string {
+	return "COUNT(CASE WHEN " + condition + " THEN 1 ELSE NULL END)"
 }
 
 func refusedValue(change Change, rows int64, unconvertible string) planrefusal.RoundedValue {

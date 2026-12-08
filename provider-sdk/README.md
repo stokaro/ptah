@@ -2053,6 +2053,15 @@ conditions also serves statements; without the service the read fails rather
 than pass. Where an engine states no condition for a kind of change, the host
 refuses that change unless the request to round was made.
 
+A condition may fail on a row instead of answering, as Spanner's `CAST` fails
+with `int64 out of range` on a value the new type cannot hold. The host then
+counts that column again over no row. Where that count runs, the failure needs
+a stored value, and the host refuses the change as one whose value the server
+cannot convert, with the server's message. A condition that fails over no row
+as well, such as one that calls a function the engine lacks, is reported as a
+failed read. The engine has no descriptor, so the host reads a bare decimal a
+column holds, such as a plain `numeric`, as one that may hold any fraction.
+
 The provider and each engine that states the conditions list the feature, and
 so does the host. A host that does not list it receives no conditions, and it
 plans such a change only where the request to round was made. The SDK refuses
