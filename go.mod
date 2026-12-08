@@ -56,7 +56,7 @@ require (
 	golang.org/x/tools v0.53.1-0.20261208165821-418a2c6ac969
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
-	oras.land/oras-go/v2 v2.7.0
+	oras.land/oras-go/v2 v2.7.1
 	ptah.run/provider-sdk v0.49.0
 	ptah.run/sqlsyntax v0.2.0
 )
