@@ -38,7 +38,6 @@ func oraclePlan() plan {
 		acceptance(capability.CatalogSchemaPrivileges, nil,
 			"SELECT privilege FROM user_schema_privs WHERE ROWNUM = 0",
 		),
-		oracleKeepSequenceGrants(),
 		acceptance(capability.DropConstraintGeneric,
 			[]string{"CREATE TABLE dcg (n NUMBER(10), CONSTRAINT dcg_ck CHECK (n > 0))"},
 			"ALTER TABLE dcg DROP CONSTRAINT dcg_ck",
@@ -153,6 +152,9 @@ func oraclePlan() plan {
 			"ALTER TABLE rls ENABLE ROW LEVEL SECURITY",
 		),
 		oracleRoleManagement(),
+		// After oracleRoleManagement, whose key it requires: an experiment
+		// runs only on the observations of the ones before it.
+		oracleKeepSequenceGrants(),
 		acceptance(capability.ForeignKeys,
 			[]string{
 				"CREATE TABLE fk_parent (id NUMBER(10) PRIMARY KEY)",

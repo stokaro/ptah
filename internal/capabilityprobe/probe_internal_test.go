@@ -1310,3 +1310,40 @@ func TestReportErr_ConnectionRefinement_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// An experiment that requires a key runs after the experiment that decides it.
+// runPlan decides the experiments in order, so a requirement decided later is
+// not yet an observation when the experiment that needs it runs, and the key
+// reads undecidable on every server, however the server would answer.
+func TestPlans_DecideEveryRequirementFirst(t *testing.T) {
+	for _, dialect := range []string{
+		platform.Postgres, platform.CockroachDB, platform.YugabyteDB, platform.MySQL, platform.MariaDB,
+		platform.ClickHouse, platform.Oracle, platform.SQLServer, platform.SQLite,
+	} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			dialectPlan, ok := planFor(dialect)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(requirementsDecidedLater(dialectPlan), qt.HasLen, 0)
+		})
+	}
+}
+
+// requirementsDecidedLater names each requirement that no earlier experiment
+// of p decides, as "needs <- required".
+func requirementsDecidedLater(p plan) []string {
+	decided := make(map[capability.Capability]bool)
+	var late []string
+	for _, e := range p.experiments {
+		for _, required := range e.requires {
+			if !decided[required] {
+				late = append(late, fmt.Sprintf("%v <- %s", e.decides, required))
+			}
+		}
+		for _, key := range e.decides {
+			decided[key] = true
+		}
+	}
+	return late
+}
