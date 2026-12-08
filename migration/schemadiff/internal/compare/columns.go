@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/sqlitekey"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlservertype"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/typechange"
 	"ptah.run/migration/internal/generatedschema"
 )
@@ -1796,15 +1797,18 @@ type columnBaseTypes struct {
 // reverse answer because values can be inserted after the forward change.
 // A domain on either side is read as its base type, the one the database
 // holds for the held type and the one the desired schema declares for the
-// declared type, so the records name the base types. The forward conversion
-// is read as a saved plan's statements are ([typechange.Engine.Conversion]):
-// one this build cannot answer for, such as one into a domain whose base type
-// neither schema declares, is recorded Unread, and the apply refuses it rather
-// than let the server convert values nobody read.
+// declared type, so the records name the base types. The declared type is
+// read as the server stores it first ([storedtype.Of]), so MySQL's
+// BOOLEAN is the tinyint a saved plan's statements read it as. The forward
+// conversion is read as a saved plan's statements are
+// ([typechange.Engine.Conversion]): one this build cannot answer for, such as
+// one into a domain whose base type neither schema declares, is recorded
+// Unread, and the apply refuses it rather than let the server convert values
+// nobody read.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
 	before = baseTypes.held.Resolve(builtInsOf(dialect), before)
-	after = baseTypes.declared.Resolve(builtInsOf(dialect), after)
+	after = baseTypes.declared.Resolve(builtInsOf(dialect), storedtype.Of(dialect, after))
 	forward = roundingForTypes(before, after, dialect)
 	if _, _, unread := typeEngineOf(dialect).Conversion(builtInsOf(dialect), before, after); unread && forward == nil {
 		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
@@ -2704,15 +2708,16 @@ func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacom
 	if difference.Relation != schemacomparison.ColumnChanged {
 		return
 	}
-	colDiff.Rounding = roundingForTypes(difference.Current, difference.Desired, dialect)
-	colDiff.ReverseRounding = roundingForTypes(difference.Desired, difference.Current, dialect)
+	desired := storedtype.Of(dialect, difference.Desired)
+	colDiff.Rounding = roundingForTypes(difference.Current, desired, dialect)
+	colDiff.ReverseRounding = roundingForTypes(desired, difference.Current, dialect)
 	engine := typeEngineOf(dialect)
 	if colDiff.Rounding != nil || len(engine.Readings) == 0 {
 		return
 	}
-	if _, _, unread := engine.Conversion(builtInsOf(dialect), difference.Current, difference.Desired); unread {
+	if _, _, unread := engine.Conversion(builtInsOf(dialect), difference.Current, desired); unread {
 		colDiff.Rounding = &difftypes.Rounding{
-			HeldType: strings.TrimSpace(difference.Current), DeclaredType: strings.TrimSpace(difference.Desired), Unread: true,
+			HeldType: strings.TrimSpace(difference.Current), DeclaredType: strings.TrimSpace(desired), Unread: true,
 		}
 	}
 }

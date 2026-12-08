@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -399,39 +400,11 @@ func Names(dialect, sqlText string, change Change) bool {
 	var names []string
 	lex := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(dialect))
 	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		if name, ok := statementName(dialect, token); ok {
+		if name, ok := storedtype.TokenName(dialect, token); ok {
 			names = append(names, strings.ToLower(name))
 		}
 	}
 	return slices.Contains(names, strings.ToLower(change.Column)) && slices.Contains(names, strings.ToLower(ref.Name))
-}
-
-// statementName is the name token stands for: a word as written, or a name
-// quoted with double quotes, backquotes or brackets read back. A single-quoted
-// literal, an operator and a comment are not names, and neither is a quoted
-// name that does not close.
-func statementName(dialect string, token lexer.Token) (string, bool) {
-	value := token.Value
-	isName := token.Type == lexer.TokenIdentifier || token.Type == lexer.TokenString && strings.HasPrefix(value, `"`)
-	if !isName || value == "" {
-		return "", false
-	}
-	if name, ok := sqlident.ReadName(dialect, value); ok {
-		return name, true
-	}
-	var closing string
-	switch value[0] {
-	case '"', '`':
-		closing = value[:1]
-	case '[':
-		closing = "]"
-	default:
-		return value, true
-	}
-	if len(value) < 2 || !strings.HasSuffix(value, closing) {
-		return "", false
-	}
-	return strings.ReplaceAll(value[1:len(value)-1], closing+closing, closing), true
 }
 
 // Condition is the condition, on one row, that converting the value of

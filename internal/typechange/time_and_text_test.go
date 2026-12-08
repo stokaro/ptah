@@ -235,6 +235,19 @@ func TestEngineConversion_TextUnderDigits(t *testing.T) {
 		{"a SQLite TEXT under INTEGER", typechange.Engine{}, "TEXT", "INTEGER"},
 		{"a bare FLOAT on an engine that states no float sizes", typechange.Engine{}, "varchar(40)", "float"},
 		{"a provider's array of text under an array of floats of no stated size", unreadEngine, "text[]", "float[]"},
+		{"a MySQL VARCHAR under YEAR", mysqlTimeEngine, "varchar(10)", "YEAR"},
+		{"a MariaDB VARCHAR under YEAR(4)", mysqlTimeEngine, "varchar(10)", "year(4)"},
+		{"a SQL Server varchar under a bit that holds a boolean", sqlServerEngine, "varchar(10)", "bit"},
+		{"a SQL Server nvarchar under a bit that holds a boolean", sqlServerEngine, "nvarchar(10)", "BIT"},
+		{"a ClickHouse array of String under an array of Float32", clickHouseTimeEngine, "Array(String)", "Array(Float32)"},
+		{"a ClickHouse map of String under a map of Float32", clickHouseTimeEngine, "Map(String, String)", "Map(String, Float32)"},
+		{"a ClickHouse tuple of String under a tuple of Float32", clickHouseTimeEngine, "Tuple(String)", "Tuple(Float32)"},
+		{"a ClickHouse named tuple of String under one of a decimal", clickHouseTimeEngine, "Tuple(a String, b Int32)",
+			"Tuple(a Decimal(8, 2), b Int32)"},
+		{"a ClickHouse array of tuples of String under one of Float64", clickHouseTimeEngine, "Array(Tuple(String))",
+			"Array(Tuple(Float64))"},
+		{"a ClickHouse map of LowCardinality(String) under a map of a DateTime", clickHouseTimeEngine,
+			"Nullable(Map(String, LowCardinality(String)))", "Map(String, DateTime)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -267,6 +280,14 @@ func TestEngineConversion_TextUnderText(t *testing.T) {
 		{name: "a DATETIME under VARCHAR", engine: mysqlTimeEngine, held: "DATETIME(6)", declared: "varchar(40)"},
 		{name: "a YDB Int32 under Utf8", engine: readEngine, held: "Int32", declared: "Utf8"},
 		{name: "a YDB Utf8 under Int32 without readings", engine: unreadEngine, held: "Utf8", declared: "Int32", wantUnread: true},
+		{name: "a ClickHouse map of String under one of LowCardinality(String)", engine: clickHouseTimeEngine,
+			held: "Map(String, String)", declared: "Map(String, LowCardinality(String))"},
+		{name: "a ClickHouse tuple of Int32 under one of String", engine: clickHouseTimeEngine,
+			held: "Tuple(Int32)", declared: "Tuple(String)"},
+		{name: "a ClickHouse map of Int32 widened to Int64", engine: clickHouseTimeEngine,
+			held: "Map(String, Int32)", declared: "Map(String, Int64)"},
+		{name: "a MySQL YEAR under VARCHAR", engine: mysqlTimeEngine, held: "year", declared: "varchar(10)"},
+		{name: "a SQL Server bit under varchar", engine: sqlServerEngine, held: "bit", declared: "varchar(10)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

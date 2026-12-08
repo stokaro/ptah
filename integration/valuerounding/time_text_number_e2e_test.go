@@ -110,15 +110,19 @@ func TestSchemaApplyConvertsATimeTheNumberKeepsE2E(t *testing.T) {
 // textUnderNumberEngines are servers that parse text into a number in place
 // and round what the number does not keep: '0.1234567891' is stored as
 // 0.123457 under MySQL's and MariaDB's FLOAT, as 0.12345679 under
-// ClickHouse's Float32 and as 0.1234568 under SQL Server's real. No pair of
-// types says which digits the text holds, so a plan counts every value that is
-// not NULL.
+// ClickHouse's Float32 and as 0.1234568 under SQL Server's real. The same
+// holds for a type that is no number by its name: MySQL and MariaDB store
+// BOOLEAN and BOOL as TINYINT, so '1.5' becomes 2, MySQL stores '5' as 2005
+// under YEAR, SQL Server stores '5' as 1 under bit, and ClickHouse parses the
+// text inside a Map or a Tuple as it parses a String. No pair of types says
+// which digits the text holds, so a plan counts every value that is not NULL.
 var textUnderNumberEngines = []struct {
 	name                string
 	server              server
 	table, row, desired string
 	read, held, refused string
-	// empty inserts a row whose column is NULL.
+	// empty leaves the column with no value that is not NULL: a row whose
+	// column is NULL, or no row where the column cannot hold NULL.
 	empty string
 	// readType reads the column's type, which is converted after the change.
 	readType, converted string
@@ -171,6 +175,81 @@ var textUnderNumberEngines = []struct {
 		refused:   `column "amount" of table "prices" from NVARCHAR(40) to real (the server parses text into a number or a time`,
 		readType:  "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
 		converted: "real",
+	},
+	{
+		name:    "mysql boolean",
+		server:  server{engine: dbtarget.MySQLAdmin, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s`"}},
+		table:   "CREATE TABLE prices (id INT PRIMARY KEY, amount VARCHAR(40))",
+		row:     "INSERT INTO prices VALUES (1, '1.5')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id INT PRIMARY KEY, amount BOOLEAN);\n",
+		read:    "SELECT amount FROM prices", held: "1.5",
+		refused: `column "amount" of table "prices" from varchar(40) to tinyint (the server parses text into a number or a time`,
+		readType: "SELECT DATA_TYPE FROM information_schema.COLUMNS " +
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "tinyint",
+	},
+	{
+		name:    "mariadb bool",
+		server:  server{engine: dbtarget.MariaDBAdmin, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s`"}},
+		table:   "CREATE TABLE prices (id INT PRIMARY KEY, amount VARCHAR(40))",
+		row:     "INSERT INTO prices VALUES (1, '1.5')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id INT PRIMARY KEY, amount BOOL);\n",
+		read:    "SELECT amount FROM prices", held: "1.5",
+		refused: `column "amount" of table "prices" from varchar(40) to tinyint (the server parses text into a number or a time`,
+		readType: "SELECT DATA_TYPE FROM information_schema.COLUMNS " +
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "tinyint",
+	},
+	{
+		name:    "mysql year",
+		server:  server{engine: dbtarget.MySQLAdmin, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s`"}},
+		table:   "CREATE TABLE prices (id INT PRIMARY KEY, amount VARCHAR(40))",
+		row:     "INSERT INTO prices VALUES (1, '5')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id INT PRIMARY KEY, amount YEAR);\n",
+		read:    "SELECT amount FROM prices", held: "5",
+		refused: `column "amount" of table "prices" from varchar(40) to YEAR (the server parses text into a number or a time`,
+		readType: "SELECT DATA_TYPE FROM information_schema.COLUMNS " +
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "year",
+	},
+	{
+		name:    "sqlserver bit",
+		server:  sqlServerServer,
+		table:   "CREATE TABLE prices (id int PRIMARY KEY, amount varchar(10))",
+		row:     "INSERT INTO prices VALUES (1, '5')",
+		empty:   "INSERT INTO prices VALUES (1, NULL)",
+		desired: "CREATE TABLE prices (id int PRIMARY KEY, amount bit);\n",
+		read:    "SELECT amount FROM prices", held: "5",
+		refused:   `column "amount" of table "prices" from VARCHAR(10) to bit (the server parses text into a number or a time`,
+		readType:  "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'prices' AND COLUMN_NAME = 'amount'",
+		converted: "bit",
+	},
+	{
+		name:    "clickhouse map",
+		server:  server{engine: dbtarget.ClickHouse, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s` SYNC"}},
+		table:   "CREATE TABLE prices (id Int32, amount Map(String, String)) ENGINE = MergeTree ORDER BY id",
+		row:     "INSERT INTO prices VALUES (1, map('k', '0.1234567891'))",
+		empty:   "TRUNCATE TABLE prices",
+		desired: "CREATE TABLE prices (id Int32, amount Map(String, Float32)) ENGINE = MergeTree ORDER BY id;\n",
+		read:    "SELECT toString(amount) FROM prices", held: "{'k':'0.1234567891'}",
+		refused:   `column "amount" of table "prices" from Map(String, String) to Map(String, Float32) (the server parses text into a number or a time`,
+		readType:  "SELECT type FROM system.columns WHERE database = currentDatabase() AND table = 'prices' AND name = 'amount'",
+		converted: "Map(String, Float32)",
+	},
+	{
+		name:    "clickhouse tuple",
+		server:  server{engine: dbtarget.ClickHouse, create: "CREATE DATABASE `%[1]s`", drop: []string{"DROP DATABASE IF EXISTS `%[1]s` SYNC"}},
+		table:   "CREATE TABLE prices (id Int32, amount Tuple(String)) ENGINE = MergeTree ORDER BY id",
+		row:     "INSERT INTO prices VALUES (1, tuple('0.1234567891'))",
+		empty:   "TRUNCATE TABLE prices",
+		desired: "CREATE TABLE prices (id Int32, amount Tuple(Float32)) ENGINE = MergeTree ORDER BY id;\n",
+		read:    "SELECT toString(amount) FROM prices", held: "('0.1234567891')",
+		refused:   `column "amount" of table "prices" from Tuple(String) to Tuple(Float32) (the server parses text into a number or a time`,
+		readType:  "SELECT type FROM system.columns WHERE database = currentDatabase() AND table = 'prices' AND name = 'amount'",
+		converted: "Tuple(Float32)",
 	},
 }
 

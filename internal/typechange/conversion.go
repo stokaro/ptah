@@ -13,9 +13,11 @@ import (
 // reads no values of ([Engine.Reads]) or is not one of the dialect's own, or
 // the two are ClickHouse composites whose elements the server converts by a
 // rule this package does not read, such as Tuples whose names differ. Text or
-// bytes under a type that holds numbers or times is unread too: the server
-// parses each value, and the digits it rounds or cuts are in the text, which no
-// type of the column states ([Engine.UnreadReason]).
+// bytes under a type the server parses text into is unread too, alone or as an
+// element of a composite: a type that holds numbers or times, MySQL's YEAR, or
+// a BIT that holds a boolean. The server parses each value, and the digits it
+// rounds or cuts are in the text, which no type of the column states
+// ([Engine.UnreadReason]).
 // MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) are read where they are held,
 // as the float the server stores, and are unread where declared, except under
 // one stored the same way that keeps every value.
@@ -25,9 +27,14 @@ import (
 // own. A type that begins with another name is the user's, such as a domain
 // named like a type another dialect has, and is read as no type at all: a
 // conversion from or to one is never a loss, and is unread where the other
-// type holds digits. A saved plan's statements and the comparison of a
-// declared schema with a database read every conversion through this one
-// function, so the two cannot answer one conversion differently.
+// type holds digits.
+//
+// The two types are read as written, so declared must already be the type the
+// server stores, such as MySQL's TINYINT for BOOLEAN. A saved plan's statements
+// and the comparison of a declared schema with a database read every conversion
+// through this one function, each with the declared type read through the one
+// function that replaces a dialect's type synonyms (internal/storedtype), so
+// the two cannot answer one conversion differently.
 func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss, loses, unread bool) {
 	if digitFloatHolds(held, declared) {
 		return Loss{}, false, false
@@ -52,30 +59,52 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 }
 
 // parsesText reports text or bytes, read through the engine's readings
-// ([Engine.Reading]), under a type that holds numbers or times. Measured with
-// '0.1234567891', '1.2345', '1.5' and '2024-01-01 10:00:00.6' stored as text:
-// YDB 26.2.1.14 reads the first as 0.12345679 under Float; MySQL 26.10 and
-// MariaDB 12.3 store 0.123457 under FLOAT and 1.23 under DECIMAL(8,2), MySQL 2
-// under INT where MariaDB refuses, and MySQL 10:00:01 under DATETIME where
-// MariaDB stores 10:00:00; ClickHouse 26.11 stores 0.12345679, 1.23 and
-// 10:00:00 under Float32, Decimal(8, 2) and DateTime; SQL Server 2025 stores
-// 0.12345679 under real, 1.23 under decimal(8,2) and 10:00:01 under
+// ([Engine.Reading]), under a type the server parses text into
+// ([Engine.parsesInto]), alone, as an array's element, or as an element of a
+// ClickHouse composite under the element it pairs with ([compositePairs]).
+// Measured with '0.1234567891', '1.2345', '1.5' and '2024-01-01 10:00:00.6'
+// stored as text: YDB 26.2.1.14 reads the first as 0.12345679 under Float;
+// MySQL 26.10 and MariaDB 12.3 store 0.123457 under FLOAT and 1.23 under
+// DECIMAL(8,2), MySQL 2 under INT where MariaDB refuses, and MySQL 10:00:01
+// under DATETIME where MariaDB stores 10:00:00; ClickHouse 26.11 stores
+// 0.12345679, 1.23 and 10:00:00 under Float32, Decimal(8, 2) and DateTime, and
+// map('k', '0.1234567891') as {'k':0.12345679} under Map(String, Float32) and
+// tuple('0.1234567891') as (0.12345679) under Tuple(Float32); SQL Server 2025
+// stores 0.12345679 under real, 1.23 under decimal(8,2) and 10:00:01 under
 // datetime2(0). PostgreSQL 19 converts no text in place without a USING
 // clause, and its cast rounds the same way. SQLite 3.54 keeps 17 significant
 // digits of 0.12345678901234567891 under REAL and under INTEGER alike, and
 // states no size of its REAL, so a float this package reads no size of counts
 // as a number here too.
 func (e Engine) parsesText(held, declared string) bool {
-	element, _ := unwrappedType(e.Reading(held))
+	element, heldArray := unwrappedType(e.Reading(held))
+	declaredElement, declaredArray := unwrappedType(e.Reading(declared))
+	if pairing, composite := compositePairs(element, declaredElement); composite && pairing.paired && heldArray == declaredArray {
+		return slices.ContainsFunc(pairing.pairs, func(pair memberPair) bool { return e.parsesText(pair.old, pair.updated) })
+	}
 	s := parseSpec(element)
 	if s.kind != "string" && s.kind != "binary" {
 		return false
 	}
+	return e.parsesInto(declared)
+}
+
+// parsesInto reports a type the server parses text into and keeps only what
+// the type holds of the value the text states: one that holds numbers or times
+// ([Engine.HoldsDigits]), a float of a size this package does not read, MySQL's
+// YEAR, and a bare BIT on an engine whose BIT holds a boolean
+// ([Engine.BitStoresBoolean]). Measured on MySQL 26.10 in strict mode, MODIFY
+// stores VARCHAR '5' as 2005, '69' as 2069 and '70' as 1970 under YEAR, and on
+// SQL Server 2025 ALTER COLUMN stores varchar '5', '-2', ' 7' and 'true' as 1
+// under bit, each without an error. MySQL's BOOLEAN is not one here: the
+// server stores it as TINYINT, which a caller reads it as before it asks.
+func (e Engine) parsesInto(declared string) bool {
 	if e.HoldsDigits(declared) {
 		return true
 	}
-	declaredElement, _ := unwrappedType(declared)
-	return slices.Contains(floatNames, parseSpec(declaredElement).name)
+	element, _ := unwrappedType(declared)
+	s := parseSpec(element)
+	return slices.Contains(floatNames, s.name) || s.name == "year" || e.BitStoresBoolean && s.name == "bit" && s.bare()
 }
 
 // floatNames are the names of a floating-point type [Engine.floatBits] reads,

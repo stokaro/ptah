@@ -558,6 +558,13 @@ digits the text holds. Ask for the change with `--allow-value-rounding` to have 
 server parse the values. PostgreSQL refuses such a change itself, since Ptah writes
 no `USING` clause, and Oracle refuses a change of type while the column holds a value.
 
+The same holds for text declared as MySQL's `YEAR`, where `'5'` reads `2005`, as SQL
+Server's `bit`, where `'5'` reads `1`, and on ClickHouse for text inside a `Map`, a
+`Tuple` or an `Array` whose element is declared as a number. A type the dialect spells
+as another is read as the type the server stores: MySQL and MariaDB store `BOOLEAN` and
+`BOOL` as `TINYINT`, so text declared `BOOLEAN` counts every value, and a decimal
+declared `BOOLEAN` is read as a decimal under an integer, since `1.50` reads `2`.
+
 A domain whose base type neither the database nor the declared schema holds, such as
 one in a schema the apply does not read, counts the same way. So does a domain named
 without its schema where the search path cannot say which one the server finds: the

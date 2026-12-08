@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlsafety"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 )
 
@@ -133,7 +134,7 @@ func Converts(dialect, statement string, change Change) bool {
 			return true
 		}
 		for _, typeChange := range converted {
-			name, ok := statementName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: typeChange.Column})
+			name, ok := storedtype.TokenName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: typeChange.Column})
 			if ok && strings.EqualFold(name, change.Column) && sameTableFolded(dialect, typeChange.Table, change.Table) {
 				return true
 			}

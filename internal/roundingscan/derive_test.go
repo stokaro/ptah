@@ -429,6 +429,27 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			held:       map[string]string{"prices.amount": "numeric(8,3)"},
 			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
 		},
+		{
+			name:       "a MySQL decimal under BOOLEAN, which the server stores as tinyint",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` BOOLEAN NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,2)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,2)", DeclaredType: "tinyint"}},
+		},
+		{
+			name:       "a MySQL decimal under TINYINT(1)",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` TINYINT(1) NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,2)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,2)", DeclaredType: "TINYINT(1)"}},
+		},
+		{
+			name:       "a SQL Server integer under bit",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE [prices] ALTER COLUMN [amount] bit NULL"},
+			held:       map[string]string{"prices.amount": "int"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "int", DeclaredType: "bit"}},
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -503,6 +524,9 @@ func TestFromStatements_NoChange(t *testing.T) {
 		}, map[string]string{"prices.amount": "numeric(8,3)"}},
 		{"a type that holds no digits under another", "postgres", []string{"ALTER TABLE prices ALTER COLUMN note TYPE jsonb USING to_jsonb(note)"}, map[string]string{"prices.note": "varchar(10)"}},
 		{"a ClickHouse variant extended", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Variant(Decimal(8, 3), String, Int64)"}, map[string]string{"prices.amount": "Variant(Decimal(8, 3), String)"}},
+		{"a ClickHouse map of an integer widened", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Map(String, Int64)"}, map[string]string{"prices.amount": "Map(String, Int32)"}},
+		{"a ClickHouse tuple of text under one of LowCardinality text", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Tuple(LowCardinality(String))"}, map[string]string{"prices.amount": "Tuple(String)"}},
+		{"a MySQL BOOLEAN under text", "mysql", []string{"ALTER TABLE `prices` MODIFY COLUMN `flag` varchar(10) NULL"}, map[string]string{"prices.flag": "tinyint(1)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -609,6 +633,19 @@ func TestFromStatements_ListsAConversionItCannotReadAsUnread(t *testing.T) {
 		{"MySQL text under a float", "mysql", "ALTER TABLE prices MODIFY COLUMN amount float NULL", "varchar(40)", "varchar(40)", "float"},
 		{"PostgreSQL text under a timestamp", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(0) USING amount::timestamp(0)",
 			"text", "text", "timestamp(0)"},
+		{"MySQL text under BOOLEAN, which the server stores as tinyint", "mysql", "ALTER TABLE prices MODIFY COLUMN amount BOOLEAN NULL",
+			"varchar(10)", "varchar(10)", "tinyint"},
+		{"MariaDB text under BOOL, which the server stores as tinyint", "mariadb", "ALTER TABLE prices MODIFY COLUMN amount BOOL",
+			"varchar(10)", "varchar(10)", "tinyint"},
+		{"MySQL text under YEAR", "mysql", "ALTER TABLE prices MODIFY COLUMN amount YEAR NULL", "varchar(10)", "varchar(10)", "YEAR"},
+		{"SQL Server text under bit", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount bit NULL", "varchar(10)", "varchar(10)", "bit"},
+		{"SQL Server national text under bit", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount bit", "nvarchar(10)", "nvarchar(10)", "bit"},
+		{"ClickHouse text in a map under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Map(String, Float32)",
+			"Map(String, String)", "Map(String, String)", "Map(String, Float32)"},
+		{"ClickHouse text in a tuple under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Tuple(Float32)",
+			"Tuple(String)", "Tuple(String)", "Tuple(Float32)"},
+		{"ClickHouse text in an array under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Array(Float32)",
+			"Array(String)", "Array(String)", "Array(Float32)"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
