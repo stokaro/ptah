@@ -40,7 +40,8 @@ func (s oracleTrigger) read() catalog.Trigger {
 
 // TestTriggerDefinitions_OracleSpelling_HappyPath holds a declaration against
 // what USER_TRIGGERS reads back for it on 21.3 and 23.26.4: REFERENCING_NAMES
-// in upper case, and a default alias named by its row. Neither is a change.
+// in upper case, a quoted alias, and a default alias named by its row. None is
+// a change.
 func TestTriggerDefinitions_OracleSpelling_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -51,6 +52,16 @@ func TestTriggerDefinitions_OracleSpelling_HappyPath(t *testing.T) {
 			name:     "aliases the server prints in upper case",
 			declared: oracleTrigger{oldAlias: "o", newAlias: "n", body: "BEGIN NULL; END;"},
 			read:     oracleTrigger{oldAlias: "O", newAlias: "N", body: "BEGIN NULL; END;"},
+		},
+		{
+			name:     "a quoted alias in lower case, read back with its quotes",
+			declared: oracleTrigger{newAlias: `"n"`, body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{newAlias: `"n"`, body: "BEGIN NULL; END;"},
+		},
+		{
+			name:     "a quoted alias in upper case, which is the bare one",
+			declared: oracleTrigger{newAlias: `"N"`, body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{newAlias: "N", body: "BEGIN NULL; END;"},
 		},
 		{
 			name:     "a default alias written out",
@@ -88,6 +99,12 @@ func TestTriggerDefinitions_OracleChanges(t *testing.T) {
 			declared: oracleTrigger{oldAlias: "prev", body: "BEGIN NULL; END;"},
 			read:     oracleTrigger{oldAlias: "O", body: "BEGIN NULL; END;"},
 			want:     map[string]string{"aliases": "old=O new=NEW -> old=prev new=NEW"},
+		},
+		{
+			name:     "a bare alias against the quoted one in lower case",
+			declared: oracleTrigger{newAlias: "n", body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{newAlias: `"n"`, body: "BEGIN NULL; END;"},
+			want:     map[string]string{"aliases": `old=OLD new="n" -> old=OLD new=n`},
 		},
 		{
 			name:           "disabled",

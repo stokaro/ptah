@@ -19,6 +19,7 @@ package oracletrigger
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -125,9 +126,10 @@ type Aliases struct {
 }
 
 // Referencing reads REFERENCING_NAMES, such as "REFERENCING NEW AS N OLD AS
-// O", into the aliases it names. An empty text names none. A text of another
-// shape is refused, since an alias the read could not take apart would be
-// dropped from a trigger whose body uses it.
+// O", into the aliases it names, each spelled as a declaration writes it
+// ([aliasSpelling]). An empty text names none. A text of another shape is
+// refused, since an alias the read could not take apart would be dropped from
+// a trigger whose body uses it.
 func Referencing(text string) (Aliases, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
@@ -141,8 +143,8 @@ func Referencing(text string) (Aliases, error) {
 		if len(rest) < 3 || !strings.EqualFold(rest[1], "AS") {
 			return Aliases{}, fmt.Errorf("its REFERENCING_NAMES %q is not a list of OLD, NEW and PARENT AS name", text)
 		}
-		row, alias := strings.ToUpper(rest[0]), rest[2]
-		if strings.EqualFold(alias, row) {
+		row, alias := strings.ToUpper(rest[0]), aliasSpelling(rest[2])
+		if alias == row {
 			alias = ""
 		}
 		switch row {
@@ -251,6 +253,22 @@ func headerWords(text string) []string {
 	flush()
 	return words
 }
+
+// aliasSpelling is a row alias Oracle stores as stored, spelled as a
+// declaration writes it. REFERENCING_NAMES drops the quotes of a quoted alias
+// and keeps its case: on 23, REFERENCING NEW AS "n" is stored as NEW AS n and
+// REFERENCING NEW AS n as NEW AS N. A name in upper case that a bare word can
+// spell stays bare, and any other is quoted, so "n" reads back as "n" and is
+// not taken for the bare n, which is N.
+func aliasSpelling(stored string) string {
+	if bareAlias.MatchString(stored) {
+		return stored
+	}
+	return `"` + strings.ReplaceAll(stored, `"`, `""`) + `"`
+}
+
+// bareAlias matches a name in upper case that a bare word stores unchanged.
+var bareAlias = regexp.MustCompile(`^[A-Z][A-Z0-9_$#]*$`)
 
 // storedName is word as Oracle stores the name it writes.
 func storedName(word string) string {

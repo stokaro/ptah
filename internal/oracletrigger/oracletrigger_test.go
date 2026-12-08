@@ -30,6 +30,18 @@ func TestClassify_HappyPath(t *testing.T) {
 			want: oracletrigger.Shape{Timing: "AFTER", ForEach: "ROW", OldAlias: "O", NewAlias: "N"},
 		},
 		{
+			name: "a quoted alias in lower case, which 23 stores without its quotes",
+			trigger: oracletrigger.Catalog{Type: "BEFORE EACH ROW", BaseObject: "TABLE", Action: "PL/SQL",
+				Crossedition: "NO", Referencing: "REFERENCING NEW AS n OLD AS OLD"},
+			want: oracletrigger.Shape{Timing: "BEFORE", ForEach: "ROW", NewAlias: `"n"`},
+		},
+		{
+			name: "an alias a bare word cannot spell",
+			trigger: oracletrigger.Catalog{Type: "BEFORE EACH ROW", BaseObject: "TABLE", Action: "PL/SQL",
+				Crossedition: "NO", Referencing: `REFERENCING NEW AS NEW OLD AS 1"o`},
+			want: oracletrigger.Shape{Timing: "BEFORE", ForEach: "ROW", OldAlias: `"1""o"`},
+		},
+		{
 			name:    "a statement trigger",
 			trigger: oracletrigger.Catalog{Type: "AFTER STATEMENT", BaseObject: "TABLE", Action: "PL/SQL", Crossedition: "NO"},
 			want:    oracletrigger.Shape{Timing: "AFTER", ForEach: "STATEMENT"},
