@@ -13,6 +13,10 @@ import (
 const parsedText = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
 	"does not keep, which no type of the column states"
 
+// wideReadEngine reads YDB's Timestamp64 as the provider does: no name of
+// this package's spells it, so only its reading makes it a time.
+var wideReadEngine = typechange.Engine{Undescribed: true, Readings: map[string]string{"timestamp64": "datetime64(6)", "double": "float8"}}
+
 // timeAndFraction is the reason [typechange.Engine.UnreadReason] gives for a
 // time and a float or a decimal on an engine no descriptor describes.
 const timeAndFraction = "a time and a float or a decimal, which no condition the provider states can read back"
@@ -186,6 +190,7 @@ func TestEngineConversion_TimeAndFractionUnreadOnAProvider(t *testing.T) {
 		{"a YDB Double under Datetime", readEngine, "Double", "Datetime"},
 		{"a YDB Decimal under Timestamp", readEngine, "Decimal(22,9)", "Timestamp"},
 		{"a YDB Datetime under a Decimal", readEngine, "Datetime", "Decimal(22,9)"},
+		{"a YDB Timestamp64 under Double, through its reading", wideReadEngine, "Timestamp64", "Double"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
