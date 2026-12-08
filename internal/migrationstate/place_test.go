@@ -1,4 +1,4 @@
-package migrationnames_test
+package migrationstate_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/definedtypetest"
-	"ptah.run/internal/migrationnames"
+	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/readscope"
 )
 
@@ -35,7 +35,7 @@ func TestPlace_HappyPath_SearchPathEngine(t *testing.T) {
 			c := qt.New(t)
 			desired := unplaced()
 
-			ctx, placed, err := migrationnames.Place(context.Background(), catalog.ServerInfo{Dialect: dialect, Schema: "app"}, desired)
+			ctx, placed, err := migrationstate.Place(context.Background(), catalog.ServerInfo{Dialect: dialect, Schema: "app"}, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(readscope.IsFullyQualified(ctx), qt.IsTrue)
@@ -57,7 +57,7 @@ func TestPlace_HappyPath_OtherEngine(t *testing.T) {
 			c := qt.New(t)
 			desired := unplaced()
 
-			ctx, placed, err := migrationnames.Place(context.Background(), catalog.ServerInfo{Dialect: dialect, Schema: "app"}, desired)
+			ctx, placed, err := migrationstate.Place(context.Background(), catalog.ServerInfo{Dialect: dialect, Schema: "app"}, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(readscope.IsFullyQualified(ctx), qt.IsTrue)
@@ -72,7 +72,7 @@ func TestPlace_HappyPath_NoCurrentSchema(t *testing.T) {
 	c := qt.New(t)
 	desired := unplaced()
 
-	ctx, placed, err := migrationnames.Place(context.Background(), catalog.ServerInfo{Dialect: platform.Postgres}, desired)
+	ctx, placed, err := migrationstate.Place(context.Background(), catalog.ServerInfo{Dialect: platform.Postgres}, desired)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(readscope.IsFullyQualified(ctx), qt.IsTrue)
@@ -88,7 +88,7 @@ func TestPlace_FailurePath(t *testing.T) {
 		definedtypetest.Object(objectidentity.KindDomain, "app", "amount", "numeric"),
 	))}
 
-	_, placed, err := migrationnames.Place(context.Background(), catalog.ServerInfo{Dialect: platform.Postgres, Schema: "app"}, desired)
+	_, placed, err := migrationstate.Place(context.Background(), catalog.ServerInfo{Dialect: platform.Postgres, Schema: "app"}, desired)
 
 	c.Assert(err, qt.ErrorMatches, `place migration object names: place feature objects written without a schema in "app": .*`)
 	c.Assert(placed, qt.IsNil)
