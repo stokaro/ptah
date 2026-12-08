@@ -47,7 +47,7 @@ schemas, it compares a desired schema with a live database and either writes
 versioned migrations or applies an approved plan directly. For inference state,
 it builds a candidate generation beside the active one, calls an external
 embedding endpoint, verifies the result, and switches consumers with a rollback
-path.
+path. Ptah is pronounced **puh-TAH** (/pəˈtɑː/).
 
 The command-line interface runs without a Go toolchain, and the same planning
 components are available as Go packages.
