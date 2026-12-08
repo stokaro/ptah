@@ -23,9 +23,11 @@ func readingsDescription(rounding *protocol.EngineRounding) *protocol.Descriptio
 
 // ydbReadings is the rounding of an engine whose bare float holds 32 bits and
 // whose datetime keeps whole seconds, as YDB's do, with the readings that say
-// so among its built-in names.
+// so among its built-in names, and a temporal condition in the type the
+// column holds, since beside readings no condition compares in {domain}.
 func ydbReadings() *protocol.EngineRounding {
 	rounding := yqlRounding()
+	rounding.Temporal = "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})"
 	rounding.Readings = map[string]string{
 		"float": "float4", "double": "float8", "datetime": "timestamp(0)", "timestamp": "timestamp(6)",
 		"utf8": "text", "string": "bytea",
@@ -125,6 +127,7 @@ func TestRoundingReadings_FailurePath(t *testing.T) {
 		name     string
 		readings map[string]string
 		builtIns []string
+		temporal string
 		wantErr  string
 	}{
 		{
@@ -158,6 +161,13 @@ func TestRoundingReadings_FailurePath(t *testing.T) {
 			wantErr:  `.*the rounding reading "float" of engine rows needs a lowercase name and one line of spelling`,
 		},
 		{
+			name:     "a temporal condition in the declared type's domain",
+			readings: map[string]string{"datetime": "timestamp(0)"},
+			temporal: "CAST({column} AS {domain}) != CAST(CAST({column} AS {type}) AS {domain})",
+			wantErr: `.*the rounding condition for a temporal type of engine rows compares in \{domain\} beside readings; ` +
+				`a condition of an engine that states readings compares in \{held\}`,
+		},
+		{
 			name:     "a name with parentheses",
 			readings: map[string]string{"timestamp(3)": "timestamp(3)"},
 			wantErr:  `.*the rounding reading "timestamp\(3\)" of engine rows names a type with its arguments; a reading names the type alone`,
@@ -176,7 +186,7 @@ func TestRoundingReadings_FailurePath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			rounding := &protocol.EngineRounding{Decimal: decimal, Readings: test.readings, BuiltIns: test.builtIns}
+			rounding := &protocol.EngineRounding{Decimal: decimal, Temporal: test.temporal, Readings: test.readings, BuiltIns: test.builtIns}
 			c.Assert(provider.ValidateDescription(readingsDescription(rounding), nil), qt.ErrorMatches, test.wantErr)
 		})
 	}

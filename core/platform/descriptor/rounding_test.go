@@ -174,6 +174,17 @@ func TestRounding_Validate_HappyPath(t *testing.T) {
 			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 			BuiltIns:  []string{"float", "datetime"}, Readings: map[string]string{"float": "float4", "datetime": "timestamp(0)"},
 		}},
+		{name: "a temporal condition in the declared type's domain without readings", rounding: descriptor.Rounding{
+			Temporal: "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			Domains:  map[string]string{"datetime": "datetime2(7)"},
+		}},
+		{name: "readings with every condition in the held type", rounding: descriptor.Rounding{
+			Decimal:   "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+			Temporal:  "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+			RoundTrip: "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+			Domains:   map[string]string{"decimal": "Decimal{args}"},
+			Readings:  map[string]string{"datetime": "timestamp(0)", "timestamp": "timestamp(6)"},
+		}},
 		{name: "a reading of a name of several words", rounding: descriptor.Rounding{
 			RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 			Readings:  map[string]string{"timestamp with time zone": "timestamptz"},
@@ -209,6 +220,19 @@ func TestRounding_Validate_FailurePath(t *testing.T) {
 		{name: "a reading with no spelling", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
 			Readings: map[string]string{"float": " "}},
 			want: `invalid dialect descriptor: the rounding reading "float" -> " " needs a lowercase name and a spelling`},
+		{name: "a temporal condition in the declared type's domain beside readings", rounding: descriptor.Rounding{
+			Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			RoundTrip: "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+			Readings:  map[string]string{"datetime": "timestamp(0)"}},
+			want: `invalid dialect descriptor: the rounding condition "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})" ` +
+				`for a temporal type compares in {domain}, which with readings may be the type the change converts to; ` +
+				`a condition of an engine that states readings compares in {held}`},
+		{name: "a round trip that also compares in the domain beside readings", rounding: descriptor.Rounding{
+			RoundTrip: "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {held})",
+			Readings:  map[string]string{"float": "float4"}},
+			want: `invalid dialect descriptor: the rounding condition "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {held})" ` +
+				`for a round trip compares in {domain}, which with readings may be the type the change converts to; ` +
+				`a condition of an engine that states readings compares in {held}`},
 		{name: "a reading named with parentheses", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
 			Readings: map[string]string{"timestamp(3)": "timestamp(3)"}},
 			want: `invalid dialect descriptor: the rounding reading "timestamp(3)" names a type with its arguments; ` +

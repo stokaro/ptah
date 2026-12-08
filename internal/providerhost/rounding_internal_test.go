@@ -25,7 +25,7 @@ import (
 func statedRounding() *protocol.EngineRounding {
 	return &protocol.EngineRounding{
 		Decimal:      "{column} <> CAST({column} AS {type})",
-		Temporal:     "CAST({column} AS {domain}) <> CAST({column} AS {type})",
+		Temporal:     "CAST({column} AS {held}) <> CAST(CAST({column} AS {type}) AS {held})",
 		RoundTrip:    "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 		Arrays:       "{column} IS NOT NULL",
 		CastTypes:    map[string]string{"int": "SIGNED"},
@@ -41,7 +41,7 @@ func statedRounding() *protocol.EngineRounding {
 
 var mappedRounding = descriptor.Rounding{
 	Decimal:      "{column} <> CAST({column} AS {type})",
-	Temporal:     "CAST({column} AS {domain}) <> CAST({column} AS {type})",
+	Temporal:     "CAST({column} AS {held}) <> CAST(CAST({column} AS {type}) AS {held})",
 	RoundTrip:    "{column} <> CAST(CAST({column} AS {type}) AS {held})",
 	Arrays:       "{column} IS NOT NULL",
 	CastTypes:    map[string]string{"int": "SIGNED"},
@@ -107,6 +107,13 @@ func TestDeclareRounding_FailurePath(t *testing.T) {
 			Readings: map[string]string{"float": "float4\nfloat8"}},
 			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +
 				`that the host cannot use: invalid rounding conditions: "float4\nfloat8" is not one line of printable text`},
+		{name: "a condition in the declared type's domain beside readings", stated: &protocol.EngineRounding{
+			Temporal: "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
+			Readings: map[string]string{"datetime": "timestamp(0)"}},
+			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +
+				`that the host cannot use: invalid rounding conditions: invalid dialect descriptor: the rounding condition ` +
+				`"CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})" for a temporal type compares in {domain}, ` +
+				`which with readings may be the type the change converts to; a condition of an engine that states readings compares in {held}`},
 		{name: "a reading outside the built-in names", stated: &protocol.EngineRounding{Decimal: "{column} <> CAST({column} AS {type})",
 			BuiltIns: []string{"decimal"}, Readings: map[string]string{"float": "float4"}},
 			want: `invalid provider protocol exchange: provider example.org/rounding states rounding conditions for engine refused-rounding ` +

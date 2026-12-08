@@ -128,8 +128,17 @@ type Rounding struct {
 	// a condition converts with the engine's own type. A name is the type's
 	// words without what its parentheses, brackets or angle brackets hold, so
 	// a name such as timestamp(3) is refused: a plan never looks it up. A name
-	// not listed is read as it is spelled. A descriptor states none, since its comparison
-	// says what its types hold ([Comparison.BareTypes]); see [Rounding.Validate].
+	// not listed is read as it is spelled. A descriptor states none, since its
+	// comparison says what its types hold ([Comparison.BareTypes]); see
+	// [Rounding.Validate].
+	//
+	// With readings, each condition compares in {held}, the type the column
+	// holds, which holds every value of the column whatever its name means.
+	// {domain} is the declared type's spelling, which a reading may say holds
+	// fewer values: YDB's Datetime reads timestamp(0), so under a Timestamp
+	// `CAST(c AS {domain}) <> CAST(CAST(c AS {type}) AS {domain})` converts both
+	// sides to Datetime and is false on every row. [Rounding.Validate] refuses
+	// a condition that holds {domain} where readings are stated.
 	Readings map[string]string `json:"readings,omitempty"`
 }
 
@@ -184,6 +193,25 @@ func (r Rounding) Validate() error {
 // problem is what [Rounding.Validate] refuses r for, without the sentinel, or
 // nil.
 func (r Rounding) problem() error {
+	if err := r.conditionsProblem(); err != nil {
+		return err
+	}
+	if r.Arrays != "" && r.RoundTrip == "" {
+		return errors.New("the rounding condition for an array needs a round trip to read its elements")
+	}
+	if len(r.Composites) > 0 && r.RoundTrip == "" {
+		return errors.New("the rounding condition for a composite needs a round trip to read its elements")
+	}
+	if err := r.namesProblem(); err != nil {
+		return err
+	}
+	return builtInsProblem(r)
+}
+
+// conditionsProblem refuses a stated condition that lacks a placeholder its
+// kind needs, and, where r states readings, one that compares in
+// [RoundingDomain] ([Rounding.Readings] says why).
+func (r Rounding) conditionsProblem() error {
 	conditions := []struct {
 		kind, condition string
 		placeholders    []string
@@ -203,13 +231,19 @@ func (r Rounding) problem() error {
 				return fmt.Errorf("the rounding condition %q for %s has no %s", stated.condition, stated.kind, placeholder)
 			}
 		}
+		if len(r.Readings) > 0 && strings.Contains(stated.condition, RoundingDomain) {
+			return fmt.Errorf("the rounding condition %q for %s compares in %s, which with readings may be the type the change "+
+				"converts to; a condition of an engine that states readings compares in %s", stated.condition, stated.kind,
+				RoundingDomain, RoundingHeld)
+		}
 	}
-	if r.Arrays != "" && r.RoundTrip == "" {
-		return errors.New("the rounding condition for an array needs a round trip to read its elements")
-	}
-	if len(r.Composites) > 0 && r.RoundTrip == "" {
-		return errors.New("the rounding condition for a composite needs a round trip to read its elements")
-	}
+	return nil
+}
+
+// namesProblem refuses a type name of r that is empty or not lowercase, a
+// spelling that is empty, and a reading named with what parentheses,
+// brackets or angle brackets hold.
+func (r Rounding) namesProblem() error {
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
@@ -240,7 +274,7 @@ func (r Rounding) problem() error {
 			}
 		}
 	}
-	return builtInsProblem(r)
+	return nil
 }
 
 // builtInsProblem refuses a catalog name, a synonym or a reading that is not
