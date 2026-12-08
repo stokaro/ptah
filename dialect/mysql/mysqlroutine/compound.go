@@ -78,9 +78,7 @@ func (p bodyParser) parseStatements() []statement {
 
 	statements := make([]statement, 0)
 	statementStartIdx := -1
-	depth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
 
 	for i := beginIdx + 1; i < endIdx; i++ {
 		tok := p.tokens[i]
@@ -91,22 +89,10 @@ func (p bodyParser) parseStatements() []statement {
 			statementStartIdx = i
 		}
 
-		if tok.Type == lexer.TokenIdentifier {
-			keyword := strings.ToUpper(tok.Value)
-			if p.opensBlock(i) {
-				compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
-			}
-		}
-
-		if tok.Type == lexer.TokenSemicolon && depth == 0 && caseDepth == 0 && statementStartIdx != -1 {
+		blocks.Token(tok)
+		if tok.Type == lexer.TokenSemicolon && blocks.Depth() == 0 {
 			statements = append(statements, p.statement(statementStartIdx, i))
 			statementStartIdx = -1
-			pendingEndTrailer = false
-			continue
-		}
-
-		if tok.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
 		}
 	}
 
@@ -159,9 +145,7 @@ func (p bodyParser) classifyStatement(startIdx int) kind {
 	case "DECLARE":
 		return p.classifyDeclareStatement(startIdx)
 	case "IF":
-		if !p.opensBlock(startIdx) {
-			return kindRaw
-		}
+		// A statement that starts with IF is the IF statement.
 		return kindIf
 	case "DROP":
 		// DROP PREPARE is the other spelling of DEALLOCATE PREPARE.
@@ -226,24 +210,10 @@ func (p bodyParser) outerBlockRange() (beginIdx, endIdx int) {
 		return -1, -1
 	}
 
-	depth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
 	for i := beginIdx; i < len(p.tokens); i++ {
-		tok := p.tokens[i]
-		if tok.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-			continue
-		}
-		if tok.Type != lexer.TokenIdentifier {
-			continue
-		}
-		keyword := strings.ToUpper(tok.Value)
-		if !p.opensBlock(i) {
-			continue
-		}
-		compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
-		if depth == 0 && keyword == "END" {
+		blocks.Token(p.tokens[i])
+		if blocks.Depth() == 0 && p.tokens[i].MatchIdentifierValue("END") {
 			return beginIdx, i
 		}
 	}
@@ -253,14 +223,6 @@ func (p bodyParser) outerBlockRange() (beginIdx, endIdx int) {
 func (p bodyParser) isLabelStatement(startIdx int) bool {
 	nextIdx := p.nextSignificant(startIdx + 1)
 	return nextIdx != -1 && p.tokens[nextIdx].MatchOperatorValue(":")
-}
-
-// opensBlock reports whether the word at idx opens a block an END closes,
-// which an IF or a REPEAT does not as a function call or an IF EXISTS guard;
-// see [compound.OpensBlock].
-func (p bodyParser) opensBlock(idx int) bool {
-	tok := p.tokens[idx]
-	return compound.OpensBlock(strings.ToUpper(tok.Value), p.input[tok.End:], dialectlexer.Options(platform.MySQL))
 }
 
 func (p bodyParser) nextSignificant(startIdx int) int {

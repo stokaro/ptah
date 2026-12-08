@@ -70,3 +70,56 @@ func TestParse_AtomicFunctionBodyCallsRepeat_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// statementStartRoutines are MySQL routines whose IF conditions start with a
+// parenthesis, the first two with an IF statement for a body and no BEGIN,
+// which the parser keeps whole as an opaque routine.
+var statementStartRoutines = []string{
+	"CREATE FUNCTION sign1(a INT) RETURNS INT DETERMINISTIC\nIF (a) > 0 THEN RETURN 1; ELSE RETURN IF(a < 0, -1, 0); END IF",
+	"CREATE PROCEDURE mark(IN a INT)\nIF (a) OR (a > 1) THEN SET @b = 1; END IF",
+}
+
+// statementStartBodies are the BEGIN ... END bodies of two more: IF conditions
+// that start with a subquery and with a parenthesized term, and an IF() call
+// added to a CASE expression.
+var statementStartBodies = []string{
+	"BEGIN\n  IF (SELECT COUNT(*) FROM t) > 0 THEN UPDATE t SET n = 1; END IF;\n  IF (a) OR (b) THEN SET @c = 1; END IF;\nEND",
+	"BEGIN\n  DECLARE x INT;\n  SET x = IF(a > 0, 1, 2) + CASE WHEN b > 0 THEN 10 ELSE 20 END;\n  RETURN x;\nEND",
+}
+
+// TestParse_MySQLRoutineStatementStart_HappyPath ends each routine at its own
+// last END and reads the routine after it, on MySQL and MariaDB. An IF opens a
+// block where a statement starts, and a routine's body starts one; the IF NOT
+// EXISTS of MariaDB's CREATE PROCEDURE, in the header, opens none. Read by the
+// THEN after the parenthesis that closes the first one, `IF (a) OR (b) THEN`
+// is the IF() function, and its END IF is refused as "unsupported SQL
+// statement" (stokaro/ptah#7262).
+func TestParse_MySQLRoutineStatementStart_HappyPath(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			script := statementStartRoutines[0] + ";\n" + statementStartRoutines[1] + ";\n" +
+				"CREATE PROCEDURE IF NOT EXISTS mark2(IN a INT, IN b INT)\n" + statementStartBodies[0] + ";\n" +
+				"CREATE FUNCTION pick(a INT, b INT) RETURNS INT DETERMINISTIC\n" + statementStartBodies[1] + ";\n"
+
+			statements, err := parser.NewParser(script, parser.WithDialect(dialect)).Parse()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements.Statements, qt.HasLen, 4)
+			opaque := make([]string, 0, 2)
+			for _, statement := range statements.Statements[:2] {
+				routine, ok := statement.(*ast.OpaqueRoutineNode)
+				c.Assert(ok, qt.IsTrue, qt.Commentf("parsed %T", statement))
+				opaque = append(opaque, routine.SQL)
+			}
+			bodies := make([]string, 0, 2)
+			for _, statement := range statements.Statements[2:] {
+				routine, ok := statement.(*ast.RoutineNode)
+				c.Assert(ok, qt.IsTrue, qt.Commentf("parsed %T", statement))
+				bodies = append(bodies, routine.Body.SQL)
+			}
+			c.Assert(opaque, qt.DeepEquals, statementStartRoutines)
+			c.Assert(bodies, qt.DeepEquals, statementStartBodies)
+		})
+	}
+}

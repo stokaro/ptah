@@ -1,6 +1,7 @@
 package compound_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -9,36 +10,86 @@ import (
 	"ptah.run/internal/routineext/compound"
 )
 
-// TestOpensBlock tells an IF or a REPEAT that opens a block from one that
-// stands inside a statement: a function call, or the IF of an IF EXISTS or IF
-// NOT EXISTS guard, which a name follows. An EXISTS subquery after IF is the
-// IF statement's condition, and every other keyword opens what it opens.
-func TestOpensBlock(t *testing.T) {
+// closedBody returns the text of body up to and including the first token
+// after which no construct is open, having been open, or all of body when
+// that never happens; and the depth after the last token.
+func closedBody(body string) (closed string, depth int) {
+	blocks := compound.NewBlocks()
+	l := lexer.NewLexerWithOptions(body, lexer.Options{})
+	var depths, ends []int
+	for tok := l.NextToken(); tok.Type != lexer.TokenEOF; tok = l.NextToken() {
+		blocks.Token(tok)
+		depths = append(depths, blocks.Depth())
+		ends = append(ends, tok.End)
+	}
+	depth = blocks.Depth()
+	// A last entry that reads as closed makes "never closed" all of body.
+	depths = append(depths, 0)
+	ends = append(ends, len(body))
+	opened := max(slices.IndexFunc(depths, func(d int) bool { return d > 0 }), 0)
+	return body[:ends[opened+slices.Index(depths[opened:], 0)]], depth
+}
+
+// TestBlocks_ClosesAtTheLastEnd reads bodies in the SQL/PSM form whose IF,
+// REPEAT, CASE and FOR words open a block only where a statement starts, and
+// finds each body closed at its own last END, not before it.
+func TestBlocks_ClosesAtTheLastEnd(t *testing.T) {
 	tests := []struct {
-		name    string
-		keyword string
-		rest    string
-		want    bool
+		name string
+		body string
 	}{
-		{name: "an IF statement", keyword: "IF", rest: " a > 1 THEN SET b = 1; END IF;", want: true},
-		{name: "a parenthesized IF condition", keyword: "IF", rest: " (a > 1) THEN SET b = 1; END IF;", want: true},
-		{name: "the IF function", keyword: "IF", rest: "(a > 1, 'x', 'y');", want: false},
-		{name: "an IF EXISTS guard", keyword: "IF", rest: " EXISTS tmp;", want: false},
-		{name: "an IF NOT EXISTS guard", keyword: "IF", rest: " NOT EXISTS `tmp` (id INT);", want: false},
-		{name: "an IF EXISTS subquery", keyword: "IF", rest: " EXISTS (SELECT 1) THEN SET b = 1; END IF;", want: true},
-		{name: "an IF NOT EXISTS subquery", keyword: "IF", rest: " NOT EXISTS(SELECT 1) THEN SET b = 1; END IF;", want: true},
-		{name: "an IF NOT condition", keyword: "IF", rest: " NOT done THEN SET b = 1; END IF;", want: true},
-		{name: "a REPEAT statement", keyword: "REPEAT", rest: "\n  SET i = i + 1;\nUNTIL i > 3 END REPEAT;", want: true},
-		{name: "the REPEAT function", keyword: "REPEAT", rest: " ('x', 3);", want: false},
-		{name: "a comment before the REPEAT arguments", keyword: "REPEAT", rest: " /* n */ ('x', 3);", want: false},
-		{name: "a WHILE", keyword: "WHILE", rest: " (i < 3) DO SET i = i + 1; END WHILE;", want: true},
-		{name: "a CASE", keyword: "CASE", rest: " WHEN a THEN 1 END", want: true},
+		{name: "an IF whose condition starts with a subquery", body: "BEGIN IF (SELECT COUNT(*) FROM t) > 0 THEN SET a = 1; END IF; END"},
+		{name: "an IF whose condition is parenthesized terms", body: "BEGIN IF (a) OR (b) THEN SET a = 1; END IF; END"},
+		{name: "an IF() call before a CASE expression", body: "BEGIN SET x = IF(a, 1, 2) + CASE WHEN b THEN 1 END; END"},
+		{name: "an IF() call after a CASE expression's THEN", body: "BEGIN SET x = CASE WHEN a THEN IF(b, 1, 2) ELSE REPEAT('x', 2) END; END"},
+		{name: "REPEAT() and the IF EXISTS guards", body: "BEGIN SET s = REPEAT('x', 3); DROP TABLE IF EXISTS t; CREATE TABLE IF NOT EXISTS t (id int); END"},
+		{name: "an IF NOT EXISTS condition", body: "BEGIN IF NOT EXISTS (SELECT 1 FROM t) THEN INSERT INTO t VALUES (1); END IF; END"},
+		{name: "a parenthesized IF condition", body: "BEGIN IF (seen = 0) THEN SET seen = 1; END IF; END"},
+		{name: "an IF in an ELSE and a nested IF", body: "BEGIN IF a THEN IF b THEN SET c = 1; END IF; ELSE IF d THEN SET c = 2; END IF; END IF; END"},
+		{name: "a CASE statement", body: "BEGIN CASE WHEN a THEN IF b THEN SET c = 1; END IF; ELSE SET c = 2; END CASE; END"},
+		{name: "a labeled LOOP and a REPEAT statement", body: "BEGIN l: LOOP REPEAT SET i = i + 1; UNTIL i > 3 END REPEAT; LEAVE l; END LOOP l; END"},
+		{name: "a WHILE with an IF() condition", body: "BEGIN WHILE IF(a, 1, 0) < 3 DO SET a = a + 1; END WHILE; END"},
+		{name: "a handler whose statement is an IF", body: "BEGIN DECLARE CONTINUE HANDLER FOR SQLEXCEPTION IF a THEN SET b = 1; END IF; SET c = 1; END"},
+		{name: "a handler after two conditions", body: "BEGIN DECLARE EXIT HANDLER FOR SQLSTATE '23000', NOT FOUND IF a THEN SET b = 1; END IF; END"},
+		{name: "a handler whose statement calls IF()", body: "BEGIN DECLARE EXIT HANDLER FOR 1062, NOT FOUND SET x = IF(a, 1, 2); END"},
+		{name: "a handler on a named condition", body: "BEGIN DECLARE CONTINUE HANDLER FOR dup SET x = IF(a, 1, 2); END"},
+		{name: "a handler with a BEGIN block", body: "BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN SET done = 1; END; END"},
+		{name: "a declaration whose default calls IF()", body: "BEGIN DECLARE x INT DEFAULT IF(1, 2, 3); DECLARE c CURSOR FOR SELECT id FROM t FOR UPDATE; END"},
+		{name: "a MariaDB FOR loop over a range", body: "BEGIN FOR i IN 1 .. 3 DO IF i > 1 THEN SET a = i; END IF; END FOR; END"},
+		{name: "a MariaDB FOR loop over a cursor", body: "BEGIN l: FOR r IN c DO SET a = r.id; END FOR l; END"},
+		{name: "a BEGIN ATOMIC body calling repeat()", body: "BEGIN ATOMIC SELECT s || repeat('x', 3); END"},
+		{name: "a BEGIN NOT ATOMIC body", body: "BEGIN NOT ATOMIC IF a THEN SET b = 1; END IF; END"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(compound.OpensBlock(test.keyword, test.rest, lexer.Options{}), qt.Equals, test.want)
+			closed, depth := closedBody(test.body)
+
+			c.Assert(closed, qt.Equals, test.body)
+			c.Assert(depth, qt.Equals, 0)
+		})
+	}
+}
+
+// TestBlocks_StaysOpen leaves a construct open in a body cut short.
+func TestBlocks_StaysOpen(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantDepth int
+	}{
+		{name: "inside an IF", body: "BEGIN IF (a) OR (b) THEN SET c = 1;", wantDepth: 2},
+		{name: "inside a WHILE condition", body: "BEGIN WHILE a < 3", wantDepth: 2},
+		{name: "inside a FOR loop", body: "BEGIN FOR i IN 1 .. 3 DO SET a = i;", wantDepth: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, depth := closedBody(test.body)
+
+			c.Assert(depth, qt.Equals, test.wantDepth)
 		})
 	}
 }

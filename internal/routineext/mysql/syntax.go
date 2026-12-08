@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
@@ -59,17 +60,10 @@ func (p mysqlRoutineParser) parse() (*ast.RoutineNode, error) {
 	}
 
 	routine.Definer = p.collectDefiner(targetIdx)
-	afterNameIdx, err := p.parseRoutineName(targetIdx, routine)
+	afterParamsIdx, bodyIdx, err := p.parseRoutineHeader(targetIdx, routine)
 	if err != nil {
 		return nil, err
 	}
-
-	afterParamsIdx, err := p.parseRoutineParameters(afterNameIdx, routine)
-	if err != nil {
-		return nil, err
-	}
-
-	bodyIdx := p.findRoutineBodyStart(afterParamsIdx)
 	if bodyIdx == -1 {
 		return nil, ptaherr.At(p.tokens[afterParamsIdx].Start, fmt.Errorf("unsupported MySQL routine body"))
 	}
@@ -89,6 +83,37 @@ func (p mysqlRoutineParser) parse() (*ast.RoutineNode, error) {
 	routine.Body = body
 
 	return routine, nil
+}
+
+// parseRoutineHeader reads the routine's name and parameters after its
+// target into routine, and returns the index after the parameters and the
+// index of the token that opens the body, or -1 for the body where none is
+// found. [Collect] finds the body by it too, so the reader and the cursor
+// agree on where the body starts.
+func (p mysqlRoutineParser) parseRoutineHeader(targetIdx int, routine *ast.RoutineNode) (afterParamsIdx, bodyIdx int, err error) {
+	afterNameIdx, err := p.parseRoutineName(targetIdx, routine)
+	if err != nil {
+		return -1, -1, err
+	}
+	afterParamsIdx, err = p.parseRoutineParameters(afterNameIdx, routine)
+	if err != nil {
+		return -1, -1, err
+	}
+	return afterParamsIdx, p.findRoutineBodyStart(afterParamsIdx), nil
+}
+
+// bodyStartIndex returns the index of the token that opens the routine's body,
+// or -1 where the header does not read or no body is found.
+func (p mysqlRoutineParser) bodyStartIndex() int {
+	targetIdx, err := p.findRoutineTarget()
+	if err != nil {
+		return -1
+	}
+	_, bodyIdx, err := p.parseRoutineHeader(targetIdx, &ast.RoutineNode{})
+	if err != nil {
+		return -1
+	}
+	return bodyIdx
 }
 
 func (p mysqlRoutineParser) findRoutineTarget() (int, error) {
@@ -204,15 +229,15 @@ func (p mysqlRoutineParser) findRoutineBodyStart(startIdx int) int {
 // opensFlowControl reports whether idx opens a flow-control statement, IF,
 // CASE, LOOP, WHILE or REPEAT, or the label of one, which a routine's body may
 // be without BEGIN ... END. MySQL 26.10 stores `IF x > 0 THEN RETURN 1; ELSE
-// RETURN 0; END IF` as the body of a function so written. An IF that is a
-// call, IF(a, b, c), opens no statement.
+// RETURN 0; END IF` as the body of a function so written. The word is read
+// where a routine's body starts, which is a statement's start, so an IF there
+// is the statement whatever follows it.
 func (p mysqlRoutineParser) opensFlowControl(idx int) bool {
 	if colonIdx := p.nextSignificant(idx + 1); colonIdx != -1 && p.tokens[colonIdx].MatchOperatorValue(":") {
 		next := p.nextSignificant(colonIdx + 1)
 		return next != -1 && slices.ContainsFunc([]string{"LOOP", "WHILE", "REPEAT"}, p.tokens[next].MatchIdentifierValue)
 	}
-	return slices.ContainsFunc([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue) &&
-		p.opensBlock(idx)
+	return slices.ContainsFunc([]string{"IF", "CASE", "LOOP", "WHILE", "REPEAT"}, p.tokens[idx].MatchIdentifierValue)
 }
 
 // afterCharacteristics returns the index of the first significant token from
@@ -423,26 +448,10 @@ func (p mysqlRoutineParser) collectCompoundBodySQL(beginIdx int) (string, error)
 		beginIdx = p.nextSignificant(colonIdx + 1)
 	}
 
-	depth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
-
+	blocks := compound.NewBlocks()
 	for i := beginIdx; i < len(p.tokens); i++ {
-		tok := p.tokens[i]
-		if tok.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-			continue
-		}
-		if tok.Type != lexer.TokenIdentifier {
-			continue
-		}
-
-		keyword := strings.ToUpper(tok.Value)
-		if !p.opensBlock(i) {
-			continue
-		}
-		compound.TrackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
-		if depth == 0 && keyword == "END" {
+		blocks.Token(p.tokens[i])
+		if blocks.Depth() == 0 && p.tokens[i].MatchIdentifierValue("END") {
 			end := p.compoundBodyEnd(i, bodyLabel)
 			return strings.TrimSpace(p.rawFragment(p.tokens[bodyStartIdx].Start, end)), nil
 		}
@@ -466,14 +475,6 @@ func (p mysqlRoutineParser) statementEndFrom(startIdx int) int {
 		}
 	}
 	return len(p.input)
-}
-
-// opensBlock reports whether the word at idx opens a block an END closes,
-// which an IF or a REPEAT does not as a function call or an IF EXISTS guard;
-// see [compound.OpensBlock].
-func (p mysqlRoutineParser) opensBlock(idx int) bool {
-	tok := p.tokens[idx]
-	return compound.OpensBlock(strings.ToUpper(tok.Value), p.input[tok.End:], dialectlexer.Options(p.dialect))
 }
 
 func (p mysqlRoutineParser) findFirstIdentifier(value string) int {
@@ -561,10 +562,15 @@ func parseRoutine(p routineext.Cursor, statementStart int, kind ast.RoutineKind)
 }
 
 // Collect reads the complete compound routine from the shared cursor.
+//
+// The body's blocks are read from the body's first word, which starts a
+// statement, so an IF or a REPEAT there opens a block and one later in the
+// statement opens none ([compound.Blocks]). The header before it is not read
+// for blocks: MariaDB's CREATE PROCEDURE IF NOT EXISTS holds an IF that opens
+// nothing.
 func Collect(p routineext.Cursor, statementStart int) (string, error) {
-	blockDepth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
+	bodyStart := statementStart + routineBodyStart(p.Input()[statementStart:], p.Dialect())
+	blocks := compound.NewBlocks()
 	for !p.AtEnd() {
 		if err := p.CheckTimeout(); err != nil {
 			return "", err
@@ -572,34 +578,63 @@ func Collect(p routineext.Cursor, statementStart int) (string, error) {
 
 		// A CASE statement holds semicolons before its END CASE, as a block
 		// does; a CASE expression holds none.
-		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 && caseDepth == 0 {
+		if p.Current().Type == lexer.TokenSemicolon && blocks.Depth() == 0 {
 			sql := p.Fragment(statementStart, p.Current().Start)
 			p.Advance()
 			return sql, nil
 		}
-
-		if p.Current().Type == lexer.TokenIdentifier {
-			trackCurrent(p, &blockDepth, &caseDepth, &pendingEndTrailer)
+		if p.Current().Start >= bodyStart {
+			blocks.Token(*p.Current())
 		}
-		if p.Current().Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-		}
-
 		p.Advance()
 	}
 
-	if blockDepth > 0 {
+	if blocks.Depth() > 0 {
 		return "", ptaherr.At(p.Current().Start, fmt.Errorf("unterminated CREATE routine body"))
 	}
 	return p.Fragment(statementStart, p.Previous().End), nil
 }
 
-func trackCurrent(p routineext.Cursor, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	keyword := strings.ToUpper(p.Current().Value)
-	if !compound.OpensBlock(keyword, p.Input()[p.Current().End:], p.FamilyOptions()) {
-		return
+// routineBodyStart returns the offset in sql, the text from a CREATE FUNCTION
+// or CREATE PROCEDURE on, of the token that opens the routine's body, found as
+// [mysqlRoutineParser.parse] finds it. The header holds no semicolon and the
+// body's first word stands before the body's first semicolon, so the text up
+// to the first semicolon is read. Where no body is found it returns 0, and the
+// blocks are read from the CREATE.
+func routineBodyStart(sql, dialect string) int {
+	header := sql
+	l := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
+	for tok := l.NextToken(); tok.Type != lexer.TokenEOF; tok = l.NextToken() {
+		if tok.Type == lexer.TokenSemicolon {
+			header = sql[:tok.Start]
+			break
+		}
 	}
-	compound.TrackKeyword(keyword, blockDepth, caseDepth, pendingEndTrailer)
+	kind := ast.RoutineKindProcedure
+	if routineKindIsFunction(header, dialect) {
+		kind = ast.RoutineKindFunction
+	}
+	parser := newMySQLRoutineParser(header, dialect, kind)
+	bodyIdx := parser.bodyStartIndex()
+	if bodyIdx == -1 {
+		return 0
+	}
+	leading := len(header) - len(strings.TrimLeftFunc(header, unicode.IsSpace))
+	return leading + parser.tokens[bodyIdx].Start
+}
+
+// routineKindIsFunction reports whether the first FUNCTION or PROCEDURE word of
+// header is FUNCTION.
+func routineKindIsFunction(header, dialect string) bool {
+	for _, tok := range tokenizeMySQLRoutineSQL(header, dialect) {
+		switch {
+		case tok.MatchIdentifierValue("FUNCTION"):
+			return true
+		case tok.MatchIdentifierValue("PROCEDURE"):
+			return false
+		}
+	}
+	return false
 }
 
 func abbreviatedToken(token string) string {

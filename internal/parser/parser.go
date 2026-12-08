@@ -1826,42 +1826,25 @@ func (p *Parser) collectFunctionBeginBody() (string, bool, error) {
 		p.advance()
 	}
 
-	blockDepth := 1
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
+	blocks.Word("BEGIN")
+	if atomic {
+		blocks.Word("ATOMIC")
+	}
 	for !p.isAtEnd() {
 		if err := p.checkTimeout(); err != nil {
 			return "", false, err
 		}
 
-		if p.current.Type == lexer.TokenIdentifier {
-			p.trackCurrentRoutineCompoundKeyword(&blockDepth, &caseDepth, &pendingEndTrailer)
-
-			body.WriteString(p.current.Value)
-			p.advance()
-
-			if blockDepth == 0 {
-				return strings.TrimSpace(body.String()), atomic, nil
-			}
-			continue
-		}
-
-		if p.current.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-		}
+		blocks.Token(p.current)
 		body.WriteString(p.current.Value)
 		p.advance()
+		if blocks.Depth() == 0 {
+			return strings.TrimSpace(body.String()), atomic, nil
+		}
 	}
 
 	return "", false, ptaherr.At(p.current.Start, fmt.Errorf("unterminated SQL function body"))
-}
-
-func (p *Parser) trackCurrentRoutineCompoundKeyword(blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	keyword := strings.ToUpper(p.current.Value)
-	if !compound.OpensBlock(keyword, p.input[p.current.End:], lexerOptions(p.dialect)) {
-		return
-	}
-	compound.TrackKeyword(keyword, blockDepth, caseDepth, pendingEndTrailer)
 }
 
 func (p *Parser) rawStatement(start int) string {
