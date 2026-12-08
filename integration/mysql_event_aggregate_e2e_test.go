@@ -83,3 +83,35 @@ func TestMigrationsUpCreatesAMariaDBAggregateFunctionE2E(t *testing.T) {
 
 	c.Assert(sum, qt.Equals, 10)
 }
+
+// TestMigrationsUpAltersAnEventWithABlockE2E runs a migration that creates a
+// disabled event and gives it a new BEGIN ... END body with ALTER EVENT, on
+// MySQL and MariaDB, and reads the new body back. Read as no compound
+// statement, the ALTER EVENT is cut at its first semicolon, and migrations up
+// refuses the END left over as a statement that "controls transaction state"
+// (stokaro/ptah#7281).
+func TestMigrationsUpAltersAnEventWithABlockE2E(t *testing.T) {
+	const body = "BEGIN\n  INSERT INTO t VALUES (3, 'c');\n  INSERT INTO t VALUES (4, 'd');\nEND"
+	for _, engine := range singleStatementTriggerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			name, target := scratch.database(c, "alter_event")
+			dir := writeCodeMigrations(c, "CREATE EVENT ev ON SCHEDULE EVERY 1 DAY DISABLE DO BEGIN\n"+
+				"  INSERT INTO t VALUES (1, 'a');\n  INSERT INTO t VALUES (2, 'b');\nEND;\n"+
+				"ALTER EVENT ev DO "+body+";\n", "DROP EVENT ev;\n")
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, name))
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(conn.Close(), qt.IsNil) }()
+			var definition string
+			c.Assert(conn.QueryRowContext(c.Context(),
+				"SELECT EVENT_DEFINITION FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() AND EVENT_NAME = 'ev'").
+				Scan(&definition), qt.IsNil)
+
+			c.Assert(definition, qt.Equals, body)
+		})
+	}
+}

@@ -2852,8 +2852,8 @@ as `SET NEW.n = 1`, or a compound statement written without `BEGIN`, such as
 closes it, and a migration sends the whole trigger as one statement. A
 migration sends a procedure or a function whose body is written without
 `BEGIN`, such as `CREATE PROCEDURE p() IF ... END IF`, whole in the same way,
-and so it sends an event's `DO BEGIN ... END` body and a MariaDB
-`CREATE AGGREGATE FUNCTION`.
+and so it sends an event's `DO BEGIN ... END` body, in `CREATE EVENT` and in
+`ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`.
 
 ## Replacing a trigger
 
