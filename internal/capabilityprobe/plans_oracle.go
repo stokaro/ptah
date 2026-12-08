@@ -250,7 +250,7 @@ func oraclePlan() plan {
 			"SELECT COUNT(*) FROM pg_default_acl",
 		),
 		acceptance(capability.CatalogTriggerDefinitions, nil,
-			"SELECT COUNT(pg_get_triggerdef(oid)) FROM pg_trigger",
+			"SELECT COUNT(when_clause) FROM user_triggers",
 		),
 		acceptance(capability.CatalogPartitions, nil,
 			"SELECT COUNT(*) FROM pg_inherits",

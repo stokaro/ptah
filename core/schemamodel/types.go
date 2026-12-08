@@ -1164,6 +1164,17 @@ type Trigger struct {
 	// clause. Empty means the trigger declares none.
 	OldTable string `json:",omitempty"`
 	NewTable string `json:",omitempty"`
+	// OldAlias and NewAlias are the names a row trigger's body and WHEN
+	// condition give the old and the new row, as Oracle's REFERENCING OLD AS
+	// o NEW AS n states them. Empty means the default name, OLD or NEW, and a
+	// target without row aliases refuses any other.
+	OldAlias string `json:",omitempty"`
+	NewAlias string `json:",omitempty"`
+	// Disabled declares a trigger that is created disabled and does not fire
+	// until it is enabled, as Oracle's CREATE TRIGGER ... DISABLE creates
+	// one. A comparison plans ALTER TRIGGER ... ENABLE or DISABLE where only
+	// the status differs. A target that keeps no trigger status refuses it.
+	Disabled bool `json:",omitempty"`
 
 	// ExecuteFunction names an already-existing function the trigger executes
 	// instead of a body Ptah owns. It is set when a SQL schema file spells
@@ -1212,6 +1223,8 @@ func (t *Trigger) Canonicalize() {
 	t.OldTable = strings.TrimSpace(t.OldTable)
 	t.NewTable = strings.TrimSpace(t.NewTable)
 	t.Follows = strings.TrimSpace(t.Follows)
+	t.OldAlias = strings.TrimSpace(t.OldAlias)
+	t.NewAlias = strings.TrimSpace(t.NewAlias)
 	if t.ForEach == "" {
 		t.ForEach = "ROW"
 	}

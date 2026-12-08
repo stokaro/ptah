@@ -1,0 +1,334 @@
+package parser
+
+import (
+	"fmt"
+	"strings"
+
+	"ptah.run/core/ast"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlcompound"
+	"ptah.run/internal/tableref"
+)
+
+// readsPLSQLTriggers reports whether this read takes CREATE TRIGGER as
+// Oracle writes it: a header whose REFERENCING names row aliases and whose
+// WHEN takes the condition in parentheses, an ENABLE or DISABLE, and a PL/SQL
+// block whose closing semicolon ends the statement. The dialect's routine
+// grammar states it.
+func (p *Parser) readsPLSQLTriggers() bool {
+	return p.target.grammar.Routines.Body == descriptor.RoutinePLSQL
+}
+
+// systemTriggerEvents are the events of an Oracle trigger on a schema or a
+// database: the system events and the DDL statements. A trigger on any of them
+// is refused by name, since the model holds triggers on a table or a view.
+var systemTriggerEvents = map[string]bool{
+	"LOGON": true, "LOGOFF": true, "STARTUP": true, "SHUTDOWN": true, "SERVERERROR": true,
+	"SUSPEND": true, "DB_ROLE_CHANGE": true, "CLONE": true, "UNPLUG": true, "SET": true,
+	"DDL": true, "CREATE": true, "ALTER": true, "DROP": true, "ANALYZE": true, "ASSOCIATE": true,
+	"AUDIT": true, "COMMENT": true, "DISASSOCIATE": true, "GRANT": true, "NOAUDIT": true,
+	"RENAME": true, "REVOKE": true,
+}
+
+// parsePLSQLTrigger reads an Oracle CREATE TRIGGER after its TRIGGER keyword:
+//
+//	[IF NOT EXISTS] name {BEFORE | AFTER | INSTEAD OF} events ON table
+//	[REFERENCING {OLD | NEW} [AS] alias ...] [FOR EACH ROW]
+//	[ENABLE | DISABLE] [WHEN (condition)] {DECLARE ... | BEGIN ...} END;
+//
+// A trigger without FOR EACH ROW fires for each statement, except an INSTEAD
+// OF trigger, which Oracle runs for each row either way. The body keeps the
+// semicolon after its END, which belongs to the PL/SQL block.
+//
+// What the model does not hold is refused by name, before the body is read: a
+// compound trigger, a trigger on a schema, a database or a nested table
+// column, a system or DDL event, a parent row alias, FOLLOWS and PRECEDES, a
+// crossedition trigger, and a body that is a CALL.
+func (p *Parser) parsePLSQLTrigger(statementStart int) (ast.Node, error) {
+	guarded, err := p.parseCreateTriggerIfNotExists()
+	if err != nil {
+		return nil, err
+	}
+	nameParts, err := p.parseIdentifierParts("trigger name")
+	if err != nil {
+		return nil, err
+	}
+	written := strings.Join(nameParts, ".")
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("FOR") {
+		return nil, p.notModeledTrigger(written, "is a compound trigger, which Ptah does not model")
+	}
+	timing, err := p.parseTriggerTiming()
+	if err != nil {
+		return nil, err
+	}
+	p.skipWhitespace()
+	if word := strings.ToUpper(p.current.Value); p.current.Type == lexer.TokenIdentifier && systemTriggerEvents[word] {
+		return nil, p.notModeledTrigger(written, fmt.Sprintf("fires on the %s event of a schema or a database, and Ptah models triggers on a table or a view", word))
+	}
+	event, err := p.parseTriggerEvents()
+	if err != nil {
+		return nil, err
+	}
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "ON"); err != nil {
+		return nil, fmt.Errorf("expected ON after trigger event: %w", err)
+	}
+	p.skipWhitespace()
+	if p.onSchemaOrDatabase() {
+		return nil, p.notModeledTrigger(written, fmt.Sprintf("fires on %s, and Ptah models triggers on a table or a view", strings.ToUpper(p.current.Value)))
+	}
+	tableName, err := p.parseFoundName("trigger table name", pathRelation)
+	if err != nil {
+		return nil, err
+	}
+	if ref, ok := tableref.Parse(tableName); ok && ref.Schema != "" && strings.EqualFold(ref.Name, "SCHEMA") {
+		return nil, p.notModeledTrigger(written, "fires on a schema, and Ptah models triggers on a table or a view")
+	}
+	triggerName, tableName, err := p.triggerSchema(nameParts, tableName)
+	if err != nil {
+		return nil, err
+	}
+	p.skipWhitespace()
+	oldAlias, newAlias, err := p.parsePLSQLTriggerReferencing(written)
+	if err != nil {
+		return nil, err
+	}
+	forEach, err := p.parsePLSQLTriggerLevel(timing)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.refusePLSQLTriggerClause(written); err != nil {
+		return nil, err
+	}
+	disabled := p.parsePLSQLTriggerStatus()
+	when := ""
+	if p.current.MatchIdentifierValue("WHEN") {
+		p.advance()
+		p.skipWhitespace()
+		if when, err = p.collectParenthesizedBody("trigger WHEN condition"); err != nil {
+			return nil, err
+		}
+		p.skipWhitespace()
+	}
+	if p.current.MatchIdentifierValue("CALL") {
+		return nil, p.notModeledTrigger(written, "runs a CALL of a routine, and Ptah models a trigger whose body is a PL/SQL block")
+	}
+	if !p.current.MatchIdentifierValue("BEGIN") && !p.current.MatchIdentifierValue("DECLARE") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected the trigger body, a PL/SQL block opened by DECLARE or BEGIN"))
+	}
+	body, err := p.collectPLSQLUnitBody(statementStart)
+	if err != nil {
+		return nil, err
+	}
+	trigger := ast.NewCreateTrigger(triggerName, tableName).
+		SetTiming(timing).
+		SetEvent(event).
+		SetForEach(forEach).
+		SetRowAliases(oldAlias, newAlias).
+		SetDisabled(disabled).
+		SetWhen(when).
+		SetBody(body)
+	trigger.IfNotExists = guarded
+	return trigger, nil
+}
+
+// notModeledTrigger refuses the trigger written as name, saying why.
+func (p *Parser) notModeledTrigger(name, why string) error {
+	return ptaherr.At(p.current.Start, fmt.Errorf("%w: trigger %s %s; keep it out of the schema",
+		ptaherr.ErrUnsupportedFeature, name, why))
+}
+
+// onSchemaOrDatabase reports whether the word after ON names a schema, a
+// database, a pluggable database or a nested table column rather than a table
+// or a view.
+func (p *Parser) onSchemaOrDatabase() bool {
+	if p.current.Type != lexer.TokenIdentifier {
+		return false
+	}
+	switch strings.ToUpper(p.current.Value) {
+	case "SCHEMA", "DATABASE", "PLUGGABLE", "NESTED":
+		return true
+	default:
+		return false
+	}
+}
+
+// parsePLSQLTriggerReferencing reads REFERENCING {OLD | NEW} [AS] alias, each
+// at most once and in either order, and returns the aliases, an alias equal to
+// its row's own name read as none. PARENT, the row of a nested table trigger,
+// is refused.
+func (p *Parser) parsePLSQLTriggerReferencing(trigger string) (oldAlias, newAlias string, err error) {
+	if !p.current.MatchIdentifierValue("REFERENCING") {
+		return "", "", nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	seen := map[string]bool{}
+	for p.current.MatchIdentifierValue("OLD") || p.current.MatchIdentifierValue("NEW") || p.current.MatchIdentifierValue("PARENT") {
+		row := strings.ToUpper(p.current.Value)
+		if row == "PARENT" {
+			return "", "", p.notModeledTrigger(trigger, "names a parent row, which only a nested table trigger has, and Ptah does not model one")
+		}
+		if seen[row] {
+			return "", "", ptaherr.At(p.current.Start, fmt.Errorf("REFERENCING names the %s row twice", row))
+		}
+		seen[row] = true
+		p.advance()
+		p.skipWhitespace()
+		if p.current.MatchIdentifierValue("AS") {
+			p.advance()
+			p.skipWhitespace()
+		}
+		alias, err := p.expectIdentifier()
+		if err != nil {
+			return "", "", fmt.Errorf("expected the name of the %s row: %w", row, err)
+		}
+		if strings.EqualFold(alias, row) {
+			alias = ""
+		}
+		if row == "OLD" {
+			oldAlias = alias
+		} else {
+			newAlias = alias
+		}
+		p.skipWhitespace()
+	}
+	if len(seen) == 0 {
+		return "", "", ptaherr.At(p.current.Start, fmt.Errorf("expected OLD or NEW after REFERENCING"))
+	}
+	return oldAlias, newAlias, nil
+}
+
+// parsePLSQLTriggerLevel reads FOR EACH ROW. Without it the trigger fires for
+// each statement, and an INSTEAD OF trigger for each row all the same.
+func (p *Parser) parsePLSQLTriggerLevel(timing string) (string, error) {
+	if !p.current.MatchIdentifierValue("FOR") {
+		if timing == "INSTEAD OF" {
+			return "ROW", nil
+		}
+		return "STATEMENT", nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "EACH"); err != nil {
+		return "", fmt.Errorf("expected EACH ROW after FOR: %w", err)
+	}
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "ROW"); err != nil {
+		return "", fmt.Errorf("expected ROW after FOR EACH: %w", err)
+	}
+	p.skipWhitespace()
+	return "ROW", nil
+}
+
+// refusePLSQLTriggerClause refuses the clauses between FOR EACH ROW and the
+// status that the model does not hold: an edition clause and an order clause.
+func (p *Parser) refusePLSQLTriggerClause(trigger string) error {
+	if p.current.Type != lexer.TokenIdentifier {
+		return nil
+	}
+	switch word := strings.ToUpper(p.current.Value); word {
+	case "FORWARD", "REVERSE", "CROSSEDITION":
+		return p.notModeledTrigger(trigger, "is a crossedition trigger, which Ptah does not model")
+	case "FOLLOWS", "PRECEDES":
+		return p.notModeledTrigger(trigger, fmt.Sprintf("states %s, which Ptah does not model on Oracle", word))
+	default:
+		return nil
+	}
+}
+
+// parsePLSQLTriggerStatus reads ENABLE or DISABLE and reports whether the
+// trigger is created disabled.
+func (p *Parser) parsePLSQLTriggerStatus() bool {
+	switch {
+	case p.current.MatchIdentifierValue("DISABLE"):
+		p.advance()
+		p.skipWhitespace()
+		return true
+	case p.current.MatchIdentifierValue("ENABLE"):
+		p.advance()
+		p.skipWhitespace()
+	}
+	return false
+}
+
+// collectPLSQLUnitBody reads a PL/SQL block from the current token through
+// the semicolon that ends the unit, and returns it with that semicolon, which
+// belongs to the block: the server creates a unit without it INVALID.
+//
+// The unit ends where the Oracle statement splitter ends it, so a reader and
+// an executor of one script agree: the block tracker of package sqlcompound
+// decides which semicolon is body text, an END IF; or a nested block's END;
+// included. It reads the statement's header first, from statementStart.
+func (p *Parser) collectPLSQLUnitBody(statementStart int) (string, error) {
+	bodyStart := p.current.Start
+	state := sqlcompound.New(p.dialect)
+	prefix := lexer.NewLexerWithOptions(p.input[statementStart:bodyStart], routineCursor{parser: p}.FamilyOptions())
+	for token := prefix.NextToken(); token.Type != lexer.TokenEOF; token = prefix.NextToken() {
+		observePLSQL(&state, token)
+	}
+	for !p.isAtEnd() {
+		if err := p.checkTimeout(); err != nil {
+			return "", err
+		}
+		token := p.current
+		if token.Type == lexer.TokenSemicolon && !state.KeepSemicolonInsideStatement() {
+			end := token.Start
+			if state.TerminatorBelongsToStatement() {
+				end = token.End
+			}
+			body := p.rawStatementFragment(bodyStart, end)
+			p.advance()
+			return body, nil
+		}
+		observePLSQL(&state, token)
+		p.advance()
+	}
+	if state.Unterminated() {
+		return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated trigger body"))
+	}
+	return p.rawStatementFragment(bodyStart, p.previous.End), nil
+}
+
+// observePLSQL feeds the block tracker the words and the operators of a token.
+func observePLSQL(state *sqlcompound.State, token lexer.Token) {
+	switch token.Type {
+	case lexer.TokenIdentifier:
+		state.Word(token.Value)
+	case lexer.TokenOperator:
+		state.Symbol(token.Value)
+	}
+}
+
+// atPLSQLUnitTerminator reports whether the current token is a slash alone on
+// its line right after a PL/SQL unit, the line SQL*Plus and SQLcl take as the
+// end of the unit and the order to run it. The statement before it is last.
+//
+// After any other statement such a line runs the statement a second time in
+// those tools, so it is not skipped there and the read refuses it as it
+// refuses any statement it cannot read.
+func (p *Parser) atPLSQLUnitTerminator(last ast.Node) bool {
+	if !p.readsPLSQLTriggers() || !p.current.MatchOperatorValue("/") || !plsqlUnit(last) {
+		return false
+	}
+	if p.previous.Type != lexer.TokenWhitespace || !strings.ContainsAny(p.previous.Value, "\r\n") {
+		return false
+	}
+	rest := p.input[p.current.End:]
+	line, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(line) == ""
+}
+
+// plsqlUnit reports whether node is a unit whose body is a PL/SQL block: a
+// trigger or a routine.
+func plsqlUnit(node ast.Node) bool {
+	switch node.(type) {
+	case *ast.CreateTriggerNode, *ast.CreateFunctionNode, *ast.RoutineNode:
+		return true
+	default:
+		return false
+	}
+}

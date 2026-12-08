@@ -1585,6 +1585,8 @@ func renderTriggerEvent(node *ast.CreateTriggerNode) (string, error) {
 		return "", unsupportedFeaturef("trigger %q has a PostgreSQL WHEN condition", node.Name)
 	case node.OldTable != "" || node.NewTable != "":
 		return "", unsupportedFeaturef("trigger %q declares transition tables; SQL Server names them inserted and deleted", node.Name)
+	case node.StatesRowAliasesOrStatus():
+		return "", unsupportedFeaturef("trigger %q names Oracle row aliases or a trigger status, which Ptah does not render for SQL Server", node.Name)
 	}
 	keywords := make([]string, len(events))
 	for i, event := range events {

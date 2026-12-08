@@ -932,6 +932,8 @@ func unsupportedTriggerClause(node *ast.CreateTriggerNode) string {
 		return "has a WHEN condition, which has no trigger here"
 	case node.OldTable != "" || node.NewTable != "":
 		return "declares transition tables, which have no trigger here"
+	case node.StatesRowAliasesOrStatus():
+		return "names Oracle row aliases or a trigger status, which have no trigger here"
 	default:
 		return ""
 	}

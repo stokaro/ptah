@@ -1855,6 +1855,15 @@ type Trigger struct {
 	// clause. Empty means the trigger declares none.
 	OldTable string `json:"old_table,omitempty"`
 	NewTable string `json:"new_table,omitempty"`
+	// OldAlias and NewAlias are the names the trigger's body and WHEN
+	// condition give the old and the new row, as Oracle's REFERENCING OLD AS o
+	// NEW AS n states them. Empty means the default name, OLD or NEW.
+	OldAlias string `json:"old_alias,omitempty"`
+	NewAlias string `json:"new_alias,omitempty"`
+	// Disabled reports a trigger the server holds disabled, which does not
+	// fire, as Oracle's USER_TRIGGERS.STATUS reports DISABLED. False is an
+	// enabled trigger, and every reader that reads no status reports it.
+	Disabled bool `json:"disabled,omitempty"`
 
 	// Definition is the statement that created the trigger, as the server
 	// stores it, on an engine that keeps one: SQLite's sqlite_schema.sql. A

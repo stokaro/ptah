@@ -423,12 +423,13 @@ const (
 	// CockroachDB have it (stokaro/ptah#1811).
 	CatalogDefaultPrivileges Capability = "catalog_default_privileges"
 
-	// CatalogTriggerDefinitions marks a catalog that has pg_get_triggerdef,
-	// the function that prints a trigger's CREATE TRIGGER statement. It is
-	// where the schema reader and the comparison probe read a trigger's WHEN
-	// condition, because pg_get_expr cannot print tgqual: the condition reads
-	// both OLD and NEW, and pg_get_expr answers `expression contains variables
-	// of more than one relation`.
+	// CatalogTriggerDefinitions marks a catalog the read takes a trigger's
+	// WHEN condition from. On the PostgreSQL wire that is pg_get_triggerdef,
+	// the function that prints a trigger's CREATE TRIGGER statement, because
+	// pg_get_expr cannot print tgqual: the condition reads both OLD and NEW,
+	// and pg_get_expr answers `expression contains variables of more than one
+	// relation`. On Oracle it is USER_TRIGGERS.WHEN_CLAUSE, which holds the
+	// condition as written.
 	//
 	// A missing function fails the whole statement, not the one column, so a
 	// reader that asks anyway reads no trigger and no schema at all. Without
@@ -2220,7 +2221,7 @@ var registry = map[Capability]spec{
 		doc: "the catalog exposes pg_depend",
 	},
 	CatalogTriggerDefinitions: {
-		doc: "the catalog has pg_get_triggerdef, which prints a trigger's WHEN condition",
+		doc: "the read takes a trigger's WHEN condition from the catalog: pg_get_triggerdef on the PostgreSQL wire, USER_TRIGGERS on Oracle",
 	},
 	RoleManagement: {
 		doc: "named roles plus GRANT/REVOKE of object privileges (PostgreSQL family, ClickHouse, YDB users and groups)",
@@ -5143,8 +5144,9 @@ func buildOracle23() Capabilities {
 		CatalogSchemaPrivileges:  true,
 		CatalogDependencies:      false,
 		CatalogDefaultPrivileges: false,
-		// pg_get_triggerdef is a PostgreSQL catalog function (stokaro/ptah#3707).
-		CatalogTriggerDefinitions: false,
+		// USER_TRIGGERS.WHEN_CLAUSE holds a trigger's condition as written,
+		// without its parentheses, on 21.3 and 23.26.4.
+		CatalogTriggerDefinitions: true,
 		// CREATE ROLE, DROP ROLE, GRANT and REVOKE are all rendered
 		// (stokaro/ptah#1935) and read back from DBA_ROLES and ALL_TAB_PRIVS
 		// (stokaro/ptah#1944), so the key says what it says everywhere else:

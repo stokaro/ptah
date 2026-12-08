@@ -189,6 +189,10 @@ func toTrigger(node *ast.CreateTriggerNode, sourcePlatform string) schemamodel.T
 		// folds it, because the catalog reports it folded.
 		OldTable:          normalizeSQLIdentifier(sourcePlatform, node.OldTable),
 		NewTable:          normalizeSQLIdentifier(sourcePlatform, node.NewTable),
+		// A row alias is a name the body spells, kept as written.
+		OldAlias:          node.OldAlias,
+		NewAlias:          node.NewAlias,
+		Disabled:          node.Disabled,
 		FunctionArguments: node.FunctionArguments(),
 		SQLMode:           node.SQLMode,
 	}

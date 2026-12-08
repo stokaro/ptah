@@ -731,6 +731,11 @@ var directives = []Directive{
 				"(REFERENCING OLD TABLE). PostgreSQL family.", valueString, false, false),
 			attr("new_table", "Transition table holding the rows after the change "+
 				"(REFERENCING NEW TABLE). PostgreSQL family.", valueString, false, false),
+			attr("old_alias", "Name the body and the WHEN condition give the old row "+
+				"(REFERENCING OLD AS name). Oracle.", valueString, false, false),
+			attr("new_alias", "Name the body and the WHEN condition give the new row "+
+				"(REFERENCING NEW AS name). Oracle.", valueString, false, false),
+			attr("disabled", "Creates the trigger disabled, so that it does not fire. Oracle.", valueBoolean, false, true),
 			attr("sql_mode", "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. "+
 				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
 			attr("body", "Trigger body SQL.", valueSQL, true, false),

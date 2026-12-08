@@ -344,6 +344,10 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			p.skipLine()
 			continue
 		}
+		if len(statements.Statements) > 0 && p.atPLSQLUnitTerminator(statements.Statements[len(statements.Statements)-1]) {
+			p.skipLine()
+			continue
+		}
 
 		start := p.current.Start
 		stmt, err := p.parseStatement()
@@ -1991,6 +1995,9 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 	if p.readsTransactSQLTriggers() {
 		return p.parseTransactSQLTrigger()
 	}
+	if p.readsPLSQLTriggers() {
+		return p.parsePLSQLTrigger(statementStart)
+	}
 
 	guarded, err := p.parseCreateTriggerIfNotExists()
 	if err != nil {
@@ -2308,7 +2315,7 @@ func (p *Parser) parseUpdateTriggerEvent() (string, error) {
 //
 // It reads the clause on a PostgreSQL-family read only. Oracle spells a
 // different clause the same way -- REFERENCING OLD AS o, row aliases rather
-// than tables -- and that one stays in the text the body reader keeps.
+// than tables -- which [Parser.parsePLSQLTrigger] reads.
 func (p *Parser) parseOptionalTriggerReferencing() (oldTable, newTable string, err error) {
 	if !p.current.MatchIdentifierValue("REFERENCING") || !p.readsPostgresTriggerClauses() {
 		return "", "", nil
@@ -2348,9 +2355,10 @@ func (p *Parser) parseOptionalTriggerReferencing() (oldTable, newTable string, e
 }
 
 // parseOptionalTriggerWhen reads a WHEN clause and returns its condition
-// without the parentheses, on a PostgreSQL-family read. SQLite and Oracle
-// write a WHEN of their own, SQLite's without parentheses, and it stays in the
-// text the body reader keeps, as it does on a read that names no dialect.
+// without the parentheses, on a PostgreSQL-family read. SQLite writes a WHEN
+// of its own, without parentheses, and it stays in the text the body reader
+// keeps, as it does on a read that names no dialect. Oracle's is read by
+// [Parser.parsePLSQLTrigger].
 func (p *Parser) parseOptionalTriggerWhen() (string, error) {
 	if !p.current.MatchIdentifierValue("WHEN") || !p.readsPostgresTriggerClauses() {
 		return "", nil
