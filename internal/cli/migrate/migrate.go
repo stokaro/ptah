@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/migrationnames"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/planstyle"
@@ -469,6 +470,10 @@ func newPlanSelection(runtime any, exclude []string, excludeSources atlasfilter.
 // on standard error, naming the source the selection records for it; include
 // selectors that select nothing are refused.
 //
+// Both sides name their objects as the file `migrations generate` writes
+// names them, through [migrationnames.Place], so the plan prints the
+// statements of that file.
+//
 // The desired schema is filtered before the read, because the scope is
 // resolved from what it declares: an excluded object does not bring its schema
 // into the read. The same order holds in [ptah.run/migration/generator.PlanMigration].
@@ -479,24 +484,28 @@ func readPlanStates(
 	requested, bookkeeping []string,
 	selection planSelection,
 ) (planStates, error) {
+	readCtx, desired, err := migrationnames.Place(cmd.Context(), conn.Info(), desired)
+	if err != nil {
+		return planStates{}, err
+	}
 	exclusion := selection.exclusion
 	// Native patterns count from the connection's schema on every URL; the
 	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
 	// that names no schema.
 	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect, NameFolding: conn.Info().NameFolding}
 	declared := desired
-	desired, _, err := exclusion.Desired(desired, naming)
+	desired, _, err = exclusion.Desired(desired, naming)
 	if err != nil {
 		// The selectors may come from the project file or PTAH_EXCLUDE as well
 		// as the flag, so the wrap names none of them, as `migrations
 		// generate` words the same failure.
 		return planStates{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
 	}
-	schemas, err := schemascope.ComparisonReadNames(cmd.Context(), conn.Info(), requested, conn, desired)
+	schemas, err := schemascope.ComparisonReadNames(readCtx, conn.Info(), requested, conn, desired)
 	if err != nil {
 		return planStates{}, fmt.Errorf("error reading database schema: %w", err)
 	}
-	current, err := dbschema.ReadSchemaWithSchemasContext(selection.inclusion.ReadContext(exclusion.ReadContext(cmd.Context())), conn, schemas)
+	current, err := dbschema.ReadSchemaWithSchemasContext(selection.inclusion.ReadContext(exclusion.ReadContext(readCtx)), conn, schemas)
 	if err != nil {
 		return planStates{}, fmt.Errorf("error reading database schema: %w", err)
 	}
@@ -504,7 +513,7 @@ func readPlanStates(
 	// A selector meets one spelling of a name the target reads as one on both
 	// sides, the spelling the read found; see [schemascope.Pairing].
 	if exclusion.Excludes() || selection.inclusion.Includes() {
-		declared, err = schemascope.Target{Info: conn.Info(), Names: conn}.Respell(cmd.Context(), declared, current)
+		declared, err = schemascope.Target{Info: conn.Info(), Names: conn}.Respell(readCtx, declared, current)
 		if err != nil {
 			return planStates{}, fmt.Errorf("apply the selection: %w", err)
 		}

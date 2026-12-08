@@ -54,7 +54,8 @@ shows.
 
 [Generated migration files](../../versioned/generate/#names-in-postgresql-migration-files)
 keep object names qualified even when the URL pins `search_path`, so a user
-object with a catalog object's name stays distinct from it.
+object with a catalog object's name stays distinct from it. `migrations plan`
+prints the names those files hold.
 
 Each name in `--schemas` is trimmed of white space unless it is written as a
 double-quoted field, so `--schemas '" a",b'` names the schemas ` a` and `b`.

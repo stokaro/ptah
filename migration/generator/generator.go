@@ -22,8 +22,8 @@ import (
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationnames"
 	"ptah.run/internal/portablegrants"
-	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -530,13 +530,12 @@ func readExcludedPlanStates(
 	opts GenerateMigrationOptions,
 ) (*schemamodel.Database, *catalog.Database, error) {
 	// Names in both directions must reach the compared object even when
-	// pg_catalog holds the same name. Placement and the read agree on the
-	// current schema; the rest of planning keeps the caller's context.
-	desired, err := placeMigrationNames(conn.Info(), desired)
+	// pg_catalog holds the same name. `migrations plan` places and reads them
+	// through the same call, so it prints what this plan writes.
+	ctx, desired, err := migrationnames.Place(ctx, conn.Info(), desired)
 	if err != nil {
-		return nil, nil, fmt.Errorf("place migration object names: %w", err)
+		return nil, nil, err
 	}
-	ctx = readscope.FullyQualified(ctx)
 	// Native patterns count from the connection's schema on every URL; the
 	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
 	// that names no schema.

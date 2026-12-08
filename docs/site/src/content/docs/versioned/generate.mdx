@@ -152,6 +152,8 @@ both directions, including the connection's current schema. A URL that pins
 `pg_catalog` before the selected schema. Explicit names keep a user table
 `public.pg_settings` or a user type `public.point` separate from the catalog's
 objects when creating, changing, granting privileges on, or dropping it.
+`ptah migrations plan` prints the same names, so the SQL it shows is the SQL
+of the up file `migrations generate` writes.
 
 Write a user type that shares a built-in name with its schema in the desired
 schema, such as `public.point` or `public.money`. A bare `point` or `money`
