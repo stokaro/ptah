@@ -73,11 +73,12 @@ jobs:
       # passes no Actions secrets to a pull request from a fork, nor to a
       # Dependabot pull request, whose branch is in this repository. So the
       # decision reads whether this run received the login, not where the
-      # branch lives. A pull request without it does not start the leg, and
-      # this step and the integration gate say why: a leg that started and
-      # skipped would read as a pass, and internal/testcontour refuses a
-      # skipped test. A push always starts the leg, so a missing login there
-      # fails it at its login step. Everywhere else the leg follows the
+      # branch lives. A fork or Dependabot pull request without it does not
+      # start the leg, and this step and the integration gate say why: a leg
+      # that started and skipped would read as a pass, and internal/testcontour
+      # refuses a skipped test. Any other run without the login starts the leg,
+      # which fails at its login step, so a lost secret is red on the first pull
+      # request rather than only on master. Everywhere else the leg follows the
       # contour's own decision.
       - name: Decide whether the Oracle 19c leg runs
         id: oracle19c
@@ -86,6 +87,7 @@ jobs:
           RUN_CONTOUR: ${{ steps.decide.outputs.code }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
           # Whether the login reached this run, never the login itself.
           HAS_LOGIN: ${{ secrets.ORACLE_REGISTRY_USER != '' && secrets.ORACLE_REGISTRY_TOKEN != '' }}
         run: |
@@ -98,8 +100,11 @@ jobs:
             run=false reason="the diff cannot affect the contour"
           elif [ "$HEAD_REPO" != "$BASE_REPO" ]; then
             run=false reason="the pull request comes from the fork $HEAD_REPO, which receives no secrets, so the leg cannot log in to the Oracle Container Registry"
+          elif [ "$HAS_LOGIN" != true ] && [ "$ACTOR" = 'dependabot[bot]' ]; then
+            run=false reason="a Dependabot pull request receives no ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, so the leg cannot log in to the Oracle Container Registry"
           elif [ "$HAS_LOGIN" != true ]; then
-            run=false reason="this run received no ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets, as a Dependabot pull request does not, so the leg cannot log in to the Oracle Container Registry"
+            run=true reason="the diff can affect the contour and the pull request comes from a branch of this repository, but this run received no Oracle Container Registry login, so the leg fails at its login step"
+            echo "::error::the ORACLE_REGISTRY_USER and ORACLE_REGISTRY_TOKEN secrets are empty in a pull request from a branch of this repository, so the Oracle 19c leg cannot log in"
           else
             run=true reason="the diff can affect the contour, the pull request comes from a branch of this repository, and the run received the registry login"
           fi
