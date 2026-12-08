@@ -148,8 +148,8 @@ func TestSchemaApplyPlanReadsADomainFromItsStatementsE2E(t *testing.T) {
 // TestSchemaApplyRefusesADomainOutsideTheSchemaE2E declares a column of a
 // domain in a schema the declared schema does not hold, over a row the base
 // type keeps. The apply reads the database's schema public, so neither side
-// declares the domain's base type, and the apply refuses the conversion unread
-// and says why; the value and the type stay.
+// declares the domain's base type, and the apply counts every value that is
+// not NULL and refuses; the value and the type stay.
 func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 	for _, engine := range domainServers {
 		t.Run(engine.name, func(t *testing.T) {
@@ -162,9 +162,9 @@ func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 				"--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-			c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "public.prices" from numeric(8,3) to billing.amount. `+
-				`One of the two types holds numbers or times, and the other has no rule of Ptah's or is a domain whose base `+
-				`type neither the database nor the declared schema holds`)
+			c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
+			c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "public.prices" from numeric(8,3) to billing.amount, `+
+				`where 1 row holds a value that Ptah cannot tell the new type keeps`)
 			c.Assert(read(c, target, domainRead), qt.Equals, "1234.500|numeric")
 		})
 	}
@@ -175,7 +175,8 @@ func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 // is over numeric(8,1) and billing.amt over numeric(12,3), and reads billing
 // alone. The session's search path is public, so the server converts into
 // public.amt and would store 1234.567 as 1234.6; the read never saw public, so
-// the apply refuses the conversion unread, and the value and the type stay.
+// the apply counts every value that is not NULL and refuses, and the value and
+// the type stay.
 func TestSchemaApplyRefusesADomainTheSearchPathFindsElsewhereE2E(t *testing.T) {
 	for _, engine := range domainServers {
 		t.Run(engine.name, func(t *testing.T) {
@@ -189,7 +190,7 @@ func TestSchemaApplyRefusesADomainTheSearchPathFindsElsewhereE2E(t *testing.T) {
 				"--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-			c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+			c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
 			c.Assert(applied.Stderr, qt.Contains, `from numeric(10,3) to amt`)
 			c.Assert(read(c, target, "SELECT amount::text || '|' || pg_typeof(amount)::text FROM billing.prices"), qt.Equals,
 				"1234.567|numeric")
@@ -201,7 +202,8 @@ func TestSchemaApplyRefusesADomainTheSearchPathFindsElsewhereE2E(t *testing.T) {
 // CockroachDB domain over numeric(8,1), over a row that fits. Measured on 26.4,
 // CockroachDB takes CREATE DOMAIN and rounds 1234.567 to 1234.6 under the
 // domain, but Ptah reads no CockroachDB domain's base type, so the apply
-// refuses the conversion unread and the column keeps its type.
+// counts every value that is not NULL and refuses, and the column keeps its
+// type.
 func TestSchemaApplyRefusesADomainUnreadCockroachDBE2E(t *testing.T) {
 	c := qt.New(t)
 	cockroach := server{engine: dbtarget.CockroachDB, create: `CREATE DATABASE "%[1]s"`, drop: []string{`DROP DATABASE IF EXISTS "%[1]s" CASCADE`}}
@@ -212,6 +214,6 @@ func TestSchemaApplyRefusesADomainUnreadCockroachDBE2E(t *testing.T) {
 	applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-	c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+	c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
 	c.Assert(read(c, target, "SELECT amount::text FROM prices"), qt.Equals, "1234.500")
 }

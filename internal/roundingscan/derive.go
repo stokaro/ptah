@@ -68,12 +68,12 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // It returns an error, and no changes, for a statement whose statement
 // boundaries the dialect's reader cannot find, for an ALTER TABLE that
 // converts a type in a form this build cannot read, for a table name it cannot
-// place, for a
-// converted column the database does not hold and no earlier statement
-// creates, and for a conversion from or to a type this build reads no values
-// of, where either type holds digits ([typechange.Engine.Reads]), a domain
-// whose base type neither the database nor the statements declare among them:
-// what such a statement converts, or which values it holds, cannot be told.
+// place, and for a converted column the database does not hold and no earlier
+// statement creates: what such a statement converts cannot be told. A
+// conversion from or to a type this build reads no values of, where either
+// type holds digits ([typechange.Engine.Reads]), or a domain whose base type
+// neither the database nor the statements declare among them, is listed as
+// [Change.Unread], whose check counts every non-NULL value.
 func FromStatements(dialect string, statements []string, held HeldColumn, domains typechange.Domains) ([]Change, error) {
 	described, found := platform.Lookup(dialect)
 	if !found || !states(described.Rounding) {
@@ -181,7 +181,7 @@ func (d *derivation) create(key string, how creation) {
 }
 
 // convert lists the change conversion makes to each column it can mean that
-// would change a value the column holds.
+// would change a value the column holds, or that this build cannot read.
 func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 	column, named := statementName(d.dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: conversion.Column})
 	ref, placed := writtenTable(d.dialect, conversion.Table)
@@ -210,20 +210,12 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		}
 		d.converted[match] = declared
 		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
-		if reason := typechange.UnreadReason(heldType, declared); unread && reason != "" {
-			return fmt.Errorf("converts column %s of table %s from %s to %s, and %s, so it cannot tell whether "+
-				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared, reason)
-		}
-		if unread {
-			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
-				"or a domain whose base type neither the database nor the plan declares, so it cannot tell whether "+
-				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared)
-		}
-		if !loses {
+		if !loses && !unread {
 			continue
 		}
 		d.changes = append(d.changes, Change{
 			Table: match.Table, Column: match.Column, HeldType: heldType, DeclaredType: declared, Temporal: loss.Temporal,
+			Unread: unread,
 		})
 	}
 	return nil

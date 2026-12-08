@@ -216,12 +216,11 @@ func TestPlanGeneratedMigrationSpecs_AllowedRollbackRoundingWritesANote(t *testi
 	c.Assert(spec.DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE`)
 }
 
-// TestPlanGeneratedMigrationSpecs_UnreadRollbackRefusesTheMigration is a widening
-// whose rollback this build cannot read the values of, as on a provider's engine,
-// which has no descriptor to write the check from. The down file would narrow the
-// column back without a check, so the migration is refused, naming the down file
-// and the request for a note in place of the check.
-func TestPlanGeneratedMigrationSpecs_UnreadRollbackRefusesTheMigration(t *testing.T) {
+// TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue is a widening
+// whose rollback this build cannot read the values of. No comparison of a
+// converted value says whether one survives, so the down file carries a check
+// that refuses the migration while the column holds a non-NULL value.
+func TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue(t *testing.T) {
 	c := qt.New(t)
 	desired, current, diff := unreadWideningDiff(c)
 
@@ -230,10 +229,12 @@ func TestPlanGeneratedMigrationSpecs_UnreadRollbackRefusesTheMigration(t *testin
 		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, atlasmigrate.Qualifier{},
 	)
 
-	c.Assert(err, qt.ErrorMatches, `the down file: read the values of column "amount" of table "prices": `+
-		`numeric\(8,3\) under numeric\(8,1\) is a conversion whose values this build cannot read; ask for the change `+
-		`with --allow-value-rounding to write the file with a note that no check reads the rows`)
-	c.Assert(specs, qt.HasLen, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(specs, qt.HasLen, 1)
+	c.Assert(specs[0].DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), `+
+		`which converts from or to a type Ptah reads no values of; the check refuses the migration while the column holds a non-NULL value`)
+	c.Assert(specs[0].DownSQL, qt.Contains, `-- +ptah check kind=rounded-values name="prices.amount" `+
+		`assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE ""amount"" IS NOT NULL) THEN 0 ELSE 1 END"`)
 }
 
 // TestPlanGeneratedMigrationSpecs_AllowedUnreadRollbackWritesANote is the same

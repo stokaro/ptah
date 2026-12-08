@@ -23,9 +23,9 @@ var mysqlFamily = []struct {
 // TestSchemaApplyRefusesAFloatOfDigitsE2E converts a decimal of three digits
 // after the point to DOUBLE(10,2), FLOAT(10,2) and REAL(10,2), which round a
 // value to two digits on every write. No CAST reads such a type, so the apply
-// refuses each conversion unread, and 12.345 stays. Read as a lower scale, the
-// condition cast the value to DOUBLE, which keeps 12.345, and the server stored
-// 12.35 with exit 0.
+// counts every value that is not NULL and refuses, and 12.345 stays. Read as a
+// lower scale, the condition casts the value to DOUBLE, which keeps 12.345,
+// and the server stores 12.35 with exit 0.
 func TestSchemaApplyRefusesAFloatOfDigitsE2E(t *testing.T) {
 	for _, engine := range mysqlFamily {
 		t.Run(engine.name, func(t *testing.T) {
@@ -37,7 +37,7 @@ func TestSchemaApplyRefusesAFloatOfDigitsE2E(t *testing.T) {
 			applied := ptah(c, "schema", "apply", "--db-url", target, "--schema-file", schemaFile(c, desired), "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
-			c.Assert(applied.Stderr, qt.Contains, "refusing a type change from or to a type Ptah reads no values of")
+			c.Assert(applied.Stderr, qt.Contains, unreadRefusal)
 			c.Assert(applied.Stderr, qt.Contains, `column "a" of table "prices" from decimal(10,3) to DOUBLE(10,2) `+
 				`(MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them)`)
 			c.Assert(applied.Stderr, qt.Contains, `column "b" of table "prices" from decimal(10,3) to FLOAT(10,2)`)

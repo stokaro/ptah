@@ -81,6 +81,11 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> CAST({column} AS {type})" for a round trip has no {held}`,
 		},
 		{
+			name:     "a time under a number with no held type",
+			rounding: descriptor.Rounding{TimeAndNumber: "{column} <> CAST({column} AS {type})"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> CAST({column} AS {type})" for a conversion between a time and a number has no {held}`,
+		},
+		{
 			name:     "an array condition with no column",
 			rounding: descriptor.Rounding{RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})", Arrays: "true"},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "true" for an array has no {column}`,

@@ -283,6 +283,18 @@ var roundTrips = []struct {
 	{"ClickHouse an array of maps", "clickhouse",
 		roundingscan.Change{HeldType: "Array(Map(String, Decimal(8, 3)))", DeclaredType: "Array(Map(String, Decimal(8, 1)))"},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Array(Map(String, Decimal(8, 1)))) AS Array(Map(String, Decimal(8, 3))))"},
+	{"MySQL a DATETIME under DOUBLE, read back without NULL", "mysql",
+		roundingscan.Change{HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS DOUBLE) AS DATETIME(6)))"},
+	{"MySQL a TIME under FLOAT, read back in its digits", "mysql",
+		roundingscan.Change{HeldType: "time(6)", DeclaredType: "FLOAT", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS FLOAT) AS TIME(6)))"},
+	{"MariaDB a DATETIME under BIGINT", "mariadb",
+		roundingscan.Change{HeldType: "datetime", DeclaredType: "bigint", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS SIGNED) AS DATETIME))"},
+	{"ClickHouse a DateTime under Float32", "clickhouse",
+		roundingscan.Change{HeldType: "DateTime", DeclaredType: "Float32", Temporal: true},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Float32) AS DateTime)"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the
@@ -435,6 +447,13 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"SQL Server an integer under real", "sqlserver", roundingscan.Change{Table: "prices", Column: "whole", HeldType: "INT", DeclaredType: "REAL"}},
 		{"ClickHouse the values of a map", "clickhouse", roundingscan.Change{Table: "prices", Column: "amounts", HeldType: "Map(String, Decimal(8, 3))", DeclaredType: "Map(String, Decimal(8, 1))"}},
 		{"ClickHouse an element of a tuple", "clickhouse", roundingscan.Change{Table: "prices", Column: "pair", HeldType: "Tuple(Decimal(8, 3), String)", DeclaredType: "Tuple(Decimal(8, 1), String)"}},
+		{"MySQL a time under a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true}},
+		{"ClickHouse a time under a number", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime", DeclaredType: "Float32", Temporal: true}},
+		{"MySQL a number under a time", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "double", DeclaredType: "DATETIME", Temporal: true}},
+		{"SQL Server a number under datetime", "sqlserver", roundingscan.Change{Table: "prices", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true}},
+		{"MySQL text under a number, unread", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT", Unread: true}},
+		{"Oracle a record of no change, unread", "oracle", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "NUMBER(8,3)", DeclaredType: "NUMBER(8,3)", Unread: true}},
+		{"PostgreSQL a domain named with its schema, unread", "postgres", roundingscan.Change{Table: "public.prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "billing.amount", Unread: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -488,6 +507,21 @@ func TestCheck_FailurePath(t *testing.T) {
 				`of such a change on it`},
 		{"a ClickHouse variant", "clickhouse", roundingscan.Change{Table: "prices", Column: "either", HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"},
 			`dialect "clickhouse" reads no value of such a change`},
+		{"a time under a number on an engine that refuses one", "postgres", roundingscan.Change{Table: "prices", Column: "at", HeldType: "timestamp(6)", DeclaredType: "double precision", Temporal: true},
+			`timestamp\(6\) under double precision is not a change that alters a stored value without an error`},
+		{"a time under a number called a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE"},
+			`datetime\(6\) under DOUBLE converts a temporal type, and the record says a number`},
+		{"a number under a time on an engine that refuses one", "postgres", roundingscan.Change{Table: "prices", Column: "at", HeldType: "bigint", DeclaredType: "timestamp(6)", Temporal: true},
+			`bigint under timestamp\(6\) is not a change that alters a stored value without an error`},
+		{"a number under datetime2 on SQL Server", "sqlserver", roundingscan.Change{Table: "prices", Column: "at", HeldType: "float", DeclaredType: "datetime2(7)", Temporal: true},
+			`float under datetime2\(7\) is not a change that alters a stored value without an error`},
+		{"an unread record whose type breaks the line", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT\nDROP TABLE prices", Unread: true},
+			`the declared type is not a type spelling: "FLOAT\\nDROP TABLE prices"`},
+		{"an unread record of no held type", "mysql", roundingscan.Change{Table: "prices", Column: "amount", HeldType: " ", DeclaredType: "FLOAT", Unread: true},
+			`the held type is not a type spelling: ""`},
+		{"an unread record on a dialect nobody registered", "nosuchdialect", roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT", Unread: true},
+			`dialect "nosuchdialect" has no descriptor, and its provider states no rounding conditions, so this build reads no value ` +
+				`of such a change on it`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -675,6 +709,22 @@ func TestAssertion_HappyPath(t *testing.T) {
 		{"MySQL a backslash is a character", "mysql",
 			roundingscan.Change{Table: "prices", Column: `a\b`, HeldType: "decimal(8,3)", DeclaredType: "INT"},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `prices` WHERE `a\\b` <> CAST(`a\\b` AS SIGNED)) THEN 0 ELSE 1 END"},
+		{"MySQL text under a number counts every value", "mysql",
+			roundingscan.Change{Table: "prices", Column: "amount", HeldType: "varchar(40)", DeclaredType: "FLOAT", Unread: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `prices` WHERE `amount` IS NOT NULL) THEN 0 ELSE 1 END"},
+		{"SQL Server text under a number counts every value", "sqlserver",
+			roundingscan.Change{Table: "dbo.prices", Column: "amount", HeldType: "nvarchar(40)", DeclaredType: "real", Unread: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[prices] WHERE [amount] IS NOT NULL) THEN 0 ELSE 1 END"},
+		{"MySQL a number under a time, read null-safe", "mysql",
+			roundingscan.Change{Table: "prices", Column: "at", HeldType: "double", DeclaredType: "DATETIME", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `prices` WHERE NOT (`at` <=> CAST(CAST(`at` AS DATETIME) AS DOUBLE))) THEN 0 ELSE 1 END"},
+		{"ClickHouse a number under a time", "clickhouse",
+			roundingscan.Change{Table: "events", Column: "at", HeldType: "Float64", DeclaredType: "DateTime", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `events` WHERE `at` != CAST(CAST(assumeNotNull(`at`) AS DateTime) AS Float64)) THEN 0 ELSE 1 END"},
+		{"SQL Server a number under datetime", "sqlserver",
+			roundingscan.Change{Table: "dbo.events", Column: "at", HeldType: "float", DeclaredType: "datetime", Temporal: true},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[events] WHERE CAST([at] AS float) <> CAST(CAST([at] AS datetime) AS float)) " +
+				"THEN 0 ELSE 1 END"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

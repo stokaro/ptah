@@ -181,7 +181,7 @@ func TestUnreadReason_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, test.want)
+			c.Assert(typechange.Engine{}.UnreadReason(test.held, test.declared), qt.Equals, test.want)
 		})
 	}
 }
@@ -200,7 +200,7 @@ func TestUnreadReason_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, "")
+			c.Assert(typechange.Engine{}.UnreadReason(test.held, test.declared), qt.Equals, "")
 		})
 	}
 }

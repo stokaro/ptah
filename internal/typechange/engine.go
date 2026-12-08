@@ -20,6 +20,19 @@ type Engine struct {
 	// stores every number other than 0 under it as 1
 	// ([descriptor.Comparison.BitStoresBoolean]).
 	BitStoresBoolean bool
+	// ConvertsTimeToNumber reports an engine whose ALTER converts a temporal or
+	// interval column to a number in place
+	// ([descriptor.Comparison.ConvertsTimeToNumber]). An engine no descriptor
+	// describes is read by the kind of number instead ([Engine.Undescribed]).
+	ConvertsTimeToNumber bool
+	// ConvertsNumberToTime reports an engine whose ALTER converts a number
+	// column to a temporal type in place, to the types NumberTimeTypes names
+	// or to any where it names none
+	// ([descriptor.Comparison.ConvertsNumberToTime]).
+	ConvertsNumberToTime bool
+	// NumberTimeTypes are the temporal type names a number converts to
+	// ([descriptor.Comparison.NumberTimeTypes]).
+	NumberTimeTypes []string
 	// Undescribed reports an engine no dialect descriptor describes, such as an
 	// executable provider's. Nothing states what its bare types hold, so a bare
 	// decimal a column holds is read as one that may hold any fraction, and a
@@ -37,13 +50,16 @@ type Engine struct {
 }
 
 // EngineOf is the engine a dialect descriptor's comparison states: the digits of a
-// temporal type that declares none, what every other bare type holds, and whether a
-// bare BIT holds a boolean. The comparison and a plan file's rounding records read a
-// transition through it, so the two cannot answer one transition differently.
+// temporal type that declares none, what every other bare type holds, whether a
+// bare BIT holds a boolean, and whether an ALTER converts a time to a number
+// or a number to a time. The comparison and a plan file's rounding records
+// read a transition through it, so the two cannot answer one transition
+// differently.
 func EngineOf(comparison descriptor.Comparison) Engine {
 	return Engine{
 		TimeDigits: comparison.TimePrecision.Default, Bare: comparison.BareTypes,
-		BitStoresBoolean: comparison.BitStoresBoolean,
+		BitStoresBoolean: comparison.BitStoresBoolean, ConvertsTimeToNumber: comparison.ConvertsTimeToNumber,
+		ConvertsNumberToTime: comparison.ConvertsNumberToTime, NumberTimeTypes: strings.Fields(comparison.NumberTimeTypes),
 	}
 }
 
