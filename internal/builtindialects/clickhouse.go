@@ -235,6 +235,10 @@ func clickHouse() descriptor.Dialect {
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
 			NullableTypes: true,
+			// Measured on 26.11, MODIFY COLUMN stores a DateTime of
+			// 2024-01-01 10:00:01 as 1704103200 under Float32, and RoundTrip
+			// reads it back as 10:00:00.
+			ConvertsTimeToNumber: true,
 			// A key does not make a column NOT NULL by itself. Measured on
 			// 26.3, a sorting key accepts a Nullable column inside an
 			// expression whose result is not Nullable, such as

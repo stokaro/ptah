@@ -46,6 +46,14 @@ type Rounding struct {
 	// with it too, element by element. Such as `{column} <> CAST(CAST({column}
 	// AS {type}) AS {held})`.
 	RoundTrip string `json:"round_trip,omitempty"`
+	// TimeAsNumber is the condition for a temporal or interval type under a
+	// number, on an engine that converts one ([Comparison.ConvertsTimeToNumber]),
+	// where RoundTrip cannot read such a change: it has the placeholders
+	// RoundTrip has. Empty reads the change with RoundTrip. MySQL states one
+	// because its CAST of a number to a DATETIME it cannot form is NULL, which
+	// `<>` leaves uncounted: `NOT ({column} <=> CAST(CAST({column} AS {type}) AS
+	// {held}))`.
+	TimeAsNumber string `json:"time_as_number,omitempty"`
 	// Arrays is the condition that an array value holds an element that is
 	// not NULL, such as `cardinality(array_remove({column}, NULL)) > 0`, on an
 	// engine whose array columns a plan reads. A change of an array whose
@@ -180,6 +188,7 @@ func (r Rounding) problem() error {
 		{"a decimal", r.Decimal, []string{RoundingColumn, RoundingType}},
 		{"a temporal type", r.Temporal, []string{RoundingColumn, RoundingType}},
 		{"a round trip", r.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
+		{"a time under a number", r.TimeAsNumber, []string{RoundingColumn, RoundingType, RoundingHeld}},
 		{"an array", r.Arrays, []string{RoundingColumn}},
 	}
 	for _, stated := range conditions {

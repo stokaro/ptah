@@ -473,6 +473,15 @@ wraps it: `300` under `Int8` reads `44`, and `-5` under `UInt64` reads
 `18446744073709551611`. SQL Server stores every number other than `0` under `bit` as
 `1`. The other engines refuse an integer out of range with an error.
 
+A time or an interval declared as a number is stored as a number of the engine's own
+reckoning, and what the number has no room for is rounded or cut. MySQL and MariaDB
+store the digits of the date and time, so `2024-01-01 10:00:01.123456` under `DOUBLE`
+reads `20240101100001.125`; ClickHouse stores the seconds since 1970, so
+`2024-01-01 10:00:01` under `Float32` reads `1704103168`, 33 seconds early. YDB
+rounds a `Datetime` under `Float` the same way. Whether a value survives depends on
+the value, so the rows are read as for a float. PostgreSQL and SQL Server refuse
+such a change themselves, and Oracle refuses it while a row exists.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
@@ -526,6 +535,12 @@ user's, while `"numeric"` and `"float8"` are PostgreSQL's types. MySQL's `FLOAT(
 `DOUBLE(M,D)` and `REAL(M,D)` round a value on every write, and no `CAST` reads them,
 so a conversion to one is refused too, unless it keeps every value. Declare a type Ptah
 reads, or ask for the change with `--allow-value-rounding`.
+
+Text or bytes declared as a number or a time is refused the same way, on an empty
+table too: the server parses each value, and `'0.1234567891'` reads `0.123457` under
+MySQL's `FLOAT` and `0.12345679` under ClickHouse's `Float32`, while no type of the
+column says how many digits the text holds. Ask for the change with
+`--allow-value-rounding` to have the server parse the values.
 
 A domain whose base type neither the database nor the declared schema holds, such as
 one in a schema the apply does not read, is refused the same way. So is a domain named

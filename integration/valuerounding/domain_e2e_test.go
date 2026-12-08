@@ -163,8 +163,8 @@ func TestSchemaApplyRefusesADomainOutsideTheSchemaE2E(t *testing.T) {
 
 			c.Assert(applied.ExitCode, qt.Equals, 2, outcome(applied))
 			c.Assert(applied.Stderr, qt.Contains, `column "amount" of table "public.prices" from numeric(8,3) to billing.amount. `+
-				`One of the two types holds numbers or times, and the other has no rule of Ptah's or is a domain whose base `+
-				`type neither the database nor the declared schema holds`)
+				`One of the two types holds numbers or times, and the other has no rule of Ptah's, is text the server `+
+				`parses, or is a domain whose base type neither the database nor the declared schema holds`)
 			c.Assert(read(c, target, domainRead), qt.Equals, "1234.500|numeric")
 		})
 	}

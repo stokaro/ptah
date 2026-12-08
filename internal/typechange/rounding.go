@@ -117,6 +117,13 @@ const (
 	// LossDate is a timestamp, a datetime or a date under a time of day, which
 	// removes the date from every value.
 	LossDate
+	// LossTimeAsNumber is a temporal or interval type under a number. The
+	// server stores each value as a number of its own reckoning, such as
+	// seconds since an epoch, days, or the digits of the date and time, and
+	// rounds or cuts what the number has no room for, so whether a value
+	// changes depends on the value, the engine and the number
+	// ([Engine.Loses]).
+	LossTimeAsNumber
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -144,8 +151,9 @@ type Loss struct {
 // it holds without an error, as this engine reads the two types, and what it
 // takes from the value: digits after the point ([Engine.Rounds]), significant
 // digits, the time of day, the date, a time zone or offset ([DropsTimeZone]),
-// the digits a fixed scale has no room for under a floating-point type, or a
-// value outside the range of the new type ([LossRange]). A change
+// the digits a fixed scale has no room for under a floating-point type, a
+// value outside the range of the new type ([LossRange]), or what a number has
+// no room for of a time it holds ([LossTimeAsNumber]). A change
 // that removes a zone is that kind whatever else it removes, so a timestamptz
 // under a date is a removed zone. An array is read by its elements, where both
 // types are arrays to the same depth: Array(Array(Decimal(8, 3))) under
@@ -283,6 +291,8 @@ const (
 	unpairedTuples = "the server converts Tuples whose element names do not match by a rule Ptah does not read"
 	signedUInt256  = "a negative value stored under UInt256 reads back as itself, so no condition can count it"
 	declaredDigits = "MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) round a value on every write, and no CAST reads them"
+	parsedText     = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
+		"does not keep, which no type of the column states"
 	noUnreadReason = ""
 )
 
@@ -294,15 +304,19 @@ func convertsUnread(oldType, newType string) bool {
 
 // UnreadReason names why [Engine.Conversion] answers a conversion from held to
 // declared unread, where the reason is the shape of the two types: ClickHouse
-// Tuples whose elements do not pair, a signed integer under UInt256, or a MySQL
-// float of digits declared. It is empty for any other conversion, such as one
-// from or to a type the dialect does not know.
-func UnreadReason(held, declared string) string {
+// Tuples whose elements do not pair, a signed integer under UInt256, a MySQL
+// float of digits declared, or text or bytes under a type that holds numbers
+// or times. It is empty for any other conversion, such as one from or to a
+// type the dialect does not know.
+func (e Engine) UnreadReason(held, declared string) string {
 	if reason := unreadShape(held, declared); reason != noUnreadReason {
 		return reason
 	}
 	if _, digits := digitFloatOf(declared); digits && !digitFloatHolds(held, declared) {
 		return declaredDigits
+	}
+	if e.parsesText(held, declared) {
+		return parsedText
 	}
 	return noUnreadReason
 }
@@ -370,6 +384,9 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if dropsDate(oldType, newType) {
 		return Loss{Temporal: true, Kind: LossDate}, true
 	}
+	if e.timeAsNumber(oldType, newType) {
+		return Loss{Temporal: true, Kind: LossTimeAsNumber}, true
+	}
 	if e.outOfRange(oldType, newType) {
 		return Loss{Kind: LossRange}, true
 	}
@@ -420,6 +437,40 @@ func dropsDate(oldType, newType string) bool {
 	updated, newOK := parseTemporal(newType)
 	return oldOK && newOK && !old.array && !updated.array &&
 		(old.family == familyDateTime || old.family == familyDate) && updated.family == familyTime
+}
+
+// timeAsNumber reports a temporal or interval type under a number whose size
+// the spelling or the engine states, on an engine that converts one in place
+// ([Engine.ConvertsTimeToNumber]) or that no descriptor describes, where
+// nothing says it refuses. Each engine that converts one stores a
+// number of its own reckoning and rounds or cuts it without an error, so only
+// the value says whether it survives. Measured on YDB 26.2.1.14, a Datetime
+// of 2024-01-01 10:00:01 reads 1704103200 as a Float. Measured on MySQL 26.10
+// and MariaDB 12.3, MODIFY stores a DATETIME(6) of 2024-01-01 10:00:01.123456
+// as 20240101100001.125 under DOUBLE and 20240101100001 under BIGINT, and a
+// DATE of 2024-01-01 as 20240100 under FLOAT. Measured on ClickHouse 26.11,
+// MODIFY COLUMN stores a DateTime of 2024-01-01 10:00:01 as 1704103200 under
+// Float32, and CAST reads a DateTime64(6) as whole seconds under Int64. The
+// same server keeps a DateTime under Float64 and a Date under Float32, which
+// the rows show. PostgreSQL 19 and SQL Server 2025 convert no time to a
+// number in place, and refuse the ALTER.
+func (e Engine) timeAsNumber(oldType, newType string) bool {
+	if !e.ConvertsTimeToNumber && !e.Undescribed {
+		return false
+	}
+	old, ok := parseTemporal(oldType)
+	if !ok || old.array {
+		return false
+	}
+	if _, temporal := parseTemporal(newType); temporal {
+		return false
+	}
+	raw, isArray := unwrappedType(newType)
+	if isArray {
+		return false
+	}
+	_, number := numericOf(raw, parseSpec(raw), &e)
+	return number
 }
 
 // outOfRange reports an integer under a fixed-width integer that does not

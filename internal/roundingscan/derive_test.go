@@ -107,6 +107,13 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
 		},
 		{
+			name:       "MySQL a time under a number",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `at` double NULL"},
+			held:       map[string]string{"prices.at": "datetime(6)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "double", Temporal: true}},
+		},
+		{
 			name:       "MySQL CHANGE COLUMN reads the values of the old column",
 			dialect:    "mysql",
 			statements: []string{"ALTER TABLE `prices` CHANGE COLUMN `amount` `net` decimal(8,1) NOT NULL"},
@@ -595,6 +602,12 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 			`statement 1 of the plan converts column amount of table prices from Decimal\(8, 3\) to Dynamic, a type this build reads no values of, .*`},
 		{"a SQL Server type this build does not know", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount sql_variant", "decimal(8,3)",
 			`statement 1 of the plan converts column amount of table prices from decimal\(8,3\) to sql_variant, .*`},
+		{"MySQL text under a float", "mysql", "ALTER TABLE prices MODIFY COLUMN amount float NULL", "varchar(40)",
+			`statement 1 of the plan converts column amount of table prices from varchar\(40\) to float, and the server parses ` +
+				`text into a number or a time and rounds or cuts the digits the new type does not keep, which no type of the ` +
+				`column states, so it cannot tell whether the conversion rounds stored values`},
+		{"PostgreSQL text under a timestamp", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(0) USING amount::timestamp(0)", "text",
+			`statement 1 of the plan converts column amount of table prices from text to timestamp\(0\), and the server parses text .*`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

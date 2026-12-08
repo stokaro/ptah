@@ -177,7 +177,8 @@ var readingRules = descriptor.Rounding{
 
 // TestProviderRulesReadings_HappyPath holds a record to the readings its
 // provider declares: Double under Float keeps fewer significant digits, and
-// Timestamp under Datetime drops the fraction of a second. The check a
+// Timestamp under Datetime drops the fraction of a second, and Datetime under
+// Float converts a time to a number, read with the round trip. The check a
 // migration file carries converts with the engine's own types, never with a
 // reading, and names the loss the reading shows.
 func TestProviderRulesReadings_HappyPath(t *testing.T) {
@@ -196,6 +197,10 @@ func TestProviderRulesReadings_HappyPath(t *testing.T) {
 			want: `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE CAST("at" AS Datetime) <> CAST(CAST("at" AS Datetime) AS Datetime)) ` +
 				`THEN 0 ELSE 1 END`,
 			wantLoss: "keeps fewer digits after the point"},
+		{name: "a datetime under a 32-bit float, read with the round trip",
+			change:   roundingscan.Change{Table: "events", Column: "at", HeldType: "Datetime", DeclaredType: "Float", Temporal: true},
+			want:     `SELECT CASE WHEN EXISTS (SELECT 1 FROM "events" WHERE "at" <> CAST(CAST("at" AS Float) AS Datetime)) THEN 0 ELSE 1 END`,
+			wantLoss: "converts a time to a number"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

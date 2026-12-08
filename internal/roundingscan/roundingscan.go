@@ -473,7 +473,9 @@ func countsEveryValue(loss typechange.Loss) bool {
 // date counts every non-NULL value, on an engine that reads temporal values at
 // all. A change inside a composite is read through the round trip where rules
 // list the composite ([descriptor.Rounding.Composites]), and not at all where
-// they do not.
+// they do not. A time under a number is read with the condition rules state for
+// one ([descriptor.Rounding.TimeAsNumber]), and through the round trip where
+// they state none.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
 	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
@@ -484,8 +486,10 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
+	case loss.Kind == typechange.LossTimeAsNumber && rules.TimeAsNumber != "":
+		return rules.TimeAsNumber
 	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
-		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange:
+		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange, loss.Kind == typechange.LossTimeAsNumber:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -714,7 +718,7 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	if _, found := roundingrules.Of(dialect); !found {
 		return Unread(dialect, changes, request)
 	}
-	if err := unreadConversions(changes, request); err != nil {
+	if err := unreadConversions(dialect, changes, request); err != nil {
 		return err
 	}
 	for _, change := range changes {
@@ -853,7 +857,8 @@ func Unread(dialect string, changes []Change, request string) error {
 // unreadConversions refuses the changes marked [Change.Unread] with a
 // [*planrefusal.RoundedValuesError] naming each, and returns nil where none is.
 // No condition reads such a conversion's values, so no row is read.
-func unreadConversions(changes []Change, request string) error {
+func unreadConversions(dialect string, changes []Change, request string) error {
+	engine := engineOf(dialect)
 	var refused []planrefusal.RoundedValue
 	var described []string
 	for _, change := range changes {
@@ -865,7 +870,7 @@ func unreadConversions(changes []Change, request string) error {
 			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
 		})
 		line := fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType)
-		if reason := typechange.UnreadReason(change.HeldType, change.DeclaredType); reason != "" {
+		if reason := engine.UnreadReason(change.HeldType, change.DeclaredType); reason != "" {
 			line += " (" + reason + ")"
 		}
 		described = append(described, line)
@@ -879,9 +884,9 @@ func unreadConversions(changes []Change, request string) error {
 	}
 	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
 		"refusing a type change from or to a type Ptah reads no values of: %s. One of the two types holds "+
-			"numbers or times, and the other has no rule of Ptah's or is a domain whose base type neither the "+
-			"database nor the declared schema holds, so Ptah cannot tell whether a row holds a value the server "+
-			"would round or cut without an error. %s", strings.Join(described, "; "), how)}
+			"numbers or times, and the other has no rule of Ptah's, is text the server parses, or is a domain whose "+
+			"base type neither the database nor the declared schema holds, so Ptah cannot tell whether a row holds "+
+			"a value the server would round or cut without an error. %s", strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.
@@ -1143,6 +1148,13 @@ func WordingOf(dialect string, change Change) Wording {
 			Loss: "removes the date", Values: "whose date the new type removes",
 			Result: "removes the date from every non-NULL value", Refused: "the column holds a non-NULL value",
 			Keep: "keep a type that holds the date",
+		}
+	case typechange.LossTimeAsNumber:
+		return Wording{
+			Loss:    "converts a time to a number",
+			Values:  "the number does not keep, which the server rounds or cuts without an error",
+			Result:  "converts each value to a number and rounds or cuts what the number does not keep",
+			Refused: "a row holds a value the number would not keep",
 		}
 	case typechange.LossRange:
 		return Wording{

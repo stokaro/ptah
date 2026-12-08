@@ -300,6 +300,12 @@ type Comparison struct {
 	// BitStoresBoolean reports that BIT holds only false or true, so changing
 	// an integer column to BIT can collapse distinct stored values.
 	BitStoresBoolean bool `json:"bit_stores_boolean,omitempty"`
+	// ConvertsTimeToNumber reports that an ALTER of a temporal or interval
+	// column to a number converts each value in place, as a number of the
+	// engine's own reckoning that can round or cut it, so a plan reads the
+	// rows first ([Rounding.TimeAsNumber]). False reports an engine that
+	// refuses such an ALTER, where the change is not one that rounds.
+	ConvertsTimeToNumber bool `json:"converts_time_to_number,omitempty"`
 	// CatalogTypeNames reports that the catalog names the string and byte
 	// types STRING and BYTES, as internal/cockroachtype spells them, and an
 	// unsized INT resolves to the width the session's default_int_size gives.

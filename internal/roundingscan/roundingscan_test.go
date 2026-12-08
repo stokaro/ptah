@@ -283,6 +283,18 @@ var roundTrips = []struct {
 	{"ClickHouse an array of maps", "clickhouse",
 		roundingscan.Change{HeldType: "Array(Map(String, Decimal(8, 3)))", DeclaredType: "Array(Map(String, Decimal(8, 1)))"},
 		"`c` != CAST(CAST(assumeNotNull(`c`) AS Array(Map(String, Decimal(8, 1)))) AS Array(Map(String, Decimal(8, 3))))"},
+	{"MySQL a DATETIME under DOUBLE, read back without NULL", "mysql",
+		roundingscan.Change{HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS DOUBLE) AS DATETIME(6)))"},
+	{"MySQL a TIME under FLOAT, read back in its digits", "mysql",
+		roundingscan.Change{HeldType: "time(6)", DeclaredType: "FLOAT", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS FLOAT) AS TIME(6)))"},
+	{"MariaDB a DATETIME under BIGINT", "mariadb",
+		roundingscan.Change{HeldType: "datetime", DeclaredType: "bigint", Temporal: true},
+		"NOT (`c` <=> CAST(CAST(`c` AS SIGNED) AS DATETIME))"},
+	{"ClickHouse a DateTime under Float32", "clickhouse",
+		roundingscan.Change{HeldType: "DateTime", DeclaredType: "Float32", Temporal: true},
+		"`c` != CAST(CAST(assumeNotNull(`c`) AS Float32) AS DateTime)"},
 }
 
 // TestCondition_FailurePath holds the engines no condition is rendered for, because the
@@ -435,6 +447,8 @@ func TestCheck_HappyPath(t *testing.T) {
 		{"SQL Server an integer under real", "sqlserver", roundingscan.Change{Table: "prices", Column: "whole", HeldType: "INT", DeclaredType: "REAL"}},
 		{"ClickHouse the values of a map", "clickhouse", roundingscan.Change{Table: "prices", Column: "amounts", HeldType: "Map(String, Decimal(8, 3))", DeclaredType: "Map(String, Decimal(8, 1))"}},
 		{"ClickHouse an element of a tuple", "clickhouse", roundingscan.Change{Table: "prices", Column: "pair", HeldType: "Tuple(Decimal(8, 3), String)", DeclaredType: "Tuple(Decimal(8, 1), String)"}},
+		{"MySQL a time under a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE", Temporal: true}},
+		{"ClickHouse a time under a number", "clickhouse", roundingscan.Change{Table: "prices", Column: "at", HeldType: "DateTime", DeclaredType: "Float32", Temporal: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -488,6 +502,10 @@ func TestCheck_FailurePath(t *testing.T) {
 				`of such a change on it`},
 		{"a ClickHouse variant", "clickhouse", roundingscan.Change{Table: "prices", Column: "either", HeldType: "Variant(Decimal(8, 3), String)", DeclaredType: "Variant(Decimal(8, 1), String)"},
 			`dialect "clickhouse" reads no value of such a change`},
+		{"a time under a number on an engine that refuses one", "postgres", roundingscan.Change{Table: "prices", Column: "at", HeldType: "timestamp(6)", DeclaredType: "double precision", Temporal: true},
+			`timestamp\(6\) under double precision is not a change that alters a stored value without an error`},
+		{"a time under a number called a number", "mysql", roundingscan.Change{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "DOUBLE"},
+			`datetime\(6\) under DOUBLE converts a temporal type, and the record says a number`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

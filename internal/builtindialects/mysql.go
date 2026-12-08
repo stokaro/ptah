@@ -677,6 +677,14 @@ var mysqlFamilyRounding = descriptor.Rounding{
 	Decimal:   "{column} <> CAST({column} AS {type})",
 	Temporal:  "{column} <> CAST({column} AS {type})",
 	RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+	// A time under a number reads back as NULL where the number names no
+	// time, which <> would leave uncounted. Measured on MySQL 26.10, a
+	// DATETIME(6) of 2024-01-01 10:00:01.123456 casts to FLOAT as
+	// 20240100000000, and that number casts back to DATETIME(6) as NULL;
+	// MariaDB 12.3 reads it back as NULL too, and a DATE under FLOAT as
+	// 2024-01-00. Under DOUBLE the same value reads back as 10:00:01.125000,
+	// and a DATETIME of whole seconds reads back as itself.
+	TimeAsNumber: "NOT ({column} <=> CAST(CAST({column} AS {type}) AS {held}))",
 	CastTypes: map[string]string{
 		"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
 		"bigint": "SIGNED", "serial": "UNSIGNED",
@@ -691,7 +699,7 @@ var mysqlFamilyRounding = descriptor.Rounding{
 		"integer": "DECIMAL(65,0)", "bigint": "DECIMAL(65,0)", "serial": "DECIMAL(65,0)",
 		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
 		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
-		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}",
+		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
 	},
 	// Measured on MySQL 26.10 and MariaDB 12.3 under the default sql_mode, each
 	// of these names stores the type it maps to: DEC(8,1) and FIXED(8,1) as
@@ -713,6 +721,7 @@ func mysqlComparison() descriptor.Comparison {
 	return descriptor.Comparison{
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ConvertsTimeToNumber:           true,
 		ColumnPrimaryKeyIsTheTablesKey: true,
 		ForeignKeysOutside:             true,
 		ForeignKeyBackingIndex:         true,
