@@ -179,10 +179,9 @@ func TestOwnerVerdicts_FailurePath_RefusesProvenanceOutsideThePlannedNodes(t *te
 }
 
 // A saved plan records the owner's verdict of every owner operation, and the
-// statement's text alone reads each of these as safe. Before owner verdicts
-// reached saved plans, only a CockroachDB row-level TTL change was raised;
-// these statements were saved as safe. This is a change in behavior, and
-// pre-v1 no compatibility with the earlier severity is owed.
+// statement's text alone reads each of these as safe. Folding the owner's
+// verdict into the text's assessment raises each statement to the owner's
+// severity and reason; without the fold, every one is saved as safe.
 func TestOwnerVerdicts_RaiseFeatureOwnerStatementsTheirTextReadsAsSafe(t *testing.T) {
 	ttl := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()", TTL: "created_at + INTERVAL 1 DAY"}
 	noTTL := ttl.Desired()
