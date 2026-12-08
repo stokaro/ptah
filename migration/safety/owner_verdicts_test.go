@@ -179,10 +179,9 @@ func TestOwnerVerdicts_FailurePath_RefusesProvenanceOutsideThePlannedNodes(t *te
 }
 
 // A saved plan records the owner's verdict of every owner operation, and the
-// statement's text alone reads each of these as safe. Before owner verdicts
-// reached saved plans, only a CockroachDB row-level TTL change was raised;
-// these statements were saved as safe. This is a change in behavior, and
-// pre-v1 no compatibility with the earlier severity is owed.
+// statement's text alone reads each of these as safe. Folding the owner's
+// verdict into the text's assessment raises each statement to the owner's
+// severity and reason; without the fold, every one is saved as safe.
 func TestOwnerVerdicts_RaiseFeatureOwnerStatementsTheirTextReadsAsSafe(t *testing.T) {
 	ttl := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()", TTL: "created_at + INTERVAL 1 DAY"}
 	noTTL := ttl.Desired()
@@ -206,7 +205,7 @@ func TestOwnerVerdicts_RaiseFeatureOwnerStatementsTheirTextReadsAsSafe(t *testin
 			node:         alter("items", &chast.AlterStorage{Change: chdiff.Table{Before: ttl, After: noTTL}}),
 			wantSQL:      "ALTER TABLE `items` REMOVE TTL",
 			wantSeverity: safety.Warning,
-			wantReason:   "TTL changes can expire, move, or aggregate existing data; restoring the rule cannot recover that data",
+			wantReason:   "without a TTL every row is kept, including the rows already past their time, and nothing deletes, moves or aggregates them",
 		},
 		{
 			name: "a ClickHouse merging engine's sorting key shortened", dialect: platform.ClickHouse,

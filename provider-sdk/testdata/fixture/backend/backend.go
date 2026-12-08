@@ -338,8 +338,9 @@ func renderColumn(column *protocol.Column) (string, error) {
 	switch kind {
 	// DOUBLE is the float a host with no descriptor of the engine reads as 53
 	// bits, so a change of it to INTEGER cuts digits; the rounding fixture's
-	// table holds one.
-	case "INTEGER", "TEXT", "REAL", "BLOB", "DOUBLE":
+	// table holds one. NUMERIC is a plain decimal whose size no descriptor
+	// states, which the rounding fixture changes to BIGINT.
+	case "INTEGER", "TEXT", "REAL", "BLOB", "DOUBLE", "NUMERIC", "BIGINT":
 	default:
 		return "", fmt.Errorf("unsupported fixture column type")
 	}

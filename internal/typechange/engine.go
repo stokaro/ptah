@@ -20,6 +20,13 @@ type Engine struct {
 	// stores every number other than 0 under it as 1
 	// ([descriptor.Comparison.BitStoresBoolean]).
 	BitStoresBoolean bool
+	// Undescribed reports an engine no dialect descriptor describes, such as an
+	// executable provider's. Nothing states what its bare types hold, so a bare
+	// decimal a column holds is read as one that may hold any fraction, and a
+	// change that keeps fewer digits after the point reads the rows. The zero
+	// value is a described engine that states nothing about bare types, as
+	// ClickHouse's descriptor states nothing, where such a decimal is not read.
+	Undescribed bool
 }
 
 // EngineOf is the engine a dialect descriptor's comparison states: the digits of a

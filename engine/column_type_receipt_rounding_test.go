@@ -61,7 +61,9 @@ func (typeChangingColumns) ReadColumnDefaults(_ context.Context, r schemacompari
 // the values forward, the rollback of a higher one rounds them back, and the
 // rollback of a wider integer holds fewer values than the column does. The
 // value scan reads nothing else, so without it a provider's server rounded
-// every value unread.
+// every value unread. YDB's unsigned integers are read by their width and
+// sign, and a plain numeric the column holds, whose size no descriptor of the
+// provider's engine states, as a decimal that may hold any fraction.
 func TestColumnTypeReceiptCarriesTheRoundingOfEachDirection(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -78,6 +80,14 @@ func TestColumnTypeReceiptCarriesTheRoundingOfEachDirection(t *testing.T) {
 		{"a wider integer, whose rollback holds fewer values", "Int32", "Int64",
 			nil, &difftypes.Rounding{HeldType: "Int64", DeclaredType: "Int32"}},
 		{"a type that rounds nothing", "FixedString(8)", "String", nil, nil},
+		{"a narrower unsigned integer", "Uint64", "Uint32",
+			&difftypes.Rounding{HeldType: "Uint64", DeclaredType: "Uint32"}, nil},
+		{"a signed integer made unsigned", "Int64", "Uint64",
+			&difftypes.Rounding{HeldType: "Int64", DeclaredType: "Uint64"}, &difftypes.Rounding{HeldType: "Uint64", DeclaredType: "Int64"}},
+		{"a plain numeric under bigint", "numeric", "bigint",
+			&difftypes.Rounding{HeldType: "numeric", DeclaredType: "bigint"}, nil},
+		{"a sized numeric made plain, whose rollback lowers the scale", "numeric(10,2)", "numeric",
+			nil, &difftypes.Rounding{HeldType: "numeric", DeclaredType: "numeric(10,2)"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

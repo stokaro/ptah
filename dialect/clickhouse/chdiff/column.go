@@ -36,14 +36,38 @@ func (v *Column) CodecChanges() bool { return v.Before.Codec != v.After.Codec }
 // TTLChanges reports whether the TTL differs between the sides.
 func (v *Column) TTLChanges() bool { return v.Before.TTL != v.After.TTL }
 
-// Effect reports what applying the change does to the column's values. A
-// codec changes how parts written later are compressed; a TTL resets the
-// values whose time has passed to the column's default.
+// Reasons a column change gives for each clause, in the order the renderer
+// writes the clauses' statements.
+const (
+	codecReason      = "a codec changes how the column's values are compressed and keeps every value"
+	setTTLReason     = "a column TTL resets the values already past their time to the column's default as soon as the statement runs, and nothing recovers them"
+	removedTTLReason = "without a column TTL every value is kept, including the values already past their time, and nothing resets them"
+)
+
+// Effect reports the strongest consequence of the clauses the change makes,
+// with a reason for each. A codec change is behavioral: it keeps every value.
+// A TTL that is set or changed is destructive. With the server's default
+// materialize_ttl_after_modify, the statement starts a mutation that resets
+// every value already past its time to the column's default, and two TTL
+// expressions cannot be ranked as shorter or longer in general, so a changed
+// TTL can reset values the old one kept. A removed TTL is behavioral: it keeps
+// every value.
 func (v *Column) Effect() schemaext.Effect {
-	if v.TTLChanges() && v.After.TTL != "" {
-		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "a column TTL resets the values whose time has passed to the column's default when parts merge"}
+	effect := schemaext.Effect{Impact: schemaext.Behavioral}
+	var reasons []string
+	if v.CodecChanges() {
+		reasons = append(reasons, codecReason)
 	}
-	return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "a codec changes how the column's values are compressed; the values are kept"}
+	switch {
+	case !v.TTLChanges():
+	case v.After.TTL == "":
+		reasons = append(reasons, removedTTLReason)
+	default:
+		effect.Impact = schemaext.Destructive
+		reasons = append(reasons, setTTLReason)
+	}
+	effect.Reason = strings.Join(reasons, "; ")
+	return effect
 }
 
 // String describes the transition, such as `codec ZSTD(1) -> LZ4`, with

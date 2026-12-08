@@ -48,10 +48,68 @@ func TestColumn_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(string(encoded), qt.Equals, test.encoded)
 			c.Assert(test.change.String(), qt.Equals, test.text)
-			c.Assert(test.change.Effect().Impact, qt.Equals, schemaext.Behavioral)
 			decoded, err := codec.Decode(encoded)
 			c.Assert(err, qt.IsNil)
 			c.Assert(decoded, qt.DeepEquals, &test.change)
+		})
+	}
+}
+
+// A column change reports the strongest consequence of the clauses it makes,
+// with a reason for each in the order of their statements, codec first. A TTL
+// that is set or changed resets the values already past their time when the
+// statement runs, so it is destructive; a codec change and a removed TTL keep
+// every value.
+func TestColumn_Effect(t *testing.T) {
+	const (
+		codec      = "a codec changes how the column's values are compressed and keeps every value"
+		setTTL     = "a column TTL resets the values already past their time to the column's default as soon as the statement runs, and nothing recovers them"
+		removedTTL = "without a column TTL every value is kept, including the values already past their time, and nothing resets them"
+	)
+	tests := []struct {
+		name   string
+		change chdiff.Column
+		impact schemaext.Impact
+		reason string
+	}{
+		{
+			name:   "a codec changed",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{Codec: "ZSTD(1)", TTL: "d + toIntervalDay(1)"}, After: chdiff.ColumnClauses{Codec: "LZ4", TTL: "d + toIntervalDay(1)"}},
+			impact: schemaext.Behavioral, reason: codec,
+		},
+		{
+			name:   "a TTL added",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{Codec: "LZ4"}, After: chdiff.ColumnClauses{Codec: "LZ4", TTL: "d + INTERVAL 1 DAY"}},
+			impact: schemaext.Destructive, reason: setTTL,
+		},
+		{
+			name:   "a TTL changed",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{TTL: "d + toIntervalDay(30)"}, After: chdiff.ColumnClauses{TTL: "d + INTERVAL 60 DAY"}},
+			impact: schemaext.Destructive, reason: setTTL,
+		},
+		{
+			name:   "a TTL removed",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{TTL: "d + toIntervalDay(30)"}},
+			impact: schemaext.Behavioral, reason: removedTTL,
+		},
+		{
+			name:   "a codec and a TTL removed",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{Codec: "ZSTD(3)", TTL: "d + toIntervalDay(30)"}},
+			impact: schemaext.Behavioral, reason: codec + "; " + removedTTL,
+		},
+		{
+			name:   "a codec removed and a TTL added",
+			change: chdiff.Column{Before: chdiff.ColumnClauses{Codec: "ZSTD(3)"}, After: chdiff.ColumnClauses{TTL: "d + INTERVAL 1 DAY"}},
+			impact: schemaext.Destructive, reason: codec + "; " + setTTL,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			effect := test.change.Effect()
+
+			c.Assert(effect, qt.DeepEquals, schemaext.Effect{Impact: test.impact, Reason: test.reason})
 		})
 	}
 }

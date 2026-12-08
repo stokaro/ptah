@@ -229,6 +229,29 @@ func numericOf(raw string, s spec, engine *Engine) (numericType, bool) {
 	return numericType{kind: numericFloat, mantissa: bits}, ok
 }
 
+// heldNumericOf is [numericOf] for the type a column holds. On an engine no
+// descriptor describes ([Engine.Undescribed]), a bare decimal, such as the
+// plain numeric of a provider's engine, may hold a value of any size and
+// fraction, so it reads as a decimal of no limit: a change that keeps fewer
+// digits after the point, or fewer significant digits, can change a value it
+// holds, and the rows are read. The type a column is converted to is not read
+// that way, since there a bare decimal may keep fewer digits than a value has.
+func heldNumericOf(raw string, s spec, engine *Engine) (numericType, bool) {
+	if number, ok := numericOf(raw, s, engine); ok {
+		return number, true
+	}
+	if !unsizedDecimal(s, engine) {
+		return numericType{}, false
+	}
+	return numericType{kind: numericDecimal, decimal: decimalSize{unlimited: true}}, true
+}
+
+// unsizedDecimal reports a bare decimal on an engine no descriptor describes.
+func unsizedDecimal(s spec, engine *Engine) bool {
+	_, sized := decimalSizeOf(s, engine)
+	return s.kind == "decimal" && !sized && engine != nil && engine.Undescribed
+}
+
 // floatOfDigits reports MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D): a float the
 // server rounds to D digits after the point on every write. No condition reads the
 // values of one: MySQL's CAST takes no such type, and a float cast to DOUBLE keeps the

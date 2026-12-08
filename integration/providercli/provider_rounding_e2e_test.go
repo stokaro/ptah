@@ -26,10 +26,17 @@ import (
 var roundedAmount = roundingscan.Change{Table: "prices", Column: "amount", HeldType: "DOUBLE", DeclaredType: "INTEGER"}
 
 // roundingFixture serves the rounding fixture, stating SQLite's rounding
-// conditions where rounding is "stated", over a database whose table prices
-// holds amount as a DOUBLE with value, and a desired schema that declares
-// amount INTEGER.
+// conditions where rounding is "stated" or "raising", over a database whose
+// table prices holds amount as a DOUBLE with value, and a desired schema that
+// declares amount INTEGER.
 func roundingFixture(c *qt.C, rounding string, value float64) providerCLI {
+	c.Helper()
+	return roundingFixtureOf(c, rounding, "DOUBLE", "INTEGER", value)
+}
+
+// roundingFixtureOf is roundingFixture over a table prices that holds amount
+// as held, and a desired schema that declares it declared.
+func roundingFixtureOf(c *qt.C, rounding, held, declared string, value float64) providerCLI {
 	c.Helper()
 	spec := fixtureReleaseSpec(c, "rounding", testutils.FixtureRelease{})
 	spec.Environment = []string{"FIXTURE_ROUNDING=" + rounding}
@@ -37,11 +44,11 @@ func roundingFixture(c *qt.C, rounding string, value float64) providerCLI {
 	db, err := sql.Open("sqlite", f.databasePath)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
-	_, err = db.ExecContext(c.Context(), `CREATE TABLE "prices" ("id" INTEGER NOT NULL PRIMARY KEY, "amount" DOUBLE)`)
+	_, err = db.ExecContext(c.Context(), `CREATE TABLE "prices" ("id" INTEGER NOT NULL PRIMARY KEY, "amount" `+held+`)`)
 	c.Assert(err, qt.IsNil)
 	_, err = db.ExecContext(c.Context(), `INSERT INTO "prices" ("id", "amount") VALUES (1, ?)`, value)
 	c.Assert(err, qt.IsNil)
-	schema := "tables:\n  prices:\n    columns:\n      id: {type: INTEGER, primary: true, not_null: true}\n      amount: {type: INTEGER}\n"
+	schema := "tables:\n  prices:\n    columns:\n      id: {type: INTEGER, primary: true, not_null: true}\n      amount: {type: " + declared + "}\n"
 	c.Assert(os.WriteFile(f.schemaPath, []byte(schema), 0o600), qt.IsNil)
 	return f
 }
@@ -185,5 +192,66 @@ func TestProviderRoundingCheck_FailurePath(t *testing.T) {
 	c.Assert(refused.Columns, qt.DeepEquals, []planrefusal.RoundedValue{
 		{Table: "prices", Column: "amount", HeldType: "DOUBLE", DeclaredType: "INTEGER", Unread: true},
 	})
+	c.Assert(read, qt.IsNil)
+}
+
+// TestProviderRoundingPlainNumeric_FailurePath runs migrations generate for a
+// plain NUMERIC column declared BIGINT on a provider's engine. No descriptor
+// says what the engine's plain NUMERIC holds, so the host reads it as a
+// decimal that may hold any fraction, reads the rows with the provider's
+// decimal condition and refuses by the row SQLite counts. No file is written,
+// and the value stays as it was.
+func TestProviderRoundingPlainNumeric_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := roundingFixtureOf(c, "stated", "NUMERIC", "BIGINT", 2.5)
+
+	_, diagnostics, code, dir := f.generateMigration(c)
+
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(diagnostics, qt.Contains, `refusing a type change that keeps fewer digits after the point while the table holds values it `+
+		`would change: column "amount" of table "prices" from NUMERIC to BIGINT, where 1 row holds a value with more digits`)
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.Join(files, "\n"), qt.Equals, "")
+	c.Assert(storedAmount(c, f), qt.Equals, 2.5)
+}
+
+// TestProviderRoundingStoredValue_FailurePath reads the rows of a change on
+// the engine of a provider whose condition fails on a stored value outside
+// the range of the declared type, as Spanner's CAST fails with "int64 out of
+// range". The host refuses the column as one whose value the server cannot
+// convert, with the server's words, rather than reporting a failed read.
+func TestProviderRoundingStoredValue_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := roundingFixture(c, "raising", -1e19)
+	connection := roundingConnection(c, f, []string{"FIXTURE_ROUNDING=raising"})
+
+	read, err := roundingscan.Policy{Request: "--allow-value-rounding"}.Review(c.Context(), connection, []roundingscan.Change{roundedAmount})
+
+	var refused *planrefusal.RoundedValuesError
+	c.Assert(err, qt.ErrorAs, &refused)
+	c.Assert(refused.Columns, qt.DeepEquals, []planrefusal.RoundedValue{{Table: "prices", Column: "amount", HeldType: "DOUBLE",
+		DeclaredType: "INTEGER", Unconvertible: "SQL logic error: integer overflow (1)"}})
+	c.Assert(err, qt.ErrorMatches, `refusing a type change that keeps fewer digits after the point while the table holds values it `+
+		`would change: column "amount" of table "prices" from DOUBLE to INTEGER, where the server cannot convert a stored value to `+
+		`the new type: SQL logic error: integer overflow \(1\)\. Nothing was changed; store values the new type keeps`)
+	c.Assert(read, qt.IsNil)
+	c.Assert(storedAmount(c, f), qt.Equals, -1e19)
+}
+
+// TestProviderRoundingRefusedCondition_FailurePath keeps the read error of a
+// condition the engine refuses whatever the rows hold, here one that calls a
+// function SQLite does not have: the count fails over no row as well, so the
+// failure is not a stored value's, and the host reports the read as failed.
+func TestProviderRoundingRefusedCondition_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := roundingFixture(c, "refused", 2.5)
+	connection := roundingConnection(c, f, []string{"FIXTURE_ROUNDING=refused"})
+
+	read, err := roundingscan.Policy{Request: "--allow-value-rounding"}.Review(c.Context(), connection, []roundingscan.Change{roundedAmount})
+
+	var refused *planrefusal.RoundedValuesError
+	c.Assert(err, qt.Not(qt.ErrorAs), &refused)
+	c.Assert(err, qt.ErrorMatches, `read the values of column "amount" of table "prices": .*no such function: fixture_absent.*`)
 	c.Assert(read, qt.IsNil)
 }

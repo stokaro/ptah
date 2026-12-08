@@ -175,3 +175,33 @@ func TestSameTable_TTLSpelling(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(err, qt.ErrorMatches, `.*ClickHouse storage operands contain no change`)
 }
+
+// TestTTLKeepsRows keeps apart the TTL rules that only move or recompress rows
+// from those that delete them or merge them into one. A rule whose action the
+// reading does not find counts as one that deletes, and so does a TTL that
+// holds no rule.
+func TestTTLKeepsRows(t *testing.T) {
+	tests := []struct {
+		name string
+		ttl  string
+		want bool
+	}{
+		{name: "a move to a disk", ttl: "d + toIntervalDay(3) TO DISK 'cold'", want: true},
+		{name: "a move to a volume in lower case", ttl: "d + INTERVAL 3 DAY to volume 'cold'", want: true},
+		{name: "a recompression", ttl: "d + toIntervalDay(1) RECOMPRESS CODEC(ZSTD(3))", want: true},
+		{name: "a move and a recompression", ttl: "d + toIntervalDay(1) RECOMPRESS CODEC(ZSTD(3)), d + toIntervalDay(7) TO VOLUME 'cold'", want: true},
+		{name: "a rule that names no action", ttl: "d + toIntervalDay(30)", want: false},
+		{name: "DELETE", ttl: "d + INTERVAL 30 DAY DELETE", want: false},
+		{name: "a condition", ttl: "d + toIntervalDay(30) WHERE v = 1", want: false},
+		{name: "GROUP BY", ttl: "d + toIntervalMonth(1) GROUP BY id SET x = max(x)", want: false},
+		{name: "a move beside a rule that deletes", ttl: "d + toIntervalDay(7) TO VOLUME 'cold', d + toIntervalDay(30)", want: false},
+		{name: "TO inside a call", ttl: "toDateTime(d) + toIntervalDay(1)", want: false},
+		{name: "no rule", ttl: "", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chsql.TTLKeepsRows(test.ttl), qt.Equals, test.want)
+		})
+	}
+}

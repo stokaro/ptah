@@ -122,7 +122,11 @@ func (c Column) validate() error {
 // changes, with a reason for each. Dropping an expression from the sorting key
 // of an engine that merges rows by it, such as ReplacingMergeTree, is
 // destructive: rows that differed only in that expression can merge into one.
-// Every other change is behavioral. An invalid operation reports no effect.
+// A TTL that is set or changed is destructive unless every rule only moves or
+// recompresses rows: with the server's default materialize_ttl_after_modify,
+// the statement starts a mutation that deletes or aggregates the rows already
+// past their time. Every other change is behavioral, a removed TTL included.
+// An invalid operation reports no effect.
 func (v *AlterStorage) Effect() schemaext.Effect {
 	if v == nil || v.Validate() != nil {
 		return schemaext.Effect{}
@@ -145,7 +149,15 @@ func (v *AlterStorage) Effect() schemaext.Effect {
 		case chsql.SampleBy:
 			reasons = append(reasons, "a new sampling key changes which rows SAMPLE queries read")
 		case chsql.TTL:
-			reasons = append(reasons, "TTL changes can expire, move, or aggregate existing data; restoring the rule cannot recover that data")
+			switch {
+			case after.TTL == "":
+				reasons = append(reasons, "without a TTL every row is kept, including the rows already past their time, and nothing deletes, moves or aggregates them")
+			case chsql.TTLKeepsRows(after.TTL):
+				reasons = append(reasons, "a TTL that only moves or recompresses rows changes where and how the rows already past their time are stored as soon as the statement runs, and keeps every row")
+			default:
+				effect.Impact = schemaext.Destructive
+				reasons = append(reasons, "a TTL deletes or aggregates the rows already past their time as soon as the statement runs, and restoring the rule does not recover them")
+			}
 		case chsql.Settings:
 			reasons = append(reasons, "table settings change how the server merges, stores and expires data; restoring them does not undo work done under them")
 		}

@@ -13,6 +13,10 @@ import (
 // type that declares no size is not stated.
 var clickHouseEngine = typechange.Engine{}
 
+// providerEngine is an engine no descriptor describes, such as an executable
+// provider's.
+var providerEngine = typechange.Engine{Undescribed: true}
+
 // postgresMoneyEngine is PostgreSQL's descriptor with what money keeps after the point
 // under the server's lc_monetary.
 var postgresMoneyEngine = typechange.Engine{TimeDigits: 6, Bare: descriptor.BareTypes{
@@ -45,6 +49,8 @@ func TestEngineRounds_HappyPath(t *testing.T) {
 		{"ClickHouse's named decimal", clickHouseEngine, "Decimal64(4)", "Decimal64(2)", false},
 		{"ClickHouse inside Nullable", clickHouseEngine, "Nullable(Decimal(8, 3))", "Nullable(Decimal(8, 1))", false},
 		{"ClickHouse's decimal under an integer", clickHouseEngine, "Decimal(8, 3)", "Int32", false},
+		{"a provider's bare decimal under an integer", providerEngine, "numeric", "bigint", false},
+		{"a provider's bare decimal to a scale", providerEngine, "numeric", "numeric(10,2)", false},
 
 		{"MySQL datetime to a bare datetime", mysqlEngine, "datetime(6)", "datetime", true},
 		{"MySQL time", mysqlEngine, "time(6)", "time(3)", true},
@@ -95,6 +101,7 @@ func TestEngineRounds_FailurePath(t *testing.T) {
 		{"the same scale", mysqlEngine, "decimal(8,2)", "DECIMAL(10,2)"},
 		{"a size to any number", postgresEngine, "numeric(10,2)", "numeric"},
 		{"an engine that states nothing of a bare decimal", typechange.Engine{}, "decimal", "decimal(10,2)"},
+		{"a scale to a provider's bare decimal", providerEngine, "numeric(10,2)", "numeric"},
 		{"a float under a decimal", mysqlEngine, "double", "decimal(8,1)"},
 		{"a decimal under a float", mysqlEngine, "decimal(8,3)", "double"},
 		{"a whole decimal under an integer", mysqlEngine, "decimal(8,0)", "int"},
@@ -168,6 +175,7 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 			typechange.Loss{Kind: typechange.LossSignificantDigits}},
 		{"ClickHouse's Int64 under Float64", clickHouseEngine, "Int64", "Float64", typechange.Loss{Kind: typechange.LossSignificantDigits}},
 		{"ClickHouse's Int32 under Float32", clickHouseEngine, "Int32", "Float32", typechange.Loss{Kind: typechange.LossSignificantDigits}},
+		{"a provider's bare decimal under float8", providerEngine, "numeric", "float8", typechange.Loss{Kind: typechange.LossSignificantDigits}},
 
 		{"a double under a decimal", postgresEngine, "double precision", "numeric(20,9)", typechange.Loss{Kind: typechange.LossFixedPoint}},
 		{"a double under a decimal of any size", postgresEngine, "float8", "numeric", typechange.Loss{Kind: typechange.LossFixedPoint}},
@@ -256,6 +264,9 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 		{"ClickHouse's Int64 under Int8", clickHouseEngine, "Int64", "Int8", typechange.Loss{Kind: typechange.LossRange}},
 		{"ClickHouse's Int64 under UInt64", clickHouseEngine, "Int64", "UInt64", typechange.Loss{Kind: typechange.LossRange}},
 		{"ClickHouse's UInt64 under Int64", clickHouseEngine, "UInt64", "Int64", typechange.Loss{Kind: typechange.LossRange}},
+		{"YDB's Uint64 under Uint32", providerEngine, "Uint64", "Uint32", typechange.Loss{Kind: typechange.LossRange}},
+		{"YDB's Int64 under Uint64", providerEngine, "Int64", "Uint64", typechange.Loss{Kind: typechange.LossRange}},
+		{"YDB's Uint8 under Int8", providerEngine, "Uint8", "Int8", typechange.Loss{Kind: typechange.LossRange}},
 		{"ClickHouse's Nullable Int32 under Nullable UInt64", clickHouseEngine, "Nullable(Int32)", "Nullable(UInt64)",
 			typechange.Loss{Kind: typechange.LossRange}},
 		{"a ClickHouse array of Int64 under Int8", clickHouseEngine, "Array(Int64)", "Array(Int8)",
@@ -317,6 +328,9 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 			"Variant(Decimal(8, 3), String, Int64)"},
 		{"a time under a timestamp", postgresEngine, "time", "timestamp"},
 		{"ClickHouse's Int8 under Int64", clickHouseEngine, "Int8", "Int64"},
+		{"YDB's Uint32 under Uint64", providerEngine, "Uint32", "Uint64"},
+		{"YDB's Uint32 under Int64", providerEngine, "Uint32", "Int64"},
+		{"PostgreSQL's int8 under int4, whose server refuses a value out of range", providerEngine, "int8", "int4"},
 		{"ClickHouse's UInt32 under Int64", clickHouseEngine, "UInt32", "Int64"},
 		{"PostgreSQL's bigint under integer, which the server refuses out of range", postgresEngine, "bigint", "integer"},
 		{"MySQL's int under bit, which the server refuses out of range", mysqlEngine, "int", "bit"},

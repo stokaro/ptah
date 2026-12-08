@@ -72,7 +72,8 @@ func TestTTLPlanOrdersColumnDependenciesAndPreservesOperands(t *testing.T) {
 	feature := result.Contributions[0]
 	c.Assert(feature.Steps, qt.HasLen, 1)
 	c.Assert(feature.Steps[0].Transaction, qt.Equals, plangraph.TransactionForbidden)
-	c.Assert(feature.Steps[0].Impact.Impact, qt.Equals, schemaext.Behavioral)
+	// The new rule deletes the rows past their time when the statement runs.
+	c.Assert(feature.Steps[0].Impact.Impact, qt.Equals, schemaext.Destructive)
 	common := plangraph.Contribution[featureplan.Operation]{Owner: "example.org/common"}
 	for _, step := range request.CommonSteps {
 		common.Steps = append(common.Steps, plangraph.Step[featureplan.Operation]{ID: step.ID, Effects: step.Effects})

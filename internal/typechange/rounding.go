@@ -36,8 +36,10 @@ type Rounding struct {
 // than a lower scale, and a float under a decimal has no scale to lower, so none is a
 // rounding here; [Engine.Loses] reads each.
 // A type whose digits neither its spelling nor the engine states is not a rounding
-// either, and neither is an array: what the question is asked of is a value, and an
-// array holds several. [Engine.Loses] reads an array by its elements.
+// either, except a bare decimal the column holds on an engine no descriptor
+// describes, which may hold any fraction ([heldNumericOf]); and neither is an
+// array: what the question is asked of is a
+// value, and an array holds several. [Engine.Loses] reads an array by its elements.
 func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 	if old, ok := parseTemporal(oldType); ok {
 		updated, ok := parseTemporal(newType)
@@ -61,7 +63,7 @@ func (e Engine) Rounds(oldType, newType string) (Rounding, bool) {
 	if !ok || pair.old.kind != "decimal" {
 		return Rounding{}, false
 	}
-	old, oldOK := numericOf(pair.oldRaw, pair.old, &e)
+	old, oldOK := heldNumericOf(pair.oldRaw, pair.old, &e)
 	updated, newOK := numericOf(pair.newRaw, pair.updated, &e)
 	if !oldOK || !newOK {
 		return Rounding{}, false
@@ -447,7 +449,7 @@ func (e Engine) fewerSignificantDigits(oldType, newType string) bool {
 	if !ok {
 		return false
 	}
-	old, oldOK := numericOf(pair.oldRaw, pair.old, &e)
+	old, oldOK := heldNumericOf(pair.oldRaw, pair.old, &e)
 	updated, newOK := numericOf(pair.newRaw, pair.updated, &e)
 	return oldOK && newOK && updated.kind == numericFloat && numericNarrows(old, updated)
 }

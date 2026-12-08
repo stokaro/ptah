@@ -16,7 +16,7 @@ import (
 // counts the compatible additions within the major Revision. A host built
 // with this SDK announces Revision.ContractMinor, and a provider built with it
 // may require at most that minor from its host.
-const ContractMinor uint32 = 5
+const ContractMinor uint32 = 6
 
 // The features below each enable an addition to an existing message. An
 // addition is used only when both sides list its feature: the provider in its
@@ -59,7 +59,7 @@ func TwoWayFeatures() []string {
 		QueryLexicalFeature, QueryLexicalDollarsFeature, ConnectionCapabilitySourceFeature, OmissionCountsFeature, ViewQueryContextFeature, DeclaredFacetsFeature,
 		SQLUndeclaredFeature, RemovalBlockersFeature, CurrentContextFeature, NotDescribedFeature, SecurityAdvisorySnapshotFeature,
 		ReplayTrustFeature, RepeatableRecordFeature, ReservedRepeatableRecordFeature, SQLStatementsFeature, IndexStorageParametersFeature,
-		QueryLexicalIdentifierEscapesFeature, RoundingFeature}
+		QueryLexicalIdentifierEscapesFeature, RoundingFeature, RoundingReadingsFeature}
 }
 
 // ContractError reports a host and a provider that cannot work together:
@@ -232,9 +232,9 @@ func NegotiatedDescription(description *protocol.Description, hostFeatures []str
 // columns, the table ownership of its planning services, the declared
 // kinds and declared facet kinds of its comparisons, the lexical rules of its
 // query dialect, the source of its connection's capabilities, its
-// not-described kinds and its rounding conditions. It also removes
-// TableGrantsFeature from an engine the negotiation left without GRANT common
-// objects.
+// not-described kinds, its rounding conditions and their type readings. It
+// also removes TableGrantsFeature from an engine the negotiation left without
+// GRANT common objects.
 func negotiateLaterAdditions(engine *protocol.Engine, hostFeatures []string) {
 	negotiateTableOutlines(engine, hostFeatures)
 	negotiateTableOwnership(engine, hostFeatures)

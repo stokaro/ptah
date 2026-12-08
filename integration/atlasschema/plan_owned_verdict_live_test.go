@@ -27,9 +27,9 @@ import (
 // A saved plan records the owner's verdict for the statements an owned
 // operation renders, not only what their SQL text says. CockroachDB's
 // row-level TTL is the owned operation here: `ALTER TABLE ... SET (...)` reads
-// as additive, while its owner reports that the policy decides which rows a
-// background job deletes. Live because the statement the verdict is attached
-// to is the one the plan renders for a real read of the table.
+// as additive, while its owner reports that the TTL job deletes the rows the
+// new expression puts in the past. Live because the statement the verdict is
+// attached to is the one the plan renders for a real read of the table.
 func TestPlanLive_RecordsTheOwnersVerdictForOwnedOperations(t *testing.T) {
 	c := qt.New(t)
 	ctx := context.Background()
@@ -50,9 +50,9 @@ func TestPlanLive_RecordsTheOwnersVerdictForOwnedOperations(t *testing.T) {
 	c.Assert(plan.Statements, qt.HasLen, 1, qt.Commentf("%s", plan.SQL()))
 	statement := plan.Statements[0]
 	c.Assert(strings.ToLower(statement.SQL), qt.Contains, "ttl_expiration_expression")
-	c.Assert(statement.Severity, qt.Equals, safety.Warning)
+	c.Assert(statement.Severity, qt.Equals, safety.Destructive)
 	c.Assert(statement.Reason, qt.Equals,
-		"row-level TTL decides which rows a background job deletes; restoring a prior policy cannot recover deleted rows")
+		"the TTL job deletes the rows already past their time under the new expiry on its next run, and restoring a prior policy does not recover them")
 	c.Assert(statement.Owned, qt.IsTrue)
 	c.Assert(string(statement.Access), qt.Equals, "", qt.Commentf("row-level TTL makes no access claim"))
 	// The control: the statement's text alone earns a lower verdict, so the

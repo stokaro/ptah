@@ -34,6 +34,28 @@ func SameTTL(a, b string) bool {
 	return okA && okB && readA == readB
 }
 
+// TTLKeepsRows reports whether every rule of ttl moves or recompresses the
+// rows it reaches, with TO DISK, TO VOLUME or RECOMPRESS CODEC, so that the
+// rules delete no row and merge none into another. A rule that names no
+// action deletes its rows, as DELETE and WHERE do, and GROUP BY merges them
+// into one. It returns false where ttl holds no rule or a rule whose action
+// [ttlActionAt] does not find, so a rule read wrong counts as one that
+// deletes.
+func TTLKeepsRows(ttl string) bool {
+	rules := ttlRules(ttl)
+	if len(rules) == 0 {
+		return false
+	}
+	for _, rule := range rules {
+		tokens := significant(rule)
+		at := ttlActionAt(tokens)
+		if at < 0 || !tokens[at].MatchIdentifierValue("TO") && !tokens[at].MatchIdentifierValue("RECOMPRESS") {
+			return false
+		}
+	}
+	return true
+}
+
 // ttlKey returns the rules of ttl as one comparison key, and false where ttl
 // holds no rule or a rule [ttlRuleKey] does not read.
 func ttlKey(ttl string) (string, bool) {
