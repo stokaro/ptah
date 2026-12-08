@@ -911,7 +911,12 @@ The comparison pairs triggers by their stored name. A change to the body, the
 events, the timing, the level, the condition or the aliases replaces the
 trigger with `CREATE OR REPLACE TRIGGER`, so the table is never without it.
 A change of the status alone is `ALTER TRIGGER orders_bu ENABLE` or `DISABLE`,
-which keeps the compiled trigger. A trigger the schema leaves out is dropped
+which keeps the compiled trigger. A schema file may hold that statement after
+the trigger it names, so the migration a plan writes reads back as a schema
+file: it sets the status of the trigger declared before it, with the names
+compared as Oracle stores them. A name that matches no declared trigger is
+refused, and so is every other `ALTER TRIGGER` clause, such as `COMPILE` or
+`RENAME TO`. A trigger the schema leaves out is dropped
 with `DROP TRIGGER`, without `IF EXISTS`, which Oracle 21 and 19 do not take.
 
 The read takes every trigger the account owns, so a trigger created by hand

@@ -7547,6 +7547,11 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 		return p.parseAlterSequence()
 	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION":
 		return p.parseAlterOwnerTo(target)
+	case "TRIGGER":
+		if p.readsPLSQLTriggers() {
+			return p.parsePLSQLAlterTrigger()
+		}
+		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	default:
 		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	}

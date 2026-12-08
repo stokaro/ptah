@@ -84,6 +84,38 @@ func (p *Parser) parsePLSQLTrigger(statementStart int) (ast.Node, error) {
 	return trigger.SetBody(body), nil
 }
 
+// parsePLSQLAlterTrigger reads Oracle's `ALTER TRIGGER name ENABLE` and
+// `ALTER TRIGGER name DISABLE`, with TRIGGER current, as a status-only trigger
+// node ([ast.CreateTriggerNode.StatusOnly]) that names no table. It is the
+// statement a plan writes for a change of a trigger's status alone, so a
+// migration the plan wrote reads back. A schema file applies it to the trigger
+// it declares of that name.
+//
+// Any other ALTER TRIGGER clause is refused by name: COMPILE, RENAME TO,
+// EDITIONABLE and NONEDITIONABLE change what the model does not hold. A schema
+// on the name is refused as it is on CREATE TRIGGER, since a trigger is in its
+// table's schema.
+func (p *Parser) parsePLSQLAlterTrigger() (ast.Node, error) {
+	p.advance()
+	p.skipWhitespace()
+	nameParts, err := p.parseIdentifierParts("trigger name")
+	if err != nil {
+		return nil, err
+	}
+	written := strings.Join(nameParts, ".")
+	if len(nameParts) > 1 {
+		return nil, fmt.Errorf("ALTER TRIGGER %s names a schema, and a trigger is in its table's schema; write the trigger's name alone", written)
+	}
+	p.skipWhitespace()
+	clause := strings.ToUpper(p.current.Value)
+	if p.current.Type != lexer.TokenIdentifier || (clause != "ENABLE" && clause != "DISABLE") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: ALTER TRIGGER %s %s; Ptah reads ALTER TRIGGER ENABLE and DISABLE",
+			ptaherr.ErrUnsupportedFeature, written, p.current.Value))
+	}
+	p.advance()
+	return ast.NewCreateTrigger(written, "").SetDisabled(clause == "DISABLE").SetStatusOnly(), nil
+}
+
 // plsqlTriggerTarget is what an Oracle trigger fires on: its timing, its events
 // and its table, as written.
 type plsqlTriggerTarget struct {

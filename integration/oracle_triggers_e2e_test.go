@@ -247,6 +247,75 @@ func TestOracleTriggersE2E_ReadLeavesOutWhatItDoesNotModel(t *testing.T) {
 	})
 }
 
+// oracleStatusTrigger declares orders_bi enabled, and oracleStatusTriggerOff
+// the same trigger disabled.
+const (
+	oracleStatusTrigger = oracleTriggerTable + "CREATE TRIGGER orders_bi BEFORE INSERT ON orders FOR EACH ROW\n" +
+		"BEGIN\n  :NEW.note := 'new';\nEND;\n/\n"
+	oracleStatusTriggerOff = oracleTriggerTable + "CREATE TRIGGER orders_bi BEFORE INSERT ON orders FOR EACH ROW DISABLE\n" +
+		"BEGIN\n  :NEW.note := 'new';\nEND;\n/\n"
+)
+
+// TestOracleTriggersE2E_ReadsBackAStatusMigration generates the migration for a
+// change of a trigger's status alone and reads its files back as schema files
+// over the declarations they change. The up file over the enabled declaration
+// is the disabled one: applied, it disables the trigger, and the disabled
+// declaration then plans nothing. The down file over the disabled declaration
+// plans the trigger enabled again. A reader without ALTER TRIGGER refuses both
+// files with "unsupported ALTER target: TRIGGER".
+func TestOracleTriggersE2E_ReadsBackAStatusMigration(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	enabled := writeDeclaredSchema(c, oracleStatusTrigger)
+	disabled := writeDeclaredSchema(c, oracleStatusTriggerOff)
+	created, createdStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", enabled, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", created, createdStderr))
+	migrations := c.TempDir()
+	generated, generatedStderr, err := runCLIProcess(ctx, c.TempDir(), binary, "migrations", "generate",
+		"--db-url", dbURL, "--schema-file", disabled, "--migrations-dir", migrations, "--name", "disable")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated, generatedStderr))
+	up := migrationFile(c, migrations, "*_disable.up.sql")
+	down := migrationFile(c, migrations, "*_disable.down.sql")
+	c.Assert(readText(c, up), qt.Contains, "\nALTER TRIGGER orders_bi DISABLE;")
+	c.Assert(readText(c, down), qt.Contains, "\nALTER TRIGGER ORDERS_BI ENABLE;")
+
+	applied, appliedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", enabled, "--schema-file", up, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied, appliedStderr))
+	c.Assert(applied, qt.Contains, "Planned schema changes:\nALTER TRIGGER orders_bi DISABLE;\n")
+	c.Assert(oracleAccountTriggers(c, ctx, conn), qt.DeepEquals, []string{"ORDERS_BI BEFORE EACH ROW DISABLED VALID"})
+	synced, syncedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", disabled, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", synced, syncedStderr))
+	c.Assert(synced, qt.Contains, "Schema is synced")
+	reverted, revertedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", disabled, "--schema-file", down, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", reverted, revertedStderr))
+	c.Assert(reverted, qt.Contains, "Planned schema changes:\nALTER TRIGGER orders_bi ENABLE;\n")
+}
+
+// migrationFile is the one file of dir whose name matches pattern.
+func migrationFile(c *qt.C, dir, pattern string) string {
+	c.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, pattern))
+	c.Assert(err, qt.IsNil)
+	c.Assert(matches, qt.HasLen, 1)
+	return matches[0]
+}
+
+// readText is the content of the file at path.
+func readText(c *qt.C, path string) string {
+	c.Helper()
+	content, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	return string(content)
+}
+
 // TestOracleTriggersE2E_UndeclaredTriggerIsKeptByExclusion holds a trigger an
 // operator created by hand beside a declared table, and a schema that does not
 // declare it. The plan drops it, and the DROP is rated destructive: schema

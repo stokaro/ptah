@@ -682,6 +682,9 @@ func appendStatement(
 	case *ast.CreateFunctionNode:
 		appendFunction(database, document, node, sourcePlatform)
 	case *ast.CreateTriggerNode:
+		if node.StatusOnly {
+			return setTriggerStatus(database, document, node, sourcePlatform)
+		}
 		appendTrigger(database, document, node, sourcePlatform)
 	case *ast.CreateSequenceNode:
 		return appendSequence(database, document, node, sourcePlatform)
