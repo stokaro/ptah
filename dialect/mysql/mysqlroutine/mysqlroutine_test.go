@@ -119,6 +119,14 @@ func TestReader_SplitsACompoundBody(t *testing.T) {
 			body: "BEGIN\n    DECLARE CONTINUE HANDLER FOR;\n    DECLARE v INT DEFAULT;\nEND",
 			want: []string{"handler", "declaration"},
 		},
+		{
+			name: "REPEAT() and IF EXISTS guards open no block",
+			body: "BEGIN\n    SET @s = REPEAT('x', 3);\n    DROP TEMPORARY TABLE IF EXISTS tmp;\n" +
+				"    CREATE TEMPORARY TABLE IF NOT EXISTS tmp (id INT);\n" +
+				"    IF NOT EXISTS (SELECT 1 FROM tmp) THEN\n        INSERT INTO tmp VALUES (1);\n    END IF;\n" +
+				"    REPEAT\n        SET @s = CONCAT(@s, REPEAT('y', 1));\n    UNTIL LENGTH(@s) > 5 END REPEAT;\nEND",
+			want: []string{"set", "raw", "raw", "if", "repeat"},
+		},
 		{name: "a function's RETURN body", body: "RETURN a + b", want: []string{"return"}},
 		{name: "a compound function body", body: "BEGIN\n    INSERT INTO t1 VALUES (x);\n    RETURN x+2;\nEND",
 			want: []string{"insert", "return"}},
