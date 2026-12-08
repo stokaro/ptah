@@ -242,32 +242,29 @@ func plannedFiles(c *qt.C, dir string) string {
 }
 
 // nativePlanningVerbs are the native verbs that show or write a plan, each asking
-// through its own planning call. qualifier is what the verb writes in front of
-// the name of an object in the target's current schema on a URL that pins no
-// search_path. The schema verbs and `migrations generate` place the desired
-// names in that schema. `migrations plan` compares the source as written and
-// leaves these names unqualified.
+// through its own planning call. Every one of them places the desired names in
+// the target's current schema, so on a URL that pins no search_path each writes
+// "public". in front of an object there.
 var nativePlanningVerbs = []struct {
-	name      string
-	qualifier string
-	args      func(target, schema string) []string
+	name string
+	args func(target, schema string) []string
 }{
-	{name: "schema apply --dry-run", qualifier: `"public".`, args: func(target, schema string) []string {
+	{name: "schema apply --dry-run", args: func(target, schema string) []string {
 		return []string{"schema", "apply", "--db-url", target, "--schema-file", schema, "--schemas", "public", "--dry-run"}
 	}},
-	{name: "schema plan", qualifier: `"public".`, args: func(target, schema string) []string {
+	{name: "schema plan", args: func(target, schema string) []string {
 		return []string{"schema", "plan", "--db-url", target, "--schema-file", schema, "--schemas", "public", "--output", "plan.json"}
 	}},
-	{name: "schema diff", qualifier: `"public".`, args: func(target, schema string) []string {
+	{name: "schema diff", args: func(target, schema string) []string {
 		return []string{"schema", "diff", "--from", target, "--to", schema, "--schemas", "public"}
 	}},
-	{name: "schema compare", qualifier: `"public".`, args: func(target, schema string) []string {
+	{name: "schema compare", args: func(target, schema string) []string {
 		return []string{"schema", "compare", "--db-url", target, "--schema-file", schema, "--schemas", "public"}
 	}},
 	{name: "migrations plan", args: func(target, schema string) []string {
 		return []string{"migrations", "plan", "--db-url", target, "--schema-file", schema, "--schemas", "public"}
 	}},
-	{name: "migrations generate", qualifier: `"public".`, args: func(target, schema string) []string {
+	{name: "migrations generate", args: func(target, schema string) []string {
 		return []string{"migrations", "generate", "--db-url", target, "--schema-file", schema, "--schemas", "public",
 			"--migrations-dir", "migrations", "--name", "exact"}
 	}},
@@ -337,10 +334,10 @@ func TestNativePlanningVerbsE2E_AnEnumRebuildLeavesTheOtherDropsWithoutAGuard(t 
 
 			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 			planned := run.Stdout + plannedFiles(c, dir)
-			c.Assert(planned, qt.Contains, `ALTER TYPE `+test.qualifier+`"e" RENAME TO "e__ptah_old";`)
-			c.Assert(planned, qt.Contains, `DROP VIEW `+test.qualifier+`"v";`)
-			c.Assert(planned, qt.Contains, `DROP INDEX `+test.qualifier+`"i";`)
-			c.Assert(planned, qt.Contains, `ALTER TABLE `+test.qualifier+`"t" DROP CONSTRAINT "t_a_check";`)
+			c.Assert(planned, qt.Contains, `ALTER TYPE "public"."e" RENAME TO "e__ptah_old";`)
+			c.Assert(planned, qt.Contains, `DROP VIEW "public"."v";`)
+			c.Assert(planned, qt.Contains, `DROP INDEX "public"."i";`)
+			c.Assert(planned, qt.Contains, `ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check";`)
 			c.Assert(planned, qt.Not(qt.Contains), "IF EXISTS")
 		})
 	}
