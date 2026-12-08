@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/convert/dbschematogo"
@@ -180,4 +181,45 @@ func TestProviderColumnsKeepsDistinctCapturedIdentities(t *testing.T) {
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 	c.Assert(current.Tables[0].Name, qt.Equals, "RECORDS")
 	c.Assert(current.Tables[0].Columns[0].Name, qt.Equals, "ID")
+}
+
+// TestProviderColumnsTypeRounding compares a column type change a provider
+// answers, the way YDB's provider owns the type aspect, and reads what the
+// change does to the values with the readings the provider states. With them,
+// Double under Float keeps fewer significant digits and is recorded for the
+// scan, Int32 under Utf8 keeps every value, and Int32 under a name they leave
+// out is recorded as a conversion whose values nothing reads, which the apply
+// refuses. Without them, as for a provider that states conditions alone,
+// each is planned as the provider answered it.
+func TestProviderColumnsTypeRounding(t *testing.T) {
+	for _, test := range []struct {
+		name, rounding string
+		held, declared string
+		want           *difftypes.Rounding
+	}{
+		{"a double under a float, read", "read", "Double", "Float", &difftypes.Rounding{HeldType: "Double", DeclaredType: "Float"}},
+		{"an integer under text, read", "read", "Int32", "Utf8", nil},
+		{"an integer under a name the readings leave out", "read", "Int32", "Json",
+			&difftypes.Rounding{HeldType: "Int32", DeclaredType: "Json", Unread: true}},
+		{"a double under a float, without readings", "stated", "Double", "Float", nil},
+		{"an integer under a name nothing reads, without readings", "stated", "Int32", "Json", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, runtime := yamlProviderEnvironment(c, "column-semantics", []string{"FIXTURE_ROUNDING=" + test.rounding})
+			desired, current := columnDeclarations(), columnObservation()
+			desired.Fields[1].Type = test.declared
+			current.Tables[0].Columns[1].DataType = test.held
+			current.Tables[0].Columns[1].ColumnType = test.held
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "fixture", runtime)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+			column := diff.TablesModified[0].ColumnsModified[0]
+			c.Assert(column.Changes, qt.DeepEquals, map[string]string{"type": test.held + " -> " + test.declared})
+			c.Assert(column.Rounding, qt.DeepEquals, test.want)
+		})
+	}
 }

@@ -810,6 +810,24 @@ conditions the provider states for the engine (`engine.rounding`, contract
 Ptah nothing to read the engine's values with, so `ptah migrations generate`
 refuses such a change and names `--allow-value-rounding`.
 
+The provider can also state what its engine's type names hold
+(`engine.rounding-readings`, contract 26.6). YDB's `Float` is a 32-bit float
+and its `Datetime` keeps whole seconds, so with YDB's readings Ptah reads
+`Double` to `Float` as a change that keeps fewer significant digits and
+`Timestamp` to `Datetime` as one that drops the fraction of a second, and reads
+the rows of both. A reading only says what a name holds: the check still
+converts with the engine's own type. With readings, `Int32` to `Utf8` keeps
+every value and is planned, and a change between a type that holds numbers or
+times and a name no reading covers and Ptah reads no values of is refused unless
+the request to round is made.
+
+Without readings, each type name is read as Ptah spells it. Where the provider
+compares column types itself (`schema.columns`), a change one of whose types
+Ptah reads no values of is planned as the provider answered it, with no check:
+nothing tells a name the engine spells its own way from one whose values
+nobody reads, and refusing would stop every change that touches such a name.
+State readings to have such a change refused.
+
 `ptah migrations generate --allow-value-rounding` reads no rows and writes both
 directions without rounding checks. Each affected column gets a comment in place of
 its check, saying that the rounding was allowed when the file was generated, so it rounds the values

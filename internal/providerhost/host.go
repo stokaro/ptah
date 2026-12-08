@@ -139,6 +139,12 @@ var hostFeatures = []string{
 	// them, with the conditions an engine's provider states; see
 	// declareRounding.
 	provider.RoundingFeature,
+	// The conditions include what the engine's type names hold, which the
+	// plan reads a change of a type the host spells otherwise by: YDB's Float
+	// is a 32-bit float. Without the feature the provider leaves them out, and
+	// such a change is read by the name as the host spells it; see
+	// roundingConditions.
+	provider.RoundingReadingsFeature,
 	// The note that counts the roles a read leaves out names the reason the
 	// provider gives; see rolescope.ReportUndescribed.
 	provider.RoleScopeReasonsFeature,

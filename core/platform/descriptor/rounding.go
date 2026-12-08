@@ -109,6 +109,17 @@ type Rounding struct {
 	// type ([Rounding.BuiltIns]). Empty reads every quoted name without its
 	// quotes.
 	CatalogNames []string `json:"catalog_names,omitempty"`
+	// Readings maps a type name, in lowercase, to the spelling of a type
+	// Ptah reads that holds the same values, for an engine no descriptor
+	// describes: an executable provider's engine, whose type names may hold
+	// other values than the type Ptah reads by that name. YDB's Float holds
+	// 32 bits, where Ptah reads a bare float as 64, so its reading is float4.
+	// A plan reads the kind, size, sign and precision of a change from the
+	// reading, and never writes the reading into a condition or a statement:
+	// a condition converts with the engine's own type. A name not listed is
+	// read as it is spelled. A descriptor states none, since its comparison
+	// says what its types hold ([Comparison.BareTypes]); see [Rounding.Validate].
+	Readings map[string]string `json:"readings,omitempty"`
 }
 
 // RoundingColumn and the placeholders after it are what the Rounding
@@ -135,6 +146,10 @@ func (d Dialect) validateRounding() error {
 	if err := d.Rounding.problem(); err != nil {
 		return fmt.Errorf("%w: dialect %q: %w", ErrInvalidDescriptor, d.Name, err)
 	}
+	if len(d.Rounding.Readings) > 0 {
+		return fmt.Errorf("%w: dialect %q: a descriptor states no rounding readings; its comparison's bare types say "+
+			"what its types hold", ErrInvalidDescriptor, d.Name)
+	}
 	return nil
 }
 
@@ -143,11 +158,11 @@ func (d Dialect) validateRounding() error {
 // condition holds the placeholders it needs, an array or a composite comes with
 // the round trip that reads its elements, every name and spelling key is
 // lowercase and not empty, every spelling is not blank, and where r lists
-// built-in names, each catalog name and synonym begins with one of them. The
-// zero value is valid and states no condition. A descriptor's conditions are
-// validated with the rest of the descriptor; Validate is for conditions that
-// arrive apart from one, such as those an executable provider states for its
-// engine.
+// built-in names, each catalog name, synonym and reading begins with one of
+// them. The zero value is valid and states no condition. A descriptor's
+// conditions are validated with the rest of the descriptor, which also refuses
+// readings; Validate is for conditions that arrive apart from one, such as
+// those an executable provider states for its engine, and accepts them.
 func (r Rounding) Validate() error {
 	if err := r.problem(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDescriptor, err)
@@ -186,7 +201,7 @@ func (r Rounding) problem() error {
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
-	}{{"cast type", r.CastTypes}, {"domain", r.Domains}, {"synonym", r.Synonyms}} {
+	}{{"cast type", r.CastTypes}, {"domain", r.Domains}, {"synonym", r.Synonyms}, {"reading", r.Readings}} {
 		for _, name := range slices.Sorted(maps.Keys(spellings.of)) {
 			spelling := spellings.of[name]
 			if name == "" || name != strings.ToLower(name) || strings.TrimSpace(spelling) == "" {
@@ -210,14 +225,17 @@ func (r Rounding) problem() error {
 	return builtInsProblem(r)
 }
 
-// builtInsProblem refuses a catalog name or a synonym that is not one of the
-// dialect's own names, where the rounding lists them: the reader would read
-// the name as the user's type and the catalog name or synonym as nothing.
+// builtInsProblem refuses a catalog name, a synonym or a reading that is not
+// one of the dialect's own names, where the rounding lists them: the reader
+// would read the name as the user's type and the catalog name, synonym or
+// reading as nothing.
 func builtInsProblem(rounding Rounding) error {
 	if len(rounding.BuiltIns) == 0 {
 		return nil
 	}
-	for _, name := range slices.Concat(rounding.CatalogNames, slices.Sorted(maps.Keys(rounding.Synonyms))) {
+	names := slices.Concat(rounding.CatalogNames, slices.Sorted(maps.Keys(rounding.Synonyms)),
+		slices.Sorted(maps.Keys(rounding.Readings)))
+	for _, name := range names {
 		if first, _, _ := strings.Cut(name, " "); !slices.Contains(rounding.BuiltIns, first) {
 			return fmt.Errorf("the rounding name %q is not one of its built-in names", name)
 		}

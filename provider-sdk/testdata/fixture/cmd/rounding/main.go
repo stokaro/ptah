@@ -13,6 +13,13 @@
 // condition the engine refuses whatever the rows hold. Where FIXTURE_ROUNDING
 // is "refused", the conditions call a function SQLite does not have, which
 // the engine refuses with no row to read.
+//
+// Where FIXTURE_ROUNDING is "read", the conditions of "stated" come with
+// readings (engine.rounding-readings) of type names a declaration may write
+// as YDB spells them: Float is a 32-bit float, Double a 64-bit one, and Utf8
+// text. The host then reads Double under Float as a change that keeps fewer
+// significant digits and Int32 under Utf8 as one that keeps every value,
+// where without the readings it reads neither.
 package main
 
 import (
@@ -41,6 +48,11 @@ var conditions = map[string]*protocol.EngineRounding{
 		Decimal:   "fixture_absent({column}) <> CAST({column} AS {type})",
 		RoundTrip: "fixture_absent({column}) <> CAST(CAST({column} AS {type}) AS {held})",
 	},
+	"read": {
+		Decimal:   "{column} <> CAST({column} AS {type})",
+		RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+		Readings:  map[string]string{"float": "float4", "double": "float8", "utf8": "text"},
+	},
 }
 
 func main() {
@@ -59,6 +71,10 @@ func main() {
 		description.Features = append(description.Features, provider.RoundingFeature)
 		description.Engines[0].Features = append(description.Engines[0].Features, provider.RoundingFeature)
 		description.Engines[0].Rounding = rounding
+		if len(rounding.GetReadings()) > 0 {
+			description.Features = append(description.Features, provider.RoundingReadingsFeature)
+			description.Engines[0].Features = append(description.Engines[0].Features, provider.RoundingReadingsFeature)
+		}
 	}
 	owner := &backend.Provider{}
 	err := runtime.Serve(runtime.Server{Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,

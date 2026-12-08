@@ -52,7 +52,7 @@ func (e Engine) readsHeld(typ string) bool {
 	if e.Reads(typ) {
 		return true
 	}
-	element, _ := unwrappedType(typ)
+	element, _ := unwrappedType(e.Reading(typ))
 	return unsizedDecimal(parseSpec(element), &e)
 }
 
