@@ -344,8 +344,17 @@ func TestSchemaApplyCockroachDBRevokeAllE2E(t *testing.T) {
 // the declaration and the catalog spell it alike.
 func newOracleRevokeAllServer(c *qt.C, held string) (revokeAllServer, string) {
 	c.Helper()
+	return newOracleRevokeAllServerOn(c, dbtarget.OracleAdmin, held)
+}
+
+// newOracleRevokeAllServerOn is [newOracleRevokeAllServer] on the server the
+// administrative engine adminEngine names. It names no engine itself, so a
+// test that asks for an Oracle 23 engine here is selected for that server
+// alone.
+func newOracleRevokeAllServerOn(c *qt.C, adminEngine dbtarget.Engine, held string) (revokeAllServer, string) {
+	c.Helper()
 	ctx := c.Context()
-	adminURL := dbtarget.URL(c, dbtarget.OracleAdmin)
+	adminURL := dbtarget.URL(c, adminEngine)
 	admin, err := dbschema.ConnectToDatabase(ctx, adminURL)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(admin) })
