@@ -178,7 +178,8 @@ func TestEngineConversion_NumberAsTimeRefused(t *testing.T) {
 // TestEngineConversion_TimeAndFractionUnreadOnAProvider reads a time under a
 // float or a decimal, and a float or a decimal under a time, as unread on a
 // provider's engine, and names why: the provider states one round trip, and
-// YDB's CAST takes no float or decimal back to a time.
+// YDB's CAST takes no float or decimal back to a time. Loses reads no loss in
+// it either, so a plan file's record that claims one is refused.
 func TestEngineConversion_TimeAndFractionUnreadOnAProvider(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -202,6 +203,8 @@ func TestEngineConversion_TimeAndFractionUnreadOnAProvider(t *testing.T) {
 			c.Assert(loses, qt.IsFalse)
 			c.Assert(loss, qt.Equals, typechange.Loss{})
 			c.Assert(test.engine.UnreadReason(test.held, test.declared), qt.Equals, timeAndFraction)
+			_, recorded := test.engine.Loses(test.held, test.declared)
+			c.Assert(recorded, qt.IsFalse)
 		})
 	}
 }

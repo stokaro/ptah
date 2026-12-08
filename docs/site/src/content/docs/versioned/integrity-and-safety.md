@@ -826,6 +826,11 @@ as a number converted to a time; the rows of both are read too. YDB's
 `CAST` takes no `Float`, `Double` or `Decimal` back to a time, so a change between
 a time and one of them counts every value that is not NULL.
 
+A `Datetime64`, `Timestamp64` or `Date32` declared as `Datetime`, `Timestamp` or
+`Date`, and an `Interval64` declared as `Interval`, holds values the new type
+does not: YDB reads `1950-01-01` as NULL under `Datetime`, so the rows are read
+first.
+
 A reading only says what a name holds: the check still
 converts with the engine's own type. With readings, `Int32` to `Utf8` keeps
 every value and is planned, while `Utf8` or `String` declared as a number or a
