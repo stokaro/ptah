@@ -60,6 +60,29 @@ func TestEngineReading_HappyPath(t *testing.T) {
 	}
 }
 
+// TestEngineReading_NameOfWords reads a name of several words whole, whether
+// parentheses follow its first word or not: a reading of `timestamp with time
+// zone` reads both spellings, and keeps the parentheses that follow the first
+// word where the reading writes none of its own.
+func TestEngineReading_NameOfWords(t *testing.T) {
+	engine := typechange.Engine{Undescribed: true, Readings: map[string]string{"timestamp with time zone": "timestamptz", "time with time zone": "timetz(6)"}}
+	tests := []struct {
+		name, typ, want string
+	}{
+		{"the words alone", "timestamp with time zone", "timestamptz"},
+		{"parentheses after the first word", "timestamp(3) with time zone", "timestamptz(3)"},
+		{"another case and spacing", "TIMESTAMP(3)  WITH TIME ZONE", "timestamptz(3)"},
+		{"brackets after the words", "timestamp(3) with time zone[]", "timestamptz(3)[]"},
+		{"parentheses the reading replaces", "time(3) with time zone", "timetz(6)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(engine.Reading(test.typ), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestEngineReading_AsSpelled returns a type as it is spelled where its name
 // has no reading, and every type on an engine that states none.
 func TestEngineReading_AsSpelled(t *testing.T) {
@@ -71,6 +94,8 @@ func TestEngineReading_AsSpelled(t *testing.T) {
 		{"a name with no reading", readEngine, "Decimal(22,9)"},
 		{"a longer name that begins with one that has a reading", readEngine, "Timestamp64"},
 		{"a name followed by words the reading does not name", readEngine, "timestamp with time zone"},
+		{"a name with parentheses followed by words the reading does not name", readEngine, "timestamp(3) with time zone"},
+		{"a name with parentheses and brackets followed by words", readEngine, "timestamp(3) with time zone[]"},
 		{"an engine that states no reading", unreadEngine, "Float"},
 	}
 	for _, test := range tests {
