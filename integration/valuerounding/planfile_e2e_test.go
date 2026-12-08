@@ -4,8 +4,10 @@ package valuerounding_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -266,4 +268,49 @@ func TestSchemaApplyReadsTheRecordsOfASavedPlanAgainE2E(t *testing.T) {
 			c.Assert(read(c, target, engine.readBack), qt.Equals, engine.held)
 		})
 	}
+}
+
+// TestCompatSchemaApplyRefusesAPlanWithoutRecordsSQLServerE2E saves two plans
+// that lower the scale of prices.amount on SQL Server while its row fits, one
+// with the request to round, removes the rounding records from the other, and
+// stores 1.234 before applying them through `ptah-compat schema apply --plan`.
+// The request is a field of its own, so the plan saved with it differs from
+// the one whose records were removed, and the missing records do not read as
+// the request: the apply reads the plan's statements, refuses the change, and
+// the value reads back as 1.234. The plan saved with the request then applies
+// and rounds it to 1.2.
+func TestCompatSchemaApplyRefusesAPlanWithoutRecordsSQLServerE2E(t *testing.T) {
+	c := qt.New(t)
+	target := sqlServerServer.scratch(c, sqlServerPrices, sqlServerPricesRow)
+	stripped := savedPlan(c, target)
+	allowed := filepath.Join(c.TempDir(), "allowed.plan.json")
+	planned := ptah(c, "schema", "plan", "--db-url", target, "--schema-file", schemaFile(c, sqlServerPricesDesired),
+		"--save", "--output", allowed, "--allow-value-rounding")
+	c.Assert(planned.ExitCode, qt.Equals, 0, outcome(planned))
+	dropKey(c, stripped, "roundings")
+	run(c, target, "UPDATE prices SET amount = 1.234 WHERE id = 4")
+
+	refused := compat(c, nil, "schema", "apply", "-u", target, "--plan", "file://"+filepath.ToSlash(stripped), "--auto-approve")
+
+	c.Assert(refused.ExitCode, qt.Equals, 1, outcome(refused))
+	c.Assert(refused.Stderr, qt.Contains, refusal)
+	c.Assert(refused.Stderr, qt.Contains, `column "amount" of table "prices" from DECIMAL(8,3) to DECIMAL(8,1), where 1 row holds`)
+	c.Assert(read(c, target, "SELECT CONVERT(varchar(40), amount) FROM prices"), qt.Equals, "1.234")
+	c.Assert(planKeys(c, stripped), qt.Not(qt.Contains), "value_rounding_allowed")
+	c.Assert(planKeys(c, allowed), qt.Contains, "value_rounding_allowed")
+
+	rounded := compat(c, nil, "schema", "apply", "-u", target, "--plan", "file://"+filepath.ToSlash(allowed), "--auto-approve")
+
+	c.Assert(rounded.ExitCode, qt.Equals, 0, outcome(rounded))
+	c.Assert(read(c, target, "SELECT CONVERT(varchar(40), amount) FROM prices"), qt.Equals, "1.2")
+}
+
+// planKeys lists the top-level keys of the saved plan document plan.
+func planKeys(c *qt.C, plan string) []string {
+	c.Helper()
+	contents, err := os.ReadFile(plan)
+	c.Assert(err, qt.IsNil)
+	var document map[string]any
+	c.Assert(json.Unmarshal(contents, &document), qt.IsNil)
+	return slices.Sorted(maps.Keys(document))
 }
