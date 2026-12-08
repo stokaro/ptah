@@ -460,18 +460,33 @@ func rowAlias(alias, defaultName string) string {
 var triggerStatuses = map[bool]string{false: "ENABLED", true: "DISABLED"}
 
 // sameTriggerEvent reports whether two event lists name the same events. The
-// members are compared in PostgreSQL's order, and each UPDATE column is folded
-// before its identity key is taken: an unquoted name to lower case and a quoted
-// one to what is inside the quotes. PostgreSQL reports a column the way
+// members are compared in PostgreSQL's order, and each UPDATE column by its
+// identity key ([triggerColumnKey]). PostgreSQL reports a column the way
 // quote_ident prints it, `b` or `"Total"`, and a declaration may write `B` for
 // the first.
 func sameTriggerEvent(semantics identifier.Semantics, desired, database string) bool {
 	column := func(name string) string {
-		return semantics.ColumnIdentityKey(foldTriggerColumn(name))
+		return triggerColumnKey(semantics, name)
 	}
 	return triggerdef.Canonical(desired, column) == triggerdef.Canonical(database, column)
 }
 
+// triggerColumnKey is the identity key of an UPDATE OF column. A target that
+// states how it folds an unquoted name keys the column as written, quotes and
+// all, since its keys tell a quoted name from a bare one: Oracle keeps a quoted
+// "note" as note and a bare note as NOTE, two columns a table may hold side by
+// side. Folded to lower case first, both are note, and a trigger moved from
+// one to the other reads as unchanged (stokaro/ptah#7272). Every other target
+// keys the column [foldTriggerColumn] folds.
+func triggerColumnKey(semantics identifier.Semantics, name string) string {
+	if semantics.UnquotedFold != "" {
+		return semantics.ColumnIdentityKey(name)
+	}
+	return semantics.ColumnIdentityKey(foldTriggerColumn(name))
+}
+
+// foldTriggerColumn is an UPDATE OF column folded as PostgreSQL folds it: an
+// unquoted name to lower case, and a quoted one to what is inside the quotes.
 func foldTriggerColumn(name string) string {
 	if unquoted, quoted := strings.CutPrefix(name, `"`); quoted {
 		return strings.ReplaceAll(strings.TrimSuffix(unquoted, `"`), `""`, `"`)

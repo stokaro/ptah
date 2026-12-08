@@ -1,6 +1,7 @@
 package compare_test
 
 import (
+	"cmp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -17,6 +18,8 @@ import (
 // oracleTrigger is one side's view of an Oracle trigger, reduced to the parts
 // these tests vary.
 type oracleTrigger struct {
+	// event is the event list, UPDATE where empty.
+	event    string
 	when     string
 	oldAlias string
 	newAlias string
@@ -26,14 +29,14 @@ type oracleTrigger struct {
 
 func (s oracleTrigger) declared() schemamodel.Trigger {
 	return schemamodel.Trigger{
-		Name: "TRG", Table: "A", Timing: "BEFORE", Event: "UPDATE", ForEach: "ROW",
+		Name: "TRG", Table: "A", Timing: "BEFORE", Event: cmp.Or(s.event, "UPDATE"), ForEach: "ROW",
 		When: s.when, OldAlias: s.oldAlias, NewAlias: s.newAlias, Disabled: s.disabled, Body: s.body,
 	}
 }
 
 func (s oracleTrigger) read() catalog.Trigger {
 	return catalog.Trigger{
-		Name: "TRG", Table: "A", Timing: "BEFORE", Event: "UPDATE", ForEach: "ROW",
+		Name: "TRG", Table: "A", Timing: "BEFORE", Event: cmp.Or(s.event, "UPDATE"), ForEach: "ROW",
 		When: s.when, OldAlias: s.oldAlias, NewAlias: s.newAlias, Disabled: s.disabled, Body: s.body,
 	}
 }
@@ -62,6 +65,16 @@ func TestTriggerDefinitions_OracleSpelling_HappyPath(t *testing.T) {
 			name:     "a quoted alias in upper case, which is the bare one",
 			declared: oracleTrigger{newAlias: `"N"`, body: "BEGIN NULL; END;"},
 			read:     oracleTrigger{newAlias: "N", body: "BEGIN NULL; END;"},
+		},
+		{
+			name:     "a bare UPDATE OF column the server prints in upper case",
+			declared: oracleTrigger{event: "UPDATE OF note", body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{event: "UPDATE OF NOTE", body: "BEGIN NULL; END;"},
+		},
+		{
+			name:     "a quoted UPDATE OF column in lower case, read back with its quotes",
+			declared: oracleTrigger{event: `UPDATE OF "note"`, body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{event: `UPDATE OF "note"`, body: "BEGIN NULL; END;"},
 		},
 		{
 			name:     "a default alias written out",
@@ -99,6 +112,12 @@ func TestTriggerDefinitions_OracleChanges(t *testing.T) {
 			declared: oracleTrigger{oldAlias: "prev", body: "BEGIN NULL; END;"},
 			read:     oracleTrigger{oldAlias: "O", body: "BEGIN NULL; END;"},
 			want:     map[string]string{"aliases": "old=O new=NEW -> old=prev new=NEW"},
+		},
+		{
+			name:     "a bare UPDATE OF column against the quoted one in lower case",
+			declared: oracleTrigger{event: "UPDATE OF note", body: "BEGIN NULL; END;"},
+			read:     oracleTrigger{event: `UPDATE OF "note"`, body: "BEGIN NULL; END;"},
+			want:     map[string]string{"event": `UPDATE OF "note" -> UPDATE OF note`},
 		},
 		{
 			name:     "a bare alias against the quoted one in lower case",

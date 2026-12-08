@@ -600,6 +600,47 @@ func TestOracleTriggersE2E_QuotedRowAlias(t *testing.T) {
 	c.Assert(renamed, qt.Contains, "REFERENCING NEW AS n\n", qt.Commentf("stdout:\n%s", renamed))
 }
 
+// oracleUpdateOfTrigger declares a table with a column "note" and a column
+// NOTE beside it, and a trigger that fires on an update of column.
+func oracleUpdateOfTrigger(column string) string {
+	return "CREATE TABLE orders (\n  id NUMBER(10) PRIMARY KEY,\n  \"note\" VARCHAR2(100),\n  NOTE VARCHAR2(100)\n);\n" +
+		"CREATE TRIGGER orders_bu BEFORE UPDATE OF " + column + " ON orders FOR EACH ROW\nBEGIN\n  NULL;\nEND;\n/\n"
+}
+
+// TestOracleTriggersE2E_QuotedUpdateOfColumn declares a trigger on an update
+// of the column "note", quoted in lower case, beside a column NOTE. A second
+// apply plans nothing, and the trigger declared on a bare note, which names
+// NOTE, fires on another column, which the plan replaces. Folded to lower case
+// before they are compared, both columns are note, and the plan reports the
+// moved trigger as synced (stokaro/ptah#7272).
+func TestOracleTriggersE2E_QuotedUpdateOfColumn(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	binary := filepath.Join(c.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	quoted := writeDeclaredSchema(c, oracleUpdateOfTrigger(`"note"`))
+	bare := writeDeclaredSchema(c, oracleUpdateOfTrigger("note"))
+
+	applied, appliedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", quoted, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied, appliedStderr))
+	again, againStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", quoted, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", againStderr))
+	moved, movedStderr, err := runCLIProcess(ctx, c.TempDir(), binary,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", bare, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", movedStderr))
+	var column string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT column_name FROM user_trigger_cols WHERE trigger_name = 'ORDERS_BU'").
+		Scan(&column), qt.IsNil)
+
+	c.Assert(column, qt.Equals, "note")
+	c.Assert(again, qt.Contains, "Schema is synced")
+	c.Assert(moved, qt.Contains, "BEFORE UPDATE OF note ON orders", qt.Commentf("stdout:\n%s", moved))
+}
+
 // oracleAccountTriggers lists the account's triggers as name, type, status and
 // validity: USER_TRIGGERS.STATUS says ENABLED of a trigger that did not
 // compile, so USER_OBJECTS.STATUS is read beside it.
