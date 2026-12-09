@@ -166,9 +166,61 @@ func TestApplyClickHouseWorkloadEntitiesE2E_RefusesOn2410(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(applied.Stderr, qt.Matches, "(?s).*ClickHouse WORKLOAD \""+p+"root\" cannot be declared on this server: "+
-		"ClickHouse 24\\.10[^ ]* has no workload entities; they arrive in 24\\.11.*")
+		"ClickHouse holds workload entities from 24\\.11 and this run plans for an earlier release.*")
 	c.Assert(catalogReadBack(c, url, []string{
 		"SELECT name FROM system.tables WHERE database = 'system' AND name = 'workloads'",
 		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name != 'ptah_schema_apply_log'",
 	}), qt.DeepEquals, [][]string{{}, {}})
+}
+
+// TestClickHouseWorkloadEntitiesE2E_InspectsAndRehearsesOn2410 reads a
+// ClickHouse 24.10 server, which has no workload entities, through the two
+// commands that write a read back as statements: schema inspect writes the
+// table and no entity, and an apply rehearsed on a dev database of the same
+// server replays the target there and creates the declared table. The read
+// records that the server holds no entity, so neither command refuses it.
+func TestClickHouseWorkloadEntitiesE2E_InspectsAndRehearsesOn2410(t *testing.T) {
+	c := qt.New(t)
+	admin := dbtarget.URL(c, dbtarget.ClickHouse2410)
+	url := createdDevDialectDatabase(c, admin, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dev := createdDevDialectDatabase(c, admin, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	rebuildExec(c, connectDevDialect(c, url), "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id")
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte("CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n"+
+		"CREATE TABLE added (id UInt64) ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--dev-url", dev, "--auto-approve")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Matches, "(?s).*CREATE TABLE `?kept`? .*")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "WORKLOAD")
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name != 'ptah_schema_apply_log' ORDER BY name",
+	}), qt.DeepEquals, [][]string{{"added", "kept"}})
+}
+
+// TestClickHouseWorkloadEntitiesE2E_SchemaDiffPlansForTheNamedServerVersion
+// diffs two files that declare workloads with a ClickHouse 24.10 dev database.
+// Two files hold no connection to the server they are planned for, so the run
+// plans for the oldest ClickHouse line and refuses the declared workload by
+// name, and --server-version naming 26.11 lets the comparison reach it.
+func TestClickHouseWorkloadEntitiesE2E_SchemaDiffPlansForTheNamedServerVersion(t *testing.T) {
+	c := qt.New(t)
+	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse2410), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := c.TempDir()
+	from := filepath.Join(dir, "from.sql")
+	to := filepath.Join(dir, "to.sql")
+	c.Assert(os.WriteFile(from, []byte("CREATE WORKLOAD all;\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(to, []byte("CREATE WORKLOAD all;\nCREATE WORKLOAD team IN all;\n"), 0o600), qt.IsNil)
+
+	unpinned := runPtahIn(c, "schema", "diff", "--from", from, "--to", to, "--dev-url", dev)
+	pinned := runPtahIn(c, "schema", "diff", "--from", from, "--to", to, "--dev-url", dev, "--server-version", "26.11.9")
+
+	c.Assert(unpinned.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(unpinned.Stderr, qt.Matches, "(?s).*ClickHouse WORKLOAD \"all\" cannot be declared on this server: "+
+		"ClickHouse holds workload entities from 24\\.11 and this run plans for an earlier release.*")
+	c.Assert(pinned.ExitCode, qt.Equals, 0, qt.Commentf("%s", pinned.Stderr))
+	c.Assert(pinned.Stderr, qt.Not(qt.Contains), "cannot be declared on this server")
 }

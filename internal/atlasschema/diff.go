@@ -861,7 +861,15 @@ func diffResolvedStates(
 		compareOpts.IdentifierSemantics = offlineDiffSemantics(toState, server.identifiers)
 	}
 	compareOpts.ReplayedCurrent = replaysCurrent(conn, fromState)
-	compared, undecided, err := compareDiffSides(ctx, conn, to, fromSide.database, compareOpts, opts.Runtime)
+	// A comparison that holds no connection plans for the server
+	// --server-version names, as validation and rendering do. Without the
+	// flag it keeps the dialect's default preset, whichever server answered
+	// for the documents.
+	var comparedCaps capability.Capabilities
+	if opts.ServerVersion != "" {
+		comparedCaps = capabilities
+	}
+	compared, undecided, err := compareDiffSides(ctx, conn, to, fromSide.database, compareOpts, comparedCaps, opts.Runtime)
 	if err != nil {
 		return comparedDiff{}, err
 	}
@@ -1165,16 +1173,21 @@ func nameDiffChanges(changes []atlasreport.SchemaChange, plan planner.RenderedPl
 // text while a --to file holds the author's. Compared offline, a diff between a
 // migration directory and the schema file it was written from drops and
 // re-creates every one of them (stokaro/ptah#3651).
+//
+// caps are what an offline comparison plans for, and the zero set takes the
+// dialect's default preset. A comparison on conn plans for the connection's
+// server and ignores them.
 func compareDiffSides(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	desired *schemamodel.Database,
 	current *catalog.Database,
 	opts *config.CompareOptions,
+	caps capability.Capabilities,
 	runtime schemadiff.DatabaseRuntime,
 ) (*difftypes.SchemaDiff, schemadiff.Diagnostics, error) {
 	if conn == nil {
-		return schemadiff.CompareReportingUndecidedAdditions(ctx, desired, current, opts, runtime)
+		return schemadiff.CompareReportingUndecidedAdditionsFor(ctx, desired, current, opts, caps, runtime)
 	}
 	compared, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, opts, runtime)
 	if err != nil {
