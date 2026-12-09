@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chcompare"
 	"ptah.run/dialect/clickhouse/chdiff"
@@ -152,6 +153,25 @@ func TestWorkloadEntityService_FailurePath(t *testing.T) {
 		c.Assert(result.Changes, qt.HasLen, 0)
 		c.Assert(result.Undecided, qt.HasLen, 1)
 		c.Assert(result.Undecided[0].Reason, qt.Equals, "the server's workload entity of this name, or its absence, was not established: a CPU resource")
+	})
+	t.Run("server without workload entities", func(t *testing.T) {
+		c := qt.New(t)
+		coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "ClickHouse 24.10.4.191 has no workload entities; they arrive in 24.11"}, nil)
+		c.Assert(err, qt.IsNil)
+		objects, err := schemaext.NewObjects()
+		c.Assert(err, qt.IsNil)
+
+		result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+			Target: platform.ClickHouse, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+			Desired: schemaext.ObjectState{Objects: desiredEntities(c, map[string]chschema.WorkloadEntity{"team": workload("")})},
+			Current: schemaext.ObjectState{Objects: objects, Coverage: coverage},
+		})
+
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse WORKLOAD "team" cannot be declared on this server: `+
+			`ClickHouse 24\.10\.4\.191 has no workload entities; they arrive in 24\.11`)
+		c.Assert(result.Complete, qt.IsFalse)
 	})
 	t.Run("wrong target", func(t *testing.T) {
 		c := qt.New(t)

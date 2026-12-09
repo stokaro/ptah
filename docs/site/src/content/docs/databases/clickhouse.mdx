@@ -2226,8 +2226,9 @@ run takes authority over an entity only where the declaration claims it:
 A declaration that states no entity changes none, whatever the server holds,
 so a run that manages one database never gains authority over the server's
 scheduling. On ClickHouse 24.11 to 25.x the server holds one root workload, so
-declaring that root claims every workload on the server. The plan does not yet
-list the unmanaged entities it keeps (stokaro/ptah#6365).
+declaring that root claims every workload on the server. The plan does not
+list the unmanaged entities it keeps; `ptah schema inspect` shows every entity
+the server holds.
 
 The references between entities order the statements. A parent workload and
 the resources a workload's settings name are created or replaced before the
@@ -2265,9 +2266,9 @@ too, so the output holds a reference it does not declare.
 
 ### Release lines, privileges and scope
 
-Workload entities arrive in ClickHouse 24.11. On 24.10 Ptah plans nothing for a
-declared entity and says why in a warning. The resource forms differ by
-line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
+Workload entities arrive in ClickHouse 24.11. On 24.10 Ptah refuses a declared
+entity by name and applies nothing, because the server cannot hold it. The
+resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
 and 26.11 adds memory resources. Lines before 26.x refuse a second root
 workload.
 
@@ -2278,15 +2279,26 @@ account refused them leaves the entities not inspected, and nothing is planned
 for them. A selector `*[type=workload_entity]` leaves every entity out of a run
 and keeps the read away from both tables.
 
-Ptah manages the entities of the server it connects to. `ON CLUSTER` needs
-ZooKeeper (`workload_zookeeper_path`); with it, every replica shares the
-definitions, which is outside this scope. Definitions in the server's
-configuration file take priority over SQL ones and cannot be changed with SQL;
-Ptah does not read them.
+Ptah manages the entities of the server it connects to. Definitions in the
+server's configuration file take priority over SQL ones and cannot be changed
+with SQL; Ptah does not read them.
 
 Dev-database replay keeps refusing `CREATE RESOURCE` and `CREATE WORKLOAD`,
 even for trusted SQL, because replaying one on a dev server changes that
 server's scheduling. Planning reads a declaration without replaying it.
+
+### Limitations
+
+- `ON CLUSTER` is not supported. Sharing definitions between replicas needs
+  ZooKeeper (`workload_zookeeper_path`), and a declaration manages the entities
+  of one server.
+- A read of a dev database reads the entities of the dev server, because they
+  belong to the server and not to the database. A command that builds the
+  desired state by reading a dev database back takes those entities as
+  declared. If the dev server holds entities the target lacks, the plan creates
+  them on the target and claims their hierarchies. Replay refuses entities, so
+  the dev server holds only those created on it by hand. Use a dev server that
+  holds none, or leave the kind out with `--exclude '*[type=workload_entity]'`.
 
 ## The revision table's storage engine
 

@@ -32,6 +32,11 @@ import (
 // server holds. An entity the read could not describe, such as a CPU
 // resource, is kept too, and a declaration of an entity whose state the read
 // did not establish is undecided rather than planned.
+//
+// A server that cannot hold workload entities at all, which the read records
+// as the whole kind being unrepresentable, refuses every declared entity by
+// name with [ptaherr.ErrUnsupportedFeature]: planning nothing would report a
+// synced server that ignores the declaration.
 type WorkloadEntityService struct{}
 
 type workloadEntityState struct {
@@ -78,26 +83,37 @@ func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemae
 		if err := ctx.Err(); err != nil {
 			return schemaext.ObjectComparisonResult{}, err
 		}
-		compareWorkloadEntity(request, state, held, &result)
+		if err := compareWorkloadEntity(request, state, held, &result); err != nil {
+			return schemaext.ObjectComparisonResult{}, err
+		}
 	}
 	return result, nil
 }
 
 // compareWorkloadEntity compares one name. dropped reports whether an
 // undeclared workload is one the declaration took out of a hierarchy it
-// states and no declared entity still names.
-func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state workloadEntityState, dropped func(string) bool, result *schemaext.ObjectComparisonResult) {
+// states and no declared entity still names. It refuses a declared entity on
+// a server that cannot hold one.
+func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state workloadEntityState, dropped func(string) bool,
+	result *schemaext.ObjectComparisonResult,
+) error {
 	switch {
 	case state.desired == nil:
 		if state.current.Workload == nil || !dropped(state.currentRef.Name.Source) {
-			return
+			return nil
 		}
 		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: state.currentRef, Value: &chdiff.WorkloadEntity{Before: state.current.Copy()}})
 		result.Counts[0].Removed++
 	case state.current == nil:
-		if knowledge := request.Current.Coverage.Lookup(chschema.WorkloadEntityKind, state.desiredRef); unknownKnowledge(knowledge) {
+		knowledge := request.Current.Coverage.Lookup(chschema.WorkloadEntityKind, state.desiredRef)
+		_, subjectLevel := request.Current.Coverage.SubjectKnowledge(chschema.WorkloadEntityKind, state.desiredRef)
+		if knowledge.State == schemaext.Unrepresentable && !subjectLevel {
+			return fmt.Errorf("%w: ClickHouse %s %q cannot be declared on this server: %s",
+				ptaherr.ErrUnsupportedFeature, state.desired.Noun(), state.desiredRef.Name.Source, knowledge.Reason)
+		}
+		if unknownKnowledge(knowledge) {
 			undecidedWorkloadEntity(result, state.desiredRef, "the server's workload entity of this name, or its absence, was not established: "+knowledge.Reason)
-			return
+			return nil
 		}
 		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: state.desiredRef, Value: &chdiff.WorkloadEntity{After: state.desired.Copy()}})
 		result.Counts[0].Added++
@@ -107,14 +123,15 @@ func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state work
 			undecidedWorkloadEntity(result, state.desiredRef, fmt.Sprintf(
 				"the declaration states a %s and the server holds a %s of this name, and the server cannot replace one with the other in place; drop the %s first",
 				state.desired.Noun(), state.current.Noun(), state.current.Noun()))
-			return
+			return nil
 		}
 		if state.desired.Same(state.current.WorkloadEntity) {
-			return
+			return nil
 		}
 		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: state.desiredRef,
 			Value: &chdiff.WorkloadEntity{Before: state.current.Copy(), After: state.desired.Copy()}})
 	}
+	return nil
 }
 
 // claimedWorkloads reports whether a workload the server holds lies below a

@@ -13,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -28,6 +29,29 @@ func workloadEntityReads(prefix string) []string {
 	}
 }
 
+// dropWorkloadEntitiesOnCleanup drops the entities the statements name when
+// the test ends, failed halfway or not, and then checks that the server holds
+// no entity whose name starts with prefix. Entities belong to the whole
+// server, the shared CI server included, so a leftover would reach every
+// later test that reads them. The tests of this file do not run in parallel,
+// and testcontour runs one package at a time, so no other test reads the
+// server's entities while they exist.
+func dropWorkloadEntitiesOnCleanup(c *qt.C, conn *dbschema.DatabaseConnection, prefix string, statements ...string) {
+	c.Helper()
+	c.Cleanup(func() {
+		// The test's context is canceled before cleanups run.
+		ctx := context.Background()
+		for _, statement := range statements {
+			_, _ = conn.ExecContext(ctx, statement)
+		}
+		var left uint64
+		err := conn.QueryRowContext(ctx, "SELECT (SELECT count() FROM system.workloads WHERE startsWith(name, ?)) + "+
+			"(SELECT count() FROM system.resources WHERE startsWith(name, ?))", prefix, prefix).Scan(&left)
+		c.Check(err, qt.IsNil)
+		c.Check(left, qt.Equals, uint64(0))
+	})
+}
+
 // TestApplyClickHouseWorkloadEntitiesE2E declares a disk resource and a
 // workload hierarchy, applies it, changes a setting and takes a child out of
 // the hierarchy, and reads the server back after each run. An inspection writes
@@ -41,17 +65,12 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 	conn := connectDevDialect(c, url)
 	p := "pw" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
-	c.Cleanup(func() {
-		for _, statement := range []string{
-			"DROP WORKLOAD IF EXISTS " + p + "leaf", "DROP WORKLOAD IF EXISTS " + p + "grand", "DROP WORKLOAD IF EXISTS " + p + "child",
-			"DROP WORKLOAD IF EXISTS " + p + "root", "DROP RESOURCE IF EXISTS " + p + "io",
-			"DROP WORKLOAD IF EXISTS " + p + "u_child", "DROP WORKLOAD IF EXISTS " + p + "u_root",
-			"DROP RESOURCE IF EXISTS " + p + "u_io",
-		} {
-			// The test's context is canceled before cleanups run.
-			_, _ = conn.ExecContext(context.Background(), statement)
-		}
-	})
+	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"grand", "DROP WORKLOAD IF EXISTS "+p+"child",
+		"DROP WORKLOAD IF EXISTS "+p+"root", "DROP RESOURCE IF EXISTS "+p+"io",
+		"DROP WORKLOAD IF EXISTS "+p+"u_child", "DROP WORKLOAD IF EXISTS "+p+"u_root",
+		"DROP RESOURCE IF EXISTS "+p+"u_io",
+	)
 	rebuildExec(c, conn,
 		"CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"CREATE RESOURCE "+p+"u_io (READ DISK default)",
@@ -120,6 +139,7 @@ func TestApplyClickHouseWorkloadEntitiesE2E_RefusesAnUnsupportedForm(t *testing.
 	c := qt.New(t)
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 	p := "px" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, connectDevDialect(c, url), p, "DROP RESOURCE IF EXISTS "+p+"cpu")
 	file := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(file, []byte("CREATE RESOURCE "+p+"cpu (MASTER THREAD);\n"), 0o600), qt.IsNil)
 
@@ -130,10 +150,11 @@ func TestApplyClickHouseWorkloadEntitiesE2E_RefusesAnUnsupportedForm(t *testing.
 	c.Assert(catalogReadBack(c, url, workloadEntityReads(p)), qt.DeepEquals, [][]string{{}, {}, {}})
 }
 
-// TestApplyClickHouseWorkloadEntitiesE2E_LeavesA2410ServerAlone declares a
-// workload on ClickHouse 24.10, which has no workload entities: the run warns,
-// applies the table it can, and creates no entity.
-func TestApplyClickHouseWorkloadEntitiesE2E_LeavesA2410ServerAlone(t *testing.T) {
+// TestApplyClickHouseWorkloadEntitiesE2E_RefusesOn2410 declares a workload on
+// ClickHouse 24.10, which cannot hold one: the run refuses the workload by
+// name and applies nothing, the table beside it included. The server cannot
+// create the entity, so there is nothing to drop afterward.
+func TestApplyClickHouseWorkloadEntitiesE2E_RefusesOn2410(t *testing.T) {
 	c := qt.New(t)
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse2410), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 	p := "pl" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
@@ -143,10 +164,11 @@ func TestApplyClickHouseWorkloadEntitiesE2E_LeavesA2410ServerAlone(t *testing.T)
 
 	applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
 
-	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
-	c.Assert(applied.Stderr, qt.Matches, "(?s).*ClickHouse 24\\.10[^ ]* has no workload entities; they arrive in 24\\.11.*")
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(applied.Stderr, qt.Matches, "(?s).*ClickHouse WORKLOAD \""+p+"root\" cannot be declared on this server: "+
+		"ClickHouse 24\\.10[^ ]* has no workload entities; they arrive in 24\\.11.*")
 	c.Assert(catalogReadBack(c, url, []string{
 		"SELECT name FROM system.tables WHERE database = 'system' AND name = 'workloads'",
 		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name != 'ptah_schema_apply_log'",
-	}), qt.DeepEquals, [][]string{{}, {"kept"}})
+	}), qt.DeepEquals, [][]string{{}, {}})
 }

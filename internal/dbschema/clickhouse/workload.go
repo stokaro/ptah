@@ -27,17 +27,15 @@ import (
 // as it was written.
 //
 // A server before 24.11, or one without the catalogs, has no workload
-// entities:
-// the read records the model as one the server cannot hold, so a declared
-// entity is undecided with that reason rather than planned as a statement
-// the server refuses. An account refused the catalogs leaves the entities not
-// inspected, and nothing is planned for them either.
+// entities: the read records the whole kind as one the server cannot hold,
+// and the comparison refuses a declared entity with that reason. An account
+// refused the catalogs leaves the entities not inspected, and a declared
+// entity is undecided rather than planned.
 func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Database) error {
 	major, minor, known := releaseLine(r.version)
 	if !known {
 		// A reader built without the server's version, such as one a test
-		// builds over a fake connection, reads no entity and records nothing,
-		// as it did before entities were read.
+		// builds over a fake connection, reads no entity and records nothing.
 		return nil
 	}
 	if major < 24 || major == 24 && minor < 11 {
