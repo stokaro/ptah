@@ -50,7 +50,8 @@ import (
 // routine. A batch whose statement boundaries the reader cannot find is cut by
 // the compound-body reader alone.
 func splitTransactSQL(sql, dialect string, caps capability.Capabilities) ([]string, []SourceStatement) {
-	text, origins := clientDelimitersFor(sql, dialect, caps)
+	script := clientDelimitersFor(sql, dialect, caps)
+	text, origins := script.Text, script.Origins
 	options := dialectlexer.ForSession(dialect, caps)
 	sent := make([]string, 0)
 	var sources []SourceStatement
