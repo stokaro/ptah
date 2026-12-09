@@ -13,15 +13,11 @@
 //
 // The model holds RANGE, LIST, [LINEAR] HASH and [LINEAR] KEY, the COLUMNS
 // forms of RANGE and LIST, and partition definitions with their bounds.
-// Subpartitions, MariaDB's SYSTEM_TIME partitioning, KEY ALGORITHM and the
-// options of a partition are refused by name with [Refusal].
+// Subpartitions, MariaDB's SYSTEM_TIME partitioning and DEFAULT partition, KEY
+// ALGORITHM and the options of a partition are refused by name with
+// [Refusal]. [FromCreateTable] reads a table's SHOW CREATE TABLE through the
+// same parser, so a read refuses the same forms.
 package mysqlpartition
-
-import (
-	"fmt"
-
-	"ptah.run/core/ptaherr"
-)
 
 // Option is the table option a PARTITION BY clause is held under once it is
 // read as an option, in a SQL document that names no target.
@@ -35,9 +31,10 @@ const Property = "partition_by"
 const NotModeled = "Ptah does not model this form of MySQL or MariaDB partitioning"
 
 // Refusal is the error for the partitioning form subject names, such as
-// "SUBPARTITION BY". It wraps [ptaherr.ErrUnsupportedFeature].
+// "SUBPARTITION BY". It wraps [ptah.run/core/ptaherr.ErrUnsupportedFeature], and
+// [RefusedForm] returns subject from it.
 func Refusal(subject string) error {
-	return fmt.Errorf("%w: %s: %s", ptaherr.ErrUnsupportedFeature, subject, NotModeled)
+	return &refusalError{subject: subject}
 }
 
 // Error is a refusal of the clause at a byte offset of the text [Parse] read.

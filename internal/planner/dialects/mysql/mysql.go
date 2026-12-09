@@ -2390,6 +2390,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 7. Remove tables (dangerous!)
 	windows.Removal = len(result)
+	// The span starts where the routine ordering above starts, the one
+	// position that ordering leaves where it was.
+	windows.Lifecycle = p.lifecycleSpan(routineStart, windows.Removal)
 	result = p.removeTables(result, diff, tableHandover)
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)

@@ -17,9 +17,22 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// featureOwner is the contribution owner of the common steps a plan of this
-// planner joins feature operations to, on every dialect it serves.
-const featureOwner = "ptah.run/sqlserver"
+// commonOwner is the contribution owner of the common steps a plan of this
+// planner joins feature operations to, ptah.run/common/ and the target's
+// name, so a conflict or a cycle a plan reports names the target it plans
+// for. Two properties of the name matter:
+//
+//   - It differs from every feature owner's, such as the MySQL owner's
+//     ptah.run/mysql. The graph takes two steps of one owner as one writer,
+//     so an owner that shared the common steps' name would write the same
+//     object as they do without a conflict.
+//   - It sorts before every feature owner's. Among the steps ready to run,
+//     the graph runs a step of the default placement by owner and name, so in
+//     the lifecycle span a feature step runs after every common step its
+//     dependencies leave unordered, as late as the span allows, and an early
+//     one first. Outside a span a feature step shares a window with no common
+//     step, and the name orders nothing.
+func commonOwner(target string) string { return "ptah.run/common/" + target }
 
 // hostsFeatures reports whether this planner dispatches feature changes to
 // their owners. Every dialect it serves does: SQL Server, Oracle, MySQL and
@@ -44,6 +57,22 @@ func (p *Planner) hostsTypes() bool { return p.targetDialect() == platform.Oracl
 // the tables and dropped after them. No other target of this planner has an
 // owner whose object a table is stored on.
 func (p *Planner) hostsPrerequisites() bool { return p.targetDialect() == platform.SQLServer }
+
+// lifecycleSpan is the span of [featureplan.PhaseLifecycle] between start and
+// end on MySQL and MariaDB, and nil on any other target, which has no owner
+// that needs one. A change of a table's partitioning has to run before the
+// column and key changes the partitioning it removes stands in the way of,
+// and after the ones the partitioning it writes needs, so its owner orders it
+// against the table's statements rather than in one window. The span runs
+// from start, where the routines and the new tables a column or a key may
+// name are created, to end, after the last change of a surviving table and
+// before tables are dropped.
+func (p *Planner) lifecycleSpan(start, end int) *featurehost.Span {
+	if p.targetDialect() != platform.MySQL && p.targetDialect() != platform.MariaDB {
+		return nil
+	}
+	return &featurehost.Span{Start: start, End: end}
+}
 
 // dropsRoutinesLate reports whether routines are dropped after the tables and
 // the feature objects that may call them rather than with the other routine
@@ -144,7 +173,7 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	for i, effects := range withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)) {
 		metadata[i].Effects = effects
 	}
-	graph, err := featurehost.NewGraph(featureOwner, nodes, metadata, windows)
+	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -155,6 +184,9 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Prerequisites != nil {
 		phases = append(phases, featureplan.PhasePrerequisite)
+	}
+	if windows.Lifecycle != nil {
+		phases = append(phases, featureplan.PhaseLifecycle)
 	}
 	features, err := featurehost.Plan(ctx, runtime, request, names, phases...)
 	if err != nil {

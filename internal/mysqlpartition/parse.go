@@ -25,9 +25,9 @@ import (
 // no comparison could read back as the expression written.
 //
 // A form the model does not hold is refused with [Refusal]: SUBPARTITION BY,
-// SYSTEM_TIME, KEY ALGORITHM, the options of a partition (see [ParseForEngine]
-// for the one it accepts), and a version
-// guard inside the clause. Every error is an [*Error] that says where the
+// SYSTEM_TIME, KEY ALGORITHM, MariaDB's DEFAULT partition of a LIST table,
+// the options of a partition (see [ParseForEngine] for the one it accepts),
+// and a version guard inside the clause. Every error is an [*Error] that says where the
 // refusal stands.
 func Parse(text string) (mysqlschema.Partitioning, error) {
 	return parse(&scanner{text: text})
@@ -187,6 +187,9 @@ func (s *scanner) definition(p mysqlschema.Partitioning) (mysqlschema.PartitionD
 	}
 	d.Name = name
 	at = s.skip()
+	if s.peekWords("DEFAULT") {
+		return d, s.refuse(at, "the DEFAULT partition "+name)
+	}
 	if s.peekWords("VALUES") {
 		s.word()
 		values, err := s.bound(p, at)

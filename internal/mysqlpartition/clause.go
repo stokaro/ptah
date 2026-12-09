@@ -77,6 +77,8 @@ func quoteList(names []string) string {
 //   - an expression and a bound lose letter case, backticks and white space
 //     outside quoted literals, since the server stores them in its own
 //     spelling: `YEAR(created)` reads back as year(`created`);
+//   - a bound is compared as [ComparableBound] reads it: a whole number as
+//     the server stores it, and a LIST partition's values as a set;
 //   - column and partition names lose letter case, as the server matches
 //     them;
 //   - HASH and KEY partitions named p0 to pn-1 become a count of n, the names
@@ -94,7 +96,7 @@ func Comparable(p mysqlschema.Partitioning) mysqlschema.Partitioning {
 	}
 	for i := range p.Partitions {
 		p.Partitions[i].Name = strings.ToLower(p.Partitions[i].Name)
-		p.Partitions[i].Values = ComparableText(p.Partitions[i].Values)
+		p.Partitions[i].Values = ComparableBound(p, p.Partitions[i].Values)
 	}
 	switch p.Method {
 	case mysqlschema.PartitionHash, mysqlschema.PartitionKey:
@@ -134,6 +136,52 @@ func defaultNames(partitions []mysqlschema.PartitionDefinition) bool {
 		}
 	}
 	return len(partitions) > 0
+}
+
+// ComparableBound returns values, the bound of a partition of p, in the form
+// a comparison reads, as [ComparableText] writes each value:
+//
+//   - a whole number in the bound of a RANGE or LIST partition that is not a
+//     COLUMNS form loses its leading zeros and a plus sign, and -0 is 0, since
+//     the server stores the number it evaluates: VALUES LESS THAN (010) reads
+//     back as 10;
+//   - the values of a LIST partition, a COLUMNS form included, are sorted,
+//     since a row matches the partition whatever their order, while the
+//     server stores them in the order written.
+//
+// Clause writes a bound as it is held, never in this form.
+func ComparableBound(p mysqlschema.Partitioning, values string) string {
+	items := splitTopLevel(values)
+	for i, item := range items {
+		items[i] = ComparableText(item)
+		if len(p.Columns) == 0 && (p.Method == mysqlschema.PartitionRange || p.Method == mysqlschema.PartitionList) {
+			items[i] = wholeNumber(items[i])
+		}
+	}
+	if p.Method == mysqlschema.PartitionList {
+		slices.Sort(items)
+	}
+	return strings.Join(items, ",")
+}
+
+// wholeNumber writes text, a value without white space, as the server stores
+// a whole number: without leading zeros or a plus sign, and 0 without a sign.
+// Any other value is returned as it is.
+func wholeNumber(text string) string {
+	sign, digits := "", text
+	if rest, found := strings.CutPrefix(digits, "-"); found {
+		sign, digits = "-", rest
+	} else if rest, found := strings.CutPrefix(digits, "+"); found {
+		digits = rest
+	}
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return text
+	}
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		return "0"
+	}
+	return sign + digits
 }
 
 // ComparableText is SQL text without letter case, backticks and white space

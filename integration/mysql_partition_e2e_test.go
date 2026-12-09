@@ -37,6 +37,10 @@ var partitionedTables = []struct {
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) " +
 			"(PARTITION p0 VALUES LESS THAN (100), PARTITION p1 VALUES LESS THAN MAXVALUE);\n",
 		want: "p0:100,p1:MAXVALUE"},
+	{name: "sql range with a zero-padded bound", file: "schema.sql", flag: "--schema-file",
+		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) " +
+			"(PARTITION p0 VALUES LESS THAN (010), PARTITION p1 VALUES LESS THAN MAXVALUE);\n",
+		want: "p0:10,p1:MAXVALUE"},
 	{name: "sql list", file: "schema.sql", flag: "--schema-file",
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) " +
 			"(PARTITION odd VALUES IN (1, 3), PARTITION even VALUES IN (2, 4));\n",

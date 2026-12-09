@@ -180,11 +180,57 @@ func TestEquivalent(t *testing.T) {
 		{name: "linear against plain",
 			declared: mysqlschema.Partitioning{Method: "KEY", Linear: true, Columns: []string{"id"}, Count: 2},
 			read:     mysqlschema.Partitioning{Method: "KEY", Columns: []string{"id"}, Count: 2}, want: false},
+		{name: "a range bound with leading zeros",
+			declared: mysqlschema.Partitioning{Method: "RANGE", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "010"}, {Name: "b", Values: "MAXVALUE"}}},
+			read:     mysqlschema.Partitioning{Method: "RANGE", Expr: "`id`", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "10"}, {Name: "b", Values: "MAXVALUE"}}}, want: true},
+		{name: "list values in another order",
+			declared: mysqlschema.Partitioning{Method: "LIST", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "3, 1, - 02"}}},
+			read:     mysqlschema.Partitioning{Method: "LIST", Expr: "`id`", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "-2,1,3"}}}, want: true},
+		{name: "list columns values in another order",
+			declared: mysqlschema.Partitioning{Method: "LIST", Columns: []string{"r"}, Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "'west', 'east'"}}},
+			read:     mysqlschema.Partitioning{Method: "LIST", Columns: []string{"r"}, Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "'east','west'"}}}, want: true},
+		{name: "range columns values in another order",
+			declared: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"a", "b"}, Partitions: []mysqlschema.PartitionDefinition{{Name: "p", Values: "1, 2"}}},
+			read:     mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"a", "b"}, Partitions: []mysqlschema.PartitionDefinition{{Name: "p", Values: "2,1"}}}, want: false},
+		{name: "a list value moved to another partition",
+			declared: mysqlschema.Partitioning{Method: "LIST", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "1"}, {Name: "b", Values: "2, 3"}}},
+			read:     mysqlschema.Partitioning{Method: "LIST", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "1,2"}, {Name: "b", Values: "3"}}}, want: false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(mysqlpartition.Equivalent(row.declared, row.read), qt.Equals, row.want)
+		})
+	}
+}
+
+// A bound is compared as the server stores it: a whole number without
+// leading zeros or a plus sign, a COLUMNS literal as written, and the values
+// of a LIST partition as a set.
+func TestComparableBound(t *testing.T) {
+	rangeOfID := mysqlschema.Partitioning{Method: "RANGE", Expr: "id"}
+	listOfID := mysqlschema.Partitioning{Method: "LIST", Expr: "id"}
+	rangeColumns := mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"n"}}
+	rows := []struct {
+		name   string
+		p      mysqlschema.Partitioning
+		values string
+		want   string
+	}{
+		{name: "leading zeros", p: rangeOfID, values: "010", want: "10"},
+		{name: "a negative number with a space", p: rangeOfID, values: "- 007", want: "-7"},
+		{name: "a plus sign", p: rangeOfID, values: "+5", want: "5"},
+		{name: "zero with a sign", p: rangeOfID, values: "-000", want: "0"},
+		{name: "maxvalue", p: rangeOfID, values: "MAXVALUE", want: "maxvalue"},
+		{name: "a list sorted", p: listOfID, values: "3, NULL, 01, 2", want: "1,2,3,null"},
+		{name: "a columns literal keeps its zeros", p: rangeColumns, values: "'010'", want: "'010'"},
+		{name: "a range columns tuple keeps its order", p: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"a", "b"}}, values: "5, 1", want: "5,1"},
+		{name: "a hash partition has none", p: mysqlschema.Partitioning{Method: "HASH", Expr: "id"}, values: "", want: ""},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(mysqlpartition.ComparableBound(row.p, row.values), qt.Equals, row.want)
 		})
 	}
 }
