@@ -4381,8 +4381,12 @@ snapshot is refused rather than replaced by fallback name rules.
 `schemadiff.CompareReportingUndecidedAdditions` returns established changes,
 `schemadiff.Diagnostics`, and an error. The diagnostics retain common-object
 coverage limits and feature limits with structured subject identities and
-reasons. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions` provides
-the same report while resolving the connected catalog's identifier semantics.
+reasons. `schemadiff.CompareReportingUndecidedAdditionsFor` provides the same
+report for a target whose capabilities the caller states without a connection,
+such as an offline comparison for a named server version; an empty set takes the
+dialect's default preset. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions`
+provides the same report while resolving the connected catalog's identifier
+semantics.
 Callers presenting partial results must also report those limits. Non-reporting
 entry points refuse an incomplete comparison with `ErrIncompleteComparison`
 and return no diff; `errors.As` exposes the diagnostics through
