@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -32,13 +33,24 @@ type partitionRow struct {
 // from the read creates them. The schema's coverage claims every table's
 // partitioning: a table without the observation is not partitioned.
 //
-// A form the model does not hold -- subpartitions, MariaDB's SYSTEM_TIME
-// partitioning, a partition comment -- leaves its table without the
-// observation and with a coverage claim that the form cannot be represented,
-// so no comparison plans a change to it, and the table is named in the report
-// a read of the target gives. A read of what this run created names nothing,
-// since no source declares such a form.
-func (r *Reader) readPartitions(ctx context.Context, dialect, dbName string, schema *catalog.Database) ([]catalog.UnmodeledObject, error) {
+// A form the model does not hold leaves its table without the observation
+// and with a coverage claim that the form cannot be represented, so no
+// comparison plans a change to it, and the table is named in the report a
+// read of the target gives. A read of what this run created names nothing,
+// since no source declares such a form. The catalog reports only some of
+// those forms -- subpartitions, MariaDB's SYSTEM_TIME partitioning, a
+// partition comment -- and reports others as a form the model holds: MariaDB
+// gives the DEFAULT partition of a LIST table the bound 0, and no column
+// holds KEY ALGORITHM or a partition's MAX_ROWS. So the SHOW CREATE TABLE of
+// each partitioned table is read too, through [mysqlpartition.FromCreateTable],
+// and a form it refuses is the reason the table names. That is the parser a
+// declaration is read with, so the read refuses every form a declaration is
+// refused for.
+//
+// SHOW CREATE TABLE names one table, so it is sent only for a table the run
+// keeps ([readscope.Keeps]), as in [Reader.readIndexBlockSizes]; current is
+// the database the selectors read an unqualified name in.
+func (r *Reader) readPartitions(ctx context.Context, dialect, dbName, current string, schema *catalog.Database) ([]catalog.UnmodeledObject, error) {
 	if !readscope.Needs(ctx, readscope.Tables) {
 		return nil, nil
 	}
@@ -56,6 +68,10 @@ func (r *Reader) readPartitions(ctx context.Context, dialect, dbName string, sch
 		return nil, err
 	}
 	identities := objectidentity.NewBuilder(identifier.ForDialect(dialect))
+	printed, err := r.partitionsPrinted(ctx, dialect, dbName, current, schema, order)
+	if err != nil {
+		return nil, err
+	}
 	var subjects []schemaext.SubjectCoverage
 	var unmodeled []catalog.UnmodeledObject
 	for _, name := range order {
@@ -64,12 +80,16 @@ func (r *Reader) readPartitions(ctx context.Context, dialect, dbName string, sch
 			continue
 		}
 		table := &schema.Tables[position]
-		observed, form, err := partitioningOf(byTable[name])
-		if err != nil {
-			return nil, fmt.Errorf("table %s: %w", name, err)
+		reason, refused := printed[name]
+		var observed *mysqlschema.ObservedPartition
+		if !refused {
+			var form string
+			if observed, form, err = partitioningOf(byTable[name]); err != nil {
+				return nil, fmt.Errorf("table %s: %w", name, err)
+			}
+			reason, refused = form+": "+mysqlpartition.NotModeled, form != ""
 		}
-		if form != "" {
-			reason := form + ": " + mysqlpartition.NotModeled
+		if refused {
 			subjects = append(subjects, schemaext.SubjectCoverage{Kind: mysqlschema.PartitionKind,
 				Subject: identities.TableParts(table.Schema, table.Name), Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: reason}})
 			if !readscope.IsAuthored(ctx) {
@@ -90,6 +110,46 @@ func (r *Reader) readPartitions(ctx context.Context, dialect, dbName string, sch
 		return nil, err
 	}
 	return unmodeled, nil
+}
+
+// partitionsPrinted reads the SHOW CREATE TABLE of each table of names, the
+// partitioned tables, that the run keeps, through
+// [mysqlpartition.FromCreateTable], and returns the reason each table it
+// refuses is named by: the form, or the clause it could not read. QueryRow
+// completes before the next query, so a reader using one transaction does not
+// hold an open result while asking for another.
+func (r *Reader) partitionsPrinted(ctx context.Context, dialect, dbName, current string, schema *catalog.Database, names []string) (map[string]string, error) {
+	scope := readscope.Read{Dialect: dialect, Current: current}
+	var tables []catalog.Table
+	for _, name := range names {
+		if position := tableNamed(schema.Tables, name); position >= 0 {
+			table := schema.Tables[position]
+			tables = append(tables, table)
+			scope.Objects = append(scope.Objects, readscope.Object{Kind: readscope.Tables, Schema: cmp.Or(table.Schema, dbName), Name: table.Name})
+		}
+	}
+	kept := readscope.Keeps(ctx, scope)
+	refused := make(map[string]string)
+	for position, table := range tables {
+		if !kept[position] {
+			continue
+		}
+		var name, ddl string
+		query := "SHOW CREATE TABLE `" + strings.ReplaceAll(dbName, "`", "``") + "`.`" + strings.ReplaceAll(table.Name, "`", "``") + "`"
+		if err := r.db.QueryRowContext(ctx, query).Scan(&name, &ddl); err != nil {
+			return nil, fmt.Errorf("table %q: %w", table.Name, err)
+		}
+		_, _, err := mysqlpartition.FromCreateTable(ddl)
+		if err == nil {
+			continue
+		}
+		reason := "the partitioning SHOW CREATE TABLE prints is not read: " + err.Error()
+		if form, ok := mysqlpartition.RefusedForm(err); ok {
+			reason = form + ": " + mysqlpartition.NotModeled
+		}
+		refused[table.Name] = reason
+	}
+	return refused, nil
 }
 
 // scanPartitionRows groups the rows by table, keeping the order the tables

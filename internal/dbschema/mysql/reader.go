@@ -556,7 +556,7 @@ func (r *Reader) readDatabase(
 	if err != nil {
 		return nil, err
 	}
-	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, schema)
+	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, current, schema)
 	if err != nil {
 		return nil, err
 	}
