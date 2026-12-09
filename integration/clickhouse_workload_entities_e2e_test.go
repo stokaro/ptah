@@ -30,10 +30,12 @@ func workloadEntityReads(prefix string) []string {
 
 // TestApplyClickHouseWorkloadEntitiesE2E declares a disk resource and a
 // workload hierarchy, applies it, changes a setting and takes a child out of
-// the hierarchy, and reads the server back after each run. The entities a
-// declaration does not claim, a resource and a hierarchy of their own, stay as
-// they were, and so does a table the run leaves alone. Entities belong to the server, so every name carries a
-// suffix of its own and the test drops exactly what it created.
+// the hierarchy, and reads the server back after each run. An inspection writes
+// the applied entities, the parent before the child. The entities a declaration
+// does not claim, a resource and a hierarchy of their own, stay as they were,
+// and so does a table the run leaves alone. Entities belong to the server, so
+// every name carries a suffix of its own and the test drops exactly what it
+// created.
 func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	c := qt.New(t)
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
@@ -87,6 +89,10 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 		{"kept"},
 	})
 	c.Assert(apply(c, first), qt.Contains, "Schema is synced, no changes to be made.")
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Matches, "(?s).*CREATE RESOURCE "+p+"io \\(READ DISK default, WRITE DISK default\\);\n.*"+
+		"CREATE WORKLOAD "+p+"root SETTINGS weight = 2;\n.*CREATE WORKLOAD "+p+"child IN "+p+"root .*")
 
 	second := "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
 		"CREATE RESOURCE P_io (READ DISK default);\n" +

@@ -141,6 +141,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			engine.Reporting{Representation: representation, Definitions: chreport.ViewStorageDefinitions(), Service: chreport.ViewStorageService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.ColumnDefinitions(), Service: chreport.ColumnService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RowPolicyDefinitions(), Service: chreport.RowPolicyService{}},
+			engine.Reporting{Representation: representation, Definitions: chreport.WorkloadEntityDefinitions(), Service: chreport.WorkloadEntityService{}},
 		)
 	}
 }

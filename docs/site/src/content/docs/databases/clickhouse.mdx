@@ -2258,6 +2258,11 @@ report a definition only as its `create_query`. An entity in a form the table
 above does not support is kept and reported as one the read cannot describe. A
 declaration of that name is not planned.
 
+`ptah schema inspect` writes the server's entities as statements, resources
+first and each workload after its parent, and names in a comment every entity
+it cannot describe. A workload whose settings name such an entity is written
+too, so the output holds a reference it does not declare.
+
 ### Release lines, privileges and scope
 
 Workload entities arrive in ClickHouse 24.11. On 24.10 Ptah plans nothing for a
