@@ -111,9 +111,9 @@ Across the 216 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 198 |
+| Ptah supports it fully | 199 |
 | Ptah supports it with a stated limitation | 6 |
-| Ptah does not implement it | 1 |
+| Ptah does not implement it | 0 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 11 |
 | Ptah and Atlas CE both support it | 66 |
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 59 |
@@ -162,7 +162,7 @@ seven of them as open capabilities regardless.
 | Live database as desired state | ✅ | ✅ | ✅ | One connectable DB URL can be the desired side of compat schema apply/diff and migrate diff; `ptah db read` introspects natively. |
 | Live database to Go annotation source | ✅ | ❌ | ❌ | `ptah introspect` writes annotated Go models from a live DB; repo docs record Go annotations as a first-party Ptah workflow. |
 | Migration directory as a source | ✅ | ✅ | ✅ | Atlas-format directory with `atlas.sum`, replayed on a required `--dev-url`. Works on `ptah schema inspect` and compat apply/diff/migrate diff. |
-| MySQL and MariaDB `PARTITION BY` in a desired schema | ❌ | ❌ | ❔ | Not modeled (stokaro/ptah#6357): refused by name from SQL, Go, YAML and HCL, and a table partitioned outside Ptah reads with a warning. The community binary writes an option the server refuses. |
+| MySQL and MariaDB `PARTITION BY` in a desired schema | ✅ | ❌ | ❔ | Declared from SQL, Go and YAML, read, rendered and planned in place (ADD, DROP, REORGANIZE PARTITION). Subpartitions and SYSTEM_TIME are refused. The community binary writes an invalid option. |
 | PostgreSQL `CREATE TABLE ... PARTITION OF` in a SQL schema | ✅ | ❌ | ❔ | Read, compared and planned on PostgreSQL and YugabyteDB; other targets refuse it by name. The community binary accepts the file and creates no partition. |
 | PostgreSQL 18 temporal keys (`without_overlaps`, `period`) | ✅ | ❌ | ✅ | WITHOUT OVERLAPS keys and PERIOD foreign keys from HCL, SQL, Go annotations and YAML, read back and planned on PostgreSQL 18+. Other targets refuse them by name. |
 | Ptah-only HCL schema extensions | ✅ | ➖ | ➖ | platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops, seed data block. |
