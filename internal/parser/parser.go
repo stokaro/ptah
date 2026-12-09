@@ -2971,6 +2971,70 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 	return refuseMySQLColumnCheckReferences(table, p.columnChecks, p.target)
 }
 
+// suffixGuards answers the comments and version guards from the cursor to the
+// end of the statement, outside parentheses, and leaves the parser where it
+// is. They are collected ahead of the table options rather than met among
+// them, because each option's reader steps over the whitespace after its
+// value, and a guard with it.
+func (p *Parser) suffixGuards() []lexer.Token {
+	var guards []lexer.Token
+	scan := *p.lexer
+	depth := 0
+	for token := p.current; token.Type != lexer.TokenEOF && token.Type != lexer.TokenSemicolon; token = scan.NextToken() {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && (token.Type == lexer.TokenComment || token.Type == lexer.TokenUnknown):
+			guards = append(guards, token)
+		}
+	}
+	return guards
+}
+
+// readGuardedTableOption reads guard, a comment or version guard after a
+// table's column list.
+// mysqldump and SHOW CREATE TABLE write a table's partitioning in a guard
+// after its options, `) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) (...)
+// */`, and the server runs it, so a guard whose body opens with an owner's
+// table option is read as that option, at its own position in the document,
+// as [Parser.readGuardedKeyOptions] reads a key's. Such a guard holds that
+// option alone. A guard of a document that names no target is an ordinary
+// comment here, so one that holds PARTITION BY is refused rather than lost.
+// Any other comment or guard is left to be stepped over, as one is anywhere
+// else.
+func (p *Parser) readGuardedTableOption(table *ast.CreateTableNode, guard lexer.Token) error {
+	start, end, ok := executableCommentBody(guard.Value)
+	if !ok {
+		return nil
+	}
+	outer, current, previous := p.lexer, p.current, p.previous
+	p.lexer = outer.Range(guard.Start+start, guard.Start+end)
+	p.advance()
+	p.skipWhitespace()
+	var err error
+	switch {
+	case p.dialect == "" && guard.Type == lexer.TokenComment && p.atPartitionBy():
+		err = ptaherr.At(p.current.Start, fmt.Errorf("%w: table %s: PARTITION BY in a version guard of a SQL document that names "+
+			"no target; name mysql or mariadb as the document's target so the partitioning is read", ptaherr.ErrUnsupportedFeature, table.Name))
+	case guard.Type == lexer.TokenUnknown && p.claimOwnerTableOption(table):
+		p.skipWhitespace()
+		if !p.isAtEnd() {
+			err = ptaherr.At(p.current.Start, fmt.Errorf("table %s: %s: a version guard holding a table option holds only that option",
+				table.Name, p.current.Value))
+		}
+	}
+	p.lexer, p.current, p.previous = outer, current, previous
+	return err
+}
+
+// atPartitionBy reports whether the cursor sits on PARTITION BY.
+func (p *Parser) atPartitionBy() bool {
+	words := p.upcomingWords(2)
+	return len(words) == 2 && strings.EqualFold(words[0], "PARTITION") && strings.EqualFold(words[1], "BY")
+}
+
 // parseCreateTableSuffix reads everything after the column list: table options
 // and PARTITION BY, in whatever order they were written, followed by an
 // optional AS SELECT body.
@@ -2982,6 +3046,11 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 // Reading options once, then one PARTITION BY, left ORDER BY unparsed and the
 // statement refused (stokaro/ptah#1571).
 func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
+	for _, guard := range p.suffixGuards() {
+		if err := p.readGuardedTableOption(table, guard); err != nil {
+			return err
+		}
+	}
 	for {
 		p.skipWhitespace()
 		position := p.current.Start

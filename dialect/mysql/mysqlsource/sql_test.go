@@ -185,6 +185,75 @@ func TestSQL_ReadsPartitionBy(t *testing.T) {
 	}
 }
 
+// mysqldump and SHOW CREATE TABLE write a table's PARTITION BY in a version
+// guard after its options. The server runs the guard, so the partitioning is
+// read from it, and the options beside it are kept.
+func TestSQL_ReadsAVersionGuardedPartitionBy(t *testing.T) {
+	rows := []struct {
+		name, sql, wantEngine string
+		want                  *mysqlschema.DesiredPartition
+	}{
+		{name: "after the table options",
+			sql: "CREATE TABLE `sales` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n" +
+				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10),\n PARTITION p1 VALUES LESS THAN (20)) */;",
+			wantEngine: "InnoDB",
+			want: &mysqlschema.DesiredPartition{Method: "RANGE", Expr: "`id`",
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "20"}}}},
+		{name: "alone",
+			sql:  "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) /*!50100 PARTITION BY KEY (id) PARTITIONS 2 */;",
+			want: &mysqlschema.DesiredPartition{Method: "KEY", Columns: []string{"id"}, Count: 2}},
+	}
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		for _, row := range rows {
+			t.Run(dialect+"/"+row.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				statements, err := parseMySQL(dialect, row.sql)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(statements.Statements, qt.HasLen, 1)
+				table := statements.Statements[0].(*ast.CreateTableNode)
+				declared, found, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](table.Facets, mysqlschema.PartitionKind)
+				c.Assert(err, qt.IsNil)
+				c.Assert(found, qt.IsTrue)
+				c.Assert(declared, qt.DeepEquals, row.want)
+				c.Assert(table.Options["ENGINE"], qt.Equals, row.wantEngine)
+			})
+		}
+	}
+}
+
+// A version-guarded PARTITION BY is refused, never stepped over, where it
+// cannot be read: a partition option mysqldump writes is a form the model does
+// not hold, a guard holding more than the partitioning holds what no option
+// reads, and in a document that names no target the guard is a comment.
+func TestSQL_RefusesAVersionGuardedPartitionBy(t *testing.T) {
+	rows := []struct{ name, dialect, sql, wantErr string }{
+		{name: "partition options", dialect: platform.MySQL,
+			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB) */;",
+			wantErr: `line 1, column 121: PARTITION BY on table sales: unsupported feature: partition option ENGINE on partition p0: ` +
+				`Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "more than the partitioning", dialect: platform.MariaDB,
+			sql:     "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2, ENGINE=InnoDB */;",
+			wantErr: `line 1, column 81: table sales: ,: a version guard holding a table option holds only that option`},
+		{name: "no target", dialect: "",
+			sql: "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2 */;",
+			wantErr: `line 1, column 47: unsupported feature: table sales: PARTITION BY in a version guard of a SQL document that names ` +
+				`no target; name mysql or mariadb as the document's target so the partitioning is read`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseMySQL(row.dialect, row.sql)
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
 // A form the model does not hold is refused by name, placed in the document.
 func TestSQL_RefusesAnUnmodeledPartitionForm(t *testing.T) {
 	rows := []struct{ name, clause, wantErr string }{
