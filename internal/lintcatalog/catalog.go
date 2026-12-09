@@ -175,6 +175,12 @@ var migrationRuleMeta = map[string]ruleMeta{
 	"rewrite/change-partitioning": {
 		Summary: "a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it",
 	},
+	"destructive/drop-partition": {
+		Summary: "dropping or truncating a partition deletes every row it holds, and no rollback restores them",
+	},
+	"rewrite/reorganize-partition": {
+		Summary: "reorganizing or coalescing partitions copies their rows and blocks writes; a row no new partition takes fails the statement",
+	},
 	"rewrite/add-stored-generated-column": {
 		Summary: "adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes",
 	},

@@ -162,6 +162,24 @@ func TestAtlasGapRules_ReportTheHazard(t *testing.T) {
 			statement: "ALTER TABLE orders DROP SYSTEM VERSIONING;",
 			want:      "destructive/drop-system-versioning",
 		},
+		{
+			name:      "dropping a partition deletes its rows",
+			dialect:   "mysql",
+			statement: "ALTER TABLE `orders` DROP PARTITION `p1`;",
+			want:      "destructive/drop-partition",
+		},
+		{
+			name:      "truncating a partition deletes its rows",
+			dialect:   "mariadb",
+			statement: "ALTER TABLE orders TRUNCATE PARTITION p1;",
+			want:      "destructive/drop-partition",
+		},
+		{
+			name:      "reorganizing partitions copies their rows",
+			dialect:   "mariadb",
+			statement: "ALTER TABLE orders REORGANIZE PARTITION pmax INTO (PARTITION p1 VALUES LESS THAN (20), PARTITION pmax VALUES LESS THAN MAXVALUE);",
+			want:      "rewrite/reorganize-partition",
+		},
 	}
 
 	for _, test := range tests {
@@ -277,6 +295,18 @@ func TestAtlasGapRules_StayQuietOnTheControl(t *testing.T) {
 			dialect:   "mariadb",
 			statement: "ALTER TABLE orders ADD SYSTEM VERSIONING;",
 			quietRule: "destructive/drop-system-versioning",
+		},
+		{
+			name:      "adding a partition deletes nothing",
+			dialect:   "mysql",
+			statement: "ALTER TABLE orders ADD PARTITION (PARTITION p2 VALUES LESS THAN (30));",
+			quietRule: "destructive/drop-partition",
+		},
+		{
+			name:      "adding a partition reorganizes none",
+			dialect:   "mariadb",
+			statement: "ALTER TABLE orders ADD PARTITION (PARTITION p2 VALUES LESS THAN (30));",
+			quietRule: "rewrite/reorganize-partition",
 		},
 	}
 

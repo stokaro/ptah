@@ -34,14 +34,14 @@ func TestRules(t *testing.T) {
 		targets[rule.Name] = rule.Targets
 	}
 	c.Assert(codes, qt.DeepEquals, []string{
-		"destructive/drop-system-versioning", "locking/add-auto-increment-column", "locking/add-check",
+		"destructive/drop-partition", "destructive/drop-system-versioning", "locking/add-auto-increment-column", "locking/add-check",
 		"locking/add-foreign-key", "locking/add-fulltext-index", "locking/add-spatial-index",
 		"locking/blocking-alter-table", "locking/enforce-check", "online/unproven", "rewrite/add-column-before-existing", "rewrite/add-primary-key",
 		"rewrite/add-stored-generated-column", "rewrite/alter-column-type", "rewrite/change-engine",
 		"rewrite/change-partitioning", "rewrite/convert-charset", "rewrite/drop-primary-key",
 		"rewrite/in-place-column-change", "rewrite/insert-enum-value", "rewrite/insert-set-member",
 		"rewrite/modify-generated-column", "rewrite/remove-enum-value", "rewrite/remove-set-member",
-		"rewrite/reorder-enum-values", "rewrite/reorder-set-members", "rewrite/replace-primary-key",
+		"rewrite/reorder-enum-values", "rewrite/reorder-set-members", "rewrite/reorganize-partition", "rewrite/replace-primary-key",
 		"rewrite/set-not-null", "rewrite/widen-enum", "rewrite/widen-set", "side-effect/inline-reference",
 	})
 	c.Assert([]any{targets["locking/blocking-alter-table"], targets["locking/enforce-check"], targets["destructive/drop-system-versioning"], targets["online/unproven"]}, qt.DeepEquals,
