@@ -421,8 +421,7 @@ func (t *optionTokens) bracketed() (string, error) {
 func readPartitionBy(claim sqlext.Claim) (schemaext.Facets, error) {
 	partitioning, err := mysqlpartition.Parse(claim.Text)
 	if err != nil {
-		var located *mysqlpartition.Error
-		if errors.As(err, &located) {
+		if located, ok := errors.AsType[*mysqlpartition.Error](err); ok {
 			return schemaext.Facets{}, ptaherr.At(claim.Offset+located.Offset, fmt.Errorf("PARTITION BY on table %s: %w", claim.Subject, located.Err))
 		}
 		return schemaext.Facets{}, ptaherr.At(claim.Offset, err)

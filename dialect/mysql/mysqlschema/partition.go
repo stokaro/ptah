@@ -163,10 +163,36 @@ func ValidateObservedPartition(v *ObservedPartition) error {
 // text that is blank, invalid UTF-8 or holds NUL. Errors wrap
 // schemaext.ErrInvalidValue.
 func (p Partitioning) Validate() error {
-	fail := func(format string, args ...any) error {
-		return fmt.Errorf("%w: MySQL partitioning "+format, append([]any{schemaext.ErrInvalidValue}, args...)...)
+	if err := p.validateShape(); err != nil {
+		return err
 	}
-	ranged := p.Method == PartitionRange || p.Method == PartitionList
+	for _, text := range append([]string{p.Expr}, p.Columns...) {
+		if err := schemaext.ValidText("partitioning expression", text); err != nil {
+			return err
+		}
+	}
+	for _, column := range p.Columns {
+		if strings.TrimSpace(column) == "" {
+			return invalidPartitioning("names a blank column")
+		}
+	}
+	return p.validateDefinitions()
+}
+
+// invalidPartitioning returns an error wrapping schemaext.ErrInvalidValue.
+func invalidPartitioning(format string, args ...any) error {
+	return fmt.Errorf("%w: MySQL partitioning "+format, append([]any{schemaext.ErrInvalidValue}, args...)...)
+}
+
+// ranged reports a method whose partitions carry bounds.
+func (p Partitioning) ranged() bool {
+	return p.Method == PartitionRange || p.Method == PartitionList
+}
+
+// validateShape refuses a method, a key and a count that do not fit together.
+func (p Partitioning) validateShape() error {
+	fail := invalidPartitioning
+	ranged := p.ranged()
 	switch {
 	case !ranged && p.Method != PartitionHash && p.Method != PartitionKey:
 		return fail("method %q is not RANGE, LIST, HASH or KEY", p.Method)
@@ -185,16 +211,14 @@ func (p Partitioning) Validate() error {
 	case ranged && len(p.Partitions) == 0:
 		return fail("%s needs at least one partition definition", p.Method)
 	}
-	for _, text := range append([]string{p.Expr}, p.Columns...) {
-		if err := schemaext.ValidText("partitioning expression", text); err != nil {
-			return err
-		}
-	}
-	for _, column := range p.Columns {
-		if strings.TrimSpace(column) == "" {
-			return fail("names a blank column")
-		}
-	}
+	return nil
+}
+
+// validateDefinitions refuses a partition without a name, a name used twice,
+// and a bound where the method takes none or none where it needs one.
+func (p Partitioning) validateDefinitions() error {
+	fail := invalidPartitioning
+	ranged := p.ranged()
 	seen := make(map[string]bool, len(p.Partitions))
 	for _, partition := range p.Partitions {
 		folded := strings.ToLower(partition.Name)

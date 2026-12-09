@@ -141,12 +141,12 @@ func defaultNames(partitions []mysqlschema.PartitionDefinition) bool {
 func ComparableText(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
-		switch c := text[i]; {
-		case c == '\'' || c == '"':
+		switch c := text[i]; c {
+		case '\'', '"':
 			end := quotedEnd(text, i)
 			b.WriteString(text[i:end])
 			i = end
-		case c == '`' || c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case '`', ' ', '\t', '\n', '\r':
 			i++
 		default:
 			if c >= 'A' && c <= 'Z' {

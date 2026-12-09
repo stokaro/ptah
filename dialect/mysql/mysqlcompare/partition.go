@@ -71,23 +71,9 @@ func (PartitionService) CompareFacets(ctx context.Context, request schemaext.Fac
 // cannot be decided. Each value is validated, a table on one side only
 // included.
 func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mysqldiff.Partition, string, error) {
-	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](facetsOf(request.Desired, owner.Subject), mysqlschema.PartitionKind)
+	desired, current, err := partitionsOf(request, owner)
 	if err != nil {
 		return nil, "", err
-	}
-	if desired != nil {
-		if err := mysqlschema.ValidateDesiredPartition(desired); err != nil {
-			return nil, "", err
-		}
-	}
-	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedPartition](facetsOf(request.Current, owner.Subject), mysqlschema.PartitionKind)
-	if err != nil {
-		return nil, "", err
-	}
-	if current != nil {
-		if err := mysqlschema.ValidateObservedPartition(current); err != nil {
-			return nil, "", err
-		}
 	}
 	if !owner.Desired || !owner.Current || !request.Includes(mysqlschema.PartitionKind, owner.Subject) {
 		return nil, "", nil
@@ -118,6 +104,30 @@ func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.
 		change.After = new(mysqlschema.DesiredPartition(mysqlschema.Partitioning(*desired).Copy()))
 	}
 	return change, "", nil
+}
+
+// partitionsOf returns the desired and the current partitioning of one table,
+// each validated, nil where that side holds none.
+func partitionsOf(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mysqlschema.DesiredPartition, *mysqlschema.ObservedPartition, error) {
+	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](facetsOf(request.Desired, owner.Subject), mysqlschema.PartitionKind)
+	if err != nil {
+		return nil, nil, err
+	}
+	if desired != nil {
+		if err := mysqlschema.ValidateDesiredPartition(desired); err != nil {
+			return nil, nil, err
+		}
+	}
+	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedPartition](facetsOf(request.Current, owner.Subject), mysqlschema.PartitionKind)
+	if err != nil {
+		return nil, nil, err
+	}
+	if current != nil {
+		if err := mysqlschema.ValidateObservedPartition(current); err != nil {
+			return nil, nil, err
+		}
+	}
+	return desired, current, nil
 }
 
 // describesPartition reports a claim that the source describes the

@@ -145,8 +145,7 @@ func (s *scanner) definitions(p mysqlschema.Partitioning) ([]mysqlschema.Partiti
 	var result []mysqlschema.PartitionDefinition
 	for _, item := range splitTopLevelOffsets(inner) {
 		definition, err := (&scanner{text: item.text}).definition(p)
-		var located *Error
-		if errors.As(err, &located) {
+		if located, ok := errors.AsType[*Error](err); ok {
 			located.Offset += base + item.offset
 		}
 		if err != nil {
@@ -336,13 +335,13 @@ func (s *scanner) group() (string, error) {
 	}
 	depth := 0
 	for i := start; i < len(s.text); {
-		switch c := s.text[i]; {
-		case c == '\'' || c == '"' || c == '`':
+		switch c := s.text[i]; c {
+		case '\'', '"', '`':
 			i = quotedEnd(s.text, i)
 			continue
-		case c == '(':
+		case '(':
 			depth++
-		case c == ')':
+		case ')':
 			depth--
 			if depth == 0 {
 				s.pos = i + 1

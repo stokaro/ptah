@@ -420,6 +420,21 @@ func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 }
 
 // renderCreateTable renders MariaDB-specific CREATE TABLE statements
+// createTableTail returns the options and the partitioning clause a CREATE
+// TABLE writes after its body. The options a declaration states are the MySQL
+// owner's facet; a node built without one carries them as options.
+func createTableTail(node *ast.CreateTableNode) (map[string]string, string, error) {
+	tableOptions, err := mysqlrender.CreateTableOptions(node.Facets, node.Options)
+	if err != nil {
+		return nil, "", err
+	}
+	partitioning, err := mysqlrender.PartitionClause(node.Facets)
+	if err != nil {
+		return nil, "", err
+	}
+	return tableOptions, partitioning, nil
+}
+
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// AUTO_INCREMENT carries no generation mode, start or step on the column,
 	// so a declared value reaches the output nowhere. The table-level
@@ -444,13 +459,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
 	}
-	// The options a declaration states are the MySQL owner's facet; a node
-	// built without one carries them as options.
-	tableOptions, err := mysqlrender.CreateTableOptions(node.Facets, node.Options)
-	if err != nil {
-		return fmt.Errorf("table %q: %w", node.Name, err)
-	}
-	partitioning, err := mysqlrender.PartitionClause(node.Facets)
+	tableOptions, partitioning, err := createTableTail(node)
 	if err != nil {
 		return fmt.Errorf("table %q: %w", node.Name, err)
 	}

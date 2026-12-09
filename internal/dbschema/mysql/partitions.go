@@ -168,9 +168,9 @@ func partitioningOf(rows []partitionRow) (*mysqlschema.ObservedPartition, string
 		p.Partitions = append(p.Partitions, definition)
 	}
 	if !ranged {
-		comparable := mysqlpartition.Comparable(p)
-		if comparable.Count > 0 {
-			p.Count, p.Partitions = comparable.Count, nil
+		normalized := mysqlpartition.Comparable(p)
+		if normalized.Count > 0 {
+			p.Count, p.Partitions = normalized.Count, nil
 		}
 	}
 	observed := mysqlschema.ObservedPartition(p)

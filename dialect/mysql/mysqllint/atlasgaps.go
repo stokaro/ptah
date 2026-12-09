@@ -335,7 +335,7 @@ func atlasGapPlacedColumn(w, sourceWords []string) (string, bool) {
 
 // atlasGapMySQLRules holds MY137 through MY148.
 func atlasGapMySQLRules() []lintkit.Rule {
-	return []lintkit.Rule{
+	rules := []lintkit.Rule{
 		{
 			Rule: lintext.Rule{
 				Name:     "rewrite/replace-primary-key",
@@ -387,39 +387,6 @@ func atlasGapMySQLRules() []lintkit.Rule {
 					"layout; measured on MySQL 8.4.11 and MariaDB 11.8.9 this statement form does not accept an " +
 					"ALGORITHM or LOCK clause at all, so there is no online-DDL negotiation to ask for and no way " +
 					"to keep writes going through it -- use an external online-DDL tool on a large table"
-			},
-		},
-		{
-			Rule: lintext.Rule{
-				Name:     "destructive/drop-partition",
-				Title:    "partition dropped with its rows",
-				Severity: lintext.Error,
-				Targets:  []string{"mysql", "mariadb"},
-			},
-			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-				if !partitionDrop(stmt.Words) {
-					return false, ""
-				}
-				return true, "DROP PARTITION and TRUNCATE PARTITION delete every row the named partitions hold, " +
-					"with no separate DELETE and nothing a rollback of this migration restores; on RANGE the next " +
-					"partition takes over the dropped range empty, and on LIST an insert of a dropped value fails " +
-					"until a partition takes it again"
-			},
-		},
-		{
-			Rule: lintext.Rule{
-				Name:     "rewrite/reorganize-partition",
-				Title:    "partition reorganization copies its rows",
-				Severity: lintext.Warning,
-				Targets:  []string{"mysql", "mariadb"},
-			},
-			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-				if !partitionReorganize(stmt.Words) {
-					return false, ""
-				}
-				return true, "REORGANIZE PARTITION and COALESCE PARTITION copy every row of the partitions they take " +
-					"into the new ones and block writes to the table while they run; a row no new partition " +
-					"takes fails the statement rather than being dropped"
 			},
 		},
 		{
@@ -568,6 +535,47 @@ func atlasGapMySQLRules() []lintkit.Rule {
 						"answers it from the baseline", Subjects: []lintext.Subject{{Kind: lintext.SubjectColumn, Name: site.OldName}}})
 				}
 				return findings
+			},
+		},
+	}
+	return append(rules, partitionRules()...)
+}
+
+// partitionRules rate the partition operations that delete or copy rows.
+// PARTITION BY and REMOVE PARTITIONING are rewrite/change-partitioning's.
+func partitionRules() []lintkit.Rule {
+	return []lintkit.Rule{
+		{
+			Rule: lintext.Rule{
+				Name:     "destructive/drop-partition",
+				Title:    "partition dropped with its rows",
+				Severity: lintext.Error,
+				Targets:  []string{"mysql", "mariadb"},
+			},
+			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
+				if !partitionDrop(stmt.Words) {
+					return false, ""
+				}
+				return true, "DROP PARTITION and TRUNCATE PARTITION delete every row the named partitions hold, " +
+					"with no separate DELETE and nothing a rollback of this migration restores; on RANGE the next " +
+					"partition takes over the dropped range empty, and on LIST an insert of a dropped value fails " +
+					"until a partition takes it again"
+			},
+		},
+		{
+			Rule: lintext.Rule{
+				Name:     "rewrite/reorganize-partition",
+				Title:    "partition reorganization copies its rows",
+				Severity: lintext.Warning,
+				Targets:  []string{"mysql", "mariadb"},
+			},
+			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
+				if !partitionReorganize(stmt.Words) {
+					return false, ""
+				}
+				return true, "REORGANIZE PARTITION and COALESCE PARTITION copy every row of the partitions they take " +
+					"into the new ones and block writes to the table while they run; a row no new partition " +
+					"takes fails the statement rather than being dropped"
 			},
 		},
 	}

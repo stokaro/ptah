@@ -3,6 +3,7 @@ package mysqlreport
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
@@ -53,7 +54,10 @@ func (PartitionService) ReportValues(ctx context.Context, request schemaext.Repo
 		if err != nil {
 			return nil, err
 		}
-		count := max(len(partitioning.Partitions), int(partitioning.Count))
+		count := len(partitioning.Partitions)
+		if partitioning.Count > 0 && partitioning.Count <= math.MaxInt32 {
+			count = int(partitioning.Count)
+		}
 		reports = append(reports, schemaext.ValueReport{Kind: mysqlschema.PartitionKind,
 			Counts: []schemaext.MetricCount{{Name: "mysql_table_partitions", Value: count}}})
 	}
