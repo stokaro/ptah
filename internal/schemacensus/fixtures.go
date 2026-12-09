@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 )
 
@@ -176,6 +177,7 @@ func corpus() []Fixture {
 		{Name: "pgtype-types", Schema: ownedTypeFixture()},
 		{Name: "oratype-types", Schema: ownedOracleTypeFixture()},
 		{Name: "extended-property", Schema: extendedPropertyFixture()},
+		{Name: "storage", Schema: storageFixture()},
 		{Name: "role", Schema: roleFixture()},
 		{Name: "role-settings", Schema: roleSettingsFixture()},
 		{Name: "role-cockroachdb", Schema: cockroachRoleFixture()},
@@ -1563,6 +1565,17 @@ func extendedPropertyFixture() schemamodel.Database {
 		Property: mssqlproperty.Property{Name: "ptah_note", Schema: "dbo", Table: "t", Column: "id", Value: "identifier"},
 	})))
 	db.FeatureCoverage = must.Must(mssqlproperty.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+func storageFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.FeatureObjects = must.Must(schemaext.NewObjects(
+		mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: "fg", Files: []mssqlstorage.File{{Name: "fg_1", Path: "/data/fg_1.ndf"}}}),
+		mssqlstorage.DeclaredFunction(mssqlstorage.DesiredFunction{Name: "pf", Input: "int", Range: "RIGHT", Values: []string{"100"}}),
+		mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: "ps", Function: "pf", Filegroups: []string{"fg"}}),
+	))
+	db.FeatureCoverage = must.Must(mssqlstorage.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db
 }
 

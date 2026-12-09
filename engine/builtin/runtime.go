@@ -123,7 +123,7 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 	}
 	providers = append(providers,
 		pgdefaultprivilegeprovider.Provider(), timescaleProvider(), postgresRoutineProvider(), postgresRoleProvider(), postgresTableProvider(),
-		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), synonymProvider(),
+		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(),
 	)
 	return assembleSchemaServices(providers, additional)

@@ -226,6 +226,11 @@ var roundTripGaps = []Unreached{
 	{Field: "mssqlproperty.Property.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mssqlproperty.Property.Schema", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mssqlproperty.Property.Table", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
+	// A storage object's identity is its reference, which a conversion keeps
+	// and the name in the value follows.
+	{Field: "mssqlstorage.DesiredFilegroup.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
+	{Field: "mssqlstorage.DesiredFunction.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
+	{Field: "mssqlstorage.DesiredScheme.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mysqlschema.DesiredColumnSettings.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mysqlschema.DesiredColumnSettings.OnUpdate", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mysqlschema.DesiredIndex.Parser", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapComparison},

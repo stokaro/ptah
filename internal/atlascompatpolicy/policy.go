@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/ptahdirective"
 	"ptah.run/internal/schemaselection"
@@ -831,7 +832,22 @@ func strictCEUnsupportedDesiredObjects(database *schemamodel.Database) []strictC
 		// the keys rather than plan or describe them without their clause
 		// (stokaro/ptah#6330).
 		{name: "temporal keys", present: hasTemporalKeys(database)},
+		// Atlas documents its partition_function and partition_scheme blocks
+		// as part of its paid SQL Server support, and the pinned Community
+		// Edition has no SQL Server driver. The default compatibility profile
+		// reads the documented blocks; strict CE refuses them by name before
+		// the SQL Server binding of the objects is reached.
+		{name: "filegroups", present: holdsKind(database, mssqlstorage.FilegroupKind)},
+		{name: "partition functions", present: holdsKind(database, mssqlstorage.FunctionKind)},
+		{name: "partition schemes", present: holdsKind(database, mssqlstorage.SchemeKind)},
 	}
+}
+
+// holdsKind reports an owner's object of kind.
+func holdsKind(database *schemamodel.Database, kind schemaext.Kind) bool {
+	return slices.ContainsFunc(database.FeatureObjects.Refs(), func(ref objectidentity.ID) bool {
+		return ref.Kind == objectidentity.Kind(kind)
+	})
 }
 
 // hasTemporalKeys reports a WITHOUT OVERLAPS primary key or constraint, or a

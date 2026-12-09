@@ -1,0 +1,239 @@
+package mssqlstorage_test
+
+import (
+	"context"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/core/featureplan"
+	"ptah.run/core/plangraph"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
+	"ptah.run/internal/mssqlstorage"
+)
+
+func observed(values ...schemaext.Value) schemaext.Objects {
+	objects := make([]schemaext.Object, 0, len(values))
+	for _, value := range values {
+		objects = append(objects, must.Must(mssqlstorage.ObservedObject(value)))
+	}
+	return must.Must(schemaext.NewObjects(objects...))
+}
+
+func comparison(desired, current schemaext.Objects) schemaext.ObjectComparisonRequest {
+	return schemaext.ObjectComparisonRequest{
+		Target: platform.SQLServer, Identifiers: identifier.ForDialect(platform.SQLServer), Kinds: mssqlstorage.Kinds(),
+		Desired: schemaext.ObjectState{Objects: desired, Coverage: must.Must(mssqlstorage.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))},
+		Current: schemaext.ObjectState{Objects: current},
+	}
+}
+
+// plan plans changes and returns the statements and the transaction mode of
+// every step, in step order.
+func plan(c *qt.C, changes []schemaext.ChangeRecord) ([]string, []plangraph.Transaction, error) {
+	c.Helper()
+	result, err := mssqlstorage.PlanService{}.PlanFeatures(context.Background(), featureplan.Request{
+		Target: platform.SQLServer, Identifiers: identifier.ForDialect(platform.SQLServer), Changes: changes,
+	})
+	var statements []string
+	var transactions []plangraph.Transaction
+	for _, contribution := range result.Contributions {
+		scheduled, scheduleErr := plangraph.Schedule(context.Background(), contribution)
+		c.Assert(scheduleErr, qt.IsNil)
+		for _, step := range scheduled.Steps {
+			statements = append(statements, mssqlstorage.Statements(step.Payload.Payload.(*mssqlstorage.Operation))...)
+			transactions = append(transactions, step.Transaction)
+		}
+	}
+	return statements, transactions, err
+}
+
+var (
+	hot      = mssqlstorage.DesiredFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{{Name: "fg_hot_1"}}}
+	hotHeld  = mssqlstorage.ObservedFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{{Name: "fg_hot_1", Path: "/var/opt/mssql/data/app_fg_hot_1.ndf"}}}
+	orders   = mssqlstorage.DesiredFunction{Name: "pf_orders", Input: "int", Range: "RIGHT", Values: []string{"100", "200"}}
+	ordersAt = mssqlstorage.ObservedFunction{Name: "pf_orders", Input: "int", Range: "RIGHT", Values: []string{"100", "200"}}
+	scheme   = mssqlstorage.DesiredScheme{Name: "ps_orders", Function: "pf_orders", Filegroups: []string{"fg_hot", "fg_hot", "PRIMARY"}}
+	held     = mssqlstorage.ObservedScheme{Name: "ps_orders", Function: "pf_orders", Filegroups: []string{"fg_hot", "fg_hot", "PRIMARY"}}
+)
+
+// A declaration the database holds as declared, a file placed wherever the
+// server put it included, plans nothing.
+func TestCompareObjects_Synced(t *testing.T) {
+	c := qt.New(t)
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(hot), mssqlstorage.DeclaredFunction(orders), mssqlstorage.DeclaredScheme(scheme)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(desired, observed(&hotHeld, &ordersAt, &held)))
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Counts, qt.DeepEquals, []schemaext.ObjectCount{{Kind: mssqlstorage.ChangeKind, Matched: 3}})
+}
+
+// A new declaration creates the filegroup before the function and the scheme
+// that names both, and the filegroup statements run outside a transaction.
+func TestPlan_Creation(t *testing.T) {
+	c := qt.New(t)
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredScheme(scheme), mssqlstorage.DeclaredFunction(orders), mssqlstorage.DeclaredFilegroup(hot)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(desired, schemaext.Objects{}))
+	c.Assert(err, qt.IsNil)
+	statements, transactions, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.HasLen, 4)
+	c.Assert(statements[0], qt.Equals, "ALTER DATABASE CURRENT ADD FILEGROUP [fg_hot];")
+	c.Assert(statements[1], qt.Matches, `EXEC sp_executesql N'DECLARE @ptah_path .*TO FILEGROUP \[fg_hot\].*`)
+	c.Assert(statements[2:], qt.DeepEquals, []string{
+		"CREATE PARTITION FUNCTION [pf_orders] (int) AS RANGE RIGHT FOR VALUES (100, 200);",
+		"CREATE PARTITION SCHEME [ps_orders] AS PARTITION [pf_orders] TO ([fg_hot], [fg_hot], [PRIMARY]);",
+	})
+	c.Assert(transactions, qt.DeepEquals, []plangraph.Transaction{plangraph.TransactionForbidden, plangraph.TransactionAllowed, plangraph.TransactionAllowed})
+}
+
+// A file added to a filegroup the database holds plans ADD FILE alone, and a
+// file the declaration leaves out plans its removal.
+func TestPlan_Files(t *testing.T) {
+	c := qt.New(t)
+	declared := mssqlstorage.DesiredFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{{Name: "fg_hot_2", Path: "/data/fg_hot_2.ndf"}}}
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(declared)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(desired, observed(&hotHeld)))
+	c.Assert(err, qt.IsNil)
+	statements, _, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{
+		"ALTER DATABASE CURRENT ADD FILE (NAME = N'fg_hot_2', FILENAME = N'/data/fg_hot_2.ndf') TO FILEGROUP [fg_hot];",
+		"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_1];",
+	})
+}
+
+// An object the declaration leaves out is dropped, the scheme before the
+// function and the filegroup it reads.
+func TestPlan_Removal(t *testing.T) {
+	c := qt.New(t)
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(schemaext.Objects{}, observed(&hotHeld, &ordersAt, &held)))
+	c.Assert(err, qt.IsNil)
+	statements, _, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{
+		"DROP PARTITION SCHEME [ps_orders];",
+		"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_1];",
+		"ALTER DATABASE CURRENT REMOVE FILEGROUP [fg_hot];",
+		"DROP PARTITION FUNCTION [pf_orders];",
+	})
+}
+
+// A source that cannot declare storage objects adopts the ones the database
+// holds rather than dropping them.
+func TestCompareObjects_Adopts(t *testing.T) {
+	c := qt.New(t)
+	request := comparison(schemaext.Objects{}, observed(&ordersAt))
+	request.Desired.Coverage = schemaext.Coverage{}
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Desired.Objects.Len(), qt.Equals, 1)
+}
+
+func TestPlan_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		desired schemaext.Value
+		current schemaext.Value
+		want    string
+	}{
+		{
+			name:    "new boundaries",
+			desired: &mssqlstorage.DesiredFunction{Name: "pf_orders", Input: "int", Range: "RIGHT", Values: []string{"100", "300"}},
+			current: &ordersAt,
+			want:    `.*partition function "pf_orders" changes its input type, range or boundaries.*SPLIT RANGE or MERGE RANGE.*`,
+		},
+		{
+			name:    "another filegroup mapping",
+			desired: &mssqlstorage.DesiredScheme{Name: "ps_orders", Function: "pf_orders", Filegroups: []string{"PRIMARY"}},
+			current: &held,
+			want:    `.*partition scheme "ps_orders" changes its function or filegroups.*`,
+		},
+		{
+			name:    "a moved file",
+			desired: &mssqlstorage.DesiredFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{{Name: "fg_hot_1", Path: "/elsewhere/f.ndf"}}},
+			current: &hotHeld,
+			want:    `.*file "fg_hot_1" of filegroup "fg_hot" is at "/var/opt/mssql/data/app_fg_hot_1.ndf" on the server and declared at "/elsewhere/f.ndf".*`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := must.Must(schemaext.NewObjects(schemaext.Object{Ref: must.Must(mssqlstorage.ObservedObject(test.current)).Ref, Value: test.desired, Targets: []string{platform.SQLServer}}))
+			result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(desired, observed(test.current)))
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, 1)
+			statements, _, err := plan(c, result.Changes)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
+func TestCompareObjects_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		desired []schemaext.Object
+		want    string
+	}{
+		{
+			name: "a filegroup count that does not fit the function",
+			desired: []schemaext.Object{mssqlstorage.DeclaredFunction(orders),
+				mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: "ps", Function: "pf_orders", Filegroups: []string{"fg_hot", "PRIMARY"}})},
+			want: `.*partition scheme "ps" maps 2 filegroups and partition function "pf_orders" has 3 partitions.*`,
+		},
+		{
+			name:    "a function nobody holds",
+			desired: []schemaext.Object{mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: "ps", Function: "pf_none", Filegroups: []string{"fg_hot", "PRIMARY"}})},
+			want:    `.*partition scheme "ps" names partition function "pf_none", which is neither declared nor in the database`,
+		},
+		{
+			name:    "two filegroups the server reads as one",
+			desired: []schemaext.Object{mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: "fg "}), mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: "fg"})},
+			want:    `.*are one object under the database collation`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(must.Must(schemaext.NewObjects(test.desired...)), schemaext.Objects{}))
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(result.Changes, qt.IsNil)
+		})
+	}
+}
+
+// A reversed creation drops what the forward plan created.
+func TestReverseChanges(t *testing.T) {
+	c := qt.New(t)
+	forward := []schemaext.ChangeRecord{{Subject: mssqlstorage.Ref(mssqlstorage.FunctionKind, "pf_orders"), Value: &mssqlstorage.Change{FunctionAfter: &orders}}}
+	reversed, err := mssqlstorage.ReverseService{}.ReverseChanges(context.Background(), schemaext.ReversalRequest{Target: platform.SQLServer, Changes: forward})
+	c.Assert(err, qt.IsNil)
+	c.Assert(reversed, qt.HasLen, 1)
+	statements, _, err := plan(c, []schemaext.ChangeRecord{reversed[0].Change})
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{"DROP PARTITION FUNCTION [pf_orders];"})
+}
+
+// Every codec reads back what it writes.
+func TestCodecs_RoundTrip(t *testing.T) {
+	values := []schemaext.Payload{&hot, &hotHeld, &orders, &ordersAt, &scheme, &held,
+		&mssqlstorage.Change{FilegroupBefore: &hotHeld, FilegroupAfter: &hot},
+		&mssqlstorage.Operation{Action: mssqlstorage.CreateScheme, Scheme: &mssqlstorage.PartitionScheme{Name: "ps", Function: "pf", Filegroups: []string{"fg"}}},
+	}
+	codecs := mssqlstorage.Codecs()
+	for index, value := range values {
+		t.Run(string(value.Kind()), func(t *testing.T) {
+			c := qt.New(t)
+			data, err := codecs[index].Encode(value)
+			c.Assert(err, qt.IsNil)
+			decoded, err := codecs[index].Decode(data)
+			c.Assert(err, qt.IsNil)
+			c.Assert(decoded, qt.DeepEquals, value)
+		})
+	}
+}

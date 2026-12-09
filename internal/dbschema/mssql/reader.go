@@ -157,12 +157,8 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: record synonyms: %w", err)
 	}
 
-	extendedProperties, err := r.readExtendedProperties(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read extended properties: %w", err)
-	}
-	if err := recordExtendedProperties(schema, extendedProperties); err != nil {
-		return nil, fmt.Errorf("sqlserver: record extended properties: %w", err)
+	if err := r.recordPropertiesAndStorage(ctx, schema); err != nil {
+		return nil, err
 	}
 
 	triggers, err := r.readTriggers(ctx)
@@ -190,6 +186,27 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 
 	reconcileColumnFlags(schema)
 	return schema, nil
+}
+
+// recordPropertiesAndStorage reads the extended properties and the storage
+// objects, filegroups, partition functions and partition schemes, into schema
+// as their owners' objects. Each joins the objects already recorded.
+func (r *Reader) recordPropertiesAndStorage(ctx context.Context, schema *catalog.Database) error {
+	extendedProperties, err := r.readExtendedProperties(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read extended properties: %w", err)
+	}
+	if err := recordExtendedProperties(schema, extendedProperties); err != nil {
+		return fmt.Errorf("sqlserver: record extended properties: %w", err)
+	}
+	storage, err := r.readStorage(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read filegroups and partitioning: %w", err)
+	}
+	if err := recordStorage(schema, storage); err != nil {
+		return fmt.Errorf("sqlserver: record filegroups and partitioning: %w", err)
+	}
+	return nil
 }
 
 // recordSchemas records the schemas the read covers in schema, and the user
