@@ -865,7 +865,11 @@ without letter case, backticks and white space outside quoted literals:
 `YEAR(created)` compares equal to the `year(`created`)` the server reports.
 The bound of a `RANGE` or `LIST` partition that is not a `COLUMNS` form must be
 a whole number, `NULL` in a list, or `MAXVALUE`, because the server stores an
-expression there as the number it evaluates to.
+expression there as the number it evaluates to. It stores a whole number
+without leading zeros, so `VALUES LESS THAN (010)` compares equal to the `10`
+it reports. The values of a `LIST` partition compare as a set, `COLUMNS` forms
+included: `VALUES IN (3, 1, 2)` compares equal to `VALUES IN (1, 2, 3)`. A
+plan writes a bound as the source declares it.
 
 A plan changes the partitions of a table that exists in place:
 
@@ -877,6 +881,18 @@ A plan changes the partitions of a table that exists in place:
 | The method, the key, or the `HASH` and `KEY` partitions change | `PARTITION BY`, which rewrites the table |
 | The partitioning removed | `REMOVE PARTITIONING`, which rewrites the table |
 
+A partitioning change can stand beside another change of the same table,
+and the server takes the statements in one order only. A unique key must hold
+every column of the partitioning (ERROR 1503), a column the partitioning uses
+cannot be dropped (ERROR 3855), and a table that holds a foreign key, or that
+one references, cannot be partitioned (ERROR 1506 on MySQL, 1217 on MariaDB).
+So the plan writes `REMOVE PARTITIONING` before the table's other changes, and
+`PARTITION BY` or a partition statement after them, once the columns and keys
+the new partitioning needs exist and the foreign keys into the table are
+dropped. A change of the key beside another change of the table removes the
+partitioning first and partitions the table again last; a change of the key
+alone is one `PARTITION BY`.
+
 Migration lint rates each of these statements: `destructive/drop-partition`
 reports `DROP PARTITION` and `TRUNCATE PARTITION`,
 `rewrite/reorganize-partition` reports `REORGANIZE PARTITION` and `COALESCE
@@ -884,9 +900,10 @@ PARTITION`, and `rewrite/change-partitioning` reports `PARTITION BY` and
 `REMOVE PARTITIONING`.
 
 Forms the model does not hold are refused by name, from every source:
-subpartitions (`SUBPARTITION BY`), MariaDB's `PARTITION BY SYSTEM_TIME`, `KEY
-ALGORITHM`, the options of a partition such as `COMMENT` or `DATA DIRECTORY`,
-and a version-guarded comment inside the clause. So is an `ALTER TABLE` in a schema
+subpartitions (`SUBPARTITION BY`), MariaDB's `PARTITION BY SYSTEM_TIME` and
+`DEFAULT` partition, `KEY ALGORITHM`, the options of a partition such as
+`COMMENT`, `MAX_ROWS` or `DATA DIRECTORY`, and a version-guarded comment inside
+the clause. So is an `ALTER TABLE` in a schema
 file that opens with a partition operation, since a schema file declares the
 partitioning in `CREATE TABLE`, and an HCL table's `partition` block, which
 holds no partition definitions:
@@ -897,6 +914,11 @@ unsupported feature: SUBPARTITION BY: Ptah does not model this form of MySQL or 
 
 A table that holds such a form, created outside Ptah, is read without its
 partitioning, and the comparison leaves it undecided rather than remove it.
+`information_schema.PARTITIONS` does not show every such form: it holds no
+`KEY ALGORITHM` and no partition option other than a comment, and MariaDB
+reports a `DEFAULT` partition with the bound `0`, or `MAXVALUE` in a `LIST
+COLUMNS` table. So a read also takes `SHOW CREATE TABLE` of each partitioned
+table it keeps and reads the clause the way a schema file is read.
 The read names the table in the same places it names an [event](#events):
 `schema compare` lists it under the report, and `db read`, `schema apply` and
 `schema diff` warn on standard error:
