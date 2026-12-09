@@ -14,6 +14,14 @@ type atlasEnv struct {
 	Dir    string           `json:"Dir,omitempty"`
 }
 
+// NewEnv is the target a report names: the driver, the URL as an Atlas-shaped
+// report shows it, with its password dropped and its secret values redacted,
+// and the migration directory. An empty value leaves its member out of the
+// report's JSON.
+func NewEnv(driver, rawURL, dir string) Env {
+	return atlasEnv{Driver: driver, URL: atlasRedactedURL(rawURL), Dir: dir}
+}
+
 type atlasTemplateURL struct {
 	url.URL
 	Schema string `json:"Schema,omitempty"`

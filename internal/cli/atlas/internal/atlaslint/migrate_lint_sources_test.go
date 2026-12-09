@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/migrationreplay"
 	migrationlint "ptah.run/migration/lint"
 )
@@ -25,7 +25,7 @@ func convertedDrop() fstest.MapFS {
 
 // liquibaseDropSource is the source file version 2 of [convertedDrop] was
 // converted from.
-var liquibaseDropSource = atlasreport.MigrateLintSource{
+var liquibaseDropSource = atlaslint.MigrateLintSource{
 	Name:  "2_drop.sql",
 	Text:  "--liquibase formatted sql\n\n--changeset a:2\nDROP TABLE t2;\n",
 	Lines: []int{3, 4},
@@ -42,20 +42,20 @@ func TestMigrateLintSources_TemplateData(t *testing.T) {
 	tests := []struct {
 		name    string
 		names   map[int64]string
-		sources map[int64]atlasreport.MigrateLintSource
+		sources map[int64]atlaslint.MigrateLintSource
 		want    string
 	}{
 		{
-			name: "a source file", sources: map[int64]atlasreport.MigrateLintSource{2: liquibaseDropSource},
+			name: "a source file", sources: map[int64]atlaslint.MigrateLintSource{2: liquibaseDropSource},
 			want: `2_drop.sql|"--liquibase formatted sql\n\n--changeset a:2\nDROP TABLE t2;\n"|43|4`,
 		},
 		{
 			name: "a source file FileNames names", names: map[int64]string{2: "V2__drop.sql"},
-			sources: map[int64]atlasreport.MigrateLintSource{2: liquibaseDropSource},
+			sources: map[int64]atlaslint.MigrateLintSource{2: liquibaseDropSource},
 			want:    `V2__drop.sql|"--liquibase formatted sql\n\n--changeset a:2\nDROP TABLE t2;\n"|43|4`,
 		},
 		{
-			name: "no source for the key", sources: map[int64]atlasreport.MigrateLintSource{1: liquibaseDropSource},
+			name: "no source for the key", sources: map[int64]atlaslint.MigrateLintSource{1: liquibaseDropSource},
 			want: `2.sql|"--changeset a:2\nDROP TABLE t2;\n"|16|2`,
 		},
 	}
@@ -64,7 +64,7 @@ func TestMigrateLintSources_TemplateData(t *testing.T) {
 			c := qt.New(t)
 			analysis := analyzeTemplateData(c, convertedDrop(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
-			got, err := renderTemplateData(c, format, atlasreport.MigrateLintOptions{
+			got, err := renderTemplateData(c, format, atlaslint.MigrateLintOptions{
 				Analysis: &analysis, FileNames: test.names, Sources: test.sources,
 			})
 
@@ -79,11 +79,11 @@ func TestMigrateLintSources_TemplateData(t *testing.T) {
 func TestMigrateLintSources_TextLine(t *testing.T) {
 	tests := []struct {
 		name    string
-		sources map[int64]atlasreport.MigrateLintSource
+		sources map[int64]atlaslint.MigrateLintSource
 		want    string
 	}{
 		{
-			name: "a source file", sources: map[int64]atlasreport.MigrateLintSource{2: liquibaseDropSource},
+			name: "a source file", sources: map[int64]atlaslint.MigrateLintSource{2: liquibaseDropSource},
 			want: "      -- L4: Dropping table \"t2\" https://atlasgo.io/lint/analyzers#DS102\n",
 		},
 		{
@@ -97,7 +97,7 @@ func TestMigrateLintSources_TextLine(t *testing.T) {
 			analysis := analyzeTemplateData(c, convertedDrop(), migrationlint.Options{Dialect: "sqlite"}, 2)
 			var out bytes.Buffer
 
-			err := atlasreport.WriteMigrateLintText(&out, atlasreport.MigrateLintOptions{Analysis: &analysis, Sources: test.sources})
+			err := atlaslint.WriteMigrateLintText(&out, atlaslint.MigrateLintOptions{Analysis: &analysis, Sources: test.sources})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(out.String(), qt.Contains, test.want)
@@ -109,7 +109,7 @@ func TestMigrateLintSources_TextLine(t *testing.T) {
 func TestMigrateLintSources_ReplayFailureName(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, convertedDrop(), migrationlint.Options{Dialect: "sqlite"}, 2)
-	failure := atlasreport.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
+	failure := atlaslint.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
 		Version:    2,
 		VersionKey: "2",
 		Statement: &migrationreplay.FailedStatement{
@@ -121,10 +121,10 @@ func TestMigrateLintSources_ReplayFailureName(t *testing.T) {
 	}))
 	c.Assert(failure, qt.IsNotNil)
 
-	got, err := renderTemplateData(c, "{{ range .Files }}{{ .Name }}{{ end }}", atlasreport.MigrateLintOptions{
+	got, err := renderTemplateData(c, "{{ range .Files }}{{ .Name }}{{ end }}", atlaslint.MigrateLintOptions{
 		Analysis:      &analysis,
 		ReplayFailure: failure,
-		Sources:       map[int64]atlasreport.MigrateLintSource{2: liquibaseDropSource},
+		Sources:       map[int64]atlaslint.MigrateLintSource{2: liquibaseDropSource},
 	})
 
 	c.Assert(err, qt.IsNil)

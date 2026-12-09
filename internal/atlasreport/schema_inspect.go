@@ -436,7 +436,7 @@ func (r *SchemaInspectReport) MarshalHCL() (string, error) {
 	}
 	document := string(rendered.Data)
 	if r.compatibilityHCLFraming {
-		document = frameCompatibilityHCL(document)
+		document = FrameCompatibilityHCL(document)
 	}
 	return document, nil
 }
@@ -470,10 +470,10 @@ func hclRecord(diagnostic atlashclrender.Diagnostic) rundiag.Record {
 	}
 }
 
-// frameCompatibilityHCL removes only Ptah's generated-code marker and its
+// FrameCompatibilityHCL removes only Ptah's generated-code marker and its
 // empty separator line, when present, then gives nonempty HCL exactly one
 // trailing line feed. Coverage directives remain at the start of the document.
-func frameCompatibilityHCL(document string) string {
+func FrameCompatibilityHCL(document string) string {
 	document, removedMarker := strings.CutPrefix(document, atlashclrender.GeneratedCodeMarker+"\n")
 	if removedMarker {
 		document = strings.TrimPrefix(document, "\n")

@@ -126,8 +126,6 @@ type Runtime interface {
 	coverage.Runtime
 }
 
-// Options are the migration lint inputs shared by native and Atlas-compatible
-// commands.
 // AtlasVocabulary is how the compatibility surface reads rule selectors: an
 // `atlas.hcl` lint policy and an `atlas:nolint` comment name rules by Atlas
 // analyzer and check code, which the lint core does not know. The
@@ -174,6 +172,8 @@ func (v *AtlasVocabulary) translate(
 	return disabled, rules
 }
 
+// Options are the migration lint inputs shared by native and Atlas-compatible
+// commands.
 type Options struct {
 	// Atlas is the compatibility surface's reading of rule selectors; see
 	// [AtlasVocabulary].

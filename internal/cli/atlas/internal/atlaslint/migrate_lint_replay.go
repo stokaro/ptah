@@ -1,4 +1,4 @@
-package atlasreport
+package atlaslint
 
 import (
 	"errors"

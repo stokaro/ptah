@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
@@ -183,7 +183,7 @@ func runAtlasSchemaPlanLint(cmd *cobra.Command, opts atlasSchemaPlanLintOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := atlasreport.WriteSchemaPlanLintText(cmd.OutOrStdout(), atlasreport.SchemaPlanLintOptions{
+	if err := atlaslint.WriteSchemaPlanLintText(cmd.OutOrStdout(), atlaslint.SchemaPlanLintOptions{
 		Analysis: &analysis,
 	}); err != nil {
 		return cmdutil.Fail(cmd, err)

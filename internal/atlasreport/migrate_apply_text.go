@@ -243,3 +243,10 @@ func atlasMigrateApplyOutcome(noun string, passed, failed int) []string {
 	}
 	return nil
 }
+
+func pluralize(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}

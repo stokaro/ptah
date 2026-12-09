@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -1347,7 +1348,7 @@ func lintAtlasSchemaApplyPlan(ctx context.Context, opts atlasSchemaApplyOptions,
 	}
 	return fmt.Errorf(
 		"the planned changes are refused by the atlas.hcl lint policy:%s\nreview the plan, or rerun with --skip-lint to apply it anyway",
-		atlasschema.FormatPlanLintFindings(findings, dialect))
+		atlaslint.FormatPlanLintFindings(findings, dialect))
 }
 
 func atlasSchemaApplyLintOptions(opts atlasSchemaApplyOptions, dialect string) atlasschema.PlanLintOptions {
@@ -1358,11 +1359,7 @@ func atlasSchemaApplyLintOptions(opts atlasSchemaApplyOptions, dialect string) a
 			Exclude:  slices.Clone(rule.Exclude),
 		}
 	}
-	return atlasschema.PlanLintOptions{
-		Dialect:     dialect,
-		RuleConfigs: rules,
-		Disabled:    slices.Clone(opts.lintPolicy.DisabledRules),
-	}
+	return atlaslint.ApplyLintOptions(dialect, rules, opts.lintPolicy.DisabledRules)
 }
 
 // validateAtlasSchemaApplyDiffPolicy refuses a plan the transaction txMode
