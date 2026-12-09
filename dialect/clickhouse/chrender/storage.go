@@ -29,6 +29,7 @@ func Handlers() []renderer.ExtensionHandler {
 		renderer.TypedHandler(&chast.ModifyColumnStorage{}, ast.AlterExtension, validateColumnStorage, renderColumnStorage),
 		renderer.TypedHandler(&chast.RowPolicy{}, ast.StatementExtension, validateRowPolicy, renderRowPolicy),
 		renderer.TypedHandler(&chast.RowPolicyCommand{}, ast.StatementExtension, validateRowPolicyCommand, renderRowPolicyCommand),
+		renderer.TypedHandler(&chast.WorkloadEntity{}, ast.StatementExtension, validateWorkloadEntity, renderWorkloadEntity),
 	}
 }
 

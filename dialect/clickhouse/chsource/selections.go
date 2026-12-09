@@ -14,11 +14,16 @@ import (
 // written for ClickHouse, such as an atlas.hcl `mode "clickhouse"` block, has
 // to name on a project whose other targets have policies of their own.
 //
+// A workload entity, a resource or a workload, belongs to the server and is
+// named by its name alone: `*[type=workload_entity]` leaves every one out and
+// keeps the read away from system.resources and system.workloads.
+//
 // A selector that names every row policy, `*[type=policy]` or
 // `*[type=row_policy]`, also keeps the read away from system.row_policies, and
 // the read records the policies as not described rather than as none.
 func Selections() selectext.Extension {
 	return selectext.Extension{Owner: chschema.Owner, Selections: []selectext.Selection{
 		{Kind: chschema.RowPolicyKind, Type: "policy", Aliases: []string{"row_policy"}, Naming: selectext.InSchema},
+		{Kind: chschema.WorkloadEntityKind, Type: "workload_entity", Naming: selectext.DatabaseWide},
 	}}
 }

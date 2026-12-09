@@ -2193,6 +2193,113 @@ A policy whose definition the read did not keep is named in a comment in the
 down file, with the reason. A table the up migration drops comes back with the
 policies the read described on it.
 
+## Resources and workloads
+
+ClickHouse schedules queries, merges and mutations through workload entities.
+A resource names what is scheduled, and a workload is a node in the hierarchy
+that shares it. Both belong to the whole server, not to a database, and they
+share one namespace: a resource and a workload cannot have the same name.
+Ptah declares, reads, compares and plans the disk resources and the workloads
+of the server it connects to.
+
+```sql title="schema.sql"
+CREATE RESOURCE disk_io (READ DISK default, WRITE DISK default);
+CREATE WORKLOAD analytics IN all SETTINGS weight = 3;
+CREATE WORKLOAD reports IN analytics SETTINGS max_io_requests = 10 FOR disk_io;
+```
+
+### What a declaration manages
+
+A workload entity changes scheduling for every database on the server, so a
+run takes authority over an entity only where the declaration claims it:
+
+- Each declared entity is created, or changed in place with
+  `CREATE OR REPLACE` where it differs from the server.
+- A workload the declaration does not state is dropped only when it is below
+  a declared workload and no declared entity names it. Declaring a workload
+  claims the hierarchy below it, so taking a child out of the declaration
+  drops the child, and its own children before it.
+- Every other entity is unmanaged and kept as it is: every resource the
+  declaration does not state, and every workload outside a declared
+  hierarchy.
+
+A declaration that states no entity changes none, whatever the server holds,
+so a run that manages one database never gains authority over the server's
+scheduling. On ClickHouse 24.11 to 25.x the server holds one root workload, so
+declaring that root claims every workload on the server. The plan does not
+list the unmanaged entities it keeps; `ptah schema inspect` shows every entity
+the server holds.
+
+The references between entities order the statements. A parent workload and
+the resources a workload's settings name are created or replaced before the
+workload. A workload is dropped after its children, and after every workload
+that stops naming it. The server refuses a statement that breaks this order,
+and refuses a drop while another entity names the entity.
+
+### Supported forms
+
+| Form | Supported |
+| --- | --- |
+| `CREATE RESOURCE name (READ DISK d, WRITE DISK d)`, and `READ ANY DISK`, `WRITE ANY DISK` | Yes |
+| `CREATE WORKLOAD name [IN parent] [SETTINGS key = value [FOR resource], ...]` | Yes |
+| CPU resources (`MASTER THREAD`, `WORKER THREAD`) | No, refused in a declaration and kept on the server |
+| Query slot resources (`QUERY`) and memory resources (`MEMORY RESERVATION`) | No, refused in a declaration and kept on the server |
+| `ON CLUSTER`, `IF NOT EXISTS`, `CREATE OR REPLACE` in a declaration | No, refused |
+| Go annotations, YAML and HCL | No |
+
+A setting value is the literal the declaration writes, a number or a
+single-quoted string. Two numbers compare by value, so `1.50` and `1.5` are one
+value. `'1Mi'` and `1048576` stay two values, because the server stores each as
+written. Setting names are not checked by Ptah; the server refuses a name it
+does not know, and which names and value types it takes depends on the release
+line.
+
+Ptah reads the entities from `system.resources` and `system.workloads`, which
+report a definition only as its `create_query`. An entity in a form the table
+above does not support is kept and reported as one the read cannot describe. A
+declaration of that name is not planned.
+
+`ptah schema inspect` writes the server's entities as statements, resources
+first and each workload after its parent, and names in a comment every entity
+it cannot describe. A workload whose settings name such an entity is written
+too, so the output holds a reference it does not declare.
+
+### Release lines, privileges and scope
+
+Workload entities arrive in ClickHouse 24.11. On 24.10 Ptah refuses a declared
+entity by name and applies nothing, because the server cannot hold it. The
+resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
+and 26.11 adds memory resources. Lines before 26.x refuse a second root
+workload.
+
+The plan runs `CREATE WORKLOAD`, `CREATE RESOURCE`, `DROP WORKLOAD` and
+`DROP RESOURCE`, each a global privilege of its own outside the `DROP` group.
+The read queries `system.resources` and `system.workloads`; an
+account refused them leaves the entities not inspected, and nothing is planned
+for them. A selector `*[type=workload_entity]` leaves every entity out of a run
+and keeps the read away from both tables.
+
+Ptah manages the entities of the server it connects to. Definitions in the
+server's configuration file take priority over SQL ones and cannot be changed
+with SQL; Ptah does not read them.
+
+Dev-database replay keeps refusing `CREATE RESOURCE` and `CREATE WORKLOAD`,
+even for trusted SQL, because replaying one on a dev server changes that
+server's scheduling. Planning reads a declaration without replaying it.
+
+### Limitations
+
+- `ON CLUSTER` is not supported. Sharing definitions between replicas needs
+  ZooKeeper (`workload_zookeeper_path`), and a declaration manages the entities
+  of one server.
+- A read of a dev database reads the entities of the dev server, because they
+  belong to the server and not to the database. A command that builds the
+  desired state by reading a dev database back takes those entities as
+  declared. If the dev server holds entities the target lacks, the plan creates
+  them on the target and claims their hierarchies. Replay refuses entities, so
+  the dev server holds only those created on it by hand. Use a dev server that
+  holds none, or leave the kind out with `--exclude '*[type=workload_entity]'`.
+
 ## The revision table's storage engine
 
 ClickHouse gives a table no engine unless the statement names one, and whether
