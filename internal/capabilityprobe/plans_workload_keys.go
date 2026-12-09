@@ -55,16 +55,29 @@ func clickHouseWorkloadEntities() experiment {
 	return experiment{
 		decides: []capability.Capability{capability.WorkloadEntities},
 		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			name := s.namespace + "_wl"
-			created := s.exec(ctx, "CREATE WORKLOAD "+name)
-			if !created.Accepted {
-				return verdicts{capability.WorkloadEntities: decided(false)}, []Attempt{created}
+			does, ran, leftover := createAndDropWorkload(s.namespace+"_wl", func(statement string) Attempt {
+				return s.exec(ctx, statement)
+			})
+			if leftover != "" {
+				s.serverObjects = append(s.serverObjects, leftover)
 			}
-			dropped := s.exec(ctx, "DROP WORKLOAD "+name)
-			if !dropped.Accepted {
-				s.serverObjects = append(s.serverObjects, "DROP WORKLOAD IF EXISTS "+name)
-			}
-			return verdicts{capability.WorkloadEntities: decided(dropped.Accepted)}, []Attempt{created, dropped}
+			return verdicts{capability.WorkloadEntities: decided(does)}, ran
 		},
 	}
+}
+
+// createAndDropWorkload creates the workload name and drops it through exec.
+// It reports whether the server accepted both statements, the attempts made,
+// and the statement the teardown runs when the server created the workload
+// and refused to drop it, empty otherwise.
+func createAndDropWorkload(name string, exec func(statement string) Attempt) (does bool, ran []Attempt, leftover string) {
+	created := exec("CREATE WORKLOAD " + name)
+	if !created.Accepted {
+		return false, []Attempt{created}, ""
+	}
+	dropped := exec("DROP WORKLOAD " + name)
+	if !dropped.Accepted {
+		return false, []Attempt{created, dropped}, "DROP WORKLOAD IF EXISTS " + name
+	}
+	return true, []Attempt{created, dropped}, ""
 }
