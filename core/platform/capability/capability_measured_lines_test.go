@@ -281,6 +281,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ResourcePools:                   workloadKeyCarried,
 				capability.BackupCollections:               workloadKeyCarried,
 				capability.StreamingQueries:                workloadKeyCarried,
+				capability.WorkloadEntities:                workloadKeyCarried,
 				capability.CommentAttributes:               commentAttributesCarried,
 				capability.SmallIntegerDefaults:            typeKeyCarried,
 				capability.DocumentTypeDefaults:            typeKeyCarried,
@@ -492,6 +493,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ResourcePools:                   workloadKeyCarried,
 				capability.BackupCollections:               workloadKeyCarried,
 				capability.StreamingQueries:                workloadKeyCarried,
+				capability.WorkloadEntities:                workloadKeyCarried,
 				capability.CommentAttributes:               commentAttributesCarried,
 				capability.SmallIntegerDefaults:            typeKeyCarried,
 				capability.DocumentTypeDefaults:            typeKeyCarried,
@@ -704,6 +706,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ResourcePools:                   workloadKeyCarried,
 				capability.BackupCollections:               workloadKeyCarried,
 				capability.StreamingQueries:                workloadKeyCarried,
+				capability.WorkloadEntities:                workloadKeyCarried,
 				capability.CommentAttributes:               commentAttributesCarried,
 				capability.SmallIntegerDefaults:            typeKeyCarried,
 				capability.DocumentTypeDefaults:            typeKeyCarried,
@@ -946,9 +949,10 @@ const serialKeyCarried = "this run predates the key and sent no serial sequence 
 	"on every run through those experiments, and the value here is the preset's"
 
 // workloadKeyCarried is why the keys about YDB's resource pools, backup
-// collections and streaming queries are carried on every measured line: the
-// run named there predates them. Each names an object family only YDB has, the
-// probe asks each on every run, and the value here is the preset's.
+// collections and streaming queries, and ClickHouse's workload entities, are
+// carried on every measured line: the run named there predates them. Each
+// names an object family only one engine has, the probe asks each on every
+// run, and the value here is the preset's.
 const workloadKeyCarried = "this run predates the key and sent no experiment for its object family; the " +
 	"probe asks it on every run, and the value here is the preset's"
 
