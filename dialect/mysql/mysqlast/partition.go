@@ -180,19 +180,20 @@ func repartition(after mysqlschema.Partitioning) *AlterPartitioning {
 	return &AlterPartitioning{Action: Repartition, Partitioning: new(after.Copy())}
 }
 
-// sameDefinition compares two partitions in their comparable forms.
-func sameDefinition(a, b mysqlschema.PartitionDefinition) bool {
-	return strings.EqualFold(a.Name, b.Name) && mysqlpartition.ComparableText(a.Values) == mysqlpartition.ComparableText(b.Values)
+// sameDefinition compares two partitions of p, a partitioning by their
+// method and key, in their comparable forms.
+func sameDefinition(p mysqlschema.Partitioning, a, b mysqlschema.PartitionDefinition) bool {
+	return strings.EqualFold(a.Name, b.Name) && mysqlpartition.ComparableBound(p, a.Values) == mysqlpartition.ComparableBound(p, b.Values)
 }
 
 func rangeChanges(before, after mysqlschema.Partitioning) []*AlterPartitioning {
 	b, a := before.Partitions, after.Partitions
 	prefix := 0
-	for prefix < len(b) && prefix < len(a) && sameDefinition(b[prefix], a[prefix]) {
+	for prefix < len(b) && prefix < len(a) && sameDefinition(after, b[prefix], a[prefix]) {
 		prefix++
 	}
 	suffix := 0
-	for suffix < len(b)-prefix && suffix < len(a)-prefix && sameDefinition(b[len(b)-1-suffix], a[len(a)-1-suffix]) {
+	for suffix < len(b)-prefix && suffix < len(a)-prefix && sameDefinition(after, b[len(b)-1-suffix], a[len(a)-1-suffix]) {
 		suffix++
 	}
 	taken, written := b[prefix:len(b)-suffix], a[prefix:len(a)-suffix]
@@ -224,7 +225,7 @@ func listChanges(before, after mysqlschema.Partitioning) []*AlterPartitioning {
 		switch {
 		case !found:
 			added = append(added, partition)
-		case !sameDefinition(current, partition):
+		case !sameDefinition(after, current, partition):
 			changed = append(changed, current)
 			written = append(written, partition)
 		}

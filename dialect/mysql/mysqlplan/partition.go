@@ -26,17 +26,18 @@ import (
 //
 // The server holds a partitioned table to its partitioning: every unique key,
 // the primary key included, must hold each column the partitioning uses
-// (ERROR 1503), and such a column cannot be dropped (ERROR 3855). So where
-// the plan changes the table in other ways too, the order depends on the
-// direction:
+// (ERROR 1503), such a column cannot be dropped (ERROR 3855), and no foreign
+// key may point into the table (ERROR 1506). So where the plan changes the
+// table, or a key into it, the order depends on the direction:
 //
 //   - REMOVE PARTITIONING runs before every other change of the table, so the
-//     old partitioning does not refuse a key or a column change it would not
-//     allow.
+//     old partitioning does not refuse a key, a column or a foreign key
+//     change it would not allow.
 //   - PARTITION BY on a table that has none, and the changes that keep the
 //     method and the key (ADD, DROP and REORGANIZE PARTITION, and a new count
 //     of HASH or KEY partitions), run after every other change of the table,
-//     so the columns and keys the declared partitioning needs exist first.
+//     so the columns and keys the declared partitioning needs exist first and
+//     the foreign keys it cannot have are gone.
 //   - A change of the method or the key, where the plan changes the table in
 //     another way too, removes the partitioning first and partitions the
 //     table again last, which rewrites the table twice; without another
@@ -44,8 +45,11 @@ import (
 //
 // Each step asks for the lifecycle phase, reads the table and alters its
 // partitioning, a subject of the table's own, so the host orders it against
-// the table's common statements: a step placed early before them, any other
-// after them.
+// the table's common statements. A removal is placed early, and the host runs
+// it at the start of its span; any other step runs at the end of the span,
+// since the host runs a step of the default placement after the common steps
+// its dependencies leave unordered. That reaches a foreign key of another
+// table, which names no effect on this one.
 type PartitionService struct{}
 
 // PlanFeatures returns complete receipts or a completed refusal with no
