@@ -38,6 +38,7 @@ features, database implementations, or external modules.
 | `renderer-consumers-import-builtins` | Selected rendering consumers must not link built-in rendering factories. | 0 |
 | `neutral-packages-link-owners` | Models, contracts, the runtime, orchestration and Go export must not link a concrete dialect, feature or built-in owner. | 0 |
 | `sql-reader-links-owners` | The shared SQL reader must not link a concrete dialect, feature or built-in owner. | 0 |
+| `native-programs-link-atlas-table` | The native programs must not link the Atlas check table, `internal/atlascodes`. | 0 |
 | `shared-packages-name-dialects` | Shared packages must not name a dialect, so that a new engine needs no edit to shared code. | per package, in the JSON |
 
 A count may fall and may never rise. A rule at zero is therefore enforced
@@ -135,6 +136,29 @@ families. The dialect-name rule reads them as per-engine helpers by their names
 and leaves them out of the shared set; see
 [What the dialect-name rule holds](#what-the-dialect-name-rule-holds). A helper
 that interprets syntax an owner models moves to the owner instead.
+
+### What the native Atlas table rule holds
+
+A lint rule is named `category/name` everywhere native Ptah reads one, and
+native code refuses a word spelled as an Atlas check code
+([#6393](https://github.com/stokaro/ptah/issues/6393)). The table from rule
+names to Atlas codes, `internal/atlascodes`, serves the compatibility surface
+and the documentation generator only.
+
+`native-programs-link-atlas-table` follows the whole import graph of each
+native program, `cmd/ptah` and `cmd/ptah-ls`, and reports every package in it
+that imports the table. The finding names the importer, because that is the
+package to change, and the program that links it. A package outside every
+native closure may import the table: `internal/cli/atlas`, the packages only
+it imports, such as `internal/cli/atlas/internal/atlaslint` and
+`internal/planlint`, and `internal/lintcatalog`. The count is zero.
+
+Shared packages that both binaries link name rules by name. The compatibility
+surface reads and prints Atlas codes around them: `atlaslint` translates the
+Atlas spellings of an `atlas.hcl` lint policy before
+`internal/atlasschema` runs the apply lint pass, and it builds the
+`migrate lint` report, which prints Atlas codes, before
+`internal/atlasreport` renders the template.
 
 ### What the dialect-name rule holds
 
@@ -316,6 +340,7 @@ test and the control that make it evidence.
 | Rendering selection: consumers cannot select built-in factories through their dependency graph | `renderer-consumers-import-builtins` in `scripts/check-architecture-boundaries.sh` | `…-selftest.sh`: an indirect built-in import is refused; a similarly named package is accepted |
 | Owner isolation: neutral packages link no concrete owner | `neutral-packages-link-owners` in `scripts/check-architecture-boundaries.sh` | `…-selftest.sh`: an indirect owner import is refused in two neutral packages with separate import graphs |
 | SQL reader isolation: the shared SQL reader links no owner | `sql-reader-links-owners` in `scripts/check-architecture-boundaries.sh` | `…-selftest.sh`: a direct owner import into the parser and an indirect one into `internal/sqlschema` are refused, a dialect helper import is accepted, and a baseline above the tree is refused |
+| Atlas table isolation: the native programs link no Atlas check code | `native-programs-link-atlas-table` in `scripts/check-architecture-boundaries.sh` | `…-selftest.sh`: a direct import into a package `cmd/ptah` links, an indirect one through a compatibility package and a direct one into `cmd/ptah-ls` are refused; the same import into `cmd/ptah-compat` is accepted |
 | Dialect names: shared packages name no more dialects than recorded | `shared-packages-name-dialects` in `scripts/check-architecture-boundaries.sh` | `…-selftest.sh`: each counted shape in a shared package is refused; the same name in an owner, a helper or the bundle, and words that are not dialect names, are accepted; a stale package baseline is refused |
 
 ## How target facts are held
