@@ -1,6 +1,7 @@
 package clientdelimiter
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,6 +105,25 @@ type Script struct {
 	Origins Origins
 	// pieces are the statements the script delimits itself, in order.
 	pieces []Piece
+	// boundaries are the spans of the written script that end a statement
+	// and belong to none, in order: each directive line, and each delimiter
+	// a directive declared.
+	boundaries []Span
+}
+
+// Span is a range of the written script, Start included and End excluded.
+type Span struct {
+	Start, End int
+}
+
+// Boundaries returns the spans of the written script that end a statement and
+// belong to none, in order: each directive line, its line break included, and
+// each delimiter a directive declared. A reader that reads the written script
+// rather than [Script.Text], as the lint scanner does, ends a statement at
+// each, as [Script.Statement] ends one in the rewrite. A script with no
+// directive has none.
+func (s Script) Boundaries() []Span {
+	return slices.Clone(s.boundaries)
 }
 
 // Piece is a statement a script delimits itself: one that stands under a
@@ -173,6 +193,7 @@ func ReadFor(input string, rules Rules) Script {
 			lineEnd = read + nl + 1
 		}
 		next, form, _ := Parse(input[read:lineEnd])
+		script.boundaries = append(script.boundaries, Span{Start: read, End: lineEnd})
 		read = lineEnd
 		script.Origins.add(output.Len(), read)
 		delimiter, allowCommentDelimiter = next, form == Atlas
@@ -217,6 +238,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 		switch {
 		case rewrite && allowCommentDelimiter && isCommentDelimiterAt(input, pos, delimiter):
 			pieces.delimit(script, &output, outputStart, replacement)
+			script.boundaries = append(script.boundaries, Span{Start: inputStart + pos, End: inputStart + pos + len(delimiter)})
 			pos += len(delimiter)
 			script.Origins.add(outputStart+output.Len(), inputStart+pos)
 		case strings.HasPrefix(input[pos:], "--"):
@@ -231,6 +253,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 			pos = writeQuoted(&output, input, pos, rules)
 		case rewrite && strings.HasPrefix(input[pos:], delimiter):
 			pieces.delimit(script, &output, outputStart, replacement)
+			script.boundaries = append(script.boundaries, Span{Start: inputStart + pos, End: inputStart + pos + len(delimiter)})
 			pos += len(delimiter)
 			script.Origins.add(outputStart+output.Len(), inputStart+pos)
 		case rules.DollarQuotes && input[pos] == '$':
