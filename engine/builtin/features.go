@@ -31,6 +31,8 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/pgpolicyprovider"
 	"ptah.run/internal/pgpublicationprovider"
@@ -83,8 +85,8 @@ func validateOracleObjects(dialect string, objects schemaext.Objects) error {
 }
 
 // validateSecurityPolicies accepts the security policies, the extended
-// properties and the synonyms the SQL Server owners plan, and refuses every
-// other named object.
+// properties, the storage objects and the synonyms the SQL Server owners
+// plan, and refuses every other named object.
 func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 	all, err := objects.All()
 	if err != nil {
@@ -102,6 +104,10 @@ func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 			}
 		case *synonym.DesiredSynonym:
 			if err := synonym.ValidateDesired(value); err != nil {
+				return err
+			}
+		case *mssqlstorage.DesiredFilegroup, *mssqlstorage.DesiredFunction, *mssqlstorage.DesiredScheme:
+			if err := mssqlstorage.ValidateDesired(value); err != nil {
 				return err
 			}
 		default:
@@ -263,6 +269,8 @@ func prepareTableFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		}
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}
@@ -285,6 +293,8 @@ func prepareIndexFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		validate = mysqlrender.ValidateIndexFacets
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}

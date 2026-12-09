@@ -23,6 +23,8 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 )
 
@@ -54,6 +56,8 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: mssqlschema.Owner, codecs: mssqlschema.Codecs()},
 		{owner: mssqlschema.RoutineOwner, codecs: mssqlschema.RoutineOptionsCodecs()},
 		{owner: mssqlproperty.Owner, codecs: mssqlproperty.Codecs()},
+		{owner: mssqlstorage.Owner, codecs: mssqlstorage.Codecs()},
+		{owner: mssqlplacement.Owner, codecs: mssqlplacement.Codecs()},
 		{owner: synonym.Owner, codecs: synonym.Codecs()},
 		{owner: pgpolicy.Owner, codecs: pgpolicy.Codecs()},
 		{owner: pgpublication.Owner, codecs: pgpublication.Codecs()},

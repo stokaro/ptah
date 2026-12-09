@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-534 fields are reachable from the desired schema, and each one carries
+567 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 429 | reaches rendered SQL on at least one target |
+| `ddl` | 462 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -107,7 +107,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-59 known gaps: a conversion or the comparison drops each one on the dialects named.
+61 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -115,6 +115,9 @@ migration nobody asked for.
 | `mssqlproperty.Property.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mssqlproperty.Property.Schema` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mssqlproperty.Property.Table` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredFilegroup.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredFunction.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredScheme.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredColumnSettings.Charset` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredColumnSettings.OnUpdate` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredIndex.Parser` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
@@ -154,7 +157,6 @@ migration nobody asked for.
 | `schemamodel.Schema.Name` | `clickhouse`, `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Sequence.Dialects` | `cockroachdb`, `mariadb`, `oracle`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.Engine` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Table.Facets` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.Overrides` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyFacets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
@@ -173,12 +175,17 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-59 exemptions, each with the reason it is right.
+64 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
 | `schemamodel.Grant.GrantOptionRevoked` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | both | a declared REVOKE GRANT OPTION FOR says the schema takes an option, and no catalog records who took one: a privilege held without the option converts the same with the flag and without it, so the comparison it changes is with a database that holds the option, which compare.TestGrants_TakesAGrantOptionTheSchemaRevokes measures |
 | `pgtable.PartitionMember.Bound` | `postgres`, `yugabytedb` | both | a changed bound is compared once a connected server normalizes it; without one the owner leaves the change undecided |
+| `chschema.DesiredWorkloadEntity.WorkloadEntity` | `clickhouse` | both | an entity is a resource or a workload, so the owner refuses one that is neither |
+| `chschema.WorkloadEntity.Resource` | `clickhouse` | both | an entity is a resource or a workload, so the owner refuses a resource whose body is removed |
+| `chschema.ResourceClause.Access` | `clickhouse` | both | the owner refuses an access other than READ or WRITE, so a perturbed spelling is refused rather than planned |
+| `chschema.WorkloadSetting.Value` | `clickhouse` | both | the owner checks a setting value against the setting's grammar, so a perturbed value is refused rather than planned |
+| `mysqlschema.DesiredPartition.Method` | `mariadb`, `mysql` | both | the owner refuses a method other than RANGE, LIST, HASH or KEY, so a perturbed spelling is refused rather than planned |
 | `pgtable.DesiredPartition.Type` | `clickhouse`, `oracle`, `sqlite`, `sqlserver` | both | the target reports PostgreSQL partition declarations as omitted and does not manage their keys |
 | `pgtable.DesiredPartition.Type` | `postgres`, `yugabytedb` | both | partition keys cannot change in place; the owner refuses a changed key or requests connected normalization |
 | `pgtable.DesiredPartition.Parts` | `clickhouse`, `oracle`, `sqlite`, `sqlserver` | both | the target reports PostgreSQL partition declarations as omitted and does not manage their keys |
@@ -294,8 +301,12 @@ migration nobody asked for.
 | `chschema.DesiredTable.Settings` | `ddl` | — |
 | `chschema.DesiredTable.TTL` | `ddl` | — |
 | `chschema.DesiredViewStorage.ViewTarget` | `ddl` | — |
+| `chschema.DesiredWorkloadEntity.WorkloadEntity` | `ddl` | — |
 | `chschema.GranularitySetting.State` | `ddl` | — |
 | `chschema.GranularitySetting.Value` | `ddl` | — |
+| `chschema.Resource.Clauses` | `ddl` | — |
+| `chschema.ResourceClause.Access` | `ddl` | — |
+| `chschema.ResourceClause.Disk` | `ddl` | — |
 | `chschema.RoleSelection.All` | `ddl` | — |
 | `chschema.RoleSelection.Except` | `ddl` | — |
 | `chschema.RoleSelection.Names` | `ddl` | — |
@@ -309,6 +320,13 @@ migration nobody asked for.
 | `chschema.Setting.Value` | `ddl` | — |
 | `chschema.ViewTarget.Schema` | `ddl` | — |
 | `chschema.ViewTarget.Table` | `ddl` | — |
+| `chschema.Workload.Parent` | `ddl` | — |
+| `chschema.Workload.Settings` | `ddl` | — |
+| `chschema.WorkloadEntity.Resource` | `ddl` | — |
+| `chschema.WorkloadEntity.Workload` | `ddl` | — |
+| `chschema.WorkloadSetting.Name` | `ddl` | — |
+| `chschema.WorkloadSetting.Resource` | `ddl` | — |
+| `chschema.WorkloadSetting.Value` | `ddl` | — |
 | `coverage.Object.Kind` | `comparison` | which kind the undescribed object is |
 | `coverage.Object.Name` | `comparison` | which object was not described |
 | `coverage.Object.Provenance` | `comparison` | how Ptah learned the object was not described |
@@ -326,6 +344,9 @@ migration nobody asked for.
 | `crdbschema.Policy.RowStatsPollInterval` | `ddl` | — |
 | `crdbschema.Policy.SelectBatchSize` | `ddl` | — |
 | `crdbschema.Policy.SelectRateLimit` | `ddl` | — |
+| `mssqlplacement.Desired.Placement` | `ddl` | — |
+| `mssqlplacement.Placement.Column` | `ddl` | — |
+| `mssqlplacement.Placement.DataSpace` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.Comment` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.Property` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.StructName` | `source` | the Go struct the declaration was read from; the property's address and name are its identity |
@@ -351,13 +372,32 @@ migration nobody asked for.
 | `mssqlschema.Predicate.Operation` | `ddl` | — |
 | `mssqlschema.Predicate.Table` | `ddl` | — |
 | `mssqlschema.Predicate.Type` | `ddl` | — |
+| `mssqlstorage.DesiredFilegroup.Files` | `ddl` | — |
+| `mssqlstorage.DesiredFilegroup.Name` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Input` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Name` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Range` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Values` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Filegroups` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Function` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Name` | `ddl` | — |
+| `mssqlstorage.File.Name` | `ddl` | — |
+| `mssqlstorage.File.Path` | `ddl` | — |
 | `mysqlschema.DesiredColumnSettings.Charset` | `ddl` | — |
 | `mysqlschema.DesiredColumnSettings.OnUpdate` | `ddl` | — |
 | `mysqlschema.DesiredIndex.Parser` | `ddl` | — |
 | `mysqlschema.DesiredIndexBlockSize.KeyBlockSize` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Columns` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Count` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Expr` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Linear` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Method` | `ddl` | — |
+| `mysqlschema.DesiredPartition.Partitions` | `ddl` | — |
 | `mysqlschema.DesiredTable.AutoIncrement` | `ddl` | — |
 | `mysqlschema.DesiredTable.Charset` | `ddl` | — |
 | `mysqlschema.DesiredTable.Engine` | `ddl` | — |
+| `mysqlschema.PartitionDefinition.Name` | `ddl` | — |
+| `mysqlschema.PartitionDefinition.Values` | `ddl` | — |
 | `oraclephysical.Attributes.IniTrans` | `ddl` | — |
 | `oraclephysical.Attributes.PctFree` | `ddl` | — |
 | `oraclephysical.Desired.Attributes` | `ddl` | — |

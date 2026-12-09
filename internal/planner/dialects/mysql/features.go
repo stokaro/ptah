@@ -38,6 +38,13 @@ func (p *Planner) hostsFeatures() bool {
 // types. No other dialect this planner serves has an owner of a type.
 func (p *Planner) hostsTypes() bool { return p.targetDialect() == platform.Oracle }
 
+// hostsPrerequisites reports whether the planner has windows for
+// [featureplan.PhasePrerequisite]. SQL Server's does: a table or an index may
+// be stored on a filegroup or a partition scheme, so those are created before
+// the tables and dropped after them. No other target of this planner has an
+// owner whose object a table is stored on.
+func (p *Planner) hostsPrerequisites() bool { return p.targetDialect() == platform.SQLServer }
+
 // dropsRoutinesLate reports whether routines are dropped after the tables and
 // the feature objects that may call them rather than with the other routine
 // changes. SQL Server does, because its security policies call predicate
@@ -145,6 +152,9 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	phases := []featureplan.Phase{featureplan.PhaseDependent}
 	if windows.Types != nil {
 		phases = append(phases, featureplan.PhaseType)
+	}
+	if windows.Prerequisites != nil {
+		phases = append(phases, featureplan.PhasePrerequisite)
 	}
 	features, err := featurehost.Plan(ctx, runtime, request, names, phases...)
 	if err != nil {

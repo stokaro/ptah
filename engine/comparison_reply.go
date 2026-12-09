@@ -50,6 +50,9 @@ func (r *Runtime) validateComparisonReply(ctx context.Context, service int, requ
 		}
 		diagnostics[key] = true
 	}
+	if result.Unmanaged, err = comparisonUnmanaged(request, result.Unmanaged, seen); err != nil {
+		return schemaext.ObjectComparisonResult{}, err
+	}
 	result.Resolved, err = comparisonResolved(request, result.Resolved)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
@@ -314,4 +317,25 @@ func comparisonParent(parents []schemaext.ParentState, subject objectidentity.ID
 		}
 	}
 	return schemaext.ParentState{}, false
+}
+
+// comparisonUnmanaged validates the objects a reply says the desired state
+// does not manage: each is an object of the current side, of one of the
+// request's kinds, named once, with a reason, and never one the reply also
+// changes.
+func comparisonUnmanaged(
+	request schemaext.ObjectComparisonRequest, unmanaged []schemaext.UnmanagedObject, changed map[objectidentity.Key]bool,
+) ([]schemaext.UnmanagedObject, error) {
+	unmanaged = slices.Clone(unmanaged)
+	named := make(map[objectidentity.Key]bool, len(unmanaged))
+	for _, object := range unmanaged {
+		key := object.Subject.Key()
+		_, held, err := request.Current.Objects.Get(object.Subject)
+		if err != nil || !held || !slices.Contains(request.Kinds, schemaext.Kind(object.Subject.Kind)) ||
+			strings.TrimSpace(object.Reason) == "" || named[key] || changed[key] {
+			return nil, fmt.Errorf("%w: invalid unmanaged object %s in a comparison reply", schemaext.ErrInvalidValue, object.Subject)
+		}
+		named[key] = true
+	}
+	return unmanaged, nil
 }

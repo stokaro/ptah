@@ -2,6 +2,7 @@ package mssql
 
 import (
 	"fmt"
+	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
@@ -10,6 +11,7 @@ import (
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mssql/mssqlrender"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlstorage"
 )
 
 // gatedPayload is an owner statement that needs one capability key. A target
@@ -21,7 +23,7 @@ type gatedPayload interface {
 }
 
 // renderExtensionNode renders an owner statement through the handlers of the
-// SQL Server owners: security policies, extended properties and synonyms. A
+// SQL Server owners: security policies, extended properties, storage objects and synonyms. A
 // payload no SQL Server owner renders is refused, and so is an owned operation
 // that names a table, since no SQL Server owner writes one inside ALTER TABLE.
 func (r *Renderer) renderExtensionNode(node ast.Node) error {
@@ -29,8 +31,7 @@ func (r *Renderer) renderExtensionNode(node ast.Node) error {
 	if !ok {
 		return fmt.Errorf("%w: expected an extension statement, got %T", ptaherr.ErrInvalidSchemaDiff, node)
 	}
-	handlers := append(mssqlrender.Handlers(), mssqlproperty.Handlers()...)
-	registry, err := renderer.NewExtensions(append(handlers, synonym.Handlers()...)...)
+	registry, err := renderer.NewExtensions(slices.Concat(mssqlrender.Handlers(), mssqlproperty.Handlers(), mssqlstorage.Handlers(), synonym.Handlers())...)
 	if err != nil {
 		return err
 	}

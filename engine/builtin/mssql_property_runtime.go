@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"slices"
+
 	"ptah.run/core/annotation"
 	"ptah.run/core/hclext"
 	"ptah.run/core/platform"
@@ -13,6 +15,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/mssqlpropertysource"
+	"ptah.run/internal/mssqlstorage"
 )
 
 // mssqlPropertyProvider assembles the SQL Server extended property owner on
@@ -47,8 +50,7 @@ func mssqlPropertyProvider() engine.Provider {
 }
 
 // mssqlRegistry is the SQL Server owners' handler registry: the security
-// policy's, the extended properties' and the synonyms'.
+// policy's, the extended properties', the storage objects' and the synonyms'.
 func mssqlRegistry() (renderer.Extensions, error) {
-	handlers := append(mssqlrender.Handlers(), mssqlproperty.Handlers()...)
-	return renderer.NewExtensions(append(handlers, synonym.Handlers()...)...)
+	return renderer.NewExtensions(slices.Concat(mssqlrender.Handlers(), mssqlproperty.Handlers(), mssqlstorage.Handlers(), synonym.Handlers())...)
 }

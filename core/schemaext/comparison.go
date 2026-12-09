@@ -2,6 +2,7 @@ package schemaext
 
 import (
 	"context"
+	"strings"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
@@ -142,6 +143,26 @@ type UndecidedChange struct {
 	Label string `json:"label,omitempty"`
 }
 
+// UnmanagedObject is an object the current side holds that the desired state
+// does not manage, such as one of a model the schema declares nothing of. Its
+// owner plans nothing for it, and a report names it with [UnmanagedObject.Note].
+// It is a diagnostic, not a change.
+type UnmanagedObject struct {
+	// Subject is the object's identity.
+	Subject objectidentity.ID `json:"subject"`
+	// Label names the object's model for a reader, such as "SQL Server
+	// filegroup".
+	Label string `json:"label,omitempty"`
+	// Reason says why the desired state does not manage the object.
+	Reason string `json:"reason"`
+}
+
+// Note is the line a report writes for the object: its model, its name as
+// [objectidentity.ID.Path] writes it, and the reason.
+func (u UnmanagedObject) Note() string {
+	return strings.TrimSpace(u.Label+" "+u.Subject.Path()) + ": " + u.Reason
+}
+
 // ObjectComparisonResult carries independently named changes and the effective
 // desired state used for captures. A comparer may preserve inspected children
 // omitted by an incomplete source. It must retain all explicit declarations and
@@ -157,6 +178,10 @@ type ObjectComparisonResult struct {
 	Desired   ObjectState
 	Changes   []ChangeRecord
 	Undecided []UndecidedChange
+	// Unmanaged are objects of the current side the comparer plans nothing
+	// for because the desired state does not manage them. A subject is never
+	// both unmanaged and changed.
+	Unmanaged []UnmanagedObject
 	Resolved  []ResolvedRequest
 	Counts    []ObjectCount
 }
