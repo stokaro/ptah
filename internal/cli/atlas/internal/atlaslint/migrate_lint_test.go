@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -9,8 +9,8 @@ import (
 
 	"ptah.run/internal/atlascodes"
 	"ptah.run/internal/atlasmigrateimport"
-	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 	migrationlint "ptah.run/migration/lint"
@@ -42,9 +42,9 @@ func TestWriteMigrateLintFormat_CustomTemplate(t *testing.T) {
 	redactionURL := "postgres://app:" + "secret" + "@db.local/app?token=" + "secret" + "&sslmode=disable"
 	var out bytes.Buffer
 
-	err = atlasreport.WriteMigrateLintFormat(&out,
+	err = atlaslint.WriteMigrateLintFormat(&out,
 		`{{ .Env.Driver }}|{{ len .Files }}|{{ (index .Files 0).Name }}|{{ len (index .Files 0).Findings }}|{{ len .Steps }}|{{ (index .Steps 0).Text }}`,
-		atlasreport.MigrateLintOptions{
+		atlaslint.MigrateLintOptions{
 			Driver:   "sqlite",
 			URL:      redactionURL,
 			Dir:      "/migrations",
@@ -68,7 +68,7 @@ func TestWriteMigrateLintFormat_JSONFiles(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	var out bytes.Buffer
 
-	err = atlasreport.WriteMigrateLintFormat(&out, `{{ json .Files }}`, atlasreport.MigrateLintOptions{
+	err = atlaslint.WriteMigrateLintFormat(&out, `{{ json .Files }}`, atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -94,7 +94,7 @@ func TestNewMigrateLint_OmitsAtlasIgnoredFilesAndCounts(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -118,7 +118,7 @@ func TestNewMigrateLint_DuplicateBasenamesKeepFindingsScoped(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -149,7 +149,7 @@ ALTER TABLE accounts ADD COLUMN tenant_id INTEGER NOT NULL;
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -174,7 +174,7 @@ func TestNewMigrateLint_OrdersMigrationsByVersion(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -198,7 +198,7 @@ func TestNewMigrateLint_PathPrefixCannotCrossAttachFindings(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 	})
 
@@ -273,7 +273,7 @@ func TestNewMigrateLint_LoadStepCountsReplayedFiles(t *testing.T) {
 			})
 			c.Assert(err, qt.IsNil)
 
-			report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{Analysis: &analysis})
+			report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(report.Steps[0].Text, qt.Equals, test.found)
@@ -317,7 +317,7 @@ func TestWriteMigrateLintText_SummaryCountsAnAtlasSQLiteReplacementOnce(t *testi
 			c.Assert(err, qt.IsNil)
 			var out bytes.Buffer
 
-			err = atlasreport.WriteMigrateLintText(&out, atlasreport.MigrateLintOptions{Analysis: &analysis})
+			err = atlaslint.WriteMigrateLintText(&out, atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(out.String(), qt.Contains, test.want)
@@ -338,7 +338,7 @@ func TestNewMigrateLint_IncludesAtlasRepeatableFiles(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{Analysis: &analysis})
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Files, qt.HasLen, 2)
@@ -368,7 +368,7 @@ func TestWriteMigrateLintFormat_RedactsSensitiveURL(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	var out bytes.Buffer
 
-	err = atlasreport.WriteMigrateLintFormat(&out, `{{ .Env.URL }}`, atlasreport.MigrateLintOptions{
+	err = atlaslint.WriteMigrateLintFormat(&out, `{{ .Env.URL }}`, atlaslint.MigrateLintOptions{
 		URL:      redactionURL,
 		Analysis: &analysis,
 	})
@@ -391,7 +391,7 @@ func TestWriteMigrateLintFormat_ValidAtlasSumAddsIntegrityStep(t *testing.T) {
 
 	covered, err := atlasmigrateimport.SumFileNames(snapshot, atlasmigrateimport.FormatAtlas)
 	c.Assert(err, qt.IsNil)
-	integrity, err := atlasreport.InspectMigrateLintIntegrity(snapshot, covered)
+	integrity, err := atlaslint.InspectMigrateLintIntegrity(snapshot, covered)
 	c.Assert(err, qt.IsNil)
 	analysis, err := migrationlint.AnalyzeFS(c.Context(), builtintest.Runtime(), snapshot, migrationlint.Options{
 		Compatibility:  migrationlint.CompatibilityProfileAtlas,
@@ -401,7 +401,7 @@ func TestWriteMigrateLintFormat_ValidAtlasSumAddsIntegrityStep(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	var out bytes.Buffer
 
-	err = atlasreport.WriteMigrateLintFormat(&out, `{{ len .Steps }}|{{ (index .Steps 0).Text }}`, atlasreport.MigrateLintOptions{
+	err = atlaslint.WriteMigrateLintFormat(&out, `{{ len .Steps }}|{{ (index .Steps 0).Text }}`, atlaslint.MigrateLintOptions{
 		Analysis:  &analysis,
 		Integrity: integrity,
 	})
@@ -418,13 +418,13 @@ func TestWriteMigrateLintFormat_InvalidAtlasSumRendersIntegrityFailure(t *testin
 	}
 	covered, err := atlasmigrateimport.SumFileNames(fsys, atlasmigrateimport.FormatAtlas)
 	c.Assert(err, qt.IsNil)
-	integrity, err := atlasreport.InspectMigrateLintIntegrity(fsys, covered)
+	integrity, err := atlaslint.InspectMigrateLintIntegrity(fsys, covered)
 	c.Assert(err, qt.IsNil)
 	var out bytes.Buffer
 
-	err = atlasreport.WriteMigrateLintFormat(&out,
+	err = atlaslint.WriteMigrateLintFormat(&out,
 		`{{ len .Steps }}|{{ (index .Steps 0).Text }}|{{ (index .Files 0).Name }}|{{ (index .Files 0).Error }}`,
-		atlasreport.MigrateLintOptions{
+		atlaslint.MigrateLintOptions{
 			Integrity: integrity,
 		})
 

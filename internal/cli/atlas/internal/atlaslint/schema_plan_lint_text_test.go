@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -9,8 +9,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlascodes"
-	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
 )
@@ -44,7 +44,7 @@ func writePlanLintReport(c *qt.C, sql string) string {
 	c.Helper()
 	analysis := planLintAnalysis(c, sql)
 	var out bytes.Buffer
-	c.Assert(atlasreport.WriteSchemaPlanLintText(&out, atlasreport.SchemaPlanLintOptions{
+	c.Assert(atlaslint.WriteSchemaPlanLintText(&out, atlaslint.SchemaPlanLintOptions{
 		Analysis: &analysis,
 	}), qt.IsNil)
 	rendered := out.String()
@@ -148,12 +148,12 @@ func TestWriteSchemaPlanLintText_HappyPath(t *testing.T) {
 func TestWriteSchemaPlanLintText_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
-		opts    atlasreport.SchemaPlanLintOptions
+		opts    atlaslint.SchemaPlanLintOptions
 		wantErr string
 	}{
 		{
 			name:    "no analysis to render",
-			opts:    atlasreport.SchemaPlanLintOptions{},
+			opts:    atlaslint.SchemaPlanLintOptions{},
 			wantErr: "plan lint analysis is required",
 		},
 	}
@@ -163,7 +163,7 @@ func TestWriteSchemaPlanLintText_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			var out bytes.Buffer
 
-			err := atlasreport.WriteSchemaPlanLintText(&out, test.opts)
+			err := atlaslint.WriteSchemaPlanLintText(&out, test.opts)
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(out.String(), qt.Equals, "")

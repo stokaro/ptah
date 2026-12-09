@@ -1,4 +1,4 @@
-package atlasreport
+package atlaslint
 
 import (
 	"cmp"
@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/atlascodes"
+	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/migratesum"
 	migrationlint "ptah.run/migration/lint"
 )
@@ -87,8 +88,8 @@ type MigrateLint struct {
 	// report, so it is always empty. It exists because the pinned community
 	// binary hands a template the same empty field, and a template that
 	// names `.URL` must evaluate rather than fail the run.
-	URL string   `json:"URL,omitempty"`
-	Env atlasEnv `json:"Env"`
+	URL string          `json:"URL,omitempty"`
+	Env atlasreport.Env `json:"Env"`
 	// Schema is the before/after HCL of the dev database the analyzed versions
 	// were replayed on. It is a value and not a pointer so that a template
 	// naming `.Schema.Current` evaluates on every run: the pinned community
@@ -259,20 +260,12 @@ func WriteMigrateLintFormat(w io.Writer, format string, opts MigrateLintOptions)
 	if err != nil {
 		return err
 	}
-	return renderAtlasGoTemplate(w, atlasMigrateVerbTemplateWording, format, result, migrateLintWithheldHelpers...)
-}
-
-func ValidateMigrateLintTemplate(format string) error {
-	return validateAtlasGoTemplate(atlasMigrateVerbTemplateWording, format, migrateLintWithheldHelpers...)
+	return atlasreport.RenderMigrateLintTemplate(w, format, result)
 }
 
 func NewMigrateLint(opts MigrateLintOptions) (MigrateLint, error) {
 	result := MigrateLint{
-		Env: atlasEnv{
-			Driver: opts.Driver,
-			URL:    atlasRedactedURL(opts.URL),
-			Dir:    opts.Dir,
-		},
+		Env: atlasreport.NewEnv(opts.Driver, opts.URL, opts.Dir),
 	}
 	if opts.Integrity.Failed() {
 		result.Steps = migrateLintSteps(nil, 0, opts.Integrity, "")
@@ -302,8 +295,8 @@ func NewMigrateLint(opts MigrateLintOptions) (MigrateLint, error) {
 	result.Files = files
 	if opts.Error == "" {
 		result.Schema = MigrateLintSchema{
-			Current: frameCompatibilityHCL(opts.Schema.Current),
-			Desired: frameCompatibilityHCL(opts.Schema.Desired),
+			Current: atlasreport.FrameCompatibilityHCL(opts.Schema.Current),
+			Desired: atlasreport.FrameCompatibilityHCL(opts.Schema.Desired),
 		}
 	}
 	return result, nil

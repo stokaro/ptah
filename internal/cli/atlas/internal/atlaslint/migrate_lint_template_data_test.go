@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -10,8 +10,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlascodes"
-	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/migrationreplay"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
@@ -61,10 +61,10 @@ func analyzeTemplateData(c *qt.C, fsys fstest.MapFS, opts migrationlint.Options,
 	return analysis
 }
 
-func renderTemplateData(c *qt.C, format string, opts atlasreport.MigrateLintOptions) (string, error) {
+func renderTemplateData(c *qt.C, format string, opts atlaslint.MigrateLintOptions) (string, error) {
 	c.Helper()
 	var out bytes.Buffer
-	err := atlasreport.WriteMigrateLintFormat(&out, format, opts)
+	err := atlaslint.WriteMigrateLintFormat(&out, format, opts)
 	return out.String(), err
 }
 
@@ -86,7 +86,7 @@ func TestMigrateLintCounts_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			analysis := analyzeTemplateData(c, test.files, migrationlint.Options{Dialect: "sqlite"}, test.versions...)
 
-			got, err := renderTemplateData(c, templateDataCounts, atlasreport.MigrateLintOptions{Analysis: &analysis})
+			got, err := renderTemplateData(c, templateDataCounts, atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
@@ -100,8 +100,8 @@ func TestMigrateLintCounts_HappyPath(t *testing.T) {
 func TestMigrateLintCounts_IntegrityFailureCountsNoMigrationFile(t *testing.T) {
 	c := qt.New(t)
 
-	got, err := renderTemplateData(c, templateDataCounts+" {{ len .Files }}", atlasreport.MigrateLintOptions{
-		Integrity: atlasreport.MigrateLintIntegrity{Checked: true, Error: "checksum mismatch"},
+	got, err := renderTemplateData(c, templateDataCounts+" {{ len .Files }}", atlaslint.MigrateLintOptions{
+		Integrity: atlaslint.MigrateLintIntegrity{Checked: true, Error: "checksum mismatch"},
 	})
 
 	c.Assert(err, qt.IsNil)
@@ -114,9 +114,9 @@ func TestMigrateLintCounts_ReplayFailureCountsTheFailedFile(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, templateDataTwoFiles(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
-	got, err := renderTemplateData(c, templateDataCounts, atlasreport.MigrateLintOptions{
+	got, err := renderTemplateData(c, templateDataCounts, atlaslint.MigrateLintOptions{
 		Analysis:      &analysis,
-		ReplayFailure: &atlasreport.MigrateLintReplayFailure{File: "2.sql", Error: "executing statement: " + replayAnswer},
+		ReplayFailure: &atlaslint.MigrateLintReplayFailure{File: "2.sql", Error: "executing statement: " + replayAnswer},
 	})
 
 	c.Assert(err, qt.IsNil)
@@ -143,7 +143,7 @@ func TestMigrateLintFileLine_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			analysis := analyzeTemplateData(c, templateDataDestructive(), migrationlint.Options{Dialect: "sqlite"}, 2, 3)
 
-			got, err := renderTemplateData(c, test.format, atlasreport.MigrateLintOptions{Analysis: &analysis})
+			got, err := renderTemplateData(c, test.format, atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
@@ -168,7 +168,7 @@ func TestMigrateLintFileLine_FailurePath(t *testing.T) {
 			analysis := analyzeTemplateData(c, templateDataDestructive(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
 			got, err := renderTemplateData(c, fmt.Sprintf("{{ range .Files }}{{ .Line %d }}{{ end }}", test.pos),
-				atlasreport.MigrateLintOptions{Analysis: &analysis})
+				atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.ErrorMatches, `(?s).*error calling Line: `+test.want)
 			c.Assert(got, qt.Equals, "")
@@ -209,7 +209,7 @@ func TestMigrateLintFileSuggestedFixes_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			analysis := analyzeTemplateData(c, test.files, migrationlint.Options{Dialect: "sqlite"}, test.versions...)
 
-			got, err := renderTemplateData(c, test.format, atlasreport.MigrateLintOptions{Analysis: &analysis})
+			got, err := renderTemplateData(c, test.format, atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
@@ -223,7 +223,7 @@ func TestMigrateLintURL_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, templateDataTwoFiles(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
-	got, err := renderTemplateData(c, "[{{ .URL }}]{{ json . }}", atlasreport.MigrateLintOptions{Analysis: &analysis})
+	got, err := renderTemplateData(c, "[{{ .URL }}]{{ json . }}", atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.Matches, `\[\]\{"Env":.*`)
@@ -274,7 +274,7 @@ func TestMigrateLintFileError_HappyPath(t *testing.T) {
 
 			got, err := renderTemplateData(c,
 				"{{ range .Files }}[{{ .Error }}]{{ end }}|{{ range .Steps }}{{ with .Result }}[{{ .Error }}]{{ end }}{{ end }}",
-				atlasreport.MigrateLintOptions{Analysis: &analysis})
+				atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
@@ -289,7 +289,7 @@ func TestMigrateLintAnalyzeStep_CountsReports(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, templateDataDestructive(), migrationlint.Options{Dialect: "sqlite"}, 2, 3)
 
-	got, err := renderTemplateData(c, "{{ range .Steps }}{{ .Text }};{{ end }}", atlasreport.MigrateLintOptions{Analysis: &analysis})
+	got, err := renderTemplateData(c, "{{ range .Steps }}{{ .Text }};{{ end }}", atlaslint.MigrateLintOptions{Analysis: &analysis})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.Equals, "Found 2 new migration files (from 3 total);Loaded 2 changes on dev database;"+
@@ -299,7 +299,7 @@ func TestMigrateLintAnalyzeStep_CountsReports(t *testing.T) {
 // templateDataSchema is the schema the report receives, framed the way Ptah's
 // HCL renderer writes a document: the generated-code marker, a blank line,
 // and blocks separated by blank lines.
-var templateDataSchema = atlasreport.MigrateLintSchema{
+var templateDataSchema = atlaslint.MigrateLintSchema{
 	Current: "// Code generated by ptah; DO NOT EDIT.\n\nschema \"main\" {\n}\n\n",
 	Desired: "// Code generated by ptah; DO NOT EDIT.\n\nschema \"main\" {\n}\n\ntable \"t2\" {\n  schema = schema.main\n}\n\n",
 }
@@ -311,7 +311,7 @@ func TestMigrateLintSchema_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, templateDataTwoFiles(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
-	got, err := renderTemplateData(c, "{{ json .Schema }}", atlasreport.MigrateLintOptions{
+	got, err := renderTemplateData(c, "{{ json .Schema }}", atlaslint.MigrateLintOptions{
 		Analysis: &analysis,
 		Schema:   templateDataSchema,
 	})
@@ -326,14 +326,14 @@ func TestMigrateLintSchema_HappyPath(t *testing.T) {
 func TestMigrateLintSchema_EmptyWhenTheReplayDidNotFinish(t *testing.T) {
 	tests := []struct {
 		name          string
-		integrity     atlasreport.MigrateLintIntegrity
-		replayFailure *atlasreport.MigrateLintReplayFailure
+		integrity     atlaslint.MigrateLintIntegrity
+		replayFailure *atlaslint.MigrateLintReplayFailure
 		errText       string
 	}{
-		{name: "an integrity failure", integrity: atlasreport.MigrateLintIntegrity{Checked: true, Error: "checksum mismatch"}},
+		{name: "an integrity failure", integrity: atlaslint.MigrateLintIntegrity{Checked: true, Error: "checksum mismatch"}},
 		{
 			name:          "a replay that failed inside a migration",
-			replayFailure: &atlasreport.MigrateLintReplayFailure{File: "2.sql", Error: "executing statement: " + replayAnswer},
+			replayFailure: &atlaslint.MigrateLintReplayFailure{File: "2.sql", Error: "executing statement: " + replayAnswer},
 			errText:       "error validating migration SQL on dev database: the whole chain",
 		},
 		{name: "a replay that failed outside any migration", errText: "connect: refused"},
@@ -343,7 +343,7 @@ func TestMigrateLintSchema_EmptyWhenTheReplayDidNotFinish(t *testing.T) {
 			c := qt.New(t)
 			analysis := analyzeTemplateData(c, templateDataTwoFiles(), migrationlint.Options{Dialect: "sqlite"}, 2)
 
-			got, err := renderTemplateData(c, "{{ json .Schema }}|{{ if .Schema.Current }}current{{ end }}", atlasreport.MigrateLintOptions{
+			got, err := renderTemplateData(c, "{{ json .Schema }}|{{ if .Schema.Current }}current{{ end }}", atlaslint.MigrateLintOptions{
 				Analysis:      &analysis,
 				Integrity:     test.integrity,
 				ReplayFailure: test.replayFailure,
@@ -375,7 +375,7 @@ func TestMigrateLintFileNames_HappyPath(t *testing.T) {
 
 			got, err := renderTemplateData(c,
 				"{{ range .Files }}{{ .Name }}{{ end }}|{{ range .Steps }}{{ if .Result }}{{ .Name }};{{ end }}{{ end }}",
-				atlasreport.MigrateLintOptions{Analysis: &analysis, FileNames: test.names})
+				atlaslint.MigrateLintOptions{Analysis: &analysis, FileNames: test.names})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, test.want)
@@ -388,7 +388,7 @@ func TestMigrateLintFileNames_HappyPath(t *testing.T) {
 func TestMigrateLintFileNames_ReplayFailure(t *testing.T) {
 	c := qt.New(t)
 	analysis := analyzeTemplateData(c, templateDataTwoFiles(), migrationlint.Options{Dialect: "sqlite"}, 2)
-	failure := atlasreport.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
+	failure := atlaslint.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
 		Version:    2,
 		VersionKey: "2",
 		Statement: &migrationreplay.FailedStatement{
@@ -400,7 +400,7 @@ func TestMigrateLintFileNames_ReplayFailure(t *testing.T) {
 	}))
 	c.Assert(failure, qt.IsNotNil)
 
-	got, err := renderTemplateData(c, "{{ range .Files }}{{ .Name }}{{ end }}", atlasreport.MigrateLintOptions{
+	got, err := renderTemplateData(c, "{{ range .Files }}{{ .Name }}{{ end }}", atlaslint.MigrateLintOptions{
 		Analysis:      &analysis,
 		ReplayFailure: failure,
 		FileNames:     map[int64]string{2: "V1.5__b.sql"},

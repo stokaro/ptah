@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -8,8 +8,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlascodes"
-	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
 )
@@ -44,14 +44,14 @@ func compatLintAnalysis(c *qt.C, dialect, sql string) migrationlint.Analysis {
 func compatLintText(c *qt.C, analysis migrationlint.Analysis) string {
 	c.Helper()
 	var out bytes.Buffer
-	c.Assert(atlasreport.WriteMigrateLintText(&out, atlasreport.MigrateLintOptions{Analysis: &analysis}), qt.IsNil)
+	c.Assert(atlaslint.WriteMigrateLintText(&out, atlaslint.MigrateLintOptions{Analysis: &analysis}), qt.IsNil)
 	return out.String()
 }
 
 func compatLintFormat(c *qt.C, analysis migrationlint.Analysis, format string) string {
 	c.Helper()
 	var out bytes.Buffer
-	c.Assert(atlasreport.WriteMigrateLintFormat(&out, format, atlasreport.MigrateLintOptions{Analysis: &analysis}), qt.IsNil)
+	c.Assert(atlaslint.WriteMigrateLintFormat(&out, format, atlaslint.MigrateLintOptions{Analysis: &analysis}), qt.IsNil)
 	return out.String()
 }
 

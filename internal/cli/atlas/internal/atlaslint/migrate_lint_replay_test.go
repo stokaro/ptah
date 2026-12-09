@@ -1,4 +1,4 @@
-package atlasreport_test
+package atlaslint_test
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlascodes"
-	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/migrationreplay"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
@@ -137,7 +137,7 @@ func TestNewMigrateLintReplayFailure_HappyPath(t *testing.T) {
 				Restricted: true,
 			})
 
-			got := atlasreport.NewMigrateLintReplayFailure(analysis, test.revisionVersions, lintReplayError(&test.failed))
+			got := atlaslint.NewMigrateLintReplayFailure(analysis, test.revisionVersions, lintReplayError(&test.failed))
 
 			c.Assert(got, qt.IsNotNil)
 			c.Assert(got.File, qt.Equals, test.wantFile)
@@ -163,7 +163,7 @@ func TestNewMigrateLintReplayFailure_BlamesTheUpFile(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	got := atlasreport.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
+	got := atlaslint.NewMigrateLintReplayFailure(analysis, nil, lintReplayError(&migrationreplay.MigrationError{
 		Version:    1,
 		VersionKey: "1",
 		Statement: &migrationreplay.FailedStatement{
@@ -209,7 +209,7 @@ func TestNewMigrateLintReplayFailure_FailurePath(t *testing.T) {
 				"10_b.sql": {Data: []byte("INSERT INTO missing VALUES (1);\n")},
 			}, migrationlint.VersionSelection{})
 
-			got := atlasreport.NewMigrateLintReplayFailure(analysis, map[int64]string{10: "1.5"}, test.err)
+			got := atlaslint.NewMigrateLintReplayFailure(analysis, map[int64]string{10: "1.5"}, test.err)
 
 			c.Assert(got, qt.IsNil)
 		})
@@ -251,9 +251,9 @@ func TestWriteMigrateLintText_ReplayFailure(t *testing.T) {
 			analysis := analyzeReplayFixture(c, replayFixture(), test.selection)
 			var out bytes.Buffer
 
-			err := atlasreport.WriteMigrateLintText(&out, atlasreport.MigrateLintOptions{
+			err := atlaslint.WriteMigrateLintText(&out, atlaslint.MigrateLintOptions{
 				Analysis: &analysis,
-				ReplayFailure: &atlasreport.MigrateLintReplayFailure{
+				ReplayFailure: &atlaslint.MigrateLintReplayFailure{
 					File:  "1.sql",
 					Error: "executing statement: " + replayAnswer,
 				},
@@ -280,15 +280,15 @@ func TestNewMigrateLint_ReplayFailureReportsTheFailingFileAlone(t *testing.T) {
 	analysis := analyzeReplayFixture(c, replayFixture(), migrationlint.VersionSelection{Versions: []int64{3}, Restricted: true})
 	const failure = "executing statement: " + replayAnswer
 
-	report, err := atlasreport.NewMigrateLint(atlasreport.MigrateLintOptions{
+	report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{
 		Analysis:      &analysis,
-		Integrity:     atlasreport.MigrateLintIntegrity{Checked: true},
+		Integrity:     atlaslint.MigrateLintIntegrity{Checked: true},
 		Error:         "error validating migration SQL on dev database: the whole chain",
-		ReplayFailure: &atlasreport.MigrateLintReplayFailure{File: "1.sql", Error: failure},
+		ReplayFailure: &atlaslint.MigrateLintReplayFailure{File: "1.sql", Error: failure},
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(report.Steps, qt.DeepEquals, []atlasreport.MigrateLintStep{
+	c.Assert(report.Steps, qt.DeepEquals, []atlaslint.MigrateLintStep{
 		{Name: "Migration Integrity Check", Text: "File atlas.sum is valid"},
 		{Name: "Detect New Migration Files", Text: "Found 1 new migration files (from 3 total)"},
 		{Name: "Replay Migration Files", Text: "Failed loading changes on dev database", Error: failure},

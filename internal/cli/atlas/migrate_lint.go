@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/devsnapshot"
@@ -270,7 +271,7 @@ func runAtlasMigrateLint(
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("atlas migrate lint --dir: %w", err))
 	}
-	integrity, err := atlasreport.InspectMigrateLintIntegrity(captured.gateFS(), covered)
+	integrity, err := atlaslint.InspectMigrateLintIntegrity(captured.gateFS(), covered)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -280,7 +281,7 @@ func runAtlasMigrateLint(
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			if err := atlasreport.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlasreport.MigrateLintOptions{
+			if err := atlaslint.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlaslint.MigrateLintOptions{
 				Driver:    driver,
 				URL:       opts.devURL,
 				Dir:       dir,
@@ -332,7 +333,7 @@ func runAtlasMigrateLint(
 	// An Atlas directory is listed by file name, as Atlas lists it; a layout
 	// converted from another tool keeps its version order.
 	nameOrder := format == atlasmigrateimport.FormatAtlas
-	text := atlasreport.MigrateLintOptions{Analysis: &report.Analysis, RevisionVersions: revisionVersions, Sources: sources, NameOrder: nameOrder}
+	text := atlaslint.MigrateLintOptions{Analysis: &report.Analysis, RevisionVersions: revisionVersions, Sources: sources, NameOrder: nameOrder}
 	if err != nil {
 		// Before the error goes out, whichever way it goes: a run that
 		// analyzed against a release line nobody named still analyzed against
@@ -353,7 +354,7 @@ func runAtlasMigrateLint(
 		// a file, and goes to stderr with or without --format, as that binary
 		// prints it: rendered as a report, it read as a replay step that
 		// failed over a directory of no new files.
-		replayFailure := atlasreport.NewMigrateLintReplayFailure(
+		replayFailure := atlaslint.NewMigrateLintReplayFailure(
 			report.Analysis, revisionVersions, err,
 		)
 		switch {
@@ -366,7 +367,7 @@ func runAtlasMigrateLint(
 			return exitcode.New(1, err)
 		case replayFailure != nil:
 			text.ReplayFailure = replayFailure
-			if writeErr := atlasreport.WriteMigrateLintText(cmd.OutOrStdout(), text); writeErr != nil {
+			if writeErr := atlaslint.WriteMigrateLintText(cmd.OutOrStdout(), text); writeErr != nil {
 				return cmdutil.Fail(cmd, writeErr)
 			}
 			return exitcode.New(1, err)
@@ -374,7 +375,7 @@ func runAtlasMigrateLint(
 		return cmdutil.Fail(cmd, atlasMigrateLintGitError(err))
 	}
 	if formatOutput {
-		if err := atlasreport.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlasreport.MigrateLintOptions{
+		if err := atlaslint.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlaslint.MigrateLintOptions{
 			Driver:           report.Dialect,
 			URL:              opts.devURL,
 			Dir:              dir,
@@ -385,14 +386,14 @@ func runAtlasMigrateLint(
 			FileNames:        fileNames,
 			Sources:          sources,
 			NameOrder:        nameOrder,
-			Schema: atlasreport.MigrateLintSchema{
+			Schema: atlaslint.MigrateLintSchema{
 				Current: report.SchemaCurrent,
 				Desired: report.SchemaDesired,
 			},
 		}); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-	} else if err := atlasreport.WriteMigrateLintText(cmd.OutOrStdout(), text); err != nil {
+	} else if err := atlaslint.WriteMigrateLintText(cmd.OutOrStdout(), text); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	// Stderr, after the report and whatever format produced it: stdout and the
@@ -457,17 +458,17 @@ func writeAtlasMigrateLintReplayError(
 	opts atlasMigrateLintOptions,
 	dir string,
 	report migrationlintreport.Report,
-	integrity atlasreport.MigrateLintIntegrity,
+	integrity atlaslint.MigrateLintIntegrity,
 	revisionVersions, fileNames map[int64]string,
-	sources map[int64]atlasreport.MigrateLintSource,
-	replayFailure *atlasreport.MigrateLintReplayFailure,
+	sources map[int64]atlaslint.MigrateLintSource,
+	replayFailure *atlaslint.MigrateLintReplayFailure,
 	replayErr error,
 ) error {
 	driver, err := providerurl.Dialect(cmd.Context(), opts.devURL)
 	if err != nil {
 		return err
 	}
-	return atlasreport.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlasreport.MigrateLintOptions{
+	return atlaslint.WriteMigrateLintFormat(cmd.OutOrStdout(), opts.format, atlaslint.MigrateLintOptions{
 		Driver:           driver,
 		URL:              opts.devURL,
 		Dir:              dir,
@@ -478,7 +479,7 @@ func writeAtlasMigrateLintReplayError(
 		RevisionVersions: revisionVersions,
 		FileNames:        fileNames,
 		Sources:          sources,
-		Schema: atlasreport.MigrateLintSchema{
+		Schema: atlaslint.MigrateLintSchema{
 			Current: report.SchemaCurrent,
 			Desired: report.SchemaDesired,
 		},

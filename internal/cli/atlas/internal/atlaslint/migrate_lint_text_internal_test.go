@@ -1,4 +1,4 @@
-package atlasreport
+package atlaslint
 
 // White-box testing required: these tests pin deterministic report rendering
 // through writeMigrateLintText's injected clock and the Atlas-measured wrapping
