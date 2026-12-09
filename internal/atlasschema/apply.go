@@ -874,6 +874,7 @@ func reviewApplyDiff(
 	ReportUnmanagedOwnerPrivileges(opts.Diagnostics, diff.UnmanagedOwnerPrivileges)
 	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
 	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
+	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	return nil
 }
 
@@ -1886,6 +1887,19 @@ func ReportUnmanagedOwnerPrivileges(diagnostics io.Writer, deviations []difftype
 	}
 	for _, deviation := range deviations {
 		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+deviation.Note())
+	}
+}
+
+// ReportUnmanagedFeatures writes one line for each feature object the database
+// holds that the desired state does not manage. Ptah plans nothing for them,
+// and the line keeps a synced result from reading as if the schema described
+// them.
+func ReportUnmanagedFeatures(diagnostics io.Writer, objects []schemaext.UnmanagedObject) {
+	if diagnostics == nil {
+		return
+	}
+	for _, object := range objects {
+		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+object.Note())
 	}
 }
 

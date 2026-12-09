@@ -107,12 +107,24 @@ func TestPlan_Files(t *testing.T) {
 	})
 }
 
-// An object the declaration leaves out is dropped, the scheme before the
-// function and the filegroup it reads.
+// An object of a kind the declaration manages, and leaves out, is dropped,
+// the scheme before the function and the filegroup it reads. The declaration
+// manages each kind by declaring one other object of it.
 func TestPlan_Removal(t *testing.T) {
 	c := qt.New(t)
-	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(schemaext.Objects{}, observed(&hotHeld, &ordersAt, &held)))
+	cold := mssqlstorage.DesiredFilegroup{Name: "fg_cold", Files: []mssqlstorage.File{{Name: "fg_cold_1", Path: "/data/fg_cold_1.ndf"}}}
+	coldHeld := mssqlstorage.ObservedFilegroup{Name: "fg_cold", Files: []mssqlstorage.File{{Name: "fg_cold_1", Path: "/data/fg_cold_1.ndf"}}}
+	days := mssqlstorage.DesiredFunction{Name: "pf_days", Input: "int", Values: []string{"1"}}
+	daysHeld := mssqlstorage.ObservedFunction{Name: "pf_days", Input: "int", Range: "LEFT", Values: []string{"1"}}
+	byDay := mssqlstorage.DesiredScheme{Name: "ps_days", Function: "pf_days", Filegroups: []string{"fg_cold"}}
+	byDayHeld := mssqlstorage.ObservedScheme{Name: "ps_days", Function: "pf_days", Filegroups: []string{"fg_cold"}}
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(cold), mssqlstorage.DeclaredFunction(days), mssqlstorage.DeclaredScheme(byDay)))
+
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(),
+		comparison(desired, observed(&hotHeld, &ordersAt, &held, &coldHeld, &daysHeld, &byDayHeld)))
+
 	c.Assert(err, qt.IsNil)
+	c.Assert(result.Unmanaged, qt.HasLen, 0)
 	statements, _, err := plan(c, result.Changes)
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{
@@ -120,6 +132,54 @@ func TestPlan_Removal(t *testing.T) {
 		"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_1];",
 		"ALTER DATABASE CURRENT REMOVE FILEGROUP [fg_hot];",
 		"DROP PARTITION FUNCTION [pf_orders];",
+	})
+}
+
+// A declaration that manages filegroups, by declaring one, plans the removal
+// of a filegroup it leaves out.
+func TestPlan_RemovesAnUndeclaredFilegroupOfAManagedKind(t *testing.T) {
+	c := qt.New(t)
+	cold := mssqlstorage.DesiredFilegroup{Name: "fg_cold", Files: []mssqlstorage.File{{Name: "fg_cold_1", Path: "/data/fg_cold_1.ndf"}}}
+	coldHeld := mssqlstorage.ObservedFilegroup{Name: "fg_cold", Files: []mssqlstorage.File{{Name: "fg_cold_1", Path: "/data/fg_cold_1.ndf"}}}
+
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(),
+		comparison(must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(cold))), observed(&hotHeld, &coldHeld)))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Unmanaged, qt.HasLen, 0)
+	c.Assert(result.Counts, qt.DeepEquals, []schemaext.ObjectCount{{Kind: mssqlstorage.ChangeKind, Matched: 1, Removed: 1}})
+	statements, _, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{
+		"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_1];",
+		"ALTER DATABASE CURRENT REMOVE FILEGROUP [fg_hot];",
+	})
+}
+
+// A filegroup, a function and a scheme an administrator made, in a schema
+// that declares nothing of their kinds, plan nothing: each is adopted into
+// the declaration and reported as unmanaged.
+func TestCompareObjects_UndeclaredKindsAreUnmanaged(t *testing.T) {
+	c := qt.New(t)
+
+	result, err := mssqlstorage.CompareService{}.CompareObjects(context.Background(), comparison(schemaext.Objects{}, observed(&hotHeld, &ordersAt, &held)))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Desired.Objects.Len(), qt.Equals, 3)
+	c.Assert(result.Unmanaged, qt.DeepEquals, []schemaext.UnmanagedObject{
+		{
+			Subject: mssqlstorage.Ref(mssqlstorage.FilegroupKind, "fg_hot"), Label: "SQL Server filegroup",
+			Reason: "the schema declares no filegroup, so it manages none and nothing is planned for this one",
+		},
+		{
+			Subject: mssqlstorage.Ref(mssqlstorage.FunctionKind, "pf_orders"), Label: "SQL Server partition function",
+			Reason: "the schema declares no partition function, so it manages none and nothing is planned for this one",
+		},
+		{
+			Subject: mssqlstorage.Ref(mssqlstorage.SchemeKind, "ps_orders"), Label: "SQL Server partition scheme",
+			Reason: "the schema declares no partition scheme, so it manages none and nothing is planned for this one",
+		},
 	})
 }
 

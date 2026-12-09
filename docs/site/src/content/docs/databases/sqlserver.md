@@ -377,6 +377,20 @@ filegroup count fits neither is refused.
 `PRIMARY` belongs to every database. A declaration of it is refused, and a
 read leaves it out.
 
+**Which objects a schema manages.** A schema manages filegroups, partition
+functions and partition schemes kind by kind, and only a kind it declares at
+least one object of. A filegroup, function or scheme of a kind the schema
+declares nothing of is left alone: nothing is planned for it, and the plan or
+report writes an `UNMANAGED:` line for it, such as
+
+```text
+UNMANAGED: SQL Server filegroup fg_dba: the schema declares no filegroup, so it manages none and nothing is planned for this one
+```
+
+Once the schema declares one filegroup, it describes every filegroup of the
+database, and a plan removes a filegroup the schema leaves out. The same holds
+for functions and for schemes.
+
 **Where a file is written.** A file written `name=path` is added at that path,
 as written, and the path must be absolute. A file written as a name alone is
 placed in the directory that holds the database's primary data file, as

@@ -100,10 +100,16 @@ func kindLabel(kind schemaext.Kind) string {
 // when a declared file names a path and the server holds the file at another
 // one; a declared file without a path matches the file wherever the server
 // put it. A partition function differs in its input type, range or
-// boundaries, compared by [BoundaryText]; a scheme in its function or its
-// filegroup list. An object the database holds and a source that cannot
-// declare one leaves out is adopted into the declaration rather than
-// dropped.
+// boundaries, compared by [SameBoundary]; a scheme in its function or its
+// filegroup list.
+//
+// A schema manages a kind only when it declares at least one object of it,
+// or asserts one object's absence. An object of a kind the schema declares
+// nothing of, and one a source that cannot declare it leaves out, is adopted
+// into the declaration, planned nothing for, and reported as unmanaged. A
+// database keeps the filegroups and partitioning its administrators made
+// until a schema starts to describe them; from then on the schema describes
+// every one of that kind, and an undeclared one is removed.
 //
 // A declared scheme whose filegroup list is neither one entry nor one per
 // partition of its function is refused: SQL Server answers it with error
@@ -145,7 +151,7 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 			case held.value == nil:
 				result.Changes = append(result.Changes, record(wanted.ref, change(nil, wanted.value)))
 				result.Counts[0].Added++
-			case wanted.value == nil && !removable(request.Desired.Coverage, kind, held.ref):
+			case wanted.value == nil && !managed(request.Desired.Coverage, kind, held.ref, len(desired[kind]) > 0):
 				adopted, err := desiredOf(held.value)
 				if err != nil {
 					return schemaext.ObjectComparisonResult{}, err
@@ -153,6 +159,10 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 				if result.Desired.Objects, err = result.Desired.Objects.With(declared(kind, nameOf(adopted), adopted)); err != nil {
 					return schemaext.ObjectComparisonResult{}, err
 				}
+				result.Unmanaged = append(result.Unmanaged, schemaext.UnmanagedObject{
+					Subject: held.ref, Label: "SQL Server " + kindLabel(kind),
+					Reason: "the schema declares no " + kindLabel(kind) + ", so it manages none and nothing is planned for this one",
+				})
 			case wanted.value == nil:
 				result.Changes = append(result.Changes, record(held.ref, change(held.value, nil)))
 				result.Counts[0].Removed++
@@ -187,11 +197,16 @@ func orderedKeys(desired, current map[objectidentity.Key]entry) []objectidentity
 	return keys
 }
 
-// removable reports whether the desired source knows the object's absence.
-func removable(coverage schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID) bool {
+// managed reports whether the desired source manages an object of kind it
+// does not declare, so its absence is meant: the source asserts the absence
+// of that one object, or it describes the whole kind and declares at least
+// one object of it.
+func managed(coverage schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID, declares bool) bool {
 	switch coverage.Lookup(kind, ref).State {
-	case schemaext.Complete, schemaext.Absent:
+	case schemaext.Absent:
 		return true
+	case schemaext.Complete:
+		return declares
 	default:
 		return false
 	}

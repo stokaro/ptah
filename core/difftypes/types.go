@@ -822,6 +822,13 @@ type SchemaDiff struct {
 	// [SchemaDiff.HasChanges] does not count them. Like SkippedFeatures it is
 	// not on the wire.
 	UnmanagedOwnerPrivileges []OwnerPrivilegeDeviation `json:"-"`
+	// UnmanagedFeatures are the feature objects the database holds that the
+	// desired state does not manage, such as the objects of a model the
+	// schema declares nothing of. They are diagnostics, not changes: Ptah
+	// plans nothing for them, a report writes one line for each beside its
+	// result, and [SchemaDiff.HasChanges] does not count them. Like
+	// SkippedFeatures it is not on the wire.
+	UnmanagedFeatures []schemaext.UnmanagedObject `json:"-"`
 	// IdentifierSemantics records live catalog identifier rules used to produce
 	// this diff. It is absent for dialect-only comparisons, whose planners use
 	// conservative offline defaults.

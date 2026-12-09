@@ -37,10 +37,12 @@ const (
 // to the database, so the blocks take one label and no schema.
 //
 // Its claim is that every HCL document describes the partition functions and
-// schemes of the database, so one without such a block describes a database
-// without one. It claims nothing about filegroups: the format has no
-// filegroup block, so a document leaves the database's filegroups as they
-// are.
+// schemes of the database. The comparison holds a kind to that claim only
+// where the document declares at least one object of it (see
+// [CompareService]), so a document without such a block leaves the
+// database's functions and schemes unmanaged. It claims nothing about
+// filegroups: the format has no filegroup block, so a document leaves the
+// database's filegroups as they are.
 func HCL() hclext.Extension {
 	return hclext.Extension{
 		Owner: Owner,

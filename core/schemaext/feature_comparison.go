@@ -67,7 +67,8 @@ type ComparisonRequest struct {
 // changes are usable without Complete. An operational error exposes no result.
 // Skipped lists the objects the runtime left out because the target does not
 // serve their model and their owner answers [OffTargetSkip]; they are not
-// changes. Counts holds one entry per change kind that every object or facet
+// changes. Unmanaged lists the objects the object owners plan nothing for
+// because the desired state does not manage them. Counts holds one entry per change kind that every object or facet
 // owner which compares it counted, sorted by kind; see [ObjectCount].
 type ComparisonResult struct {
 	Complete     bool
@@ -75,6 +76,7 @@ type ComparisonResult struct {
 	Changes      []ChangeRecord
 	FacetChanges []FacetChange
 	Undecided    []UndecidedChange
+	Unmanaged    []UnmanagedObject
 	Skipped      []SkippedObject
 	Counts       []ObjectCount
 }

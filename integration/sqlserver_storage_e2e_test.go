@@ -214,3 +214,34 @@ func storageMigrationText(c *qt.C, dir, name string) string {
 	c.Assert(err, qt.IsNil)
 	return string(text)
 }
+
+// TestSQLServerStorageUnmanagedE2E holds a filegroup an administrator added
+// against a schema that declares no filegroup. The schema manages no
+// filegroup, so the plan leaves it alone and reports it as unmanaged, and the
+// filegroup is still there afterwards.
+func TestSQLServerStorageUnmanagedE2E(t *testing.T) {
+	c := qt.New(t)
+	target, db := declaredSQLServerDatabase(c)
+	declaredSQLServerExec(c, db, "ALTER DATABASE CURRENT ADD FILEGROUP [fg_dba]")
+	root := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(root, "entities.go"), []byte(`package entities
+
+//ptah:schema:table name="dba_note"
+type Note struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+}
+`), 0o600), qt.IsNil)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--root-dir", root, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stdout, qt.Not(qt.Contains), "FILEGROUP")
+
+	settled := runPtahIn(c, "schema", "apply", "--db-url", target, "--root-dir", root, "--dry-run")
+
+	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", qt.Commentf("stderr:\n%s", settled.Stderr))
+	c.Assert(settled.Stderr, qt.Contains,
+		"UNMANAGED: SQL Server filegroup fg_dba: the schema declares no filegroup, so it manages none and nothing is planned for this one")
+	c.Assert(sqlServerStrings(c, db, storageFilegroups), qt.DeepEquals, []string{"fg_dba"})
+}
