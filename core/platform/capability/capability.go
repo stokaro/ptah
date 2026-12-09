@@ -1930,6 +1930,25 @@ const (
 	// partition count to 0`).
 	PartitioningOptions Capability = "partitioning_options"
 
+	// InlinePartitions marks a target on which Ptah declares, reads and
+	// changes a table's partitions inside the table's own definition --
+	// MySQL's and MariaDB's PARTITION BY RANGE, LIST, HASH or KEY with the
+	// partitions and their bounds -- and plans ADD PARTITION, DROP PARTITION
+	// and REORGANIZE PARTITION in place. A PostgreSQL-family partition is a
+	// table of its own, declared with PARTITION OF, and is not this key.
+	//
+	// The key describes Ptah's model, not the server: no statement decides
+	// it, so the probe leaves it undecided. The PostgreSQL partition key reads
+	// it, in pgtable.RefuseForeignPartition: a target whose own model holds
+	// the partitions refuses a partition key that holds none, rather than
+	// create one ordinary table where a partitioned one was declared.
+	//
+	// Measured on MySQL 8.4 and MariaDB 11.8 by
+	// integration/mysql_partition_e2e_test.go: each method and the COLUMNS
+	// forms apply and read back synced, and each change applies in place.
+	// Subpartitions and MariaDB's PARTITION BY SYSTEM_TIME are refused by name.
+	InlinePartitions Capability = "inline_partitions"
+
 	// ReadReplicas marks a target on which Ptah declares, reads and changes a
 	// row table's read replicas: YDB's READ_REPLICAS_SETTINGS, `PER_AZ:<n>` or
 	// `ANY_AZ:<n>`. Measured on YDB 25.1.4.7 and 26.2.1.14, CREATE TABLE and
@@ -2606,6 +2625,9 @@ var registry = map[Capability]spec{
 	PartitioningOptions: {
 		doc: "Ptah declares, reads and changes how a row table splits into partitions, and the partitions it starts with (YDB's AUTO_PARTITIONING_*, UNIFORM_PARTITIONS, PARTITION_AT_KEYS)",
 	},
+	InlinePartitions: {
+		doc: "Ptah declares, reads and changes a table's partitions inside its definition, and plans ADD, DROP and REORGANIZE PARTITION (MySQL and MariaDB PARTITION BY)",
+	},
 	ReadReplicas: {
 		doc: "Ptah declares, reads and changes a row table's read replicas (YDB's READ_REPLICAS_SETTINGS)",
 	},
@@ -3049,6 +3071,7 @@ func buildMySQL84() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    true,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -3400,6 +3423,7 @@ func buildMariaDB1011() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    true,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -3655,6 +3679,7 @@ func buildPostgres16() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    false,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -4057,6 +4082,7 @@ func buildClickHouse24() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    false,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -4351,6 +4377,7 @@ func buildSQLite3() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    false,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -4695,6 +4722,7 @@ func buildSQLServer2022() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    false,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.
@@ -5352,6 +5380,7 @@ func buildOracle23() Capabilities {
 		// A row table's partitioning, read replicas and key bloom filter are
 		// YDB's table settings, so the three keys about them are false here.
 		PartitioningOptions: false,
+		InlinePartitions:    false,
 		ReadReplicas:        false,
 		KeyBloomFilter:      false,
 		// A secret Ptah models is a YDB scheme object; no other engine has one.

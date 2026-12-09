@@ -25,17 +25,18 @@ func tableProperties(table *mysqlschema.DesiredTable) map[string]*string {
 }
 
 // Definitions returns independent property ownership declarations: the keys
-// engine, auto_increment and charset, and partition_by, which the owner claims
-// only to refuse it, since Ptah does not model MySQL partitioning. Go
-// annotations prefix the keys with platform.mysql. or platform.mariadb.; YAML
-// places them in the target's platform group. A table's common engine, the
-// bare `engine` of a declaration, stays common: an engine stated here is
-// written over it.
+// engine, auto_increment and charset of the table options, and partition_by,
+// the table's partitioning as the clause after PARTITION BY. Go annotations
+// prefix the keys with platform.mysql. or platform.mariadb.; YAML places them
+// in the target's platform group. A table's common engine, the bare `engine`
+// of a declaration, stays common: an engine stated here is written over it.
 func Definitions() []schemaext.PropertyDefinition {
 	var table mysqlschema.DesiredTable
-	keys := append(slices.Collect(maps.Keys(tableProperties(&table))), mysqlpartition.Property)
-	slices.Sort(keys)
-	return []schemaext.PropertyDefinition{{Kind: mysqlschema.TableKind, Keys: keys}}
+	keys := slices.Sorted(maps.Keys(tableProperties(&table)))
+	return []schemaext.PropertyDefinition{
+		{Kind: mysqlschema.TableKind, Keys: keys},
+		{Kind: mysqlschema.PartitionKind, Keys: []string{mysqlpartition.Property}},
+	}
 }
 
 func validateRequest(ctx context.Context, target string, format, expected schemaext.PropertyFormat) error {
@@ -54,9 +55,11 @@ func validateRequest(ctx context.Context, target string, format, expected schema
 	return nil
 }
 
-// DecodeProperties decodes an ordered batch into DesiredTable values. A
-// property with an empty value states nothing, as the option left out does.
-// An unknown property, and options the model refuses, wrap
+// DecodeProperties decodes an ordered batch into DesiredTable values, and a
+// partition_by property into a DesiredPartition read by
+// [mysqlpartition.Parse], which refuses by name a form the model does not
+// hold. A table option with an empty value states nothing, as the option left
+// out does. An unknown property, and options the model refuses, wrap
 // schemaext.ErrInvalidValue. Any failure or cancellation returns no partial
 // batch.
 func (Service) DecodeProperties(ctx context.Context, request schemaext.PropertyDecodeRequest) ([]schemaext.Value, error) {
@@ -68,15 +71,20 @@ func (Service) DecodeProperties(ctx context.Context, request schemaext.PropertyD
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if fragment.Kind == mysqlschema.PartitionKind {
+			partition, err := decodePartition(fragment)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, partition)
+			continue
+		}
 		if fragment.Kind != mysqlschema.TableKind {
 			return nil, fmt.Errorf("%w: MySQL source kind %q", schemaext.ErrInvalidValue, fragment.Kind)
 		}
 		table := &mysqlschema.DesiredTable{}
 		properties := tableProperties(table)
 		for _, key := range slices.Sorted(maps.Keys(fragment.Properties)) {
-			if key == mysqlpartition.Property {
-				return nil, mysqlpartition.Refusal("platform property " + key)
-			}
 			target, known := properties[key]
 			if !known {
 				return nil, fmt.Errorf("%w: unknown MySQL table property %q", schemaext.ErrInvalidValue, key)
@@ -104,6 +112,14 @@ func (Service) EncodeProperties(ctx context.Context, request schemaext.PropertyE
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if partition, ok := value.(*mysqlschema.DesiredPartition); ok {
+			if err := mysqlschema.ValidateDesiredPartition(partition); err != nil {
+				return nil, err
+			}
+			result = append(result, schemaext.PropertyFragment{Kind: mysqlschema.PartitionKind,
+				Properties: map[string]string{mysqlpartition.Property: mysqlpartition.Clause(mysqlschema.Partitioning(*partition))}})
+			continue
+		}
 		table, ok := value.(*mysqlschema.DesiredTable)
 		if !ok {
 			return nil, fmt.Errorf("%w: MySQL source expected desired table options, got %T", schemaext.ErrInvalidValue, value)
@@ -120,4 +136,19 @@ func (Service) EncodeProperties(ctx context.Context, request schemaext.PropertyE
 		result = append(result, fragment)
 	}
 	return result, ctx.Err()
+}
+
+// decodePartition reads the partition_by property of one fragment, the only
+// property the fragment may hold.
+func decodePartition(fragment schemaext.PropertyFragment) (*mysqlschema.DesiredPartition, error) {
+	text, found := fragment.Properties[mysqlpartition.Property]
+	if !found || len(fragment.Properties) != 1 {
+		return nil, fmt.Errorf("%w: MySQL table partitioning requires only the %s property", schemaext.ErrInvalidValue, mysqlpartition.Property)
+	}
+	partitioning, err := mysqlpartition.Parse(text)
+	if err != nil {
+		return nil, fmt.Errorf("platform property %s: %w", mysqlpartition.Property, err)
+	}
+	declared := mysqlschema.DesiredPartition(partitioning)
+	return &declared, nil
 }

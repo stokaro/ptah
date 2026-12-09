@@ -823,43 +823,93 @@ over as any such guard is, because its effect depends on the server's version.
 
 ## Table partitioning
 
-Ptah does not model MySQL or MariaDB partitioning
-([stokaro/ptah#6357](https://github.com/stokaro/ptah/issues/6357)): nothing
-renders or compares partitions. A declaration that partitions a table is
-refused by name rather than created as one ordinary table, or compared as
-synced with a table that has no partitions:
+Ptah declares, reads, renders and plans MySQL and MariaDB partitioning:
+`RANGE`, `LIST`, `HASH` and `KEY`, `LINEAR HASH` and `LINEAR KEY`, the
+`RANGE COLUMNS` and `LIST COLUMNS` forms, and the partitions with their
+bounds. The capability key `inline_partitions` marks the targets that hold
+partitions this way. A SQL schema file states it with `PARTITION BY` in
+`CREATE TABLE`:
 
-- `PARTITION BY` in a `CREATE TABLE` of a SQL schema file read for MySQL or
-  MariaDB, and an `ALTER TABLE` that opens with a partition operation, such as
-  `PARTITION BY`, `ADD PARTITION` or `REMOVE PARTITIONING`;
-- the `partition_by` platform property of a Go annotation or a YAML table;
-- an HCL table's `partition` block.
-
-```text illustration
-unsupported feature: PARTITION BY on table sales: Ptah does not model MySQL or MariaDB partitioning (stokaro/ptah#6357); leave it out of the desired schema and manage the partitions outside Ptah
+```sql
+CREATE TABLE sales (
+  id int NOT NULL,
+  PRIMARY KEY (id)
+) PARTITION BY RANGE (id) (
+  PARTITION p0 VALUES LESS THAN (100),
+  PARTITION p1 VALUES LESS THAN MAXVALUE
+);
 ```
 
-A table partitioned outside Ptah is read and compared without its partitions,
-so a schema that declares it without them reports synced. The read names the
-table rather than let that read as covering the partitions, in the same places
-it names an [event](#events): `schema compare` lists it under the report, and
-`db read`, `schema apply` and `schema diff` warn on standard error:
+`mysqldump` and `SHOW CREATE TABLE` write the clause in a version guard after
+the table options, `/*!50100 PARTITION BY ... */`. The server runs the guard,
+so a schema file read for MySQL or MariaDB reads the partitioning from it. The
+guard holds the clause alone. `mysqldump` also writes `ENGINE = InnoDB` on each
+partition. The server keeps every partition of a table in one engine, so a
+partition engine that names the table's `ENGINE` says nothing more and is read
+as absent. One that names another engine, or stands in a table that states no
+`ENGINE`, decides the table's engine, and is refused by name. A document that
+names no target reads the guard as a comment, so it refuses a guard that holds
+`PARTITION BY` and asks for a target rather than lose the partitioning.
 
-```text illustration
-warning: table partitioning "sales" in the database is left out: Ptah does not model MySQL or MariaDB partitioning (stokaro/ptah#6357), so no comparison sees the partitions, and SQL written from this read creates the table without them
+A Go annotation or a YAML table states the same clause, without its opening
+`PARTITION BY`, in the `partition_by` platform property:
+
+```go
+//ptah:schema:table name="sales" platform.mysql.partition_by="HASH (id) PARTITIONS 4"
 ```
 
-The read does not refuse the table. A change Ptah plans for it, such as
-`ADD COLUMN`, keeps its partitions, because the server keeps them through the
-change. SQL that `db read` writes from the read creates the table without
-partitions. A run whose `--exclude` or `--include` leaves the table out does
-not name it, since the run is not about that table.
+A read takes the partitioning from `information_schema.PARTITIONS`, so `db
+read` and `ptah-compat schema inspect` write it back. The server stores an
+expression and a bound in its own spelling, so the comparison reads both
+without letter case, backticks and white space outside quoted literals:
+`YEAR(created)` compares equal to the `year(`created`)` the server reports.
+The bound of a `RANGE` or `LIST` partition that is not a `COLUMNS` form must be
+a whole number, `NULL` in a list, or `MAXVALUE`, because the server stores an
+expression there as the number it evaluates to.
 
-`ptah-compat` refuses the same declarations. The community binary writes a SQL
-file's clause as an option the server refuses with ERROR 1064, reports a table
-that exists without partitions as synced, and fails to parse a MySQL HCL
-table's `partition` block. We are stricter here, deliberately: a declaration Ptah cannot
-carry out is refused rather than lost.
+A plan changes the partitions of a table that exists in place:
+
+| Change | Statement |
+| --- | --- |
+| A `RANGE` partition added after the last one, or a `LIST` partition added | `ADD PARTITION` |
+| A `RANGE` or `LIST` partition removed | `DROP PARTITION`, which deletes its rows |
+| A span of `RANGE` partitions with other bounds, or `LIST` values that move | `REORGANIZE PARTITION ... INTO` |
+| The method, the key, or the `HASH` and `KEY` partitions change | `PARTITION BY`, which rewrites the table |
+| The partitioning removed | `REMOVE PARTITIONING`, which rewrites the table |
+
+Migration lint rates each of these statements: `destructive/drop-partition`
+reports `DROP PARTITION` and `TRUNCATE PARTITION`,
+`rewrite/reorganize-partition` reports `REORGANIZE PARTITION` and `COALESCE
+PARTITION`, and `rewrite/change-partitioning` reports `PARTITION BY` and
+`REMOVE PARTITIONING`.
+
+Forms the model does not hold are refused by name, from every source:
+subpartitions (`SUBPARTITION BY`), MariaDB's `PARTITION BY SYSTEM_TIME`, `KEY
+ALGORITHM`, the options of a partition such as `COMMENT` or `DATA DIRECTORY`,
+and a version-guarded comment inside the clause. So is an `ALTER TABLE` in a schema
+file that opens with a partition operation, since a schema file declares the
+partitioning in `CREATE TABLE`, and an HCL table's `partition` block, which
+holds no partition definitions:
+
+```text illustration
+unsupported feature: SUBPARTITION BY: Ptah does not model this form of MySQL or MariaDB partitioning
+```
+
+A table that holds such a form, created outside Ptah, is read without its
+partitioning, and the comparison leaves it undecided rather than remove it.
+The read names the table in the same places it names an [event](#events):
+`schema compare` lists it under the report, and `db read`, `schema apply` and
+`schema diff` warn on standard error:
+
+```text illustration
+warning: table partitioning "sales" in the database is left out: SUBPARTITION BY: Ptah does not model this form of MySQL or MariaDB partitioning, so no comparison sees the partitions, and SQL written from this read creates the table without them
+```
+
+The community binary writes a SQL file's clause as an option the server
+refuses with ERROR 1064, reports a table that exists without partitions as
+synced, and writes no partitioning from `schema inspect`. `ptah-compat` reads,
+plans and writes the partitioning instead. We do not copy that defect: the
+binary loses what the author wrote.
 
 ## System-versioned tables
 

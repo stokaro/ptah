@@ -38,7 +38,7 @@ func TestMySQLIndexOptions_ReadFromSQL(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsTrue)
 			c.Assert(options.Parser, qt.Equals, "ngram")
-			c.Assert(database.FeatureCoverage, qt.DeepEquals, must.Must(mysqlsource.BlockSizeCoverage()))
+			c.Assert(database.FeatureCoverage, qt.DeepEquals, must.Must(must.Must(mysqlsource.BlockSizeCoverage()).Combine(must.Must(mysqlsource.PartitionCoverage()))))
 		})
 	}
 }

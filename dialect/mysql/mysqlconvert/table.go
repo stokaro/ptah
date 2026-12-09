@@ -113,3 +113,18 @@ func (c optionConversion[D, O]) one(from schemaext.Representation, target string
 func anyTarget[D, O any](observe func(D) (O, error)) func(D, string) (O, error) {
 	return func(declared D, _ string) (O, error) { return observe(declared) }
 }
+
+// PartitionService converts table partitioning. An observation becomes a
+// declaration of the partitioning the table holds; a declaration becomes the
+// partitioning a read of a table created from it reports, in the shape it is
+// declared in.
+type PartitionService struct{}
+
+// ConvertFeatures converts an ordered batch, as [TableService.ConvertFeatures]
+// does.
+func (PartitionService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
+	return optionConversion[*mysqlschema.DesiredPartition, *mysqlschema.ObservedPartition]{
+		name: "MySQL table partitioning", observe: anyTarget((*mysqlschema.DesiredPartition).Observed),
+		validate: mysqlschema.ValidateObservedPartition, declare: (*mysqlschema.ObservedPartition).Desired,
+	}.convert(ctx, request)
+}

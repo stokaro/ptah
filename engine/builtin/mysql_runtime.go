@@ -47,11 +47,13 @@ func registerMySQLServices(provider *engine.Provider) {
 		mysqlschema.TableCodecs(), []schemaext.Codec{mysqldiff.TableCodec()},
 		mysqlschema.IndexCodecs(),
 		mysqlschema.IndexBlockSizeCodecs(), []schemaext.Codec{mysqldiff.IndexBlockSizeCodec()}, mysqlast.Codecs(),
-		mysqlschema.ColumnSettingsCodecs())...)
+		mysqlschema.ColumnSettingsCodecs(),
+		mysqlschema.PartitionCodecs(), []schemaext.Codec{mysqldiff.PartitionCodec()}, mysqlast.PartitionCodecs())...)
 	tables := []schemaext.Kind{mysqlschema.TableKind}
 	indexes := []schemaext.Kind{mysqlschema.IndexKind}
 	blockSizes := []schemaext.Kind{mysqlschema.IndexBlockSizeKind}
 	columns := []schemaext.Kind{mysqlschema.ColumnSettingsKind}
+	partitions := []schemaext.Kind{mysqlschema.PartitionKind}
 	for _, target := range mysqlschema.Targets() {
 		provider.Properties = append(provider.Properties,
 			engine.PropertySource{Target: target, Format: schemaext.TablePlatformProperties, Definitions: mysqlsource.Definitions(), Service: mysqlsource.Service{}},
@@ -63,6 +65,7 @@ func registerMySQLServices(provider *engine.Provider) {
 			engine.Conversion{Target: target, Kinds: indexes, Service: mysqlconvert.IndexService{}},
 			engine.Conversion{Target: target, Kinds: blockSizes, Service: mysqlconvert.IndexBlockSizeService{}},
 			engine.Conversion{Target: target, Kinds: columns, Service: mysqlconvert.ColumnService{}},
+			engine.Conversion{Target: target, Kinds: partitions, Service: mysqlconvert.PartitionService{}},
 		)
 		provider.FacetComparisons = append(provider.FacetComparisons,
 			engine.FacetComparison{
@@ -81,6 +84,10 @@ func registerMySQLServices(provider *engine.Provider) {
 				Target: target, OwnerKinds: []objectidentity.Kind{objectidentity.KindColumn},
 				Kinds: columns, Service: mysqlcompare.ColumnService{},
 			},
+			engine.FacetComparison{
+				Target: target, OwnerKinds: []objectidentity.Kind{objectidentity.KindTable},
+				Kinds: partitions, ChangeKinds: []schemaext.Kind{mysqldiff.PartitionKind}, Service: mysqlcompare.PartitionService{},
+			},
 		)
 		provider.Planning = append(provider.Planning,
 			engine.Planning{Target: target, ParentKinds: tables, Service: mysqlplan.TableService{}},
@@ -88,9 +95,12 @@ func registerMySQLServices(provider *engine.Provider) {
 			engine.Planning{Target: target, Kinds: []schemaext.Kind{mysqldiff.IndexBlockSizeKind}, ParentKinds: blockSizes,
 				OperationKinds: []schemaext.Kind{mysqlast.ReplaceIndexKind}, Service: mysqlplan.IndexBlockSizeService{}},
 			engine.Planning{Target: target, ParentKinds: columns, Service: mysqlplan.ColumnService{}},
+			engine.Planning{Target: target, Kinds: []schemaext.Kind{mysqldiff.PartitionKind}, ParentKinds: partitions,
+				OperationKinds: []schemaext.Kind{mysqlast.AlterPartitioningKind}, Service: mysqlplan.PartitionService{}},
 		)
 		provider.Reversals = append(provider.Reversals,
-			engine.Reversal{Target: target, Kinds: []schemaext.Kind{mysqldiff.IndexBlockSizeKind}, Service: mysqlplan.ReversalService{}})
+			engine.Reversal{Target: target, Kinds: []schemaext.Kind{mysqldiff.IndexBlockSizeKind}, Service: mysqlplan.ReversalService{}},
+			engine.Reversal{Target: target, Kinds: []schemaext.Kind{mysqldiff.PartitionKind}, Service: mysqlplan.PartitionReversalService{}})
 	}
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		provider.Reporting = append(provider.Reporting,
@@ -98,6 +108,7 @@ func registerMySQLServices(provider *engine.Provider) {
 			engine.Reporting{Representation: representation, Definitions: mysqlreport.IndexDefinitions(), Service: mysqlreport.IndexService{}},
 			engine.Reporting{Representation: representation, Definitions: mysqlreport.IndexBlockSizeDefinitions(), Service: mysqlreport.IndexBlockSizeService{}},
 			engine.Reporting{Representation: representation, Definitions: mysqlreport.ColumnDefinitions(), Service: mysqlreport.ColumnService{}},
+			engine.Reporting{Representation: representation, Definitions: mysqlreport.PartitionDefinitions(), Service: mysqlreport.PartitionService{}},
 		)
 	}
 }
