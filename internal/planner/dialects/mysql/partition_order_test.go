@@ -129,9 +129,8 @@ func TestPlanner_PartitioningBesideOtherTableChanges(t *testing.T) {
 				partitioning: "HASH (region) PARTITIONS 2"},
 			desired: partitionedSide{columns: idCreated, primary: id},
 			want: "ALTER TABLE `sales` REMOVE PARTITIONING;\n\n" +
-				"-- Modify table: sales\nALTER TABLE `sales` DROP COLUMN `region`;\n\n" +
-				"-- WARNING: Dropping column sales.region - This will delete data!\n" +
-				"ALTER TABLE `sales` DROP PRIMARY KEY, ADD PRIMARY KEY (`id`);\n\n",
+				"-- Modify table: sales\nALTER TABLE `sales` DROP PRIMARY KEY, DROP COLUMN `region`, ADD PRIMARY KEY (`id`);\n\n" +
+				"-- WARNING: Dropping column sales.region - This will delete data!\n",
 		},
 		{
 			name:    "the partitioning removed where a unique key without its column is added",
