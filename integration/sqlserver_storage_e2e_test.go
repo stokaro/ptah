@@ -112,7 +112,7 @@ func TestSQLServerStorageE2E(t *testing.T) {
 	refused := runPtahIn(c, "schema", "apply", "--db-url", target, "--root-dir", first, "--auto-approve")
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
-	c.Assert(refused.Stderr, qt.Contains, "requires execution outside a transaction")
+	c.Assert(refused.Stderr, qt.Contains, "requires execution outside a transaction; apply it with --tx-mode none")
 	c.Assert(sqlServerStrings(c, db, storageFilegroups), qt.HasLen, 0)
 
 	planned := storageApply(c, target, first, "--dry-run")
