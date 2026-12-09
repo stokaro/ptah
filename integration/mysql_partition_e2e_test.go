@@ -26,7 +26,8 @@ var partitionEngines = []struct {
 }
 
 // partitionedTables declare the table sales partitioned by each method and
-// one COLUMNS form, from each source that can state it, with the partitions
+// the COLUMNS forms, from each source that can state it and in the version
+// guard mysqldump writes, with the partitions
 // the server then holds, by name in order. {platform} is the platform group
 // a model names the target by.
 var partitionedTables = []struct {
@@ -55,6 +56,10 @@ var partitionedTables = []struct {
 		content: "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) " +
 			"PARTITION BY LIST COLUMNS (region) (PARTITION p_east VALUES IN ('east'), PARTITION p_west VALUES IN ('west'));\n",
 		want: "p_east:'east',p_west:'west'"},
+	{name: "sql version guard", file: "schema.sql", flag: "--schema-file",
+		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB\n" +
+			"/*!50100 PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20)) */;\n",
+		want: "p0:10,p1:20"},
 	{name: "go range", file: "sales.go", flag: "--root-dir",
 		content: "package entities\n\n" +
 			"//ptah:schema:table name=\"sales\" platform.{platform}.partition_by=\"RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))\"\n" +
@@ -152,6 +157,13 @@ var partitionChanges = []struct {
 		declared: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) " +
 			"(PARTITION a VALUES IN (1, 2), PARTITION b VALUES IN (3));\n",
 		wantStatement: "ALTER TABLE `sales` ADD PARTITION (PARTITION `b` VALUES IN (3));", want: "a:1,2,b:3"},
+	{name: "move values between list partitions",
+		built: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) " +
+			"(PARTITION a VALUES IN (1, 2), PARTITION b VALUES IN (3));",
+		declared: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) " +
+			"(PARTITION a VALUES IN (1), PARTITION b VALUES IN (2, 3));\n",
+		wantStatement: "ALTER TABLE `sales` REORGANIZE PARTITION `a`, `b` INTO (PARTITION `a` VALUES IN (1), PARTITION `b` VALUES IN (2, 3));",
+		want:          "a:1,b:2,3"},
 	{name: "change the method",
 		built:         "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY HASH (id) PARTITIONS 2;",
 		declared:      "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY KEY (id) PARTITIONS 3;\n",

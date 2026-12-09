@@ -826,7 +826,9 @@ over as any such guard is, because its effect depends on the server's version.
 Ptah declares, reads, renders and plans MySQL and MariaDB partitioning:
 `RANGE`, `LIST`, `HASH` and `KEY`, `LINEAR HASH` and `LINEAR KEY`, the
 `RANGE COLUMNS` and `LIST COLUMNS` forms, and the partitions with their
-bounds. A SQL schema file states it with `PARTITION BY` in `CREATE TABLE`:
+bounds. The capability key `inline_partitions` marks the targets that hold
+partitions this way. A SQL schema file states it with `PARTITION BY` in
+`CREATE TABLE`:
 
 ```sql
 CREATE TABLE sales (
@@ -837,6 +839,14 @@ CREATE TABLE sales (
   PARTITION p1 VALUES LESS THAN MAXVALUE
 );
 ```
+
+`mysqldump` and `SHOW CREATE TABLE` write the clause in a version guard after
+the table options, `/*!50100 PARTITION BY ... */`. The server runs the guard,
+so a schema file read for MySQL or MariaDB reads the partitioning from it. The
+guard holds the clause alone. `mysqldump` also writes `ENGINE = InnoDB` on each
+partition, and that partition option is refused by name, as below. A document
+that names no target reads the guard as a comment, so it refuses a guard that
+holds `PARTITION BY` and asks for a target rather than lose the partitioning.
 
 A Go annotation or a YAML table states the same clause, without its opening
 `PARTITION BY`, in the `partition_by` platform property:
