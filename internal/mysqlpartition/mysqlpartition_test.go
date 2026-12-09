@@ -29,14 +29,14 @@ func TestParse_HappyPath(t *testing.T) {
 		want                     mysqlschema.Partitioning
 	}{
 		{name: "range", clause: "PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN MAXVALUE)",
-			want: mysqlschema.Partitioning{Method: "RANGE", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "MAXVALUE"}}},
+			want:       mysqlschema.Partitioning{Method: "RANGE", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "MAXVALUE"}}},
 			wantClause: "RANGE (id) (PARTITION `p0` VALUES LESS THAN (10), PARTITION `p1` VALUES LESS THAN MAXVALUE)"},
 		{name: "range columns", clause: "range columns(`d`, n) (partition `a` values less than ('2020-01-01', 5), partition b values less than (MAXVALUE, MAXVALUE))",
 			want: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"d", "n"},
 				Partitions: []mysqlschema.PartitionDefinition{{Name: "a", Values: "'2020-01-01', 5"}, {Name: "b", Values: "MAXVALUE, MAXVALUE"}}},
 			wantClause: "RANGE COLUMNS (`d`, `n`) (PARTITION `a` VALUES LESS THAN ('2020-01-01', 5), PARTITION `b` VALUES LESS THAN (MAXVALUE, MAXVALUE))"},
 		{name: "list", clause: "LIST (id) (PARTITION odd VALUES IN (1, 3), PARTITION even VALUES IN (2, 4, NULL))",
-			want: mysqlschema.Partitioning{Method: "LIST", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "odd", Values: "1, 3"}, {Name: "even", Values: "2, 4, NULL"}}},
+			want:       mysqlschema.Partitioning{Method: "LIST", Expr: "id", Partitions: []mysqlschema.PartitionDefinition{{Name: "odd", Values: "1, 3"}, {Name: "even", Values: "2, 4, NULL"}}},
 			wantClause: "LIST (id) (PARTITION `odd` VALUES IN (1, 3), PARTITION `even` VALUES IN (2, 4, NULL))"},
 		{name: "linear hash with a count", clause: "LINEAR HASH (YEAR(d)) PARTITIONS 4",
 			want: mysqlschema.Partitioning{Method: "HASH", Linear: true, Expr: "YEAR(d)", Count: 4}, wantClause: "LINEAR HASH (YEAR(d)) PARTITIONS 4"},
