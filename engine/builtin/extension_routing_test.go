@@ -34,6 +34,7 @@ var extensionOwners = map[schemaext.Kind][]string{
 	"ptah.run/clickhouse/modify-refresh":                      {"clickhouse/alter-table"},
 	"ptah.run/clickhouse/row-policy-command":                  {"clickhouse/statement"},
 	"ptah.run/clickhouse/row-policy-operation":                {"clickhouse/statement"},
+	"ptah.run/clickhouse/workload-entity-operation":           {"clickhouse/statement"},
 	"ptah.run/cockroachdb/alter-row-ttl":                      {"cockroachdb/alter-table"},
 	"ptah.run/mssql/extended-property-operation":              {"sqlserver/statement"},
 	"ptah.run/mssql/security-policy-operation":                {"sqlserver/statement"},

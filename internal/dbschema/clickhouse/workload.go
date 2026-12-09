@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
@@ -24,12 +26,24 @@ import (
 // in upper case, a name quoted only where it must be, and each setting value
 // as it was written.
 //
-// A server without the catalogs, 24.10 and older, has no workload entities:
+// A server before 24.11, or one without the catalogs, has no workload
+// entities:
 // the read records the model as one the server cannot hold, so a declared
 // entity is undecided with that reason rather than planned as a statement
 // the server refuses. An account refused the catalogs leaves the entities not
 // inspected, and nothing is planned for them either.
 func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Database) error {
+	major, minor, known := releaseLine(r.version)
+	if !known {
+		// A reader built without the server's version, such as one a test
+		// builds over a fake connection, reads no entity and records nothing,
+		// as it did before entities were read.
+		return nil
+	}
+	if major < 24 || major == 24 && minor < 11 {
+		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Unrepresentable,
+			Reason: fmt.Sprintf("ClickHouse %s has no workload entities; they arrive in 24.11", r.version)}, nil)
+	}
 	var tables uint64
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT count() FROM system.tables WHERE database = 'system' AND name IN ('resources', 'workloads')`).Scan(&tables); err != nil {
@@ -80,6 +94,18 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 }
 
 type workloadRow struct{ name, createQuery string }
+
+// releaseLine reads the year and the release of a version such as
+// "26.11.9.22". known is false for any other text.
+func releaseLine(version string) (major, minor int, known bool) {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, majorErr := strconv.Atoi(parts[0])
+	minor, minorErr := strconv.Atoi(parts[1])
+	return major, minor, majorErr == nil && minorErr == nil
+}
 
 // readWorkloadCatalog reads every row of one catalog. refused reports an
 // account that may not read it.
