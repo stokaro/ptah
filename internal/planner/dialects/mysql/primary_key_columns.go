@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -39,20 +41,35 @@ func losesPrimaryKey(column difftypes.ColumnDiff) bool {
 }
 
 // losesUnnamedPrimaryKey reports whether a column of the table gives up the
-// primary key while the diff removes no primary key of the table by name.
+// primary key, or the table drops a column of the key, while the diff removes no
+// primary key of the table by name.
 //
 // That is the key the server named for a column, which a target that sets
 // Comparison.GeneratedKeyIsColumnFlag reads onto the column's flag and not as a
 // constraint. MODIFY leaves such a key as it was: measured on Oracle Free 23.26,
 // `MODIFY (id NUMBER(10))` keeps the key, and a plan that wrote only that never
-// converged. `DROP PRIMARY KEY` finds the key with no name, so the plan drops it
-// ahead of the column changes and of a key it adds over other columns.
+// converged. `DROP COLUMN created` is refused with ORA-12991 while the key lists
+// created beside another column. `DROP PRIMARY KEY` finds the key with no name,
+// so the plan drops it ahead of the column changes and of a key it adds over
+// other columns.
 func (p *Planner) losesUnnamedPrimaryKey(diff *difftypes.SchemaDiff, tableDiff *difftypes.TableDiff, semantics identifier.Semantics) bool {
-	if !generatedKeysAreColumnFlags.Get(p.targetDialect()) || !slices.ContainsFunc(tableDiff.ColumnsModified, losesPrimaryKey) {
+	if !generatedKeysAreColumnFlags.Get(p.targetDialect()) ||
+		(!slices.ContainsFunc(tableDiff.ColumnsModified, losesPrimaryKey) && !dropsKeyColumn(tableDiff, semantics)) {
 		return false
 	}
 	return !slices.ContainsFunc(diff.ConstraintsRemoved, func(info difftypes.ConstraintRemovalInfo) bool {
 		return strings.EqualFold(info.Type, "PRIMARY KEY") && objectlookup.Same(tableDiff.TableName, info.TableName, semantics)
+	})
+}
+
+// dropsKeyColumn reports whether the table drops a column the read found in its
+// primary key. The removal carries no key ([difftypes.TableDiff.ColumnsRemoved]),
+// so the table as the comparison found it answers.
+func dropsKeyColumn(tableDiff *difftypes.TableDiff, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(tableDiff.Current.Table.Columns, func(column catalog.Column) bool {
+		return column.IsPrimaryKey && slices.ContainsFunc(tableDiff.ColumnsRemoved, func(removed schemamodel.Field) bool {
+			return semantics.ColumnIdentityKey(removed.Name) == semantics.ColumnIdentityKey(column.Name)
+		})
 	})
 }
 
