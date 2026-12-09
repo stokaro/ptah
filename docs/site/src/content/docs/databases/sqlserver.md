@@ -429,8 +429,10 @@ plan yet:
 - another filegroup mapping of a partition scheme;
 - another path of a file that exists.
 
-Placing a table or an index on a filegroup or a scheme, `ON [fg]` or
-`ON [ps]([column])`, is not modeled yet.
+A filegroup declaration has no options: a file's `SIZE`, `MAXSIZE` and
+`FILEGROWTH`, and a filegroup's `DEFAULT`, `READ_ONLY` and `AUTOGROW_ALL_FILES`,
+are not modeled. A file is created with the server's defaults, and a read does
+not compare them.
 
 `ptah-compat` reads the `partition_function` and `partition_scheme` blocks in
 the shape Atlas documents them. It writes the input type as `sql("int")` and
@@ -438,6 +440,52 @@ the range as a quoted string, and reads both spellings back.
 `PTAH_ATLAS_STRICT_COMPAT=1` refuses them, as it refuses every SQL Server
 object. The HCL format has no filegroup block, so a filegroup is declared with
 the Go directive.
+
+### Table and index placement
+
+The `on` attribute of a table or an index directive stores its rows on a
+filegroup, or spreads them over a partition scheme by one column:
+
+```go
+//ptah:schema:table name="orders" on="fg_hot"
+type Order struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+	//ptah:schema:field name="amount" type="INT" not_null="true"
+	//ptah:schema:index name="ix_orders_amount" fields="amount" on="ps_orders(amount)"
+	Amount int
+}
+```
+
+```sql
+CREATE TABLE [orders] (
+  [id] INT CONSTRAINT [orders_pkey] PRIMARY KEY,
+  [amount] INT NOT NULL
+) ON [fg_hot];
+CREATE INDEX [ix_orders_amount] ON [orders] ([amount]) ON [ps_orders]([amount]);
+```
+
+A table is stored where its heap or its clustered index is, so a clustered
+primary key follows the table's `on`. A read takes the placement from
+`sys.indexes` and `sys.data_spaces`, and the partition column from
+`sys.index_columns`. A table or an index on `PRIMARY` reads back with no
+placement, and one whose declaration has no `on` is left wherever the database
+stores it. A plan creates the filegroups, functions and schemes before the
+tables, and drops them after the tables.
+
+A changed placement of a table or an index that exists is refused by name,
+such as
+
+```text
+SQL Server placement of dbo.orders: the declaration places it ON PRIMARY and the database holds it ON fg_hot; moving an existing table or index rebuilds it with every row, which Ptah does not plan, so move it by hand or declare the placement it has
+```
+
+Moving a table or an index to another data space rebuilds it with every row,
+so Ptah does not plan it. An index the plan drops and creates again for
+another reason, and a table it rebuilds, are created on their declared
+placement. Other targets leave `on` out. The HCL format has no `on`
+attribute; Atlas documents a SQL Server `partition` block in a table, which
+`ptah-compat` does not read, and a schema file that writes one is refused.
 
 ## Schemas
 
@@ -1638,6 +1686,11 @@ before it plans the cascade; an offline render cannot make that check.
   `INCLUDE` columns in the order written. A change to the included columns
   rebuilds the index with `DROP INDEX` and `CREATE INDEX`.
 - Engine-specific options such as `WITH (ONLINE = ON)` are not planned.
+- Partition functions take no `SPLIT RANGE` or `MERGE RANGE`, a partition
+  scheme keeps the filegroups it maps, files and filegroups take no options
+  such as `SIZE` or `FILEGROWTH`, and a table or an index keeps the data space
+  it is stored on. Each such change is refused by name; see
+  [Filegroups and partition schemes](#filegroups-and-partition-schemes).
 - Dev-database cleanup rejects database replication, replicated tables, and
   unsupported database-scoped artifacts before its first DDL statement.
 - A column declared both `PRIMARY KEY` and `UNIQUE` is refused rather than

@@ -364,10 +364,13 @@ func checkSchemes(semantics identifier.Semantics, desired, current side) error {
 // PlanService plans storage changes and the storage objects a whole-schema
 // render declares. Its zero value is ready for concurrent use.
 //
-// Each step joins the dependent window: no common object this owner knows
-// of names a storage object, and a scheme orders itself after the filegroups
-// and the function it reads through its effects. Every filegroup and file
-// statement runs outside a transaction; see [Operation.Transaction].
+// Each step joins the prerequisite windows: a table or an index may be
+// stored on a filegroup or a partition scheme, so a creation or a change runs
+// before the host creates or changes any other object, and a drop, a removed
+// file among them, after it removes every other object. A scheme orders
+// itself after the filegroups and the function it reads through its effects.
+// Every filegroup and file statement runs outside a transaction; see
+// [Operation.Transaction].
 //
 // A change SQL Server makes only with SPLIT RANGE, MERGE RANGE or by
 // recreating every table on the object -- new boundaries, range or input type
@@ -403,7 +406,7 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 		}
 		receipt := featureplan.ChangePlan{Subject: record.Subject, Kind: ChangeKind, Strategy: strategy(value)}
 		for position, operation := range operations {
-			step := planStep(request.Identifiers, fmt.Sprintf("%06d/%03d", index, position), operation, featureplan.PhaseDependent)
+			step := planStep(request.Identifiers, fmt.Sprintf("%06d/%03d", index, position), operation, featureplan.PhasePrerequisite)
 			contribution.Steps = append(contribution.Steps, step)
 			receipt.Steps = append(receipt.Steps, step.ID)
 		}
@@ -547,6 +550,10 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 	return result, ctx.Err()
 }
 
+// fileKind names a data file in a step's effects. A file is a part of its
+// filegroup's model, not an object of its own kind, so no model carries it.
+const fileKind schemaext.Kind = "ptah.run/mssql/file"
+
 // planStep is the step of one operation. A scheme reads its function and its
 // filegroups, so the graph creates them before it and drops them after it.
 func planStep(semantics identifier.Semantics, position string, operation *Operation, phase featureplan.Phase) plangraph.Step[featureplan.Operation] {
@@ -559,6 +566,14 @@ func planStep(semantics identifier.Semantics, position string, operation *Operat
 	}
 	subject := operation.Subject()
 	effects := []plangraph.Effect{{Subject: RefWith(semantics, schemaext.Kind(subject.Kind), subject.Name.Source), Action: action}}
+	// A file is created and dropped as an object of its own, so a removed file
+	// joins the window of drops, after the tables whose rows it held.
+	switch operation.Action {
+	case AddFile:
+		effects = append(effects, plangraph.Effect{Subject: RefWith(semantics, fileKind, operation.Filegroup.Files[0].Name), Action: plangraph.Create})
+	case RemoveFile:
+		effects = append(effects, plangraph.Effect{Subject: RefWith(semantics, fileKind, operation.Filegroup.Files[0].Name), Action: plangraph.Drop})
+	}
 	if operation.Scheme != nil {
 		effects = append(effects, plangraph.Effect{Subject: RefWith(semantics, FunctionKind, operation.Scheme.Function), Action: plangraph.Read})
 		seen := make(map[string]bool)

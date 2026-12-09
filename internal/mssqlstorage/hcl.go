@@ -56,14 +56,15 @@ func HCL() hclext.Extension {
 			}},
 		},
 		Decoder:  hclDecoder{},
-		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return hclCoverage() },
+		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return HCLCoverage() },
 		Encoder:  hclEncoder{},
 	}
 }
 
-// hclCoverage is complete knowledge of the partition functions and schemes,
-// the two kinds the blocks declare.
-func hclCoverage() (schemaext.Coverage, error) {
+// HCLCoverage is what every HCL document claims by its format: complete
+// knowledge of the partition functions and schemes, the two kinds its blocks
+// declare. A document has no filegroup block, so it claims nothing of them.
+func HCLCoverage() (schemaext.Coverage, error) {
 	codecs := modelCodecs()
 	owned := make([]schemaext.OwnedCodec, 0, 2)
 	for _, codec := range codecs {

@@ -31,6 +31,7 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/pgpolicyprovider"
@@ -261,6 +262,8 @@ func prepareTableFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		}
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}
@@ -283,6 +286,8 @@ func prepareIndexFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		validate = mysqlrender.ValidateIndexFacets
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}

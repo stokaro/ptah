@@ -245,3 +245,78 @@ type Note struct {
 		"UNMANAGED: SQL Server filegroup fg_dba: the schema declares no filegroup, so it manages none and nothing is planned for this one")
 	c.Assert(sqlServerStrings(c, db, storageFilegroups), qt.DeepEquals, []string{"fg_dba"})
 }
+
+// placementEntities is a Go package declaring a filegroup with a file, a
+// partition scheme over it, and a table stored where tablePlacement says,
+// whose amount index is spread over the scheme by that column.
+func placementEntities(c *qt.C, tablePlacement string) string {
+	c.Helper()
+	root := c.TempDir()
+	source := fmt.Sprintf(`package entities
+
+//ptah:schema:filegroup name="fg_hot" files="fg_hot_1"
+type HotFilegroup struct{}
+
+//ptah:schema:partition_function name="pf_orders" input="int" range="RIGHT" values="100,200"
+type OrdersFunction struct{}
+
+//ptah:schema:partition_scheme name="ps_orders" function="pf_orders" filegroups="fg_hot,fg_hot,PRIMARY"
+type OrdersScheme struct{}
+
+//ptah:schema:table name="placed_orders" on=%q
+type Order struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+	//ptah:schema:field name="amount" type="INT" not_null="true"
+	//ptah:schema:index name="ix_placed_orders_amount" fields="amount" on="ps_orders(amount)"
+	Amount int
+}
+`, tablePlacement)
+	c.Assert(os.WriteFile(filepath.Join(root, "entities.go"), []byte(source), 0o600), qt.IsNil)
+	return root
+}
+
+// storagePlacement reads the data space of placed_orders and of its amount
+// index, each as object=data space, with the partition column in
+// parentheses where there is one. The table is where its heap or clustered
+// index is.
+const storagePlacement = `SELECT CASE WHEN i.index_id <= 1 THEN t.name ELSE i.name END + N'=' + ds.name
+		+ COALESCE(N'(' + c.name + N')', N'')
+	FROM sys.indexes AS i
+	JOIN sys.tables AS t ON t.object_id = i.object_id
+	JOIN sys.data_spaces AS ds ON ds.data_space_id = i.data_space_id
+	LEFT JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.partition_ordinal = 1
+	LEFT JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+	WHERE t.name = N'placed_orders' AND (i.index_id <= 1 OR i.name = N'ix_placed_orders_amount')
+	ORDER BY i.index_id`
+
+// TestSQLServerPlacementE2E creates a table on a filegroup and an index on a
+// partition scheme, reads both placements back from the catalog, and plans
+// nothing on the next run. A declaration that moves the table to another
+// filegroup is refused by name, and the table stays where it is.
+func TestSQLServerPlacementE2E(t *testing.T) {
+	c := qt.New(t)
+	target, db := declaredSQLServerDatabase(c)
+	root := placementEntities(c, "fg_hot")
+
+	applied := storageApply(c, target, root, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stdout, qt.Contains, ") ON [fg_hot];")
+	c.Assert(applied.Stdout, qt.Contains, "CREATE INDEX [ix_placed_orders_amount] ON [placed_orders] ([amount]) ON [ps_orders]([amount]);")
+	c.Assert(sqlServerStrings(c, db, storagePlacement), qt.DeepEquals,
+		[]string{"placed_orders=fg_hot", "ix_placed_orders_amount=ps_orders(amount)"})
+
+	settled := storageApply(c, target, root, "--dry-run")
+
+	c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", settled.Stdout, settled.Stderr))
+	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+
+	moved := storageApply(c, target, placementEntities(c, "PRIMARY"), "--dry-run")
+
+	c.Assert(moved.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", moved.Stdout, moved.Stderr))
+	c.Assert(moved.Stderr, qt.Contains,
+		"SQL Server placement of dbo.placed_orders: the declaration places it ON PRIMARY and the database holds it ON fg_hot")
+	c.Assert(sqlServerStrings(c, db, storagePlacement), qt.DeepEquals,
+		[]string{"placed_orders=fg_hot", "ix_placed_orders_amount=ps_orders(amount)"})
+}

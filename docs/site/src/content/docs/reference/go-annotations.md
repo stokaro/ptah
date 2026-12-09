@@ -260,6 +260,7 @@ Maps a Go struct to a database table.
 | `custom` | No | Raw custom CREATE TABLE SQL. |
 | `engine` | No | MySQL/MariaDB table engine shortcut; see the note below the table. |
 | `name` | No | Table name. A name written as one quoted identifier keeps its bytes, so `name="\" t\""` names ` t`. A bare part that begins or ends with white space, such as `name=" t"` or `name="public. t"`, is refused. |
+| `on` | No | SQL Server data space the rows are stored on: a filegroup, `on="fg_hot"`, or a partition scheme with its column, `on="ps_orders(id)"`. Other targets leave it out. See [SQL Server](../../databases/sqlserver/#table-and-index-placement). |
 | `primary_key` | No | Comma-separated primary key columns. |
 | `primary_key_block_size` | No | MySQL-family primary index block-size hint. Zero uses the engine default. Needs `primary_key`; a field's `primary` key has no place for it. |
 | `primary_key_comment` | No | MySQL-family primary index comment. |
@@ -399,6 +400,7 @@ properties; a selected provider validates their values.
 | `include` | No | Comma-separated INCLUDE columns for PostgreSQL, YugabyteDB, CockroachDB or Spanner, and `COVER` columns on YDB. Order is preserved, and a changed list rebuilds the index. |
 | `invisible` | No | Hides the index from the optimizer: `INVISIBLE` on MySQL, `IGNORED` on MariaDB, `NOT VISIBLE` on CockroachDB. Exactly `true` or `false`; bare form allowed. A target whose capability set does not carry `invisible_indexes` refuses it at render time rather than building a visible index. |
 | `name` | No | Index name. |
+| `on` | No | SQL Server data space the index is stored on, as the table's `on` writes it. |
 | `nulls_distinct` | No | Controls NULLS DISTINCT behavior. Exactly `true` or `false`; bare form allowed. The clause is PostgreSQL's; a target whose capability set does not carry `unique_nulls_distinct_clause` refuses it at render time rather than dropping it, in either spelling. |
 | `ops` | No | PostgreSQL operator class. |
 | `table` | No | Explicit target table. |

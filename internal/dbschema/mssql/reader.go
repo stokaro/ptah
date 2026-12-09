@@ -190,7 +190,8 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 
 // recordPropertiesAndStorage reads the extended properties and the storage
 // objects, filegroups, partition functions and partition schemes, into schema
-// as their owners' objects. Each joins the objects already recorded.
+// as their owners' objects, and the data space of each table and index as
+// its placement facet. Each joins the objects already recorded.
 func (r *Reader) recordPropertiesAndStorage(ctx context.Context, schema *catalog.Database) error {
 	extendedProperties, err := r.readExtendedProperties(ctx)
 	if err != nil {
@@ -205,6 +206,9 @@ func (r *Reader) recordPropertiesAndStorage(ctx context.Context, schema *catalog
 	}
 	if err := recordStorage(schema, storage); err != nil {
 		return fmt.Errorf("sqlserver: record filegroups and partitioning: %w", err)
+	}
+	if err := r.recordPlacement(ctx, schema); err != nil {
+		return fmt.Errorf("sqlserver: read table and index placement: %w", err)
 	}
 	return nil
 }

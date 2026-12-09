@@ -1204,6 +1204,37 @@
       ],
       "type": "object"
     },
+    "ptah.schema.filegroup": {
+      "additionalProperties": false,
+      "description": "Declares a SQL Server rows filegroup and its data files.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "description": "Data files, separated by commas: a logical name, or name=path with an absolute path on the server. A file without a path is placed beside the database's primary data file as <database>_<name>.ndf.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Filegroup name. PRIMARY belongs to every database and is refused.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:filegroup"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.function": {
       "additionalProperties": false,
       "description": "Declares a database function.",
@@ -1600,6 +1631,10 @@
               "type": "string",
               "x-ptah-bare-boolean": true
             },
+            "on": {
+              "description": "SQL Server data space the rows are stored on: a filegroup, such as `fg_hot`, or a partition scheme with its partition column, such as `ps_orders(id)`. Omitted stores them on the database's default filegroup.",
+              "type": "string"
+            },
             "ops": {
               "description": "PostgreSQL operator class.",
               "type": "string"
@@ -1779,6 +1814,83 @@
         },
         "directive": {
           "const": "ptah:schema:notdescribed"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
+    "ptah.schema.partition_function": {
+      "additionalProperties": false,
+      "description": "Declares a SQL Server partition function.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "description": "Parameter type, such as int or datetime2(7).",
+              "type": "string"
+            },
+            "name": {
+              "description": "Partition function name.",
+              "type": "string"
+            },
+            "range": {
+              "description": "LEFT or RIGHT. LEFT when omitted.",
+              "type": "string"
+            },
+            "values": {
+              "description": "Boundary values as SQL literals, separated by commas, such as 100,200 or '2024-01-01','2025-01-01'.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:partition_function"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
+    "ptah.schema.partition_scheme": {
+      "additionalProperties": false,
+      "description": "Declares a SQL Server partition scheme.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "filegroups": {
+              "description": "Filegroups, separated by commas: one per partition, or one for every partition (ALL TO).",
+              "type": "string"
+            },
+            "function": {
+              "description": "Partition function the scheme maps.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Partition scheme name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filegroups",
+            "function",
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:partition_scheme"
         }
       },
       "required": [
@@ -2701,6 +2813,10 @@
               "description": "Table name.",
               "type": "string"
             },
+            "on": {
+              "description": "SQL Server data space the rows are stored on: a filegroup, such as `fg_hot`, or a partition scheme with its partition column, such as `ps_orders(id)`. Omitted stores them on the database's default filegroup.",
+              "type": "string"
+            },
             "openapi_name": {
               "description": "Name this table carries in the OpenAPI export only, overriding api_name there.",
               "type": "string"
@@ -3209,7 +3325,16 @@
       "$ref": "#/$defs/ptah.schema.extendedproperty"
     },
     {
+      "$ref": "#/$defs/ptah.schema.filegroup"
+    },
+    {
       "$ref": "#/$defs/ptah.schema.hypertable"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.partition_function"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.partition_scheme"
     },
     {
       "$ref": "#/$defs/ptah.schema.range"

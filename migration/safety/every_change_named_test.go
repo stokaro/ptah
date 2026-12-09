@@ -26,6 +26,7 @@ var notChanges = map[string]string{
 	"UnmanagedOwnerPrivileges":     "owner privileges the desired state does not manage, a diagnostic a report names beside its result",
 	"UnmanagedRoleMemberships":     "memberships whose member states no member_of, a diagnostic a report names beside its result",
 	"UnmanagedDenies":              "SQL Server DENY rows the plan keeps, a diagnostic a report names beside its result",
+	"UnmanagedFeatures":            "owned objects of a kind the schema declares none of, a diagnostic a report names beside its result",
 	"GrantsDeniesTake":             "a planner input off the wire: the declared column grants a DENY in denies_added takes, which the plan grants again",
 	"GrantsReplaced":               "a reversal input off the wire: the grants a DENY in denies_added takes the place of, which a rollback grants again",
 	"DeniesReplaced":               "a reversal input off the wire: the DENY rows a statement of the plan takes the place of, which a rollback denies again",

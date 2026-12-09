@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 )
@@ -178,6 +179,8 @@ func corpus() []Fixture {
 		{Name: "oratype-types", Schema: ownedOracleTypeFixture()},
 		{Name: "extended-property", Schema: extendedPropertyFixture()},
 		{Name: "storage", Schema: storageFixture()},
+		{Name: "table-mssql-placement", Schema: tablePlacementFixture()},
+		{Name: "index-mssql-placement", Schema: indexPlacementFixture()},
 		{Name: "role", Schema: roleFixture()},
 		{Name: "role-settings", Schema: roleSettingsFixture()},
 		{Name: "role-cockroachdb", Schema: cockroachRoleFixture()},
@@ -1576,6 +1579,27 @@ func storageFixture() schemamodel.Database {
 		mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: "ps", Function: "pf", Filegroups: []string{"fg"}}),
 	))
 	db.FeatureCoverage = must.Must(mssqlstorage.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// tablePlacementFixture isolates the filegroup a SQL Server table is stored
+// on.
+func tablePlacementFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(mssqlplacement.Declared(mssqlplacement.Placement{DataSpace: "fg"}))})
+	db.FeatureCoverage = must.Must(mssqlplacement.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// indexPlacementFixture isolates the partition scheme and column a SQL
+// Server index is spread over.
+func indexPlacementFixture() schemamodel.Database {
+	db := indexedTable()
+	db.Indexes = []schemamodel.Index{{
+		StructName: "T", Name: "idx_t_s", TableName: "t", Fields: []string{"s"},
+		Facets: must.Must(mssqlplacement.Declared(mssqlplacement.Placement{DataSpace: "ps", Column: "s"})),
+	}}
+	db.FeatureCoverage = must.Must(mssqlplacement.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db
 }
 

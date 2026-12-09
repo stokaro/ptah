@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
+	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
 	mysqlrules "ptah.run/internal/mysqlroutine"
@@ -123,7 +124,7 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 	}
 	providers = append(providers,
 		pgdefaultprivilegeprovider.Provider(), timescaleProvider(), postgresRoutineProvider(), postgresRoleProvider(), postgresTableProvider(),
-		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), synonymProvider(),
+		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(),
 	)
 	return assembleSchemaServices(providers, additional)

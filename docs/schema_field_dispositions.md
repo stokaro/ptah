@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-542 fields are reachable from the desired schema, and each one carries
+545 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 437 | reaches rendered SQL on at least one target |
+| `ddl` | 440 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -329,6 +329,9 @@ migration nobody asked for.
 | `crdbschema.Policy.RowStatsPollInterval` | `ddl` | — |
 | `crdbschema.Policy.SelectBatchSize` | `ddl` | — |
 | `crdbschema.Policy.SelectRateLimit` | `ddl` | — |
+| `mssqlplacement.Desired.Placement` | `ddl` | — |
+| `mssqlplacement.Placement.Column` | `ddl` | — |
+| `mssqlplacement.Placement.DataSpace` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.Comment` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.Property` | `ddl` | — |
 | `mssqlproperty.DesiredProperty.StructName` | `source` | the Go struct the declaration was read from; the property's address and name are its identity |
