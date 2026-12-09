@@ -876,6 +876,9 @@ func diffResolvedStates(
 	// scoped one, so an object the selection left out is not named.
 	unmodelednote.Report(ctx, opts.Diagnostics, "--from", fromSide.database)
 	unmodelednote.Report(ctx, opts.Diagnostics, "--to", toSide.database)
+	// A feature object --from holds that --to does not manage gets no
+	// statement either, and is named for the same reason.
+	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
 	// Apply the planned-change half of target validation to offline comparisons
 	// as well. A table both sides name and describe
 	// differently is rebuilt by the SQLite planner, which destroys a module's

@@ -2211,30 +2211,51 @@ CREATE WORKLOAD reports IN analytics SETTINGS max_io_requests = 10 FOR disk_io;
 ### What a declaration manages
 
 A workload entity changes scheduling for every database on the server, so a
-run takes authority over an entity only where the declaration claims it:
+run manages an entity only where the declaration states it by name. The
+hierarchy gives a declaration no authority over a workload it does not state:
 
 - Each declared entity is created, or changed in place with
   `CREATE OR REPLACE` where it differs from the server.
-- A workload the declaration does not state is dropped only when it is below
-  a declared workload and no declared entity names it. Declaring a workload
-  claims the hierarchy below it, so taking a child out of the declaration
-  drops the child, and its own children before it.
-- Every other entity is unmanaged and kept as it is: every resource the
-  declaration does not state, and every workload outside a declared
-  hierarchy.
+- Every entity the declaration does not state is unmanaged and kept as it is,
+  whatever its parent: a workload below a declared root, a workload below a
+  declared non-root workload, a workload taken out of the declaration, and
+  every resource the declaration does not state.
 
-A declaration that states no entity changes none, whatever the server holds,
-so a run that manages one database never gains authority over the server's
-scheduling. On ClickHouse 24.11 to 25.x the server holds one root workload, so
-declaring that root claims every workload on the server. The plan does not
-list the unmanaged entities it keeps; `ptah schema inspect` shows every entity
-the server holds.
+A plan never drops a workload entity. Each unmanaged entity is reported on
+standard error by `ptah schema apply`, `ptah schema diff` and
+`ptah migrations generate`, and a plan that changes nothing else still reports
+the schema synced:
+
+```text title="stderr"
+UNMANAGED: ClickHouse workload reports: the schema does not declare it, so nothing is planned for it; DROP WORKLOAD in a migration removes it
+```
+
+The rule is the same on every release line. On ClickHouse 24.11 to 25.x the
+server holds one root workload, and declaring it manages that root alone, not
+the workloads below it. A declaration that states no entity changes none, so a
+run that manages one database never gains authority over the server's
+scheduling. An entity the read cannot describe is kept and not reported.
 
 The references between entities order the statements. A parent workload and
 the resources a workload's settings name are created or replaced before the
-workload. A workload is dropped after its children, and after every workload
-that stops naming it. The server refuses a statement that breaks this order,
-and refuses a drop while another entity names the entity.
+workload. The server refuses a statement that breaks this order.
+
+### Dropping an entity
+
+A `DROP WORKLOAD` or `DROP RESOURCE` written in a versioned migration runs.
+The server refuses to drop an entity another one names, measured on 24.11,
+25.8 and 26.11: a workload that has children, and a resource a workload's
+settings name. ClickHouse runs DDL outside a transaction, so that refusal would
+leave the statements before it applied. `ptah migrations up` and
+`ptah migrations down` therefore read the server's entities before the first
+statement of the run and refuse a run that would drop such an entity, naming
+the entity and every workload in the way. A run that drops the descendants
+first, in the same migration or an earlier one of the run, passes:
+
+```sql title="migrations/20240101000002_reports.up.sql"
+DROP WORKLOAD reports;
+DROP WORKLOAD analytics;
+```
 
 ### Supported forms
 
@@ -2272,8 +2293,9 @@ resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and 
 and 26.11 adds memory resources. Lines before 26.x refuse a second root
 workload.
 
-The plan runs `CREATE WORKLOAD`, `CREATE RESOURCE`, `DROP WORKLOAD` and
-`DROP RESOURCE`, each a global privilege of its own outside the `DROP` group.
+The plan runs `CREATE WORKLOAD` and `CREATE RESOURCE`, and a migration may run
+`DROP WORKLOAD` and `DROP RESOURCE`, each a global privilege of its own outside
+the `DROP` group.
 The read queries `system.resources` and `system.workloads`; an
 account refused them leaves the entities not inspected, and nothing is planned
 for them. A selector `*[type=workload_entity]` leaves every entity out of a run
@@ -2296,7 +2318,7 @@ server's scheduling. Planning reads a declaration without replaying it.
   belong to the server and not to the database. A command that builds the
   desired schema by reading a dev database back takes those entities as
   declared. If the dev server holds entities the target lacks, the plan creates
-  them on the target and claims their hierarchies. Replay refuses entities, so
+  them on the target. Replay refuses entities, so
   the dev server holds only those created on it by hand. Use a dev server that
   holds none, or leave the kind out with `--exclude '*[type=workload_entity]'`.
 

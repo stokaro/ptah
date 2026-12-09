@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/fsnapshot"
@@ -517,8 +518,9 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 // compareForPlan compares desired with the database a migration is planned
 // against, under the options' diff policy, with the secret rotations the
 // caller asked for, which no comparison finds by itself. It reports what the
-// comparison withheld and the schemas whose tables the plan removes only
-// because the read reached them.
+// comparison withheld, the schemas whose tables the plan removes only
+// because the read reached them, and the feature objects the database holds
+// that the desired state does not manage.
 func compareForPlan(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -549,6 +551,7 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
+	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	return diff, undecided, nil
 }
 

@@ -10,6 +10,7 @@ package chworkload
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -75,6 +76,88 @@ func Parse(text string) (Statement, error) {
 		return Statement{}, p.fail("unexpected text after the statement")
 	}
 	return statement, nil
+}
+
+// Change is what one migration statement does to a workload entity: it
+// creates or replaces the entity, or drops it.
+type Change struct {
+	// Noun is the entity's form, RESOURCE or WORKLOAD.
+	Noun string
+	// Name is the entity the statement creates, replaces or drops.
+	Name string
+	// Drop reports DROP RESOURCE or DROP WORKLOAD.
+	Drop bool
+	// IfNotExists reports a CREATE that leaves an existing entity as it is.
+	IfNotExists bool
+	// References are the names a created or replaced workload names, its
+	// parent and the resources its settings name, sorted and each once. A
+	// resource names none.
+	References []string
+}
+
+// ReadChange reads one statement of a migration that creates, replaces or
+// drops a workload entity, in the forms the server accepts there:
+//
+//	CREATE [OR REPLACE] RESOURCE|WORKLOAD [IF NOT EXISTS] name [ON CLUSTER c] ...
+//	DROP RESOURCE|WORKLOAD [IF EXISTS] name [ON CLUSTER c]
+//
+// Unlike [Parse], it reads the resource's definition only as far as its name,
+// since a resource names no other entity. ok is false for every other
+// statement and for one it cannot read, such as a workload whose settings are
+// not in the grammar [Parse] reads.
+func ReadChange(text string) (Change, bool) {
+	p := &parser{tokens: tokenize(text)}
+	if slices.ContainsFunc(p.tokens, func(t token) bool { return t.kind == tokenInvalid }) {
+		return Change{}, false
+	}
+	var change Change
+	switch {
+	case p.keyword("DROP"):
+		change.Drop = true
+	case p.keyword("CREATE"):
+		if p.keyword("OR") && !p.keyword("REPLACE") {
+			return Change{}, false
+		}
+	default:
+		return Change{}, false
+	}
+	switch {
+	case p.keyword("RESOURCE"):
+		change.Noun = "RESOURCE"
+	case p.keyword("WORKLOAD"):
+		change.Noun = "WORKLOAD"
+	default:
+		return Change{}, false
+	}
+	if p.keyword("IF") {
+		if !change.Drop && !p.keyword("NOT") || !p.keyword("EXISTS") {
+			return Change{}, false
+		}
+		change.IfNotExists = !change.Drop
+	}
+	name, err := p.name()
+	if err != nil {
+		return Change{}, false
+	}
+	change.Name = name
+	if p.keyword("ON") {
+		if !p.keyword("CLUSTER") {
+			return Change{}, false
+		}
+		if _, err := p.name(); err != nil {
+			return Change{}, false
+		}
+	}
+	if change.Drop || change.Noun == "RESOURCE" {
+		return change, true
+	}
+	workload, err := p.workloadBody()
+	p.punct(";")
+	if err != nil || !p.done() {
+		return Change{}, false
+	}
+	change.References = chschema.WorkloadEntity{Workload: workload}.References()
+	return change, true
 }
 
 func (p *parser) header() (string, error) {
@@ -154,17 +237,28 @@ func (p *parser) workload() (Statement, error) {
 	if err != nil {
 		return Statement{}, err
 	}
+	workload, err := p.workloadBody()
+	if err != nil {
+		return Statement{}, err
+	}
+	return Statement{Name: name, Entity: chschema.WorkloadEntity{Workload: workload}}, nil
+}
+
+// workloadBody reads what follows a workload's name: its parent and its
+// settings.
+func (p *parser) workloadBody() (*chschema.Workload, error) {
 	workload := &chschema.Workload{}
+	var err error
 	if p.keyword("IN") {
 		if workload.Parent, err = p.name(); err != nil {
-			return Statement{}, err
+			return nil, err
 		}
 	}
 	if p.keyword("SETTINGS") {
 		for {
 			setting, err := p.setting()
 			if err != nil {
-				return Statement{}, err
+				return nil, err
 			}
 			workload.Settings = append(workload.Settings, setting)
 			if !p.punct(",") {
@@ -172,7 +266,7 @@ func (p *parser) workload() (Statement, error) {
 			}
 		}
 	}
-	return Statement{Name: name, Entity: chschema.WorkloadEntity{Workload: workload}}, nil
+	return workload, nil
 }
 
 func (p *parser) setting() (chschema.WorkloadSetting, error) {

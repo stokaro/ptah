@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
@@ -18,20 +19,21 @@ import (
 // database access.
 //
 // An entity belongs to the server and schedules every database on it, so a
-// comparison takes authority over an entity only where the declaration
-// claims it:
+// comparison manages an entity only where the declaration states it by name.
+// A workload's place in a hierarchy gives the declaration no authority over
+// it:
 //
 //   - a declared entity is created, or replaced in place where it differs;
-//   - an entity the declaration does not state is dropped only when it is a
-//     workload below a declared workload, a child the declaration took out
-//     of a hierarchy it states;
-//   - every other entity the server holds, every resource and every workload
-//     outside a declared hierarchy, is unmanaged and kept as it is.
+//   - every entity the server holds that the declaration does not state, a
+//     workload below a declared workload included, is unmanaged: it is kept
+//     as it is and reported in [schemaext.ObjectComparisonResult.Unmanaged].
 //
-// A declaration that states no entity therefore changes none, whatever the
-// server holds. An entity the read could not describe, such as a CPU
-// resource, is kept too, and a declaration of an entity whose state the read
-// did not establish is undecided rather than planned.
+// A comparison therefore never drops an entity; a migration removes one with
+// DROP WORKLOAD or DROP RESOURCE. A declaration that states no entity changes
+// none, whatever the server holds. An entity the read could not describe,
+// such as a CPU resource, is kept and not reported, since the read holds no
+// object for it, and a declaration of an entity whose state the read did not
+// establish is undecided rather than planned.
 //
 // A server that cannot hold workload entities at all, which the read records
 // as the whole kind being unrepresentable, refuses every declared entity by
@@ -46,9 +48,9 @@ type workloadEntityState struct {
 }
 
 // CompareObjects returns one change for each declared entity that differs from
-// the server, and one drop for each workload the declaration took out of a
-// hierarchy it states. It counts the entities it compares: the declared ones
-// and the drops. An entity it keeps or leaves undecided is counted on neither
+// the server, and one unmanaged report for each entity the server holds and
+// the declaration does not state. It counts the declared entities it
+// compares. An entity it keeps or leaves undecided is counted on neither
 // side. Inputs remain unchanged.
 func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
 	if ctx == nil {
@@ -69,41 +71,23 @@ func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemae
 	}
 	result := schemaext.ObjectComparisonResult{Complete: true, Desired: schemaext.ObjectState{Objects: request.Desired.Objects, Coverage: request.Desired.Coverage},
 		Counts: []schemaext.ObjectCount{{Kind: chdiff.WorkloadEntityKind}}}
-	claimed := claimedWorkloads(states)
-	referenced := make(map[string]bool)
-	for _, state := range states {
-		if state.desired != nil {
-			for _, name := range state.desired.References() {
-				referenced[name] = true
-			}
-		}
-	}
-	held := func(name string) bool { return claimed(name) && !referenced[name] }
 	for _, state := range states {
 		if err := ctx.Err(); err != nil {
 			return schemaext.ObjectComparisonResult{}, err
 		}
-		if err := compareWorkloadEntity(request, state, held, &result); err != nil {
+		if err := compareWorkloadEntity(request, state, &result); err != nil {
 			return schemaext.ObjectComparisonResult{}, err
 		}
 	}
 	return result, nil
 }
 
-// compareWorkloadEntity compares one name. dropped reports whether an
-// undeclared workload is one the declaration took out of a hierarchy it
-// states and no declared entity still names. It refuses a declared entity on
-// a server that cannot hold one.
-func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state workloadEntityState, dropped func(string) bool,
-	result *schemaext.ObjectComparisonResult,
-) error {
+// compareWorkloadEntity compares one name. It refuses a declared entity on a
+// server that cannot hold one.
+func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state workloadEntityState, result *schemaext.ObjectComparisonResult) error {
 	switch {
 	case state.desired == nil:
-		if state.current.Workload == nil || !dropped(state.currentRef.Name.Source) {
-			return nil
-		}
-		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: state.currentRef, Value: &chdiff.WorkloadEntity{Before: state.current.Copy()}})
-		result.Counts[0].Removed++
+		result.Unmanaged = append(result.Unmanaged, unmanagedWorkloadEntity(state.currentRef, state.current))
 	case state.current == nil:
 		knowledge := request.Current.Coverage.Lookup(chschema.WorkloadEntityKind, state.desiredRef)
 		_, subjectLevel := request.Current.Coverage.SubjectKnowledge(chschema.WorkloadEntityKind, state.desiredRef)
@@ -134,31 +118,13 @@ func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state work
 	return nil
 }
 
-// claimedWorkloads reports whether a workload the server holds lies below a
-// declared workload: some workload on its chain of parents, as the server
-// holds them, is declared. The chain is followed at most once through each
-// name, so a malformed read cannot loop.
-func claimedWorkloads(states []workloadEntityState) func(string) bool {
-	parents := make(map[string]string, len(states))
-	declared := make(map[string]bool, len(states))
-	for _, state := range states {
-		if state.current != nil && state.current.Workload != nil {
-			parents[state.currentRef.Name.Source] = state.current.Workload.Parent
-		}
-		if state.desired != nil && state.desired.Workload != nil {
-			declared[state.desiredRef.Name.Source] = true
-		}
-	}
-	return func(name string) bool {
-		seen := map[string]bool{name: true}
-		for parent := parents[name]; parent != "" && !seen[parent]; parent = parents[parent] {
-			if declared[parent] {
-				return true
-			}
-			seen[parent] = true
-		}
-		return false
-	}
+// unmanagedWorkloadEntity reports an entity the server holds and the
+// declaration does not state. Whatever its parent, declared or not, the plan
+// keeps it, and the reason says how to remove it.
+func unmanagedWorkloadEntity(ref objectidentity.ID, entity *chschema.ObservedWorkloadEntity) schemaext.UnmanagedObject {
+	noun := entity.Noun()
+	return schemaext.UnmanagedObject{Subject: ref, Label: "ClickHouse " + strings.ToLower(noun),
+		Reason: "the schema does not declare it, so nothing is planned for it; DROP " + noun + " in a migration removes it"}
 }
 
 // workloadEntityStates pairs the declared and the current entities by name, in

@@ -135,3 +135,70 @@ func TestDrop(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(chworkload.Drop("WORKLOAD", "w-1"), qt.Equals, "DROP WORKLOAD `w-1`")
 }
+
+func TestReadChange_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want chworkload.Change
+	}{
+		{name: "drop workload", text: "DROP WORKLOAD team;", want: chworkload.Change{Noun: "WORKLOAD", Name: "team", Drop: true}},
+		{
+			name: "conditional drop on a cluster", text: "drop resource if exists `io disk` on cluster main",
+			want: chworkload.Change{Noun: "RESOURCE", Name: "io disk", Drop: true},
+		},
+		{
+			name: "create workload", text: "-- note\nCREATE WORKLOAD leaf IN team SETTINGS max_io_requests = 5 FOR io, weight = 2 FOR io",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "leaf", References: []string{"io", "team"}},
+		},
+		{
+			name: "replace workload", text: "CREATE OR REPLACE WORKLOAD leaf IN other;",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "leaf", References: []string{"other"}},
+		},
+		{
+			name: "conditional root on a cluster", text: "CREATE WORKLOAD IF NOT EXISTS all ON CLUSTER main",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "all", IfNotExists: true},
+		},
+		{
+			name: "resource of a form the model does not hold", text: "CREATE RESOURCE cpu (MASTER THREAD, WORKER THREAD)",
+			want: chworkload.Change{Noun: "RESOURCE", Name: "cpu"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := chworkload.ReadChange(test.text)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+func TestReadChange_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+	}{
+		{name: "another statement", text: "DROP TABLE team"},
+		{name: "a table named like a workload", text: "CREATE TABLE workload (id UInt64) ENGINE = Memory"},
+		{name: "or without replace", text: "CREATE OR WORKLOAD team"},
+		{name: "if without exists", text: "DROP WORKLOAD IF team"},
+		{name: "if not on a drop", text: "DROP WORKLOAD IF NOT EXISTS team"},
+		{name: "no name", text: "DROP WORKLOAD"},
+		{name: "on without cluster", text: "DROP WORKLOAD team ON main"},
+		{name: "workload body out of grammar", text: "CREATE WORKLOAD team SETTINGS weight = now()"},
+		{name: "unterminated comment", text: "DROP WORKLOAD team /* left open"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := chworkload.ReadChange(test.text)
+
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(got, qt.DeepEquals, chworkload.Change{})
+		})
+	}
+}

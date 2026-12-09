@@ -75,10 +75,30 @@ func summarize(changes []schemaext.ChangeRecord) []changeSummary {
 	return summaries
 }
 
+// notes is the line a report writes for each unmanaged entity, in order.
+func notes(unmanaged []schemaext.UnmanagedObject) []string {
+	lines := make([]string, len(unmanaged))
+	for i, object := range unmanaged {
+		lines[i] = object.Note()
+	}
+	return lines
+}
+
+// unmanagedWorkload is the report line for an undeclared workload.
+func unmanagedWorkload(name string) string {
+	return "ClickHouse workload " + name + ": the schema does not declare it, so nothing is planned for it; DROP WORKLOAD in a migration removes it"
+}
+
+// unmanagedResource is the report line for an undeclared resource.
+func unmanagedResource(name string) string {
+	return "ClickHouse resource " + name + ": the schema does not declare it, so nothing is planned for it; DROP RESOURCE in a migration removes it"
+}
+
 // TestWorkloadEntityService_HappyPath covers the authority a declaration
-// takes: it creates and replaces what it declares, drops a workload it took
-// out of a hierarchy it states, and keeps every other entity the server
-// holds, an unread one included.
+// takes: it creates and replaces what it declares and keeps every other
+// entity the server holds, reporting each one it read as unmanaged, a
+// workload below a declared workload included. An entity the read could not
+// describe is kept and not reported.
 func TestWorkloadEntityService_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	desired := desiredEntities(c, map[string]chschema.WorkloadEntity{
@@ -106,18 +126,68 @@ func TestWorkloadEntityService_HappyPath(t *testing.T) {
 	c.Assert(result.Complete, qt.IsTrue)
 	c.Assert(result.Undecided, qt.HasLen, 0)
 	c.Assert(summarize(result.Changes), qt.DeepEquals, []changeSummary{
-		{Name: "gone", Before: "WORKLOAD", After: "none"},
-		{Name: "gone_child", Before: "WORKLOAD", After: "none"},
 		{Name: "io", Before: "RESOURCE", After: "RESOURCE"},
 		{Name: "leaf", Before: "none", After: "WORKLOAD"},
 		{Name: "named", Before: "none", After: "WORKLOAD"},
 		{Name: "team", Before: "WORKLOAD", After: "WORKLOAD"},
 	})
-	c.Assert(result.Counts, qt.DeepEquals, []schemaext.ObjectCount{{Kind: chdiff.WorkloadEntityKind, Matched: 3, Added: 2, Removed: 2}})
+	c.Assert(notes(result.Unmanaged), qt.DeepEquals, []string{
+		unmanagedWorkload("all"), unmanagedWorkload("gone"), unmanagedWorkload("gone_child"),
+		unmanagedWorkload("kept_below_team"), unmanagedWorkload("other"), unmanagedResource("other_io"),
+	})
+	c.Assert(result.Counts, qt.DeepEquals, []schemaext.ObjectCount{{Kind: chdiff.WorkloadEntityKind, Matched: 3, Added: 2}})
+}
+
+// TestWorkloadEntityService_HierarchyClaimsNothing holds an undeclared
+// workload below a declared one. The hierarchy gives the declaration no
+// authority over it: whatever its parent, it is kept, reported as unmanaged
+// and never dropped, and so are its own children. On 24.11 to 25.x a server
+// holds one root, so a declaration that states the root and a child of it
+// is the first row.
+func TestWorkloadEntityService_HierarchyClaimsNothing(t *testing.T) {
+	tests := []struct {
+		name             string
+		desired, current map[string]chschema.WorkloadEntity
+		unmanaged        []string
+	}{
+		{
+			name:      "undeclared child of a declared root",
+			desired:   map[string]chschema.WorkloadEntity{"root": workload(""), "team": workload("root")},
+			current:   map[string]chschema.WorkloadEntity{"root": workload(""), "team": workload("root"), "stray": workload("root")},
+			unmanaged: []string{unmanagedWorkload("stray")},
+		},
+		{
+			name:    "undeclared child of a declared non-root workload",
+			desired: map[string]chschema.WorkloadEntity{"root": workload(""), "team": workload("root")},
+			current: map[string]chschema.WorkloadEntity{
+				"root": workload(""), "team": workload("root"), "stray": workload("team"), "stray_child": workload("stray"),
+			},
+			unmanaged: []string{unmanagedWorkload("stray"), unmanagedWorkload("stray_child")},
+		},
+		{
+			name:    "declared parent taken out of the declaration with an undeclared child",
+			desired: map[string]chschema.WorkloadEntity{"root": workload("")},
+			current: map[string]chschema.WorkloadEntity{
+				"root": workload(""), "team": workload("root"), "member": workload("team"),
+			},
+			unmanaged: []string{unmanagedWorkload("member"), unmanagedWorkload("team")},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result := compareWorkloads(c, desiredEntities(c, test.desired), currentEntities(c, test.current))
+
+			c.Assert(result.Changes, qt.HasLen, 0)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+			c.Assert(notes(result.Unmanaged), qt.DeepEquals, test.unmanaged)
+		})
+	}
 }
 
 // TestWorkloadEntityService_DeclaresNothing shows that a declaration stating
-// no entity changes none, whatever the server holds.
+// no entity changes none, whatever the server holds, and reports each one.
 func TestWorkloadEntityService_DeclaresNothing(t *testing.T) {
 	c := qt.New(t)
 	current := currentEntities(c, map[string]chschema.WorkloadEntity{
@@ -128,6 +198,7 @@ func TestWorkloadEntityService_DeclaresNothing(t *testing.T) {
 
 	c.Assert(result.Changes, qt.HasLen, 0)
 	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(notes(result.Unmanaged), qt.DeepEquals, []string{unmanagedWorkload("all"), unmanagedWorkload("child"), unmanagedResource("io")})
 }
 
 func TestWorkloadEntityService_FailurePath(t *testing.T) {
