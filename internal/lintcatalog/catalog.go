@@ -257,9 +257,9 @@ var migrationRuleMeta = map[string]ruleMeta{
 		// COORDINATION NODE, and on SQL Server on DROP PARTITION FUNCTION,
 		// DROP PARTITION SCHEME and ALTER DATABASE ... REMOVE FILE or REMOVE
 		// FILEGROUP, so the rule is ours even though it covers the Atlas one.
-		Summary: "dropping a schema, type, extension, function, procedure, trigger, role or policy, a SQL Server partition function, " +
-			"partition scheme, file or filegroup, or a YDB object the YDB table " +
-			"below names, removes behavior or data; an IF EXISTS drop of a type or a trigger the dev database shows absent is not reported",
+		Summary: "dropping a schema, type, extension, routine, trigger, role, policy, SQL Server storage object " +
+			"or listed YDB object removes behavior or data; " +
+			"an IF EXISTS drop of a type or trigger the dev database shows absent is not reported",
 		YDB: YDBApplies,
 		YDBNote: "Drops YDB users, groups, topics, transfers, replication replica tables with CASCADE, " +
 			"coordination nodes and streaming queries. Topic positions, streaming checkpoints and " +
