@@ -48,6 +48,10 @@ const (
 // which may be only the one the renderer writes, because no other engine of a
 // view is modeled; and a TO clause, the table the view sends its rows to.
 //
+// It reads CREATE RESOURCE and CREATE WORKLOAD as the declaration of a
+// workload entity, which belongs to the server rather than to the database;
+// see [chschema.WorkloadEntityKind].
+//
 // It also reads CREATE, ALTER, and DROP ROW POLICY. ALTER amends an earlier
 // declaration without filling omitted clauses. DROP stays migration syntax.
 // Policy syntax belongs only to an explicitly selected ClickHouse target.
@@ -60,8 +64,10 @@ func SQL() sqlext.Extension {
 		Owner:   chschema.Owner,
 		Targets: []string{platform.ClickHouse},
 		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind, chschema.ColumnKind},
-		Kinds:   []schemaext.Kind{chschema.RowPolicyKind},
+		Kinds:   []schemaext.Kind{chschema.RowPolicyKind, chschema.WorkloadEntityKind},
 		Patterns: []sqlext.Pattern{
+			{Name: sqlCreateResource, Site: sqlext.Statement, Words: []string{"CREATE", "RESOURCE"}, Targeted: true},
+			{Name: sqlCreateWorkload, Site: sqlext.Statement, Words: []string{"CREATE", "WORKLOAD"}, Targeted: true},
 			{Name: sqlCreateRowPolicy, Site: sqlext.Statement, Words: []string{"CREATE", "ROW", "POLICY"}, Targeted: true},
 			{Name: sqlAlterRowPolicy, Site: sqlext.Statement, Words: []string{"ALTER", "ROW", "POLICY"}, Targeted: true},
 			{Name: sqlDropRowPolicy, Site: sqlext.Statement, Words: []string{"DROP", "ROW", "POLICY"}, Targeted: true},
@@ -131,6 +137,8 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 			err = columns.read(request.Target, i, claim)
 		case claim.Pattern == sqlCreateRowPolicy, claim.Pattern == sqlAlterRowPolicy, claim.Pattern == sqlDropRowPolicy:
 			value, err = readRowPolicy(claim, known)
+		case claim.Pattern == sqlCreateResource, claim.Pattern == sqlCreateWorkload:
+			value, err = readWorkloadEntity(claim)
 		default:
 			value, err = readClaim(request.Target, claim)
 		}
