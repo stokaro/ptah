@@ -15,7 +15,9 @@ import (
 // replaySession is a dev session that reads statements as the guard does. On
 // a MySQL or MariaDB server it runs as 'replay'@'%', an account no statement
 // below names, holding no role; on SQL Server it is in the database ptah_dev
-// and reaches every database a statement names. It answers each query a
+// and reaches every database a statement names; on ClickHouse its database is
+// an Atomic one, on a server whose default replica path names the table's
+// UUID. It answers each query a
 // session guard asks, which it tells apart by a word only that query holds.
 type replaySession struct{}
 
@@ -27,8 +29,12 @@ func (replaySession) QueryRowContext(_ context.Context, query string, _ ...any) 
 // replaySessionMarkers tell the session guards' queries apart: the setting
 // only the PostgreSQL family reads, the SQL Server guard's read of its
 // database, and its question whether a name is a database the session
-// reaches. A query holding none of them is the MySQL or MariaDB guard's.
-var replaySessionMarkers = []string{"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS"}
+// reaches, then the ClickHouse guard's read of its database's engine and of
+// the server's default replica path. A query holding none of them is the
+// MySQL or MariaDB guard's.
+var replaySessionMarkers = []string{
+	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
+}
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
 // index of their marker: a MySQL or MariaDB guard reads the client character
@@ -47,6 +53,8 @@ var replaySessionAnswers = map[int]dataext.Row{
 	},
 	1: replaySessionRow{"ptah_dev"},
 	2: reachedDatabaseRow{},
+	3: replaySessionRow{"Atomic"},
+	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
 }
 
 type replaySessionRow []string

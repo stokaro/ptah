@@ -2,11 +2,16 @@
 // refuses a statement whose effects cannot be confined to the dev database,
 // such as ON CLUSTER, a table engine or a dictionary source that reaches
 // outside it, or a write to another database, and on a run that trusts its SQL
-// lifts the refusals whose only reason is confinement. internal/devclean asks
-// it through the internal/devclean/replay contract.
+// lifts the refusals whose only reason is confinement. A table of a
+// Replicated MergeTree engine is accepted where the session proves its Keeper
+// replica path new, and on an Atomic database the guard gives it the fresh
+// UUID that path is derived from. internal/devclean asks it through the
+// internal/devclean/replay contract.
 package clickhousereplay
 
 import (
+	"context"
+
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/dialectlexer"
@@ -18,6 +23,9 @@ func Services() []replay.Service {
 	return []replay.Service{{Dialect: platform.ClickHouse, Guard: guard{}}}
 }
 
+// guard is the guard before a session is read. It refuses every table of a
+// Replicated MergeTree engine, since nothing it knows proves a replica path
+// new.
 type guard struct{}
 
 // Validate refuses a statement whose effects cannot be confined to the dev
@@ -25,7 +33,36 @@ type guard struct{}
 // SQL lifts the refusals whose only reason is confinement, see
 // [validateClickHouseReplayStatement].
 func (guard) Validate(stmt string, scope replay.Scope) error {
-	return validateClickHouseReplayStatement(replay.Tokens(stmt, lexerOptions()), scope)
+	return validateClickHouseReplayStatement(replay.Tokens(stmt, lexerOptions()), scope, keeperPlacement{})
+}
+
+// ValidateSession reads where session places a table of a bare Replicated
+// MergeTree engine, and returns the guard that reads the run's statements
+// with that placement. It refuses no session: a value it cannot read leaves
+// that engine refused, with the reason.
+func (guard) ValidateSession(ctx context.Context, session replay.Session, _ replay.Scope) (replay.Guard, error) {
+	return sessionGuard{placement: readKeeperPlacement(ctx, session)}, nil
+}
+
+// sessionGuard is the guard for the statements of a run on the session whose
+// placement it holds.
+type sessionGuard struct {
+	placement keeperPlacement
+}
+
+// Validate is [guard.Validate] with the session's placement, which decides a
+// table of a Replicated MergeTree engine.
+func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
+	return validateClickHouseReplayStatement(replay.Tokens(stmt, lexerOptions()), scope, g.placement)
+}
+
+// Rewrite gives a statement that creates a table of a Replicated MergeTree
+// engine on an Atomic database a fresh table UUID, which the server needs to
+// expand {uuid} in the replica path and which makes the path new. It leaves
+// every other statement as written, and a statement that names a UUID too,
+// so a rewritten statement is not rewritten again.
+func (g sessionGuard) Rewrite(stmt string, _ replay.Scope) string {
+	return rewriteReplicatedTable(stmt, g.placement)
 }
 
 // lexerOptions reads backslash escapes in string literals, and the comment

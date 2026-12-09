@@ -157,6 +157,50 @@ type StatementValidator interface {
 	ValidateStatement(stmt string) error
 }
 
+// StatementRewriter is a [StatementValidator] whose acceptance of a statement
+// holds only for the statement it rewrites, which a run sends in place of the
+// one it validated.
+//
+// It exists for the replay of a history on a disposable database, where a
+// statement runs confined to that database only with something added to it:
+// on ClickHouse, a table of a Replicated MergeTree engine on an Atomic
+// database gets a fresh UUID, which its replica path is derived from. A run
+// that installed such a validator, with [Migrator.WithStatementValidator] or
+// the [WithStatementValidator] provider option, asks RewriteStatement for
+// every SQL statement it executes, the revision table's included, and sends
+// the answer. The text a run records and reports, and every checksum, stay the
+// migration's own.
+type StatementRewriter interface {
+	StatementValidator
+	// RewriteStatement returns the statement to send for stmt, or stmt itself.
+	// A statement it returns rewritten is one it leaves as it is when asked
+	// again.
+	RewriteStatement(stmt string) string
+}
+
+type statementRewriterKey struct{}
+
+// withStatementRewriter returns ctx carrying validator, when validator is a
+// [StatementRewriter], for [executeSQLOn] to ask; ctx otherwise, with the
+// rewriter it already carries, if any.
+func withStatementRewriter(ctx context.Context, validator StatementValidator) context.Context {
+	rewriter, ok := validator.(StatementRewriter)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, statementRewriterKey{}, rewriter)
+}
+
+// rewrittenStatement is the statement a run sends for sql: the rewrite of the
+// [StatementRewriter] ctx carries, or sql itself.
+func rewrittenStatement(ctx context.Context, sql string) string {
+	rewriter, ok := ctx.Value(statementRewriterKey{}).(StatementRewriter)
+	if !ok {
+		return sql
+	}
+	return rewriter.RewriteStatement(sql)
+}
+
 // TransactionBoundaryValidator is a [StatementValidator] that can also read a
 // whole migration file for the transaction the file opens and closes itself.
 //
@@ -1339,6 +1383,7 @@ func executeMigrationFileSQL(
 	if err := preflightTransactionRequirements(conn, filename, sql, statements, mode, hooks.refusalRemedy()); err != nil {
 		return err
 	}
+	ctx = withStatementRewriter(ctx, hooks.validator)
 	for i, stmt := range statements {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
@@ -1613,6 +1658,7 @@ func (e *StatementObservationError) Unwrap() error {
 // migration names runs under the table lock the guard ctx carries, after the
 // check is evaluated again; see [valueLossGuard.run].
 func executeSQLOn(ctx context.Context, conn *dbschema.DatabaseConnection, sql string, args ...any) error {
+	sql = rewrittenStatement(ctx, sql)
 	if guard := valueLossGuardFrom(ctx); guard != nil {
 		if checks := guard.converting(sql); len(checks) > 0 {
 			return guard.run(ctx, conn, checks, func(exec catalog.SchemaExecutor) error {

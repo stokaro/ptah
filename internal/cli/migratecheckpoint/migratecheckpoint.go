@@ -64,6 +64,7 @@ type options struct {
 	editor               string
 	migrationLockTimeout string
 	dataTables           []string
+	migrationsEngine     string
 }
 
 // NewMigrateCheckpointCommand returns the `checkpoint` command.
@@ -112,6 +113,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringArrayVar(&opts.dataTables, dataTableFlag, nil, "Reference table whose rows the checkpoint carries, as table or schema.table (repeatable); the rows are read at the checkpoint's own version")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
 }
 
 func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) error {
@@ -234,6 +236,7 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 		SchemaQualifier:      opts.qualifier,
 		Trust:                dbcli.ShadowReplayTrust(cmd.Context()),
 		Diagnostics:          cmd.ErrOrStderr(),
+		MigrationsEngine:     opts.migrationsEngine,
 	})
 	if err != nil {
 		return err

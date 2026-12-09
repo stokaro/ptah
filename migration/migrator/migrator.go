@@ -1475,15 +1475,49 @@ func (m *Migrator) createMigrationsTable(ctx context.Context) error {
 	if err != nil || !create {
 		return err
 	}
+	createSQL, err := m.metadataTableStatement(m.createMigrationsTableSQL())
+	if err != nil {
+		return err
+	}
 	if schemaSQL := m.migrationsSchemaStatement(); schemaSQL != "" {
 		if _, err := m.conn.ExecContext(ctx, schemaSQL); err != nil {
 			return fmt.Errorf("failed to create migrations schema: %w", err)
 		}
 	}
-	if _, err := m.conn.ExecContext(ctx, m.createMigrationsTableSQL()); err != nil {
+	if _, err := m.conn.ExecContext(ctx, createSQL); err != nil {
 		return m.migrationsTableCreateError(ctx, err)
 	}
 	return nil
+}
+
+// metadataTableStatement returns statement, which creates one of the
+// migrator's tables with the engine [Migrator.WithMigrationsEngine] named, as
+// a run with a statement validator sends it.
+//
+// A run that validates its statements replays a history on a disposable
+// database, and there the named engine is the one part of the statement that
+// can reach past that database: on ClickHouse, a Distributed engine writes the
+// replay's revisions into another table, and a Replicated MergeTree engine
+// with its own Keeper path registers the table as a replica of the target's
+// revision table. So a statement carrying a named engine is validated as a
+// statement of the history is, before anything is created, and a refusal names
+// the setting that chose the engine. The rest of the statement is Ptah's own,
+// and a statement without a named engine is not validated: a dialect's guard
+// may refuse the spelling of a revision table it never had to read. The
+// statement is then rewritten as a [StatementRewriter] validator says.
+func (m *Migrator) metadataTableStatement(statement string) (string, error) {
+	if m.statementValidator == nil {
+		return statement, nil
+	}
+	if m.migrationsEngine != "" {
+		if err := m.statementValidator.ValidateStatement(statement); err != nil {
+			return "", fmt.Errorf("migrations engine %q is refused on this database: %w", m.migrationsEngine, err)
+		}
+	}
+	if rewriter, ok := m.statementValidator.(StatementRewriter); ok {
+		return rewriter.RewriteStatement(statement), nil
+	}
+	return statement, nil
 }
 
 // initializeDryRun records what a real Initialize would find without writing

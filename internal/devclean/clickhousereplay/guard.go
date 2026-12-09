@@ -30,7 +30,10 @@ import (
 // ATTACH, DETACH, UNDROP and RESTORE, which move tables in and out of what the
 // realm cleanup sees; a TEMP object; and PARALLEL WITH, whose statements run at
 // once and are read here as one.
-func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope) error {
+//
+// A table of a Replicated MergeTree engine is accepted where placement proves
+// that its Keeper replica path is new; see the note in keeper.go.
+func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
 	if len(tokens) == 0 {
 		return nil
 	}
@@ -43,8 +46,8 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope)
 	if source := unsafeClickHouseDictionarySource(tokens); source != "" && !scope.TrustedSQL {
 		return replay.Refuse(platform.ClickHouse, source+" dictionary source")
 	}
-	if engine := unconfinedClickHouseEngine(tokens); engine != "" && !scope.TrustedSQL {
-		return replay.Refuse(platform.ClickHouse, engine+" table engine")
+	if err := refuseUnconfinedClickHouseEngine(tokens, scope, placement); err != nil {
+		return err
 	}
 	if err := validateClickHouseReplayStatementBase(tokens, scope); err != nil {
 		return err
@@ -58,8 +61,26 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope)
 	return validateClickHouseSecondaryTargets(scope.Database, tokens)
 }
 
+// refuseUnconfinedClickHouseEngine refuses a table engine whose storage reaches
+// past the dev database. A run that trusts its SQL refuses none.
+func refuseUnconfinedClickHouseEngine(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
+	if scope.TrustedSQL {
+		return nil
+	}
+	if table, replicated := readReplicatedTable(tokens); replicated {
+		return refuseUnconfinedReplicatedTable(table, placement)
+	}
+	if engine := unconfinedClickHouseEngine(tokens); engine != "" {
+		return replay.Refuse(platform.ClickHouse, engine+" table engine")
+	}
+	return nil
+}
+
+// unconfinedClickHouseEngine names the engine of a statement that creates a
+// table, or replaces one with REPLACE TABLE, when the engine's storage is not
+// owned by the dev database, and is empty otherwise.
 func unconfinedClickHouseEngine(tokens []lexer.Token) string {
-	if replay.NormalizedIdentifier(tokens[0]) != "CREATE" || replay.UsesTemporaryObject(tokens) {
+	if !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) || replay.UsesTemporaryObject(tokens) {
 		return ""
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)

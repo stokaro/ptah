@@ -713,7 +713,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			valueRounding:    resolvedOpts.valueRounding,
 			providerOptions:  settings.providerOptions,
 			revisionFormat:   revisionFormat,
-			trust:            dbcli.ShadowReplayTrust(cmd.Context()),
+			trust:            dbcli.ShadowReplayTrust(cmd.Context()), migrationsEngine: resolvedOpts.migrationsEngine,
 		}, emit); err != nil {
 			return err
 		}
@@ -1382,6 +1382,9 @@ type shadowVerification struct {
 	revisionFormat migrator.RevisionTableFormat
 	// trust is the run's trust in the replayed SQL.
 	trust shadow.ReplayTrust
+	// migrationsEngine is the storage engine of the revision table the replay
+	// writes on the shadow database.
+	migrationsEngine string
 }
 
 // verifyRollbackOnShadow replays the rollback plan on a disposable shadow
@@ -1419,6 +1422,7 @@ func verifyRollbackOnShadow(
 		SkipChecks:          v.skipChecks,
 		ValueRounding:       v.valueRounding,
 		Trust:               v.trust,
+		MigrationsEngine:    v.migrationsEngine,
 	})
 	if err != nil {
 		return err
@@ -1596,11 +1600,14 @@ func downOnlineDDLInterceptor(
 
 // dynamicRollback carries what a --plan rollback needs.
 type dynamicRollback struct {
-	runtime       engine.SchemaRuntime
-	conn          *dbschema.DatabaseConnection
-	devURL        string
-	migrationsFS  fs.FS
-	targetVersion int64
+	runtime engine.SchemaRuntime
+	// migrationsEngine is the storage engine of the revision table the dev
+	// database's replay writes.
+	migrationsEngine string
+	conn             *dbschema.DatabaseConnection
+	devURL           string
+	migrationsFS     fs.FS
+	targetVersion    int64
 	// targetLabel names targetVersion as [migrator.Migrator.VersionLabel] does.
 	targetLabel    string
 	dirFormat      migrationfile.DirFormat
@@ -1687,6 +1694,7 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 		RefuseUnmatchedExclude: !r.allowUnmatchedExclude,
 		Diagnostics:            cmd.ErrOrStderr(),
 		Trust:                  dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine:       r.migrationsEngine,
 		// A narrowing back over a widening is read as the checks of a down
 		// file are, and the same request waives it.
 		ValueRounding: r.valueRounding,
@@ -1803,6 +1811,7 @@ func buildRollbackExecution(r rollbackRun, hook migrator.PreMigrationHook) rollb
 func newDynamicRollback(resolved options, opts *options, conn *dbschema.DatabaseConnection, in rollbackInputs) dynamicRollback {
 	return dynamicRollback{
 		runtime:               resolved.featureRuntime,
+		migrationsEngine:      resolved.migrationsEngine,
 		conn:                  conn,
 		devURL:                resolved.shadowDB,
 		migrationsFS:          in.migrationsFS,

@@ -137,6 +137,24 @@ type Guard interface {
 	Validate(stmt string, scope Scope) error
 }
 
+// Rewriter is a [Guard] whose acceptance of a statement holds only for the
+// statement it rewrites, which a run sends in place of the one it validated.
+//
+// It exists for a statement whose effect the guard can confine only by
+// adding to it what the server would otherwise take from outside the dev
+// database, such as a fresh table UUID that a replica path is derived from.
+// The guard accepts such a statement in Validate because Rewrite gives it
+// that addition, so a run that executes the statement as written runs
+// something the guard did not accept.
+type Rewriter interface {
+	// Rewrite returns the statement a run sends for stmt under scope, or
+	// stmt itself when the guard sends it as written. It is asked of a
+	// statement Validate accepted, once, just before the statement runs, and
+	// a statement it returns rewritten is one it leaves as it is when asked
+	// again.
+	Rewrite(stmt string, scope Scope) string
+}
+
 // Service is the guard one engine provides, under the canonical name of the
 // dialect it serves.
 type Service struct {

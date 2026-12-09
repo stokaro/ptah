@@ -253,13 +253,21 @@ func RegisterActorFlag(flags *pflag.FlagSet, target *string, log string) {
 // history exists on one node only and every replica reports itself consistent
 // (stokaro/ptah#2234).
 //
+// A replay on a shadow or dev database creates its own revision table with the
+// same engine, since a database of the Replicated engine refuses a table of
+// any other engine family, and the replay guard holds that table to the rule a
+// replayed table is held to.
+//
 // Empty means the dialect's own default, which is what every other engine has
 // always used. The variable, PTAH_MIGRATIONS_ENGINE, refuses an empty value
 // all the same: read as unset, it creates the revision table with the default
 // engine, and on a replicated cluster that table exists on one node only.
 func RegisterMigrationsEngineFlag(flags *pflag.FlagSet, target *string) {
 	flags.StringVar(target, MigrationsEngineFlagName, "",
-		"Storage engine for Ptah's migration tracking table (ClickHouse; for example \"ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')\"). Empty uses the dialect default.")
+		"Storage engine for Ptah's migration tracking table (ClickHouse; for example \"ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')\", "+
+			"or the bare ReplicatedMergeTree, which takes the server's default replica path). "+
+			"A shadow or dev database replay creates its table with it too, and accepts only a replica path keyed on {uuid} there. "+
+			"Empty uses the dialect default.")
 	RefuseEmptyValueEnv(flags, MigrationsEngineFlagName, OmittedMigrationsEngine)
 }
 

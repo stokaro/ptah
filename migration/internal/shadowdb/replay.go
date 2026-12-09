@@ -118,11 +118,19 @@ func DropMigrationMetadata(
 	if !conn.Info().Provider.IsZero() {
 		return nil
 	}
+	// Waited for where the engine drops a table after a delay, as the dev
+	// database cleanup waits: on ClickHouse a revision table of a Replicated
+	// engine keeps its replica registered in Keeper until the delayed drop
+	// runs, minutes after the replay has handed the shadow database back.
+	suffix := ""
+	if described, _ := platform.Lookup(conn.Info().Dialect); described.Cleanup.Sync {
+		suffix = " SYNC"
+	}
 	for _, identifier := range tableIdentifiers {
 		if identifier == "" {
 			continue
 		}
-		if _, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+identifier); err != nil {
+		if _, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+identifier+suffix); err != nil {
 			return fmt.Errorf("drop metadata table: %w", err)
 		}
 	}

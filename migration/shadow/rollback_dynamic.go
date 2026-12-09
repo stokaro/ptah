@@ -95,6 +95,14 @@ type DynamicRollbackOptions struct {
 	// database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 	// ValueRounding is how the planning treats a column type change of the
 	// rollback that rounds or cuts a value or removes a time zone: a
 	// narrowing back over a widening, after which rows can hold values the
@@ -262,7 +270,8 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}
-	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).WithAppliedHistoryReplay())
+	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).
+		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateTo(ctx, opts.TargetVersion); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {

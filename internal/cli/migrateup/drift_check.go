@@ -85,15 +85,16 @@ func prepareDriftCheck(
 		return nil, func() {}, err
 	}
 	return driftgate.New(driftgate.Options{
-		ShadowURL:      shadowURL,
-		Selection:      selection,
-		ConnectTimeout: settings.connectTimeout,
-		Runtime:        runtime,
-		Conn:           conn,
-		History:        mig,
-		MetadataTables: revisiontable.Configured(string(settings.revisionFormat), opts.migrationsTable),
-		OnDrift:        opts.driftOnDrift,
-		Trust:          dbcli.ShadowReplayTrust(cmd.Context()),
+		ShadowURL:        shadowURL,
+		Selection:        selection,
+		ConnectTimeout:   settings.connectTimeout,
+		Runtime:          runtime,
+		Conn:             conn,
+		History:          mig,
+		MetadataTables:   revisiontable.Configured(string(settings.revisionFormat), opts.migrationsTable),
+		OnDrift:          opts.driftOnDrift,
+		Trust:            dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine: opts.migrationsEngine,
 	}), release, nil
 }
 

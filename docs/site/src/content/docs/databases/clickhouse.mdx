@@ -312,6 +312,34 @@ table leaves with it rather than being dropped out from under it. Live views and
 window views are left alone, matching what the ClickHouse reader reports; use
 the database-realm cleanup above when a database has to be emptied completely.
 
+### Replicated tables in a replayed history
+
+A table of a `Replicated*MergeTree` engine registers in Keeper under a replica
+path, and every table registered under the same path is a replica of the same
+data, in whatever database it lives. A replayed table at a production table's
+path would receive production's parts and send it what the replay writes. So
+the replay accepts such a table only when the path is new to it:
+
+- The path contains the `{uuid}` macro. The bare engine, `ReplicatedMergeTree`
+  with no arguments, takes the server's `default_replica_path`, which is
+  `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. An engine
+  with arguments takes its first, which must be one string literal; this is the
+  form a checkpoint or a generated migration writes, because the server reports
+  the bare engine with its default arguments filled in.
+- The table's UUID is fresh. A `Replicated` database gives every table a new one.
+  On an `Atomic` database the server expands `{uuid}` only for a UUID the
+  statement names, so the replay names a random one, which is what the server
+  would have assigned anyway. The file's text, its checksum and the history are
+  unchanged.
+- The statement names no UUID of its own, and the table is not the inner table
+  of a materialized view, whose UUID the replay does not assign.
+
+Any other database engine, a path without `{uuid}`, and a server whose
+`default_replica_path` could not be read are refused before the statement runs.
+The cleanup drops each table with `SYNC`, which removes its replica from Keeper
+before the run returns. `PTAH_TRUST_REPLAY_SQL=1` lifts the refusal, as it lifts
+the other refusals whose only reason is confinement.
+
 ## Tables and their engine clauses
 
 A MergeTree table's sorting key is carried through the read, so a table Ptah
@@ -2248,6 +2276,25 @@ Whichever command creates the table decides its engine, so both of these hold:
   afterwards would leave one Ptah will neither use nor recreate. Every path of
   `migrations tag` refuses it too, `--version` included, since the tag table
   stands beside the revision table.
+
+The value also decides the revision table a replay writes on a shadow or dev
+database and drops afterwards: `migrations baseline`, `checkpoint`, `generate`,
+`down` and `drift`, and the drift check of `migrations up`, all pass it there.
+A shadow database of the `Replicated` engine on a server that sets
+`database_replicated_allow_only_replicated_engine` refuses a `MergeTree`
+revision table with code 56, so a history written for such a cluster is
+replayed with the same value it is applied with:
+
+```console
+$ ptah migrations baseline --db-url 'clickhouse://…/app' --migrations-dir migrations \
+    --shadow-db 'clickhouse://…/app_shadow' --migrations-engine ReplicatedMergeTree
+```
+
+On a shadow database the engine is held to the rule a replayed table is held to
+([Replicated tables in a replayed history](#replicated-tables-in-a-replayed-history)):
+the bare `ReplicatedMergeTree` is accepted, and a fixed Keeper path such as the
+one above is refused, because a shadow revision table at the target's path would
+join the target's replica set.
 
 ## Atlas revision metadata
 

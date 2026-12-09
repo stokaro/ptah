@@ -220,6 +220,41 @@ func LoadResult(ctx context.Context, opts Options) (*Result, error) {
 	return &Result{Database: database}, nil
 }
 
+// DeclaresObjects reports whether db declares any schema object: a schema, a
+// table or one of its parts, a type, a routine, a view, a policy, a role, a
+// grant, reference rows or an object a feature owner models. A nil db declares
+// nothing.
+//
+// A desired schema that declares nothing is what a source with no entities in
+// it loads, such as a --root-dir holding Go code without Ptah annotations. A
+// comparison against it reports every object of the database as removed, so a
+// caller that reads the comparison as evidence asks this first.
+func DeclaresObjects(db *schemamodel.Database) bool {
+	if db == nil {
+		return false
+	}
+	objectCount := len(db.Schemas) +
+		len(db.Tables) +
+		len(db.Fields) +
+		len(db.Indexes) +
+		len(db.Constraints) +
+		len(db.Enums) +
+		len(db.EmbeddedFields) +
+		len(db.Functions) +
+		len(db.Sequences) +
+		len(db.Views) +
+		len(db.MaterializedViews) +
+		len(db.Triggers) +
+		len(db.RLSPolicies) +
+		len(db.RLSEnabledTables) +
+		len(db.Roles) +
+		len(db.Grants) +
+		len(db.RevokedGrants) +
+		len(db.ManagedData) +
+		db.FeatureObjects.Len()
+	return objectCount > 0
+}
+
 func loadContext(ctx context.Context, opts Options) (*schemamodel.Database, error) {
 	rootDirs := opts.RootDirs
 	schemaFiles, commands, err := opts.expandEnvSchemaFiles(opts.SchemaFiles, opts.Commands)

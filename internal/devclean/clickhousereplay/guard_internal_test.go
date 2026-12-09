@@ -140,6 +140,7 @@ func TestValidateClickHouseReplayStatement_HappyPath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.IsNil)
 		})
@@ -246,6 +247,7 @@ func TestValidateClickHouseReplayStatement_GlobalFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -321,6 +323,7 @@ func TestValidateClickHouseReplayStatement_EngineFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -381,6 +384,7 @@ func TestValidateClickHouseReplayStatement_LifecycleFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -451,6 +455,7 @@ func TestValidateClickHouseReplayStatement_CrossDatabaseFailurePath(t *testing.T
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -497,6 +502,7 @@ func TestValidateClickHouseReplayStatement_InsertFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})

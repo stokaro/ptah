@@ -483,8 +483,11 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 			positionals:        []atlasPositionalArg{{name: "name", nativeName: "description"}},
 			positionalOptional: true,
 			// This surface trusts replayed SQL through PTAH_TRUST_REPLAY_SQL
-			// alone, which the target still reads through the native binding.
-			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName},
+			// alone, and names the dev database's revision table engine
+			// through PTAH_MIGRATIONS_ENGINE alone, which the target still
+			// reads through the native binding: the community binary has
+			// neither flag.
+			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName, dbcli.MigrationsEngineFlagName},
 			flags: []atlasargs.Flag{
 				atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
 				atlasargs.NativeString("dev-url", "", "URL of the dev database the directory is replayed into", "shadow-db"),
