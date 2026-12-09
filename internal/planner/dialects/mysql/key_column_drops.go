@@ -95,6 +95,18 @@ func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelea
 	return drops
 }
 
+// primaryKeysUnderColumnDrops answers the removed primary keys that go ahead of the
+// column changes because their table drops a column they list; see
+// [keyrelease.PrimaryKeysUnderColumnDrops]. The MySQL family drops the column in the
+// statement that drops the key instead, since a key dropped on its own leaves an
+// AUTO_INCREMENT column without one ([keyColumnDrops]), so it gets none here.
+func (p *Planner) primaryKeysUnderColumnDrops(diff *difftypes.SchemaDiff) keyrelease.Releases {
+	if p.isMySQLFamily() {
+		return keyrelease.Releases{}
+	}
+	return keyrelease.PrimaryKeysUnderColumnDrops(diff, p.targetDialect())
+}
+
 // replacesKeyInOneStatement reports whether [Planner.addPrimaryKeyConstraintsWithTables]
 // writes the key addition add in a statement of its own, the one that replaces the key.
 // It skips the additions this leaves out, so a column held for one of them would never

@@ -2294,7 +2294,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
-		With(keyrelease.UnderColumnKeys(diff, p.targetDialect()))
+		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
+		With(p.primaryKeysUnderColumnDrops(diff))
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
 	autoIncrement := p.autoIncrementKeysOf(diff)
