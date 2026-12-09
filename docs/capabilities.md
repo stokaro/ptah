@@ -1000,13 +1000,13 @@ nightly, from the workflow's Run button, or when somebody comments
 | `cockroachdb` | 25.4 | certified | `CockroachDB25` | version-ladder | `cockroachdb/cockroach:latest-v25.4` | yes | yes |
 | `yugabytedb` | 2026.1 | certified | `YugabyteDB25` | measured-release-line | `yugabytedb/yugabyte:2026.1` | yes | yes |
 | `yugabytedb` | 2025.2 | certified | `YugabyteDB25` | measured-release-line | `yugabytedb/yugabyte:2025.2` | yes | yes |
-| `yugabytedb` | 2024.2 | certified | `YugabyteDB24` | version-ladder | `yugabytedb/yugabyte:2024.2` | yes | yes |
 | `sqlite` | 3 | certified | `SQLite3` | version-ladder | none | n/a | yes |
 | `postgres` | 14 | best-effort | `Postgres14` | version-ladder | `postgres:14` | yes | no: upstream support ended on 2026-11-12 (endoflife.date/postgresql) |
 | `mysql` | 26.7 | best-effort | `MySQL84` | version-ladder | `mysql:26.7` | yes | no: upstream support ended on 2026-10-20 (endoflife.date/mysql) |
 | `clickhouse` | 26.7 | best-effort | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.7` | yes | no: upstream support ended on 2026-10-24 (endoflife.date/clickhouse) |
 | `clickhouse` | 25.8 | best-effort | `ClickHouse2411` | version-ladder | `clickhouse/clickhouse-server:25.8` | yes | no: upstream support ended on 2026-08-29 (endoflife.date/clickhouse) |
 | `oracle` | 21 | best-effort | `Oracle21` | version-ladder | `gvenzl/oracle-xe:21-slim` | no | no: an Oracle Innovation Release, not a long-term release, with no extended support (stokaro/ptah#6600) |
+| `yugabytedb` | 2024.2 | best-effort | `YugabyteDB24` | version-ladder | `yugabytedb/yugabyte:2024.2` | yes | no: upstream support ended on 2026-12-09 (docs.yugabyte.com/stable/releases/ybdb-releases) |
 <!-- END GENERATED VERSION MATRIX -->
 
 Which versions are supported is the vendors' answer, not Ptah's, and the

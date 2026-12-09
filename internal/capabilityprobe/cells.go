@@ -739,7 +739,8 @@ var Cells = []Cell{
 	{
 		Dialect: platform.YugabyteDB, Line: capabilityline.YugabyteDB2024,
 		Preset: capability.YugabyteDB24, PresetName: "YugabyteDB24",
-		Refinement: RefinedByVersion, Support: capability.Certified, Image: "yugabytedb/yugabyte:2024.2", ResolveNewestPatch: true,
+		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "yugabytedb/yugabyte:2024.2", ResolveNewestPatch: true,
+		Unprobed: "upstream support ended on 2026-12-09 (docs.yugabyte.com/stable/releases/ybdb-releases)",
 		Note: "the line below YugabyteDB's PostgreSQL 11 to 15 engine swap, which is what makes the " +
 			"dialect's ladder one step long. Measured live on 2024.2.4.0-b89 and on 2024.2.10.0-b62, " +
 			"which is the patch the CI driver resolves today, against 2025.1.0.0-b168 " +
