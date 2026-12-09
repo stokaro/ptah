@@ -140,8 +140,22 @@ func validateLoweringCoverage(coverage schemaext.Coverage, objects schemaext.Obj
 	// representation loss require owner interpretation before this boundary,
 	// except a setting of one owner the source could not capture: the owner
 	// is lowered without it, and a note says so.
+	held, err := heldKinds(coverage, objects)
+	if err != nil {
+		return nil, err
+	}
 	for _, record := range coverage.KindRecords() {
-		if err := validateLoweringKnowledge(record.Model.Kind, record.Knowledge.Unscoped()); err != nil {
+		knowledge := record.Knowledge.Unscoped()
+		if knowledge.State == schemaext.Unrepresentable && !held[record.Model.Kind] {
+			// The source describes no object of the kind and names no subject
+			// of it it could not describe, yet calls the whole kind
+			// unrepresentable: the database cannot hold the kind at all, as a
+			// ClickHouse server before 24.11 holds no workload entity. There
+			// is nothing to declare, and lowering fails every read of such a
+			// server without this.
+			continue
+		}
+		if err := validateLoweringKnowledge(record.Model.Kind, knowledge); err != nil {
 			return nil, err
 		}
 	}
@@ -164,6 +178,23 @@ func validateLoweringCoverage(coverage schemaext.Coverage, objects schemaext.Obj
 		}
 	}
 	return notes, nil
+}
+
+// heldKinds reports the kinds the lowered state holds something of: an
+// object, or a subject the source records knowledge of.
+func heldKinds(coverage schemaext.Coverage, objects schemaext.Objects) (map[schemaext.Kind]bool, error) {
+	all, err := objects.All()
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[schemaext.Kind]bool, len(all))
+	for _, object := range all {
+		held[object.Value.Kind()] = true
+	}
+	for _, record := range coverage.SubjectRecords() {
+		held[record.Kind] = true
+	}
+	return held, nil
 }
 
 // uncapturedSetting is the note for a table, index or materialized view whose
