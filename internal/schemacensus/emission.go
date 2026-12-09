@@ -51,8 +51,9 @@ const identifier = `(?:"[^"]+"|` + "`[^`]+`" + `|\[[^\]]+\]|[A-Za-z_][A-Za-z_0-9
 const qualified = identifier + `(?:\s*\.\s*` + identifier + `){0,2}`
 
 // The pieces every CREATE pattern shares, named so no pattern below has to
-// spell them again. MATERIALIZED VIEW precedes VIEW because a regexp
-// alternation takes the first branch that matches.
+// spell them again. MATERIALIZED VIEW precedes VIEW, and RESOURCE POOL
+// precedes RESOURCE, because a regexp alternation takes the first branch
+// that matches.
 const (
 	orReplace       = `(?:OR\s+(?:REPLACE|ALTER)\s+)?`
 	notExists       = `(?:IF\s+NOT\s+EXISTS\s+)?`
@@ -61,7 +62,7 @@ const (
 	namedObjectKind = `MATERIALIZED\s+VIEW|TYPE|DOMAIN|SEQUENCE|VIEW|FUNCTION|` +
 		`PROCEDURE|TRIGGER|SCHEMA|EXTENSION|PUBLICATION|ROLE|USER|GROUP|ROW\s+POLICY|SECURITY\s+POLICY|POLICY|DATABASE|SYNONYM|TOPIC|SECRET|ASYNC\s+REPLICATION|` +
 		`TRANSFER|STREAMING\s+QUERY|COORDINATION\s+NODE` +
-		`|RESOURCE\s+POOL\s+CLASSIFIER|RESOURCE\s+POOL|EXTERNAL\s+DATA\s+SOURCE|EXTERNAL\s+TABLE`
+		`|RESOURCE\s+POOL\s+CLASSIFIER|RESOURCE\s+POOL|RESOURCE|WORKLOAD|EXTERNAL\s+DATA\s+SOURCE|EXTERNAL\s+TABLE`
 	anyObjectKind = `TABLE|INDEX|` + namedObjectKind
 )
 

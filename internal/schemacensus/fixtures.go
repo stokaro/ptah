@@ -158,6 +158,7 @@ func corpus() []Fixture {
 		{Name: "matview-refresh-after", Schema: matViewRefreshAfterFixture()},
 		{Name: "matview-target", Schema: matViewTargetFixture()},
 		{Name: "table-row-policy", Schema: tableRowPolicyFixture()},
+		{Name: "workload-entity", Schema: workloadEntityFixture()},
 		{Name: "table-row-policy-all-except", Schema: tableRowPolicyAllExceptFixture()},
 		{Name: "function", Schema: functionFixture()},
 		{Name: "function-planner-properties", Schema: functionPlannerPropertiesFixture()},
