@@ -844,9 +844,12 @@ CREATE TABLE sales (
 the table options, `/*!50100 PARTITION BY ... */`. The server runs the guard,
 so a schema file read for MySQL or MariaDB reads the partitioning from it. The
 guard holds the clause alone. `mysqldump` also writes `ENGINE = InnoDB` on each
-partition, and that partition option is refused by name, as below. A document
-that names no target reads the guard as a comment, so it refuses a guard that
-holds `PARTITION BY` and asks for a target rather than lose the partitioning.
+partition. The server keeps every partition of a table in one engine, so a
+partition engine that names the table's `ENGINE` says nothing more and is read
+as absent. One that names another engine, or stands in a table that states no
+`ENGINE`, decides the table's engine, and is refused by name. A document that
+names no target reads the guard as a comment, so it refuses a guard that holds
+`PARTITION BY` and asks for a target rather than lose the partitioning.
 
 A Go annotation or a YAML table states the same clause, without its opening
 `PARTITION BY`, in the `partition_by` platform property:
@@ -882,8 +885,8 @@ PARTITION`, and `rewrite/change-partitioning` reports `PARTITION BY` and
 
 Forms the model does not hold are refused by name, from every source:
 subpartitions (`SUBPARTITION BY`), MariaDB's `PARTITION BY SYSTEM_TIME`, `KEY
-ALGORITHM`, the options of a partition such as `ENGINE` or `COMMENT`, and a
-version-guarded comment inside the clause. So is an `ALTER TABLE` in a schema
+ALGORITHM`, the options of a partition such as `COMMENT` or `DATA DIRECTORY`,
+and a version-guarded comment inside the clause. So is an `ALTER TABLE` in a schema
 file that opens with a partition operation, since a schema file declares the
 partitioning in `CREATE TABLE`, and an HCL table's `partition` block, which
 holds no partition definitions:

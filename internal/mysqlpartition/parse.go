@@ -25,11 +25,27 @@ import (
 // no comparison could read back as the expression written.
 //
 // A form the model does not hold is refused with [Refusal]: SUBPARTITION BY,
-// SYSTEM_TIME, KEY ALGORITHM, the options of a partition, and a version
+// SYSTEM_TIME, KEY ALGORITHM, the options of a partition (see [ParseForEngine]
+// for the one it accepts), and a version
 // guard inside the clause. Every error is an [*Error] that says where the
 // refusal stands.
 func Parse(text string) (mysqlschema.Partitioning, error) {
-	s := &scanner{text: text}
+	return parse(&scanner{text: text})
+}
+
+// ParseForEngine reads text as [Parse] does, in a CREATE TABLE statement whose
+// table states engine, empty where it states none. It also accepts a
+// partition's `[STORAGE] ENGINE [=] name` naming that engine, as mysqldump
+// and SHOW CREATE TABLE write on every partition, and reads it as absent: the
+// server keeps every partition of a table in one engine, and refuses a mix,
+// so the option says nothing the table does not. A partition engine that
+// differs from the table's, or one on a table that states no engine, is
+// refused with [Refusal], since it decides the table's engine.
+func ParseForEngine(text, engine string) (mysqlschema.Partitioning, error) {
+	return parse(&scanner{text: text, engine: engine, engineOption: true})
+}
+
+func parse(s *scanner) (mysqlschema.Partitioning, error) {
 	if s.peekWords("PARTITION", "BY") {
 		s.word()
 		s.word()
@@ -144,7 +160,7 @@ func (s *scanner) definitions(p mysqlschema.Partitioning) ([]mysqlschema.Partiti
 	base := at + 1
 	var result []mysqlschema.PartitionDefinition
 	for _, item := range splitTopLevelOffsets(inner) {
-		definition, err := (&scanner{text: item.text}).definition(p)
+		definition, err := (&scanner{text: item.text, engine: s.engine, engineOption: s.engineOption}).definition(p)
 		if located, ok := errors.AsType[*Error](err); ok {
 			located.Offset += base + item.offset
 		}
@@ -179,6 +195,9 @@ func (s *scanner) definition(p mysqlschema.Partitioning) (mysqlschema.PartitionD
 		}
 		d.Values = values
 	}
+	if err := s.partitionEngine(name); err != nil {
+		return d, err
+	}
 	if at := s.skip(); at < len(s.text) {
 		if s.peekWords("SUBPARTITION") {
 			return d, s.refuse(at, "SUBPARTITION of partition "+name)
@@ -190,6 +209,32 @@ func (s *scanner) definition(p mysqlschema.Partitioning) (mysqlschema.PartitionD
 		return d, s.fail(at, "partition %s of PARTITION BY %s needs VALUES", name, p.Method)
 	}
 	return d, nil
+}
+
+// partitionEngine reads a `[STORAGE] ENGINE [=] name` after the bound of
+// partition name where [ParseForEngine] accepts one, and leaves any other
+// text for the caller to refuse.
+func (s *scanner) partitionEngine(name string) error {
+	at := s.skip()
+	if !s.engineOption || !s.peekWords("ENGINE") && !s.peekWords("STORAGE", "ENGINE") {
+		return nil
+	}
+	if s.peekWords("STORAGE") {
+		s.word()
+	}
+	s.word()
+	if s.skip() < len(s.text) && s.text[s.pos] == '=' {
+		s.pos++
+	}
+	stated, _ := identifier(s.token())
+	table, _ := identifier(s.engine)
+	switch {
+	case table == "":
+		return s.refuse(at, fmt.Sprintf("partition option ENGINE %s on partition %s of a table that states no ENGINE", stated, name))
+	case !strings.EqualFold(stated, table):
+		return s.refuse(at, fmt.Sprintf("partition option ENGINE %s on partition %s, which differs from the table's ENGINE %s", stated, name, table))
+	}
+	return nil
 }
 
 // bound reads what follows VALUES for the method p has.
@@ -242,6 +287,10 @@ var wholeBound = regexp.MustCompile(`(?i)^(-?\s*[0-9]+|NULL|MAXVALUE)$`)
 type scanner struct {
 	text string
 	pos  int
+	// engine is the engine the table states, which a partition's ENGINE
+	// option must name where engineOption accepts one.
+	engine       string
+	engineOption bool
 }
 
 func (s *scanner) fail(at int, format string, args ...any) error {

@@ -98,6 +98,61 @@ func TestParse_FailurePath(t *testing.T) {
 	}
 }
 
+// A partition engine that names the table's engine says nothing the table
+// does not, so it is read as absent, whatever its spelling.
+func TestParseForEngine_HappyPath(t *testing.T) {
+	want := mysqlschema.Partitioning{Method: "RANGE", Expr: "id",
+		Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "1"}, {Name: "p1", Values: "MAXVALUE"}}}
+	rows := []struct{ name, clause, engine string }{
+		{name: "mysqldump's spelling", engine: "InnoDB",
+			clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB, PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = InnoDB)"},
+		{name: "STORAGE, no equals sign, other letter case", engine: "`InnoDB`",
+			clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) STORAGE ENGINE innodb, PARTITION p1 VALUES LESS THAN MAXVALUE)"},
+		{name: "no partition engine", engine: "",
+			clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1), PARTITION p1 VALUES LESS THAN MAXVALUE)"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := mysqlpartition.ParseForEngine(row.clause, row.engine)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// A partition engine that decides the table's engine is refused by name, and
+// so is any other partition option.
+func TestParseForEngine_FailurePath(t *testing.T) {
+	rows := []struct {
+		name, clause, engine, wantErr string
+		wantOffset                    int
+	}{
+		{name: "another engine", engine: "InnoDB", clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = MyISAM)",
+			wantErr: `unsupported feature: partition option ENGINE MyISAM on partition p0, which differs from the table's ENGINE InnoDB: .*`, wantOffset: 46},
+		{name: "a table that states no engine", engine: "", clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB)",
+			wantErr: `unsupported feature: partition option ENGINE InnoDB on partition p0 of a table that states no ENGINE: .*`, wantOffset: 46},
+		{name: "another option after the engine", engine: "InnoDB",
+			clause:  "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB COMMENT = 'x')",
+			wantErr: `unsupported feature: partition option COMMENT on partition p0: .*`, wantOffset: 62},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := mysqlpartition.ParseForEngine(row.clause, row.engine)
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			var located *mysqlpartition.Error
+			c.Assert(err, qt.ErrorAs, &located)
+			c.Assert(located.Offset, qt.Equals, row.wantOffset)
+			c.Assert(got, qt.DeepEquals, mysqlschema.Partitioning{})
+		})
+	}
+}
+
 // The server's spelling of what a declaration states compares equal to it,
 // and a real difference does not.
 func TestEquivalent(t *testing.T) {

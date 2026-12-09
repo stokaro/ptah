@@ -202,6 +202,13 @@ func TestSQL_ReadsAVersionGuardedPartitionBy(t *testing.T) {
 		{name: "alone",
 			sql:  "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) /*!50100 PARTITION BY KEY (id) PARTITIONS 2 */;",
 			want: &mysqlschema.DesiredPartition{Method: "KEY", Columns: []string{"id"}, Count: 2}},
+		{name: "with the partition engine mysqldump writes",
+			sql: "CREATE TABLE `sales` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n" +
+				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB,\n" +
+				" PARTITION p1 VALUES LESS THAN (20) STORAGE ENGINE innodb) */;",
+			wantEngine: "InnoDB",
+			want: &mysqlschema.DesiredPartition{Method: "RANGE", Expr: "`id`",
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "20"}}}},
 	}
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		for _, row := range rows {
@@ -224,15 +231,27 @@ func TestSQL_ReadsAVersionGuardedPartitionBy(t *testing.T) {
 }
 
 // A version-guarded PARTITION BY is refused, never stepped over, where it
-// cannot be read: a partition option mysqldump writes is a form the model does
-// not hold, a guard holding more than the partitioning holds what no option
-// reads, and in a document that names no target the guard is a comment.
+// cannot be read: a partition engine other than the table's, or on a table
+// that states none, decides the table's engine, another partition option is a
+// form the model does not hold, a guard holding more than the partitioning
+// holds what no option reads, and in a document that names no target the
+// guard is a comment.
 func TestSQL_RefusesAVersionGuardedPartitionBy(t *testing.T) {
 	rows := []struct{ name, dialect, sql, wantErr string }{
-		{name: "partition options", dialect: platform.MySQL,
+		{name: "a partition engine other than the table's", dialect: platform.MariaDB,
 			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = MyISAM) */;",
+			wantErr: `line 1, column 121: PARTITION BY on table sales: unsupported feature: partition option ENGINE MyISAM on partition p0, ` +
+				`which differs from the table's ENGINE InnoDB: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "a partition engine on a table that states none", dialect: platform.MySQL,
+			sql: "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY RANGE (id) " +
 				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB) */;",
-			wantErr: `line 1, column 121: PARTITION BY on table sales: unsupported feature: partition option ENGINE on partition p0: ` +
+			wantErr: `line 1, column 107: PARTITION BY on table sales: unsupported feature: partition option ENGINE InnoDB on partition p0 ` +
+				`of a table that states no ENGINE: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "another partition option", dialect: platform.MySQL,
+			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB COMMENT = 'x') */;",
+			wantErr: `line 1, column 137: PARTITION BY on table sales: unsupported feature: partition option COMMENT on partition p0: ` +
 				`Ptah does not model this form of MySQL or MariaDB partitioning`},
 		{name: "more than the partitioning", dialect: platform.MariaDB,
 			sql:     "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2, ENGINE=InnoDB */;",

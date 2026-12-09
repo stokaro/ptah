@@ -419,7 +419,7 @@ func (t *optionTokens) bracketed() (string, error) {
 // readPartitionBy reads a claimed `PARTITION BY` table option as the table's
 // declared partitioning, with each refusal placed in the document.
 func readPartitionBy(claim sqlext.Claim) (schemaext.Facets, error) {
-	partitioning, err := mysqlpartition.Parse(claim.Text)
+	partitioning, err := mysqlpartition.ParseForEngine(claim.Text, claim.TableOptions["ENGINE"])
 	if err != nil {
 		if located, ok := errors.AsType[*mysqlpartition.Error](err); ok {
 			return schemaext.Facets{}, ptaherr.At(claim.Offset+located.Offset, fmt.Errorf("PARTITION BY on table %s: %w", claim.Subject, located.Err))

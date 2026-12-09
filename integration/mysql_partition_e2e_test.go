@@ -60,6 +60,14 @@ var partitionedTables = []struct {
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB\n" +
 			"/*!50100 PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20)) */;\n",
 		want: "p0:10,p1:20"},
+	{name: "mysqldump", file: "schema.sql", flag: "--schema-file",
+		content: "/*!40101 SET @saved_cs_client     = @@character_set_client */;\n" +
+			"/*!50503 SET character_set_client = utf8mb4 */;\n" +
+			"CREATE TABLE `sales` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n" +
+			"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB,\n" +
+			" PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = InnoDB) */;\n" +
+			"/*!40101 SET character_set_client = @saved_cs_client */;\n",
+		want: "p0:10,p1:MAXVALUE"},
 	{name: "go range", file: "sales.go", flag: "--root-dir",
 		content: "package entities\n\n" +
 			"//ptah:schema:table name=\"sales\" platform.{platform}.partition_by=\"RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))\"\n" +
