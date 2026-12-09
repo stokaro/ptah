@@ -2,6 +2,7 @@ package chcompare_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,4 +224,35 @@ func TestWorkloadEntityService_RefusesWithoutTheCapabilityWhenNothingDiffers(t *
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse WORKLOAD "team" cannot be declared on this server: .*`)
 	c.Assert(result.Complete, qt.IsFalse)
+}
+
+// TestWorkloadEntityService_LeavesADeclaredEntityUndecidedWhereNothingWasRead
+// compares a declaration with a server whose entities were not inspected,
+// as for an account that system.tables lists neither catalog to. The target
+// can hold entities, so nothing is refused, and the read established nothing
+// about either name, so nothing is planned: each declared entity is
+// undecided.
+func TestWorkloadEntityService_LeavesADeclaredEntityUndecidedWhereNothingWasRead(t *testing.T) {
+	c := qt.New(t)
+	coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed,
+		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account sees 0 of the catalogs"}, nil)
+	c.Assert(err, qt.IsNil)
+	desired := desiredEntities(c, map[string]chschema.WorkloadEntity{"io": diskResource("default"), "team": workload("")})
+
+	result := compareWorkloads(c, desired, schemaext.ObjectState{Coverage: coverage})
+
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(undecidedNames(result.Undecided), qt.DeepEquals, []string{"io", "team"})
+	c.Assert(result.Undecided[0].Reason, qt.Equals,
+		"the server's workload entity of this name, or its absence, was not established: the account sees 0 of the catalogs")
+}
+
+// undecidedNames is the name of each undecided subject, sorted.
+func undecidedNames(undecided []schemaext.UndecidedChange) []string {
+	names := make([]string, len(undecided))
+	for i, record := range undecided {
+		names[i] = record.Subject.Name.Source
+	}
+	slices.Sort(names)
+	return names
 }
