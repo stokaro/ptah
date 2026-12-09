@@ -64,12 +64,27 @@ ptah_schema_clickhouse_table_settings{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_materialized_view_targets Materialized views that send their rows to a table with TO.
 # TYPE ptah_schema_clickhouse_materialized_view_targets gauge
 ptah_schema_clickhouse_materialized_view_targets{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_workload_entities ClickHouse resources and workloads captured as owned feature objects.
+# TYPE ptah_schema_clickhouse_workload_entities gauge
+ptah_schema_clickhouse_workload_entities{dialect="sqlite"} 0
 # HELP ptah_schema_cockroachdb_row_ttl_tables Tables with a captured CockroachDB row-level TTL.
 # TYPE ptah_schema_cockroachdb_row_ttl_tables gauge
 ptah_schema_cockroachdb_row_ttl_tables{dialect="sqlite"} 0
 # HELP ptah_schema_extended_properties SQL Server extended properties.
 # TYPE ptah_schema_extended_properties gauge
 ptah_schema_extended_properties{dialect="sqlite"} 0
+# HELP ptah_schema_filegroups SQL Server filegroups.
+# TYPE ptah_schema_filegroups gauge
+ptah_schema_filegroups{dialect="sqlite"} 0
+# HELP ptah_schema_partition_functions SQL Server partition functions.
+# TYPE ptah_schema_partition_functions gauge
+ptah_schema_partition_functions{dialect="sqlite"} 0
+# HELP ptah_schema_partition_schemes SQL Server partition schemes.
+# TYPE ptah_schema_partition_schemes gauge
+ptah_schema_partition_schemes{dialect="sqlite"} 0
+# HELP ptah_schema_mssql_placements SQL Server tables and indexes stored on a data space other than PRIMARY.
+# TYPE ptah_schema_mssql_placements gauge
+ptah_schema_mssql_placements{dialect="sqlite"} 0
 # HELP ptah_schema_security_policies SQL Server security policies.
 # TYPE ptah_schema_security_policies gauge
 ptah_schema_security_policies{dialect="sqlite"} 0
@@ -91,6 +106,9 @@ ptah_schema_mysql_index_block_sizes{dialect="sqlite"} 0
 # HELP ptah_schema_mysql_table_options MySQL and MariaDB table options a table states.
 # TYPE ptah_schema_mysql_table_options gauge
 ptah_schema_mysql_table_options{dialect="sqlite"} 0
+# HELP ptah_schema_mysql_table_partitions partitions of a partitioned MySQL or MariaDB table.
+# TYPE ptah_schema_mysql_table_partitions gauge
+ptah_schema_mysql_table_partitions{dialect="sqlite"} 0
 # HELP ptah_schema_oracle_physical_attributes Oracle tables and indexes with PCTFREE or INITRANS other than the defaults.
 # TYPE ptah_schema_oracle_physical_attributes gauge
 ptah_schema_oracle_physical_attributes{dialect="sqlite"} 0
