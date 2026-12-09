@@ -230,6 +230,7 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
+	diff.UnmanagedFeatures = featureResult.Unmanaged
 	diff.FeatureCounts = featureResult.Counts
 
 	// Compare enum type definitions and values. The semantics carry the

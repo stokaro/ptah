@@ -102,8 +102,11 @@ type Parser struct {
 	input        string
 	// source is the text as written, and origins maps an offset in input back
 	// to it, since input has its client delimiter directives rewritten.
-	source    string
-	origins   clientdelimiter.Origins
+	source  string
+	origins clientdelimiter.Origins
+	// script is the script's client delimiter directives as read: where a
+	// statement a declared delimiter ends stops ([Parser.atDeclaredDelimiter]).
+	script    clientdelimiter.Script
 	current   lexer.Token
 	previous  lexer.Token
 	startTime time.Time
@@ -230,7 +233,8 @@ func NewParser(input string, opts ...Option) *Parser {
 		opt(p)
 	}
 	options := lexerOptions(p.dialect)
-	p.input, p.origins = normalizeClientDelimiters(input, p.dialect)
+	p.script = readClientDelimiters(input, p.dialect)
+	p.input, p.origins = p.script.Text, p.script.Origins
 	p.input = unwrapDumpStatements(p.input, p.dialect)
 	normalized := p.input
 	p.target = grammarOf(p.dialect)
@@ -262,16 +266,25 @@ func lexerOptions(dialect string) lexer.Options {
 	return dialectlexer.Options(dialect)
 }
 
-// normalizeClientDelimiters honors the script's client delimiter directives,
-// reading its literals by the rules of options so a line inside one is not
-// taken for a directive. A script with no dialect keeps a backslash as an
-// escape in every literal, as [clientdelimiter.Normalize] does.
-func normalizeClientDelimiters(input, dialect string) (string, clientdelimiter.Origins) {
-	rules, ok := dialectlexer.ClientDelimiterRules(dialect, capability.Capabilities{})
-	if !ok {
-		return clientdelimiter.Normalize(input)
-	}
-	return clientdelimiter.NormalizeFor(input, rules)
+// readClientDelimiters honors the script's client delimiter directives as
+// the statement splitter of `migrations up` and the lint scanner do
+// ([dialectlexer.ClientDelimiters]): a dialect whose scripts carry none reads
+// none, and the rest read the literals by the dialect's rules, so a line
+// inside one is not taken for a directive. Reading them where the splitter
+// does not would end a statement where the migrator sends it on.
+func readClientDelimiters(input, dialect string) clientdelimiter.Script {
+	return dialectlexer.ClientDelimiters(input, dialect, capability.Capabilities{})
+}
+
+// atDeclaredDelimiter reports whether the current token stands at or past the
+// delimiter a script declared that ends the statement start stands in. Under
+// `DELIMITER //` the statement ends there whatever a body the block tracker
+// reads in it holds open, as the statement splitter of `migrations up` ends it
+// ([clientdelimiter.Script.Statement]); the reader and the executor of one
+// script agree on where each statement ends.
+func (p *Parser) atDeclaredDelimiter(start int) bool {
+	piece, ok := p.script.Statement(start)
+	return ok && p.current.Start >= piece.End
 }
 
 // Parse parses the input SQL and returns a list of AST statements.
@@ -2891,6 +2904,70 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 	return refuseMySQLColumnCheckReferences(table, p.columnChecks, p.target)
 }
 
+// suffixGuards answers the comments and version guards from the cursor to the
+// end of the statement, outside parentheses, and leaves the parser where it
+// is. They are collected ahead of the table options rather than met among
+// them, because each option's reader steps over the whitespace after its
+// value, and a guard with it.
+func (p *Parser) suffixGuards() []lexer.Token {
+	var guards []lexer.Token
+	scan := *p.lexer
+	depth := 0
+	for token := p.current; token.Type != lexer.TokenEOF && token.Type != lexer.TokenSemicolon; token = scan.NextToken() {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && (token.Type == lexer.TokenComment || token.Type == lexer.TokenUnknown):
+			guards = append(guards, token)
+		}
+	}
+	return guards
+}
+
+// readGuardedTableOption reads guard, a comment or version guard after a
+// table's column list.
+// mysqldump and SHOW CREATE TABLE write a table's partitioning in a guard
+// after its options, `) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) (...)
+// */`, and the server runs it, so a guard whose body opens with an owner's
+// table option is read as that option, at its own position in the document,
+// as [Parser.readGuardedKeyOptions] reads a key's. Such a guard holds that
+// option alone. A guard of a document that names no target is an ordinary
+// comment here, so one that holds PARTITION BY is refused rather than lost.
+// Any other comment or guard is left to be stepped over, as one is anywhere
+// else.
+func (p *Parser) readGuardedTableOption(table *ast.CreateTableNode, guard lexer.Token) error {
+	start, end, ok := executableCommentBody(guard.Value)
+	if !ok {
+		return nil
+	}
+	outer, current, previous := p.lexer, p.current, p.previous
+	p.lexer = outer.Range(guard.Start+start, guard.Start+end)
+	p.advance()
+	p.skipWhitespace()
+	var err error
+	switch {
+	case p.dialect == "" && guard.Type == lexer.TokenComment && p.atPartitionBy():
+		err = ptaherr.At(p.current.Start, fmt.Errorf("%w: table %s: PARTITION BY in a version guard of a SQL document that names "+
+			"no target; name mysql or mariadb as the document's target so the partitioning is read", ptaherr.ErrUnsupportedFeature, table.Name))
+	case guard.Type == lexer.TokenUnknown && p.claimOwnerTableOption(table):
+		p.skipWhitespace()
+		if !p.isAtEnd() {
+			err = ptaherr.At(p.current.Start, fmt.Errorf("table %s: %s: a version guard holding a table option holds only that option",
+				table.Name, p.current.Value))
+		}
+	}
+	p.lexer, p.current, p.previous = outer, current, previous
+	return err
+}
+
+// atPartitionBy reports whether the cursor sits on PARTITION BY.
+func (p *Parser) atPartitionBy() bool {
+	words := p.upcomingWords(2)
+	return len(words) == 2 && strings.EqualFold(words[0], "PARTITION") && strings.EqualFold(words[1], "BY")
+}
+
 // parseCreateTableSuffix reads everything after the column list: table options
 // and PARTITION BY, in whatever order they were written, followed by an
 // optional AS SELECT body.
@@ -2902,6 +2979,11 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 // Reading options once, then one PARTITION BY, left ORDER BY unparsed and the
 // statement refused (stokaro/ptah#1571).
 func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
+	for _, guard := range p.suffixGuards() {
+		if err := p.readGuardedTableOption(table, guard); err != nil {
+			return err
+		}
+	}
 	for {
 		p.skipWhitespace()
 		position := p.current.Start

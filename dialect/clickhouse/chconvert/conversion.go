@@ -1,6 +1,6 @@
 // Package chconvert projects ClickHouse storage settings, refresh schedules,
-// materialized view targets and row policies between desired and observed
-// representations. Target
+// materialized view targets, row policies and workload entities between
+// desired and observed representations. Target
 // default resolution belongs to preparation.
 package chconvert
 
@@ -52,6 +52,20 @@ func (Service) ConvertFeatures(ctx context.Context, request schemaext.Conversion
 }
 
 func convertValue(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	switch v := value.(type) {
+	case *chschema.DesiredWorkloadEntity:
+		return v.Observed()
+	case *chschema.ObservedWorkloadEntity:
+		if err := chschema.ValidateObservedWorkloadEntity(v); err != nil {
+			return nil, err
+		}
+		return v.Desired(), nil
+	default:
+		return convertSettings(from, value)
+	}
+}
+
+func convertSettings(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	if from == schemaext.Desired {
 		switch v := value.(type) {
 		case *chschema.DesiredTable:

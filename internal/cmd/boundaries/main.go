@@ -217,6 +217,11 @@ func rules(c corpus) []rule {
 			violations: sqlReaderOwnerLinks,
 		},
 		{
+			ID:         "native-programs-link-atlas-table",
+			Summary:    "the native programs must not link the Atlas check table, internal/atlascodes",
+			violations: nativeAtlasTableLinks,
+		},
+		{
 			ID:         dialectNameRule,
 			Summary:    "shared packages must not name a dialect, so that a new engine needs no edit to shared code",
 			perPackage: true,
@@ -371,7 +376,7 @@ func measure(root string) ([]ruleReport, error) {
 	if err := checkScanFloor(loaded); err != nil {
 		return nil, err
 	}
-	for _, required := range slices.Concat(providerContractRoots, rendererConsumerRoots, requiredNeutralPackages, sqlReaderRoots) {
+	for _, required := range slices.Concat(providerContractRoots, rendererConsumerRoots, requiredNeutralPackages, sqlReaderRoots, nativeProgramRoots, []string{atlasCheckTable}) {
 		if !slices.ContainsFunc(loaded, func(pkg *packages.Package) bool { return relative(pkg.PkgPath) == required }) {
 			return nil, fmt.Errorf("architecture root %q was not loaded", required)
 		}

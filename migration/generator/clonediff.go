@@ -28,6 +28,7 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.IndexesRenamed = slices.Clone(diff.IndexesRenamed)
 	clone.IndexCommentsChanged = slices.Clone(diff.IndexCommentsChanged)
 	clone.SkippedFeatures = slices.Clone(diff.SkippedFeatures)
+	clone.UnmanagedFeatures = slices.Clone(diff.UnmanagedFeatures)
 	clone.FunctionsAdded = slices.Clone(diff.FunctionsAdded)
 	clone.FunctionsRemoved = slices.Clone(diff.FunctionsRemoved)
 	clone.FunctionsModified = slices.Clone(diff.FunctionsModified)

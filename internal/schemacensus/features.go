@@ -23,6 +23,8 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 )
 
@@ -42,6 +44,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: "ptah.run/clickhouse", codecs: chschema.RefreshCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.ViewStorageCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.RowPolicyCodecs()},
+		{owner: "ptah.run/clickhouse", codecs: chschema.WorkloadEntityCodecs()},
 		{owner: crdbschema.Owner, codecs: crdbschema.Codecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.TableCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.ColumnSettingsCodecs()},
@@ -49,9 +52,12 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: sqlitetable.Owner, codecs: sqlitetable.VirtualCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexBlockSizeCodecs()},
+		{owner: mysqlschema.Owner, codecs: mysqlschema.PartitionCodecs()},
 		{owner: mssqlschema.Owner, codecs: mssqlschema.Codecs()},
 		{owner: mssqlschema.RoutineOwner, codecs: mssqlschema.RoutineOptionsCodecs()},
 		{owner: mssqlproperty.Owner, codecs: mssqlproperty.Codecs()},
+		{owner: mssqlstorage.Owner, codecs: mssqlstorage.Codecs()},
+		{owner: mssqlplacement.Owner, codecs: mssqlplacement.Codecs()},
 		{owner: synonym.Owner, codecs: synonym.Codecs()},
 		{owner: pgpolicy.Owner, codecs: pgpolicy.Codecs()},
 		{owner: pgpublication.Owner, codecs: pgpublication.Codecs()},

@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -37,6 +38,9 @@ func WithDeclared(objects schemaext.Objects) Option {
 type ownerClaim struct {
 	match sqlext.Match
 	apply func(sqlext.Value) error
+	// table is the statement a TableOption claim stands in, whose options
+	// the claim carries once the statement is read; nil at other sites.
+	table *ast.CreateTableNode
 }
 
 // ownerCandidate returns the first pattern the document's owners register at
@@ -341,6 +345,9 @@ func (p *Parser) readOwnerClaims(ctx context.Context) error {
 	for _, claim := range p.ownerClaims {
 		match := claim.match
 		match.Claim.Written = p.written(lines, match.Claim.Offset)
+		if claim.table != nil {
+			match.Claim.TableOptions = maps.Clone(claim.table.Options)
+		}
 		matches = append(matches, match)
 	}
 	values, err := p.owners.Parse(ctx, p.dialect, matches, sqlext.Document{Declared: p.declared, DroppedTables: p.droppedTables, Length: len(p.source)})
@@ -497,7 +504,7 @@ func (p *Parser) claimOwnerStatement() (ast.Node, bool) {
 // claimOwnerTableOption claims an owner's option of a CREATE TABLE after its
 // column list. The facets it reads are the table's.
 func (p *Parser) claimOwnerTableOption(table *ast.CreateTableNode) bool {
-	return p.claimOwnerSyntax(sqlext.TableOption, table.Name, func(value sqlext.Value) error {
+	claimed := p.claimOwnerSyntax(sqlext.TableOption, table.Name, func(value sqlext.Value) error {
 		merged, err := table.Facets.Merge(value.Facets)
 		if err != nil {
 			return fmt.Errorf("table %s: %w", table.Name, err)
@@ -505,6 +512,10 @@ func (p *Parser) claimOwnerTableOption(table *ast.CreateTableNode) bool {
 		table.Facets = merged
 		return nil
 	})
+	if claimed {
+		p.ownerClaims[len(p.ownerClaims)-1].table = table
+	}
+	return claimed
 }
 
 // claimOwnerColumnOption claims an owner's option of the column definition

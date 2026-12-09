@@ -215,6 +215,7 @@ func (r *Runtime) compareObjects(ctx context.Context, request schemaext.ObjectCo
 		}
 		result.Changes = append(result.Changes, reply.Changes...)
 		result.Undecided = append(result.Undecided, reply.Undecided...)
+		result.Unmanaged = append(result.Unmanaged, reply.Unmanaged...)
 		counts.add(r.comparisonServices[service].ChangeKinds, reply.Counts)
 		for _, answer := range reply.Resolved {
 			answered := batch.Requests[answer.Request]
@@ -235,6 +236,7 @@ func (r *Runtime) compareObjects(ctx context.Context, request schemaext.ObjectCo
 	slices.SortFunc(result.Undecided, func(a, b schemaext.UndecidedChange) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), schemaext.CompareRefs(a.Subject, b.Subject))
 	})
+	slices.SortFunc(result.Unmanaged, func(a, b schemaext.UnmanagedObject) int { return schemaext.CompareRefs(a.Subject, b.Subject) })
 	return result, counts, nil
 }
 

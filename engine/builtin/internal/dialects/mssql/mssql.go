@@ -10,9 +10,11 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/sqlservername"
@@ -234,6 +236,11 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		r.w.WriteLinef("%s,", line)
 	}
 	r.w.Write(")")
+	clause, err := placementClause(node.Facets)
+	if err != nil {
+		return fmt.Errorf("table %s: %w", node.Name, err)
+	}
+	r.w.Write(clause)
 	// The author's own raw tail closes the statement (stokaro/ptah#2590).
 	r.writeCustomSQL(node)
 	r.w.WriteLine(";")
@@ -421,8 +428,28 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	if strings.TrimSpace(node.Condition) != "" {
 		parts = append(parts, "WHERE", strings.TrimSpace(node.Condition))
 	}
-	r.w.WriteLinef("%s;", strings.Join(parts, " "))
+	clause, err := placementClause(node.Facets)
+	if err != nil {
+		return fmt.Errorf("index %s: %w", node.Name, err)
+	}
+	r.w.WriteLinef("%s%s;", strings.Join(parts, " "), clause)
 	return nil
+}
+
+// placementClause is the ON clause that stores a table's or an index's rows
+// on the data space its facets declare, with a leading space, or empty
+// where they declare none. T-SQL takes it after the column list of CREATE
+// TABLE and after the filter of CREATE INDEX.
+func placementClause(facets schemaext.Facets) (string, error) {
+	placement, declared, err := mssqlplacement.Of(facets)
+	if err != nil || !declared {
+		return "", err
+	}
+	clause := " ON " + escapeIdentifier(placement.DataSpace)
+	if placement.Column != "" {
+		clause += "(" + escapeIdentifier(placement.Column) + ")"
+	}
+	return clause, nil
 }
 
 // clusteredIndex is the index type of the index that orders a table's or a

@@ -376,13 +376,13 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
 | `design` | 3 | a schema choice that applies cleanly and costs later, in row padding, table bloat or rows with no key to address them by; silencing it hides advice, never a statement that fails or blocks |
-| `destructive` | 9 | the statement deletes rows, values, objects or history for good |
+| `destructive` | 10 | the statement deletes rows, values, objects or history for good |
 | `file-form` | 4 | the migration file or its directory does not have the form the run reads |
 | `integrity` | 5 | the statement removes a constraint or a NOT NULL the database enforces on the data |
 | `locking` | 17 | the statement holds a lock that blocks reads or writes while it runs |
 | `naming` | 10 | a name breaks the configured convention, or is longer than the server keeps |
 | `online` | 2 | online mode, which the user selects, could not prove the statement runs without a lock that blocks reads or writes; its rules fire only in that mode, so `--disable locking` leaves them on |
-| `rewrite` | 24 | the statement rewrites or copies every row of the table; an info rule here reports that the rewrite was checked for and is absent |
+| `rewrite` | 25 | the statement rewrites or copies every row of the table; an info rule here reports that the rewrite was checked for and is absent |
 | `rollout` | 4 | the change breaks a client or a consumer deployed against the current schema |
 | `security` | 8 | the statement weakens access control, writes a secret or an unquoted value into SQL, or installs an extension a published advisory affects |
 | `side-effect` | 16 | the statement resets, ignores or leaves behind something its text does not show; silenced, a migration can succeed and leave the database different from what it says |
@@ -391,7 +391,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-126 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+128 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -417,7 +417,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
 | `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a view dropped or rebuilt with a plain projection before the column drop is left out | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
-| `destructive/drop-object` | dropping a schema, type, extension, function, procedure, trigger, role or policy, or a YDB object the YDB table below names, removes behavior or data; an IF EXISTS drop of a type or a trigger the dev database shows absent is not reported | both | `DS101` |
+| `destructive/drop-object` | dropping a schema, type, extension, routine, trigger, role, policy, SQL Server storage object or listed YDB object removes behavior or data; an IF EXISTS drop of a type or trigger the dev database shows absent is not reported | both | `DS101` |
 | `destructive/drop-table` | DROP TABLE, and on MariaDB CREATE OR REPLACE TABLE, destroys the table and its rows. On the compatibility surface a rename reports here, retiring the old name without moving the rows. The native surface skips the drop that ends a table rebuild, whose copy keeps every row | both | `DS102` |
 | `destructive/remove-enum-value` | removing an enum value can invalidate rows that still hold it | both | — |
 | `destructive/truncate-table` | TRUNCATE deletes every row in the table | both | — |
@@ -471,6 +471,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
+| `destructive/drop-partition` | dropping or truncating a partition deletes every row it holds, and no rollback restores them | both | — |
 | `locking/add-auto-increment-column` | adding an AUTO_INCREMENT column rebuilds the table in place and still blocks writes | both | `MY141` |
 | `locking/add-fulltext-index` | adding a FULLTEXT index can rebuild the table and block writes | both | `MY134` |
 | `locking/add-spatial-index` | adding a SPATIAL index can rebuild the table and block writes | both | `MY135` |
@@ -488,6 +489,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `rewrite/remove-set-member` | removing a SET member copies the table, and a row still holding it fails the copy in strict mode | both | `MY120` |
 | `rewrite/reorder-enum-values` | reordering ENUM members renumbers every row and copies the table | both | `MY111` |
 | `rewrite/reorder-set-members` | reordering SET members renumbers every row and copies the table | both | `MY121` |
+| `rewrite/reorganize-partition` | reorganizing or coalescing partitions copies their rows and blocks writes; a row no new partition takes fails the statement | both | — |
 | `rewrite/replace-primary-key` | replacing a primary key rebuilds the table and every secondary index that stores it as a row pointer | both | `MY137` |
 | `rewrite/widen-enum` | growing an ENUM past 255 members widens each value to two bytes and copies the table | both | `MY113` |
 | `rewrite/widen-set` | growing a SET across a multiple of eight members adds a byte to each value and copies the table | both | `MY123` |
@@ -709,7 +711,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 
 ## Default severities
 
-39 rules report at error severity by default:
+40 rules report at error severity by default:
 
 - `capability/missing`
 - `capability/unique-index-on-existing-table`
@@ -725,6 +727,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `destructive/drop-column`
 - `destructive/drop-default-resource-pool`
 - `destructive/drop-object`
+- `destructive/drop-partition`
 - `destructive/drop-system-versioning`
 - `destructive/drop-table`
 - `destructive/remove-enum-value`
@@ -751,7 +754,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 97 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 98 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 

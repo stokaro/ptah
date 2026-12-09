@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/internal/atlascodes"
 	"ptah.run/migration/lint"
 	"ptah.run/migration/risk"
 )
@@ -23,11 +22,10 @@ type PlanLintOptions struct {
 	// Dialect gates dialect-specific rules and selects the lexer.
 	Dialect string
 	// RuleConfigs carries the per-rule severities the project's lint policy
-	// declares. It also decides which rules run at all: see [LintPlan].
+	// declares, keyed by rule selector: a Ptah rule name or category. It also
+	// decides which rules run at all: see [LintPlan].
 	RuleConfigs map[string]lint.RuleConfig
-	// Disabled lists additional rules to skip, as the compatibility surface
-	// spells them: Ptah rule names and categories, Atlas check codes or
-	// analyzer names.
+	// Disabled lists additional rules to skip, as rule selectors.
 	Disabled []string
 }
 
@@ -38,15 +36,18 @@ type PlanLintOptions struct {
 // declarative apply cannot answer -- a plan is not a migration directory, so it
 // has no paired down file and no history to be non-linear against -- and
 // enabling the whole registry would refuse applies over findings the operator
-// never asked about. Naming the policy's own codes keeps the pass equal to what
-// the atlas.hcl `lint` block declares and nothing else, which is also why an
+// never asked about. Running only the policy's own selectors keeps the pass
+// equal to what the policy declares and nothing else, which is also why an
 // empty policy is not a lint pass at all: the caller skips it entirely.
+//
+// The policy names rules as the lint core does. A policy written in another
+// vocabulary, such as the Atlas check codes and analyzer names of an atlas.hcl
+// `lint` block, is translated by its caller before it reaches this pass.
 //
 // The statements are linted as a migration file in a scratch directory because
 // the engine reads a filesystem. Nothing is left behind.
 func LintPlan(ctx context.Context, runtime lint.Runtime, statements []string, opts PlanLintOptions) ([]lint.Finding, error) {
-	configs := atlascodes.RuleConfigKeys(opts.RuleConfigs)
-	enabled := lintPlanEnabledSelectors(configs)
+	enabled := lintPlanEnabledSelectors(opts.RuleConfigs)
 	if len(enabled) == 0 {
 		return nil, nil
 	}
@@ -66,8 +67,8 @@ func LintPlan(ctx context.Context, runtime lint.Runtime, statements []string, op
 
 	findings, err := lint.LintFS(ctx, runtime, os.DirFS(dir), lint.Options{
 		Dialect:     opts.Dialect,
-		Disabled:    append(lintPlanDisabledNames(rules, enabled), atlascodes.SelectorList(opts.Disabled)...),
-		RuleConfigs: configs,
+		Disabled:    append(lintPlanDisabledNames(rules, enabled), opts.Disabled...),
+		RuleConfigs: opts.RuleConfigs,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lint schema apply plan: %w", err)
@@ -82,10 +83,9 @@ func LintPlan(ctx context.Context, runtime lint.Runtime, statements []string, op
 }
 
 // lintPlanEnabledSelectors returns the non-empty rule selectors the policy
-// declares, as the lint core reads them: a policy entry spelled the Atlas way
-// has already become the rule names it covers, so a rated entry is never
-// left in the disabled set below and an error-rated policy never silently
-// fails to run (stokaro/ptah#1631).
+// declares. Each covers the rules it names, so a rated entry is never left in
+// the disabled set below and an error-rated policy never silently fails to run
+// (stokaro/ptah#1631).
 func lintPlanEnabledSelectors(configs map[string]lint.RuleConfig) []string {
 	enabled := make([]string, 0, len(configs))
 	for selector := range configs {
@@ -107,21 +107,4 @@ func lintPlanDisabledNames(rules []lint.Rule, enabled []string) []string {
 		}
 	}
 	return disabled
-}
-
-// FormatPlanLintFindings renders blocking findings for a refusal message. A
-// finding is named the way every other ptah-compat lint report names it: by
-// the Atlas check code its rule reports on dialect, and by its Ptah rule name
-// when Atlas has no check for it.
-func FormatPlanLintFindings(findings []lint.Finding, dialect string) string {
-	var out strings.Builder
-	for _, finding := range findings {
-		out.WriteString("\n  - ")
-		out.WriteString(atlascodes.FindingRule(finding, dialect).Code)
-		out.WriteString(" ")
-		out.WriteString(string(finding.Severity))
-		out.WriteString(": ")
-		out.WriteString(finding.Message)
-	}
-	return out.String()
 }

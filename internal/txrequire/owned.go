@@ -57,7 +57,10 @@ func (e *OwnerRequirementError) Error() string {
 	if e.Requirement == plangraph.TransactionRequired {
 		return fmt.Sprintf("%s: planned statement %d requires a transaction for its complete operation", ptaherr.ErrUnsupportedFeature, e.Statement)
 	}
-	return fmt.Sprintf("%s: planned statement %d requires execution outside a transaction", ptaherr.ErrUnsupportedFeature, e.Statement)
+	// Only schema apply checks owner requirements, and both of its command
+	// trees spell the mode that opens no transaction --tx-mode none.
+	return fmt.Sprintf("%s: planned statement %d requires execution outside a transaction; apply it with --tx-mode none",
+		ptaherr.ErrUnsupportedFeature, e.Statement)
 }
 
 // Unwrap identifies an unsupported execution mode.

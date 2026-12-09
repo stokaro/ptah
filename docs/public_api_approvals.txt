@@ -1138,3 +1138,10 @@ v0.39.1 ptah.run/migration/lint
 v0.39.1 ptah.run/feature/pgtype
 v0.39.1 ptah.run/core/platform/descriptor
 v0.39.1 ptah.run/config/projectconfig
+
+# sqlext.Claim carries TableOptions, the options of the CREATE TABLE statement
+# a table-option claim stands in, so a MySQL partition owner can compare a
+# partition's ENGINE with the table's (stokaro/ptah#7291). The map field makes
+# Claim no longer comparable with ==; nothing in Ptah compares a Claim by
+# value. Pre-v1, so no compatibility is owed.
+v0.40.0 ptah.run/core/sqlext

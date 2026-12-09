@@ -1,46 +1,52 @@
-// Package mysqlpartition refuses a MySQL or MariaDB table's partitioning, and
-// words the note a read gives for a table partitioned outside Ptah.
+// Package mysqlpartition reads and writes the PARTITION BY clause of a MySQL
+// or MariaDB table as the owner's [mysqlschema.Partitioning] model, words the
+// refusal of a form the model does not hold, and gives the comparison form
+// two partitionings are compared in.
 //
-// Ptah neither reads nor renders MySQL partitioning (stokaro/ptah#6357), so a
-// declaration that carries it would be created as one ordinary table, or
-// compared as synced with an existing table that has none. Each source that
-// can state it refuses it with [Refusal]: the MySQL owner's SQL syntax in a
-// MySQL or MariaDB document, CREATE TABLE and ALTER TABLE alike, its table
-// properties in a Go or YAML model, the PostgreSQL partition model rendered
-// for MySQL or MariaDB, and the MySQL renderer for a clause read with no
-// target.
+// [Parse] reads the clause for every source that spells it: the SQL frontend's
+// claim of a CREATE TABLE option, and the partition_by platform property of a
+// Go or YAML model. [Clause] writes it for CREATE TABLE, ALTER TABLE ...
+// PARTITION BY and the property an encoder writes back. [Comparable] is what
+// a comparison reads: the server stores an expression and a bound in its own
+// spelling, so both sides are compared without letter case, backticks and
+// white space outside quoted literals.
 //
-// A table the database holds partitioned is read without its partitions. The
-// read does not refuse it, since a change Ptah plans for the table keeps them,
-// and names the table with [ReadNote] instead.
+// The model holds RANGE, LIST, [LINEAR] HASH and [LINEAR] KEY, the COLUMNS
+// forms of RANGE and LIST, and partition definitions with their bounds.
+// Subpartitions, MariaDB's SYSTEM_TIME partitioning and DEFAULT partition, KEY
+// ALGORITHM and the options of a partition are refused by name with
+// [Refusal]. [FromCreateTable] reads a table's SHOW CREATE TABLE through the
+// same parser, so a read refuses the same forms.
 package mysqlpartition
 
-import (
-	"fmt"
-
-	"ptah.run/core/ptaherr"
-)
-
 // Option is the table option a PARTITION BY clause is held under once it is
-// read as an option: in a document read with no target, and as the
-// partition_by platform property of a Go model.
+// read as an option, in a SQL document that names no target.
 const Option = "PARTITION_BY"
 
-// Property is the platform property of the MySQL owner a model would state
-// partitioning with.
+// Property is the platform property of the MySQL owner that states a table's
+// partitioning: the clause without its opening PARTITION BY.
 const Property = "partition_by"
 
-// NotModeled says that Ptah does not model the partitioning, and names the
-// issue that tracks it. Each refusal and each read note carries it.
-const NotModeled = "Ptah does not model MySQL or MariaDB partitioning (stokaro/ptah#6357)"
+// NotModeled ends the refusal of a form the model does not hold.
+const NotModeled = "Ptah does not model this form of MySQL or MariaDB partitioning"
 
-// ReadNote is why a read that found a partitioned table compares it without
-// its partitions, as a report prints it after the table's name.
-const ReadNote = NotModeled + ", so no comparison sees the partitions, and SQL written from this read creates the table without them"
-
-// Refusal is the error for the partitioning subject names, such as
-// "PARTITION BY on table sales". It wraps [ptaherr.ErrUnsupportedFeature].
+// Refusal is the error for the partitioning form subject names, such as
+// "SUBPARTITION BY". It wraps [ptah.run/core/ptaherr.ErrUnsupportedFeature], and
+// [RefusedForm] returns subject from it.
 func Refusal(subject string) error {
-	return fmt.Errorf("%w: %s: %s; leave it out of the desired schema and manage the partitions outside Ptah",
-		ptaherr.ErrUnsupportedFeature, subject, NotModeled)
+	return &refusalError{subject: subject}
 }
+
+// Error is a refusal of the clause at a byte offset of the text [Parse] read.
+type Error struct {
+	// Offset is where the refusal stands in the text, counted from 0.
+	Offset int
+	// Err is the refusal.
+	Err error
+}
+
+// Error returns the refusal's text.
+func (e *Error) Error() string { return e.Err.Error() }
+
+// Unwrap returns the refusal.
+func (e *Error) Unwrap() error { return e.Err }

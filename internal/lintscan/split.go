@@ -6,6 +6,8 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform/capability"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlcompound"
 )
@@ -58,7 +60,7 @@ func splitSemicolons(sql string, mode Mode) []lintext.Statement {
 	emit := func() {
 		statements = append(statements, statement(sql[start:end], start, end, startLine, active, mode))
 	}
-	for _, tok := range batchEnds(sql, scanSQL(sql, mode), mode) {
+	for _, tok := range delimiterEnds(sql, batchEnds(sql, scanSQL(sql, mode), mode), mode) {
 		observeCompoundToken(&compound, tok)
 		switch tok.kind {
 		case tokBatchEnd:
@@ -281,6 +283,57 @@ func batchEnds(sql string, toks []lintToken, mode Mode) []lintToken {
 		})
 	}
 	return marked
+}
+
+// delimiterEnds marks where the script's client delimiter directives end a
+// statement: each `DELIMITER` line, and each delimiter one declared, becomes a
+// batch end that belongs to no statement. Under `DELIMITER //` a statement
+// runs to the `//` whatever a body the block tracker reads in it holds open,
+// as the statement splitter of `migrations up` cuts it, so the linter reads
+// the statements the migrator runs ([clientdelimiter.Script.Boundaries]). A
+// token a boundary falls inside, such as `END$$`, which MySQL's lexer reads
+// as one name, is cut around it.
+func delimiterEnds(sql string, toks []lintToken, mode Mode) []lintToken {
+	boundaries := dialectlexer.ClientDelimiters(sql, mode.dialect, capability.Capabilities{}).Boundaries()
+	if len(boundaries) == 0 {
+		return toks
+	}
+	marked := make([]lintToken, 0, len(toks)+len(boundaries))
+	next := 0
+	for _, tok := range toks {
+		for {
+			for next < len(boundaries) && boundaries[next].End <= tok.start {
+				next++
+			}
+			if next == len(boundaries) || boundaries[next].Start >= tok.end {
+				marked = append(marked, tok)
+				break
+			}
+			span := boundaries[next]
+			if tok.start < span.Start {
+				marked = append(marked, tokenPart(sql, tok, tok.start, span.Start))
+			}
+			if last := len(marked) - 1; last < 0 || marked[last].kind != tokBatchEnd || marked[last].start != span.Start {
+				marked = append(marked, lintToken{
+					kind: tokBatchEnd, text: sql[span.Start:span.End], start: span.Start, end: span.End,
+					line: tok.line + strings.Count(sql[tok.start:max(tok.start, span.Start)], "\n"),
+				})
+			}
+			if tok.end <= span.End {
+				break
+			}
+			tok = tokenPart(sql, tok, span.End, tok.end)
+		}
+	}
+	return marked
+}
+
+// tokenPart is the part of tok from start to end, of tok's kind.
+func tokenPart(sql string, tok lintToken, start, end int) lintToken {
+	return lintToken{
+		kind: tok.kind, text: sql[start:end], start: start, end: end,
+		line: tok.line + strings.Count(sql[tok.start:start], "\n"),
+	}
 }
 
 // endsLine reports whether tok ends the line it is on: whitespace or a comment

@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/mssqlstorage"
 )
 
 // `schema inspect` has two HCL output modes and both have to carry the
@@ -180,7 +181,8 @@ func TestSplitWithoutCommonLimitsKeepsUnknownFeatureNamespaces(t *testing.T) {
 
 // withHCLBlockCoverage adds the claims every HCL document makes by its
 // format: it has a block for each TimescaleDB model, each SQL Server extended
-// property, each synonym and each PostgreSQL range type, so a document
+// property, partition function and partition scheme, each synonym and each
+// PostgreSQL range type, so a document
 // without one describes a database without one, and it describes PostgreSQL
 // row-level security. The account a document carries must survive beside them
 // unchanged.
@@ -226,6 +228,9 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	c.Assert(err, qt.IsNil)
 	// Every column block states its ClickHouse codec and TTL.
 	combined, err = combined.Combine(must.Must(chschema.ColumnCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)))
+	c.Assert(err, qt.IsNil)
+	// It has a block for each SQL Server partition function and scheme.
+	combined, err = combined.Combine(must.Must(mssqlstorage.HCLCoverage()))
 	c.Assert(err, qt.IsNil)
 	// Every user type block is read whole.
 	for _, kind := range pgtype.Kinds() {

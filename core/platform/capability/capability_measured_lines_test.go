@@ -267,6 +267,7 @@ func measuredLines() map[string]measuredLine {
 				capability.Transfers:                       replicationKeyCarried,
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
+				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -477,6 +478,7 @@ func measuredLines() map[string]measuredLine {
 				capability.Transfers:                       replicationKeyCarried,
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
+				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -688,6 +690,7 @@ func measuredLines() map[string]measuredLine {
 				capability.Transfers:                       replicationKeyCarried,
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
+				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -987,6 +990,13 @@ const coordinationKeyCarried = "this run predates the key; it names whether Ptah
 // table-setting experiments, and the value here is the preset's.
 const tableSettingKeyCarried = "this run predates the key and sent no table-setting experiment; the probe asks it " +
 	"on every run through those experiments, and the value here is the preset's"
+
+// inlinePartitionsKeyCarried is why the inline partitions key is carried on
+// every measured line. It names what the dialect's model holds, which no
+// statement to the server decides, so the probe leaves it undecided and the
+// value here is the preset's.
+const inlinePartitionsKeyCarried = "the key names what Ptah's model holds, which the probe leaves undecided; " +
+	"the value here is the preset's"
 
 // secretKeyCarried is why the secrets key is carried on every measured line:
 // the run named there predates it, and the value here is the preset's.

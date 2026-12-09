@@ -339,9 +339,10 @@ func TestLintFS_OptionalKeywordForms(t *testing.T) {
 		{"drop consumer", "ALTER TOPIC `app/items/updates` DROP CONSUMER `audit`;", nil},
 		{"column named changefeed", "ALTER TABLE items DROP changefeed;", []string{"destructive/drop-column", "rollout/drop-column"}},
 		{"column named changefeed with cascade", "ALTER TABLE items DROP changefeed CASCADE;", []string{"destructive/drop-column", "rollout/drop-column"}},
-		{"drop partition", "ALTER TABLE metrics DROP PARTITION p2024;", nil},
-		// Not a column drop, which is what this block is about, but a hazard of
-		// its own: the history goes with the versioning.
+		// Not column drops, which is what this block is about, but hazards of
+		// their own: the rows go with the partition, and the history goes with
+		// the versioning.
+		{"drop partition", "ALTER TABLE metrics DROP PARTITION p2024;", []string{"destructive/drop-partition"}},
 		{"drop system versioning", "ALTER TABLE users DROP SYSTEM VERSIONING;", []string{"destructive/drop-system-versioning"}},
 
 		// Columns that happen to be named like keywords are not hazards.

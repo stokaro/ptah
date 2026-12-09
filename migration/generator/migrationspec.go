@@ -116,8 +116,22 @@ func planGeneratedMigrationSpecs(
 		}
 		return withSkipComments([]generatedMigrationSpec{spec}, skipped), assessments, nil
 	}
+	// A standalone feature change whose owner plans only statements a
+	// transaction must not hold gets a file of its own, before the rest when
+	// it creates and after it when it removes; see [splitOwnerAutocommitDiff].
+	// What is left must split the ordinary way, or the plan is refused.
+	owners := ownerAutocommitGroups{leading: featureOnlyDiff(diff, nil), rest: diff, trailing: featureOnlyDiff(diff, nil)}
 	if containsUnsplittableNoTransactionNode(nodeGroups.noTransaction) {
-		return nil, nil, txrequire.UnsplittableMixError(nodeGroups.noTransaction)
+		if owners, err = splitOwnerAutocommitDiff(ctx, runtime, bidirectional, diff); err != nil {
+			return nil, nil, err
+		}
+		rest, err := bidirectionalSubplan(ctx, runtime, bidirectional, owners.rest)
+		if err != nil {
+			return nil, nil, err
+		}
+		if containsUnsplittableNoTransactionNode(splitNoTransactionNodes(info.Dialect, rest.Forward.Nodes).noTransaction) {
+			return nil, nil, txrequire.UnsplittableMixError(nodeGroups.noTransaction)
+		}
 	}
 
 	// Two splits, composed, and the order of the files they produce is the
@@ -129,7 +143,7 @@ func planGeneratedMigrationSpecs(
 	//
 	// A plan with no enum additions produces exactly the two files it produced
 	// before: the leading group has no changes and is skipped.
-	enumGroups := splitEnumValueAdditionDiff(diff)
+	enumGroups := splitEnumValueAdditionDiff(owners.rest)
 	indexGroups := splitConcurrentIndexDiff(
 		enumGroups.transactional,
 		bidirectional.Forward.ConcurrentIndexRefs,
@@ -143,10 +157,12 @@ func planGeneratedMigrationSpecs(
 		diff   *difftypes.SchemaDiff
 		suffix string
 	}{
+		{owners.leading, "_autocommit"},
 		{enumGroups.noTransaction, "_enum_values"},
 		{validationGroups.transactional, "_transactional"},
 		{indexGroups.noTransaction, "_concurrent_indexes"},
 		{validationGroups.noTransaction, "_constraint_validations"},
+		{owners.trailing, "_autocommit_removals"},
 	}
 
 	specs := make([]generatedMigrationSpec, 0, len(ordered))

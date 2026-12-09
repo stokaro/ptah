@@ -1127,7 +1127,8 @@ func databaseObjectDroppedRule() Rule {
 // dropsDatabaseObject reports a statement destructive/drop-object reports: a drop of an object
 // whose loss removes behavior, principals or data.
 func dropsDatabaseObject(stmt *Statement) bool {
-	return scanDestructiveObjectDrop(stmt.Words) || stmt.hasEffect(lintext.FactStatefulDrop) || scanPrincipalDrop(stmt.Words, stmt.Target)
+	return scanDestructiveObjectDrop(stmt.Words) || stmt.hasEffect(lintext.FactStatefulDrop) || scanPrincipalDrop(stmt.Words, stmt.Target) ||
+		scanStorageRemoval(stmt.Words)
 }
 
 // objectDropBaselineSubjects are the statements destructive/drop-object reads the starting state
@@ -1841,9 +1842,22 @@ func scanDestructiveObjectDrop(w []string) bool {
 	// whether an apply proceeds (stokaro/ptah#2358).
 	case "TYPE", "EXTENSION", "FUNCTION", "PROCEDURE", "TRIGGER", "ROLE", "POLICY", "SCHEMA":
 		return true
+	case "PARTITION":
+		// A SQL Server partition function or scheme. A table or an index
+		// built on one stops the drop, and dropping one a migration later
+		// needs removes the layout its rows are spread by.
+		return len(w) > 2 && (w[2] == "FUNCTION" || w[2] == "SCHEME")
 	default:
 		return false
 	}
+}
+
+// scanStorageRemoval reports ALTER DATABASE ... REMOVE FILE and REMOVE
+// FILEGROUP, which give a database's storage back: SQL Server spells a file
+// and a filegroup as clauses of the database rather than as objects a DROP
+// names.
+func scanStorageRemoval(w []string) bool {
+	return len(w) > 4 && w[0] == "ALTER" && w[1] == "DATABASE" && w[3] == "REMOVE" && (w[4] == "FILE" || w[4] == "FILEGROUP")
 }
 
 // scanPrincipalDrop reports DROP USER and DROP GROUP on a target whose

@@ -2,6 +2,7 @@ package schemacensus
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
@@ -10,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/engine"
@@ -124,7 +126,34 @@ func emptyCatalogForCell(cell capabilityprobe.Cell) (*catalog.Database, error) {
 		}
 		current.FeatureCoverage = known
 	}
+	if cell.Dialect == platform.ClickHouse && holdsWorkloadEntities(cell.Line) {
+		// A read of a server from 24.11 on describes its resources and
+		// workloads; an empty server holds none.
+		known, err := chschema.WorkloadEntityCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
+		if err != nil {
+			return nil, err
+		}
+		current.FeatureCoverage = known
+	}
 	return current, nil
+}
+
+// holdsWorkloadEntities reports whether a ClickHouse release line such as
+// "26.11" is 24.11 or later, the first line with resources and workloads.
+func holdsWorkloadEntities(line string) bool {
+	year, release, ok := strings.Cut(line, ".")
+	if !ok {
+		return false
+	}
+	major, err := strconv.Atoi(year)
+	if err != nil {
+		return false
+	}
+	minor, err := strconv.Atoi(release)
+	if err != nil {
+		return false
+	}
+	return major > 24 || major == 24 && minor >= 11
 }
 
 // SurfaceDifference is one field the two surfaces do not agree about, and the

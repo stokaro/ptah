@@ -207,6 +207,16 @@ func TestEmissionsOf_ReadsTheShapesTheRenderersWrite(t *testing.T) {
 			want:       []schemacensus.Emission{{Kind: "row policy", Name: "tenant_rows"}},
 		},
 		{
+			name:       "a ClickHouse resource",
+			statements: []string{"CREATE RESOURCE `disk_read` (READ DISK `s3`);"},
+			want:       []schemacensus.Emission{{Kind: "resource", Name: "disk_read"}},
+		},
+		{
+			name:       "a ClickHouse workload",
+			statements: []string{"CREATE WORKLOAD `production` IN `all` SETTINGS weight = 9 FOR `disk_read`;"},
+			want:       []schemacensus.Emission{{Kind: "workload", Name: "production"}},
+		},
+		{
 			name:       "a table and the constraint inside it",
 			statements: []string{"CREATE TABLE `t` (`s` VARCHAR(32), CONSTRAINT `t_s_uq` UNIQUE (`s`));"},
 			want: []schemacensus.Emission{

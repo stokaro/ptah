@@ -160,6 +160,17 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 			schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
 		}
 	}
+	// Workload entities belong to the server, not to the database, and a
+	// read reports them so a comparison can tell a declared entity from one
+	// the server holds; the comparison, not the read, decides which of them
+	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
+	// selectors leave them out, `*[type=workload_entity]`, sends no query to
+	// either catalog.
+	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
+			return nil, err
+		}
+	}
 	if r.caps.Has(capability.RowLevelSecurity) {
 		// Reading system.row_policies needs a privilege of its own, exactly as
 		// system.roles and system.grants do, so the same degradation applies:

@@ -1,0 +1,103 @@
+{
+  "$id": "ptah.run/clickhouse/workload-entity/v1",
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\u0000]*$"
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clauses"
+      ],
+      "properties": {
+        "clauses": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "access"
+            ],
+            "properties": {
+              "access": {
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "disk": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        }
+      },
+      "constraint": "A disk resource. Each clause schedules the reads or the writes of one disk, or of every disk when disk is omitted. The clauses are a set."
+    },
+    "workload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parent": {
+          "$ref": "#/$defs/text"
+        },
+        "settings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "value": {
+                "$ref": "#/$defs/text"
+              },
+              "resource": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        }
+      },
+      "constraint": "A workload. An omitted parent is a root workload. value is the SQL literal, a number or a single-quoted string; an omitted resource applies the setting to every resource. Settings are a set keyed by name and resource."
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resource": {
+          "$ref": "#/$defs/resource"
+        },
+        "workload": {
+          "$ref": "#/$defs/workload"
+        }
+      },
+      "constraint": "Exactly one of resource and workload. The object's identity carries the entity's name, which resources and workloads share. Null is invalid."
+    }
+  },
+  "values": {
+    "desired": {
+      "ptah.run/clickhouse/workload-entity": {
+        "$ref": "#/$defs/entity"
+      }
+    },
+    "observed": {
+      "ptah.run/clickhouse/workload-entity": {
+        "$ref": "#/$defs/entity"
+      }
+    }
+  },
+  "canonicalization": "Sort clauses by access then disk, and settings by resource then name. Strings must be valid UTF-8. A setting value keeps its spelling; comparison reads two numbers by value."
+}

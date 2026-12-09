@@ -156,3 +156,62 @@ func IndexBlockSizeCodecs() []schemaext.Codec {
 func IndexBlockSizeCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	return coverage(IndexBlockSizeKind, IndexBlockSizeCodecs(), representation, knowledge, subjects)
 }
+
+//go:embed partition-codecs.json
+var partitionDefinition []byte
+
+// PartitionWireDefinition returns an independent description of the table
+// partitioning wire model. The definition covers both representations.
+func PartitionWireDefinition() json.RawMessage { return slices.Clone(partitionDefinition) }
+
+var (
+	partitioningShape = wireShape[Partitioning]("MySQL table partitioning")
+	partitionShape    = wireShape[PartitionDefinition]("MySQL partition definition")
+)
+
+// PartitionCodecs returns the version-one desired and observed table
+// partitioning codecs, in that order, with the strictness [TableCodecs] has.
+func PartitionCodecs() []schemaext.Codec {
+	return []schemaext.Codec{
+		schemaext.ModelCodec[*DesiredPartition]{
+			Prototype: &DesiredPartition{}, Representation: schemaext.Desired, Version: 1, Definition: PartitionWireDefinition(),
+			Shape: decodePartitioningShape, Validate: ValidateDesiredPartition,
+		}.Codec(),
+		schemaext.ModelCodec[*ObservedPartition]{
+			Prototype: &ObservedPartition{}, Representation: schemaext.Observed, Version: 1, Definition: PartitionWireDefinition(),
+			Shape: decodePartitioningShape, Validate: ValidateObservedPartition,
+		}.Codec(),
+	}
+}
+
+// decodePartitioningShape checks the partitioning object and each partition
+// definition in it.
+func decodePartitioningShape(data json.RawMessage) error {
+	fields, err := schemaext.DecodeObject(data, partitioningShape)
+	if err != nil {
+		return err
+	}
+	raw, found := fields["partitions"]
+	if !found {
+		return nil
+	}
+	partitions, err := schemaext.DecodeJSON[[]json.RawMessage](raw)
+	if err != nil {
+		return err
+	}
+	for _, partition := range partitions {
+		if _, err := schemaext.DecodeObject(partition, partitionShape); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PartitionCoverage records what one source knows about table partitioning.
+// knowledge is the claim for every table the source describes; subjects
+// override it for individual tables. A source that can spell partitioning
+// claims [schemaext.Complete]: a table it declares without it is not
+// partitioned.
+func PartitionCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
+	return coverage(PartitionKind, PartitionCodecs(), representation, knowledge, subjects)
+}

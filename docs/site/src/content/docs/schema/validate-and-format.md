@@ -305,10 +305,10 @@ Some declarations belong to a whole object rather than to a column or an index:
 | Role comment | PostgreSQL, YugabyteDB | CockroachDB, the MySQL family, SQL Server, Oracle, ClickHouse |
 
 Losing the partitioning produces one ordinary table where a partitioned one was
-declared. The MySQL family refuses a partitioning instead of dropping it, from
-every source: Ptah does not model MySQL or MariaDB partitioning
-([stokaro/ptah#6357](https://github.com/stokaro/ptah/issues/6357)), and an
-existing table without partitions would otherwise compare as synced. CockroachDB
+declared. The MySQL family refuses this partition key instead of dropping it:
+its own partitioning holds partition definitions the key does not, and is
+declared with `PARTITION BY` or the `partition_by` platform property (see
+[MySQL table partitioning](../../databases/mysql/#table-partitioning)). CockroachDB
 refuses it too. SQLite and Oracle report a schema and a role as unsupported objects
 outright, so they name the loss already and add no second line about a property.
 

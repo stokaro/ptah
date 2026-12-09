@@ -636,12 +636,26 @@ func checkEncodedBlock(extension Extension, block EncodedBlock) error {
 				schemaext.ErrInvalidValue, extension.Owner, block.Type, attribute.Name)
 		}
 		names[attribute.Name] = true
-		if !writable(attribute.Value) {
+		if !writable(attribute.Value) && !ownBlockReference(extension, attribute.Value) {
 			return fmt.Errorf("%w: HCL encoder of %s wrote attribute %q of block %q as %q, which the writer cannot write",
 				schemaext.ErrInvalidValue, extension.Owner, attribute.Name, block.Type, attribute.Value.Kind)
 		}
 	}
 	return checkEncodedChildren(extension, block, names)
+}
+
+// ownBlockReference reports a [Ref] to an object of one of the extension's
+// own top-level block types, by name and with no schema, such as a partition
+// scheme's reference to its partition_function. The writer writes it as
+// `<type>.<name>`, which the reader reads back as a reference of the
+// attribute's Refers type.
+func ownBlockReference(extension Extension, value Value) bool {
+	if value.Kind != Ref || value.Reference == nil || value.Reference.Name == "" || value.Reference.Schema != "" {
+		return false
+	}
+	return slices.ContainsFunc(extension.Blocks, func(block Block) bool {
+		return block.Site == TopLevel && block.Type == value.Reference.Kind
+	})
 }
 
 // checkEncodedChildren refuses a child without a type or a required name,
@@ -732,7 +746,9 @@ func checkUnlabeled(extension Extension, block EncodedBlock) error {
 
 // writable reports whether the writer can write value: a string, a bool,
 // decimal digits, SQL text, a table or local column reference, or a list of
-// local columns, roles, tables and names of no kind. The writer quotes any SQL text inside its sql() call. A
+// local columns, roles, tables and names of no kind. A top-level block may
+// also write a reference to its owner's own block type; see
+// [ownBlockReference]. The writer quotes any SQL text inside its sql() call. A
 // [Text] and a [TypeName] are what the reader reads, and an owner writes a
 // type as SQL.
 func writable(value Value) bool {

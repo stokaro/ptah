@@ -3,6 +3,7 @@ package sqlext
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -505,6 +506,7 @@ func (s Set) Parse(ctx context.Context, target string, matches []Match, document
 				claim.Reference = new(*claim.Reference)
 				claim.Reference.Columns = slices.Clone(claim.Reference.Columns)
 			}
+			claim.TableOptions = maps.Clone(claim.TableOptions)
 			request.Claims = append(request.Claims, claim)
 		}
 		result, err := extension.Parser.ParseSQL(ctx, request)

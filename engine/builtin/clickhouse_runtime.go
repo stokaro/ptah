@@ -44,11 +44,13 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Codecs = append(provider.Codecs, chschema.RefreshCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.ViewStorageCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.RowPolicyCodecs()...)
+	provider.Codecs = append(provider.Codecs, chschema.WorkloadEntityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.ColumnCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.Codecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.IndexCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RefreshCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RowPolicyCodecs()...)
+	provider.Codecs = append(provider.Codecs, chdiff.WorkloadEntityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.ColumnCodecs()...)
 	provider.Codecs = append(provider.Codecs, chast.Codecs()...)
 	provider.Properties = []engine.PropertySource{
@@ -58,6 +60,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Conversions = []engine.Conversion{{Target: name,
 		Kinds: []schemaext.Kind{
 			chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.ViewStorageKind, chschema.RowPolicyKind, chschema.ColumnKind,
+			chschema.WorkloadEntityKind,
 		}, Service: chconvert.Service{}}}
 	// A description that does not describe policies, such as an export of a
 	// read whose account may not read system.row_policies, describes none of
@@ -65,8 +68,12 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	// the server holds.
 	provider.CoverageLimits = append(provider.CoverageLimits,
 		schemaext.LimitMapping{Header: coverage.Policy, Model: chschema.RowPolicyKind, Names: rowPolicyNames})
-	provider.Comparisons = []engine.ObjectComparison{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
-		ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}}}
+	provider.Comparisons = []engine.ObjectComparison{
+		{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
+			ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}},
+		{Target: name, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+			ChangeKinds: []schemaext.Kind{chdiff.WorkloadEntityKind}, Service: chcompare.WorkloadEntityService{}},
+	}
 	provider.Normalizations = []engine.Normalization{{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind}, Service: chprobe.Service{}}}
 	provider.FacetComparisons = []engine.FacetComparison{
 		{
@@ -111,7 +118,14 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			Target: name, Kinds: []schemaext.Kind{chdiff.RowPolicyKind}, ParentKinds: []schemaext.Kind{chschema.RowPolicyKind},
 			OperationKinds: []schemaext.Kind{chast.RowPolicyKind}, Service: chplan.RowPolicyService{},
 		},
+		{
+			Target: name, Kinds: []schemaext.Kind{chdiff.WorkloadEntityKind},
+			OperationKinds: []schemaext.Kind{chast.WorkloadEntityKind}, Service: chplan.WorkloadEntityService{},
+		},
 	}
+	provider.Declarations = append(provider.Declarations, engine.DeclarationPlanning{Target: name,
+		Kinds: []schemaext.Kind{chschema.WorkloadEntityKind}, OperationKinds: []schemaext.Kind{chast.WorkloadEntityKind},
+		Service: chplan.WorkloadEntityService{}})
 	provider.Reversals = []engine.Reversal{
 		{Target: name, Kinds: []schemaext.Kind{chdiff.TableKind}, Service: chreverse.Service{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.IndexKind}, Service: chreverse.IndexService{}},
@@ -127,6 +141,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			engine.Reporting{Representation: representation, Definitions: chreport.ViewStorageDefinitions(), Service: chreport.ViewStorageService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.ColumnDefinitions(), Service: chreport.ColumnService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RowPolicyDefinitions(), Service: chreport.RowPolicyService{}},
+			engine.Reporting{Representation: representation, Definitions: chreport.WorkloadEntityDefinitions(), Service: chreport.WorkloadEntityService{}},
 		)
 	}
 }

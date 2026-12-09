@@ -31,6 +31,8 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/pgpolicyprovider"
 	"ptah.run/internal/pgpublicationprovider"
@@ -83,8 +85,8 @@ func validateOracleObjects(dialect string, objects schemaext.Objects) error {
 }
 
 // validateSecurityPolicies accepts the security policies, the extended
-// properties and the synonyms the SQL Server owners plan, and refuses every
-// other named object.
+// properties, the storage objects and the synonyms the SQL Server owners
+// plan, and refuses every other named object.
 func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 	all, err := objects.All()
 	if err != nil {
@@ -104,6 +106,10 @@ func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 			if err := synonym.ValidateDesired(value); err != nil {
 				return err
 			}
+		case *mssqlstorage.DesiredFilegroup, *mssqlstorage.DesiredFunction, *mssqlstorage.DesiredScheme:
+			if err := mssqlstorage.ValidateDesired(value); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
 		}
@@ -112,14 +118,21 @@ func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 }
 
 // validateRowPolicyObjects accepts the row policies a ClickHouse table
-// declares, which the renderer writes after the table's CREATE TABLE, and
-// refuses every other named object.
+// declares, which the renderer writes after the table's CREATE TABLE, and the
+// workload entities the ClickHouse owner plans, and refuses every other named
+// object.
 func validateRowPolicyObjects(dialect string, objects schemaext.Objects) error {
 	all, err := objects.All()
 	if err != nil {
 		return err
 	}
 	for _, object := range all {
+		if entity, ok := object.Value.(*chschema.DesiredWorkloadEntity); ok {
+			if _, err := chschema.DesiredWorkloadEntityObject(object.Ref, *entity); err != nil {
+				return err
+			}
+			continue
+		}
 		value, ok := object.Value.(*chschema.DesiredRowPolicy)
 		if !ok {
 			return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
@@ -256,6 +269,8 @@ func prepareTableFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		}
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}
@@ -278,6 +293,8 @@ func prepareIndexFacets(dialect string, facets schemaext.Facets) (schemaext.Face
 		validate = mysqlrender.ValidateIndexFacets
 	case platform.Oracle:
 		validate = oraclephysical.ValidateFacets
+	case platform.SQLServer:
+		validate = mssqlplacement.ValidateFacets
 	default:
 		return refuseActiveFacets(dialect, projected)
 	}

@@ -393,3 +393,45 @@ func TestSet_Encode_HandsEachOwnerItsMaterializedViews(t *testing.T) {
 	c.Assert(requests[0].MaterializedViews[0].Slot, qt.Equals, slot)
 	c.Assert(requests[0].MaterializedViews[0].Facets.Kinds(), qt.DeepEquals, []schemaext.Kind{"example.org/a/x"})
 }
+
+// referringExtension reads a top-level `rule` block that refers to another
+// rule, and writes block as its encoding.
+func referringExtension(block hclext.EncodedBlock) hclext.Extension {
+	return hclext.Extension{Owner: "example.org/a", Kinds: []schemaext.Kind{"example.org/a/x"},
+		Blocks: []hclext.Block{{Site: hclext.TopLevel, Type: "rule", Naming: hclext.SchemaAndName,
+			Attributes: []hclext.Attribute{{Name: "after", Kind: hclext.Ref, Refers: "rule"}}}},
+		Decoder: answeringDecoder{},
+		Encoder: answeringEncoder{result: hclext.EncodeResult{Blocks: []hclext.EncodedBlock{block}}}}
+}
+
+// An owner may write a reference to an object of one of its own top-level
+// block types, which the writer writes as `<type>.<name>`.
+func TestSet_Encode_WritesAReferenceToItsOwnBlock_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	block := hclext.EncodedBlock{Type: "rule", Name: "r2", Placement: hclext.BeforeTypes,
+		Attributes: []hclext.EncodedAttribute{{Name: "after", Value: hclext.Value{Kind: hclext.Ref, Reference: &hclext.Reference{Kind: "rule", Name: "r1"}}}}}
+	set := must.Must(hclext.NewSet(referringExtension(block)))
+
+	encoded, err := set.Encode(t.Context(), hclext.EncodeRequest{Objects: []schemaext.Object{object("example.org/a/x", "r2")}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(encoded.Blocks, qt.DeepEquals, []hclext.EncodedBlock{block})
+}
+
+// A reference to its own block type is writable only by name: such a block
+// names no schema, so a schema-qualified one is refused, as is one without a
+// name.
+func TestSet_Encode_WritesAReferenceToItsOwnBlock_FailurePath(t *testing.T) {
+	for _, reference := range []hclext.Reference{{Kind: "rule", Schema: "app", Name: "r1"}, {Kind: "rule"}} {
+		t.Run(reference.Schema+"."+reference.Name, func(t *testing.T) {
+			c := qt.New(t)
+			set := must.Must(hclext.NewSet(referringExtension(hclext.EncodedBlock{Type: "rule", Name: "r2", Placement: hclext.BeforeTypes,
+				Attributes: []hclext.EncodedAttribute{{Name: "after", Value: hclext.Value{Kind: hclext.Ref, Reference: &reference}}}})))
+
+			encoded, err := set.Encode(t.Context(), hclext.EncodeRequest{Objects: []schemaext.Object{object("example.org/a/x", "r2")}})
+
+			c.Assert(err, qt.ErrorMatches, `invalid feature value: HCL encoder of example.org/a wrote attribute "after" of block "rule" as "reference", which the writer cannot write`)
+			c.Assert(encoded, qt.DeepEquals, hclext.EncodeResult{})
+		})
+	}
+}

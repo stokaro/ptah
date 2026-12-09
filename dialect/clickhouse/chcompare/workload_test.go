@@ -1,0 +1,184 @@
+package chcompare_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcompare"
+	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/dialect/clickhouse/chschema"
+)
+
+func workload(parent string, settings ...chschema.WorkloadSetting) chschema.WorkloadEntity {
+	return chschema.WorkloadEntity{Workload: &chschema.Workload{Parent: parent, Settings: settings}}
+}
+
+func diskResource(disk string) chschema.WorkloadEntity {
+	return chschema.WorkloadEntity{Resource: &chschema.Resource{Clauses: []chschema.ResourceClause{{Access: chschema.DiskRead, Disk: disk}}}}
+}
+
+func desiredEntities(c *qt.C, entities map[string]chschema.WorkloadEntity) schemaext.Objects {
+	c.Helper()
+	var objects []schemaext.Object
+	for name, entity := range entities {
+		object, err := chschema.DesiredWorkloadEntityObject(chschema.WorkloadEntityRef(name), chschema.DesiredWorkloadEntity{WorkloadEntity: entity})
+		c.Assert(err, qt.IsNil)
+		objects = append(objects, object)
+	}
+	collection, err := schemaext.NewObjects(objects...)
+	c.Assert(err, qt.IsNil)
+	return collection
+}
+
+func currentEntities(c *qt.C, entities map[string]chschema.WorkloadEntity, unread ...schemaext.SubjectCoverage) schemaext.ObjectState {
+	c.Helper()
+	var objects []schemaext.Object
+	for name, entity := range entities {
+		object, err := chschema.ObservedWorkloadEntityObject(chschema.WorkloadEntityRef(name), chschema.ObservedWorkloadEntity{WorkloadEntity: entity})
+		c.Assert(err, qt.IsNil)
+		objects = append(objects, object)
+	}
+	collection, err := schemaext.NewObjects(objects...)
+	c.Assert(err, qt.IsNil)
+	coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, unread)
+	c.Assert(err, qt.IsNil)
+	return schemaext.ObjectState{Objects: collection, Coverage: coverage}
+}
+
+func compareWorkloads(c *qt.C, desired schemaext.Objects, current schemaext.ObjectState) schemaext.ObjectComparisonResult {
+	c.Helper()
+	result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+		Target: platform.ClickHouse, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+		Desired: schemaext.ObjectState{Objects: desired}, Current: current,
+	})
+	c.Assert(err, qt.IsNil)
+	return result
+}
+
+type changeSummary struct {
+	Name          string
+	Before, After string
+}
+
+func summarize(changes []schemaext.ChangeRecord) []changeSummary {
+	summaries := make([]changeSummary, len(changes))
+	for i, change := range changes {
+		before, after, _ := strings.Cut(change.Value.(*chdiff.WorkloadEntity).String(), " -> ")
+		summaries[i] = changeSummary{Name: change.Subject.Name.Source, Before: before, After: after}
+	}
+	return summaries
+}
+
+// TestWorkloadEntityService_HappyPath covers the authority a declaration
+// takes: it creates and replaces what it declares, drops a workload it took
+// out of a hierarchy it states, and keeps every other entity the server
+// holds, an unread one included.
+func TestWorkloadEntityService_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := desiredEntities(c, map[string]chschema.WorkloadEntity{
+		"io":    diskResource("default"),
+		"team":  workload("all", chschema.WorkloadSetting{Name: "weight", Value: "5"}),
+		"leaf":  workload("team", chschema.WorkloadSetting{Name: "max_io_requests", Value: "10", Resource: "io"}),
+		"same":  workload("all", chschema.WorkloadSetting{Name: "weight", Value: "1.50"}),
+		"named": workload("kept_below_team"),
+	})
+	current := currentEntities(c, map[string]chschema.WorkloadEntity{
+		"all":             workload(""),
+		"io":              diskResource("s3"),
+		"team":            workload("all", chschema.WorkloadSetting{Name: "weight", Value: "2"}),
+		"gone":            workload("team"),
+		"gone_child":      workload("gone"),
+		"kept_below_team": workload("team"),
+		"same":            workload("all", chschema.WorkloadSetting{Name: "weight", Value: "1.5"}),
+		"other":           workload("all"),
+		"other_io":        diskResource("default"),
+	}, schemaext.SubjectCoverage{Kind: chschema.WorkloadEntityKind, Subject: chschema.WorkloadEntityRef("cpu"),
+		Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "a CPU resource"}})
+
+	result := compareWorkloads(c, desired, current)
+
+	c.Assert(result.Complete, qt.IsTrue)
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(summarize(result.Changes), qt.DeepEquals, []changeSummary{
+		{Name: "gone", Before: "WORKLOAD", After: "none"},
+		{Name: "gone_child", Before: "WORKLOAD", After: "none"},
+		{Name: "io", Before: "RESOURCE", After: "RESOURCE"},
+		{Name: "leaf", Before: "none", After: "WORKLOAD"},
+		{Name: "named", Before: "none", After: "WORKLOAD"},
+		{Name: "team", Before: "WORKLOAD", After: "WORKLOAD"},
+	})
+	c.Assert(result.Counts, qt.DeepEquals, []schemaext.ObjectCount{{Kind: chdiff.WorkloadEntityKind, Matched: 3, Added: 2, Removed: 2}})
+}
+
+// TestWorkloadEntityService_DeclaresNothing shows that a declaration stating
+// no entity changes none, whatever the server holds.
+func TestWorkloadEntityService_DeclaresNothing(t *testing.T) {
+	c := qt.New(t)
+	current := currentEntities(c, map[string]chschema.WorkloadEntity{
+		"all": workload(""), "child": workload("all"), "io": diskResource("default"),
+	})
+
+	result := compareWorkloads(c, desiredEntities(c, nil), current)
+
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.HasLen, 0)
+}
+
+func TestWorkloadEntityService_FailurePath(t *testing.T) {
+	t.Run("form changes", func(t *testing.T) {
+		c := qt.New(t)
+		desired := desiredEntities(c, map[string]chschema.WorkloadEntity{"x": workload("")})
+		current := currentEntities(c, map[string]chschema.WorkloadEntity{"x": diskResource("default")})
+
+		result := compareWorkloads(c, desired, current)
+
+		c.Assert(result.Changes, qt.HasLen, 0)
+		c.Assert(result.Undecided, qt.HasLen, 1)
+		c.Assert(result.Undecided[0].Reason, qt.Matches, `the declaration states a WORKLOAD and the server holds a RESOURCE .*`)
+	})
+	t.Run("unread entity of the declared name", func(t *testing.T) {
+		c := qt.New(t)
+		desired := desiredEntities(c, map[string]chschema.WorkloadEntity{"cpu": diskResource("default")})
+		current := currentEntities(c, nil, schemaext.SubjectCoverage{Kind: chschema.WorkloadEntityKind, Subject: chschema.WorkloadEntityRef("cpu"),
+			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "a CPU resource"}})
+
+		result := compareWorkloads(c, desired, current)
+
+		c.Assert(result.Changes, qt.HasLen, 0)
+		c.Assert(result.Undecided, qt.HasLen, 1)
+		c.Assert(result.Undecided[0].Reason, qt.Equals, "the server's workload entity of this name, or its absence, was not established: a CPU resource")
+	})
+	t.Run("server without workload entities", func(t *testing.T) {
+		c := qt.New(t)
+		coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed,
+			schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "ClickHouse 24.10.4.191 has no workload entities; they arrive in 24.11"}, nil)
+		c.Assert(err, qt.IsNil)
+		objects, err := schemaext.NewObjects()
+		c.Assert(err, qt.IsNil)
+
+		result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+			Target: platform.ClickHouse, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+			Desired: schemaext.ObjectState{Objects: desiredEntities(c, map[string]chschema.WorkloadEntity{"team": workload("")})},
+			Current: schemaext.ObjectState{Objects: objects, Coverage: coverage},
+		})
+
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse WORKLOAD "team" cannot be declared on this server: `+
+			`ClickHouse 24\.10\.4\.191 has no workload entities; they arrive in 24\.11`)
+		c.Assert(result.Complete, qt.IsFalse)
+	})
+	t.Run("wrong target", func(t *testing.T) {
+		c := qt.New(t)
+		result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+			Target: platform.MySQL, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+		})
+		c.Assert(err, qt.ErrorMatches, `.*ClickHouse workload entity comparison on "mysql"`)
+		c.Assert(result.Complete, qt.IsFalse)
+	})
+}

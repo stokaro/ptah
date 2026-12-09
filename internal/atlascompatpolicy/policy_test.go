@@ -10,6 +10,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/hclext"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
@@ -23,7 +25,9 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/mssqlstorage"
 	migrationlint "ptah.run/migration/lint"
 )
 
@@ -1301,4 +1305,62 @@ func TestStrictCEInspectedPublication_FailurePath(t *testing.T) {
 		`Atlas Community Edition strict compatibility does not support desired schema publications`)
 	c.Assert(atlascompatpolicy.StrictCE().ValidateInspectedSchema(inspected), qt.ErrorMatches,
 		`Atlas Community Edition strict compatibility does not support inspected schema views`)
+}
+
+// sqlServerPartitions reads the partition_function and partition_scheme
+// blocks in the shape Atlas's public documentation gives them, through the
+// SQL Server storage owner's HCL extension, and a filegroup declared beside
+// them.
+func sqlServerPartitions(c *qt.C) *schemamodel.Database {
+	c.Helper()
+	set := must.Must(hclext.NewSet(mssqlstorage.HCL()))
+	db := must.Must(atlashcl.ParseWithOptions(c.Context(), []byte(`
+partition_function "PF1" {
+  input  = int
+  values = ["100", "200"]
+}
+
+partition_scheme "PS1" {
+  partition  = partition_function.PF1
+  filegroups = ["PRIMARY", "PRIMARY", "PRIMARY"]
+}
+`), "schema.hcl", atlashcl.Options{HCL: set}))
+	db.FeatureObjects = must.Must(db.FeatureObjects.With(mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: "fg_hot"})))
+	return db
+}
+
+// Strict CE refuses each SQL Server storage object by name: the pinned
+// Community Edition reads no such block, and Atlas documents them as part of
+// its paid SQL Server support.
+func TestStrictCERefusesSQLServerStorage_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		kind schemaext.Kind
+	}{
+		{name: "filegroups", kind: mssqlstorage.FilegroupKind},
+		{name: "partition functions", kind: mssqlstorage.FunctionKind},
+		{name: "partition schemes", kind: mssqlstorage.SchemeKind},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := sqlServerPartitions(c)
+			db.FeatureObjects = db.FeatureObjects.Select(func(ref objectidentity.ID) bool { return ref.Kind == objectidentity.Kind(test.kind) })
+
+			err := atlascompatpolicy.StrictCE().ValidateDesiredSchema(db)
+
+			c.Assert(err, qt.ErrorMatches, `Atlas Community Edition strict compatibility does not support desired schema `+test.name)
+		})
+	}
+}
+
+// The default compatibility profile keeps the documented blocks reachable:
+// the control for the refusal above.
+func TestFullCompatibilityRetainsSQLServerStorage_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := sqlServerPartitions(c)
+
+	err := atlascompatpolicy.Full().ValidateDesiredSchema(db)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.FeatureObjects.Len(), qt.Equals, 3)
 }

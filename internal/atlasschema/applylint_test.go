@@ -35,8 +35,10 @@ func codesOf(findings []lint.Finding) []string {
 	return slices.Compact(codes)
 }
 
-// TestLintPlan_RunsOnlyTheRulesThePolicyNames walks the four policy shapes an
-// atlas.hcl can present. The first row is the one that proves the plan is
+// TestLintPlan_RunsOnlyTheRulesThePolicyNames walks the four policy shapes a
+// project can present, named as the lint core names rules. The compatibility
+// surface translates an atlas.hcl policy's Atlas spellings before this pass;
+// internal/cli/atlas/internal/atlaslint holds that translation. The first row is the one that proves the plan is
 // lintable at all: without it, the three empty rows would agree just as well
 // with a build that had stopped linting entirely.
 func TestLintPlan_RunsOnlyTheRulesThePolicyNames(t *testing.T) {
@@ -46,13 +48,13 @@ func TestLintPlan_RunsOnlyTheRulesThePolicyNames(t *testing.T) {
 		want    []string
 	}{
 		{
-			name:    "a lint block naming the destructive analyzer",
+			name:    "a policy naming the destructive category",
 			configs: map[string]lint.RuleConfig{"destructive": {}},
 			want:    []string{"destructive/drop-table"},
 		},
 		{
-			name:    "a lint block naming another analyzer",
-			configs: map[string]lint.RuleConfig{"concurrent_index": {}},
+			name:    "a policy naming another category",
+			configs: map[string]lint.RuleConfig{"transaction": {}},
 			want:    make([]string, 0),
 		},
 		{
@@ -78,33 +80,6 @@ func TestLintPlan_RunsOnlyTheRulesThePolicyNames(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(codesOf(findings), qt.DeepEquals, row.want)
-		})
-	}
-}
-
-// TestFormatPlanLintFindings_NamesTheRuleByTheDialectsCode holds the refusal
-// to the code each engine reports: rewrite/alter-column-type is Atlas PG301 on
-// PostgreSQL and MY130 on MySQL, so a lookup that ignores the dialect fails one
-// row whichever engine it falls back to. A rule Atlas has no check for keeps
-// its name.
-func TestFormatPlanLintFindings_NamesTheRuleByTheDialectsCode(t *testing.T) {
-	tests := []struct {
-		name    string
-		rule    string
-		dialect string
-		want    string
-	}{
-		{name: "postgres", rule: "rewrite/alter-column-type", dialect: "postgres", want: "\n  - PG301 error: m"},
-		{name: "mysql", rule: "rewrite/alter-column-type", dialect: "mysql", want: "\n  - MY130 error: m"},
-		{name: "a rule with no Atlas check", rule: "destructive/truncate-table", dialect: "postgres", want: "\n  - destructive/truncate-table error: m"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			got := atlasschema.FormatPlanLintFindings([]lint.Finding{{Rule: test.rule, Severity: lint.SeverityError, Message: "m"}}, test.dialect)
-
-			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }

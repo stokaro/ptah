@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/mysqlpartition"
 )
 
 // The frontend's directives whose declarations carry the owner's settings.
@@ -87,7 +88,11 @@ func slotAttributes(slot annotation.SlotFacets) ([]annotation.SlotAttributes, er
 		// acceptedKinds refused anything else on either.
 		if !slot.Slot.PrimaryKey {
 			properties, err := tableOptionProperties(slot.Facets)
-			return []annotation.SlotAttributes{{Slot: slot.Slot, Attributes: properties}}, err
+			if err != nil {
+				return nil, err
+			}
+			partitioning, err := partitionProperties(slot.Facets)
+			return []annotation.SlotAttributes{{Slot: slot.Slot, Attributes: append(properties, partitioning...)}}, err
 		}
 		size, err := blockSizeAttributes(PrimaryKeyBlockSizeAttribute, slot.Facets)
 		return []annotation.SlotAttributes{{Slot: slot.Slot, Attributes: size}}, err
@@ -105,7 +110,7 @@ func slotAttributes(slot annotation.SlotFacets) ([]annotation.SlotAttributes, er
 func acceptedKinds(slot annotation.Slot) map[schemaext.Kind]bool {
 	switch {
 	case slot.Directive == tableDirective && !slot.PrimaryKey:
-		return map[schemaext.Kind]bool{mysqlschema.TableKind: true}
+		return map[schemaext.Kind]bool{mysqlschema.TableKind: true, mysqlschema.PartitionKind: true}
 	case slot.Directive == fieldDirective:
 		return map[schemaext.Kind]bool{mysqlschema.ColumnSettingsKind: true}
 	case slot.Directive == indexDirective:
@@ -206,4 +211,35 @@ func targetsOf(facets schemaext.Facets, kind schemaext.Kind) []string {
 		return targets
 	}
 	return mysqlschema.Targets()
+}
+
+// partitionProperties writes a table's partitioning as the partition_by
+// platform property the owner decodes, once for each target it is bound to.
+// A read binds what it observes to both MySQL and MariaDB.
+func partitionProperties(facets schemaext.Facets) ([]annotation.EncodedAttribute, error) {
+	value, found, err := facets.Get(mysqlschema.PartitionKind)
+	if err != nil || !found {
+		return nil, err
+	}
+	var partitioning mysqlschema.Partitioning
+	switch typed := value.(type) {
+	case *mysqlschema.DesiredPartition:
+		if err := mysqlschema.ValidateDesiredPartition(typed); err != nil {
+			return nil, err
+		}
+		partitioning = mysqlschema.Partitioning(*typed)
+	case *mysqlschema.ObservedPartition:
+		if err := mysqlschema.ValidateObservedPartition(typed); err != nil {
+			return nil, err
+		}
+		partitioning = mysqlschema.Partitioning(*typed)
+	default:
+		return nil, fmt.Errorf("%w: facet %q has unexpected type %T", schemaext.ErrInvalidValue, mysqlschema.PartitionKind, value)
+	}
+	var attributes []annotation.EncodedAttribute
+	for _, target := range targetsOf(facets, mysqlschema.PartitionKind) {
+		attributes = append(attributes, annotation.EncodedAttribute{Name: "platform." + target + "." + mysqlpartition.Property,
+			Value: mysqlpartition.Clause(partitioning)})
+	}
+	return attributes, nil
 }

@@ -64,6 +64,7 @@ func (r *Runtime) CompareFeatures(ctx context.Context, request schemaext.Compari
 		},
 		Changes: objectResult.Changes, FacetChanges: facetResult.Changes,
 		Undecided: append(slices.Clone(objectResult.Undecided), facetResult.Undecided...),
+		Unmanaged: slices.Clone(objectResult.Unmanaged),
 		Skipped:   skipped,
 		Counts:    objectTally.result(),
 	}
@@ -72,6 +73,11 @@ func (r *Runtime) CompareFeatures(ctx context.Context, request schemaext.Compari
 	}
 	for i := range result.Undecided {
 		result.Undecided[i].Label, _ = r.Label(result.Undecided[i].Kind)
+	}
+	for i, object := range result.Unmanaged {
+		if object.Label == "" {
+			result.Unmanaged[i].Label, _ = r.Label(schemaext.Kind(object.Subject.Kind))
+		}
 	}
 	slices.SortFunc(result.Undecided, func(a, b schemaext.UndecidedChange) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), schemaext.CompareRefs(a.Subject, b.Subject))

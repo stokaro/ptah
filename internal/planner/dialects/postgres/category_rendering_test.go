@@ -50,6 +50,7 @@ var supplementalDiffCategories = map[string]string{
 	"UnmanagedOwnerPrivileges":        "a diagnostic of the comparison: owner privileges the desired state does not manage, for which Ptah plans nothing by design, so no statement renders from it (stokaro/ptah#5765)",
 	"UnmanagedRoleMemberships":        "a diagnostic of the comparison: memberships whose member states no member_of, for which Ptah plans nothing by design, so no statement renders from it",
 	"UnmanagedDenies":                 "a diagnostic of the comparison: SQL Server DENY rows the plan keeps, for which Ptah plans nothing by design, so no statement renders from it",
+	"UnmanagedFeatures":               "a diagnostic of the comparison: owned objects of a kind the schema declares none of, which it does not manage, so no statement renders from it",
 	"GrantsDeniesTake":                "the declared column grants a SQL Server DENY in DeniesAdded takes, which the SQL Server plan grants again after the DENY. It holds an entry only beside a DENY, which this planner refuses by name (the DeniesAdded fixture), so it reads the field nowhere",
 	"GrantsReplaced":                  "the SQL Server grants a DENY in DeniesAdded takes the place of. A reversal reads it and no planner does, and it holds an entry only beside a DENY, which this planner refuses by name (the DeniesAdded fixture)",
 	"DeniesReplaced":                  "the SQL Server DENY rows a statement of the plan takes the place of. A reversal reads it and no planner does, and only a SQL Server read holds a DENY row",

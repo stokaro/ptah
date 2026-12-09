@@ -19,6 +19,8 @@ import (
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
 )
 
@@ -108,6 +110,8 @@ func corpus() []Fixture {
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
+		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
+		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
@@ -156,6 +160,7 @@ func corpus() []Fixture {
 		{Name: "matview-refresh-after", Schema: matViewRefreshAfterFixture()},
 		{Name: "matview-target", Schema: matViewTargetFixture()},
 		{Name: "table-row-policy", Schema: tableRowPolicyFixture()},
+		{Name: "workload-entity", Schema: workloadEntityFixture()},
 		{Name: "table-row-policy-all-except", Schema: tableRowPolicyAllExceptFixture()},
 		{Name: "function", Schema: functionFixture()},
 		{Name: "function-planner-properties", Schema: functionPlannerPropertiesFixture()},
@@ -176,6 +181,9 @@ func corpus() []Fixture {
 		{Name: "pgtype-types", Schema: ownedTypeFixture()},
 		{Name: "oratype-types", Schema: ownedOracleTypeFixture()},
 		{Name: "extended-property", Schema: extendedPropertyFixture()},
+		{Name: "storage", Schema: storageFixture()},
+		{Name: "table-mssql-placement", Schema: tablePlacementFixture()},
+		{Name: "index-mssql-placement", Schema: indexPlacementFixture()},
 		{Name: "role", Schema: roleFixture()},
 		{Name: "role-settings", Schema: roleSettingsFixture()},
 		{Name: "role-cockroachdb", Schema: cockroachRoleFixture()},
@@ -918,6 +926,38 @@ func tableMySQLFixture() schemamodel.Database {
 	})
 }
 
+// tableMySQLPartitionRangeFixture partitions a MySQL table by a RANGE
+// expression with named, bounded partitions, which carries the expression and
+// the partition definitions.
+func tableMySQLPartitionRangeFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t",
+		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredPartition{
+			Method: mysqlschema.PartitionRange,
+			Expr:   "id",
+			Partitions: []mysqlschema.PartitionDefinition{
+				{Name: "p0", Values: "10"},
+				{Name: "p1", Values: "MAXVALUE"},
+			},
+		})),
+	})
+}
+
+// tableMySQLPartitionKeyFixture partitions a MySQL table by LINEAR KEY over a
+// column into a counted number of partitions, which carries the columns, the
+// LINEAR keyword and the count that the RANGE fixture leaves out.
+func tableMySQLPartitionKeyFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t",
+		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredPartition{
+			Method:  mysqlschema.PartitionKey,
+			Linear:  true,
+			Columns: []string{"id"},
+			Count:   4,
+		})),
+	})
+}
+
 // tableEngineFixture declares a table's engine with the common attribute,
 // which the MySQL family's owner absorbs.
 func tableEngineFixture() schemamodel.Database {
@@ -1577,6 +1617,38 @@ func extendedPropertyFixture() schemamodel.Database {
 		Property: mssqlproperty.Property{Name: "ptah_note", Schema: "dbo", Table: "t", Column: "id", Value: "identifier"},
 	})))
 	db.FeatureCoverage = must.Must(mssqlproperty.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+func storageFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.FeatureObjects = must.Must(schemaext.NewObjects(
+		mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: "fg", Files: []mssqlstorage.File{{Name: "fg_1", Path: "/data/fg_1.ndf"}}}),
+		mssqlstorage.DeclaredFunction(mssqlstorage.DesiredFunction{Name: "pf", Input: "int", Range: "RIGHT", Values: []string{"100"}}),
+		mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: "ps", Function: "pf", Filegroups: []string{"fg"}}),
+	))
+	db.FeatureCoverage = must.Must(mssqlstorage.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// tablePlacementFixture isolates the filegroup a SQL Server table is stored
+// on.
+func tablePlacementFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(mssqlplacement.Declared(mssqlplacement.Placement{DataSpace: "fg"}))})
+	db.FeatureCoverage = must.Must(mssqlplacement.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// indexPlacementFixture isolates the partition scheme and column a SQL
+// Server index is spread over.
+func indexPlacementFixture() schemamodel.Database {
+	db := indexedTable()
+	db.Indexes = []schemamodel.Index{{
+		StructName: "T", Name: "idx_t_s", TableName: "t", Fields: []string{"s"},
+		Facets: must.Must(mssqlplacement.Declared(mssqlplacement.Placement{DataSpace: "ps", Column: "s"})),
+	}}
+	db.FeatureCoverage = must.Must(mssqlplacement.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db
 }
 

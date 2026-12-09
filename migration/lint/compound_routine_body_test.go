@@ -261,6 +261,37 @@ func TestAnalyzeFS_DS107CoversEveryObjectItClaims(t *testing.T) {
 	}
 }
 
+// TestAnalyzeFS_DS107CoversSQLServerStorage pins the SQL Server storage
+// removals the rule reports: a partition function or scheme dropped, and a
+// file or a filegroup taken out of the database. Adding one is not reported.
+func TestAnalyzeFS_DS107CoversSQLServerStorage(t *testing.T) {
+	rows := []struct {
+		name     string
+		sql      string
+		wantRule []string
+	}{
+		{name: "partition function", sql: "DROP PARTITION FUNCTION [pf];\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "partition scheme", sql: "DROP PARTITION SCHEME [ps];\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "file", sql: "ALTER DATABASE CURRENT REMOVE FILE [fg_1];\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "filegroup", sql: "ALTER DATABASE CURRENT REMOVE FILEGROUP [fg];\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "named database", sql: "ALTER DATABASE [app] REMOVE FILEGROUP [fg];\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "filegroup added", sql: "ALTER DATABASE CURRENT ADD FILEGROUP [fg];\n", wantRule: nil},
+	}
+
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), routineFS(row.sql), lint.Options{
+				DirFormat: migrationfile.DirFormatAtlas,
+				Dialect:   "sqlserver",
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(findingRules(analysis.Findings()), qt.DeepEquals, row.wantRule)
+		})
+	}
+}
+
 // TestAnalyzeFS_ARoutineWhoseBodyIsNotReadIsNotCleanEither pins the other half
 // of the principle above.
 //

@@ -114,6 +114,26 @@ func tableRowPolicyFixture() schemamodel.Database {
 	return db
 }
 
+// workloadEntityFixture declares a disk resource, a root workload and a child
+// workload whose setting names the resource, so every field of a resource, a
+// workload and a setting is populated once.
+func workloadEntityFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	entity := func(name string, value chschema.WorkloadEntity) schemaext.Object {
+		return must.Must(chschema.DesiredWorkloadEntityObject(chschema.WorkloadEntityRef(name), chschema.DesiredWorkloadEntity{WorkloadEntity: value}))
+	}
+	db.FeatureObjects = must.Must(schemaext.NewObjects(
+		entity("disk_read", chschema.WorkloadEntity{Resource: &chschema.Resource{Clauses: []chschema.ResourceClause{{Access: chschema.DiskRead, Disk: "s3"}}}}),
+		entity("all", chschema.WorkloadEntity{Workload: &chschema.Workload{}}),
+		entity("production", chschema.WorkloadEntity{Workload: &chschema.Workload{
+			Parent:   "all",
+			Settings: []chschema.WorkloadSetting{{Name: "weight", Value: "9", Resource: "disk_read"}},
+		}}),
+	))
+	db.FeatureCoverage = must.Must(chschema.WorkloadEntityCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
 // tableRowPolicyAllExceptFixture applies a policy to every user but one, the
 // selection the named-list fixture cannot measure.
 func tableRowPolicyAllExceptFixture() schemamodel.Database {

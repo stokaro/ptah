@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/mysql/mysqlsource"
@@ -160,11 +161,9 @@ func TestSQL_AnOptionEndsAtAClauseOfAConstraint(t *testing.T) {
 	}
 }
 
-// A MySQL or MariaDB document's PARTITION BY is claimed by the owner and
-// refused by name, since Ptah does not model MySQL partitioning. Read as the
-// grammar every target shares, it would land among the table options as
-// PARTITION_BY and render as PARTITION_BY=, which no server parses.
-func TestSQL_RefusesPartitionBy(t *testing.T) {
+// A table's PARTITION BY in a MySQL or MariaDB document is read as the
+// table's declared partitioning.
+func TestSQL_ReadsPartitionBy(t *testing.T) {
 	const sql = "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) " +
 		"PARTITION BY LIST COLUMNS(region) (PARTITION p_east VALUES IN ('east'), PARTITION p_west VALUES IN ('west'));"
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
@@ -173,25 +172,140 @@ func TestSQL_RefusesPartitionBy(t *testing.T) {
 
 			statements, err := parseMySQL(dialect, sql)
 
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements.Statements, qt.HasLen, 1)
+			table := statements.Statements[0].(*ast.CreateTableNode)
+			declared, found, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](table.Facets, mysqlschema.PartitionKind)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(declared, qt.DeepEquals, &mysqlschema.DesiredPartition{Method: "LIST", Columns: []string{"region"},
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p_east", Values: "'east'"}, {Name: "p_west", Values: "'west'"}}})
+			c.Assert(table.Options, qt.Not(qt.Contains), "PARTITION_BY")
+		})
+	}
+}
+
+// mysqldump and SHOW CREATE TABLE write a table's PARTITION BY in a version
+// guard after its options. The server runs the guard, so the partitioning is
+// read from it, and the options beside it are kept.
+func TestSQL_ReadsAVersionGuardedPartitionBy(t *testing.T) {
+	rows := []struct {
+		name, sql, wantEngine string
+		want                  *mysqlschema.DesiredPartition
+	}{
+		{name: "after the table options",
+			sql: "CREATE TABLE `sales` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n" +
+				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10),\n PARTITION p1 VALUES LESS THAN (20)) */;",
+			wantEngine: "InnoDB",
+			want: &mysqlschema.DesiredPartition{Method: "RANGE", Expr: "`id`",
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "20"}}}},
+		{name: "alone",
+			sql:  "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) /*!50100 PARTITION BY KEY (id) PARTITIONS 2 */;",
+			want: &mysqlschema.DesiredPartition{Method: "KEY", Columns: []string{"id"}, Count: 2}},
+		{name: "with the partition engine mysqldump writes",
+			sql: "CREATE TABLE `sales` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n" +
+				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB,\n" +
+				" PARTITION p1 VALUES LESS THAN (20) STORAGE ENGINE innodb) */;",
+			wantEngine: "InnoDB",
+			want: &mysqlschema.DesiredPartition{Method: "RANGE", Expr: "`id`",
+				Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "20"}}}},
+	}
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		for _, row := range rows {
+			t.Run(dialect+"/"+row.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				statements, err := parseMySQL(dialect, row.sql)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(statements.Statements, qt.HasLen, 1)
+				table := statements.Statements[0].(*ast.CreateTableNode)
+				declared, found, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](table.Facets, mysqlschema.PartitionKind)
+				c.Assert(err, qt.IsNil)
+				c.Assert(found, qt.IsTrue)
+				c.Assert(declared, qt.DeepEquals, row.want)
+				c.Assert(table.Options["ENGINE"], qt.Equals, row.wantEngine)
+			})
+		}
+	}
+}
+
+// A version-guarded PARTITION BY is refused, never stepped over, where it
+// cannot be read: a partition engine other than the table's, or on a table
+// that states none, decides the table's engine, another partition option is a
+// form the model does not hold, a guard holding more than the partitioning
+// holds what no option reads, and in a document that names no target the
+// guard is a comment.
+func TestSQL_RefusesAVersionGuardedPartitionBy(t *testing.T) {
+	rows := []struct{ name, dialect, sql, wantErr string }{
+		{name: "a partition engine other than the table's", dialect: platform.MariaDB,
+			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = MyISAM) */;",
+			wantErr: `line 1, column 121: PARTITION BY on table sales: unsupported feature: partition option ENGINE MyISAM on partition p0, ` +
+				`which differs from the table's ENGINE InnoDB: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "a partition engine on a table that states none", dialect: platform.MySQL,
+			sql: "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB) */;",
+			wantErr: `line 1, column 107: PARTITION BY on table sales: unsupported feature: partition option ENGINE InnoDB on partition p0 ` +
+				`of a table that states no ENGINE: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "another partition option", dialect: platform.MySQL,
+			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB COMMENT = 'x') */;",
+			wantErr: `line 1, column 137: PARTITION BY on table sales: unsupported feature: partition option COMMENT on partition p0: ` +
+				`Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "more than the partitioning", dialect: platform.MariaDB,
+			sql:     "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2, ENGINE=InnoDB */;",
+			wantErr: `line 1, column 81: table sales: ,: a version guard holding a table option holds only that option`},
+		{name: "no target", dialect: "",
+			sql: "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2 */;",
+			wantErr: `line 1, column 47: unsupported feature: table sales: PARTITION BY in a version guard of a SQL document that names ` +
+				`no target; name mysql or mariadb as the document's target so the partitioning is read`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseMySQL(row.dialect, row.sql)
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
+// A form the model does not hold is refused by name, placed in the document.
+func TestSQL_RefusesAnUnmodeledPartitionForm(t *testing.T) {
+	rows := []struct{ name, clause, wantErr string }{
+		{name: "subpartitions", clause: "PARTITION BY RANGE (id) SUBPARTITION BY HASH (id) SUBPARTITIONS 2 (PARTITION p0 VALUES LESS THAN (10))",
+			wantErr: `line 1, column 62: PARTITION BY on table sales: unsupported feature: SUBPARTITION BY: Ptah does not model this form of MySQL or MariaDB partitioning`},
+		{name: "system time", clause: "PARTITION BY SYSTEM_TIME INTERVAL 1 MONTH",
+			wantErr: `line 1, column 51: PARTITION BY on table sales: unsupported feature: PARTITION BY SYSTEM_TIME: Ptah does not model this form of MySQL or MariaDB partitioning`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parseMySQL(platform.MariaDB, "CREATE TABLE sales (id int NOT NULL) "+row.clause+";")
+
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*PARTITION BY on table sales: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(statements, qt.IsNil)
 		})
 	}
 }
 
 // An ALTER TABLE that opens with an operation on the table's partitions is
-// refused with the same message, naming the operation and the table as the
-// statement writes it.
+// refused, naming the operation and the table as the statement writes it: a
+// schema document declares the partitioning in CREATE TABLE.
 func TestSQL_RefusesAnAlterTableOfPartitions(t *testing.T) {
 	const create = "CREATE TABLE app.sales (id int NOT NULL, PRIMARY KEY (id));\n"
 	rows := []struct{ name, alter, wantErr string }{
-		{name: "PARTITION BY", alter: "ALTER TABLE app.sales PARTITION BY HASH (id) PARTITIONS 2;", wantErr: `PARTITION BY on table app\.sales`},
-		{name: "REMOVE PARTITIONING", alter: "ALTER TABLE app.sales REMOVE PARTITIONING;", wantErr: `REMOVE PARTITIONING on table app\.sales`},
-		{name: "ADD PARTITION", alter: "ALTER TABLE app.sales ADD PARTITION (PARTITION p2);", wantErr: `ADD PARTITION on table app\.sales`},
-		{name: "DROP PARTITION", alter: "ALTER TABLE `app`.`sales` DROP PARTITION p0;", wantErr: "DROP PARTITION on table `app`\\.`sales`"},
-		{name: "a maintenance operation", alter: "ALTER TABLE app.sales OPTIMIZE PARTITION p0;", wantErr: `OPTIMIZE PARTITION on table app\.sales`},
-		{name: "CONVERT TABLE", alter: "ALTER TABLE app.sales CONVERT TABLE old TO PARTITION p2 VALUES LESS THAN (40);", wantErr: `CONVERT TABLE on table app\.sales`},
+		{name: "PARTITION BY", alter: "ALTER TABLE app.sales PARTITION BY HASH (id) PARTITIONS 2;", wantErr: `PARTITION BY in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "REMOVE PARTITIONING", alter: "ALTER TABLE app.sales REMOVE PARTITIONING;", wantErr: `REMOVE PARTITIONING in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "ADD PARTITION", alter: "ALTER TABLE app.sales ADD PARTITION (PARTITION p2);", wantErr: `ADD PARTITION in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "DROP PARTITION", alter: "ALTER TABLE `app`.`sales` DROP PARTITION p0;", wantErr: "DROP PARTITION in an ALTER TABLE statement of a schema document, on table `app`\\.`sales`"},
+		{name: "a maintenance operation", alter: "ALTER TABLE app.sales OPTIMIZE PARTITION p0;", wantErr: `OPTIMIZE PARTITION in an ALTER TABLE statement of a schema document, on table app\.sales`},
+		{name: "CONVERT TABLE", alter: "ALTER TABLE app.sales CONVERT TABLE old TO PARTITION p2 VALUES LESS THAN (40);", wantErr: `CONVERT TABLE in an ALTER TABLE statement of a schema document, on table app\.sales`},
 	}
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		for _, row := range rows {
@@ -201,7 +315,7 @@ func TestSQL_RefusesAnAlterTableOfPartitions(t *testing.T) {
 				statements, err := parseMySQL(dialect, create+row.alter)
 
 				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-				c.Assert(err, qt.ErrorMatches, `.*`+row.wantErr+`: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+				c.Assert(err, qt.ErrorMatches, `.*`+row.wantErr+`; declare the partitioning with PARTITION BY in its CREATE TABLE: Ptah does not model this form .*`)
 				c.Assert(statements, qt.IsNil)
 			})
 		}

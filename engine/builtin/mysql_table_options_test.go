@@ -81,8 +81,8 @@ func TestMySQLTableOptions_AreNotChangedOnATableThatExists(t *testing.T) {
 // TestMySQLRenderer_RefusesAPartitionOption renders a table that holds a
 // PARTITION BY among its options, as a document read with no target holds it,
 // for MySQL and MariaDB. Written as an option it would read PARTITION_BY=,
-// which no server parses, and Ptah does not model MySQL partitioning, so the
-// render refuses it by name.
+// which no server parses, and such a document did not read it as the
+// partitioning, so the render refuses it by name.
 func TestMySQLRenderer_RefusesAPartitionOption(t *testing.T) {
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		t.Run(dialect, func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestMySQLRenderer_RefusesAPartitionOption(t *testing.T) {
 			sql, err := builtin.RenderSQL(dialect, table)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*table "sales": unsupported feature: PARTITION BY: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\).*`)
+			c.Assert(err, qt.ErrorMatches, `.*table "sales": unsupported feature: PARTITION BY was read as a table option by a SQL document that names no target; .*`)
 			c.Assert(sql, qt.Equals, "")
 		})
 	}

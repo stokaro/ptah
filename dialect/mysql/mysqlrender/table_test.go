@@ -62,13 +62,14 @@ func TestCreateTableOptions_FailurePath(t *testing.T) {
 }
 
 // A PARTITION BY read as an option, from a document that names no target, is
-// refused rather than written as PARTITION_BY=, which no server parses.
+// refused rather than written as PARTITION_BY=, which no server parses. A
+// document that names its target reads the clause as the partitioning.
 func TestCreateTableOptions_RefusesAPartitionOption(t *testing.T) {
 	c := qt.New(t)
 
 	got, err := mysqlrender.CreateTableOptions(schemaext.Facets{}, map[string]string{"ENGINE": "InnoDB", "PARTITION_BY": "HASH (id) PARTITIONS 2"})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `unsupported feature: PARTITION BY: Ptah does not model MySQL or MariaDB partitioning \(stokaro/ptah#6357\); .*`)
+	c.Assert(err, qt.ErrorMatches, `unsupported feature: PARTITION BY was read as a table option by a SQL document that names no target; .*`)
 	c.Assert(got, qt.IsNil)
 }

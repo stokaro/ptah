@@ -59,7 +59,8 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 		return statements
 	}
 
-	normalized, origins := clientDelimitersFor(sql, dialect, capability.Capabilities{})
+	script := clientDelimitersFor(sql, dialect, capability.Capabilities{})
+	normalized, origins := script.Text, script.Origins
 	options := dialectlexer.Options(dialect)
 	lexr := lexer.NewLexerWithOptions(normalized, options)
 	state := sqlcompound.New(dialect)
@@ -70,10 +71,23 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 	// A dump restriction line belongs to no statement, as it does in
 	// [SplitSQLStatementsForDialect], so the two lists keep their positions.
 	skippingLine, started := false, false
+	// A statement the script delimits itself is cut where
+	// [SplitSQLStatementsForDialect] cuts it, at its delimiter.
+	delimiters := delimitedCut{script: script}
 	for {
 		token := lexr.NextToken()
 		if token.Type == lexer.TokenEOF {
 			break
+		}
+		step := delimiters.at(token.Start)
+		if step.ends || step.begins && started {
+			statements = appendSourceStatement(statements, sourceAtDelimiter(sql, script, step, current.String()), options)
+			current.Reset()
+			state.Reset()
+			started, skippingLine = false, false
+		}
+		if step.delimiter {
+			continue
 		}
 		if skippingLine {
 			skippingLine = !endsLine(token)
@@ -113,7 +127,42 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 		observeToken(&state, token)
 		current.WriteString(token.Value)
 	}
+	if delimiters.inPiece && started {
+		return appendSourceStatement(statements, delimitedStatement(sql, script, delimiters.piece, current.String()), options)
+	}
 	return appendSourceStatement(statements, SourceStatement{Text: current.String()}, options)
+}
+
+// sourceAtDelimiter is the source of the statement step ends: one its
+// delimiter ends ([delimitedStatement]), or one a delimited statement after it
+// ends, which runs to where that statement begins. Text of comments alone
+// comes back as a statement [appendSourceStatement] leaves out.
+func sourceAtDelimiter(sql string, script clientdelimiter.Script, step delimiterStep, text string) SourceStatement {
+	if step.ends {
+		return delimitedStatement(sql, script, step.ended, text)
+	}
+	return SourceStatement{Text: text}
+}
+
+// delimitedStatement is the source of the statement a delimiter the script
+// declared ends, whose text the tracker had not ended, from the statement's
+// start. A semicolon of its own before the delimiter, as in `END;//`, which a
+// body the tracker holds open took as its text, ends it. Otherwise, where the
+// rewrite wrote the semicolon the delimiter is read as, the statement ends in
+// it, as one a semicolon closed does; and one a directive line or the end of
+// the script ended is not Terminated.
+func delimitedStatement(sql string, script clientdelimiter.Script, piece clientdelimiter.Piece, text string) SourceStatement {
+	if strings.HasSuffix(strings.TrimSpace(text), ";") {
+		return SourceStatement{Text: text, Terminated: true}
+	}
+	if piece.End < piece.Next && script.Text[piece.End] == ';' {
+		return SourceStatement{
+			Text:            text + ";",
+			Terminated:      true,
+			ClientDelimited: standsForClientDelimiter(sql, script.Origins, piece.End),
+		}
+	}
+	return SourceStatement{Text: text, Terminated: strings.HasSuffix(text, ";")}
 }
 
 // standsForClientDelimiter reports whether the semicolon at offset of the

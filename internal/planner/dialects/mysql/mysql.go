@@ -2213,6 +2213,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
+	// 0. An owner's prerequisites, objects any other object may be stored on
+	// or read and that read nothing themselves, are created here, before
+	// every other object; see [Planner.hostsPrerequisites].
+	prerequisiteCreation := len(result)
+
 	// 0a. Name the declared objects this target cannot host, before anything
 	// else that emits SQL, mirroring the order `schema render` emits them in.
 	result = p.reportUnsupportedObjects(result, diff)
@@ -2385,6 +2390,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 7. Remove tables (dangerous!)
 	windows.Removal = len(result)
+	// The span starts where the routine ordering above starts, the one
+	// position that ordering leaves where it was.
+	windows.Lifecycle = p.lifecycleSpan(routineStart, windows.Removal)
 	result = p.removeTables(result, diff, tableHandover)
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
@@ -2410,6 +2418,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 9. Drop the databases a comparison of a whole server removed, after
 	// every object in them and every key into them is gone.
 	result = p.removeServerSchemas(result, diff)
+
+	// 10. An owner's prerequisites are dropped last, after every object that
+	// was stored on them or read them.
+	if p.hostsPrerequisites() {
+		windows.Prerequisites = &featurehost.PrerequisiteWindows{Creation: prerequisiteCreation, Removal: len(result)}
+	}
 
 	result, created, err := p.scheduleFeatures(ctx, runtime, diff, result, windows)
 	if err != nil {

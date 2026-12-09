@@ -226,14 +226,37 @@ var Registry = sync.OnceValues(func() (renderer.Extensions, error) {
 	return renderer.NewExtensions(Handlers()...)
 })
 
-// Handlers returns the handler of [mysqlast.ReplaceIndex] in an ALTER TABLE:
-// `ALTER TABLE t DROP INDEX k, ADD <definition>`, or `DROP PRIMARY KEY, ADD
-// PRIMARY KEY ...` for a primary key, with ALGORITHM=COPY when the payload asks
-// for it and the online clause the parent asks for otherwise.
+// Handlers returns the handlers of the owner's operations in an ALTER TABLE:
+// [mysqlast.ReplaceIndex], `ALTER TABLE t DROP INDEX k, ADD <definition>`, or
+// `DROP PRIMARY KEY, ADD PRIMARY KEY ...` for a primary key, with
+// ALGORITHM=COPY when the payload asks for it and the online clause the parent
+// asks for otherwise; and [mysqlast.AlterPartitioning], one ALTER TABLE
+// statement that changes the table's partitioning.
 func Handlers() []renderer.ExtensionHandler {
 	return []renderer.ExtensionHandler{
 		renderer.TypedHandler(&mysqlast.ReplaceIndex{}, ast.AlterExtension, validateReplaceIndex, renderReplaceIndex),
+		renderer.TypedHandler(&mysqlast.AlterPartitioning{}, ast.AlterExtension, validateAlterPartitioning, renderAlterPartitioning),
 	}
+}
+
+func validateAlterPartitioning(ctx renderer.ExtensionContext, op *mysqlast.AlterPartitioning) error {
+	switch platform.NormalizeDialect(ctx.Target) {
+	case platform.MySQL, platform.MariaDB:
+	default:
+		return fmt.Errorf("%w: MySQL partitioning change on %q", ptaherr.ErrUnsupportedDialect, ctx.Target)
+	}
+	return op.Validate()
+}
+
+// renderAlterPartitioning writes `ALTER TABLE t <clause>`. The statement
+// takes no ALGORITHM or LOCK clause the parent asks for: measured on MySQL
+// 8.4.11 and MariaDB 11.8.9, PARTITION BY and REMOVE PARTITIONING accept
+// neither (see the mysqllint rule rewrite/change-partitioning).
+func renderAlterPartitioning(ctx renderer.ExtensionContext, op *mysqlast.AlterPartitioning) ([]string, error) {
+	if ctx.Parent == nil {
+		return nil, fmt.Errorf("%w: MySQL partitioning change has no ALTER TABLE parent", ptaherr.ErrInvalidSchemaDiff)
+	}
+	return []string{fmt.Sprintf("ALTER TABLE %s %s;", QuoteQualifiedIdentifier(ctx.Parent.Name), op.SQL())}, nil
 }
 
 func validateReplaceIndex(ctx renderer.ExtensionContext, op *mysqlast.ReplaceIndex) error {

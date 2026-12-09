@@ -168,6 +168,11 @@ const (
 	// frontend reads parsed column references, including parentheses and
 	// conditionals, or a literal column name. Qualified table references are
 	// refused. The owner receives the name without resolving its existence.
+	//
+	// A reference to one of the owner's own top-level block types, such as
+	// `partition_function.pf`, names that block's object with no schema. An
+	// encoder may write such a reference, and the writer writes it as
+	// `<type>.<name>`.
 	Ref Kind = "reference"
 	// Refs is a list of references to objects of the
 	// [Attribute.Refers] type, or a single one, each read into a
