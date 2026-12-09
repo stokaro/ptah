@@ -137,7 +137,7 @@ func planPartition(request featureplan.Request, record schemaext.ChangeRecord, p
 	contribution.Owner = mysqlschema.Owner
 	subject := partitioningSubject(record.Subject)
 	var previous *plangraph.StepID
-	for i, statement := range partitionStatements(before, after, touchedByCommon(request.CommonSteps, record.Subject)) {
+	for i, statement := range partitionStatements(before, after, request.CommonSteps, record.Subject) {
 		if err := statement.operation.Validate(); err != nil {
 			return contribution, plan, err
 		}
@@ -177,14 +177,13 @@ type partitionStatement struct {
 	placement plangraph.Placement
 }
 
-// partitionStatements returns the statements that change a table partitioned
-// as before into one partitioned as after, with the placement each takes, as
-// [PartitionService] orders them. touched says the common plan changes the
-// table too.
-func partitionStatements(before, after *mysqlschema.Partitioning, touched bool) []partitionStatement {
+// partitionStatements returns the statements that change table, partitioned
+// as before, into one partitioned as after, with the placement each takes, as
+// [PartitionService] orders them beside the common steps.
+func partitionStatements(before, after *mysqlschema.Partitioning, steps []featureplan.CommonStep, table objectidentity.ID) []partitionStatement {
 	operations := mysqlast.PartitionChanges(before, after)
 	rekeyed := before != nil && after != nil && !mysqlpartition.SameKey(*before, *after)
-	if rekeyed && touched {
+	if rekeyed && touchedByCommon(steps, table) {
 		operations = append([]*mysqlast.AlterPartitioning{{Action: mysqlast.RemovePartitioning}}, operations...)
 	}
 	statements := make([]partitionStatement, 0, len(operations))

@@ -58,16 +58,20 @@ func (p *Planner) hostsTypes() bool { return p.targetDialect() == platform.Oracl
 // owner whose object a table is stored on.
 func (p *Planner) hostsPrerequisites() bool { return p.targetDialect() == platform.SQLServer }
 
-// hostsLifecycle reports whether the planner has a span for
-// [featureplan.PhaseLifecycle]. MySQL and MariaDB do: a change of a table's
-// partitioning has to run before the column and key changes the partitioning
-// it removes stands in the way of, and after the ones the partitioning it
-// writes needs, so its owner orders it against the table's statements rather
-// than in one window. The span runs from the routines and the new tables to
-// the last change of a surviving table, before tables are dropped. No other
-// target of this planner has an owner that needs one.
-func (p *Planner) hostsLifecycle() bool {
-	return p.targetDialect() == platform.MySQL || p.targetDialect() == platform.MariaDB
+// lifecycleSpan is the span of [featureplan.PhaseLifecycle] between start and
+// end on MySQL and MariaDB, and nil on any other target, which has no owner
+// that needs one. A change of a table's partitioning has to run before the
+// column and key changes the partitioning it removes stands in the way of,
+// and after the ones the partitioning it writes needs, so its owner orders it
+// against the table's statements rather than in one window. The span runs
+// from start, where the routines and the new tables a column or a key may
+// name are created, to end, after the last change of a surviving table and
+// before tables are dropped.
+func (p *Planner) lifecycleSpan(start, end int) *featurehost.Span {
+	if p.targetDialect() != platform.MySQL && p.targetDialect() != platform.MariaDB {
+		return nil
+	}
+	return &featurehost.Span{Start: start, End: end}
 }
 
 // dropsRoutinesLate reports whether routines are dropped after the tables and
