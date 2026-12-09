@@ -2,8 +2,9 @@
 // workload entities, `CREATE RESOURCE` and `CREATE WORKLOAD`, as the
 // [chschema.WorkloadEntity] model holds them. The SQL source reads a
 // declaration through [Parse], the catalog reader reads the server's
-// create_query through it, and the renderer writes through [Create] and
-// [Drop], so a declaration, a read and a plan agree on one grammar.
+// create_query through it, and the renderer writes through [Create],
+// [Replace] and [Drop], so a declaration, a read and a plan agree on one
+// grammar.
 package chworkload
 
 import (
@@ -208,16 +209,22 @@ func (p *parser) setting() (chschema.WorkloadSetting, error) {
 	return setting, nil
 }
 
-// Create writes the statement that creates entity under name, or with
-// replace the CREATE OR REPLACE that changes an existing one in place. Names
-// are quoted only where the server would not read them bare, and every value
-// is written as the model holds it.
-func Create(name string, entity chschema.WorkloadEntity, replace bool) string {
+// Create writes the statement that creates entity under name. Names are
+// quoted only where the server would not read them bare, and every value is
+// written as the model holds it.
+func Create(name string, entity chschema.WorkloadEntity) string {
+	return definition("CREATE ", name, entity)
+}
+
+// Replace writes the CREATE OR REPLACE that changes the existing entity name
+// in place, spelled as [Create] spells it.
+func Replace(name string, entity chschema.WorkloadEntity) string {
+	return definition("CREATE OR REPLACE ", name, entity)
+}
+
+func definition(verb, name string, entity chschema.WorkloadEntity) string {
 	var b strings.Builder
-	b.WriteString("CREATE ")
-	if replace {
-		b.WriteString("OR REPLACE ")
-	}
+	b.WriteString(verb)
 	b.WriteString(entity.Noun())
 	b.WriteString(" ")
 	b.WriteString(Quote(name))
@@ -365,55 +372,100 @@ func (p *parser) fail(message string) error {
 func tokenize(text string) []token {
 	var tokens []token
 	for i := 0; i < len(text); {
-		c := text[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			i++
-		case c == '-' && i+1 < len(text) && text[i+1] == '-':
-			for i < len(text) && text[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(text) && text[i+1] == '*':
-			end := strings.Index(text[i+2:], "*/")
-			if end < 0 {
-				return append(tokens, token{kind: tokenInvalid, text: text[i:]})
-			}
-			i += end + 4
-		case c == '`' || c == '"':
-			value, next, ok := quoted(text, i, c)
-			if !ok {
-				return append(tokens, token{kind: tokenInvalid, text: text[i:]})
-			}
-			tokens = append(tokens, token{kind: tokenQuoted, text: value})
-			i = next
-		case c == '\'':
-			next, ok := stringEnd(text, i)
-			if !ok {
-				return append(tokens, token{kind: tokenInvalid, text: text[i:]})
-			}
-			tokens = append(tokens, token{kind: tokenString, text: text[i:next]})
-			i = next
-		case c >= '0' && c <= '9' || c == '.' && i+1 < len(text) && text[i+1] >= '0' && text[i+1] <= '9':
-			start := i
-			for i < len(text) && (isWordByte(text[i]) || text[i] == '.' ||
-				(text[i] == '+' || text[i] == '-') && (text[i-1] == 'e' || text[i-1] == 'E')) {
-				i++
-			}
-			tokens = append(tokens, token{kind: tokenNumber, text: text[start:i]})
-		case isWordByte(c) || c >= utf8.RuneSelf:
-			start := i
-			for i < len(text) && (isWordByte(text[i]) || text[i] >= utf8.RuneSelf) {
-				i++
-			}
-			tokens = append(tokens, token{kind: tokenWord, text: text[start:i]})
-		case strings.IndexByte("(),=;-", c) >= 0:
-			tokens = append(tokens, token{kind: tokenPunct, text: string(c)})
-			i++
-		default:
+		next, skipped := skipIgnored(text, i)
+		if next < 0 {
 			return append(tokens, token{kind: tokenInvalid, text: text[i:]})
 		}
+		if skipped {
+			i = next
+			continue
+		}
+		tok, next := scanToken(text, i)
+		tokens = append(tokens, tok)
+		if tok.kind == tokenInvalid {
+			return tokens
+		}
+		i = next
 	}
 	return tokens
+}
+
+// skipIgnored steps over white space or a comment at i. It returns the index
+// after it and true, i and false where none starts, and -1 for a comment
+// that never ends.
+func skipIgnored(text string, i int) (int, bool) {
+	c := text[i]
+	switch {
+	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		return i + 1, true
+	case strings.HasPrefix(text[i:], "--"):
+		end := strings.IndexByte(text[i:], '\n')
+		if end < 0 {
+			return len(text), true
+		}
+		return i + end, true
+	case strings.HasPrefix(text[i:], "/*"):
+		end := strings.Index(text[i+2:], "*/")
+		if end < 0 {
+			return -1, false
+		}
+		return i + end + 4, true
+	default:
+		return i, false
+	}
+}
+
+// scanToken reads the token at i and returns it with the index after it. A
+// token that cannot be read is tokenInvalid and holds the rest of the text.
+func scanToken(text string, i int) (token, int) {
+	c := text[i]
+	invalid := token{kind: tokenInvalid, text: text[i:]}
+	switch {
+	case c == '`' || c == '"':
+		value, next, ok := quoted(text, i, c)
+		if !ok {
+			return invalid, len(text)
+		}
+		return token{kind: tokenQuoted, text: value}, next
+	case c == '\'':
+		next, ok := stringEnd(text, i)
+		if !ok {
+			return invalid, len(text)
+		}
+		return token{kind: tokenString, text: text[i:next]}, next
+	case isDigit(c) || c == '.' && i+1 < len(text) && isDigit(text[i+1]):
+		end := numberEnd(text, i)
+		return token{kind: tokenNumber, text: text[i:end]}, end
+	case isWordByte(c) || c >= utf8.RuneSelf:
+		end := wordEnd(text, i)
+		return token{kind: tokenWord, text: text[i:end]}, end
+	case strings.IndexByte("(),=;-", c) >= 0:
+		return token{kind: tokenPunct, text: string(c)}, i + 1
+	default:
+		return invalid, len(text)
+	}
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// numberEnd returns the index after the number at start, an exponent's sign
+// included.
+func numberEnd(text string, start int) int {
+	i := start
+	for i < len(text) && (isWordByte(text[i]) || text[i] == '.' ||
+		(text[i] == '+' || text[i] == '-') && (text[i-1] == 'e' || text[i-1] == 'E')) {
+		i++
+	}
+	return i
+}
+
+// wordEnd returns the index after the word at start.
+func wordEnd(text string, start int) int {
+	i := start
+	for i < len(text) && (isWordByte(text[i]) || text[i] >= utf8.RuneSelf) {
+		i++
+	}
+	return i
 }
 
 func isWordByte(c byte) bool {

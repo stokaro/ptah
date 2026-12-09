@@ -2,6 +2,7 @@ package chplan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -45,16 +46,16 @@ func (WorkloadEntityService) PlanFeatures(ctx context.Context, request featurepl
 	if request.Target != platform.ClickHouse {
 		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse workload entity planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
-	contribution, plans, refused, err := planWorkloadEntities(ctx, request.Changes)
-	if err != nil {
-		if canceled := ctx.Err(); canceled != nil {
-			return featureplan.Result{}, canceled
-		}
-		return workloadEntityRefusal(err, refused), nil
+	planned, err := planWorkloadEntities(ctx, request.Changes)
+	if refused, ok := errors.AsType[*workloadRefusal](err); ok {
+		return workloadEntityRefusal(refused.err, refused.index), nil
 	}
-	result := featureplan.Result{Complete: true, Changes: plans}
-	if len(contribution.Steps) > 0 {
-		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
+	if err != nil {
+		return featureplan.Result{}, err
+	}
+	result := featureplan.Result{Complete: true, Changes: planned.plans}
+	if len(planned.contribution.Steps) > 0 {
+		result.Contributions = []plangraph.Contribution[featureplan.Operation]{planned.contribution}
 	}
 	if err := ctx.Err(); err != nil {
 		return featureplan.Result{}, err
@@ -83,43 +84,59 @@ func (WorkloadEntityService) PlanDeclarations(ctx context.Context, request featu
 		}
 		records[i] = schemaext.ChangeRecord{Subject: object.Ref, Value: &chdiff.WorkloadEntity{After: declared.Copy()}}
 	}
-	contribution, plans, refused, err := planWorkloadEntities(ctx, records)
+	planned, err := planWorkloadEntities(ctx, records)
+	if refused, ok := errors.AsType[*workloadRefusal](err); ok {
+		return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{Object: new(refused.index),
+			Problem: workloadEntityRefusal(refused.err, refused.index).Diagnostics[0].Problem}}}, nil
+	}
 	if err != nil {
-		if canceled := ctx.Err(); canceled != nil {
-			return featureplan.DeclarationResult{}, canceled
-		}
-		return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{Object: new(refused),
-			Problem: workloadEntityRefusal(err, refused).Diagnostics[0].Problem}}}, nil
+		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
-	for _, plan := range plans {
+	for _, plan := range planned.plans {
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: plan.Subject, Strategy: plan.Strategy, Steps: plan.Steps})
 	}
-	if len(contribution.Steps) > 0 {
-		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
+	if len(planned.contribution.Steps) > 0 {
+		result.Contributions = []plangraph.Contribution[featureplan.Operation]{planned.contribution}
 	}
 	return result, ctx.Err()
 }
 
+// entityPlan is the steps and receipts of a batch of changes.
+type entityPlan struct {
+	contribution plangraph.Contribution[featureplan.Operation]
+	plans        []featureplan.ChangePlan
+}
+
+// workloadRefusal is a change the planner refuses, by its index in the batch.
+type workloadRefusal struct {
+	index int
+	err   error
+}
+
+func (r *workloadRefusal) Error() string { return r.err.Error() }
+
+func (r *workloadRefusal) Unwrap() error { return r.err }
+
 // planWorkloadEntities plans one step for each change and the dependencies
-// between them. On a refusal it returns the index of the change refused.
-func planWorkloadEntities(ctx context.Context, records []schemaext.ChangeRecord) (plangraph.Contribution[featureplan.Operation], []featureplan.ChangePlan, int, error) {
+// between them. A refusal is a [*workloadRefusal] naming the change.
+func planWorkloadEntities(ctx context.Context, records []schemaext.ChangeRecord) (entityPlan, error) {
 	contribution := plangraph.Contribution[featureplan.Operation]{Owner: "ptah.run/clickhouse"}
 	changes := make([]*chdiff.WorkloadEntity, len(records))
 	steps := make(map[string]plangraph.StepID, len(records))
 	plans := make([]featureplan.ChangePlan, 0, len(records))
 	for i, record := range records {
 		if err := ctx.Err(); err != nil {
-			return contribution, nil, i, err
+			return entityPlan{}, err
 		}
-		step, plan, change, err := planWorkloadEntityChange(record)
+		planned, err := planWorkloadEntityChange(record)
 		if err != nil {
-			return contribution, nil, i, err
+			return entityPlan{}, &workloadRefusal{index: i, err: err}
 		}
-		changes[i] = change
-		steps[record.Subject.Name.Source] = step.ID
-		contribution.Steps = append(contribution.Steps, step)
-		plans = append(plans, plan)
+		changes[i] = planned.change
+		steps[record.Subject.Name.Source] = planned.step.ID
+		contribution.Steps = append(contribution.Steps, planned.step)
+		plans = append(plans, planned.plan)
 	}
 	for i, change := range changes {
 		self := steps[records[i].Subject.Name.Source]
@@ -140,7 +157,7 @@ func planWorkloadEntities(ctx context.Context, records []schemaext.ChangeRecord)
 			}
 		}
 	}
-	return contribution, plans, 0, nil
+	return entityPlan{contribution: contribution, plans: plans}, nil
 }
 
 func workloadChangeIndex(records []schemaext.ChangeRecord, name string) int {
@@ -158,22 +175,29 @@ func workloadEntityRefusal(err error, change int) featureplan.Result {
 	return refused
 }
 
-func planWorkloadEntityChange(record schemaext.ChangeRecord) (plangraph.Step[featureplan.Operation], featureplan.ChangePlan, *chdiff.WorkloadEntity, error) {
+// plannedEntity is one change's step, its receipt and the change itself.
+type plannedEntity struct {
+	step   plangraph.Step[featureplan.Operation]
+	plan   featureplan.ChangePlan
+	change *chdiff.WorkloadEntity
+}
+
+func planWorkloadEntityChange(record schemaext.ChangeRecord) (plannedEntity, error) {
 	plan := featureplan.ChangePlan{Subject: record.Subject, Kind: chdiff.WorkloadEntityKind}
 	cloned, err := record.Clone()
 	if err != nil {
-		return plangraph.Step[featureplan.Operation]{}, plan, nil, err
+		return plannedEntity{}, err
 	}
 	change, ok := cloned.Value.(*chdiff.WorkloadEntity)
 	if !ok {
-		return plangraph.Step[featureplan.Operation]{}, plan, nil, fmt.Errorf("%w: expected a ClickHouse workload entity change, got %T", schemaext.ErrInvalidValue, cloned.Value)
+		return plannedEntity{}, fmt.Errorf("%w: expected a ClickHouse workload entity change, got %T", schemaext.ErrInvalidValue, cloned.Value)
 	}
 	if err := chschema.ValidateWorkloadEntityRef(record.Subject); err != nil {
-		return plangraph.Step[featureplan.Operation]{}, plan, nil, err
+		return plannedEntity{}, err
 	}
 	operation := &chast.WorkloadEntity{Name: record.Subject.Name.Source, Change: *change}
 	if err := operation.Validate(); err != nil {
-		return plangraph.Step[featureplan.Operation]{}, plan, nil, err
+		return plannedEntity{}, err
 	}
 	action, strategy := plangraph.Alter, "replace the entity in place with CREATE OR REPLACE; the entities that name it keep naming it"
 	switch {
@@ -196,6 +220,5 @@ func planWorkloadEntityChange(record schemaext.ChangeRecord) (plangraph.Step[fea
 		Transaction: plangraph.TransactionForbidden, Impact: operation.Effect(),
 	}
 	plan.Strategy, plan.Steps = strategy, []plangraph.StepID{id}
-	return step, plan, change, nil
+	return plannedEntity{step: step, plan: plan, change: change}, nil
 }
-

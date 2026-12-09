@@ -1,7 +1,6 @@
 package chworkload_test
 
 import (
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -98,10 +97,9 @@ func TestParse_FailurePath(t *testing.T) {
 // grammar the renderer writes is the one the reader and a declaration read.
 func TestCreate_RoundTrip(t *testing.T) {
 	tests := []struct {
-		name    string
-		entity  chschema.WorkloadEntity
-		replace bool
-		want    string
+		name   string
+		entity chschema.WorkloadEntity
+		want   string
 	}{
 		{
 			name:   "resource",
@@ -113,20 +111,24 @@ func TestCreate_RoundTrip(t *testing.T) {
 			entity: chschema.WorkloadEntity{Workload: &chschema.Workload{Parent: "all", Settings: []chschema.WorkloadSetting{
 				{Name: "weight", Value: "3"}, {Name: "max_io_requests", Value: "10", Resource: "io"},
 			}}},
-			replace: true,
-			want:    "CREATE OR REPLACE WORKLOAD `in` IN all SETTINGS weight = 3, max_io_requests = 10 FOR io",
+			want: "CREATE WORKLOAD `in` IN all SETTINGS weight = 3, max_io_requests = 10 FOR io",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			text := chworkload.Create("in", tt.entity, tt.replace)
+			text := chworkload.Create("in", tt.entity)
 			c.Assert(text, qt.Equals, tt.want)
-			parsed, err := chworkload.Parse(strings.Replace(text, "OR REPLACE ", "", 1))
+			parsed, err := chworkload.Parse(text)
 			c.Assert(err, qt.IsNil)
 			c.Assert(parsed.Entity.Same(tt.entity), qt.IsTrue)
 		})
 	}
+}
+
+func TestReplace(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(chworkload.Replace("w", chschema.WorkloadEntity{Workload: &chschema.Workload{}}), qt.Equals, "CREATE OR REPLACE WORKLOAD w")
 }
 
 func TestDrop(t *testing.T) {

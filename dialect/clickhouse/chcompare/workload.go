@@ -65,7 +65,7 @@ func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemae
 	result := schemaext.ObjectComparisonResult{Complete: true, Desired: schemaext.ObjectState{Objects: request.Desired.Objects, Coverage: request.Desired.Coverage},
 		Counts: []schemaext.ObjectCount{{Kind: chdiff.WorkloadEntityKind}}}
 	claimed := claimedWorkloads(states)
-	referenced := map[string]bool{}
+	referenced := make(map[string]bool)
 	for _, state := range states {
 		if state.desired != nil {
 			for _, name := range state.desired.References() {
@@ -147,7 +147,7 @@ func claimedWorkloads(states []workloadEntityState) func(string) bool {
 // workloadEntityStates pairs the declared and the current entities by name, in
 // name order.
 func workloadEntityStates(request schemaext.ObjectComparisonRequest) ([]workloadEntityState, error) {
-	byName := map[string]*workloadEntityState{}
+	byName := make(map[string]*workloadEntityState)
 	var order []string
 	state := func(ref objectidentity.ID) *workloadEntityState {
 		key := ref.Name.Normalized

@@ -28,10 +28,11 @@ func validateWorkloadEntity(ctx renderer.ExtensionContext, op *chast.WorkloadEnt
 // or a workload, and a drop is a plain DROP, which fails while another entity
 // refers to it.
 func renderWorkloadEntity(_ renderer.ExtensionContext, op *chast.WorkloadEntity) ([]string, error) {
-	switch {
-	case op.Change.After == nil:
+	if op.Change.After == nil {
 		return []string{chworkload.Drop(op.Change.Before.Noun(), op.Name) + ";"}, nil
-	default:
-		return []string{chworkload.Create(op.Name, op.Change.After.WorkloadEntity, op.Change.Before != nil) + ";"}, nil
 	}
+	if op.Change.Before == nil {
+		return []string{chworkload.Create(op.Name, op.Change.After.WorkloadEntity) + ";"}, nil
+	}
+	return []string{chworkload.Replace(op.Name, op.Change.After.WorkloadEntity) + ";"}, nil
 }

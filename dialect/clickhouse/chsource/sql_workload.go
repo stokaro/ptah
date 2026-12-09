@@ -25,12 +25,11 @@ func readWorkloadEntity(claim sqlext.Claim) (sqlext.Value, error) {
 	if err != nil {
 		return sqlext.Value{}, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err)
 	}
-	object, err := chschema.DesiredWorkloadEntityObject(chschema.WorkloadEntityRef(statement.Name),
-		chschema.DesiredWorkloadEntity{WorkloadEntity: statement.Entity})
+	declared := chschema.DesiredWorkloadEntity{WorkloadEntity: statement.Entity}
+	object, err := chschema.DesiredWorkloadEntityObject(chschema.WorkloadEntityRef(statement.Name), declared)
 	if err != nil {
 		return sqlext.Value{}, err
 	}
-	declared := object.Value.(*chschema.DesiredWorkloadEntity)
 	operation := &chast.WorkloadEntity{Name: statement.Name, Change: chdiff.WorkloadEntity{After: declared.Copy()}}
 	return sqlext.Value{Statement: operation, Objects: []schemaext.Object{object}}, nil
 }

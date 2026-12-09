@@ -52,6 +52,20 @@ func (Service) ConvertFeatures(ctx context.Context, request schemaext.Conversion
 }
 
 func convertValue(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	switch v := value.(type) {
+	case *chschema.DesiredWorkloadEntity:
+		return v.Observed()
+	case *chschema.ObservedWorkloadEntity:
+		if err := chschema.ValidateObservedWorkloadEntity(v); err != nil {
+			return nil, err
+		}
+		return v.Desired(), nil
+	default:
+		return convertSettings(from, value)
+	}
+}
+
+func convertSettings(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	if from == schemaext.Desired {
 		switch v := value.(type) {
 		case *chschema.DesiredTable:
@@ -61,8 +75,6 @@ func convertValue(from schemaext.Representation, value schemaext.Value) (schemae
 		case *chschema.DesiredRefresh:
 			return v.Observed()
 		case *chschema.DesiredRowPolicy:
-			return v.Observed()
-		case *chschema.DesiredWorkloadEntity:
 			return v.Observed()
 		case *chschema.DesiredViewStorage:
 			return v.Observed()
@@ -93,11 +105,6 @@ func convertValue(from schemaext.Representation, value schemaext.Value) (schemae
 		return v.Desired(), nil
 	case *chschema.ObservedRowPolicy:
 		if err := chschema.ValidateObservedRowPolicy(v); err != nil {
-			return nil, err
-		}
-		return v.Desired(), nil
-	case *chschema.ObservedWorkloadEntity:
-		if err := chschema.ValidateObservedWorkloadEntity(v); err != nil {
 			return nil, err
 		}
 		return v.Desired(), nil
