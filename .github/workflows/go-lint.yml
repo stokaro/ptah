@@ -380,7 +380,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          version: v2.16.0
 
       # The tagged contour: every opt-in build tag the tree uses at once, as
       # scripts/list-build-tags.sh lists them. A file behind a tag is not in the
@@ -633,7 +633,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=30m
-          version: v2.15.0
+          version: v2.16.0
           # A paired Windows run took 15m51s with cache restore, 7m33s without
           # it (#3984). Extracting the 70 MiB cache alone took 6m26s.
           skip-cache: true
