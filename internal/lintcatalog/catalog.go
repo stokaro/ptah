@@ -175,6 +175,12 @@ var migrationRuleMeta = map[string]ruleMeta{
 	"rewrite/change-partitioning": {
 		Summary: "a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it",
 	},
+	"destructive/drop-partition": {
+		Summary: "dropping or truncating a partition deletes every row it holds, and no rollback restores them",
+	},
+	"rewrite/reorganize-partition": {
+		Summary: "reorganizing or coalescing partitions copies their rows and blocks writes; a row no new partition takes fails the statement",
+	},
 	"rewrite/add-stored-generated-column": {
 		Summary: "adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes",
 	},
@@ -248,10 +254,12 @@ var migrationRuleMeta = map[string]ruleMeta{
 		// also fires on DROP TYPE, EXTENSION, FUNCTION, PROCEDURE, TRIGGER,
 		// ROLE, and POLICY, and on YDB on DROP USER, DROP GROUP, DROP TOPIC,
 		// DROP TRANSFER, DROP ASYNC REPLICATION ... CASCADE and DROP
-		// COORDINATION NODE, so the rule is ours even though it covers the
-		// Atlas one.
-		Summary: "dropping a schema, type, extension, function, procedure, trigger, role or policy, or a YDB object the YDB table " +
-			"below names, removes behavior or data; an IF EXISTS drop of a type or a trigger the dev database shows absent is not reported",
+		// COORDINATION NODE, and on SQL Server on DROP PARTITION FUNCTION,
+		// DROP PARTITION SCHEME and ALTER DATABASE ... REMOVE FILE or REMOVE
+		// FILEGROUP, so the rule is ours even though it covers the Atlas one.
+		Summary: "dropping a schema, type, extension, routine, trigger, role, policy, SQL Server storage object " +
+			"or listed YDB object removes behavior or data; " +
+			"an IF EXISTS drop of a type or trigger the dev database shows absent is not reported",
 		YDB: YDBApplies,
 		YDBNote: "Drops YDB users, groups, topics, transfers, replication replica tables with CASCADE, " +
 			"coordination nodes and streaming queries. Topic positions, streaming checkpoints and " +

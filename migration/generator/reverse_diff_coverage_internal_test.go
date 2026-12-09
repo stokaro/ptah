@@ -144,11 +144,12 @@ func assertReverseCoverageField(
 		// what holds that, since this gate structurally cannot.
 		return
 	}
-	if field.Name == "UnmanagedOwnerPrivileges" || field.Name == "UnmanagedRoleMemberships" || field.Name == "UnmanagedDenies" {
+	if field.Name == "UnmanagedOwnerPrivileges" || field.Name == "UnmanagedRoleMemberships" || field.Name == "UnmanagedDenies" ||
+		field.Name == "UnmanagedFeatures" {
 		// A diagnostic of the forward comparison, never a change: Ptah plans
-		// nothing for an owner privilege, a membership or a DENY the desired
-		// state does not manage, in either direction, so there is nothing for
-		// a rollback to undo (stokaro/ptah#5765).
+		// nothing for an owner privilege, a membership, a DENY or a feature
+		// object the desired state does not manage, in either direction, so
+		// there is nothing for a rollback to undo (stokaro/ptah#5765).
 		return
 	}
 	if field.Name == "GrantsDeniesTake" {

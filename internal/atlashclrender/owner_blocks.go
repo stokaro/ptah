@@ -196,7 +196,8 @@ func (r *renderer) writeOwnerSchema(block hclext.EncodedBlock, schema string) {
 
 // ownerValue writes an encoded value: a string quoted, a bool and digits
 // bare, SQL text as an sql() call it never evaluates, a reference to a table
-// as the reference this document resolves, local column references, and a
+// as the reference this document resolves, a reference to another block type
+// as `<type>.<name>`, local column references, and a
 // list of roles and tables element by element. A role the document declares
 // is a reference, a table is a reference qualified by its schema, which a
 // list element is read back by without resolving it against the document's
@@ -222,6 +223,11 @@ func (r *renderer) ownerValue(value hclext.Value) string {
 		}
 		if value.Reference.Kind == "column" {
 			return columnRef(value.Reference.Name)
+		}
+		if kind := value.Reference.Kind; kind != blockTable && kind != "" {
+			// A reference to an owner's own block, such as a partition
+			// scheme's partition_function, names that block's type.
+			return objectRef(kind, schemamodel.QualifyTableName(value.Reference.Schema, value.Reference.Name))
 		}
 		return r.tableRef(schemamodel.QualifyTableName(value.Reference.Schema, value.Reference.Name))
 	case hclext.Refs:

@@ -375,6 +375,58 @@ require_refusal "a SQL reader baseline higher than the tree's" \
 cp "$work_dir/baseline.orig" "$baseline"
 require_acceptance "the restored SQL reader baseline"
 
+# The native programs link no Atlas check table (stokaro/ptah#6393). A direct
+# import into a package cmd/ptah links is refused under that package's name.
+target="$tree/internal/atlasreport/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package atlasreport
+
+import _ "ptah.run/internal/atlascodes"
+GO
+require_refusal "a package the native binary links importing the Atlas check table" \
+	'rule "native-programs-link-atlas-table" grew' \
+	'    internal/atlasreport imports internal/atlascodes, which cmd/ptah links'
+rm -f "$target"
+require_acceptance "the repaired native report package"
+
+# An indirect import is refused under the package that imports the table:
+# internal/planlint is compatibility-only and may import it, until a package
+# the native binary links imports internal/planlint.
+target="$tree/internal/cli/version/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package version
+
+import _ "ptah.run/internal/planlint"
+GO
+require_refusal "a native command linking the Atlas check table through a compatibility package" \
+	'rule "native-programs-link-atlas-table" grew' \
+	'    internal/planlint imports internal/atlascodes, which cmd/ptah links'
+rm -f "$target"
+
+# The language server is a native program too.
+target="$tree/cmd/ptah-ls/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package main
+
+import _ "ptah.run/internal/atlascodes"
+GO
+require_refusal "the language server importing the Atlas check table" \
+	'rule "native-programs-link-atlas-table" grew' \
+	'    cmd/ptah-ls imports internal/atlascodes, which cmd/ptah-ls links'
+rm -f "$target"
+
+# The compatibility binary may import the table: it is outside every native
+# program's closure.
+target="$tree/cmd/ptah-compat/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package main
+
+import _ "ptah.run/internal/atlascodes"
+GO
+require_acceptance "the compatibility binary importing the Atlas check table"
+rm -f "$target"
+require_acceptance "the repaired native programs"
+
 # Shared packages must not name a dialect (stokaro/ptah#4204). core/astbuilder
 # names none today, so each defect below is a package the baseline permits
 # nothing.

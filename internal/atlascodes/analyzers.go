@@ -6,10 +6,12 @@
 //
 // Ptah's lint core identifies a rule by its name and knows no Atlas code.
 // This package is the only place the two vocabularies meet. Only the
-// compatibility surface (ptah-compat and internal/atlasreport) and the
-// documentation generator import it; native code and the code shared with it
-// must not, so a code spelled as an Atlas check can never select or print a
-// native rule by accident. The Atlas and Ptah vocabularies overlap with
+// compatibility surface (internal/cli/atlas and the packages only it imports,
+// such as internal/cli/atlas/internal/atlaslint and internal/planlint) and the
+// documentation generator import it; no package the native binaries link may,
+// so a code spelled as an Atlas check can never select or print a native rule
+// by accident. The rule native-programs-link-atlas-table in
+// scripts/check-architecture-boundaries.sh refuses such an import. The Atlas and Ptah vocabularies overlap with
 // different meanings: Atlas DS101 is a dropped schema, and the Ptah rule that
 // reports it is destructive/drop-object.
 package atlascodes

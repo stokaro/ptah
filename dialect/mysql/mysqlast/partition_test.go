@@ -1,0 +1,50 @@
+package mysqlast_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/dialect/mysql/mysqlast"
+	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/mysqlpartition"
+)
+
+// The statements a partitioning change needs: none where the server's
+// spelling of a bound or the order of a LIST partition's values is all that
+// differs, and the narrowest statement where a partition really changes.
+func TestPartitionChanges(t *testing.T) {
+	rows := []struct {
+		name, before, after string
+		want                []string
+	}{
+		{name: "a range bound with leading zeros", before: "RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN MAXVALUE)",
+			after: "RANGE (id) (PARTITION p0 VALUES LESS THAN (010), PARTITION p1 VALUES LESS THAN MAXVALUE)"},
+		{name: "list values in another order", before: "LIST (id) (PARTITION a VALUES IN (3,1,2), PARTITION b VALUES IN (4))",
+			after: "LIST (id) (PARTITION a VALUES IN (1, 2, 3), PARTITION b VALUES IN (4))"},
+		{name: "a list value moved", before: "LIST (id) (PARTITION a VALUES IN (3,1,2), PARTITION b VALUES IN (4))",
+			after: "LIST (id) (PARTITION a VALUES IN (1, 2), PARTITION b VALUES IN (03, 4))",
+			want:  []string{"REORGANIZE PARTITION `a`, `b` INTO (PARTITION `a` VALUES IN (1, 2), PARTITION `b` VALUES IN (03, 4))"}},
+		{name: "a range partition added after zero-padded ones", before: "RANGE (id) (PARTITION p0 VALUES LESS THAN (10))",
+			after: "RANGE (id) (PARTITION p0 VALUES LESS THAN (0010), PARTITION p1 VALUES LESS THAN (20))",
+			want:  []string{"ADD PARTITION (PARTITION `p1` VALUES LESS THAN (20))"}},
+		{name: "a range bound that differs", before: "RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN MAXVALUE)",
+			after: "RANGE (id) (PARTITION p0 VALUES LESS THAN (100), PARTITION p1 VALUES LESS THAN MAXVALUE)",
+			want:  []string{"REORGANIZE PARTITION `p0` INTO (PARTITION `p0` VALUES LESS THAN (100))"}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			before := mysqlschema.Partitioning(must.Must(mysqlpartition.Parse(row.before)))
+			after := mysqlschema.Partitioning(must.Must(mysqlpartition.Parse(row.after)))
+
+			var got []string
+			for _, operation := range mysqlast.PartitionChanges(&before, &after) {
+				got = append(got, operation.SQL())
+			}
+
+			c.Assert(got, qt.DeepEquals, row.want)
+		})
+	}
+}

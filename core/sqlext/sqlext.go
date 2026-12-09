@@ -168,6 +168,12 @@ type Claim struct {
 	// Reference describes the action a ReferenceOption extends. It is nil
 	// at other sites. Each parser receives an independent column snapshot.
 	Reference *ReferenceContext
+	// TableOptions are the options the shared grammar read from the CREATE
+	// TABLE statement a TableOption claim stands in, keyed as that grammar
+	// keys them: ENGINE holds the storage engine. An owner's option that has
+	// to agree with one of them reads it here. Each parser receives its own
+	// copy; it is nil at other sites and where the statement has no options.
+	TableOptions map[string]string
 	// Offset is the byte offset of the span in the document. An owner's error
 	// about the span states its place with [ptah.run/core/ptaherr.At], from this
 	// offset, and the reader of the document reports the line and column.

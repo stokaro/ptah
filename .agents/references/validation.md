@@ -123,16 +123,20 @@ native code refuses any word spelled as a code, with a message that names no
 rule: native code holds no table from codes to rules.
 
 The Atlas check codes live in `internal/atlascodes`, which only the
-compatibility surface (`ptah-compat`, `internal/atlasreport`) and the
-documentation generator import. A native or shared package must not. The
-table from names to Atlas codes and the reviewed reference snapshot are gated
-there, in both directions. Every `ptah-compat` report prints a finding the
-way the community binary does: the Atlas code, in that binary's report shape,
-for a rule the table maps, and the rule name for one it does not, since there
-is no code to print. `PTAH_ATLAS_STRICT_COMPAT=1` changes which rules run, not
-how a finding is printed: it runs only the rules the table maps. `atlas:nolint`
-reads a code or an analyzer name in both modes and a rule name in the default
-mode only.
+compatibility surface (`internal/cli/atlas` and the packages only it imports,
+such as `internal/cli/atlas/internal/atlaslint`) and the documentation
+generator import. A package the native binaries link must not, and
+`native-programs-link-atlas-table` in
+`scripts/check-architecture-boundaries.sh` refuses one that does. The table
+from names to Atlas codes and the reviewed reference snapshot are gated there,
+in both directions.
+
+Every `ptah-compat` report prints a finding the way the community binary does:
+the Atlas code, in that binary's report shape, for a rule the table maps, and
+the rule name for one it does not, since there is no code to print.
+`PTAH_ATLAS_STRICT_COMPAT=1` changes which rules run, not how a finding is
+printed: it runs only the rules the table maps. `atlas:nolint` reads a code or
+an analyzer name in both modes and a rule name in the default mode only.
 
 The rule-name grammar is published once by the provider SDK as
 `provider.ValidLintRuleName`, because a provider is a separate module. The

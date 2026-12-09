@@ -226,9 +226,10 @@ const (
 	// operator classes. A host that accepts it places a creation or a change
 	// after it creates schemas and before it creates or changes any other
 	// object, and a drop after it removes every other object. The migration
-	// planners of the PostgreSQL family accept it, and a whole-schema render
-	// runs such a step after its schema statements and before the rest; every
-	// other host refuses it.
+	// planners of the PostgreSQL family and of SQL Server accept it, and a
+	// whole-schema render runs such a step after its schema statements and
+	// before the rest; every other host refuses it. A SQL Server filegroup or
+	// partition scheme takes it, since a table may be stored on one.
 	PhasePrerequisite Phase = "prerequisite"
 	// PhaseType is for an operation on a data type that columns, routine
 	// signatures and other types may name, and that may itself name an enum,

@@ -49,7 +49,8 @@ const primaryKeyHint = "MySQL-family primary index block-size hint."
 func Annotations() annotation.Extension {
 	return annotation.Extension{
 		Owner: mysqlschema.Owner,
-		Kinds: []schemaext.Kind{mysqlschema.IndexBlockSizeKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.TableKind},
+		Kinds: []schemaext.Kind{mysqlschema.IndexBlockSizeKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.TableKind,
+			mysqlschema.PartitionKind},
 		Attributes: []annotation.DirectiveAttributes{
 			{
 				Directive: indexDirective,
@@ -70,9 +71,10 @@ func Annotations() annotation.Extension {
 				PrimaryKey: true,
 			},
 		},
-		Coverage: annotation.Unlimited(BlockSizeCoverage),
+		Coverage: annotation.Unlimited(sourceCoverage),
 		Encoder:  annotationEncoder{},
-		Encodes:  []schemaext.Kind{mysqlschema.IndexBlockSizeKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.TableKind},
+		Encodes: []schemaext.Kind{mysqlschema.IndexBlockSizeKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.TableKind,
+			mysqlschema.PartitionKind},
 	}
 }
 
@@ -82,7 +84,7 @@ func Annotations() annotation.Extension {
 // applying a CREATE INDEX without the option would. The extension makes that
 // claim and reads no key.
 func YAML() yamlext.Extension {
-	return yamlext.Extension{Owner: mysqlschema.Owner, Kinds: []schemaext.Kind{mysqlschema.IndexBlockSizeKind}, Coverage: BlockSizeCoverage}
+	return yamlext.Extension{Owner: mysqlschema.Owner, Kinds: []schemaext.Kind{mysqlschema.IndexBlockSizeKind, mysqlschema.PartitionKind}, Coverage: sourceCoverage}
 }
 
 // BlockSizeCoverage is the claim of a source that describes the block size of
@@ -92,6 +94,28 @@ func YAML() yamlext.Extension {
 // a key such a source declares without a hint requests none.
 func BlockSizeCoverage() (schemaext.Coverage, error) {
 	return mysqlschema.IndexBlockSizeCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
+}
+
+// PartitionCoverage is the claim of a source that can spell every table's
+// partitioning: a Go file and a YAML document through the partition_by
+// property, and a SQL file through PARTITION BY. A table such a source
+// declares without it is not partitioned. An HCL file makes no claim, since
+// the owner does not read its partition block for MySQL or MariaDB.
+func PartitionCoverage() (schemaext.Coverage, error) {
+	return mysqlschema.PartitionCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
+}
+
+// sourceCoverage is [BlockSizeCoverage] and [PartitionCoverage] together.
+func sourceCoverage() (schemaext.Coverage, error) {
+	blockSize, err := BlockSizeCoverage()
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	partition, err := PartitionCoverage()
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	return blockSize.Combine(partition)
 }
 
 // decodeConstraintBlockSize reads a constraint's [BlockSizeAttribute] as the

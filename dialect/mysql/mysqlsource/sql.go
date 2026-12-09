@@ -2,6 +2,7 @@ package mysqlsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -48,25 +49,28 @@ const (
 // while the others add nothing. An option ends where the element's next
 // option begins, so the patterns list no stop words of their own.
 //
-// A table's `PARTITION BY` in a MySQL or MariaDB document is claimed and
-// refused, because Ptah does not model MySQL partitioning: read as any other
-// option, it would be created as one ordinary table and compared as synced
-// with a table that has none. So is an ALTER TABLE statement that opens with
-// an operation that changes or maintains a table's partitions
-// ([partitionOperations]), which the grammar would refuse as an operation it
-// does not know, or as a column named PARTITION. The claim is a statement
-// rather than an ALTER TABLE operation, because a statement is what the owner
-// may claim on MariaDB, a target another provider registers; an operation
-// later in the statement is refused by the grammar. A document that names no
-// target leaves them to the grammar every target shares.
+// A table's `PARTITION BY` in a MySQL or MariaDB document is read as the
+// table's [mysqlschema.DesiredPartition] by [mysqlpartition.Parse], which
+// refuses by name a form the model does not hold. An ALTER TABLE statement
+// that opens with an operation that changes or maintains a table's
+// partitions ([partitionOperations]) is refused: a schema document declares
+// the partitioning in CREATE TABLE, and the grammar would otherwise refuse the
+// operation as one it does not know, or read it as a column named PARTITION.
+// The claim is a statement rather than an ALTER TABLE operation, because a
+// statement is what the owner may claim on MariaDB, a target another provider
+// registers; an operation later in the statement is refused by the grammar. A
+// document that names no target leaves them to the grammar every target
+// shares.
 //
-// Its claim is [BlockSizeCoverage]: a MySQL or MariaDB document states every
-// index's block size, so an index it declares without one has none.
+// Its claim is [BlockSizeCoverage] and [PartitionCoverage]: a MySQL or
+// MariaDB document states every index's block size and every table's
+// partitioning, so an index it declares without a block size has none, and a
+// table it declares without PARTITION BY is not partitioned.
 func SQL() sqlext.Extension {
 	return sqlext.Extension{
 		Owner:   mysqlschema.Owner,
 		Targets: mysqlschema.Targets(),
-		Facets:  []schemaext.Kind{mysqlschema.ColumnSettingsKind, mysqlschema.IndexBlockSizeKind, mysqlschema.IndexKind},
+		Facets:  []schemaext.Kind{mysqlschema.ColumnSettingsKind, mysqlschema.IndexBlockSizeKind, mysqlschema.IndexKind, mysqlschema.PartitionKind},
 		Patterns: append([]sqlext.Pattern{
 			{Name: sqlCharset, Site: sqlext.ColumnOption, Words: []string{"CHARSET"}},
 			{Name: sqlCharacterSet, Site: sqlext.ColumnOption, Words: []string{"CHARACTER", "SET"}},
@@ -76,7 +80,7 @@ func SQL() sqlext.Extension {
 			{Name: sqlPartitionBy, Site: sqlext.TableOption, Words: []string{"PARTITION", "BY"}, Targeted: true},
 		}, partitionOperations()...),
 		Parser:   sqlParser{},
-		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return BlockSizeCoverage() },
+		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return sourceCoverage() },
 	}
 }
 
@@ -88,9 +92,18 @@ type sqlParser struct{}
 func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.Result, error) {
 	elements := make(map[int]*elementOptions)
 	var order []int
+	values := make([]sqlext.Value, len(request.Claims))
 	for i, claim := range request.Claims {
 		if err := ctx.Err(); err != nil {
 			return sqlext.Result{}, err
+		}
+		if claim.Pattern == sqlPartitionBy {
+			facets, err := readPartitionBy(claim)
+			if err != nil {
+				return sqlext.Result{}, err
+			}
+			values[i] = sqlext.Value{Facets: facets}
+			continue
 		}
 		element := elements[claim.Definition]
 		if element == nil {
@@ -103,7 +116,6 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 		}
 		element.last = i
 	}
-	values := make([]sqlext.Value, len(request.Claims))
 	for _, definition := range order {
 		element := elements[definition]
 		facets, err := element.facets()
@@ -150,7 +162,8 @@ func partitionOperations() []sqlext.Pattern {
 
 func (e *elementOptions) read(target string, claim sqlext.Claim) error {
 	if operation, ok := strings.CutPrefix(claim.Pattern, sqlAlterPartition); ok {
-		return ptaherr.At(claim.Offset, mysqlpartition.Refusal(operation+" on table "+alteredTable(target, claim)))
+		return ptaherr.At(claim.Offset, mysqlpartition.Refusal(operation+" in an ALTER TABLE statement of a schema document, on table "+
+			alteredTable(target, claim)+"; declare the partitioning with PARTITION BY in its CREATE TABLE"))
 	}
 	switch claim.Pattern {
 	case sqlCharset, sqlCharacterSet, sqlOnUpdate:
@@ -167,8 +180,6 @@ func (e *elementOptions) read(target string, claim sqlext.Claim) error {
 		name, err := readParser(target, claim)
 		e.parser = name
 		return err
-	case sqlPartitionBy:
-		return ptaherr.At(claim.Offset, mysqlpartition.Refusal("PARTITION BY on table "+claim.Subject))
 	default:
 		return fmt.Errorf("%w: MySQL SQL pattern %q", schemaext.ErrInvalidValue, claim.Pattern)
 	}
@@ -403,4 +414,18 @@ func (t *optionTokens) bracketed() (string, error) {
 		value.WriteString(t.current().Value)
 		t.pos++
 	}
+}
+
+// readPartitionBy reads a claimed `PARTITION BY` table option as the table's
+// declared partitioning, with each refusal placed in the document.
+func readPartitionBy(claim sqlext.Claim) (schemaext.Facets, error) {
+	partitioning, err := mysqlpartition.ParseForEngine(claim.Text, claim.TableOptions["ENGINE"])
+	if err != nil {
+		if located, ok := errors.AsType[*mysqlpartition.Error](err); ok {
+			return schemaext.Facets{}, ptaherr.At(claim.Offset+located.Offset, fmt.Errorf("PARTITION BY on table %s: %w", claim.Subject, located.Err))
+		}
+		return schemaext.Facets{}, ptaherr.At(claim.Offset, err)
+	}
+	declared := mysqlschema.DesiredPartition(partitioning)
+	return mysqlschema.WithDesiredPartition(schemaext.Facets{}, &declared)
 }

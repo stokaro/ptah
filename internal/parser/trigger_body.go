@@ -40,7 +40,8 @@ func (p *Parser) collectTriggerBody() (string, error) {
 	state := sqlcompound.AtTriggerBody(p.dialect)
 	var body strings.Builder
 	opened := false
-	for !p.isAtEnd() && !p.atBatchEnd() {
+	bodyStart := p.current.Start
+	for !p.isAtEnd() && !p.atBatchEnd() && !p.atDeclaredDelimiter(bodyStart) {
 		if err := p.checkTimeout(); err != nil {
 			return "", err
 		}
@@ -58,7 +59,10 @@ func (p *Parser) collectTriggerBody() (string, error) {
 		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected trigger body BEGIN"))
 	case text == "":
 		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected trigger body"))
-	case state.InsideBody():
+	case state.InsideBody() && !p.atDeclaredDelimiter(bodyStart):
+		// A delimiter the script declared ends the body whatever the
+		// tracker holds open, as it ends the statement `migrations up`
+		// sends.
 		return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated trigger body"))
 	}
 	return text, nil

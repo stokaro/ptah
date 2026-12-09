@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
-	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/migration/migrationfile"
 )
@@ -208,7 +208,7 @@ func (c atlasDirCapture) migrationFS(display string) (fs.FS, error) {
 // native Atlas directory is analyzed as read and has none.
 //
 // Call it only after the gate has passed.
-func (c atlasDirCapture) lintMigrationFS(display string) (fs.FS, map[int64]atlasreport.MigrateLintSource, error) {
+func (c atlasDirCapture) lintMigrationFS(display string) (fs.FS, map[int64]atlaslint.MigrateLintSource, error) {
 	if atlasmigrate.ReadsNativeAtlasDir(c.format) {
 		return c.source, nil, nil
 	}
@@ -216,13 +216,13 @@ func (c atlasDirCapture) lintMigrationFS(display string) (fs.FS, map[int64]atlas
 	if err != nil {
 		return nil, nil, err
 	}
-	sources := make(map[int64]atlasreport.MigrateLintSource, len(converted.Entries))
+	sources := make(map[int64]atlaslint.MigrateLintSource, len(converted.Entries))
 	for _, entry := range converted.Entries {
 		file, err := migrationfile.ParseAtlasFileName(entry.Name)
 		if err != nil || entry.Source == "" {
 			continue
 		}
-		sources[file.Version] = atlasreport.MigrateLintSource{
+		sources[file.Version] = atlaslint.MigrateLintSource{
 			Name:  path.Base(entry.Source),
 			Text:  string(entry.SourceData),
 			Lines: entry.SourceLines(),

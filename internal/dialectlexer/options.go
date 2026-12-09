@@ -147,6 +147,55 @@ func executableComments(style descriptor.ExecutableComments) lexer.ExecutableCom
 	}
 }
 
+// ClientDelimiters reads the client delimiter directives of sql, a script
+// written for dialect and run by a session with caps, as every reader of a
+// script reads them: the statement splitter of core/sqlutil, the lint scanner
+// and the SQL parser each call it, and each ends a statement the script
+// delimits itself where [clientdelimiter.Script.Statement] says.
+//
+// A dialect whose descriptor says its scripts carry no directive
+// (descriptor.Scripts.ClientDelimiters), and an engine an executable provider
+// serves whose scanner its provider registered, read none: the script comes
+// back as written, delimiting nothing. The rewrite reads strings and comments
+// by the rules most dialects share, so on YQL it would rewrite a delimiter
+// inside an @@...@@ literal and stop at a # it reads as a comment; no YDB
+// client writes a directive. A blank or unknown dialect reads them with the
+// permissive rules of [clientdelimiter.Read].
+func ClientDelimiters(sql, dialect string, caps capability.Capabilities) clientdelimiter.Script {
+	if !readsClientDelimiters(dialect) {
+		return clientdelimiter.Script{Text: sql}
+	}
+	rules, ok := ClientDelimiterRules(dialect, caps)
+	if !ok {
+		return clientdelimiter.Read(sql)
+	}
+	return clientdelimiter.ReadFor(sql, rules)
+}
+
+// readsClientDelimiters reports whether a script written for dialect may carry
+// client delimiter directives; see [ClientDelimiters].
+func readsClientDelimiters(dialect string) bool {
+	if facts := scriptsByDialect.Get(dialect); facts.described {
+		return facts.clientDelimiters
+	}
+	return lexerext.Provided(dialect) == nil
+}
+
+// scriptsByDialect holds what each descriptor states about its dialect's
+// client delimiters. A script is read once per split, and copying the whole
+// descriptor through platform.Lookup costs as much as splitting a short one.
+var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) describedScripts {
+	return describedScripts{described: described.Name != "", clientDelimiters: described.Scripts.ClientDelimiters}
+})
+
+// describedScripts is what [scriptsByDialect] holds for one dialect: whether
+// the process registry describes it, and whether its scripts carry client
+// delimiter directives.
+type describedScripts struct {
+	described        bool
+	clientDelimiters bool
+}
+
 // ClientDelimiterRules is how a script written for dialect spells its
 // literals, for the client delimiter rewrite: where a literal or comment ends
 // decides whether a line that reads like a directive stands inside one. The

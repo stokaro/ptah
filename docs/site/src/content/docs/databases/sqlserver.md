@@ -139,6 +139,11 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - Extended properties at database, schema, table and column scope: declared,
   rendered, introspected from `sys.extended_properties`, and diffed (see
   below).
+- Filegroups with their data files, partition functions and partition schemes:
+  declared, rendered, introspected from `sys.filegroups`,
+  `sys.database_files`, `sys.partition_functions` and
+  `sys.partition_schemes`, and diffed (see
+  [Filegroups and partition schemes](#filegroups-and-partition-schemes)).
 - Schemas the declared objects live in, created before them (see below).
 - Scalar functions and procedures, with the options of their header (see
   below).
@@ -331,6 +336,160 @@ comment. The reader takes the arguments by name, each a string literal, and
 refuses a call it cannot hold: an argument passed by position, a value that is
 not a string or is absent, and a property on an object other than the
 database, a schema, a table or a column of a table.
+
+## Filegroups and partition schemes
+
+A filegroup holds data files. A partition function maps the values of one
+column onto partitions, and a partition scheme maps those partitions onto
+filegroups. Each is a database object, so a declaration takes no schema:
+
+```go
+//ptah:schema:filegroup name="fg_hot" files="fg_hot_1,fg_hot_2=/var/opt/mssql/data/fg_hot_2.ndf"
+type HotFilegroup struct{}
+
+//ptah:schema:partition_function name="pf_orders" input="int" range="RIGHT" values="100,200"
+type OrdersFunction struct{}
+
+//ptah:schema:partition_scheme name="ps_orders" function="pf_orders" filegroups="fg_hot,fg_hot,PRIMARY"
+type OrdersScheme struct{}
+```
+
+```sql
+ALTER DATABASE CURRENT ADD FILEGROUP [fg_hot];
+ALTER DATABASE CURRENT ADD FILE (NAME = N'fg_hot_2', FILENAME = N'/var/opt/mssql/data/fg_hot_2.ndf') TO FILEGROUP [fg_hot];
+CREATE PARTITION FUNCTION [pf_orders] (int) AS RANGE RIGHT FOR VALUES (100, 200);
+CREATE PARTITION SCHEME [ps_orders] AS PARTITION [pf_orders] TO ([fg_hot], [fg_hot], [PRIMARY]);
+```
+
+The listing leaves out the statement that adds `fg_hot_1`. That file has no
+path, so an `EXEC sp_executesql` statement builds its path on the server (see
+below).
+
+`range` is `LEFT` when it is left out. `values` are the boundary values as
+SQL literals, such as `100` or `'2024-01-01'`. SQL Server reports a boundary
+in its own spelling, so a comparison reads a number and a date or time as a
+value of the input type: `1.5` matches the `1.50` a `decimal(10,2)` function
+reports, and `'2024-01-01'` matches `2024-01-01T00:00:00`. A scheme names one filegroup
+for each partition, one more than the function has values, or a single
+filegroup for every partition, which is written as `ALL TO`. A scheme whose
+filegroup count fits neither is refused.
+
+`PRIMARY` belongs to every database. A declaration of it is refused, and a
+read leaves it out.
+
+**Which objects a schema manages.** A schema manages filegroups, partition
+functions and partition schemes kind by kind, and only a kind it declares at
+least one object of. A filegroup, function or scheme of a kind the schema
+declares nothing of is left alone: nothing is planned for it, and the plan or
+report writes an `UNMANAGED:` line for it, such as
+
+```text
+UNMANAGED: SQL Server filegroup fg_dba: the schema declares no filegroup, so it manages none and nothing is planned for this one
+```
+
+Once the schema declares one filegroup, it describes every filegroup of the
+database, and a plan removes a filegroup the schema leaves out. The same holds
+for functions and for schemes.
+
+**Where a file is written.** A file written `name=path` is added at that path,
+as written, and the path must be absolute. A file written as a name alone is
+placed in the directory that holds the database's primary data file, as
+`<database>_<file>.ndf`. The statement reads that directory on the server
+when it runs. A plan applied to another server therefore writes the file
+beside that database's own files, and never into a directory the declaration
+did not name. Give an explicit path only where every server you apply to has
+that directory.
+
+**Transactions.** SQL Server refuses `ALTER DATABASE` inside a user
+transaction (error 226), so every filegroup and file statement runs outside
+one. Migration generation writes those statements to a migration of their own
+that runs without a transaction. Adding a filegroup or a file runs before the
+migration that holds the rest of the change, so a scheme that names the
+filegroup finds it. Removing one runs after that migration, once nothing it
+holds uses the filegroup. A partition function or scheme statement runs
+inside the migration's transaction. `ptah schema apply` runs a plan in one
+transaction mode, so it refuses a plan that adds or removes a filegroup or a
+file before running a statement, and names `--tx-mode none`, which runs each
+statement on its own.
+
+**What a plan does.** It creates filegroups, then functions, then schemes, and
+drops them in the reverse order. A file a filegroup gains is added with
+`ADD FILE`, and a file it loses is removed with `REMOVE FILE`. Removing a file
+or a filegroup is rated destructive: it gives storage back, and SQL Server
+refuses it while the file or the filegroup still holds data. Dropping a
+function or a scheme is rated behavioral, since SQL Server refuses to drop one
+a table or an index still uses. `migrations lint` reports all four removals
+under `destructive/drop-object`.
+
+These changes are refused by name, because they need statements Ptah does not
+plan yet:
+
+- another boundary list, range or input type of a partition function
+  (`SPLIT RANGE` and `MERGE RANGE`);
+- another filegroup mapping of a partition scheme;
+- another path of a file that exists.
+
+A filegroup declaration has no options: a file's `SIZE`, `MAXSIZE` and
+`FILEGROWTH`, and a filegroup's `DEFAULT`, `READ_ONLY` and `AUTOGROW_ALL_FILES`,
+are not modeled. A file is created with the server's defaults, and a read does
+not compare them.
+
+`ptah-compat` reads the `partition_function` and `partition_scheme` blocks in
+the shape Atlas documents them. It writes the input type as `sql("int")` and
+the range as a quoted string, and reads both spellings back.
+`PTAH_ATLAS_STRICT_COMPAT=1` refuses them, as it refuses every SQL Server
+object. The HCL format has no filegroup block, so a filegroup is declared with
+the Go directive.
+
+### Table and index placement
+
+The `on` attribute of a table or an index directive stores its rows on a
+filegroup, or spreads them over a partition scheme by one column:
+
+```go
+//ptah:schema:table name="orders" on="fg_hot"
+type Order struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+	//ptah:schema:field name="amount" type="INT" not_null="true"
+	//ptah:schema:index name="ix_orders_amount" fields="amount" on="ps_orders(amount)"
+	Amount int
+}
+```
+
+```sql
+CREATE TABLE [orders] (
+  [id] INT CONSTRAINT [orders_pkey] PRIMARY KEY,
+  [amount] INT NOT NULL
+) ON [fg_hot];
+CREATE INDEX [ix_orders_amount] ON [orders] ([amount]) ON [ps_orders]([amount]);
+```
+
+A table is stored where its heap or its clustered index is, so a clustered
+primary key follows the table's `on`. An index declared with
+`type="CLUSTERED"` moves the table's rows to its own `on`, and both read back
+there; declare the placement on the index alone, or the same one on both. A
+table whose `on` differs from its clustered index's is refused on every later
+plan, because its rows are where the index put them. A read takes the placement from
+`sys.indexes` and `sys.data_spaces`, and the partition column from
+`sys.index_columns`. A table or an index on `PRIMARY` reads back with no
+placement, and one whose declaration has no `on` is left wherever the database
+stores it. A plan creates the filegroups, functions and schemes before the
+tables, and drops them after the tables.
+
+A changed placement of a table or an index that exists is refused by name,
+such as
+
+```text
+SQL Server placement of dbo.orders: the declaration places it ON PRIMARY and the database holds it ON fg_hot; moving an existing table or index rebuilds it with every row, which Ptah does not plan, so move it by hand or declare the placement it has
+```
+
+Moving a table or an index to another data space rebuilds it with every row,
+so Ptah does not plan it. An index the plan drops and creates again for
+another reason, and a table it rebuilds, are created on their declared
+placement. Other targets leave `on` out. The HCL format has no `on`
+attribute; Atlas documents a SQL Server `partition` block in a table, which
+`ptah-compat` does not read, and a schema file that writes one is refused.
 
 ## Schemas
 
@@ -1531,6 +1690,11 @@ before it plans the cascade; an offline render cannot make that check.
   `INCLUDE` columns in the order written. A change to the included columns
   rebuilds the index with `DROP INDEX` and `CREATE INDEX`.
 - Engine-specific options such as `WITH (ONLINE = ON)` are not planned.
+- Partition functions take no `SPLIT RANGE` or `MERGE RANGE`, a partition
+  scheme keeps the filegroups it maps, files and filegroups take no options
+  such as `SIZE` or `FILEGROWTH`, and a table or an index keeps the data space
+  it is stored on. Each such change is refused by name; see
+  [Filegroups and partition schemes](#filegroups-and-partition-schemes).
 - Dev-database cleanup rejects database replication, replicated tables, and
   unsupported database-scoped artifacts before its first DDL statement.
 - A column declared both `PRIMARY KEY` and `UNIQUE` is refused rather than
