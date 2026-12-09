@@ -31,9 +31,8 @@ func workloadEntityReads(prefix string) []string {
 // TestApplyClickHouseWorkloadEntitiesE2E declares a disk resource and a
 // workload hierarchy, applies it, changes a setting and takes a child out of
 // the hierarchy, and reads the server back after each run. The entities a
-// declaration does not claim, a resource, a hierarchy of their own and a CPU
-// resource Ptah does not model, stay as they were, and so does a table the
-// run leaves alone. Entities belong to the server, so every name carries a
+// declaration does not claim, a resource and a hierarchy of their own, stay as
+// they were, and so does a table the run leaves alone. Entities belong to the server, so every name carries a
 // suffix of its own and the test drops exactly what it created.
 func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	c := qt.New(t)
@@ -45,7 +44,7 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 			"DROP WORKLOAD IF EXISTS " + p + "leaf", "DROP WORKLOAD IF EXISTS " + p + "grand", "DROP WORKLOAD IF EXISTS " + p + "child",
 			"DROP WORKLOAD IF EXISTS " + p + "root", "DROP RESOURCE IF EXISTS " + p + "io",
 			"DROP WORKLOAD IF EXISTS " + p + "u_child", "DROP WORKLOAD IF EXISTS " + p + "u_root",
-			"DROP RESOURCE IF EXISTS " + p + "u_io", "DROP RESOURCE IF EXISTS " + p + "u_cpu",
+			"DROP RESOURCE IF EXISTS " + p + "u_io",
 		} {
 			// The test's context is canceled before cleanups run.
 			_, _ = conn.ExecContext(context.Background(), statement)
@@ -54,14 +53,10 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	rebuildExec(c, conn,
 		"CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"CREATE RESOURCE "+p+"u_io (READ DISK default)",
-		"CREATE RESOURCE "+p+"u_cpu (MASTER THREAD, WORKER THREAD)",
 		"CREATE WORKLOAD "+p+"u_root",
 		"CREATE WORKLOAD "+p+"u_child IN "+p+"u_root SETTINGS weight = 7",
 	)
-	unrelatedResources := []string{
-		p + "u_cpu: CREATE RESOURCE " + p + "u_cpu (MASTER THREAD, WORKER THREAD)",
-		p + "u_io: CREATE RESOURCE " + p + "u_io (READ DISK default)",
-	}
+	unrelatedResources := []string{p + "u_io: CREATE RESOURCE " + p + "u_io (READ DISK default)"}
 	unrelatedWorkloads := []string{
 		p + "u_child: CREATE WORKLOAD " + p + "u_child IN " + p + "u_root SETTINGS weight = 7",
 		p + "u_root: CREATE WORKLOAD " + p + "u_root",
@@ -127,4 +122,25 @@ func TestApplyClickHouseWorkloadEntitiesE2E_RefusesAnUnsupportedForm(t *testing.
 	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(applied.Stderr, qt.Matches, "(?s).*a CPU resource \\(MASTER THREAD, WORKER THREAD\\) schedules threads, not disk I/O.*")
 	c.Assert(catalogReadBack(c, url, workloadEntityReads(p)), qt.DeepEquals, [][]string{{}, {}, {}})
+}
+
+// TestApplyClickHouseWorkloadEntitiesE2E_LeavesA2410ServerAlone declares a
+// workload on ClickHouse 24.10, which has no workload entities: the run warns,
+// applies the table it can, and creates no entity.
+func TestApplyClickHouseWorkloadEntitiesE2E_LeavesA2410ServerAlone(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse2410), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	p := "pl" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	schema := "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\nCREATE WORKLOAD " + p + "root SETTINGS weight = 2;\n"
+	c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
+	c.Assert(applied.Stderr, qt.Matches, "(?s).*ClickHouse 24\\.10[^ ]* has no workload entities; they arrive in 24\\.11.*")
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.tables WHERE database = 'system' AND name = 'workloads'",
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name != 'ptah_schema_apply_log'",
+	}), qt.DeepEquals, [][]string{{}, {"kept"}})
 }
