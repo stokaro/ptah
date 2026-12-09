@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-531 fields are reachable from the desired schema, and each one carries
+542 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 426 | reaches rendered SQL on at least one target |
+| `ddl` | 437 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -107,7 +107,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-59 known gaps: a conversion or the comparison drops each one on the dialects named.
+62 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -115,6 +115,9 @@ migration nobody asked for.
 | `mssqlproperty.Property.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mssqlproperty.Property.Schema` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mssqlproperty.Property.Table` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredFilegroup.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredFunction.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `mssqlstorage.DesiredScheme.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredColumnSettings.Charset` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredColumnSettings.OnUpdate` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredIndex.Parser` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
@@ -351,6 +354,17 @@ migration nobody asked for.
 | `mssqlschema.Predicate.Operation` | `ddl` | — |
 | `mssqlschema.Predicate.Table` | `ddl` | — |
 | `mssqlschema.Predicate.Type` | `ddl` | — |
+| `mssqlstorage.DesiredFilegroup.Files` | `ddl` | — |
+| `mssqlstorage.DesiredFilegroup.Name` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Input` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Name` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Range` | `ddl` | — |
+| `mssqlstorage.DesiredFunction.Values` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Filegroups` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Function` | `ddl` | — |
+| `mssqlstorage.DesiredScheme.Name` | `ddl` | — |
+| `mssqlstorage.File.Name` | `ddl` | — |
+| `mssqlstorage.File.Path` | `ddl` | — |
 | `mysqlschema.DesiredColumnSettings.Charset` | `ddl` | — |
 | `mysqlschema.DesiredColumnSettings.OnUpdate` | `ddl` | — |
 | `mysqlschema.DesiredIndex.Parser` | `ddl` | — |
