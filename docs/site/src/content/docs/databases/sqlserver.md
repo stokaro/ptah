@@ -466,7 +466,11 @@ CREATE INDEX [ix_orders_amount] ON [orders] ([amount]) ON [ps_orders]([amount]);
 ```
 
 A table is stored where its heap or its clustered index is, so a clustered
-primary key follows the table's `on`. A read takes the placement from
+primary key follows the table's `on`. An index declared with
+`type="CLUSTERED"` moves the table's rows to its own `on`, and both read back
+there; declare the placement on the index alone, or the same one on both. A
+table whose `on` differs from its clustered index's is refused on every later
+plan, because its rows are where the index put them. A read takes the placement from
 `sys.indexes` and `sys.data_spaces`, and the partition column from
 `sys.index_columns`. A table or an index on `PRIMARY` reads back with no
 placement, and one whose declaration has no `on` is left wherever the database

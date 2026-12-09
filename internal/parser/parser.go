@@ -266,16 +266,14 @@ func lexerOptions(dialect string) lexer.Options {
 	return dialectlexer.Options(dialect)
 }
 
-// readClientDelimiters honors the script's client delimiter directives,
-// reading its literals by the rules of options so a line inside one is not
-// taken for a directive. A script with no dialect keeps a backslash as an
-// escape in every literal, as [clientdelimiter.Read] does.
+// readClientDelimiters honors the script's client delimiter directives as
+// the statement splitter of `migrations up` and the lint scanner do
+// ([dialectlexer.ClientDelimiters]): a dialect whose scripts carry none reads
+// none, and the rest read the literals by the dialect's rules, so a line
+// inside one is not taken for a directive. Reading them where the splitter
+// does not would end a statement where the migrator sends it on.
 func readClientDelimiters(input, dialect string) clientdelimiter.Script {
-	rules, ok := dialectlexer.ClientDelimiterRules(dialect, capability.Capabilities{})
-	if !ok {
-		return clientdelimiter.Read(input)
-	}
-	return clientdelimiter.ReadFor(input, rules)
+	return dialectlexer.ClientDelimiters(input, dialect, capability.Capabilities{})
 }
 
 // atDeclaredDelimiter reports whether the current token stands at or past the

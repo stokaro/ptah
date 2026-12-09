@@ -12,9 +12,10 @@ import (
 
 // placementQuery reads the data space of every table and named index the
 // read covers. A table is stored where its heap (index_id 0) or its
-// clustered index (index_id 1) is, so the row of either is the table's. The
-// partition column is the index column with partition ordinal 1; a
-// filegroup has none.
+// clustered index (index_id 1) is, so the row of either is the table's. A
+// clustered index that is not a key constraint's is declared as an index too,
+// so its row is that index's as well. The partition column is the index
+// column with partition ordinal 1; a filegroup has none.
 const placementQuery = `
 	SELECT s.name, t.name, i.index_id, COALESCE(i.name, N''), ds.name, COALESCE(c.name, N''),
 		CASE WHEN i.is_primary_key = 1 OR i.is_unique_constraint = 1 THEN 1 ELSE 0 END
@@ -68,7 +69,10 @@ func (r *Reader) recordPlacement(ctx context.Context, schema *catalog.Database) 
 }
 
 // readPlacement returns the placement of each table and of each named index
-// that is not a key constraint's, keyed as the catalog spells their schema.
+// that is not a key constraint's, keyed as the catalog spells their schema. A
+// clustered index gives its placement to its table and, when it is such an
+// index, to itself: without the second, an index declared CLUSTERED with a
+// placement reads as one on PRIMARY, and the next plan refuses to move it.
 func (r *Reader) readPlacement(ctx context.Context) (map[catalogTableKey]mssqlplacement.Placement, map[catalogObjectKey]mssqlplacement.Placement, error) {
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(placementQuery), r.schemaArgs()...)
 	if err != nil {
@@ -88,10 +92,10 @@ func (r *Reader) readPlacement(ctx context.Context) (map[catalogTableKey]mssqlpl
 		}
 		table := catalogTableKey{schema: r.outputSchema(schemaName), table: tableName}
 		placement := mssqlplacement.Placement{DataSpace: dataSpace, Column: column}
-		switch {
-		case indexID <= 1:
+		if indexID <= 1 {
 			tables[table] = placement
-		case indexName != "" && !constraint:
+		}
+		if indexID >= 1 && indexName != "" && !constraint {
 			indexes[catalogObjectKey{table: table, name: indexName}] = placement
 		}
 	}

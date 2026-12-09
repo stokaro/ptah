@@ -276,6 +276,51 @@ type Order struct {
 	return root
 }
 
+// clusteredPlacementEntities declares a heap table whose clustered index,
+// which is no key constraint, is stored on fg_hot.
+const clusteredPlacementEntities = `package entities
+
+//ptah:schema:filegroup name="fg_hot" files="fg_hot_1"
+type HotFilegroup struct{}
+
+//ptah:schema:table name="clus_orders"
+type ClusteredOrder struct {
+	//ptah:schema:field name="id" type="INT" not_null="true"
+	//ptah:schema:index name="ix_clus_orders_id" fields="id" type="CLUSTERED" on="fg_hot"
+	ID int
+}
+`
+
+// clusteredPlacement reads where clus_orders and its clustered index are
+// stored: the table and the index are one set of rows.
+const clusteredPlacement = `SELECT t.name + N'/' + COALESCE(i.name, N'') + N'=' + ds.name
+	FROM sys.indexes AS i
+	JOIN sys.tables AS t ON t.object_id = i.object_id
+	JOIN sys.data_spaces AS ds ON ds.data_space_id = i.data_space_id
+	WHERE t.name = N'clus_orders'
+	ORDER BY i.index_id`
+
+// TestSQLServerClusteredIndexPlacementE2E stores a table through its
+// clustered index on a filegroup and plans nothing on the next run. Read as
+// the table's placement alone, the index reads as one on PRIMARY, and the
+// next plan refuses to move it.
+func TestSQLServerClusteredIndexPlacementE2E(t *testing.T) {
+	c := qt.New(t)
+	target, db := declaredSQLServerDatabase(c)
+	root := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(root, "entities.go"), []byte(clusteredPlacementEntities), 0o600), qt.IsNil)
+
+	applied := storageApply(c, target, root, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(sqlServerStrings(c, db, clusteredPlacement), qt.DeepEquals, []string{"clus_orders/ix_clus_orders_id=fg_hot"})
+
+	settled := storageApply(c, target, root, "--dry-run")
+
+	c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", settled.Stdout, settled.Stderr))
+	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}
+
 // storagePlacement reads the data space of placed_orders and of its amount
 // index, each as object=data space, with the partition column in
 // parentheses where there is one. The table is where its heap or clustered

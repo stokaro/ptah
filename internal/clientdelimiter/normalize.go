@@ -149,11 +149,12 @@ type Piece struct {
 //
 // It is the rule every reader of a script follows, the statement splitter of
 // `migrations up`, the lint scanner and the SQL schema reader alike: under a
-// delimiter the script declared, a statement runs to the delimiter, and it is
-// one statement whatever its words say. A semicolon inside it is its text, and
-// no reader asks a compound-body tracker where a routine in it ends; the
-// tracker answers only for text under the default delimiter, which is what a
-// script without a directive is.
+// delimiter the script declared, a statement ends at the delimiter at the
+// latest, whatever a compound body the block tracker reads in it holds open,
+// and the next statement starts with no body open. Inside the piece the
+// tracker still ends a statement at a semicolon outside any body, because a
+// MySQL connection runs one statement per query: `SELECT 1; SELECT 2//` is two
+// statements.
 //
 // A piece of text that holds only white space and comments is not a
 // statement, and offset stands in no statement there.
