@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqldiff"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/mysqlpartition"
 )
 
 // PartitionService plans a change to the partitioning of a table that
@@ -23,8 +24,28 @@ import (
 // operations: CREATE TABLE writes it, DROP TABLE removes it, and a rebuilt
 // table is created with it. Its zero value is ready for concurrent use.
 //
-// The statements run after every common statement that changes the table, so
-// a column or a primary key the declared partitioning needs exists first.
+// The server holds a partitioned table to its partitioning: every unique key,
+// the primary key included, must hold each column the partitioning uses
+// (ERROR 1503), and such a column cannot be dropped (ERROR 3855). So where
+// the plan changes the table in other ways too, the order depends on the
+// direction:
+//
+//   - REMOVE PARTITIONING runs before every other change of the table, so the
+//     old partitioning does not refuse a key or a column change it would not
+//     allow.
+//   - PARTITION BY on a table that has none, and the changes that keep the
+//     method and the key (ADD, DROP and REORGANIZE PARTITION, and a new count
+//     of HASH or KEY partitions), run after every other change of the table,
+//     so the columns and keys the declared partitioning needs exist first.
+//   - A change of the method or the key, where the plan changes the table in
+//     another way too, removes the partitioning first and partitions the
+//     table again last, which rewrites the table twice; without another
+//     change it is one PARTITION BY.
+//
+// Each step asks for the lifecycle phase, reads the table and alters its
+// partitioning, a subject of the table's own, so the host orders it against
+// the table's common statements: a step placed early before them, any other
+// after them.
 type PartitionService struct{}
 
 // PlanFeatures returns complete receipts or a completed refusal with no
@@ -109,27 +130,23 @@ func planPartition(request featureplan.Request, record schemaext.ChangeRecord, p
 	if change.After != nil {
 		after = new(mysqlschema.Partitioning(*change.After))
 	}
-	operations := mysqlast.PartitionChanges(before, after)
 	contribution.Owner = mysqlschema.Owner
+	subject := partitioningSubject(record.Subject)
 	var previous *plangraph.StepID
-	for i, operation := range operations {
-		if err := operation.Validate(); err != nil {
+	for i, statement := range partitionStatements(before, after, touchedByCommon(request.CommonSteps, record.Subject)) {
+		if err := statement.operation.Validate(); err != nil {
 			return contribution, plan, err
 		}
 		id := plangraph.StepID{Owner: contribution.Owner, Name: fmt.Sprintf("table-partition/%d/%d", position, i)}
 		contribution.Steps = append(contribution.Steps, plangraph.Step[featureplan.Operation]{
-			ID:      id,
-			Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: record.Subject, Payload: operation},
-			Effects: []plangraph.Effect{{Subject: record.Subject, Action: plangraph.Alter}},
+			ID: id,
+			Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: record.Subject, Payload: statement.operation,
+				Phase: featureplan.PhaseLifecycle},
+			Effects: []plangraph.Effect{{Subject: record.Subject, Action: plangraph.Read}, {Subject: subject, Action: plangraph.Alter}},
 			// A MySQL-family DDL statement commits whatever transaction it
 			// runs in, as the common statements around it do.
-			Transaction: plangraph.TransactionAllowed, Impact: operation.Effect(),
+			Transaction: plangraph.TransactionAllowed, Impact: statement.operation.Effect(), Placement: statement.placement,
 		})
-		for _, common := range request.CommonSteps {
-			if touches(common.Effects, record.Subject) {
-				contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: id})
-			}
-		}
 		if previous != nil {
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: *previous, After: id})
 		}
@@ -140,10 +157,53 @@ func planPartition(request featureplan.Request, record schemaext.ChangeRecord, p
 	return contribution, plan, nil
 }
 
-// touches reports an effect on table or on an object of it.
+// partitioningSubject is the subject a step that changes the partitioning of
+// table alters: the table's identity under the partitioning's kind. A
+// statement that changes the table writes the table, which has one writer in
+// a plan, the host's common steps; the partitioning is the owner's own.
+func partitioningSubject(table objectidentity.ID) objectidentity.ID {
+	table.Kind = objectidentity.Kind(mysqlschema.PartitionKind)
+	return table
+}
+
+// partitionStatement is one statement of a partitioning change and where it
+// runs among the table's other statements.
+type partitionStatement struct {
+	operation *mysqlast.AlterPartitioning
+	placement plangraph.Placement
+}
+
+// partitionStatements returns the statements that change a table partitioned
+// as before into one partitioned as after, with the placement each takes, as
+// [PartitionService] orders them. touched says the common plan changes the
+// table too.
+func partitionStatements(before, after *mysqlschema.Partitioning, touched bool) []partitionStatement {
+	operations := mysqlast.PartitionChanges(before, after)
+	rekeyed := before != nil && after != nil && !mysqlpartition.SameKey(*before, *after)
+	if rekeyed && touched {
+		operations = append([]*mysqlast.AlterPartitioning{{Action: mysqlast.RemovePartitioning}}, operations...)
+	}
+	statements := make([]partitionStatement, 0, len(operations))
+	for _, operation := range operations {
+		placement := plangraph.PlacementDefault
+		if operation.Action == mysqlast.RemovePartitioning {
+			placement = plangraph.PlacementEarly
+		}
+		statements = append(statements, partitionStatement{operation: operation, placement: placement})
+	}
+	return statements
+}
+
+// touchedByCommon reports whether a common step changes table: writes it, or
+// writes a column, an index or a key of it.
+func touchedByCommon(steps []featureplan.CommonStep, table objectidentity.ID) bool {
+	return slices.ContainsFunc(steps, func(step featureplan.CommonStep) bool { return touches(step.Effects, table) })
+}
+
+// touches reports a write of table or of an object of it.
 func touches(effects []plangraph.Effect, table objectidentity.ID) bool {
 	for _, effect := range effects {
-		if effect.Subject.Key() == table.Key() || indexOf(effect.Subject, table) {
+		if effect.Action != plangraph.Read && (effect.Subject.Key() == table.Key() || indexOf(effect.Subject, table)) {
 			return true
 		}
 	}
