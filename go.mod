@@ -46,14 +46,14 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.1
 	go.yaml.in/yaml/v3 v3.0.6
 	gocloud.dev v0.50.0
-	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.44.0
-	golang.org/x/net v0.64.0
+	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.1-0.20261208214115-d481a7d92bf2
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
+	golang.org/x/tools v0.53.1-0.20261209194406-5c81fd6ae721
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 	oras.land/oras-go/v2 v2.7.1
