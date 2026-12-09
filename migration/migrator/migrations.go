@@ -178,6 +178,27 @@ type StatementRewriter interface {
 	RewriteStatement(stmt string) string
 }
 
+// MetadataTableConfiner is a [StatementValidator] that changes the engine of
+// the migrator's own tables where the engine [Migrator.WithMigrationsEngine]
+// named reaches past the database the run replays on.
+//
+// The named engine is chosen for the target database. On ClickHouse a
+// Replicated MergeTree engine with a fixed Keeper path is how the revision
+// table on every node of the target joins one replica set, and a replay that
+// created its revision table with the same path on a disposable database
+// would join it too. A run with such a validator asks ConfineMetadataTable for
+// the statement that creates the revision table, the migration log or the
+// repeatable migration record, then validates the answer as it validates a
+// migration's statement, so an engine the validator cannot confine is still
+// refused. A run without one creates the tables with the engine as named.
+type MetadataTableConfiner interface {
+	StatementValidator
+	// ConfineMetadataTable returns statement, which creates one of the
+	// migrator's tables with the named engine, as the run creates it, or
+	// statement itself.
+	ConfineMetadataTable(statement string) string
+}
+
 type statementRewriterKey struct{}
 
 // withStatementRewriter returns ctx carrying validator, when validator is a

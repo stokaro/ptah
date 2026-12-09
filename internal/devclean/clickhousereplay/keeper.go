@@ -20,12 +20,13 @@ import (
 // path is new, when three facts hold:
 //
 //   - the path contains the {uuid} macro, so it names the table's UUID and no
-//     other table's. A bare engine, written without arguments, takes the
-//     server's default_replica_path setting, which the guard reads; an engine
-//     with arguments takes its first, which has to be one string literal. That
-//     second form is what a checkpoint or a generated migration writes for a
-//     table created with the bare form, since the server reports the engine
-//     with its default arguments filled in;
+//     other table's. A bare engine, written without arguments or with a column
+//     such as a version column as its first, takes the server's
+//     default_replica_path setting, which the guard reads; an engine whose
+//     arguments begin with the path takes that, which has to be one string
+//     literal. That second form is what a checkpoint or a generated migration
+//     writes for a table created with the bare form, since the server reports
+//     the engine with its default arguments filled in;
 //   - the UUID is fresh: a Replicated database gives every table it creates a
 //     new one, and on an Atomic database the replay gives the statement one
 //     ([sessionGuard.Rewrite]), since the server refuses {uuid} there unless
@@ -98,8 +99,11 @@ type replicatedTable struct {
 	// view reports that the statement creates a materialized view, whose
 	// inner table takes the engine.
 	view bool
-	// arguments reports that the engine is written with arguments.
-	arguments bool
+	// engineIndex is the index of the engine's name.
+	engineIndex int
+	// namesPath reports that the engine's arguments begin with its replica
+	// path; see [engineNamesPath].
+	namesPath bool
 	// path is the text of the first argument when it is one string literal,
 	// and pathLiteral reports that it is.
 	path        string
@@ -144,7 +148,8 @@ func readReplicatedTable(tokens []lexer.Token) (replicatedTable, bool) {
 	return replicatedTable{
 		engine:      engine,
 		view:        kind == "MATERIALIZED",
-		arguments:   engineHasArguments(tokens, engineIndex),
+		engineIndex: engineIndex,
+		namesPath:   engineNamesPath(tokens, engineIndex),
 		path:        path,
 		pathLiteral: pathLiteral,
 		ownUUID:     clickHouseKeywordSequenceAt(tokens, afterName, "UUID"),
@@ -208,15 +213,34 @@ func topLevelEngineNameIndex(tokens []lexer.Token, start int) int {
 	return replay.MutationTargetNotFound
 }
 
-// engineHasArguments reports an engine name followed by a parenthesized list
-// that is not empty: ReplicatedMergeTree() names no path, as the bare name
-// does not.
-func engineHasArguments(tokens []lexer.Token, engineIndex int) bool {
+// engineNamesPath reports an engine name followed by arguments that begin with
+// the replica path, as the server reads them: a list that is not empty and
+// whose first argument is not a column. ReplicatedMergeTree() names no path,
+// as the bare name does not, and neither does ReplicatedReplacingMergeTree(ver),
+// whose first argument is the version column of the underlying engine; the
+// server gives both its default_replica_path. Any other first argument names
+// a path, an expression included: the server evaluates
+// concat('/clickhouse/tables/', 'x') to a fixed path.
+func engineNamesPath(tokens []lexer.Token, engineIndex int) bool {
 	open := engineIndex + 1
 	if open >= len(tokens) || !tokens[open].MatchOperatorValue("(") {
 		return false
 	}
-	return open+1 >= len(tokens) || !tokens[open+1].MatchOperatorValue(")")
+	first := open + 1
+	if first >= len(tokens) {
+		return true
+	}
+	return !tokens[first].MatchOperatorValue(")") && !isColumnArgument(tokens, first)
+}
+
+// isColumnArgument reports an engine argument at index that is one identifier
+// followed by a comma or the closing parenthesis: a column of the table, which
+// the server reads as a parameter of the underlying engine. An identifier that
+// begins a function call or an expression is not one.
+func isColumnArgument(tokens []lexer.Token, index int) bool {
+	next := index + 1
+	return tokens[index].Type == lexer.TokenIdentifier && next < len(tokens) &&
+		(tokens[next].MatchOperatorValue(",") || tokens[next].MatchOperatorValue(")"))
 }
 
 // refuseUnconfinedReplicatedTable refuses table, a statement that creates a
@@ -238,10 +262,10 @@ func refuseUnconfinedReplicatedTable(table replicatedTable, placement keeperPlac
 // proven new, or is empty when it is.
 func unconfinedReplicatedReason(table replicatedTable, placement keeperPlacement) string {
 	switch {
-	case table.arguments && !table.pathLiteral:
+	case table.namesPath && !table.pathLiteral:
 		return "its first argument is not one string literal, so the guard cannot read the Keeper replica path it names, " +
 			"and a table registered under the same path in any database joins that table's replica set"
-	case table.arguments && !strings.Contains(table.path, uuidMacro):
+	case table.namesPath && !strings.Contains(table.path, uuidMacro):
 		return fmt.Sprintf("its replica path %q does not contain %s, and a table registered under the same path "+
 			"in any database joins that table's replica set; write the engine without arguments, "+
 			"so the server derives the path from the table's UUID", table.path, uuidMacro)
@@ -252,7 +276,7 @@ func unconfinedReplicatedReason(table replicatedTable, placement keeperPlacement
 			"so the replayed table would register under the path of the table the same statement created before"
 	case !placement.read:
 		return placement.unreadReason()
-	case !table.arguments && !strings.Contains(placement.replicaPath, uuidMacro):
+	case !table.namesPath && !strings.Contains(placement.replicaPath, uuidMacro):
 		return fmt.Sprintf("the server's default_replica_path %q does not contain %s, "+
 			"so the path the server derives is not unique to the replayed table", placement.replicaPath, uuidMacro)
 	case placement.databaseEngine != atomicDatabaseEngine && placement.databaseEngine != replicatedDatabaseEngine:
@@ -280,6 +304,40 @@ func rewriteReplicatedTable(stmt string, placement keeperPlacement) string {
 		return stmt
 	}
 	return stmt[:table.insertAt] + " UUID '" + freshUUID() + "'" + stmt[table.insertAt:]
+}
+
+// confineMetadataTable returns stmt, a statement that creates one of the
+// migrator's own tables with the engine the run was configured with, as a
+// replay creates it on the dev database: a Replicated MergeTree engine whose
+// first two arguments are string literals loses them, and keeps every other
+// argument, such as a version column. The server then gives the table its
+// default_replica_path and default_replica_name, and the statement goes
+// through the rule every replayed table does.
+//
+// The engine is configured for the target database, where a fixed replica
+// path is how a revision table on every node joins one replica set. On the
+// dev database the same path registers the replay's revision table as one
+// more replica of the target's, so the path is the one part of the engine a
+// replay cannot keep. Any other statement, an engine whose first two
+// arguments are not both string literals among them, is returned as written,
+// and the guard decides it.
+func confineMetadataTable(stmt string) string {
+	tokens := replay.Tokens(stmt, lexerOptions())
+	table, ok := readReplicatedTable(tokens)
+	if !ok || table.view || !table.pathLiteral {
+		return stmt
+	}
+	path, comma, name, after := table.engineIndex+2, table.engineIndex+3, table.engineIndex+4, table.engineIndex+5
+	if after >= len(tokens) || !tokens[comma].MatchOperatorValue(",") || tokens[name].Type != lexer.TokenString {
+		return stmt
+	}
+	switch {
+	case tokens[after].MatchOperatorValue(")"):
+		return stmt[:tokens[path].Start] + stmt[tokens[after].Start:]
+	case tokens[after].MatchOperatorValue(",") && after+1 < len(tokens):
+		return stmt[:tokens[path].Start] + stmt[tokens[after+1].Start:]
+	}
+	return stmt
 }
 
 // freshUUID returns a random version 4 UUID in its canonical text form.

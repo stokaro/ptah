@@ -5,8 +5,10 @@
 // lifts the refusals whose only reason is confinement. A table of a
 // Replicated MergeTree engine is accepted where the session proves its Keeper
 // replica path new, and on an Atomic database the guard gives it the fresh
-// UUID that path is derived from. internal/devclean asks it through the
-// internal/devclean/replay contract.
+// UUID that path is derived from. The revision and log tables a replay creates
+// with an engine configured for the target lose the engine's fixed replica
+// path. internal/devclean asks it through the internal/devclean/replay
+// contract.
 package clickhousereplay
 
 import (
@@ -63,6 +65,18 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 // so a rewritten statement is not rewritten again.
 func (g sessionGuard) Rewrite(stmt string, _ replay.Scope) string {
 	return rewriteReplicatedTable(stmt, g.placement)
+}
+
+// ConfineMetadataTable removes the replica path and replica name from the
+// engine of a migrator's own table; see [confineMetadataTable].
+func (guard) ConfineMetadataTable(stmt string) string {
+	return confineMetadataTable(stmt)
+}
+
+// ConfineMetadataTable is [guard.ConfineMetadataTable]: what it removes does
+// not depend on the session.
+func (sessionGuard) ConfineMetadataTable(stmt string) string {
+	return confineMetadataTable(stmt)
 }
 
 // lexerOptions reads backslash escapes in string literals, and the comment

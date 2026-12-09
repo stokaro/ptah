@@ -502,6 +502,21 @@ func (g *ReplayGuard) RewriteStatement(stmt string) string {
 	return rewriter.Rewrite(stmt, g.statementScope(g.realm, g.trustSQL))
 }
 
+// ConfineMetadataTable returns stmt, which creates one of the migrator's own
+// tables with the engine the run was configured with, as the run creates it on
+// the dev database: as the dialect's guard confines it where that guard is a
+// [replay.MetadataTableConfiner], and stmt itself otherwise. On ClickHouse a
+// Replicated MergeTree engine loses the replica path and replica name it
+// names as string literals, so the table takes the server's default path,
+// derived from its own UUID.
+func (g *ReplayGuard) ConfineMetadataTable(stmt string) string {
+	confiner, ok := g.guard.(replay.MetadataTableConfiner)
+	if !ok {
+		return stmt
+	}
+	return confiner.ConfineMetadataTable(stmt)
+}
+
 // validate is [ReplayGuard.ValidateStatement] for one realm and one answer to
 // trust. It asks the guard of the connection's dialect, and refuses a dialect
 // no engine guards.

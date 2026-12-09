@@ -155,6 +155,25 @@ type Rewriter interface {
 	Rewrite(stmt string, scope Scope) string
 }
 
+// MetadataTableConfiner is a [Guard] that confines the tables a run creates
+// for its own bookkeeping, such as the revision table, where the engine the
+// run was configured with reaches past the dev database.
+//
+// That engine is chosen for the target database. On ClickHouse a Replicated
+// MergeTree engine with a fixed Keeper path is how the revision table on every
+// node of the target joins one replica set, and the same path on the dev
+// database joins the replay's revision table to it. The run's own tables carry
+// no data the replay depends on keeping in that form, so the guard may change
+// their engine where a statement of the history it would only refuse.
+type MetadataTableConfiner interface {
+	// ConfineMetadataTable returns stmt, which creates one of the run's own
+	// tables with the engine the run was configured with, as the run creates
+	// it on the dev database, or stmt itself when the guard has nothing to
+	// change. The run validates and rewrites the result as it does any
+	// statement, so a result the guard cannot confine is refused.
+	ConfineMetadataTable(stmt string) string
+}
+
 // Service is the guard one engine provides, under the canonical name of the
 // dialect it serves.
 type Service struct {

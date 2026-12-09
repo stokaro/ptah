@@ -50,6 +50,16 @@ func TestValidateReplicatedTable_HappyPath(t *testing.T) {
 			placement: atomicPlacement,
 		},
 		{
+			name:      "version column as the first argument",
+			statement: "CREATE TABLE events (id UInt64, version UInt64) ENGINE = ReplicatedReplacingMergeTree(version) ORDER BY id",
+			placement: atomicPlacement,
+		},
+		{
+			name:      "sign column on a Replicated database",
+			statement: "CREATE TABLE events (id UInt64, sign Int8) ENGINE = ReplicatedCollapsingMergeTree(sign) ORDER BY id",
+			placement: replicatedPlacement,
+		},
+		{
 			name:      "replacing table with a bare engine",
 			statement: "CREATE OR REPLACE TABLE events (id UInt64) ENGINE = ReplicatedReplacingMergeTree ORDER BY id",
 			placement: atomicPlacement,
@@ -103,6 +113,19 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 				"ORDER BY id",
 			placement: atomicPlacement,
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its first argument is not one string literal.*`,
+		},
+		{
+			name:      "version column under a default path without the UUID macro",
+			statement: "CREATE TABLE events (id UInt64, version UInt64) ENGINE = ReplicatedReplacingMergeTree(version) ORDER BY id",
+			placement: keeperPlacement{read: true, databaseEngine: "Atomic", replicaPath: "/clickhouse/tables/{database}/{table}"},
+			wantErr:   `clickhouse migration replay rejects REPLICATEDREPLACINGMERGETREE table engine because the server's default_replica_path .*`,
+		},
+		{
+			name: "first argument an expression over a column",
+			statement: "CREATE TABLE events (id UInt64, version UInt64) ENGINE = ReplicatedReplacingMergeTree(version + 1) " +
+				"ORDER BY id",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDREPLACINGMERGETREE table engine because its first argument is not one string literal.*`,
 		},
 		{
 			name:      "materialized view inner table",
@@ -215,6 +238,11 @@ func TestRewriteReplicatedTable_HappyPathAddsUUID(t *testing.T) {
 			statement: "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') " +
 				"ORDER BY id",
 			want: `CREATE TABLE events ` + uuidClause + ` \(id UInt64\) ENGINE = ReplicatedMergeTree\('/clickhouse/tables/\{uuid\}/\{shard\}', '\{replica\}'\) ORDER BY id`,
+		},
+		{
+			name:      "version column as the first argument",
+			statement: "CREATE TABLE events (id UInt64, v UInt64) ENGINE = ReplicatedReplacingMergeTree(v) ORDER BY id",
+			want:      `CREATE TABLE events ` + uuidClause + ` \(id UInt64, v UInt64\) ENGINE = ReplicatedReplacingMergeTree\(v\) ORDER BY id`,
 		},
 	}
 

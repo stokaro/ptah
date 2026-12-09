@@ -322,10 +322,13 @@ the replay accepts such a table only when the path is new to it:
 
 - The path contains the `{uuid}` macro. The bare engine, `ReplicatedMergeTree`
   with no arguments, takes the server's `default_replica_path`, which is
-  `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. An engine
-  with arguments takes its first, which must be one string literal; this is the
-  form a checkpoint or a generated migration writes, because the server reports
-  the bare engine with its default arguments filled in.
+  `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. So does an
+  engine whose first argument is a column, such as
+  `ReplicatedReplacingMergeTree(version)`. An engine whose arguments begin with
+  the path takes that, which must be one string literal; this is the form a
+  checkpoint or a generated migration writes, because the server reports the
+  bare engine with its default arguments filled in. The server evaluates an
+  expression such as `concat(...)` to a path, so that form is refused.
 - The table's UUID is fresh. A `Replicated` database gives every table a new one.
   On an `Atomic` database the server expands `{uuid}` only for a UUID the
   statement names, so the replay names a random one, which is what the server
@@ -2249,8 +2252,18 @@ every replica then reports itself consistent. Name the engine instead:
 
 ```console
 $ ptah migrations up --db-url 'clickhouse://…' \
-    --migrations-engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')"
+    --migrations-engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')"
 ```
+
+The value is the engine of the migration log, the repeatable migration record
+and the schema apply log as well as the revision table, so a replica path names
+`{table}`. A fixed path such as `/clickhouse/tables/{shard}/schema_migrations`
+registers the migration log at the revision table's path, the server refuses
+it with code 342 because the two tables differ, and the log loses every entry.
+A database of the `Replicated` engine refuses a replica path and replica name
+other than its defaults unless
+`database_replicated_allow_replicated_engine_arguments` is set; name the bare
+`ReplicatedMergeTree` there, and the database places each table.
 
 `PTAH_MIGRATIONS_ENGINE` carries the same value, and is the only spelling on the
 compatibility surface — `ptah-compat` registers no flag for it, because the
@@ -2290,11 +2303,15 @@ $ ptah migrations baseline --db-url 'clickhouse://…/app' --migrations-dir migr
     --shadow-db 'clickhouse://…/app_shadow' --migrations-engine ReplicatedMergeTree
 ```
 
-On a shadow database the engine is held to the rule a replayed table is held to
-([Replicated tables in a replayed history](#replicated-tables-in-a-replayed-history)):
-the bare `ReplicatedMergeTree` is accepted, and a fixed Keeper path such as the
-one above is refused, because a shadow revision table at the target's path would
-join the target's replica set.
+On a shadow or dev database the replay keeps the engine family and removes the
+replica path and replica name when the value names both as string literals, and
+keeps every other argument, such as a version column. The server then gives
+each table its default replica path, keyed on the table's own UUID, so a
+shadow revision table never joins the target's replica set, whatever path the
+target uses. The result is held to the rule a replayed table is held to
+([Replicated tables in a replayed history](#replicated-tables-in-a-replayed-history)).
+A value whose replica path is not a string literal, such as one computed by
+`concat`, is refused there. The target keeps the value as written.
 
 ## Atlas revision metadata
 

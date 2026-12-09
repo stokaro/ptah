@@ -1499,17 +1499,22 @@ func (m *Migrator) createMigrationsTable(ctx context.Context) error {
 // can reach past that database: on ClickHouse, a Distributed engine writes the
 // replay's revisions into another table, and a Replicated MergeTree engine
 // with its own Keeper path registers the table as a replica of the target's
-// revision table. So a statement carrying a named engine is validated as a
-// statement of the history is, before anything is created, and a refusal names
-// the setting that chose the engine. The rest of the statement is Ptah's own,
-// and a statement without a named engine is not validated: a dialect's guard
-// may refuse the spelling of a revision table it never had to read. The
-// statement is then rewritten as a [StatementRewriter] validator says.
+// revision table. So a statement carrying a named engine is first confined as
+// a [MetadataTableConfiner] validator says, which on ClickHouse removes a
+// fixed replica path, then validated as a statement of the history is, before
+// anything is created, and a refusal names the setting that chose the engine.
+// The rest of the statement is Ptah's own, and a statement without a named
+// engine is not validated: a dialect's guard may refuse the spelling of a
+// revision table it never had to read. The statement is then rewritten as a
+// [StatementRewriter] validator says.
 func (m *Migrator) metadataTableStatement(statement string) (string, error) {
 	if m.statementValidator == nil {
 		return statement, nil
 	}
 	if m.migrationsEngine != "" {
+		if confiner, ok := m.statementValidator.(MetadataTableConfiner); ok {
+			statement = confiner.ConfineMetadataTable(statement)
+		}
 		if err := m.statementValidator.ValidateStatement(statement); err != nil {
 			return "", fmt.Errorf("migrations engine %q is refused on this database: %w", m.migrationsEngine, err)
 		}
