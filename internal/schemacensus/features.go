@@ -49,6 +49,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: sqlitetable.Owner, codecs: sqlitetable.VirtualCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexBlockSizeCodecs()},
+		{owner: mysqlschema.Owner, codecs: mysqlschema.PartitionCodecs()},
 		{owner: mssqlschema.Owner, codecs: mssqlschema.Codecs()},
 		{owner: mssqlschema.RoutineOwner, codecs: mssqlschema.RoutineOptionsCodecs()},
 		{owner: mssqlproperty.Owner, codecs: mssqlproperty.Codecs()},

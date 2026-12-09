@@ -108,6 +108,8 @@ func corpus() []Fixture {
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
+		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
+		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
@@ -915,6 +917,38 @@ func tableMySQLFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{
 		Name: "t", Collate: "utf8mb4_bin",
 		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredTable{Engine: "InnoDB", AutoIncrement: "100", Charset: "utf8mb4"})),
+	})
+}
+
+// tableMySQLPartitionRangeFixture partitions a MySQL table by a RANGE
+// expression with named, bounded partitions, which carries the expression and
+// the partition definitions.
+func tableMySQLPartitionRangeFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t",
+		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredPartition{
+			Method: mysqlschema.PartitionRange,
+			Expr:   "id",
+			Partitions: []mysqlschema.PartitionDefinition{
+				{Name: "p0", Values: "10"},
+				{Name: "p1", Values: "MAXVALUE"},
+			},
+		})),
+	})
+}
+
+// tableMySQLPartitionKeyFixture partitions a MySQL table by LINEAR KEY over a
+// column into a counted number of partitions, which carries the columns, the
+// LINEAR keyword and the count that the RANGE fixture leaves out.
+func tableMySQLPartitionKeyFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t",
+		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredPartition{
+			Method:  mysqlschema.PartitionKey,
+			Linear:  true,
+			Columns: []string{"id"},
+			Count:   4,
+		})),
 	})
 }
 
