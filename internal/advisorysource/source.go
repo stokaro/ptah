@@ -223,7 +223,9 @@ func (s *Source) load(ctx context.Context, product string) ([]byte, vulnerabilit
 		panic(fmt.Sprintf("bundled %s snapshot is invalid: %v", product, err)) // the vulnerability package's tests validate every bundled snapshot
 	}
 	base := baseline{product: product, data: data, retrieved: retrieved}
-	return s.fetch(ctx, base, s.config.Location.JoinPath(name).String())
+	// The bundled file names are plain file names; escaping keeps any of them
+	// one path element of the configured location.
+	return s.fetch(ctx, base, s.config.Location.JoinPath(url.PathEscape(name)).String())
 }
 
 // baseline is the bundled snapshot every copy of one product is held to.
