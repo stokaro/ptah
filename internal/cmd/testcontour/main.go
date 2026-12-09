@@ -1,9 +1,11 @@
 // Package main runs Ptah's build-tagged integration package contour, whole or
 // one shard of it, and verifies that a sharded contour's reports add up to the
-// whole.
+// whole. An engine leg runs only the tests that ask internal/dbtarget for the
+// named engines and for no others, for a job that starts only those servers.
 //
 //	testcontour [--tags T] [--timeout D] [--race] [--dir D]
 //	testcontour --shard I --shards N --timings FILE --report-dir DIR ...
+//	testcontour --engines Oracle,OracleDev,OracleAdmin [--shard I --shards N --timings FILE] [--report-dir DIR] ...
 //	testcontour verify --reports DIR --floor N [--timings-out FILE] [--summary FILE]
 package main
 
@@ -44,12 +46,14 @@ func runContour(arguments []string) error {
 		shards    = flags.Int("shards", 0, "split the contour into this many parts")
 		timings   = flags.String("timings", "", "timing report that balances the partition")
 		reportDir = flags.String("report-dir", "", "directory that receives report.jsonl and, when sharded, manifest.json")
+		engines   = flags.String("engines", "",
+			"comma-separated internal/dbtarget engines: run only the tests that ask for these engines and no others")
 	)
 	_ = flags.Parse(arguments)
 
 	config := testcontour.Config{
 		Package: "./integration/...",
-		Tags:    splitTags(*tags),
+		Tags:    splitList(*tags),
 		Timeout: *timeout,
 		Race:    *race,
 		Dir:     *dir,
@@ -59,6 +63,7 @@ func runContour(arguments []string) error {
 		Shards:  *shards,
 
 		TimingsFile: *timings,
+		Engines:     splitList(*engines),
 	}
 	if *reportDir != "" {
 		closeReports, err := openReports(&config, *reportDir)
@@ -118,7 +123,7 @@ func verify(arguments []string) error {
 	})
 }
 
-func splitTags(value string) []string {
+func splitList(value string) []string {
 	if value == "" {
 		return nil
 	}

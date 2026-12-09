@@ -382,6 +382,15 @@ func TriggerDefinitions(
 		triggerDiff.Changes["referencing"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
 			dbTrigger.OldTable, dbTrigger.NewTable, genTrigger.OldTable, genTrigger.NewTable)
 	}
+	if !sameRowAlias(genTrigger.OldAlias, dbTrigger.OldAlias, "OLD") ||
+		!sameRowAlias(genTrigger.NewAlias, dbTrigger.NewAlias, "NEW") {
+		triggerDiff.Changes["aliases"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
+			rowAlias(dbTrigger.OldAlias, "OLD"), rowAlias(dbTrigger.NewAlias, "NEW"),
+			rowAlias(genTrigger.OldAlias, "OLD"), rowAlias(genTrigger.NewAlias, "NEW"))
+	}
+	if genTrigger.Disabled != dbTrigger.Disabled {
+		triggerDiff.Changes[difftypes.TriggerStatusChange] = fmt.Sprintf("%s -> %s", triggerStatuses[dbTrigger.Disabled], triggerStatuses[genTrigger.Disabled])
+	}
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
 		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
 	}
@@ -421,19 +430,63 @@ func TriggerDefinitions(
 	return triggerDiff
 }
 
+// sameRowAlias reports whether two row aliases name one row: a missing one is
+// the default name, and each is compared as Oracle stores it, the only target
+// that renders row aliases. A bare alias is stored in upper case and a quoted
+// one as written, so `n` and `N` name one alias and `"n"` another.
+func sameRowAlias(declared, observed, defaultName string) bool {
+	return storedRowAlias(rowAlias(declared, defaultName)) == storedRowAlias(rowAlias(observed, defaultName))
+}
+
+// storedRowAlias is alias as Oracle stores it: a quoted name as written inside
+// its quotes, and a bare one in upper case.
+func storedRowAlias(alias string) string {
+	if inner, quoted := strings.CutPrefix(alias, `"`); quoted {
+		return strings.ReplaceAll(strings.TrimSuffix(inner, `"`), `""`, `"`)
+	}
+	return strings.ToUpper(alias)
+}
+
+// rowAlias is alias, or defaultName where alias is empty.
+func rowAlias(alias, defaultName string) string {
+	if alias = strings.TrimSpace(alias); alias != "" {
+		return alias
+	}
+	return defaultName
+}
+
+// triggerStatuses names a trigger's status, keyed by whether it is disabled,
+// the way Oracle's USER_TRIGGERS does.
+var triggerStatuses = map[bool]string{false: "ENABLED", true: "DISABLED"}
+
 // sameTriggerEvent reports whether two event lists name the same events. The
-// members are compared in PostgreSQL's order, and each UPDATE column is folded
-// before its identity key is taken: an unquoted name to lower case and a quoted
-// one to what is inside the quotes. PostgreSQL reports a column the way
+// members are compared in PostgreSQL's order, and each UPDATE column by its
+// identity key ([triggerColumnKey]). PostgreSQL reports a column the way
 // quote_ident prints it, `b` or `"Total"`, and a declaration may write `B` for
 // the first.
 func sameTriggerEvent(semantics identifier.Semantics, desired, database string) bool {
 	column := func(name string) string {
-		return semantics.ColumnIdentityKey(foldTriggerColumn(name))
+		return triggerColumnKey(semantics, name)
 	}
 	return triggerdef.Canonical(desired, column) == triggerdef.Canonical(database, column)
 }
 
+// triggerColumnKey is the identity key of an UPDATE OF column. A target that
+// states how it folds an unquoted name keys the column as written, quotes and
+// all, since its keys tell a quoted name from a bare one: Oracle keeps a quoted
+// "note" as note and a bare note as NOTE, two columns a table may hold side by
+// side. Folded to lower case first, both are note, and a trigger moved from
+// one to the other reads as unchanged (stokaro/ptah#7272). Every other target
+// keys the column [foldTriggerColumn] folds.
+func triggerColumnKey(semantics identifier.Semantics, name string) string {
+	if semantics.UnquotedFold != "" {
+		return semantics.ColumnIdentityKey(name)
+	}
+	return semantics.ColumnIdentityKey(foldTriggerColumn(name))
+}
+
+// foldTriggerColumn is an UPDATE OF column folded as PostgreSQL folds it: an
+// unquoted name to lower case, and a quoted one to what is inside the quotes.
 func foldTriggerColumn(name string) string {
 	if unquoted, quoted := strings.CutPrefix(name, `"`); quoted {
 		return strings.ReplaceAll(strings.TrimSuffix(unquoted, `"`), `""`, `"`)

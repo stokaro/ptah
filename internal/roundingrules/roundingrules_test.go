@@ -22,7 +22,8 @@ func TestDeclare_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	rules := descriptor.Rounding{
 		Decimal: "{column} <> CAST({column} AS {type})", RoundTrip: roundTrip.RoundTrip,
-		CastTypes: map[string]string{"int": "SIGNED"}, BuiltIns: []string{"decimal", "int"},
+		CastTypes: map[string]string{"int": "SIGNED"}, BuiltIns: []string{"decimal", "int", "float"},
+		Readings: map[string]string{"float": "float4"},
 	}
 	first, err := roundingrules.Declare(rules, "rounding-engine", "rounding-alias")
 	c.Assert(err, qt.IsNil)
@@ -106,6 +107,22 @@ func TestDeclare_FailurePath(t *testing.T) {
 		{name: "other conditions for a held name", rules: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})"},
 			names: []string{"fresh-rounding-engine", "held-rounding-engine"},
 			want:  `invalid rounding conditions: held-rounding-engine is registered with other rounding conditions`},
+		{name: "another condition for a time under a number for a held name", rules: descriptor.Rounding{RoundTrip: roundTrip.RoundTrip,
+			TimeAndNumber: roundTrip.RoundTrip}, names: []string{"fresh-rounding-engine", "held-rounding-engine"},
+			want: `invalid rounding conditions: held-rounding-engine is registered with other rounding conditions`},
+		{name: "a condition for a time under a number with a control character", rules: descriptor.Rounding{RoundTrip: roundTrip.RoundTrip,
+			TimeAndNumber: roundTrip.RoundTrip + "\n"}, names: []string{"fresh-rounding-engine"},
+			want: `invalid rounding conditions: "{column} <> CAST(CAST({column} AS {type}) AS {held})\n" is not one line of printable text`},
+		{name: "other readings for a held name", rules: descriptor.Rounding{RoundTrip: roundTrip.RoundTrip,
+			Readings: map[string]string{"float": "float4"}}, names: []string{"fresh-rounding-engine", "held-rounding-engine"},
+			want: `invalid rounding conditions: held-rounding-engine is registered with other rounding conditions`},
+		{name: "a reading with a control character", rules: descriptor.Rounding{RoundTrip: roundTrip.RoundTrip,
+			Readings: map[string]string{"float": "float4\t"}}, names: []string{"fresh-rounding-engine"},
+			want: `invalid rounding conditions: "float4\t" is not one line of printable text`},
+		{name: "a reading in capitals", rules: descriptor.Rounding{RoundTrip: roundTrip.RoundTrip,
+			Readings: map[string]string{"Float": "float4"}}, names: []string{"fresh-rounding-engine"},
+			want: `invalid rounding conditions: invalid dialect descriptor: the rounding reading "Float" -> "float4" needs a ` +
+				`lowercase name and a spelling`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

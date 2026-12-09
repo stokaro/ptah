@@ -37903,8 +37903,12 @@ type EngineRounding struct {
 	// that holds the same values, such as float to float4 where the engine's
 	// float holds 32 bits. The host reads the kind, size, sign and precision
 	// of a change from the spelling and never writes it into a condition or a
-	// statement. A name not listed is read as it is spelled. Contract 26.6,
-	// under engine.rounding-readings.
+	// statement. A name not listed is read as it is spelled. With readings,
+	// each condition compares in {held}, the type the column holds, and none
+	// in {domain}, the declared type's spelling, which a reading may say holds
+	// fewer values than the column: under a Datetime that keeps whole seconds,
+	// CAST({column} AS {domain}) converts as {type} does, and the comparison is
+	// false on every row. Contract 26.6, under engine.rounding-readings.
 	Readings      map[string]string `protobuf:"bytes,12,rep,name=readings,proto3" json:"readings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

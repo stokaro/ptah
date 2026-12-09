@@ -638,14 +638,29 @@ func HighestAssessment(assessments []StatementAssessment) Severity {
 	return highest
 }
 
-// HasDestructiveAssessment returns true when any statement is destructive.
+// HasDestructiveAssessment returns true when any statement is destructive:
+// when [DestructiveAssessments] returns any.
 func HasDestructiveAssessment(assessments []StatementAssessment) bool {
+	return slices.ContainsFunc(assessments, isDestructive)
+}
+
+// DestructiveAssessments returns the assessments whose severity is
+// [Destructive], in their order, in a new slice; assessments is not changed.
+// It returns nil when none is.
+func DestructiveAssessments(assessments []StatementAssessment) []StatementAssessment {
+	var destructive []StatementAssessment
 	for _, assessment := range assessments {
-		if assessment.Severity == Destructive {
-			return true
+		if isDestructive(assessment) {
+			destructive = append(destructive, assessment)
 		}
 	}
-	return false
+	return destructive
+}
+
+// isDestructive is the one test of whether an assessment is destructive, so
+// a check that stops a plan and the list a refusal names cannot disagree.
+func isDestructive(assessment StatementAssessment) bool {
+	return assessment.Severity == Destructive
 }
 
 // NewReport returns a machine-readable safety report envelope.

@@ -2998,6 +2998,19 @@ type TriggerDiff struct {
 	Desired schemamodel.Trigger `json:"-"`
 }
 
+// TriggerStatusChange is the key [TriggerDiff.Changes] records a change of a
+// trigger's status under, from enabled to disabled or back, as
+// "ENABLED -> DISABLED".
+const TriggerStatusChange = "status"
+
+// StatusOnly reports whether the trigger's status is the one thing that
+// differs, so a plan can enable or disable the trigger in place rather than
+// create it again.
+func (d TriggerDiff) StatusOnly() bool {
+	_, status := d.Changes[TriggerStatusChange]
+	return status && len(d.Changes) == 1
+}
+
 // RLSPolicyRef represents a reference to an RLS policy with its table information.
 //
 // This structure identifies an RLS policy on both sides of a diff -- policies

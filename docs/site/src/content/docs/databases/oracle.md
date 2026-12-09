@@ -1,6 +1,6 @@
 ---
 title: Oracle
-description: Oracle in Ptah - what renders, plans and reads back on the 23 and 21 release lines, bare identifiers, type mappings, object types, PL/SQL routines, and versioned migrations.
+description: Oracle in Ptah - what renders, plans and reads back on the 23, 21 and 19c release lines, bare identifiers, type mappings, object types, PL/SQL routines, and versioned migrations.
 type: reference
 audience:
   - "database-engineer"
@@ -15,9 +15,10 @@ overlaps: []
 disposition: keep
 ---
 
-Oracle renders, plans, connects to a live database and reads its catalog,
-against two measured release lines, 23 and 21. A schema Ptah applies reads back
-as itself on both:
+Oracle renders, plans, connects to a live database and reads its catalog on
+three release lines: 23, 21 and 19c. The
+[support matrix](../support-matrix/) says which of them continuous integration
+runs. A schema Ptah applies reads back as itself:
 
 ```bash
 ptah schema inspect --db-url oracle://user:pass@host:1521/FREEPDB1 > live.hcl
@@ -114,9 +115,9 @@ covers tables, columns, indexes, constraints, views, materialized views,
 sequences, functions and procedures. A procedure created as `"MixedCase"` is
 inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
 OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
-"MixedCase"`. Triggers follow the rule too, but the Oracle read does not report
-them, so a plan never names one. A catalog name that equals its upper-case fold
-is written bare:
+"MixedCase"`. Triggers follow the rule too: a trigger created as `"t1"` is
+dropped with `DROP TRIGGER "t1"`, and its folded namesake `T1` with `DROP
+TRIGGER T1`. A catalog name that equals its upper-case fold is written bare:
 
 ```sql
 DROP TABLE "orders" PURGE;
@@ -269,17 +270,32 @@ writes it back. Oracle answers `CACHE 0` and `CACHE 1` with `ORA-04010`, so a
 declared cache of 1 or below 0 is refused before anything runs: declare 0 for
 `NOCACHE`, or 2 or more. Measured on 21.3 and 23.26.3.
 
-## What the 23 and 21 lines do differently
+## What the release lines do differently
 
-The `IF [NOT] EXISTS` guards are a 23-line feature. On 21 they are refused, and
-the capability preset for that line reflects it, so a plan for a 21 server omits
-them.
+The `IF [NOT] EXISTS` guards are a 23-line feature. On 21 and 19c they are
+refused, and the capability preset for each line reflects it, so a plan for one
+of those servers omits them.
 
-**Domains are a 23-line feature too**, and the only object where the two lines
-differ rather than the spelling of a guard. Oracle 21 answers `ORA-00901` to
-`CREATE DOMAIN` and has no `ALL_DOMAINS` view. So a declared domain is planned,
-rendered, read back and compared on 23, and on 21 it is refused before any SQL,
-since a column typed by it would name a type the server cannot create.
+**Domains are a 23-line feature too**, and the only object where the lines
+differ rather than the spelling of a guard. Oracle 21 and 19c answer
+`ORA-00901` to `CREATE DOMAIN` and have no `ALL_DOMAINS` view. So a declared
+domain is planned, rendered, read back and compared on 23, and on 21 and 19c it
+is refused before any SQL, since a column typed by it would name a type the
+server cannot create.
+
+The `VECTOR` column type is a 23-line type, and Oracle 19c has no `JSON`
+column type, which 21 added. Ptah writes either type as declared, so such a
+column fails on a server that lacks the type, and no capability key refuses it
+before the statement runs. On 19c, store JSON in a `CLOB` or `VARCHAR2` column
+with an `IS JSON` check.
+
+**A `KEEP SEQUENCE` grant reads back only on 23.** Every line takes
+`GRANT KEEP SEQUENCE ON s TO r`, but before 23 no `*_TAB_PRIVS` view reports
+it, because `TABLE_PRIVILEGE_MAP` has no row for the privilege. A plan could
+never see the grant and would grant it again on every run, so on 21 and 19c a
+declared `KEEP SEQUENCE` grant is refused before any statement runs. Grant it
+outside the declaration there. A plan never removes a grant the read cannot
+see, so a `KEEP SEQUENCE` grant made by hand on those lines stays in place.
 
 A Go annotation declares an Oracle domain or object type with
 `dialects="oracle"`: a `domain` or `composite` declaration without a scope is
@@ -777,7 +793,9 @@ leaves the object `INVALID`: `USER_TRIGGERS` still reports such a trigger
 semicolon on every statement it sends.
 
 A migration file may keep the `/` lines of a script written for SQL*Plus or
-SQLcl; a desired-schema file may not, and `schema render` refuses one. A line
+SQLcl. A desired-schema file may keep one only directly after a trigger, a
+function or a procedure; after any other statement those clients run the
+statement a second time, and `schema render` refuses the line. A line
 holding only `/`, with nothing but spaces beside it, ends the statement before
 it and is sent nowhere, as those clients read it. A statement still open there
 ends there, and after a block whose semicolon already ended it the line ends
@@ -876,6 +894,78 @@ table before the routine. Plans order routine creation after the tables and
 views its body reads, so those references resolve when Oracle compiles the
 routine. A routine that a table expression calls precedes that table, and a
 cycle between new objects is refused before SQL is returned.
+
+## Triggers
+
+The read takes the account's triggers from `ALL_TRIGGERS`: the name, the table
+or view, the timing, the events with the columns of an `UPDATE OF` list in the
+order the trigger names them, the level, the `WHEN` condition, the row aliases
+of `REFERENCING`, the status and the PL/SQL body. A trigger Oracle created for
+a constraint goes with its table and is not read. A declaration in a schema
+file is written as Oracle writes it, and a trigger without `FOR EACH ROW` fires
+once for each statement:
+
+```sql
+CREATE TRIGGER orders_bu BEFORE UPDATE OF note, amount ON orders
+REFERENCING OLD AS o NEW AS n
+FOR EACH ROW WHEN (n.amount > 0)
+BEGIN
+  :n.note := 'changed';
+END;
+/
+```
+
+A Go declaration names the aliases with `old_alias` and `new_alias`, the
+condition with `when`, and a trigger created disabled with `disabled`. Oracle
+refuses a `WHEN` condition on an `INSTEAD OF` trigger with ORA-25004, so a
+declaration that has one is refused before anything runs.
+
+`ptah db read` writes every trigger it reads back as SQL in this form. The HCL
+that `ptah schema inspect` writes has a trigger block with no attribute for an
+`UPDATE OF` list, a `WHEN` condition, row aliases or a status, so a trigger
+that has one is reported as a warning and left out of the HCL.
+
+The comparison pairs triggers by their stored name. A change to the body, the
+events, the timing, the level, the condition or the aliases replaces the
+trigger with `CREATE OR REPLACE TRIGGER`, so the table is never without it.
+The aliases and the columns of an `UPDATE OF` list are compared as Oracle
+stores them: a bare name in upper case and a quoted one as written. So
+`NEW AS n` and `NEW AS N` are one alias and `NEW AS "n"` is another, and
+`UPDATE OF note` names another column than `UPDATE OF "note"`.
+
+A change of the status alone is `ALTER TRIGGER orders_bu ENABLE` or `DISABLE`,
+which keeps the compiled trigger. A schema file may hold that statement after
+the trigger it names, so the migration a plan writes reads back as a schema
+file: it sets the status of the trigger declared before it, with the names
+compared as Oracle stores them. A name that matches no declared trigger is
+refused, and so is every other `ALTER TRIGGER` clause, such as `COMPILE` or
+`RENAME TO`. A trigger the schema leaves out is dropped
+with `DROP TRIGGER`, without `IF EXISTS`, which Oracle 21 and 19 do not take.
+
+The read takes every trigger the account owns, so a trigger created by hand
+that the schema does not declare, such as an audit trigger, is planned as a
+`DROP TRIGGER` and rated destructive. `ptah schema apply` prints the rating
+and the statement and runs it only after you type `YES`; `--auto-approve`
+skips that question. `ptah migrations up` refuses a pending migration that
+holds the `DROP` unless `--allow-destructive` is passed. To keep the trigger,
+declare it, or leave it out of the comparison by its table and its stored
+name, `--exclude 'ORDERS.ORDERS_AUDIT[type=trigger]'`, and the plan neither
+drops it nor creates it.
+
+Some triggers have no place in the model: a compound trigger, a trigger on the
+schema, the database or a nested table column, a system or DDL event, a parent
+row alias, `FOLLOWS` and `PRECEDES`, a crossedition trigger, a trigger whose
+body is a `CALL`, and a trigger on a table of another account. A schema file
+that declares one is refused before anything runs, and the error names the
+trigger and the reason. The read lists one it finds as left out, by kind and
+name, and a plan neither drops it nor creates it:
+
+```text
+warning: 2 objects were left out: compound trigger "ORDERS_COMP" in the database (Ptah does not model compound triggers); schema trigger "DDL_WATCH" in the database (it fires on a schema event, and Ptah models triggers on a table or a view); PTAH_LOG_LEVEL=debug lists them
+```
+
+A trigger whose body does not compile fails the apply, as a routine does; see
+[Functions and procedures](#functions-and-procedures).
 
 ## Revokes on a table
 

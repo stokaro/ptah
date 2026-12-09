@@ -84,12 +84,14 @@ func assertOracleDomainBehavior(ctx context.Context, c *qt.C, conn *dbschema.Dat
 	assertOracleDomainsAreRefused(ctx, c, conn)
 }
 
-// assertOracleDomainsAreRefused is the Oracle 21 half.
+// assertOracleDomainsAreRefused is the half for the lines without domains,
+// 19c and 21.
 //
 // The refusal is the Oracle type owner's: a column declared with a type the
 // target cannot create would be left naming something the server has no
-// definition of. It fires when the plan creates the domain, since a target
-// without domains holds none and the comparison asks for each declared one.
+// definition of. It fires in the comparison, before any plan exists, since a
+// target without domains holds none and the comparison asks for each declared
+// one.
 //
 // The read is asserted empty as well, and that is the other half of the same
 // preset: ALL_DOMAINS does not exist on this line -- measured, ORA-00942 --
@@ -103,13 +105,8 @@ func assertOracleDomainsAreRefused(ctx context.Context, c *qt.C, conn *dbschema.
 
 	declared := oracleDomainDeclaration(c)
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, declared, live, nil, must.Must(builtin.New()))
-	c.Assert(err, qt.IsNil)
-	_, err = planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		diff, platform.Oracle, planext.Options{Capabilities: conn.Info().Capabilities},
-	)
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, "CREATE DOMAIN")
+	c.Assert(err, qt.ErrorMatches, `oracle: CREATE DOMAIN dom_email: this target does not create it, .*`)
+	c.Assert(diff, qt.IsNil)
 }
 
 // assertOracleDomainsConverge is the Oracle 23 half: the whole loop.

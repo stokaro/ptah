@@ -3,6 +3,7 @@ package oracle
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -754,16 +755,52 @@ func (r *Renderer) renderRefreshMaterializedView(node *ast.RefreshMaterializedVi
 	return nil
 }
 
-// renderCreateTrigger renders the trigger header; the body is PL/SQL the
-// declaration supplies.
+// renderCreateTrigger renders a trigger on a table or a view: the header, and
+// the PL/SQL block the declaration supplies as its body.
+//
+// The clauses follow the order Oracle's grammar fixes: REFERENCING, FOR EACH
+// ROW, ENABLE or DISABLE, WHEN, then the body. A statement trigger writes no
+// FOR EACH ROW, and Oracle refuses a WHEN on one with ORA-04077 and a
+// REFERENCING with ORA-04082, so both are refused here rather than sent.
+//
+// What Ptah does not model is refused by name, so it never reaches the server
+// as something else: a compound trigger, a trigger on a schema or a database,
+// and a system or DDL event. The read records such a trigger as one it does
+// not describe.
 func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
+	if node.StatusOnly {
+		return r.renderTriggerStatus(node)
+	}
+	header, err := r.triggerHeader(node)
+	if err != nil {
+		return err
+	}
+	body := strings.TrimSpace(node.Body)
+	if body == "" {
+		return unsupportedFeaturef("trigger %q has no body; an Oracle trigger runs a PL/SQL block", node.Name)
+	}
+	// The semicolon after END belongs to the PL/SQL block: without it the
+	// server creates the trigger INVALID and reports no error.
+	if !strings.HasSuffix(body, ";") {
+		body += ";"
+	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
+	for _, line := range header {
+		r.w.WriteLine(line)
+	}
+	r.w.WriteLine(body)
+	return nil
+}
+
+// triggerHeader is the lines of a CREATE TRIGGER before its body, or the
+// refusal of a declaration Oracle cannot hold as written.
+func (r *Renderer) triggerHeader(node *ast.CreateTriggerNode) ([]string, error) {
 	create := "CREATE TRIGGER"
 	if node.Replace {
 		if !r.capabilities().Has(capability.CreateOrReplaceTrigger) {
-			return unsupportedFeaturef("the target Oracle does not support CREATE OR REPLACE TRIGGER; trigger %q asks for it", node.Name)
+			return nil, unsupportedFeaturef("the target Oracle does not support CREATE OR REPLACE TRIGGER; trigger %q asks for it", node.Name)
 		}
 		create = "CREATE OR REPLACE TRIGGER"
 	}
@@ -771,29 +808,85 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if forEach == "" {
 		forEach = "ROW"
 	}
-	if forEach != "ROW" {
+	timing := strings.ToUpper(strings.TrimSpace(node.Timing))
+	if err := checkTriggerShape(node, timing, forEach); err != nil {
+		return nil, err
+	}
+	header := []string{fmt.Sprintf("%s %s %s %s ON %s",
+		create,
+		escapeQualifiedIdentifier(node.Name),
+		timing,
+		strings.TrimSpace(node.Event),
+		escapeQualifiedIdentifier(node.Table),
+	)}
+	var aliases []string
+	if node.OldAlias != "" {
+		aliases = append(aliases, "OLD AS "+node.OldAlias)
+	}
+	if node.NewAlias != "" {
+		aliases = append(aliases, "NEW AS "+node.NewAlias)
+	}
+	if len(aliases) > 0 {
+		header = append(header, "REFERENCING "+strings.Join(aliases, " "))
+	}
+	if forEach == "ROW" {
+		header = append(header, "FOR EACH ROW")
+	}
+	if node.Disabled {
+		header = append(header, "DISABLE")
+	}
+	if when := strings.TrimSpace(node.When); when != "" {
+		header = append(header, "WHEN ("+when+")")
+	}
+	return header, nil
+}
+
+// checkTriggerShape refuses a trigger whose timing, events, level or clauses
+// Oracle does not take on a table or a view, or takes as a different program.
+func checkTriggerShape(node *ast.CreateTriggerNode, timing, forEach string) error {
+	switch timing {
+	case "BEFORE", "AFTER", "INSTEAD OF":
+	default:
+		return unsupportedFeaturef("trigger %q fires %q; Ptah models Oracle triggers that fire BEFORE, AFTER or INSTEAD OF "+
+			"a statement on a table or a view, and no compound trigger", node.Name, timing)
+	}
+	if forEach != "ROW" && forEach != "STATEMENT" {
 		return unsupportedFeaturef("FOR EACH %s triggers are not supported", forEach)
 	}
-	// Oracle takes an event list and UPDATE OF columns as written, but has no
-	// TRUNCATE row trigger, and its WHEN and REFERENCING name row aliases
-	// rather than PostgreSQL's pseudo-records and transition tables.
+	for _, event := range triggerdef.Events(node.Event) {
+		switch event.Keyword {
+		case "INSERT", "UPDATE", "DELETE":
+		case "TRUNCATE":
+			return unsupportedFeaturef("trigger %q fires on TRUNCATE, which has no row trigger on Oracle", node.Name)
+		default:
+			return unsupportedFeaturef("trigger %q fires on %s; Ptah models Oracle triggers on INSERT, UPDATE and DELETE "+
+				"of a table or a view, and no schema, database or system event trigger", node.Name, event.Keyword)
+		}
+	}
 	switch {
-	case triggerdef.Includes(triggerdef.Events(node.Event), "TRUNCATE"):
-		return unsupportedFeaturef("trigger %q fires on TRUNCATE, which has no row trigger on Oracle", node.Name)
-	case strings.TrimSpace(node.When) != "":
-		return unsupportedFeaturef("trigger %q has a PostgreSQL WHEN condition", node.Name)
+	case timing == "INSTEAD OF" && forEach != "ROW":
+		return unsupportedFeaturef("trigger %q fires INSTEAD OF for each statement; Oracle runs an INSTEAD OF trigger for each row", node.Name)
+	case timing == "INSTEAD OF" && strings.TrimSpace(node.When) != "":
+		// ORA-25004 on 23: the statement fails and no trigger is created.
+		return unsupportedFeaturef("trigger %q has a WHEN condition and fires INSTEAD OF; Oracle takes a WHEN only on a BEFORE or AFTER trigger", node.Name)
+	case forEach != "ROW" && strings.TrimSpace(node.When) != "":
+		return unsupportedFeaturef("trigger %q has a WHEN condition and fires for each statement; Oracle takes a WHEN only on a row trigger", node.Name)
+	case forEach != "ROW" && (node.OldAlias != "" || node.NewAlias != ""):
+		return unsupportedFeaturef("trigger %q names row aliases and fires for each statement; Oracle takes REFERENCING only on a row trigger", node.Name)
 	case node.OldTable != "" || node.NewTable != "":
 		return unsupportedFeaturef("trigger %q declares transition tables, which Oracle does not have", node.Name)
 	}
-	body := strings.TrimSpace(node.Body)
-	r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW",
-		create,
-		escapeQualifiedIdentifier(node.Name),
-		strings.TrimSpace(node.Timing),
-		strings.TrimSpace(node.Event),
-		escapeQualifiedIdentifier(node.Table),
-	)
-	r.w.WriteLine(body)
+	return nil
+}
+
+// renderTriggerStatus enables or disables a trigger in place, which is the
+// whole of a change that touches nothing but its status.
+func (r *Renderer) renderTriggerStatus(node *ast.CreateTriggerNode) error {
+	status := "ENABLE"
+	if node.Disabled {
+		status = "DISABLE"
+	}
+	r.w.WriteLinef("ALTER TRIGGER %s %s;", escapeQualifiedIdentifier(node.Name), status)
 	return nil
 }
 
@@ -929,6 +1022,9 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := grantrefusal.Columns("oracle", "GRANT", node.ObjectName, node.Columns); err != nil {
 		return err
 	}
+	if err := r.refuseUnreadableKeepSequence(node); err != nil {
+		return err
+	}
 	if node.WithOption {
 		return unsupportedFeaturef(
 			"grant to %q carries WITH GRANT OPTION, which a declaration cannot ask for on Oracle: the server "+
@@ -943,6 +1039,29 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 		oracleGrantTarget(node.ObjectName),
 		escapeIdentifier(node.Role))
 	return nil
+}
+
+// refuseUnreadableKeepSequence refuses a KEEP SEQUENCE grant on a server whose
+// catalog does not report one ([capability.CatalogKeepSequenceGrants]). The
+// server would take the grant, but the read never sees it, so every plan would
+// grant it again and none would report the schema synced. A refusal before
+// any statement runs says so; a revoke is rendered as asked, since a grant
+// the read does not see is never planned away.
+func (r *Renderer) refuseUnreadableKeepSequence(node *ast.GrantPrivilegeNode) error {
+	if r.capabilities().Has(capability.CatalogKeepSequenceGrants) {
+		return nil
+	}
+	keep := slices.ContainsFunc(node.Privileges, func(privilege string) bool {
+		return strings.EqualFold(strings.Join(strings.Fields(privilege), " "), "KEEP SEQUENCE")
+	})
+	if !keep {
+		return nil
+	}
+	return unsupportedFeaturef(
+		"GRANT KEEP SEQUENCE ON %s TO %q: this server's catalog does not report a KEEP SEQUENCE grant, "+
+			"because TABLE_PRIVILEGE_MAP names no such privilege before Oracle 23, so the read would never "+
+			"see the grant and every plan would grant it again; scope the grant to Oracle 23 or later, "+
+			"or grant it outside the declaration", node.ObjectName, node.Role)
 }
 
 // renderRevokePrivilege mirrors the grant, with the same two shapes.

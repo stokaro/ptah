@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/routineext/compound"
 )
 
 // kind is what a statement of a MySQL compound statement is, by the word it
@@ -77,9 +78,7 @@ func (p bodyParser) parseStatements() []statement {
 
 	statements := make([]statement, 0)
 	statementStartIdx := -1
-	depth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
 
 	for i := beginIdx + 1; i < endIdx; i++ {
 		tok := p.tokens[i]
@@ -90,22 +89,10 @@ func (p bodyParser) parseStatements() []statement {
 			statementStartIdx = i
 		}
 
-		if tok.Type == lexer.TokenIdentifier {
-			keyword := strings.ToUpper(tok.Value)
-			if keyword != "IF" || !p.isScalarIF(i) {
-				trackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
-			}
-		}
-
-		if tok.Type == lexer.TokenSemicolon && depth == 0 && caseDepth == 0 && statementStartIdx != -1 {
+		blocks.Token(tok)
+		if tok.Type == lexer.TokenSemicolon && blocks.Depth() == 0 {
 			statements = append(statements, p.statement(statementStartIdx, i))
 			statementStartIdx = -1
-			pendingEndTrailer = false
-			continue
-		}
-
-		if tok.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
 		}
 	}
 
@@ -158,9 +145,7 @@ func (p bodyParser) classifyStatement(startIdx int) kind {
 	case "DECLARE":
 		return p.classifyDeclareStatement(startIdx)
 	case "IF":
-		if p.isScalarIF(startIdx) {
-			return kindRaw
-		}
+		// A statement that starts with IF is the IF statement.
 		return kindIf
 	case "DROP":
 		// DROP PREPARE is the other spelling of DEALLOCATE PREPARE.
@@ -225,24 +210,10 @@ func (p bodyParser) outerBlockRange() (beginIdx, endIdx int) {
 		return -1, -1
 	}
 
-	depth := 0
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
 	for i := beginIdx; i < len(p.tokens); i++ {
-		tok := p.tokens[i]
-		if tok.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-			continue
-		}
-		if tok.Type != lexer.TokenIdentifier {
-			continue
-		}
-		keyword := strings.ToUpper(tok.Value)
-		if keyword == "IF" && p.isScalarIF(i) {
-			continue
-		}
-		trackKeyword(keyword, &depth, &caseDepth, &pendingEndTrailer)
-		if depth == 0 && keyword == "END" {
+		blocks.Token(p.tokens[i])
+		if blocks.Depth() == 0 && p.tokens[i].MatchIdentifierValue("END") {
 			return beginIdx, i
 		}
 	}
@@ -252,11 +223,6 @@ func (p bodyParser) outerBlockRange() (beginIdx, endIdx int) {
 func (p bodyParser) isLabelStatement(startIdx int) bool {
 	nextIdx := p.nextSignificant(startIdx + 1)
 	return nextIdx != -1 && p.tokens[nextIdx].MatchOperatorValue(":")
-}
-
-func (p bodyParser) isScalarIF(idx int) bool {
-	nextIdx := p.nextSignificant(idx + 1)
-	return scalarIFAt(p.tokens, nextIdx)
 }
 
 func (p bodyParser) nextSignificant(startIdx int) int {
@@ -281,37 +247,6 @@ func tokenize(sql string) []lexer.Token {
 	}
 }
 
-// scalarIFAt reports whether the IF before the token at openParenIdx is the
-// IF() function rather than an IF statement: a parenthesis follows, and no
-// THEN follows its closing one.
-func scalarIFAt(tokens []lexer.Token, openParenIdx int) bool {
-	if openParenIdx == -1 || openParenIdx >= len(tokens) || !tokens[openParenIdx].MatchOperatorValue("(") {
-		return false
-	}
-	closeParenIdx := matchingParen(tokens, openParenIdx)
-	if closeParenIdx == -1 {
-		return true
-	}
-	nextIdx := nextToken(tokens, closeParenIdx+1)
-	return nextIdx == -1 || !tokens[nextIdx].MatchIdentifierValue("THEN")
-}
-
-func matchingParen(tokens []lexer.Token, openParenIdx int) int {
-	depth := 0
-	for i := openParenIdx; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
 // nextToken returns the index of the first token from startIdx on that is
 // neither whitespace, a comment nor the end of the body, or -1.
 func nextToken(tokens []lexer.Token, startIdx int) int {
@@ -332,38 +267,4 @@ func fragment(input string, start, end int) string {
 		return ""
 	}
 	return input[start:end]
-}
-
-// trackKeyword follows the nesting a keyword opens or closes: BEGIN, IF,
-// LOOP, REPEAT and WHILE open a block and END closes one, CASE opens a CASE,
-// and the keyword after END that names what it closes is not an opener.
-func trackKeyword(keyword string, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	if *pendingEndTrailer {
-		*pendingEndTrailer = false
-		if isEndTrailer(keyword) {
-			return
-		}
-	}
-	switch keyword {
-	case "BEGIN", "IF", "LOOP", "REPEAT", "WHILE":
-		(*blockDepth)++
-	case "CASE":
-		(*caseDepth)++
-	case "END":
-		if *caseDepth > 0 {
-			(*caseDepth)--
-		} else if *blockDepth > 0 {
-			(*blockDepth)--
-		}
-		*pendingEndTrailer = true
-	}
-}
-
-func isEndTrailer(keyword string) bool {
-	switch keyword {
-	case "CASE", "IF", "LOOP", "REPEAT", "WHILE":
-		return true
-	default:
-		return false
-	}
 }

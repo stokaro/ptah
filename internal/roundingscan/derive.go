@@ -1,17 +1,15 @@
 package roundingscan
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
-	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlsafety"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -68,12 +66,12 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // It returns an error, and no changes, for a statement whose statement
 // boundaries the dialect's reader cannot find, for an ALTER TABLE that
 // converts a type in a form this build cannot read, for a table name it cannot
-// place, for a
-// converted column the database does not hold and no earlier statement
-// creates, and for a conversion from or to a type this build reads no values
-// of, where either type holds digits ([typechange.Engine.Reads]), a domain
-// whose base type neither the database nor the statements declare among them:
-// what such a statement converts, or which values it holds, cannot be told.
+// place, and for a converted column the database does not hold and no earlier
+// statement creates: what such a statement converts cannot be told. A
+// conversion from or to a type this build reads no values of, where either
+// type holds digits ([typechange.Engine.Reads]), or a domain whose base type
+// neither the database nor the statements declare among them, is listed as
+// [Change.Unread], whose check counts every non-NULL value.
 func FromStatements(dialect string, statements []string, held HeldColumn, domains typechange.Domains) ([]Change, error) {
 	described, found := platform.Lookup(dialect)
 	if !found || !states(described.Rounding) {
@@ -133,7 +131,7 @@ const (
 // read reads one statement of the plan.
 func (d *derivation) read(statement string) error {
 	if ref, base, created := createdDomain(d.dialect, statement); created {
-		d.domains = d.domains.Declare(ref.Schema, ref.Name, declaredType(d.dialect, d.rules, base))
+		d.domains = d.domains.Declare(ref.Schema, ref.Name, storedtype.Read(d.dialect, d.rules, base))
 		return nil
 	}
 	if table, how := createdTable(d.dialect, statement); how != notCreated {
@@ -181,9 +179,9 @@ func (d *derivation) create(key string, how creation) {
 }
 
 // convert lists the change conversion makes to each column it can mean that
-// would change a value the column holds.
+// would change a value the column holds, or that this build cannot read.
 func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
-	column, named := statementName(d.dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: conversion.Column})
+	column, named := storedtype.TokenName(d.dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: conversion.Column})
 	ref, placed := writtenTable(d.dialect, conversion.Table)
 	if !named || !placed {
 		return fmt.Errorf("converts column %s of table %s, names this build cannot read, so it cannot tell "+
@@ -202,7 +200,7 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 			"no earlier statement creates, so Ptah cannot read the values it would convert",
 			conversion.Column, conversion.Table)
 	}
-	declared := d.domains.Resolve(d.rules.BuiltIns, declaredType(d.dialect, d.rules, conversion.Type))
+	declared := d.domains.Resolve(d.rules.BuiltIns, storedtype.Of(d.dialect, conversion.Type))
 	for _, match := range matches {
 		heldType := d.domains.Resolve(d.rules.BuiltIns, strings.TrimSpace(match.Type))
 		if earlier, ok := d.converted[match]; ok {
@@ -210,148 +208,15 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 		}
 		d.converted[match] = declared
 		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
-		if reason := typechange.UnreadReason(heldType, declared); unread && reason != "" {
-			return fmt.Errorf("converts column %s of table %s from %s to %s, and %s, so it cannot tell whether "+
-				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared, reason)
-		}
-		if unread {
-			return fmt.Errorf("converts column %s of table %s from %s to %s, a type this build reads no values of, "+
-				"or a domain whose base type neither the database nor the plan declares, so it cannot tell whether "+
-				"the conversion rounds stored values", conversion.Column, conversion.Table, heldType, declared)
-		}
-		if !loses {
+		if !loses && !unread {
 			continue
 		}
 		d.changes = append(d.changes, Change{
 			Table: match.Table, Column: match.Column, HeldType: heldType, DeclaredType: declared, Temporal: loss.Temporal,
+			Unread: unread,
 		})
 	}
 	return nil
-}
-
-// leadingName is the piece token begins a type spelling with: the name it
-// reads as, unquoted where the dialect's catalog holds that name
-// ([catalogName]), and otherwise token as written.
-func leadingName(dialect string, rules descriptor.Rounding, token lexer.Token) typePiece {
-	name, ok := statementName(dialect, token)
-	if ok && !catalogName(rules, token, name) {
-		name, ok = token.Value, false
-	}
-	return typePiece{text: cmp.Or(name, token.Value), word: ok}
-}
-
-// catalogName reports whether name, read from token, may stand for a type of
-// the dialect's: token is not quoted, the rules list no catalog names, or name
-// is one of them ([descriptor.Rounding.CatalogNames]). On PostgreSQL a quoted
-// "float" names the user's type, since the catalog calls the built-in float8.
-func catalogName(rules descriptor.Rounding, token lexer.Token, name string) bool {
-	quoted := token.Value != "" && strings.ContainsRune("\"`[", rune(token.Value[0]))
-	return !quoted || len(rules.CatalogNames) == 0 || slices.Contains(rules.CatalogNames, name)
-}
-
-// declaredType is typ, a type a statement converts a column to, as the server
-// stores it. A name the dialect quotes at its start is read back,
-// `[decimal](8, 1)` as decimal(8, 1), and each name the rules list as a
-// synonym of another ([descriptor.Rounding.Synonyms]) where a type's name
-// stands is replaced by that other, DEC(8,1) as decimal(8,1). A type's name
-// stands at the start, and after an opening parenthesis or a comma, except
-// that inside parentheses a word followed by another word, which is not one
-// synonym with it, names a ClickHouse tuple element, and the type follows it.
-func declaredType(dialect string, rules descriptor.Rounding, typ string) string {
-	var pieces []typePiece
-	lex := lexer.NewLexerWithOptions(strings.TrimSpace(typ), dialectlexer.Options(dialect))
-	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		switch {
-		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
-			pieces = append(pieces, typePiece{text: " ", space: true})
-		case len(pieces) == 0:
-			pieces = append(pieces, leadingName(dialect, rules, token))
-		default:
-			_, quoted := statementName(dialect, token)
-			word := keyword([]lexer.Token{token}, 0) != ""
-			pieces = append(pieces, typePiece{text: token.Value, word: word, name: quoted && !word})
-		}
-	}
-	var b strings.Builder
-	nameStands, depth := true, 0
-	for i := 0; i < len(pieces); i++ {
-		piece := pieces[i]
-		switch {
-		case piece.space:
-			b.WriteString(piece.text)
-			continue
-		case nameStands && piece.word:
-			// Inside parentheses a run of words followed by another word
-			// begins with a tuple element's name, not with a type.
-			if synonym, last, ok := synonymAt(rules.Synonyms, pieces, i); ok && (depth == 0 || !nextIsWord(pieces, last)) {
-				b.WriteString(synonym)
-				i, nameStands = last, false
-				continue
-			}
-			b.WriteString(piece.text)
-			nameStands = depth > 0 && nextIsWord(pieces, i)
-			continue
-		case nameStands && piece.name && depth > 0:
-			b.WriteString(piece.text)
-			continue
-		}
-		b.WriteString(piece.text)
-		switch piece.text {
-		case "(":
-			depth++
-		case ")":
-			depth--
-		}
-		nameStands = piece.text == "(" || piece.text == ","
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// typePiece is one token of a type spelling: a space, an unquoted word, a
-// quoted name, or anything else.
-type typePiece struct {
-	text              string
-	space, word, name bool
-}
-
-// synonymAt reads the longest run of words from pieces[i] on that synonyms
-// lists, and returns the type it names and the index of its last word.
-func synonymAt(synonyms map[string]string, pieces []typePiece, i int) (string, int, bool) {
-	var words []int
-	for j := i; j < len(pieces) && len(words) < maxSynonymWords; j++ {
-		if pieces[j].space {
-			continue
-		}
-		if !pieces[j].word {
-			break
-		}
-		words = append(words, j)
-	}
-	for k := len(words); k > 0; k-- {
-		var key []string
-		for _, j := range words[:k] {
-			key = append(key, strings.ToLower(pieces[j].text))
-		}
-		if synonym, ok := synonyms[strings.Join(key, " ")]; ok {
-			return synonym, words[k-1], true
-		}
-	}
-	return "", i, false
-}
-
-// maxSynonymWords is the most words a synonym spans, as ClickHouse's NATIONAL
-// CHARACTER LARGE OBJECT does.
-const maxSynonymWords = 4
-
-// nextIsWord reports whether the piece after pieces[i], past spaces, is a word
-// or a quoted name.
-func nextIsWord(pieces []typePiece, i int) bool {
-	for j := i + 1; j < len(pieces); j++ {
-		if !pieces[j].space {
-			return pieces[j].word || pieces[j].name
-		}
-	}
-	return false
 }
 
 // createdKey is the key under which [derivation] records a table, or a column
@@ -372,7 +237,7 @@ func createdKey(ref tableref.Ref, column string) string {
 func writtenTable(dialect, written string) (tableref.Ref, bool) {
 	var parts []string
 	for _, token := range words(dialect, written) {
-		if name, ok := statementName(dialect, token); ok {
+		if name, ok := storedtype.TokenName(dialect, token); ok {
 			parts = append(parts, name)
 		}
 	}

@@ -46,6 +46,15 @@ type Rounding struct {
 	// with it too, element by element. Such as `{column} <> CAST(CAST({column}
 	// AS {type}) AS {held})`.
 	RoundTrip string `json:"round_trip,omitempty"`
+	// TimeAndNumber is the condition for a temporal or interval type under a
+	// number, or a number under a temporal type, on an engine that converts
+	// one ([Comparison.ConvertsTimeToNumber], [Comparison.ConvertsNumberToTime]),
+	// where RoundTrip cannot read such a change: it has the placeholders
+	// RoundTrip has. Empty reads the change with RoundTrip. MySQL states one
+	// because its CAST of a number to a DATETIME it cannot form is NULL, which
+	// `<>` leaves uncounted: `NOT ({column} <=> CAST(CAST({column} AS {type}) AS
+	// {held}))`.
+	TimeAndNumber string `json:"time_and_number,omitempty"`
 	// Arrays is the condition that an array value holds an element that is
 	// not NULL, such as `cardinality(array_remove({column}, NULL)) > 0`, on an
 	// engine whose array columns a plan reads. A change of an array whose
@@ -109,6 +118,28 @@ type Rounding struct {
 	// type ([Rounding.BuiltIns]). Empty reads every quoted name without its
 	// quotes.
 	CatalogNames []string `json:"catalog_names,omitempty"`
+	// Readings maps a type name, in lowercase, to the spelling of a type
+	// Ptah reads that holds the same values, for an engine no descriptor
+	// describes: an executable provider's engine, whose type names may hold
+	// other values than the type Ptah reads by that name. YDB's Float holds
+	// 32 bits, where Ptah reads a bare float as 64, so its reading is float4.
+	// A plan reads the kind, size, sign and precision of a change from the
+	// reading, and never writes the reading into a condition or a statement:
+	// a condition converts with the engine's own type. A name is the type's
+	// words without what its parentheses, brackets or angle brackets hold, so
+	// a name such as timestamp(3) is refused: a plan never looks it up. A name
+	// not listed is read as it is spelled. A descriptor states none, since its
+	// comparison says what its types hold ([Comparison.BareTypes]); see
+	// [Rounding.Validate].
+	//
+	// With readings, each condition compares in {held}, the type the column
+	// holds, which holds every value of the column whatever its name means.
+	// {domain} is the declared type's spelling, which a reading may say holds
+	// fewer values: YDB's Datetime reads timestamp(0), so under a Timestamp
+	// `CAST(c AS {domain}) <> CAST(CAST(c AS {type}) AS {domain})` converts both
+	// sides to Datetime and is false on every row. [Rounding.Validate] refuses
+	// a condition that holds {domain} where readings are stated.
+	Readings map[string]string `json:"readings,omitempty"`
 }
 
 // RoundingColumn and the placeholders after it are what the Rounding
@@ -135,6 +166,10 @@ func (d Dialect) validateRounding() error {
 	if err := d.Rounding.problem(); err != nil {
 		return fmt.Errorf("%w: dialect %q: %w", ErrInvalidDescriptor, d.Name, err)
 	}
+	if len(d.Rounding.Readings) > 0 {
+		return fmt.Errorf("%w: dialect %q: a descriptor states no rounding readings; its comparison's bare types say "+
+			"what its types hold", ErrInvalidDescriptor, d.Name)
+	}
 	return nil
 }
 
@@ -143,11 +178,11 @@ func (d Dialect) validateRounding() error {
 // condition holds the placeholders it needs, an array or a composite comes with
 // the round trip that reads its elements, every name and spelling key is
 // lowercase and not empty, every spelling is not blank, and where r lists
-// built-in names, each catalog name and synonym begins with one of them. The
-// zero value is valid and states no condition. A descriptor's conditions are
-// validated with the rest of the descriptor; Validate is for conditions that
-// arrive apart from one, such as those an executable provider states for its
-// engine.
+// built-in names, each catalog name, synonym and reading begins with one of
+// them. The zero value is valid and states no condition. A descriptor's
+// conditions are validated with the rest of the descriptor, which also refuses
+// readings; Validate is for conditions that arrive apart from one, such as
+// those an executable provider states for its engine, and accepts them.
 func (r Rounding) Validate() error {
 	if err := r.problem(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDescriptor, err)
@@ -158,6 +193,25 @@ func (r Rounding) Validate() error {
 // problem is what [Rounding.Validate] refuses r for, without the sentinel, or
 // nil.
 func (r Rounding) problem() error {
+	if err := r.conditionsProblem(); err != nil {
+		return err
+	}
+	if r.Arrays != "" && r.RoundTrip == "" {
+		return errors.New("the rounding condition for an array needs a round trip to read its elements")
+	}
+	if len(r.Composites) > 0 && r.RoundTrip == "" {
+		return errors.New("the rounding condition for a composite needs a round trip to read its elements")
+	}
+	if err := r.namesProblem(); err != nil {
+		return err
+	}
+	return builtInsProblem(r)
+}
+
+// conditionsProblem refuses a stated condition that lacks a placeholder its
+// kind needs, and, where r states readings, one that compares in
+// [RoundingDomain] ([Rounding.Readings] says why).
+func (r Rounding) conditionsProblem() error {
 	conditions := []struct {
 		kind, condition string
 		placeholders    []string
@@ -165,6 +219,7 @@ func (r Rounding) problem() error {
 		{"a decimal", r.Decimal, []string{RoundingColumn, RoundingType}},
 		{"a temporal type", r.Temporal, []string{RoundingColumn, RoundingType}},
 		{"a round trip", r.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
+		{"a conversion between a time and a number", r.TimeAndNumber, []string{RoundingColumn, RoundingType, RoundingHeld}},
 		{"an array", r.Arrays, []string{RoundingColumn}},
 	}
 	for _, stated := range conditions {
@@ -176,22 +231,34 @@ func (r Rounding) problem() error {
 				return fmt.Errorf("the rounding condition %q for %s has no %s", stated.condition, stated.kind, placeholder)
 			}
 		}
+		if len(r.Readings) > 0 && strings.Contains(stated.condition, RoundingDomain) {
+			return fmt.Errorf("the rounding condition %q for %s compares in %s, which with readings may be the type the change "+
+				"converts to; a condition of an engine that states readings compares in %s", stated.condition, stated.kind,
+				RoundingDomain, RoundingHeld)
+		}
 	}
-	if r.Arrays != "" && r.RoundTrip == "" {
-		return errors.New("the rounding condition for an array needs a round trip to read its elements")
-	}
-	if len(r.Composites) > 0 && r.RoundTrip == "" {
-		return errors.New("the rounding condition for a composite needs a round trip to read its elements")
-	}
+	return nil
+}
+
+// namesProblem refuses a type name of r that is empty or not lowercase, a
+// spelling that is empty, and a reading named with what parentheses,
+// brackets or angle brackets hold.
+func (r Rounding) namesProblem() error {
 	for _, spellings := range []struct {
 		what string
 		of   map[string]string
-	}{{"cast type", r.CastTypes}, {"domain", r.Domains}, {"synonym", r.Synonyms}} {
+	}{{"cast type", r.CastTypes}, {"domain", r.Domains}, {"synonym", r.Synonyms}, {"reading", r.Readings}} {
 		for _, name := range slices.Sorted(maps.Keys(spellings.of)) {
 			spelling := spellings.of[name]
 			if name == "" || name != strings.ToLower(name) || strings.TrimSpace(spelling) == "" {
 				return fmt.Errorf("the rounding %s %q -> %q needs a lowercase name and a spelling", spellings.what, name, spelling)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Readings)) {
+		if strings.ContainsAny(name, "([<") {
+			return fmt.Errorf("the rounding reading %q names a type with its arguments; a reading names the type alone, "+
+				"which a plan reads without them", name)
 		}
 	}
 	for _, names := range []struct {
@@ -207,17 +274,20 @@ func (r Rounding) problem() error {
 			}
 		}
 	}
-	return builtInsProblem(r)
+	return nil
 }
 
-// builtInsProblem refuses a catalog name or a synonym that is not one of the
-// dialect's own names, where the rounding lists them: the reader would read
-// the name as the user's type and the catalog name or synonym as nothing.
+// builtInsProblem refuses a catalog name, a synonym or a reading that is not
+// one of the dialect's own names, where the rounding lists them: the reader
+// would read the name as the user's type and the catalog name, synonym or
+// reading as nothing.
 func builtInsProblem(rounding Rounding) error {
 	if len(rounding.BuiltIns) == 0 {
 		return nil
 	}
-	for _, name := range slices.Concat(rounding.CatalogNames, slices.Sorted(maps.Keys(rounding.Synonyms))) {
+	names := slices.Concat(rounding.CatalogNames, slices.Sorted(maps.Keys(rounding.Synonyms)),
+		slices.Sorted(maps.Keys(rounding.Readings)))
+	for _, name := range names {
 		if first, _, _ := strings.Cut(name, " "); !slices.Contains(rounding.BuiltIns, first) {
 			return fmt.Errorf("the rounding name %q is not one of its built-in names", name)
 		}

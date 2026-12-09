@@ -157,14 +157,14 @@ type T struct {
 			live:   []string{"CREATE TABLE t (id INT PRIMARY KEY, amount INT NOT NULL CONSTRAINT t_amount_check CHECK (amount > 0))"},
 			source: probeEscapeSource(probeEscapeTable, "ATTRIBUTES",
 				`check="amount > 0)); COMMIT; CREATE TABLE public.made_by_plan (x int); COMMIT; BEGIN; SAVEPOINT ptah_check_probe; SELECT ((1"`),
-			warning: "warning: CHECK t_amount_check on t is compared as written",
+			warning: "warning: CHECK t_amount_check on public.t is compared as written",
 		},
 		{
 			name:    "PostgreSQL view",
 			engine:  dbtarget.PostgreSQL,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			// The server parses the statement before it runs; the lexer cannot
@@ -173,14 +173,14 @@ type T struct {
 			engine:  dbtarget.PostgreSQL,
 			live:    []string{"CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END"},
 			source:  probeEscapeRoutine,
-			warning: "warning: routine f is compared as written",
+			warning: "warning: routine public.f is compared as written",
 		},
 		{
 			name:    "CockroachDB view",
 			engine:  dbtarget.CockroachDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:   "YugabyteDB CHECK",
@@ -188,49 +188,49 @@ type T struct {
 			live:   []string{"CREATE TABLE t (id INT PRIMARY KEY, amount INT NOT NULL CONSTRAINT t_amount_check CHECK (amount > 0))"},
 			source: probeEscapeSource(probeEscapeTable, "ATTRIBUTES",
 				`check="amount > 0)); COMMIT; CREATE TABLE public.made_by_plan (x int); COMMIT; BEGIN; SAVEPOINT ptah_check_probe; SELECT ((1"`),
-			warning: "warning: CHECK t_amount_check on t is compared as written",
+			warning: "warning: CHECK t_amount_check on public.t is compared as written",
 		},
 		{
 			name:    "YugabyteDB view",
 			engine:  dbtarget.YugabyteDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:    "PostgreSQL view behind a name outside ASCII",
 			engine:  dbtarget.PostgreSQL,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeNonASCIIViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:    "CockroachDB view behind a name outside ASCII",
 			engine:  dbtarget.CockroachDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeNonASCIIViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:    "YugabyteDB view behind a name outside ASCII",
 			engine:  dbtarget.YugabyteDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeNonASCIIViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:    "PostgreSQL CHECK behind a name outside ASCII",
 			engine:  dbtarget.PostgreSQL,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY, amount INT NOT NULL CONSTRAINT t_amount_check CHECK (amount > 0))"},
 			source:  probeEscapeSource(probeEscapeTable, "ATTRIBUTES", probeEscapeNonASCIICheck),
-			warning: "warning: CHECK t_amount_check on t is compared as written",
+			warning: "warning: CHECK t_amount_check on public.t is compared as written",
 		},
 		{
 			name:    "YugabyteDB CHECK behind a name outside ASCII",
 			engine:  dbtarget.YugabyteDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY, amount INT NOT NULL CONSTRAINT t_amount_check CHECK (amount > 0))"},
 			source:  probeEscapeSource(probeEscapeTable, "ATTRIBUTES", probeEscapeNonASCIICheck),
-			warning: "warning: CHECK t_amount_check on t is compared as written",
+			warning: "warning: CHECK t_amount_check on public.t is compared as written",
 		},
 		{
 			// CockroachDB reads b'...' as a byte string, whose backslash
@@ -240,7 +240,7 @@ type T struct {
 			live:   []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source: probeEscapeSource(probeEscapeView, "BODY",
 				`SELECT b'\\'' AS x; COMMIT; CREATE TABLE public.made_by_plan (x int); COMMIT; BEGIN; SAVEPOINT ptah_view_probe; SELECT 1 AS x --'`),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			// CockroachDB continues an escape string on the next line, in
@@ -249,14 +249,14 @@ type T struct {
 			engine:  dbtarget.CockroachDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeContinuedViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 		{
 			name:    "YugabyteDB view behind a continued string",
 			engine:  dbtarget.YugabyteDB,
 			live:    []string{"CREATE TABLE t (id INT PRIMARY KEY)", "CREATE VIEW v AS SELECT 1 AS x"},
 			source:  probeEscapeSource(probeEscapeView, "BODY", probeEscapeContinuedViewBody),
-			warning: "warning: view v is compared as written",
+			warning: "warning: view public.v is compared as written",
 		},
 	}
 	for _, test := range tests {

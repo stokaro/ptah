@@ -87,6 +87,7 @@ speaks contract 26.6. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.50.0` | 26.6 |
 | `provider-sdk/v0.49.0` | 26.5 |
 | `provider-sdk/v0.48.0` | 26.4 |
 | `provider-sdk/v0.47.0` | 26.3 |
@@ -2101,8 +2102,23 @@ beside `engine.rounding`, and so does the host. A host that does not list it
 receives the conditions without the readings and reads each type as it is
 spelled, as a host of contract 26.5 does. The SDK refuses readings without the
 feature and the feature without readings, a reading whose name is not
-lowercase or whose spelling is not one line of text, and, where the engine
-lists built-in names, a reading whose name does not begin with one.
+lowercase, holds parentheses, brackets or angle brackets, or whose spelling is
+not one line of text, and, where the engine lists built-in names, a reading
+whose name does not begin with one.
+
+The host looks a type up by its words without what its parentheses hold, so
+`timestamp(3) with time zone` is read by a reading of `timestamp with time
+zone`, and a name such as `timestamp(3)` would never be read.
+
+With readings, each condition compares in `{held}`, the type the column holds,
+which keeps every value the column holds whatever its name means. `{domain}` is
+the declared type's spelling, which a reading may say keeps fewer values: under
+a `Datetime`, `CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS
+{domain})` converts both sides to `Datetime` and is false on every row, so the
+check never refuses and the change rounds. YDB states
+`{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})` for every
+condition. The SDK and the host refuse a condition holding `{domain}` beside
+readings.
 
 ### Query-builder spelling
 

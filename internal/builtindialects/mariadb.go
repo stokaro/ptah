@@ -361,6 +361,8 @@ func mariaDBComparison() descriptor.Comparison {
 		ColumnCheckDropByModify:        true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
+		ConvertsTimeToNumber:           true,
+		ConvertsNumberToTime:           true,
 		ColumnPrimaryKeyIsTheTablesKey: true,
 		ForeignKeysOutside:             true,
 		ForeignKeyBackingIndex:         true,

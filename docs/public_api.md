@@ -5007,9 +5007,13 @@ the same check for each column whose reverse conversion changes a value that way
 On an engine an executable provider serves, the read and the check use the
 rounding conditions the provider states for the engine (`engine.rounding`) and run
 on its statement service; where the provider states none, such a change is refused
-unless the field is set. `core/platform/descriptor.Rounding.Validate` holds
-conditions that arrive apart from a descriptor to the rules a descriptor's must
-meet, and its error wraps `descriptor.ErrInvalidDescriptor`.
+unless the field is set. The provider can state readings of its engine's type
+names too (`engine.rounding-readings`), which say the values a name holds, such
+as YDB's 32-bit `Float`, and which the classification of a change reads in place
+of the name. `core/platform/descriptor.Rounding.Validate` holds conditions that
+arrive apart from a descriptor to the rules a descriptor's must meet and accepts
+`Rounding.Readings`, which a descriptor refuses; its error wraps
+`descriptor.ErrInvalidDescriptor`.
 
 When its URL or connection selects SQLite, `PlanMigration` validates
 `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP` before resolving `OutputDir`. A malformed
@@ -5143,6 +5147,13 @@ cross-process publication lock and rejects concurrent use of one plan with
 composition of planning and publication and propagates its context through
 both phases. The returned `generator.MigrationFiles.Files` slice is the
 authoritative list of generated pairs and published paths, in apply order.
+
+With `GenerateMigrationOptions.CheckDestructive` set and `AllowDestructive`
+unset, a plan holding a destructive statement is refused with a
+`*generator.DestructiveStatementsError` before any file is written. Its
+`Destructive` field carries the assessment of each destructive statement, in
+run order, and `Summary` describes them in one line without naming an option,
+so a command line reads the error with `errors.As` and names its own flag.
 
 `MigrationPlan.Close` releases the migration directory the plan holds without
 publishing anything, for an embedder that builds a plan and then decides

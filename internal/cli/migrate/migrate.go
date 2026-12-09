@@ -33,11 +33,11 @@ import (
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
-	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemaremoval"
@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -295,11 +296,21 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if opts.attach && loadResult.OCI == nil {
 		return fmt.Errorf("--attach requires exactly one OCI --schema-file source")
 	}
-	states, err := readPlanStates(cmd, conn, loadResult.Database, requested, bookkeeping, selection)
+	// The states come from the read `migrations generate` plans from, so the
+	// statements printed here are the ones its file holds. The target is read
+	// as it is, so no environment is left out.
+	states, err := migrationstate.Read(cmd.Context(), conn, loadResult.Database, migrationstate.Request{
+		Schemas:        requested,
+		RevisionTables: bookkeeping,
+		Exclusion:      selection.exclusion,
+		ExcludeSources: selection.excludeSources,
+		Inclusion:      selection.inclusion,
+		Diagnostics:    cmd.ErrOrStderr(),
+	})
 	if err != nil {
 		return err
 	}
-	result, dbSchema, schemas := states.desired, states.current, states.schemas
+	result, dbSchema, schemas := states.Desired, states.Current, states.Schemas
 
 	// 3. Compare schemas (dialect-aware: MySQL/MariaDB RESTRICT == NO ACTION)
 	info := conn.Info()
@@ -371,16 +382,13 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 			return fmt.Errorf("error rendering safety report: %w", err)
 		}
-		if opts.checkDestructive && safety.HasDestructiveAssessment(assessments) && !opts.allowDestructive {
-			return fmt.Errorf("destructive migration statements require --allow-destructive")
-		}
-		return nil
+		return planDestructiveRefusal(opts, assessments)
 	}
 	if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 		return fmt.Errorf("error rendering safety report: %w", err)
 	}
-	if opts.checkDestructive && safety.HasDestructiveAssessment(assessments) && !opts.allowDestructive {
-		return fmt.Errorf("destructive migration statements require --allow-destructive")
+	if err := planDestructiveRefusal(opts, assessments); err != nil {
+		return err
 	}
 
 	if !diff.HasChanges() {
@@ -434,14 +442,6 @@ func reviewRoundedValues(cmd *cobra.Command, conn *dbschema.DatabaseConnection, 
 	return err
 }
 
-// planStates are the two sides `migrations plan` compares, and the schemas the
-// database was read at.
-type planStates struct {
-	desired *schemamodel.Database
-	current *catalog.Database
-	schemas []string
-}
-
 // planSelection is what narrows both sides of the plan: the exclusion, with
 // where the run read each of its selectors, then the inclusion.
 type planSelection struct {
@@ -462,73 +462,6 @@ func newPlanSelection(runtime any, exclude []string, excludeSources atlasfilter.
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", includeFlag, err)
 	}
 	return planSelection{exclusion: exclusion, excludeSources: excludeSources, inclusion: inclusion}, nil
-}
-
-// readPlanStates reads the database at the scope a comparison with desired
-// reads, leaves the revision tables out of it, and returns it beside desired,
-// both without what the exclusion names and with only what the inclusion
-// selects. An exclude selector that named nothing on either side is a warning
-// on standard error, naming the source the selection records for it; include
-// selectors that select nothing are refused.
-//
-// The desired schema is filtered before the read, because the scope is
-// resolved from what it declares: an excluded object does not bring its schema
-// into the read. The same order holds in [ptah.run/migration/generator.PlanMigration].
-func readPlanStates(
-	cmd *cobra.Command,
-	conn *dbschema.DatabaseConnection,
-	desired *schemamodel.Database,
-	requested, bookkeeping []string,
-	selection planSelection,
-) (planStates, error) {
-	exclusion := selection.exclusion
-	// Native patterns count from the connection's schema on every URL; the
-	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
-	// that names no schema.
-	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect, NameFolding: conn.Info().NameFolding}
-	declared := desired
-	desired, _, err := exclusion.Desired(desired, naming)
-	if err != nil {
-		// The selectors may come from the project file or PTAH_EXCLUDE as well
-		// as the flag, so the wrap names none of them, as `migrations
-		// generate` words the same failure.
-		return planStates{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
-	}
-	schemas, err := schemascope.ComparisonReadNames(cmd.Context(), conn.Info(), requested, conn, desired)
-	if err != nil {
-		return planStates{}, fmt.Errorf("error reading database schema: %w", err)
-	}
-	current, err := dbschema.ReadSchemaWithSchemasContext(selection.inclusion.ReadContext(exclusion.ReadContext(cmd.Context())), conn, schemas)
-	if err != nil {
-		return planStates{}, fmt.Errorf("error reading database schema: %w", err)
-	}
-	current = revisiontable.Without(current, bookkeeping)
-	// A selector meets one spelling of a name the target reads as one on both
-	// sides, the spelling the read found; see [schemascope.Pairing].
-	if exclusion.Excludes() || selection.inclusion.Includes() {
-		declared, err = schemascope.Target{Info: conn.Info(), Names: conn}.Respell(cmd.Context(), declared, current)
-		if err != nil {
-			return planStates{}, fmt.Errorf("apply the selection: %w", err)
-		}
-	}
-	// The desired side names a declared key by the key the database holds,
-	// which only the read can say; the first pass decided which schemas to
-	// read.
-	naming.LiveKeys = atlasfilter.KeysOf(current)
-	desired, desiredReport, err := exclusion.Desired(declared, naming)
-	if err != nil {
-		return planStates{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
-	}
-	current, currentReport, err := exclusion.Observed(current, naming)
-	if err != nil {
-		return planStates{}, fmt.Errorf("apply exclude selectors to the database schema: %w", err)
-	}
-	atlasfilter.ReportUnmatched(cmd.ErrOrStderr(), selection.excludeSources, desiredReport, currentReport)
-	current, desired, err = selection.inclusion.Apply(cmd.Context(), schemascope.Target{Info: conn.Info(), Names: conn}, naming, current, desired)
-	if err != nil {
-		return planStates{}, err
-	}
-	return planStates{desired: desired, current: current, schemas: schemas}, nil
 }
 
 func countRenderedStatements(sql string) int {
@@ -577,4 +510,19 @@ func comparePlannedSchemas(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	return diff, undecided, nil
+}
+
+// planDestructiveRefusal refuses a plan whose assessments hold a destructive
+// statement when --check-destructive is set and --allow-destructive is not,
+// in the words migrations generate refuses one with, and returns nil
+// otherwise.
+func planDestructiveRefusal(opts *options, assessments []safety.StatementAssessment) error {
+	if !opts.checkDestructive || opts.allowDestructive {
+		return nil
+	}
+	destructive := safety.DestructiveAssessments(assessments)
+	if len(destructive) == 0 {
+		return nil
+	}
+	return refuseDestructive(checkDestructiveFlag, allowDestructiveFlag, &generator.DestructiveStatementsError{Destructive: destructive})
 }

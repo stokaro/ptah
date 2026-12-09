@@ -300,6 +300,24 @@ type Comparison struct {
 	// BitStoresBoolean reports that BIT holds only false or true, so changing
 	// an integer column to BIT can collapse distinct stored values.
 	BitStoresBoolean bool `json:"bit_stores_boolean,omitempty"`
+	// ConvertsTimeToNumber reports that an ALTER of a temporal or interval
+	// column to a number converts each value in place, as a number of the
+	// engine's own reckoning that can round or cut it, so a plan reads the
+	// rows first ([Rounding.TimeAndNumber]). False reports an engine that
+	// refuses such an ALTER, where the change is not one that rounds.
+	ConvertsTimeToNumber bool `json:"converts_time_to_number,omitempty"`
+	// ConvertsNumberToTime reports that an ALTER of a number column to a
+	// temporal type converts each value in place, reading the number in the
+	// engine's own reckoning and rounding or cutting what the time does not
+	// keep, so a plan reads the rows first ([Rounding.TimeAndNumber]). False
+	// reports an engine that refuses such an ALTER.
+	ConvertsNumberToTime bool `json:"converts_number_to_time,omitempty"`
+	// NumberTimeTypes names, in lower case and separated by spaces, the
+	// temporal types an engine with ConvertsNumberToTime converts a number to;
+	// it refuses the ALTER to any other temporal type. Empty is every temporal
+	// type. SQL Server converts a number to datetime and smalldatetime only.
+	// It is one string so the comparison stays a comparable value.
+	NumberTimeTypes string `json:"number_time_types,omitempty"`
 	// CatalogTypeNames reports that the catalog names the string and byte
 	// types STRING and BYTES, as internal/cockroachtype spells them, and an
 	// unsized INT resolves to the width the session's default_int_size gives.

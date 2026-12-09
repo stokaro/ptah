@@ -375,6 +375,31 @@ func keepsRoutineComment(sourcePlatform string) bool {
 	return factsOf(sourcePlatform).routines != descriptor.RoutineCompoundStatement
 }
 
+// setTriggerStatus applies the status a status-only node states, Oracle's
+// ALTER TRIGGER name ENABLE or DISABLE, to the trigger of that name declared
+// before it in database or document. The names are compared as the server
+// stores them ([resolveDeclaredName]): `orders_bi` reaches a trigger declared
+// as ORDERS_BI and not one declared as "orders_bi". A trigger's name is unique
+// in its schema on Oracle, so the name alone finds it. A name no declared
+// trigger has is refused: the statement would fail on the server with
+// ORA-04080, and dropped here it would leave the trigger in the status the
+// file did not mean.
+func setTriggerStatus(database *schemamodel.Database, document *Document, node *ast.CreateTriggerNode, sourcePlatform string) error {
+	written := identifierPart(sourcePlatform, node.Name)
+	for _, declared := range declaredIn(database, document) {
+		names := make([]string, len(declared.Triggers))
+		for i, trigger := range declared.Triggers {
+			names[i] = identifierPart(sourcePlatform, trigger.Name)
+		}
+		if index := resolveDeclaredName(sourcePlatform, written, names); index >= 0 {
+			declared.Triggers[index].Disabled = node.Disabled
+			return nil
+		}
+	}
+	return fmt.Errorf("ALTER TRIGGER %s: no trigger of that name is declared before it; declare the trigger, "+
+		"or write its status in its CREATE TRIGGER", node.Name)
+}
+
 // replaceTrigger puts trigger in the place of the trigger of its name on its
 // table, for a CREATE OR REPLACE TRIGGER, and reports whether there was one.
 func replaceTrigger(declared []*schemamodel.Database, trigger schemamodel.Trigger, sourcePlatform string) bool {

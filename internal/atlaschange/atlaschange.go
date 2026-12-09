@@ -911,7 +911,8 @@ func describeRelative(node ast.Node) (change, bool) {
 	case *ast.RefreshMaterializedViewNode:
 		return change{verb: refresh, kind: "materialized view", name: bare(n.Name)}, true
 	case *ast.CreateTriggerNode:
-		return change{verb: createdVerb[n.Replace], kind: "trigger", name: n.Name}, true
+		// A status change alters the trigger the server holds, as a replace does.
+		return change{verb: createdVerb[n.Replace || n.StatusOnly], kind: "trigger", name: n.Name}, true
 	case *ast.DropTriggerNode:
 		return change{verb: drop, kind: "trigger", name: n.Name}, true
 	case *ast.CreatePolicyNode:

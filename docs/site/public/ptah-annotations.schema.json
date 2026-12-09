@@ -3002,6 +3002,15 @@
               "description": "Comma-separated target dialects this object belongs to. Omitted means every dialect; a target the scope excludes leaves the object out of its desired state entirely, so nothing compares or plans it there.",
               "type": "string"
             },
+            "disabled": {
+              "description": "Creates the trigger disabled, so that it does not fire. Oracle.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
             "event": {
               "description": "Trigger event, such as INSERT or UPDATE.",
               "type": "string"
@@ -3014,8 +3023,16 @@
               "description": "Trigger name.",
               "type": "string"
             },
+            "new_alias": {
+              "description": "Name the body and the WHEN condition give the new row (REFERENCING NEW AS name). Oracle.",
+              "type": "string"
+            },
             "new_table": {
               "description": "Transition table holding the rows after the change (REFERENCING NEW TABLE). PostgreSQL family.",
+              "type": "string"
+            },
+            "old_alias": {
+              "description": "Name the body and the WHEN condition give the old row (REFERENCING OLD AS name). Oracle.",
               "type": "string"
             },
             "old_table": {
@@ -3035,7 +3052,7 @@
               "type": "string"
             },
             "when": {
-              "description": "WHEN condition; the trigger fires only where it is true. PostgreSQL family.",
+              "description": "WHEN condition; the trigger fires only where it is true. PostgreSQL family and Oracle.",
               "type": "string"
             }
           },

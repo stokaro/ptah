@@ -85,7 +85,7 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 //
 // The read describes one account, the schema every object it reads is in, so
 // no object carries that schema: a table, its constraints and its indexes, a
-// sequence, a view, a materialized view, a routine, a synonym and a grant on
+// sequence, a view, a materialized view, a trigger, a routine, a synonym and a grant on
 // one of them are named without it. Naming the account writes a migration
 // that runs against the account it was planned from, whichever account
 // applies it: `DROP TABLE APP.T PURGE` from a read of APP, run as another
@@ -150,6 +150,10 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("oracle: read materialized views: %w", err)
 	}
 	schema.MatViews = matViews
+
+	if err := r.readTriggers(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read triggers: %w", err)
+	}
 
 	if err := r.readSynonyms(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read synonyms: %w", err)

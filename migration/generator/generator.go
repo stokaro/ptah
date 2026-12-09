@@ -17,14 +17,11 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/fsnapshot"
-	"ptah.run/internal/portablegrants"
-	"ptah.run/internal/readscope"
-	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/migration/migrationfile"
@@ -155,7 +152,8 @@ type GenerateMigrationOptions struct {
 	// holds.
 	EnvironmentPublications []string
 	// CheckDestructive refuses to generate destructive up migrations unless
-	// AllowDestructive is set.
+	// AllowDestructive is set. The refusal is a [*DestructiveStatementsError],
+	// and no file is written.
 	CheckDestructive bool
 	// AllowDestructive permits destructive up migrations when CheckDestructive is set.
 	AllowDestructive bool
@@ -422,19 +420,21 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	if ownedConnection {
 		defer dbschema.CloseAndWarn(conn)
 	}
-	// The read leaves out the kinds the inclusion leaves out whole, and the
-	// inclusion applies after the exclusion, to both sides.
-	desired, dbSchema, err := readExcludedPlanStates(prepared.inclusion.ReadContext(ctx), conn, desired, prepared.exclusion, opts)
+	// `migrations plan` reads its states through the same call, so it prints
+	// the statements this plan writes.
+	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
+		Schemas:        opts.Schemas,
+		RevisionTables: opts.RevisionTables,
+		Environment:    devclean.Environment{Extensions: opts.EnvironmentExtensions, Publications: opts.EnvironmentPublications},
+		Exclusion:      prepared.exclusion,
+		ExcludeSources: opts.ExcludeSources,
+		Inclusion:      prepared.inclusion,
+		Diagnostics:    opts.Diagnostics,
+	})
 	if err != nil {
 		return nil, err
 	}
-	// Native patterns count from the connection's schema on every URL, as
-	// the exclusion counts them; see [readExcludedPlanStates].
-	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect}
-	dbSchema, desired, err = prepared.inclusion.Apply(ctx, schemascope.Target{Info: conn.Info(), Names: conn}, naming, dbSchema, desired)
-	if err != nil {
-		return nil, err
-	}
+	desired, dbSchema := states.Desired, states.Current
 	if err := recoverMigrationPublication(ctx, opts.AllowedOutputRoot, opts.OutputDir); err != nil {
 		return nil, err
 	}
@@ -512,89 +512,6 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 		reportFormat:                 opts.ReportFormat,
 		specs:                        specs,
 	}, nil
-}
-
-// readExcludedPlanStates reads the database a migration is planned against and
-// returns it beside desired, both without what exclusion names, and warns
-// about a selector that named nothing on either.
-//
-// The desired schema is filtered before the read, because the schemas a read
-// covers are resolved from what the desired schema declares: an excluded
-// object does not bring its schema into the read.
-func readExcludedPlanStates(
-	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
-	desired *schemamodel.Database,
-	exclusion atlasfilter.Exclusion,
-	opts GenerateMigrationOptions,
-) (*schemamodel.Database, *catalog.Database, error) {
-	// Names in both directions must reach the compared object even when
-	// pg_catalog holds the same name. Placement and the read agree on the
-	// current schema; the rest of planning keeps the caller's context.
-	desired, err := placeMigrationNames(conn.Info(), desired)
-	if err != nil {
-		return nil, nil, fmt.Errorf("place migration object names: %w", err)
-	}
-	ctx = readscope.FullyQualified(ctx)
-	// Native patterns count from the connection's schema on every URL; the
-	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
-	// that names no schema.
-	naming := atlasfilter.Naming{DefaultSchema: conn.Info().Schema, Dialect: conn.Info().Dialect, NameFolding: conn.Info().NameFolding}
-	declared := desired
-	desired, _, err = exclusion.Desired(desired, naming)
-	if err != nil {
-		return nil, nil, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
-	}
-	dbSchema, err := readPlanTarget(exclusion.ReadContext(ctx), conn, desired, opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	// A selector meets one spelling of a name the target reads as one on both
-	// sides, the spelling the read found; see [schemascope.Pairing].
-	if exclusion.Excludes() {
-		declared, err = schemascope.Target{Info: conn.Info(), Names: conn}.Respell(ctx, declared, dbSchema)
-		if err != nil {
-			return nil, nil, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
-		}
-	}
-	// The desired side names a declared key by the key the database holds,
-	// which only the read can say; the first pass decided what to read.
-	naming.LiveKeys = atlasfilter.KeysOf(dbSchema)
-	desired, desiredReport, err := exclusion.Desired(declared, naming)
-	if err != nil {
-		return nil, nil, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
-	}
-	dbSchema, observedReport, err := exclusion.Observed(dbSchema, naming)
-	if err != nil {
-		return nil, nil, fmt.Errorf("apply exclude selectors to the database schema: %w", err)
-	}
-	atlasfilter.ReportUnmatched(opts.Diagnostics, opts.ExcludeSources, desiredReport, observedReport)
-	// The database read is a dev database, and the migration is applied to
-	// another one: a REVOKE rendered from a grant as read would name the dev
-	// database, which the database the file is applied to does not hold.
-	return desired, portablegrants.Relative(dbSchema), nil
-}
-
-// readPlanTarget reads the database a migration is planned against, at the
-// schemas a comparison with desired reads, and leaves out the extensions the
-// environment keeps and the migrator's bookkeeping tables.
-func readPlanTarget(
-	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
-	desired *schemamodel.Database,
-	opts GenerateMigrationOptions,
-) (*catalog.Database, error) {
-	readScope, err := schemascope.ComparisonReadNames(ctx, conn.Info(), opts.Schemas, conn, desired)
-	if err != nil {
-		return nil, fmt.Errorf("error reading database schema: %w", err)
-	}
-	dbSchema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, readScope)
-	if err != nil {
-		return nil, fmt.Errorf("error reading database schema: %w", err)
-	}
-	dbSchema = devclean.WithoutKept(dbSchema, devclean.Environment{Extensions: opts.EnvironmentExtensions, Publications: opts.EnvironmentPublications},
-		devclean.DeclaredEnvironment(desired))
-	return revisiontable.Without(dbSchema, opts.RevisionTables), nil
 }
 
 // compareForPlan compares desired with the database a migration is planned

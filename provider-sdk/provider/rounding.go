@@ -36,6 +36,7 @@ const RoundingReadingsFeature = "engine.rounding-readings"
 const (
 	roundingColumn = "{column}"
 	roundingType   = "{type}"
+	roundingDomain = "{domain}"
 	roundingHeld   = "{held}"
 )
 
@@ -46,7 +47,8 @@ const (
 // read only with a round trip, and every name is lowercase. Where the
 // conditions list built-in names, a catalog name, a synonym and a reading
 // begin with one of them. The engine states readings exactly when it lists
-// RoundingReadingsFeature, and the provider lists that feature too. The host
+// RoundingReadingsFeature, and the provider lists that feature too; with
+// readings, no condition compares in {domain}. The host
 // reads the SQL of a condition and the spelling of a reading; the SDK does
 // not.
 func validateRounding(description *protocol.Description, engine *protocol.Engine) error {
@@ -85,8 +87,11 @@ func validateRoundingReadingsFeature(description *protocol.Description, engine *
 }
 
 // validateRoundingConditions checks the four conditions of rounding: at least
-// one is stated, each is one line of text with its placeholders, and an
-// array or a composite comes with the round trip that reads its elements.
+// one is stated, each is one line of text with its placeholders, none
+// compares in {domain} where the engine states readings, and an array or a
+// composite comes with the round trip that reads its elements. {domain} is
+// the declared type's spelling, which a reading may say holds fewer values
+// than the column, so beside readings a condition compares in {held}.
 func validateRoundingConditions(engine string, rounding *protocol.EngineRounding) error {
 	conditions := []struct {
 		kind, condition string
@@ -118,6 +123,10 @@ func validateRoundingConditions(engine string, rounding *protocol.EngineRounding
 				return fmt.Errorf("%w: the rounding condition for %s of engine %s has no %s", ErrProtocol, stated.kind, engine, placeholder)
 			}
 		}
+		if len(rounding.GetReadings()) > 0 && strings.Contains(stated.condition, roundingDomain) {
+			return fmt.Errorf("%w: the rounding condition for %s of engine %s compares in %s beside readings; "+
+				"a condition of an engine that states readings compares in %s", ErrProtocol, stated.kind, engine, roundingDomain, roundingHeld)
+		}
 	}
 	for _, needs := range []struct {
 		kind   string
@@ -131,8 +140,9 @@ func validateRoundingConditions(engine string, rounding *protocol.EngineRounding
 }
 
 // validateRoundingNames checks the type names of rounding: each is
-// lowercase and not empty, and each spelling a map gives it is one line of
-// text.
+// lowercase and not empty, each spelling a map gives it is one line of text,
+// and a reading names a type without parentheses, brackets or angle brackets,
+// since the host looks a type up by its name without them.
 func validateRoundingNames(engine string, rounding *protocol.EngineRounding) error {
 	for _, spellings := range []struct {
 		what string
@@ -147,6 +157,12 @@ func validateRoundingNames(engine string, rounding *protocol.EngineRounding) err
 				return fmt.Errorf("%w: the rounding %s %q of engine %s needs a lowercase name and one line of spelling",
 					ErrProtocol, spellings.what, name, engine)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rounding.GetReadings())) {
+		if strings.ContainsAny(name, "([<") {
+			return fmt.Errorf("%w: the rounding reading %q of engine %s names a type with its arguments; a reading names the type alone",
+				ErrProtocol, name, engine)
 		}
 	}
 	for _, names := range []struct {

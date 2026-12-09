@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -66,8 +67,10 @@ type Change struct {
 	// Temporal reports a temporal type; false reports a number.
 	Temporal bool
 	// Unread reports a conversion whose values this build cannot read
-	// ([difftypes.Rounding.Unread]). [Refuse] refuses it without a query, and
-	// [Check] refuses it as a record.
+	// ([difftypes.Rounding.Unread]). No comparison of a converted value says
+	// whether the server keeps it, so every non-NULL value counts: [Refuse]
+	// refuses it while the column holds one, and a migration file checks the
+	// same.
 	Unread bool
 }
 
@@ -93,12 +96,15 @@ func Loss(dialect string, change Change) (typechange.Loss, bool) {
 // engineOf is how dialect's descriptor reads a type change, and how a type
 // change reads with no descriptor for a dialect the registry does not know
 // ([typechange.Engine.Undescribed]). A provider states rounding conditions,
-// not how its engine reads types, so its engine is read with no descriptor
-// here, as the comparison reads it.
+// not how its engine reads bare types, so its engine is read with no
+// descriptor here, as the comparison reads it, and with the readings its
+// provider states for the type names that hold other values than the types
+// Ptah reads by those names ([typechange.Engine.Readings]).
 func engineOf(dialect string) typechange.Engine {
 	described, found := platform.Lookup(dialect)
 	if !found {
-		return typechange.Engine{Undescribed: true}
+		declared, _ := roundingrules.Lookup(dialect)
+		return typechange.Engine{Undescribed: true, Readings: declared.Readings}
 	}
 	return typechange.EngineOf(described.Comparison)
 }
@@ -312,6 +318,18 @@ func spelling(typ string) (string, error) {
 	return typ, nil
 }
 
+// printedSpelling is the spelling of a type an unread record names. Only a
+// message and a migration file's comment print it, and no condition casts to
+// it, so any one line of printable text is a spelling, such as a domain named
+// with its schema, which the type grammar does not take.
+func printedSpelling(typ string) (string, error) {
+	typ = strings.TrimSpace(typ)
+	if typ == "" || strings.ContainsFunc(typ, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return "", fmt.Errorf("%w: %q", ErrNotAType, typ)
+	}
+	return typ, nil
+}
+
 // Check reports whether change is one the comparison could have recorded for
 // dialect, and an error saying why where it is not: the change names a table, a
 // column and both types, each type fits the type grammar, the dialect's
@@ -319,20 +337,24 @@ func spelling(typ string) (string, error) {
 // the declared one changes a value without an error ([typechange.Engine.Loses]),
 // of the kind of type change says. A plan file's records are read through it
 // before anything reaches a database. Removing a time zone also qualifies, with
-// Temporal set, regardless of digits.
+// Temporal set, regardless of digits. An unread conversion ([Change.Unread])
+// needs only the names, two types of one printable line each and an engine
+// that states conditions: its check counts every non-NULL value, the most a
+// check can refuse, so a record that claims one refuses no less than the
+// change needs.
 func Check(dialect string, change Change) error {
 	if strings.TrimSpace(change.Table) == "" || strings.TrimSpace(change.Column) == "" {
 		return errors.New("it names no table or column")
 	}
+	read := spelling
 	if change.Unread {
-		return fmt.Errorf("%s under %s is a conversion whose values this build cannot read", change.HeldType,
-			change.DeclaredType)
+		read = printedSpelling
 	}
-	held, err := spelling(change.HeldType)
+	held, err := read(change.HeldType)
 	if err != nil {
 		return fmt.Errorf("the held type is %w", err)
 	}
-	declared, err := spelling(change.DeclaredType)
+	declared, err := read(change.DeclaredType)
 	if err != nil {
 		return fmt.Errorf("the declared type is %w", err)
 	}
@@ -340,6 +362,9 @@ func Check(dialect string, change Change) error {
 	if !found {
 		return fmt.Errorf("dialect %q has no descriptor, and its provider states no rounding conditions, so this build "+
 			"reads no value of such a change on it", dialect)
+	}
+	if change.Unread {
+		return nil
 	}
 	if template(rules, recordedLoss(dialect, change)) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
@@ -375,39 +400,11 @@ func Names(dialect, sqlText string, change Change) bool {
 	var names []string
 	lex := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(dialect))
 	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		if name, ok := statementName(dialect, token); ok {
+		if name, ok := storedtype.TokenName(dialect, token); ok {
 			names = append(names, strings.ToLower(name))
 		}
 	}
 	return slices.Contains(names, strings.ToLower(change.Column)) && slices.Contains(names, strings.ToLower(ref.Name))
-}
-
-// statementName is the name token stands for: a word as written, or a name
-// quoted with double quotes, backquotes or brackets read back. A single-quoted
-// literal, an operator and a comment are not names, and neither is a quoted
-// name that does not close.
-func statementName(dialect string, token lexer.Token) (string, bool) {
-	value := token.Value
-	isName := token.Type == lexer.TokenIdentifier || token.Type == lexer.TokenString && strings.HasPrefix(value, `"`)
-	if !isName || value == "" {
-		return "", false
-	}
-	if name, ok := sqlident.ReadName(dialect, value); ok {
-		return name, true
-	}
-	var closing string
-	switch value[0] {
-	case '"', '`':
-		closing = value[:1]
-	case '[':
-		closing = "]"
-	default:
-		return value, true
-	}
-	if len(value) < 2 || !strings.HasSuffix(value, closing) {
-		return "", false
-	}
-	return strings.ReplaceAll(value[1:len(value)-1], closing+closing, closing), true
 }
 
 // Condition is the condition, on one row, that converting the value of
@@ -415,11 +412,15 @@ func statementName(dialect string, token lexer.Token) (string, bool) {
 // descriptor of dialect states it for what the change takes from a value
 // ([Loss]), or as the provider of the engine declares it ([roundingrules.Of]).
 // It refuses a type outside the type grammar ([ErrNotAType]), and a change no
-// condition is stated for.
+// condition is stated for. An unread conversion ([Change.Unread]) holds while
+// the value is not NULL.
 func Condition(dialect, quotedColumn string, change Change) (string, error) {
 	rules, found := roundingrules.Of(dialect)
 	if !found {
 		return "", fmt.Errorf("dialect %q states no rounding conditions", dialect)
+	}
+	if change.Unread {
+		return quotedColumn + " IS NOT NULL", nil
 	}
 	loss := recordedLoss(dialect, change)
 	condition := template(rules, loss)
@@ -470,7 +471,10 @@ func countsEveryValue(loss typechange.Loss) bool {
 // date counts every non-NULL value, on an engine that reads temporal values at
 // all. A change inside a composite is read through the round trip where rules
 // list the composite ([descriptor.Rounding.Composites]), and not at all where
-// they do not.
+// they do not. A time under a number, and a number under a time, is read with
+// the condition rules state for such a change
+// ([descriptor.Rounding.TimeAndNumber]), and through the round trip where they
+// state none.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
 	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
@@ -481,8 +485,11 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
+	case (loss.Kind == typechange.LossTimeAsNumber || loss.Kind == typechange.LossNumberAsTime) && rules.TimeAndNumber != "":
+		return rules.TimeAndNumber
 	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
-		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange:
+		loss.Kind == typechange.LossFixedPoint, loss.Kind == typechange.LossRange, loss.Kind == typechange.LossTimeAsNumber,
+		loss.Kind == typechange.LossNumberAsTime:
 		return rules.RoundTrip
 	case loss.Temporal:
 		return rules.Temporal
@@ -700,7 +707,8 @@ func hasWord(text, word string) bool {
 // a value the declared type cannot hold. It returns nil when no row would
 // change and when changes is empty. On a dialect nothing states conditions
 // for ([roundingrules.Of]) it reads no row and refuses every change
-// ([Unread]). It refuses a change
+// ([Unread]). A conversion from or to a type Ptah reads no values of
+// ([Change.Unread]) counts every value that is not NULL. It refuses a change
 // [Check] refuses with an error, before any query. request is how the caller
 // asks for the change without the scan, which the refusal names.
 func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Change, request string) error {
@@ -710,9 +718,6 @@ func Refuse(ctx context.Context, conn *dbschema.DatabaseConnection, changes []Ch
 	dialect := conn.Info().Dialect
 	if _, found := roundingrules.Of(dialect); !found {
 		return Unread(dialect, changes, request)
-	}
-	if err := unreadConversions(changes, request); err != nil {
-		return err
 	}
 	for _, change := range changes {
 		if err := Check(dialect, change); err != nil {
@@ -845,40 +850,6 @@ func Unread(dialect string, changes []Change, request string) error {
 			"an engine whose values Ptah cannot read: %s. No condition reads them, so Ptah cannot tell "+
 			"whether a row holds a value the server would round or cut without an error. %s",
 		dialect, strings.Join(described, "; "), how)}
-}
-
-// unreadConversions refuses the changes marked [Change.Unread] with a
-// [*planrefusal.RoundedValuesError] naming each, and returns nil where none is.
-// No condition reads such a conversion's values, so no row is read.
-func unreadConversions(changes []Change, request string) error {
-	var refused []planrefusal.RoundedValue
-	var described []string
-	for _, change := range changes {
-		if !change.Unread {
-			continue
-		}
-		refused = append(refused, planrefusal.RoundedValue{
-			Table: change.Table, Column: change.Column,
-			HeldType: change.HeldType, DeclaredType: change.DeclaredType, Unread: true,
-		})
-		line := fmt.Sprintf("%s from %s to %s", column(change), change.HeldType, change.DeclaredType)
-		if reason := typechange.UnreadReason(change.HeldType, change.DeclaredType); reason != "" {
-			line += " (" + reason + ")"
-		}
-		described = append(described, line)
-	}
-	if len(refused) == 0 {
-		return nil
-	}
-	how := "Nothing was changed"
-	if request != "" {
-		how += "; ask for the change with " + request
-	}
-	return &planrefusal.RoundedValuesError{Columns: refused, Err: fmt.Errorf(
-		"refusing a type change from or to a type Ptah reads no values of: %s. One of the two types holds "+
-			"numbers or times, and the other has no rule of Ptah's or is a domain whose base type neither the "+
-			"database nor the declared schema holds, so Ptah cannot tell whether a row holds a value the server "+
-			"would round or cut without an error. %s", strings.Join(described, "; "), how)}
 }
 
 // Policy is how a plan treats the changes this package reads.
@@ -1037,7 +1008,7 @@ func refusedValue(change Change, rows int64, unconvertible string) planrefusal.R
 	return planrefusal.RoundedValue{
 		Table: change.Table, Column: change.Column,
 		HeldType: change.HeldType, DeclaredType: change.DeclaredType,
-		Rows: rows, Unconvertible: unconvertible,
+		Rows: rows, Unconvertible: unconvertible, Unread: change.Unread,
 	}
 }
 
@@ -1046,14 +1017,21 @@ func refusal(dialect string, refused []planrefusal.RoundedValue, request string)
 	rounding := false
 	keep := ""
 	losses := make(map[string]bool)
+	engine := engineOf(dialect)
 	for i, value := range refused {
-		change := Change{Table: value.Table, Column: value.Column, HeldType: value.HeldType, DeclaredType: value.DeclaredType}
+		change := Change{
+			Table: value.Table, Column: value.Column, HeldType: value.HeldType, DeclaredType: value.DeclaredType, Unread: value.Unread,
+		}
 		words := WordingOf(dialect, change)
 		losses[words.Loss] = true
 		name := column(change)
+		types := value.HeldType + " to " + value.DeclaredType
+		if reason := engine.UnreadReason(value.HeldType, value.DeclaredType); value.Unread && reason != "" {
+			types += " (" + reason + ")"
+		}
 		if value.Unconvertible != "" {
-			described[i] = fmt.Sprintf("%s from %s to %s, where the server cannot convert a stored value to the new type: %s",
-				name, value.HeldType, value.DeclaredType, value.Unconvertible)
+			described[i] = fmt.Sprintf("%s from %s, where the server cannot convert a stored value to the new type: %s",
+				name, types, value.Unconvertible)
 			continue
 		}
 		rounding = true
@@ -1062,7 +1040,7 @@ func refusal(dialect string, refused []planrefusal.RoundedValue, request string)
 			noun = "row holds a value"
 		}
 		keep = cmp.Or(keep, words.Keep)
-		described[i] = fmt.Sprintf("%s from %s to %s, where %d %s %s", name, value.HeldType, value.DeclaredType, value.Rows, noun, words.Values)
+		described[i] = fmt.Sprintf("%s from %s, where %d %s %s", name, types, value.Rows, noun, words.Values)
 	}
 	how := "store values the new type keeps"
 	if rounding && request != "" {
@@ -1104,12 +1082,20 @@ type Wording struct {
 }
 
 // WordingOf is how a message names what change takes from a value on dialect
-// ([Loss]). A float under a decimal or an integer is named by its digits after
+// ([Loss]). An unread conversion ([Change.Unread]) is named by the type Ptah
+// reads no values of. A float under a decimal or an integer is named by its digits after
 // the point, which is what the declared type keeps fewer of. A change the
 // engine does not read as a loss, or one on a dialect nobody registered, is
 // named by its zone where it removes one, and by its digits after the point
 // otherwise.
 func WordingOf(dialect string, change Change) Wording {
+	if change.Unread {
+		return Wording{
+			Loss: "converts from or to a type Ptah reads no values of", Values: "that Ptah cannot tell the new type keeps",
+			Result: "converts every non-NULL value by a rule Ptah does not read", Refused: "the column holds a non-NULL value",
+			Keep: "keep the type the column holds",
+		}
+	}
 	loss, loses := Loss(dialect, change)
 	if !loses && change.DropsTimeZone() {
 		loss = typechange.Loss{Temporal: true, Kind: typechange.LossTimeZone}
@@ -1140,6 +1126,20 @@ func WordingOf(dialect string, change Change) Wording {
 			Loss: "removes the date", Values: "whose date the new type removes",
 			Result: "removes the date from every non-NULL value", Refused: "the column holds a non-NULL value",
 			Keep: "keep a type that holds the date",
+		}
+	case typechange.LossTimeAsNumber:
+		return Wording{
+			Loss:    "converts a time to a number",
+			Values:  "the number does not keep, which the server rounds or cuts without an error",
+			Result:  "converts each value to a number and rounds or cuts what the number does not keep",
+			Refused: "a row holds a value the number would not keep",
+		}
+	case typechange.LossNumberAsTime:
+		return Wording{
+			Loss:    "converts a number to a time",
+			Values:  "the time does not keep, which the server rounds or cuts without an error",
+			Result:  "reads each value as a time and rounds or cuts what the time does not keep",
+			Refused: "a row holds a value the time would not keep",
 		}
 	case typechange.LossRange:
 		return Wording{

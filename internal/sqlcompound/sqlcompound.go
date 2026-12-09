@@ -101,6 +101,32 @@ type State struct {
 	// yql is the YQL position, which shares nothing with the routine bodies
 	// above.
 	yql yqlBodies
+	// trigger follows a CREATE TRIGGER's header in a grammar whose bodies
+	// BEGIN opens, to the first word of the body.
+	trigger triggerHeader
+	// definer records a DEFINER clause after CREATE, whose account words come
+	// before the object kind; see [State.observeDefinerWord].
+	definer bool
+	// definerName records the = or the @ of a DEFINER clause, after which a
+	// word names the account's user or host, and a dot inside the host.
+	definerName bool
+	// definerHost records the @ of a DEFINER clause and the words and dots of
+	// the host after it, `db.example.com` or `127.0.0.1` written without
+	// quotes. Read as the end of the clause, the word after a dot ends the
+	// compound CREATE, and the body is cut at its first semicolon.
+	definerHost bool
+	// altering records an ALTER that starts the statement, after which only
+	// an EVENT holds a body; see [State.Word].
+	altering bool
+	// compoundStatement records a body that statement follows to its closing
+	// END: one compound statement written without BEGIN, and in the MySQL
+	// family a BEGIN block too.
+	compoundStatement bool
+	statement         statementBody
+	// routines records that the dialect writes a routine's body as one
+	// compound statement, which may be written without BEGIN.
+	routines bool
+	routine  routineHeader
 }
 
 // yqlBodies tracks the YQL constructs whose body holds statements:
@@ -184,7 +210,23 @@ func (b *yqlBodies) inside() bool {
 // forms, as the zero value does.
 func New(dialect string) State {
 	scripts := scriptsByDialect.Get(dialect)
-	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine}
+	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine, routines: compoundRoutinesByDialect.Get(dialect)}
+}
+
+// AtTriggerBody returns the state for a reader that has read the header of a
+// CREATE TRIGGER with a grammar of its own and stands at the body, in a dialect
+// whose trigger body BEGIN opens. The state then reads the body as it reads
+// one after a header: a reader and a splitter of one script end the trigger at
+// the same semicolon. Fed the header instead, the state would also have to
+// read every modifier a header may carry -- SQLite's TEMP, MySQL's DEFINER and
+// its account -- and a modifier it does not read leaves it outside any body.
+func AtTriggerBody(dialect string) State {
+	state := New(dialect)
+	state.createPrefix = createPrefixCreateObjectBeforeBody
+	state.createObject = "TRIGGER"
+	state.begun = true
+	state.trigger.stage = triggerBody
+	return state
 }
 
 // scriptsByDialect holds every dialect's Scripts. A splitter builds a state
@@ -194,9 +236,15 @@ var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) de
 	return described.Scripts
 })
 
+// compoundRoutinesByDialect reports whether a dialect writes a routine's body
+// as one compound statement, the MySQL family's grammar.
+var compoundRoutinesByDialect = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Grammar.Routines.Body == descriptor.RoutineCompoundStatement
+})
+
 // Reset returns to the start of a statement, keeping the grammar.
 func (s *State) Reset() {
-	*s = State{bodies: s.bodies, terminator: s.terminator}
+	*s = State{bodies: s.bodies, terminator: s.terminator, routines: s.routines}
 }
 
 // Word feeds one identifier-like word, in the spelling it was written.
@@ -209,12 +257,7 @@ func (s *State) Word(value string) {
 	begun := s.begun
 	s.begun = true
 	if !s.inCompoundCreate {
-		// An anonymous PL/SQL block is a statement that starts with BEGIN, or
-		// with DECLARE and a declaration section. Oracle's SQL has no
-		// statement of its own that starts with either word, and the block's
-		// statements end at semicolons until its outermost END.
-		if s.plsql() && !begun && (value == "BEGIN" || value == "DECLARE") {
-			s.openPLSQL(value == "DECLARE")
+		if !begun && s.observeStatementStart(value) {
 			return
 		}
 		s.observeCreatePrefix(value)
@@ -226,6 +269,10 @@ func (s *State) Word(value string) {
 	}
 	if s.plsqlBody {
 		s.blocks.word(value)
+		return
+	}
+	if s.compoundStatement {
+		s.statement.word(value)
 		return
 	}
 
@@ -256,6 +303,29 @@ func (s *State) Word(value string) {
 		}
 		s.pendingCaseEndKeyword = false
 	}
+}
+
+// observeStatementStart reads the first token of a statement, a word, and
+// reports whether it opened what the statement holds.
+func (s *State) observeStatementStart(value string) bool {
+	// An anonymous PL/SQL block is a statement that starts with BEGIN, or with
+	// DECLARE and a declaration section. Oracle's SQL has no statement of its
+	// own that starts with either word, and the block's statements end at
+	// semicolons until its outermost END.
+	if s.plsql() && (value == "BEGIN" || value == "DECLARE") {
+		s.openPLSQL(value == "DECLARE")
+		return true
+	}
+	// MySQL's ALTER EVENT ... DO holds a body as CREATE EVENT does. Read as no
+	// compound statement, the event is cut at the first semicolon inside its
+	// body (stokaro/ptah#7281). ALTER FUNCTION and ALTER PROCEDURE change
+	// characteristics and hold no body.
+	if s.routines && value == "ALTER" {
+		s.createPrefix = createPrefixCreate
+		s.altering = true
+		return true
+	}
+	return false
 }
 
 // transactSQLWord follows the blocks of a T-SQL routine body, which differ from
@@ -312,7 +382,55 @@ func (s *State) Symbol(value string) {
 		s.blocks.symbol(value)
 	case s.plsql() && (s.createPrefix == createPrefixCreateObject || s.createPrefix == createPrefixCreateObjectBeforeBody):
 		s.headerParens = parenDepth(s.headerParens, value)
+	case s.compoundStatement:
+		s.statement.symbol(value)
+	case s.readsRoutineHeader():
+		s.routine.symbol(value)
+	case s.readsTriggerHeader():
+		s.trigger.symbol(value)
+	case s.readsDefiner():
+		s.definerHost = value == "@" || (value == "." && s.definerHost)
+		s.definerName = value == "=" || s.definerHost
 	}
+}
+
+// Literal feeds one string literal. A routine's header reads one: the string
+// after COMMENT is part of the header, and a string in the place of a word
+// ends it. So does a DEFINER clause, whose user and host may be strings. A
+// compound body reads one as an operand, after which an END closes a CASE
+// expression ([compound.Blocks]).
+func (s *State) Literal() {
+	switch {
+	case s.compoundStatement:
+		s.statement.literal()
+	case s.readsRoutineHeader():
+		s.routine.literal()
+	case s.readsDefiner():
+		s.definerName = false
+		s.definerHost = false
+	}
+}
+
+// readsDefiner reports whether the state stands in a DEFINER clause after
+// CREATE, before the object kind.
+func (s State) readsDefiner() bool {
+	return s.definer && s.createPrefix == createPrefixCreate
+}
+
+// readsRoutineHeader reports whether the state stands in the header of a
+// CREATE FUNCTION or CREATE PROCEDURE whose body may be one compound
+// statement without BEGIN, before any body opened.
+func (s State) readsRoutineHeader() bool {
+	return !s.inCompoundCreate && s.routine.reading()
+}
+
+// readsTriggerHeader reports whether the state stands in the header of a
+// CREATE TRIGGER whose body may be one compound statement without BEGIN: a
+// grammar with no body opener of its own, before any body opened. A MySQL
+// event's header is read the same way.
+func (s State) readsTriggerHeader() bool {
+	return !s.inCompoundCreate && s.createPrefix == createPrefixCreateObjectBeforeBody &&
+		(s.createObject == "TRIGGER" || s.createObject == "EVENT") && !s.transactSQL() && !s.plsql()
 }
 
 // parenDepth is the depth of parentheses after value, read at depth.
@@ -361,6 +479,11 @@ func (s *State) observeCreatePrefix(value string) {
 		if s.plsql() && (value == "IS" || value == "AS") {
 			s.observePLSQLBeforeBody(value)
 		}
+		// So is the first word after a routine's parameter list, in CREATE
+		// PROCEDURE `p`() IF.
+		if s.routine.stage >= routineCharacteristics {
+			s.observeBeforeBody(value)
+		}
 		return
 
 	case createPrefixCreateObjectBeforeBody:
@@ -372,12 +495,24 @@ func (s *State) observeCreatePrefix(value string) {
 // object, a modifier that may stand before one, or a word that makes the
 // statement no compound CREATE.
 func (s *State) observeCreateModifier(value string) {
-	if s.isCompoundCreateObject(value) {
-		s.createPrefix = createPrefixCreateObject
-		s.createObject = value
+	if s.observeCreateObject(value) {
 		return
 	}
-	if value == "OR" || value == "ALTER" || value == "REPLACE" || value == "DEFINER" {
+	if value == "DEFINER" && !s.definer {
+		s.definer = true
+		return
+	}
+	if s.definer {
+		s.observeDefinerWord(value)
+		return
+	}
+	if value == "OR" || value == "ALTER" || value == "REPLACE" {
+		return
+	}
+	// MariaDB's CREATE AGGREGATE FUNCTION. Read as the object kind, the word
+	// ends the compound CREATE, and the function is cut at the first
+	// semicolon inside its body (stokaro/ptah#7271).
+	if s.routines && value == "AGGREGATE" {
 		return
 	}
 	// DBMS_METADATA.GET_DDL writes CREATE OR REPLACE EDITIONABLE PACKAGE
@@ -395,8 +530,58 @@ func (s *State) observeCreateModifier(value string) {
 	s.createPrefix = createPrefixNone
 }
 
+// observeCreateObject reads value as the kind of a compound object and reports
+// whether it is one. After ALTER only an EVENT is.
+func (s *State) observeCreateObject(value string) bool {
+	if !s.isCompoundCreateObject(value) || (s.altering && value != "EVENT") {
+		return false
+	}
+	s.createPrefix = createPrefixCreateObject
+	s.createObject = value
+	if s.routines && (value == "FUNCTION" || value == "PROCEDURE") {
+		s.routine = routineHeaderOf(value)
+	}
+	if value == "EVENT" {
+		s.trigger = triggerHeader{stage: eventBeforeDo}
+	}
+	return true
+}
+
+// observeDefinerWord reads a word of MySQL's DEFINER clause, before the object
+// kind. The clause is `DEFINER = account`, where the account is CURRENT_USER,
+// CURRENT_ROLE, or a user and a host, `root`@`localhost`; a scanner that feeds
+// quoted names gives each as a word, and one that does not gives neither. SQL
+// SECURITY and its DEFINER or INVOKER, and MariaDB's AGGREGATE, may follow.
+// Read as the object kind, the user's name ends the compound CREATE, and the
+// body is cut at its first semicolon (stokaro/ptah#7263). Any other word ends
+// the clause, and the statement is no compound CREATE: a VIEW holds no body,
+// and FUNCTION, EVENT, BEGIN and END are not reserved, so each may name a
+// column in the view's query.
+func (s *State) observeDefinerWord(value string) {
+	name := s.definerName
+	s.definerName = false
+	s.definerHost = s.definerHost && name
+	switch {
+	case value == "VIEW":
+		s.createPrefix = createPrefixNone
+	case name:
+	case value == "SQL", value == "SECURITY", value == "DEFINER", value == "INVOKER",
+		value == "AGGREGATE", value == "CURRENT_USER", value == "CURRENT_ROLE":
+	default:
+		s.createPrefix = createPrefixNone
+	}
+}
+
 // observeBeforeBody watches the words of a compound CREATE after its object
 // kind for the one that opens the body.
+//
+// In the MySQL family a routine's, a trigger's and an event's header says
+// where the body starts, so a BEGIN anywhere else opens nothing: a body that
+// is a plain statement may name a column begin, as `DO DELETE FROM sessions
+// WHERE begin < NOW()` does, and opened as a block it takes every statement
+// after the CREATE into it (stokaro/ptah#7280). The other grammars open the
+// body at any BEGIN after the object kind: a SQLite trigger may have no FOR
+// EACH ROW, and a WHEN clause before its BEGIN.
 func (s *State) observeBeforeBody(value string) {
 	if s.transactSQLRoutineObject() && value == "AS" {
 		s.inCompoundCreate = true
@@ -408,10 +593,40 @@ func (s *State) observeBeforeBody(value string) {
 		s.observePLSQLBeforeBody(value)
 		return
 	}
+	if s.routine.stage != routineNone {
+		s.openBody(s.routine.word(value), value)
+		return
+	}
+	if s.readsTriggerHeader() {
+		opening := s.trigger.word(value)
+		if s.routines || opening == opensStatement {
+			s.openBody(opening, value)
+			return
+		}
+	}
 	if value == "BEGIN" {
+		s.openBody(opensBlock, value)
+	}
+}
+
+// openBody opens the body a header's word opens, at that word.
+//
+// In the MySQL family a BEGIN block is followed through [statementBody], as a
+// compound statement written without BEGIN is, so the two cannot disagree
+// about which BEGIN and which END is a keyword. BEGIN and END are not reserved
+// there, and counted wherever they stand, a column begin opens a block that no
+// END closes (stokaro/ptah#7282).
+func (s *State) openBody(opening bodyOpening, value string) {
+	switch {
+	case opening == opensBlock && !s.routines:
 		s.inCompoundCreate = true
 		s.compoundDepth = 1
 		s.pendingEndKeyword = false
+	case opening != opensNothing:
+		s.inCompoundCreate = true
+		s.compoundStatement = true
+		s.statement = newStatementBody()
+		s.statement.word(value)
 	}
 }
 
@@ -648,6 +863,12 @@ func (s State) isCompoundCreateObject(value string) bool {
 		return s.transactSQL()
 	case "PACKAGE", "TYPE":
 		return s.plsql()
+	case "EVENT":
+		// MySQL's CREATE EVENT ... DO BEGIN ... END holds statements in its
+		// body. Read as no compound object, the event is cut at the first
+		// semicolon inside it (stokaro/ptah#7270). PostgreSQL's CREATE EVENT
+		// TRIGGER holds no BEGIN, and its grammar is not this one.
+		return s.routines
 	default:
 		return false
 	}
@@ -1037,9 +1258,12 @@ func (s State) plsql() bool {
 	return s.bodies == descriptor.BodiesPLSQL
 }
 
+// isEndContinuationKeyword reports whether value, read after an END, names
+// the construct the END closes rather than ending a block: END IF, END LOOP,
+// END REPEAT, END WHILE, END CASE and MariaDB's END FOR.
 func isEndContinuationKeyword(value string) bool {
 	switch value {
-	case "IF", "LOOP", "REPEAT", "WHILE", "CASE":
+	case "IF", "LOOP", "REPEAT", "WHILE", "CASE", "FOR":
 		return true
 	default:
 		return false
@@ -1054,6 +1278,36 @@ func isEndContinuationKeyword(value string) bool {
 // statement after it inside its text.
 func (s State) Unterminated() bool {
 	return s.pendingBody || s.inlineOpen || s.plsqlBody && s.inCompoundCreate
+}
+
+// InsideBody reports that the text read so far is inside a compound body no
+// END has closed: a BEGIN ... END block whose outermost END is not yet read,
+// or a PL/SQL unit [State.Unterminated] reports. An END followed by IF, CASE,
+// LOOP, WHILE or REPEAT closes no block, so a text that ends with END IF is
+// still inside its body. A reader that stops at the end of its input without
+// the semicolon after the END asks it to tell a complete body from a cut one.
+func (s State) InsideBody() bool {
+	if s.bodies == descriptor.BodiesYQL {
+		return s.yql.inside()
+	}
+	if s.Unterminated() {
+		return true
+	}
+	if !s.inCompoundCreate || s.plsqlBody {
+		return false
+	}
+	if s.compoundStatement {
+		return !s.statement.closed
+	}
+	return !s.pendingEndKeyword || s.compoundDepth > 1
+}
+
+// BodyOpened reports that the statement read so far has opened a compound
+// body: a BEGIN ... END block, a PL/SQL unit's body, or a trigger body that is
+// one compound statement. It stays true after the body's closing END, up to
+// the semicolon that ends the statement.
+func (s State) BodyOpened() bool {
+	return s.inCompoundCreate
 }
 
 // TerminatorBelongsToStatement reports that the semicolon just declined by
@@ -1090,6 +1344,13 @@ func (s *State) KeepSemicolonInsideStatement() bool {
 		}
 		s.inCompoundCreate = false
 		s.terminatorBelongsToStatement = true
+		return false
+	}
+	if s.compoundStatement {
+		if s.statement.semicolon() {
+			return true
+		}
+		s.inCompoundCreate = false
 		return false
 	}
 	if s.blocksClosed {

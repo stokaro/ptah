@@ -1040,6 +1040,8 @@ const oracleCatalogReason = "this server has no such relation, and the reader th
 func withoutOracleCatalog(undecided map[capability.Capability]string) map[capability.Capability]string {
 	undecided[capability.CatalogVectorInfo] = "ALL_TAB_COLS.VECTOR_INFO is an Oracle catalog column; " + oracleCatalogReason
 	undecided[capability.CatalogSchemaPrivileges] = "DBA_SCHEMA_PRIVS is an Oracle catalog view; " + oracleCatalogReason
+	undecided[capability.CatalogKeepSequenceGrants] = "KEEP SEQUENCE is an Oracle object privilege, read back from " +
+		"ALL_TAB_PRIVS; " + oracleCatalogReason
 	return undecided
 }
 

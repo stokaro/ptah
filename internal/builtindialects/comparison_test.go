@@ -18,6 +18,8 @@ import (
 // pins for every spelling.
 func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	mysqlFamily := descriptor.Comparison{
+		ConvertsTimeToNumber:           true,
+		ConvertsNumberToTime:           true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
 		ColumnPrimaryKeyIsTheTablesKey: true,
@@ -127,6 +129,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DeclaredSchemas:                true,
 			MapsPortableTypes:              true,
 			BitStoresBoolean:               true,
+			ConvertsNumberToTime:           true,
+			NumberTimeTypes:                "datetime smalldatetime",
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			UniqueIndexStandsAlone:         true,
 			ExpressionProbes:               "sys-catalog",
@@ -143,6 +147,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		},
 		"clickhouse": {
 			NullableTypes:               true,
+			ConvertsTimeToNumber:        true,
+			ConvertsNumberToTime:        true,
 			PrimaryKeyNullable:          true,
 			OperatorPrecedence:          "clickhouse-operators",
 			DefaultGeneratedKind:        "MATERIALIZED",

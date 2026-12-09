@@ -240,13 +240,20 @@ END`,
 			// Measured on SQL Server 2025: dbo.u (t_id int REFERENCES
 			// app.t (id)) is accepted, and sys.foreign_keys reads it back
 			// into app.t. A read of dbo alone holds the key and not app.t.
-			ForeignKeysOutside:             true,
-			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 7},
-			TemporalDefaultFunctions:       true,
-			BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 18, VariableLength: 1, FloatBits: 53, RealBits: 24},
-			DeclaredSchemas:                true,
-			MapsPortableTypes:              true,
-			BitStoresBoolean:               true,
+			ForeignKeysOutside:       true,
+			TimePrecision:            descriptor.TimePrecision{Compared: true, Default: 7},
+			TemporalDefaultFunctions: true,
+			BareTypes:                descriptor.BareTypes{Stated: true, DecimalPrecision: 18, VariableLength: 1, FloatBits: 53, RealBits: 24},
+			DeclaredSchemas:          true,
+			MapsPortableTypes:        true,
+			BitStoresBoolean:         true,
+			// Measured on 2025, ALTER COLUMN reads a number as days since 1900
+			// under datetime, storing 1.0000001 as 00:00:00.010, and under
+			// smalldatetime, which rounds to the minute. It refuses the ALTER
+			// of a number to datetime2, date or time, and of any time to a
+			// number.
+			ConvertsNumberToTime:           true,
+			NumberTimeTypes:                "datetime smalldatetime",
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			UniqueIndexStandsAlone:         true,
 			ExpressionProbes:               "sys-catalog",

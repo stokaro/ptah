@@ -771,9 +771,14 @@ ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1);
 The assertion compares the server's own `CAST` with the stored value. For a change
 to or from a float, to a date, or of an array, it reads the converted value back in
 the type the column holds, and the comment names what the change takes: fewer
-digits after the point, fewer significant digits, the time of day, the date, or a
-value outside the range of the new type. With
-`--replay`, generation scans forward conversions on the dev database the directory
+digits after the point, fewer significant digits, the time of day, the date, a
+time converted to a number, a number converted to a time, or a value outside the
+range of the new type.
+
+A conversion from or to a type Ptah reads no values of carries a check that the
+column holds no value that is not NULL.
+
+With `--replay`, generation scans forward conversions on the dev database the directory
 was replayed on, which holds only the rows the migrations insert. Each direction's
 check reads the database the file runs on.
 The migration command evaluates it before the body like any other check, so a row
@@ -809,6 +814,36 @@ conditions the provider states for the engine (`engine.rounding`, contract
 26.5), and run on its statement service. A provider that states none leaves
 Ptah nothing to read the engine's values with, so `ptah migrations generate`
 refuses such a change and names `--allow-value-rounding`.
+
+The provider can also state what its engine's type names hold
+(`engine.rounding-readings`, contract 26.6). YDB's `Float` is a 32-bit float
+and its `Datetime` keeps whole seconds, so with YDB's readings Ptah reads
+`Double` to `Float` as a change that keeps fewer significant digits and
+`Timestamp` to `Datetime` as one that drops the fraction of a second, and reads
+the rows of both. A `Datetime`, `Timestamp` or `Interval` declared as an integer
+is read as a time converted to a number, and an integer declared as one of them
+as a number converted to a time; the rows of both are read too. YDB's
+`CAST` takes no `Float`, `Double` or `Decimal` back to a time, so a change between
+a time and one of them counts every value that is not NULL.
+
+A `Datetime64`, `Timestamp64` or `Date32` declared as `Datetime`, `Timestamp` or
+`Date`, and an `Interval64` declared as `Interval`, holds values the new type
+does not: YDB reads `1950-01-01` as NULL under `Datetime`, so the rows are read
+first.
+
+A reading only says what a name holds: the check still
+converts with the engine's own type. With readings, `Int32` to `Utf8` keeps
+every value and is planned, while `Utf8` or `String` declared as a number or a
+time is text the server parses, and the check counts every value that is not
+NULL. A change between a type that holds numbers or times and a name no reading
+covers and Ptah reads no values of counts the same way.
+
+Without readings, each type name is read as Ptah spells it. Where the provider
+compares column types itself (`schema.columns`), a change one of whose types
+Ptah reads no values of is planned as the provider answered it, with no check:
+nothing tells a name the engine spells its own way from one whose values
+nobody reads, and refusing would stop every change that touches such a name.
+State readings to have such a change refused.
 
 `ptah migrations generate --allow-value-rounding` reads no rows and writes both
 directions without rounding checks. Each affected column gets a comment in place of

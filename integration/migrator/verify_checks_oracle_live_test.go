@@ -93,9 +93,12 @@ BEGIN
 END;`, autonomous, table))
 	c.Assert(err, qt.IsNil)
 
+	// Each assertion selects the routine's result, 1, which holds. A
+	// comparison in the select list would be a BOOLEAN, which Oracle 19c and
+	// 21 refuse with ORA-00923.
 	report, err := migrator.VerifyChecks(ctx, conn, []migrator.Check{
-		{Name: "an ordinary writing routine", Assert: fmt.Sprintf("SELECT %s() = 1 FROM dual", plain)},
-		{Name: "a routine with a transaction of its own", Assert: fmt.Sprintf("SELECT %s() = 1 FROM dual", autonomous)},
+		{Name: "an ordinary writing routine", Assert: fmt.Sprintf("SELECT %s() FROM dual", plain)},
+		{Name: "a routine with a transaction of its own", Assert: fmt.Sprintf("SELECT %s() FROM dual", autonomous)},
 	})
 
 	c.Assert(err, qt.IsNil)

@@ -23,6 +23,9 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+# shellcheck source=scripts/lib/bounded-run.sh
+source "$repo_root/scripts/lib/bounded-run.sh"
+
 # PTAH_INSTALL_SCRIPT lets check-install-script-selftest.sh aim this gate at a
 # deliberately broken copy of the installer and require it to go red.
 script="${PTAH_INSTALL_SCRIPT:-$repo_root/docs/site/public/install.sh}"
@@ -48,6 +51,22 @@ if [ ! -f "$script" ]; then
 	echo "check-install-script: no installer at $script" >&2
 	exit 1
 fi
+
+# One installer run against the fixture server takes a second or two, and the
+# live run downloads a real release. A run still going after the limit is
+# hung: the case that started it fails with its name, rather than the job
+# timing out around it and reporting only that it was cancelled.
+installer_limit="${PTAH_INSTALL_TEST_LIMIT:-}"
+if [ -z "$installer_limit" ]; then
+	installer_limit=60
+	[ "$live" = true ] && installer_limit=300
+fi
+case "$installer_limit" in
+'' | *[!0-9]* | 0)
+	echo "check-install-script: PTAH_INSTALL_TEST_LIMIT must be a positive number of seconds, got \"$installer_limit\"" >&2
+	exit 2
+	;;
+esac
 
 for tool in python3 tar curl; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
@@ -403,12 +422,22 @@ status=0
 shell_argv=()
 invoke() {
 	status=0
-	env -u PTAH_INSTALL_VERSION -u PTAH_INSTALL_DIR -u PTAH_INSTALL_BINARIES \
+	bounded_run "$installer_limit" env -u PTAH_INSTALL_VERSION -u PTAH_INSTALL_DIR -u PTAH_INSTALL_BINARIES \
 		-u PTAH_INSTALL_NO_MODIFY_PATH -u PTAH_INSTALL_VERIFY_SIGNATURE \
 		-u PTAH_INSTALL_DRY_RUN -u PTAH_INSTALL_QUIET -u PTAH_INSTALL_BASE_URL \
 		-u GITHUB_PATH -u XDG_BIN_HOME \
 		HOME="$work/home" TMPDIR="$work/tmp" \
 		"$@" >"$out" 2>"$err" || status=$?
+	report_hang
+}
+
+# report_hang names the case whose installer run reached the limit. The case
+# then fails on the status, 124, which no installer exit code uses.
+report_hang() {
+	if [ "$status" -eq 124 ]; then
+		printf 'check-install-script: %s: the installer did not finish within %s seconds and was stopped\n' \
+			"$current" "$installer_limit" >&2
+	fi
 }
 
 fresh_bindir() {
@@ -469,7 +498,8 @@ invoke_deferred() {
 release_deferred() {
 	: >"$work/go"
 	status=0
-	wait "$deferred_job" || status=$?
+	bounded_wait "$installer_limit" "$deferred_job" || status=$?
+	report_hang
 }
 
 expect_status() {

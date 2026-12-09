@@ -3,6 +3,7 @@
 package safety_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,8 @@ type temporalEngine struct {
 	engine dbtarget.Engine
 	read   string
 	table  string
+	// drop removes table t where it exists. Empty means DROP TABLE IF EXISTS t.
+	drop string
 }
 
 var (
@@ -141,7 +144,7 @@ func applySchema(c *qt.C, address, schema string) {
 // builtColumn replaces table t with one whose column c is of the type, holding one row.
 func builtColumn(c *qt.C, conn *dbschema.DatabaseConnection, engine temporalEngine, columnType, value string) {
 	c.Helper()
-	_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
+	_, err := conn.ExecContext(c.Context(), cmp.Or(engine.drop, "DROP TABLE IF EXISTS t"))
 	c.Assert(err, qt.IsNil)
 	_, err = conn.ExecContext(c.Context(), fmt.Sprintf(engine.table, columnType))
 	c.Assert(err, qt.IsNil)
@@ -166,6 +169,11 @@ type temporalRow struct {
 }
 
 const narrowsReasonPrefix = "column type narrows from "
+
+// checkDestructiveRefusal opens the refusal of migrations plan and migrations
+// generate under --check-destructive, up to the first destructive statement.
+const checkDestructiveRefusal = "the generated migration holds destructive statements, and --check-destructive " +
+	"refuses them; rerun with --allow-destructive after review: "
 
 // TestSchemaPlanE2E_TheRatingAnswersToWhatTheServerKeeps runs each engine's rows through
 // `schema plan` and `schema apply`. The values under wantAfter are the server's: it was
@@ -421,7 +429,8 @@ func TestRatingE2E_ANarrowingReachesEveryReader(t *testing.T) {
 			c.Assert(narrowReport.Stdout, qt.Contains, narrowsReasonPrefix)
 			refused := ptah(planFlags(narrow, "--check-destructive")...)
 			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-			c.Assert(refused.Stderr, qt.Contains, "destructive migration statements require --allow-destructive")
+			c.Assert(refused.Stderr, qt.Contains, checkDestructiveRefusal)
+			c.Assert(refused.Stderr, qt.Contains, "("+narrowsReasonPrefix)
 			c.Assert(ptah(planFlags(narrow, "--check-destructive", "--allow-destructive")...).ExitCode, qt.Equals, 0)
 			widenReport := ptah(planFlags(widen, "--report", "json", "--check-destructive")...)
 			c.Assert(widenReport.ExitCode, qt.Equals, 0, qt.Commentf("%s", widenReport.Stderr))

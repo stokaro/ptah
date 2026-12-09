@@ -130,6 +130,12 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 // in ALL_TAB_PRIVS for every account. It is a grant on the USER object, which
 // no declaration can name. A grant on a package reads TYPE=PACKAGE, measured
 // on 21.3 and 23.26.3, and is read; see [Reader.readGrants].
+//
+// A KEEP SEQUENCE grant is not in the view before Oracle 23: the view names a
+// privilege by joining TABLE_PRIVILEGE_MAP, which has no row for it on 21.3
+// and 19.3, although the server records the grant. The planner refuses a
+// declared one on those lines ([capability.CatalogKeepSequenceGrants]), and a
+// revoke is never planned for a grant the read does not see.
 const grantQuery = `
 SELECT p.grantee, p.privilege, p.table_name, p.grantable, p.type, p.grantor
 FROM all_tab_privs p

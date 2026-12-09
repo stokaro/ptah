@@ -340,7 +340,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			continue
 		}
 
-		if p.atDumpRestriction() {
+		if p.atDumpRestriction() || p.atPLSQLUnitTerminator(statements.Statements) {
 			p.skipLine()
 			continue
 		}
@@ -1826,43 +1826,25 @@ func (p *Parser) collectFunctionBeginBody() (string, bool, error) {
 		p.advance()
 	}
 
-	blockDepth := 1
-	caseDepth := 0
-	pendingEndTrailer := false
+	blocks := compound.NewBlocks()
+	blocks.Word("BEGIN")
+	if atomic {
+		blocks.Word("ATOMIC")
+	}
 	for !p.isAtEnd() {
 		if err := p.checkTimeout(); err != nil {
 			return "", false, err
 		}
 
-		if p.current.Type == lexer.TokenIdentifier {
-			p.trackCurrentRoutineCompoundKeyword(&blockDepth, &caseDepth, &pendingEndTrailer)
-
-			body.WriteString(p.current.Value)
-			p.advance()
-
-			if blockDepth == 0 {
-				return strings.TrimSpace(body.String()), atomic, nil
-			}
-			continue
-		}
-
-		if p.current.Type == lexer.TokenSemicolon {
-			pendingEndTrailer = false
-		}
+		blocks.Token(p.current)
 		body.WriteString(p.current.Value)
 		p.advance()
+		if blocks.Depth() == 0 {
+			return strings.TrimSpace(body.String()), atomic, nil
+		}
 	}
 
 	return "", false, ptaherr.At(p.current.Start, fmt.Errorf("unterminated SQL function body"))
-}
-
-func (p *Parser) trackCurrentRoutineCompoundKeyword(blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	keyword := strings.ToUpper(p.current.Value)
-	if keyword == "IF" && compound.ScalarIF(p.input[p.current.End:], lexerOptions(p.dialect)) {
-		// MySQL scalar IF(...) calls are not compound IF ... END IF blocks.
-		return
-	}
-	compound.TrackKeyword(keyword, blockDepth, caseDepth, pendingEndTrailer)
 }
 
 func (p *Parser) rawStatement(start int) string {
@@ -1990,6 +1972,9 @@ func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 
 	if p.readsTransactSQLTriggers() {
 		return p.parseTransactSQLTrigger()
+	}
+	if p.readsPLSQLTriggers() {
+		return p.parsePLSQLTrigger(statementStart)
 	}
 
 	guarded, err := p.parseCreateTriggerIfNotExists()
@@ -2308,7 +2293,7 @@ func (p *Parser) parseUpdateTriggerEvent() (string, error) {
 //
 // It reads the clause on a PostgreSQL-family read only. Oracle spells a
 // different clause the same way -- REFERENCING OLD AS o, row aliases rather
-// than tables -- and that one stays in the text the body reader keeps.
+// than tables -- which [Parser.parsePLSQLTrigger] reads.
 func (p *Parser) parseOptionalTriggerReferencing() (oldTable, newTable string, err error) {
 	if !p.current.MatchIdentifierValue("REFERENCING") || !p.readsPostgresTriggerClauses() {
 		return "", "", nil
@@ -2348,9 +2333,10 @@ func (p *Parser) parseOptionalTriggerReferencing() (oldTable, newTable string, e
 }
 
 // parseOptionalTriggerWhen reads a WHEN clause and returns its condition
-// without the parentheses, on a PostgreSQL-family read. SQLite and Oracle
-// write a WHEN of their own, SQLite's without parentheses, and it stays in the
-// text the body reader keeps, as it does on a read that names no dialect.
+// without the parentheses, on a PostgreSQL-family read. SQLite writes a WHEN
+// of its own, without parentheses, and it stays in the text the body reader
+// keeps, as it does on a read that names no dialect. Oracle's is read by
+// [Parser.parsePLSQLTrigger].
 func (p *Parser) parseOptionalTriggerWhen() (string, error) {
 	if !p.current.MatchIdentifierValue("WHEN") || !p.readsPostgresTriggerClauses() {
 		return "", nil
@@ -2412,72 +2398,6 @@ func (p *Parser) parseOptionalTriggerOrder(trigger *ast.CreateTriggerNode) error
 	}
 	trigger.SetPrecedes(other)
 	return nil
-}
-
-// collectTriggerBody reads a trigger's body: a BEGIN ... END block, or, on
-// MySQL and MariaDB and in a document read with no dialect, one statement.
-//
-// MySQL's grammar is `FOR EACH ROW [trigger_order] trigger_body`, where the
-// body is any single statement and a compound BEGIN ... END is one form of it.
-// Measured on MySQL 8.4.11 and MariaDB 11.8.9, `CREATE TRIGGER tr BEFORE
-// INSERT ON a FOR EACH ROW SET NEW.n = NEW.id;` runs, and Atlas CE v1.3.0
-// reports the file synced with the database it builds, where the reader
-// refused it for want of BEGIN (stokaro/ptah#3915). SQLite's body is always a
-// BEGIN ... END block.
-func (p *Parser) collectTriggerBody() (string, error) {
-	p.skipWhitespace()
-	if !p.current.MatchIdentifierValue("BEGIN") && (p.dialect == "" || p.target.grammar.Routines.TriggerStatementBody) {
-		body := p.collectStatementBody()
-		if body == "" {
-			return "", ptaherr.At(p.current.Start, fmt.Errorf("expected trigger body"))
-		}
-		return body, nil
-	}
-	var body strings.Builder
-	blockDepth := 0
-	caseDepth := 0
-	seenBegin := false
-
-	for !p.isAtEnd() {
-		if err := p.checkTimeout(); err != nil {
-			return "", err
-		}
-
-		if p.current.Type == lexer.TokenIdentifier {
-			keyword := strings.ToUpper(p.current.Value)
-			switch keyword {
-			case "BEGIN":
-				seenBegin = true
-				blockDepth++
-			case "CASE":
-				if seenBegin {
-					caseDepth++
-				}
-			case "END":
-				if caseDepth > 0 {
-					caseDepth--
-				} else if seenBegin {
-					blockDepth--
-				}
-			}
-
-			body.WriteString(p.current.Value)
-			p.advance()
-
-			if seenBegin && blockDepth == 0 {
-				return strings.TrimSpace(body.String()), nil
-			}
-			continue
-		}
-
-		body.WriteString(p.current.Value)
-		p.advance()
-	}
-
-	if !seenBegin {
-		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected trigger body BEGIN"))
-	}
-	return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated trigger body"))
 }
 
 func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
@@ -7609,6 +7529,11 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 		return p.parseAlterSequence()
 	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION":
 		return p.parseAlterOwnerTo(target)
+	case "TRIGGER":
+		if p.readsPLSQLTriggers() {
+			return p.parsePLSQLAlterTrigger()
+		}
+		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	default:
 		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	}

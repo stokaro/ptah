@@ -534,7 +534,9 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(destructivePlanOutput, qt.Contains, `"destructive": true`)
-	c.Assert(destructivePlanOutput, qt.Contains, "destructive migration statements require --allow-destructive")
+	c.Assert(destructivePlanOutput, qt.Contains, "the generated migration holds destructive statements, and "+
+		"--check-destructive refuses them; rerun with --allow-destructive after review: ")
+	c.Assert(destructivePlanOutput, qt.Contains, "(DROP TABLE removes the table and all rows)")
 	destructivePlans, err := client.Referrers(
 		ctx,
 		destructiveDigestReference,

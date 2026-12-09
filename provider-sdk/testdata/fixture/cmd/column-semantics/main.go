@@ -39,6 +39,17 @@ func main() {
 	if os.Getenv("FIXTURE_COLUMN_COLLATIONS") != "off" {
 		features = append(features, provider.ColumnCollationsFeature)
 	}
+	// FIXTURE_ROUNDING=stated states rounding conditions for the engine, and
+	// FIXTURE_ROUNDING=read states them with readings of type names as YDB
+	// spells them, so a test can show how the host reads a type change this
+	// provider answers.
+	if rounding, stated := roundings[os.Getenv("FIXTURE_ROUNDING")]; stated {
+		features = append(features, provider.RoundingFeature)
+		if len(rounding.GetReadings()) > 0 {
+			features = append(features, provider.RoundingReadingsFeature)
+		}
+		description.Engines[0].Rounding = rounding
+	}
 	description.Features = append(description.Features, features...)
 	engine := description.Engines[0]
 	engine.Aliases = append(engine.Aliases, "fixture-columns")
@@ -55,6 +66,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// roundings are the rounding conditions each FIXTURE_ROUNDING value states.
+var roundings = map[string]*protocol.EngineRounding{
+	"stated": {RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})"},
+	"read": {
+		RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+		Readings:  map[string]string{"float": "float4", "double": "float8", "utf8": "text"},
+	},
 }
 
 type columns struct {

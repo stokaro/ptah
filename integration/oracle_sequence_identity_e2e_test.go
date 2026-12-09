@@ -233,8 +233,8 @@ func TestOracleIdentityChangeE2E(t *testing.T) {
 			"GA NUMBER(10) N", "GB NUMBER(10) Y", "GC NUMBER(10) N", "GK NUMBER(10) N", "GN NUMBER(19) N",
 			"GO NUMBER(10) N", "GP NUMBER(10) N", "GQ NUMBER(10) N", "GS NUMBER(10) N", "GW NUMBER(10) N",
 		})
-	c.Assert(accountNames(c, ctx, conn,
-		"SELECT table_name || ' ' || NVL(TRIM(data_default_vc), '-') FROM user_tab_columns WHERE column_name = 'ID' AND identity_column = 'NO' ORDER BY 1"),
+	c.Assert(accountDefaults(c, ctx, conn,
+		"SELECT table_name, data_default FROM user_tab_columns WHERE column_name = 'ID' AND identity_column = 'NO' ORDER BY table_name"),
 		qt.DeepEquals, []string{"GB -", "GC -", "GK -", "GN 7", "GP -", "GQ -"})
 	c.Assert(accountNames(c, ctx, conn,
 		"SELECT c.table_name || ' ' || LISTAGG(k.column_name, ',') WITHIN GROUP (ORDER BY k.position) FROM user_constraints c "+

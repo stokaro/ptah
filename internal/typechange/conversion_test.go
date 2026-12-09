@@ -29,6 +29,8 @@ func TestEngineConversion_HappyPath(t *testing.T) {
 			"Tuple(Decimal(8, 1), String)", typechange.LossFraction},
 		{"a ClickHouse tuple without names under a named one", clickHouseEngine, "Tuple(Decimal(8, 3), String)",
 			"Tuple(a Decimal(8, 1), b String)", typechange.LossFraction},
+		{"an integer under a bit that holds a boolean", sqlServerEngine, "int", "bit", typechange.LossRange},
+		{"a decimal under MySQL's TINYINT(1)", mysqlEngine, "decimal(8,2)", "TINYINT(1)", typechange.LossFraction},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -181,7 +183,7 @@ func TestUnreadReason_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, test.want)
+			c.Assert(typechange.Engine{}.UnreadReason(test.held, test.declared), qt.Equals, test.want)
 		})
 	}
 }
@@ -200,7 +202,7 @@ func TestUnreadReason_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(typechange.UnreadReason(test.held, test.declared), qt.Equals, "")
+			c.Assert(typechange.Engine{}.UnreadReason(test.held, test.declared), qt.Equals, "")
 		})
 	}
 }

@@ -108,8 +108,8 @@ func check(rules descriptor.Rounding) error {
 	if !slices.ContainsFunc(conditions, func(condition string) bool { return condition != "" }) {
 		return fmt.Errorf("%w: they state no condition", ErrInvalid)
 	}
-	texts := slices.Concat(conditions, rules.Wrappers, rules.Composites, rules.BuiltIns, rules.CatalogNames)
-	for _, spellings := range []map[string]string{rules.CastTypes, rules.Domains, rules.Synonyms} {
+	texts := slices.Concat(conditions, []string{rules.TimeAndNumber}, rules.Wrappers, rules.Composites, rules.BuiltIns, rules.CatalogNames)
+	for _, spellings := range []map[string]string{rules.CastTypes, rules.Domains, rules.Synonyms, rules.Readings} {
 		for _, name := range slices.Sorted(maps.Keys(spellings)) {
 			texts = append(texts, name, spellings[name])
 		}
@@ -127,8 +127,9 @@ func check(rules descriptor.Rounding) error {
 
 // equal reports whether two sets of conditions state the same thing.
 func equal(a, b descriptor.Rounding) bool {
-	return a.Decimal == b.Decimal && a.Temporal == b.Temporal && a.RoundTrip == b.RoundTrip && a.Arrays == b.Arrays &&
+	return a.Decimal == b.Decimal && a.Temporal == b.Temporal && a.RoundTrip == b.RoundTrip && a.TimeAndNumber == b.TimeAndNumber &&
+		a.Arrays == b.Arrays &&
 		maps.Equal(a.CastTypes, b.CastTypes) && maps.Equal(a.Domains, b.Domains) && maps.Equal(a.Synonyms, b.Synonyms) &&
-		slices.Equal(a.Wrappers, b.Wrappers) && slices.Equal(a.Composites, b.Composites) &&
+		maps.Equal(a.Readings, b.Readings) && slices.Equal(a.Wrappers, b.Wrappers) && slices.Equal(a.Composites, b.Composites) &&
 		slices.Equal(a.BuiltIns, b.BuiltIns) && slices.Equal(a.CatalogNames, b.CatalogNames)
 }

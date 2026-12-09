@@ -20,6 +20,19 @@ type Engine struct {
 	// stores every number other than 0 under it as 1
 	// ([descriptor.Comparison.BitStoresBoolean]).
 	BitStoresBoolean bool
+	// ConvertsTimeToNumber reports an engine whose ALTER converts a temporal or
+	// interval column to a number in place
+	// ([descriptor.Comparison.ConvertsTimeToNumber]). An engine no descriptor
+	// describes is read by the kind of number instead ([Engine.Undescribed]).
+	ConvertsTimeToNumber bool
+	// ConvertsNumberToTime reports an engine whose ALTER converts a number
+	// column to a temporal type in place, to the types NumberTimeTypes names
+	// or to any where it names none
+	// ([descriptor.Comparison.ConvertsNumberToTime]).
+	ConvertsNumberToTime bool
+	// NumberTimeTypes are the temporal type names a number converts to
+	// ([descriptor.Comparison.NumberTimeTypes]).
+	NumberTimeTypes []string
 	// Undescribed reports an engine no dialect descriptor describes, such as an
 	// executable provider's. Nothing states what its bare types hold, so a bare
 	// decimal a column holds is read as one that may hold any fraction, and a
@@ -27,28 +40,83 @@ type Engine struct {
 	// value is a described engine that states nothing about bare types, as
 	// ClickHouse's descriptor states nothing, where such a decimal is not read.
 	Undescribed bool
+	// Readings maps a type name of an engine no descriptor describes, in lower
+	// case, to the spelling of a type this package reads that holds the same
+	// values ([descriptor.Rounding.Readings]): YDB's Float is a 32-bit float,
+	// so it reads float4. Every method reads a type whose name has a reading
+	// as the reading; see [Engine.Reading]. Nil reads every type as it is
+	// spelled.
+	Readings map[string]string
 }
 
 // EngineOf is the engine a dialect descriptor's comparison states: the digits of a
-// temporal type that declares none, what every other bare type holds, and whether a
-// bare BIT holds a boolean. The comparison and a plan file's rounding records read a
-// transition through it, so the two cannot answer one transition differently.
+// temporal type that declares none, what every other bare type holds, whether a
+// bare BIT holds a boolean, and whether an ALTER converts a time to a number
+// or a number to a time. The comparison and a plan file's rounding records
+// read a transition through it, so the two cannot answer one transition
+// differently.
 func EngineOf(comparison descriptor.Comparison) Engine {
 	return Engine{
 		TimeDigits: comparison.TimePrecision.Default, Bare: comparison.BareTypes,
-		BitStoresBoolean: comparison.BitStoresBoolean,
+		BitStoresBoolean: comparison.BitStoresBoolean, ConvertsTimeToNumber: comparison.ConvertsTimeToNumber,
+		ConvertsNumberToTime: comparison.ConvertsNumberToTime, NumberTimeTypes: strings.Fields(comparison.NumberTimeTypes),
 	}
+}
+
+// Reading is typ as this package reads it on the engine ([Engine.Readings]):
+// its name, in lower case, replaced by the name's reading. The name is every
+// word of the type outside its parentheses and up to its brackets, so
+// `timestamp(3) with time zone` is named `timestamp with time zone`, as
+// `timestamp with time zone` is. The parentheses and the brackets are kept, so
+// `Float[]` reads `float4[]`, except a parenthesized list where the reading
+// writes one of its own, since the reading then states the whole type. The
+// type inside a ClickHouse Nullable, LowCardinality or Array is read the same
+// way. A type whose name has no reading, and every type on an engine that
+// states none, is returned as it is.
+func (e Engine) Reading(typ string) string {
+	if len(e.Readings) == 0 {
+		return typ
+	}
+	trimmed := strings.TrimSpace(typ)
+	for _, wrapper := range []string{"nullable(", "lowcardinality(", "array("} {
+		if hasWrapper(trimmed, wrapper) {
+			return trimmed[:len(wrapper)] + e.Reading(trimmed[len(wrapper):len(trimmed)-1]) + ")"
+		}
+	}
+	end := strings.IndexAny(trimmed, "([")
+	if end < 0 {
+		end = len(trimmed)
+	}
+	name, rest := trimmed[:end], trimmed[end:]
+	arguments := ""
+	if strings.HasPrefix(rest, "(") {
+		if closing := strings.Index(rest, ")"); closing >= 0 {
+			arguments, rest = rest[:closing+1], rest[closing+1:]
+		}
+	}
+	words, brackets := rest, ""
+	if open := strings.Index(rest, "["); open >= 0 {
+		words, brackets = rest[:open], rest[open:]
+	}
+	reading, found := e.Readings[strings.Join(strings.Fields(strings.ToLower(name+" "+words)), " ")]
+	if !found {
+		return typ
+	}
+	if strings.Contains(reading, "(") {
+		arguments = ""
+	}
+	return reading + arguments + brackets
 }
 
 // Narrows is [IsNarrowing], as the engine reads a type that declares no size. It also
 // answers a transition that declares a size on one side only, which [IsNarrowing] cannot.
 func (e Engine) Narrows(oldType, newType string) bool {
-	return narrows(oldType, newType, &e)
+	return narrows(e.Reading(oldType), e.Reading(newType), &e)
 }
 
 // Widens is [IsWidening], as the engine reads a type that declares no size.
 func (e Engine) Widens(oldType, newType string) bool {
-	return widens(oldType, newType, &e)
+	return widens(e.Reading(oldType), e.Reading(newType), &e)
 }
 
 // Same reports that two spellings name one type, where a size one of them leaves out is
@@ -59,8 +127,8 @@ func (e Engine) Same(left, right string) bool {
 	if !e.Bare.Stated {
 		return false
 	}
-	leftSize, leftOK := e.resolvedSize(left)
-	rightSize, rightOK := e.resolvedSize(right)
+	leftSize, leftOK := e.resolvedSize(e.Reading(left))
+	rightSize, rightOK := e.resolvedSize(e.Reading(right))
 	return leftOK && rightOK && leftSize == rightSize
 }
 

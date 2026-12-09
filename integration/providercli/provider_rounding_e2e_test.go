@@ -14,11 +14,14 @@ import (
 	// own, so what it reads back does not depend on the provider under test.
 	_ "modernc.org/sqlite"
 
+	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
+	"ptah.run/engine"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/testutils"
+	"ptah.run/migration/schemadiff"
 )
 
 // roundedAmount is the column type change the tests plan: prices.amount held
@@ -254,4 +257,107 @@ func TestProviderRoundingRefusedCondition_FailurePath(t *testing.T) {
 	c.Assert(err, qt.Not(qt.ErrorAs), &refused)
 	c.Assert(err, qt.ErrorMatches, `read the values of column "amount" of table "prices": .*no such function: fixture_absent.*`)
 	c.Assert(read, qt.IsNil)
+}
+
+// TestProviderRoundingReadings_HappyPath compares a column on the engine of a
+// provider that states readings of its type names, as YDB's does, and reads
+// the rows of what the comparison records. Read as a 32-bit float, FLOAT under
+// a DOUBLE column keeps fewer significant digits: the comparison records the
+// change, the scan reads the row and finds a value the change keeps, and the
+// check a migration file carries converts with the engine's own types. Read as
+// text, UTF8 under an INTEGER column keeps every value: nothing is recorded.
+func TestProviderRoundingReadings_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, held, declared string
+		value                float64
+		want                 []roundingscan.Change
+		check                string
+	}{
+		{name: "a change the readings show rounds", held: "DOUBLE", declared: "FLOAT", value: 2.5,
+			want: []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "DOUBLE", DeclaredType: "FLOAT"}},
+			check: `-- +ptah check kind=rounded-values name="prices.amount" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" ` +
+				`WHERE ""amount"" <> CAST(CAST(""amount"" AS FLOAT) AS DOUBLE)) THEN 0 ELSE 1 END"`},
+		{name: "a change the readings show keeps every value", held: "INTEGER", declared: "UTF8", value: 7},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := roundingFixtureOf(c, "read", test.held, test.declared, test.value)
+			connection, runtime := readingConnection(c, f)
+			current, err := connection.Reader().ReadSchema()
+			c.Assert(err, qt.IsNil)
+			desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "prices", StructName: "Price", PrimaryKey: []string{"id"}}},
+				Fields: []schemamodel.Field{
+					{Name: "id", StructName: "Price", Type: "INTEGER", Primary: true},
+					{Name: "amount", StructName: "Price", Type: test.declared, Nullable: true},
+				}}
+			dialect := connection.Info().Dialect
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, dialect, runtime)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["type"], qt.Equals, test.held+" -> "+test.declared)
+			changes := roundingscan.Changes(diff, dialect)
+			c.Assert(changes, qt.DeepEquals, test.want)
+			read, err := roundingscan.Policy{Request: "--allow-value-rounding"}.Review(c.Context(), connection, changes)
+			c.Assert(err, qt.IsNil)
+			c.Assert(read, qt.DeepEquals, test.want)
+			block, err := roundingcheck.Checked(dialect, changes)
+			c.Assert(err, qt.IsNil)
+			c.Assert(block, qt.Contains, test.check)
+			c.Assert(storedAmount(c, f), qt.Equals, test.value)
+		})
+	}
+}
+
+// readingConnection starts the rounding fixture with its readings stated and
+// connects to the fixture's database through it, returning the connection and
+// the runtime a comparison reads the provider's engine with.
+func readingConnection(c *qt.C, f providerCLI) (*dbschema.DatabaseConnection, *engine.Runtime) {
+	c.Helper()
+	host, runtime := yamlProviderEnvironment(c, "rounding", []string{"FIXTURE_ROUNDING=read"})
+	ctx, err := dbschema.WithNativeConnections(c.Context(), host.Connections())
+	c.Assert(err, qt.IsNil)
+	connection, err := dbschema.ConnectToDatabase(ctx, f.address)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(connection.Close(), qt.IsNil) })
+	return connection, runtime
+}
+
+// TestProviderRoundingReadings_FailurePath runs migrations generate for a
+// change the host cannot read. On the engine of a provider that states its
+// conditions without readings, FLOAT and UTF8 are names Ptah reads no values
+// of, so a change to either counts every value the column holds and is
+// refused over one; with the readings, a name they leave out is counted the
+// same way. No file is written, and the value stays as it was.
+func TestProviderRoundingReadings_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, rounding, held, declared string
+		value                          float64
+		want                           string
+	}{
+		{name: "a double under a float, without readings", rounding: "stated", held: "DOUBLE", declared: "FLOAT", value: 2.5,
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from DOUBLE to FLOAT, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
+		{name: "an integer under text, without readings", rounding: "stated", held: "INTEGER", declared: "UTF8", value: 7,
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from INTEGER to UTF8, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
+		{name: "an integer under a name the readings leave out", rounding: "read", held: "INTEGER", declared: "JSON", value: 7,
+			want: `refusing a type change that converts from or to a type Ptah reads no values of while the table holds values it would change: column "amount" of table "prices" from INTEGER to JSON, where 1 row holds a value that Ptah cannot tell the new type keeps.`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := roundingFixtureOf(c, test.rounding, test.held, test.declared, test.value)
+
+			_, diagnostics, code, dir := f.generateMigration(c)
+
+			c.Assert(code, qt.Not(qt.Equals), 0)
+			c.Assert(diagnostics, qt.Contains, test.want)
+			files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Join(files, "\n"), qt.Equals, "")
+			c.Assert(storedAmount(c, f), qt.Equals, test.value)
+		})
+	}
 }

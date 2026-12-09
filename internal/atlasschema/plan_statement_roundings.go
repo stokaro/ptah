@@ -47,7 +47,7 @@ func planRecords(changes []roundingscan.Change) []PlanRounding {
 	for _, change := range changes {
 		recorded = append(recorded, PlanRounding{
 			Table: change.Table, Column: change.Column, HeldType: change.HeldType,
-			DeclaredType: change.DeclaredType, Temporal: change.Temporal,
+			DeclaredType: change.DeclaredType, Temporal: change.Temporal, Unread: change.Unread,
 		})
 	}
 	return recorded

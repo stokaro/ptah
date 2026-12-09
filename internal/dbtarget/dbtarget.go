@@ -64,9 +64,11 @@ const (
 	SQLServer
 	CockroachDB
 	YugabyteDB
-	// Oracle is a live Oracle 23 server, which gvenzl/oracle-free:slim
-	// provides (stokaro/ptah#1875). The suite assumes 23: on 21 a share of
-	// its tests fail (stokaro/ptah#6600).
+	// Oracle is a live Oracle server on a line Ptah declares, reached with an
+	// ordinary schema owner. The shards of the integration contour point it at
+	// Oracle 23 (stokaro/ptah#1875), and the Oracle 19c leg points it at 19c
+	// (stokaro/ptah#6609), so a test asking for it runs on both. A test that
+	// needs a construct 19c lacks asks for Oracle23 instead.
 	Oracle
 	// OracleDev is a second account on such a server, used as a DEV database
 	// and never as the target.
@@ -251,6 +253,19 @@ const (
 	// Stock MySQL 8.4 leaves the setting off, so a test pointed at
 	// MySQLAdmin there measures nothing.
 	MySQLGTIDServer
+	// Oracle23 is an Oracle 23 server reached with the ordinary schema owner,
+	// the account Oracle names.
+	//
+	// It is an engine of its own because the line is what it is for. A test
+	// asking for it needs a construct Oracle 19c lacks, such as CREATE DOMAIN,
+	// the VECTOR type or the BOOLEAN type, so the Oracle 19c leg of the
+	// contour, which offers only the Oracle engines above, does not select it
+	// and the shards run it against 23.
+	Oracle23
+	// OracleAdmin23 is the administrative account on an Oracle 23 server, for
+	// the same reason as Oracle23: a test asking for it needs a privilege or a
+	// feature Oracle 19c lacks, such as CREATE MLE.
+	OracleAdmin23
 )
 
 // source is where one engine's address comes from.
@@ -354,6 +369,14 @@ var sources = map[Engine]source{
 	},
 	OracleAdmin: {
 		canonical: "ORACLE_ADMIN_TEST_URL",
+		scheme:    []string{"oracle"},
+	},
+	Oracle23: {
+		canonical: "ORACLE_23_TEST_URL",
+		scheme:    []string{"oracle"},
+	},
+	OracleAdmin23: {
+		canonical: "ORACLE_ADMIN_23_TEST_URL",
 		scheme:    []string{"oracle"},
 	},
 	MySQLSocket: {
@@ -562,6 +585,8 @@ var engineNames = map[Engine]string{
 
 	MySQLPartialRevokesServer: "MySQL server started with partial_revokes on",
 	MySQLGTIDServer:           "MySQL server that enforces GTID consistency",
+	Oracle23:                  "Oracle 23 server",
+	OracleAdmin23:             "Oracle 23 with an administrative account",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -714,7 +739,7 @@ func Engines() []Engine {
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
-		MySQLPartialRevokesServer, MySQLGTIDServer,
+		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23,
 	}
 }
 

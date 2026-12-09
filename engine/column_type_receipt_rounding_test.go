@@ -8,10 +8,12 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/engine"
+	"ptah.run/internal/roundingrules"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -92,26 +94,121 @@ func TestColumnTypeReceiptCarriesTheRoundingOfEachDirection(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			service := typeChangingColumns{held: test.held, declared: test.declared}
-			runtime := acceptedRuntime{Runtime: mustRuntime(c, engine.Provider{ID: "example.org/columns", Targets: []engine.Target{{
-				Name: "custom", Preparation: schemapreparation.Identity{}, Comparison: schemacomparison.Rules{ColumnService: service},
-			}}})}
-			desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "prices", StructName: "Price"}}, Fields: []schemamodel.Field{
-				{Name: "amount", StructName: "Price", Type: test.declared, Nullable: true},
-			}}
-			current := &catalog.Database{Tables: []catalog.Table{{Name: "prices", Type: "TABLE", Columns: []catalog.Column{
-				{Name: "amount", DataType: test.held, IsNullable: "YES"},
-			}}}}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{Dialect: "custom"}, nil, runtime)
+			column := receiptColumn(c, "custom", test.held, test.declared)
 
-			c.Assert(err, qt.IsNil)
-			c.Assert(diff.TablesModified, qt.HasLen, 1)
-			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
-			column := diff.TablesModified[0].ColumnsModified[0]
 			c.Assert(column.Changes["type"], qt.Equals, test.held+" -> "+test.declared)
 			c.Assert(column.Rounding, qt.DeepEquals, test.forward)
 			c.Assert(column.ReverseRounding, qt.DeepEquals, test.reverse)
+		})
+	}
+}
+
+// receiptColumn compares a column held as held and declared as declared on
+// dialect, whose provider owns the type aspect and answers the change, and
+// returns the column's difference.
+func receiptColumn(c *qt.C, dialect, held, declared string) difftypes.ColumnDiff {
+	c.Helper()
+	service := typeChangingColumns{held: held, declared: declared}
+	runtime := acceptedRuntime{Runtime: mustRuntime(c, engine.Provider{ID: "example.org/columns", Targets: []engine.Target{{
+		Name: dialect, Preparation: schemapreparation.Identity{}, Comparison: schemacomparison.Rules{ColumnService: service},
+	}}})}
+	desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "prices", StructName: "Price"}}, Fields: []schemamodel.Field{
+		{Name: "amount", StructName: "Price", Type: declared, Nullable: true},
+	}}
+	current := &catalog.Database{Tables: []catalog.Table{{Name: "prices", Type: "TABLE", Columns: []catalog.Column{
+		{Name: "amount", DataType: held, IsNullable: "YES"},
+	}}}}
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{Dialect: dialect}, nil, runtime)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	return diff.TablesModified[0].ColumnsModified[0]
+}
+
+// receiptRules are the rounding conditions of YDB's provider, each a round
+// trip in the type the column holds, and receiptReadings the readings it
+// states for its type names.
+var (
+	receiptRules = descriptor.Rounding{
+		Decimal:   "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		Temporal:  "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		RoundTrip: "{column} IS DISTINCT FROM CAST(CAST({column} AS {type}) AS {held})",
+		Domains:   map[string]string{"decimal": "Decimal{args}"},
+	}
+	receiptReadings = map[string]string{
+		"float": "float4", "double": "float8", "timestamp": "timestamp(6)", "datetime": "timestamp(0)", "utf8": "text",
+	}
+)
+
+// TestColumnTypeReceiptReadsTheProvidersReadings reads a type change a column
+// owner answers with the readings its provider states. Double under Float and
+// Timestamp under Datetime round the values, Int32 under Utf8 keeps them, and
+// Int32 under a name with no reading is recorded as a conversion whose values
+// nothing reads, which the apply refuses.
+func TestColumnTypeReceiptReadsTheProvidersReadings(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+		forward  *difftypes.Rounding
+	}{
+		{"a double under a 32-bit float", "Double", "Float", &difftypes.Rounding{HeldType: "Double", DeclaredType: "Float"}},
+		{"a timestamp under a datetime of whole seconds", "Timestamp", "Datetime",
+			&difftypes.Rounding{Temporal: true, HeldType: "Timestamp", DeclaredType: "Datetime"}},
+		{"an integer under text", "Int32", "Utf8", nil},
+		{"an integer under a name with no reading", "Int32", "Json", &difftypes.Rounding{HeldType: "Int32", DeclaredType: "Json", Unread: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			rules := receiptRules
+			rules.Readings = receiptReadings
+			release, err := roundingrules.Declare(rules, "custom-read")
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(release)
+
+			column := receiptColumn(c, "custom-read", test.held, test.declared)
+
+			c.Assert(column.Rounding, qt.DeepEquals, test.forward)
+		})
+	}
+}
+
+// TestColumnTypeReceiptPlansWhatAProviderWithoutReadingsCannotSay plans a
+// change the host cannot read on the engine of a provider that states no
+// readings, whether or not it states rounding conditions, as the owner
+// answered it: without readings nothing tells a name the engine spells its own
+// way, such as Utf8, from one whose values nothing reads, and recorded unread
+// every such change would be refused.
+func TestColumnTypeReceiptPlansWhatAProviderWithoutReadingsCannotSay(t *testing.T) {
+	stated := []descriptor.Rounding{receiptRules}
+	tests := []struct {
+		name     string
+		rules    []descriptor.Rounding
+		held     string
+		declared string
+	}{
+		{"an integer under text, with conditions", stated, "Int32", "Utf8"},
+		{"an integer under text, with no conditions", nil, "Int32", "Utf8"},
+		{"a double under a float, with conditions", stated, "Double", "Float"},
+		{"an integer under a name nothing reads, with conditions", stated, "Int32", "Json"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			for _, rules := range test.rules {
+				release, err := roundingrules.Declare(rules, "custom-unread")
+				c.Assert(err, qt.IsNil)
+				c.Cleanup(release)
+			}
+
+			column := receiptColumn(c, "custom-unread", test.held, test.declared)
+
+			c.Assert(column.Changes["type"], qt.Equals, test.held+" -> "+test.declared)
+			c.Assert(column.Rounding, qt.IsNil)
 		})
 	}
 }

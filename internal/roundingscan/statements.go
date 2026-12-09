@@ -10,6 +10,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/roundingrules"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -70,7 +71,7 @@ func StatementType(dialect string, statements []string, change Change, domains t
 	rules := roundingRules(dialect)
 	for _, statement := range statements {
 		if ref, base, created := createdDomain(dialect, statement); created {
-			domains = domains.Declare(ref.Schema, ref.Name, declaredType(dialect, rules, base))
+			domains = domains.Declare(ref.Schema, ref.Name, storedtype.Read(dialect, rules, base))
 			continue
 		}
 		if !Names(dialect, statement, change) {
@@ -81,7 +82,7 @@ func StatementType(dialect string, statements []string, change Change, domains t
 			return "", fmt.Errorf("cannot read the type applied to %s: %w", column(change), err)
 		}
 		for _, converted := range changes {
-			name, ok := statementName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: converted.Column})
+			name, ok := storedtype.TokenName(dialect, lexer.Token{Type: lexer.TokenIdentifier, Value: converted.Column})
 			if !ok || name != change.Column || !sameTable(dialect, converted.Table, change.Table) {
 				continue
 			}
@@ -143,7 +144,7 @@ func statementTable(dialect, written string) (tableref.Ref, bool) {
 	var parts []string
 	lex := lexer.NewLexerWithOptions(written, dialectlexer.Options(dialect))
 	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		if name, ok := statementName(dialect, token); ok {
+		if name, ok := storedtype.TokenName(dialect, token); ok {
 			parts = append(parts, name)
 		}
 	}

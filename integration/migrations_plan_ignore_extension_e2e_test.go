@@ -112,7 +112,7 @@ func TestMigrationsPlanIgnoreExtensionE2E(t *testing.T) {
 
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
 		c.Assert(got.Stdout, qt.Contains, `DROP EXTENSION "pg_trgm";`)
-		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "notes"`)
+		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "public"."notes"`)
 	})
 
 	t.Run("the flag leaves it alone", func(t *testing.T) {
@@ -122,7 +122,7 @@ func TestMigrationsPlanIgnoreExtensionE2E(t *testing.T) {
 
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
 		c.Assert(got.Stdout, qt.Not(qt.Contains), "DROP EXTENSION")
-		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "notes"`)
+		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "public"."notes"`)
 	})
 
 	t.Run("the project config says the same thing", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestMigrationsPlanIgnoreExtensionE2E(t *testing.T) {
 
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
 		c.Assert(got.Stdout, qt.Not(qt.Contains), "DROP EXTENSION")
-		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "notes"`)
+		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "public"."notes"`)
 	})
 
 	// The same file, discovered rather than named, which is how a project that
@@ -145,7 +145,7 @@ func TestMigrationsPlanIgnoreExtensionE2E(t *testing.T) {
 
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
 		c.Assert(got.Stdout, qt.Not(qt.Contains), "DROP EXTENSION")
-		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "notes"`)
+		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "public"."notes"`)
 	})
 
 	// The half the two spellings of this request used to disagree on. An

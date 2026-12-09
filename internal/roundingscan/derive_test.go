@@ -107,6 +107,13 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "decimal(8,1)"}},
 		},
 		{
+			name:       "MySQL a time under a number",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `at` double NULL"},
+			held:       map[string]string{"prices.at": "datetime(6)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "at", HeldType: "datetime(6)", DeclaredType: "double", Temporal: true}},
+		},
+		{
 			name:       "MySQL CHANGE COLUMN reads the values of the old column",
 			dialect:    "mysql",
 			statements: []string{"ALTER TABLE `prices` CHANGE COLUMN `amount` `net` decimal(8,1) NOT NULL"},
@@ -422,6 +429,27 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			held:       map[string]string{"prices.amount": "numeric(8,3)"},
 			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"}},
 		},
+		{
+			name:       "a MySQL decimal under BOOLEAN, which the server stores as tinyint",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` BOOLEAN NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,2)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,2)", DeclaredType: "tinyint"}},
+		},
+		{
+			name:       "a MySQL decimal under TINYINT(1)",
+			dialect:    "mysql",
+			statements: []string{"ALTER TABLE `prices` MODIFY COLUMN `amount` TINYINT(1) NULL"},
+			held:       map[string]string{"prices.amount": "decimal(8,2)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,2)", DeclaredType: "TINYINT(1)"}},
+		},
+		{
+			name:       "a SQL Server integer under bit",
+			dialect:    "sqlserver",
+			statements: []string{"ALTER TABLE [prices] ALTER COLUMN [amount] bit NULL"},
+			held:       map[string]string{"prices.amount": "int"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "int", DeclaredType: "bit"}},
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -437,7 +465,8 @@ func TestFromStatements_HappyPath(t *testing.T) {
 
 // TestFromStatements_NoChange lists no conversion where no stored value would
 // change: a wider type, a column the database does not hold yet, a statement
-// that changes no type, and an engine that refuses the conversion itself.
+// that changes no type, an engine that refuses the conversion itself, and text
+// under a type of the user's, which holds no number Ptah reads.
 func TestFromStatements_NoChange(t *testing.T) {
 	rows := []struct {
 		name       string
@@ -456,6 +485,8 @@ func TestFromStatements_NoChange(t *testing.T) {
 		{"only a default", "postgres", []string{`ALTER TABLE "prices" ALTER COLUMN "amount" SET DEFAULT 1;`}, map[string]string{"prices.amount": "numeric(8,3)"}},
 		{"an engine that refuses the conversion itself", "oracle", []string{`ALTER TABLE "PRICES" MODIFY ("AMOUNT" NUMBER(8,1));`}, map[string]string{"PRICES.AMOUNT": "NUMBER(8,3)"}},
 		{"no statements", "postgres", nil, map[string]string{"prices.amount": "numeric(8,3)"}},
+		{"text under a PostgreSQL type of the user's named like Oracle's number, read as no type at all", "postgres",
+			[]string{`ALTER TABLE "prices" ALTER COLUMN "amount" TYPE number;`}, map[string]string{"prices.amount": "text"}},
 		{"a table the plan creates", "postgres", []string{
 			`CREATE TABLE "drafts" ("amount" numeric(8,3));`,
 			`ALTER TABLE "drafts" ALTER COLUMN "amount" TYPE numeric(8,1);`,
@@ -493,6 +524,9 @@ func TestFromStatements_NoChange(t *testing.T) {
 		}, map[string]string{"prices.amount": "numeric(8,3)"}},
 		{"a type that holds no digits under another", "postgres", []string{"ALTER TABLE prices ALTER COLUMN note TYPE jsonb USING to_jsonb(note)"}, map[string]string{"prices.note": "varchar(10)"}},
 		{"a ClickHouse variant extended", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Variant(Decimal(8, 3), String, Int64)"}, map[string]string{"prices.amount": "Variant(Decimal(8, 3), String)"}},
+		{"a ClickHouse map of an integer widened", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Map(String, Int64)"}, map[string]string{"prices.amount": "Map(String, Int32)"}},
+		{"a ClickHouse tuple of text under one of LowCardinality text", "clickhouse", []string{"ALTER TABLE prices MODIFY COLUMN amount Tuple(LowCardinality(String))"}, map[string]string{"prices.amount": "Tuple(String)"}},
+		{"a MySQL BOOLEAN under text", "mysql", []string{"ALTER TABLE `prices` MODIFY COLUMN `flag` varchar(10) NULL"}, map[string]string{"prices.flag": "tinyint(1)"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -568,33 +602,50 @@ func TestFromStatements_FailurePath(t *testing.T) {
 	}
 }
 
-// TestFromStatements_RefusesAConversionItCannotRead refuses a conversion from
-// or to a type this build reads no values of, where either type holds digits:
-// that the engine answers no loss for it says only that it cannot read it.
-func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
+// TestFromStatements_ListsAConversionItCannotReadAsUnread lists a conversion
+// from or to a type this build reads no values of, where either type holds
+// digits, and text the server parses into a number or a time, as unread: no
+// comparison says whether a value survives, so the scan and the check count
+// every non-NULL value.
+func TestFromStatements_ListsAConversionItCannotReadAsUnread(t *testing.T) {
 	rows := []struct {
-		name      string
-		dialect   string
-		statement string
-		held      string
-		wantErr   string
+		name                   string
+		dialect                string
+		statement              string
+		held                   string
+		wantHeld, wantDeclared string
 	}{
 		{"a decimal under a boolean", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE boolean USING amount <> 0", "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to boolean, a type this build reads no values of, or a domain whose base type neither the database nor the plan declares, so it cannot tell whether the conversion rounds stored values`},
-		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price",
-			`statement 1 of the plan converts column amount of table prices from price to numeric\(8,1\), a type this build reads no values of, .*`},
+			"numeric(8,3)", "boolean"},
+		{"a domain under a decimal", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "price", "price", "numeric(8,1)"},
 		{"a PostgreSQL domain named like Oracle's number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE number", "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to number, a type this build reads no values of, .*`},
-		{"a PostgreSQL domain named like MySQL's datetime", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE datetime", "timestamp(6) without time zone",
-			`statement 1 of the plan converts column amount of table prices from timestamp\(6\) without time zone to datetime, a type this build reads no values of, .*`},
+			"numeric(8,3)", "number"},
+		{"a PostgreSQL domain named like MySQL's datetime", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE datetime",
+			"timestamp(6) without time zone", "timestamp(6) without time zone", "datetime"},
 		{"a PostgreSQL domain quoted as float", "postgres", `ALTER TABLE prices ALTER COLUMN amount TYPE "float"`, "numeric(8,3)",
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to "float", a type this build reads no values of, .*`},
+			"numeric(8,3)", `"float"`},
 		{"a PostgreSQL column of a domain named number", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE numeric(8,1)", "number",
-			`statement 1 of the plan converts column amount of table prices from number to numeric\(8,1\), a type this build reads no values of, .*`},
+			"number", "numeric(8,1)"},
 		{"a ClickHouse decimal under Dynamic", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Dynamic", "Decimal(8, 3)",
-			`statement 1 of the plan converts column amount of table prices from Decimal\(8, 3\) to Dynamic, a type this build reads no values of, .*`},
+			"Decimal(8, 3)", "Dynamic"},
 		{"a SQL Server type this build does not know", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount sql_variant", "decimal(8,3)",
-			`statement 1 of the plan converts column amount of table prices from decimal\(8,3\) to sql_variant, .*`},
+			"decimal(8,3)", "sql_variant"},
+		{"MySQL text under a float", "mysql", "ALTER TABLE prices MODIFY COLUMN amount float NULL", "varchar(40)", "varchar(40)", "float"},
+		{"PostgreSQL text under a timestamp", "postgres", "ALTER TABLE prices ALTER COLUMN amount TYPE timestamp(0) USING amount::timestamp(0)",
+			"text", "text", "timestamp(0)"},
+		{"MySQL text under BOOLEAN, which the server stores as tinyint", "mysql", "ALTER TABLE prices MODIFY COLUMN amount BOOLEAN NULL",
+			"varchar(10)", "varchar(10)", "tinyint"},
+		{"MariaDB text under BOOL, which the server stores as tinyint", "mariadb", "ALTER TABLE prices MODIFY COLUMN amount BOOL",
+			"varchar(10)", "varchar(10)", "tinyint"},
+		{"MySQL text under YEAR", "mysql", "ALTER TABLE prices MODIFY COLUMN amount YEAR NULL", "varchar(10)", "varchar(10)", "YEAR"},
+		{"SQL Server text under bit", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount bit NULL", "varchar(10)", "varchar(10)", "bit"},
+		{"SQL Server national text under bit", "sqlserver", "ALTER TABLE prices ALTER COLUMN amount bit", "nvarchar(10)", "nvarchar(10)", "bit"},
+		{"ClickHouse text in a map under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Map(String, Float32)",
+			"Map(String, String)", "Map(String, String)", "Map(String, Float32)"},
+		{"ClickHouse text in a tuple under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Tuple(Float32)",
+			"Tuple(String)", "Tuple(String)", "Tuple(Float32)"},
+		{"ClickHouse text in an array under a number", "clickhouse", "ALTER TABLE prices MODIFY COLUMN amount Array(Float32)",
+			"Array(String)", "Array(String)", "Array(Float32)"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -603,8 +654,10 @@ func TestFromStatements_RefusesAConversionItCannotRead(t *testing.T) {
 			changes, err := roundingscan.FromStatements(row.dialect, []string{row.statement},
 				heldIn(map[string]string{"prices.amount": row.held}), typechange.Domains{})
 
-			c.Assert(err, qt.ErrorMatches, row.wantErr)
-			c.Assert(changes, qt.IsNil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.DeepEquals, []roundingscan.Change{
+				{Table: "prices", Column: "amount", HeldType: row.wantHeld, DeclaredType: row.wantDeclared, Unread: true},
+			})
 		})
 	}
 }
@@ -702,24 +755,23 @@ func TestFromStatementsDomains_HappyPath(t *testing.T) {
 	}
 }
 
-// TestFromStatementsDomains_FailurePath refuses a conversion into a domain
-// whose base type cannot be known: one neither the database nor the plan
+// TestFromStatementsDomains_ListsAnUnresolvedDomainAsUnread lists as unread a
+// conversion into a domain whose base type cannot be known, whose check counts
+// every non-NULL value: one neither the database nor the plan
 // declares, one named without its schema whose schemas are off the search
 // path, and one named without its schema where the first schema of the search
 // path was not read, which may hold a type of that name the server finds.
-func TestFromStatementsDomains_FailurePath(t *testing.T) {
+func TestFromStatementsDomains_ListsAnUnresolvedDomainAsUnread(t *testing.T) {
 	rows := []struct {
 		name, statement string
 		domains         typechange.Domains
-		wantErr         string
+		wantTable       string
+		wantDeclared    string
 	}{
-		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price", heldDomains,
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to price, a type this build reads ` +
-				`no values of, or a domain whose base type neither the database nor the plan declares, .*`},
-		{"a domain two schemas off the path hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin", heldDomains,
-			`statement 1 of the plan converts column amount of table prices from numeric\(8,3\) to twin, .*`},
+		{"a domain nobody declares", "ALTER TABLE prices ALTER COLUMN amount TYPE price", heldDomains, "prices", "price"},
+		{"a domain two schemas off the path hold", "ALTER TABLE prices ALTER COLUMN amount TYPE twin", heldDomains, "prices", "twin"},
 		{"a domain the search path may find in a schema not read", "ALTER TABLE billing.prices ALTER COLUMN amount TYPE amt",
-			billingDomains, `statement 1 of the plan converts column amount of table billing.prices from numeric\(8,3\) to amt, .*`},
+			billingDomains, "billing.prices", "amt"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -728,8 +780,10 @@ func TestFromStatementsDomains_FailurePath(t *testing.T) {
 			changes, err := roundingscan.FromStatements("postgres", []string{row.statement},
 				heldIn(map[string]string{"prices.amount": "numeric(8,3)"}), row.domains)
 
-			c.Assert(err, qt.ErrorMatches, row.wantErr)
-			c.Assert(changes, qt.IsNil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.DeepEquals, []roundingscan.Change{
+				{Table: row.wantTable, Column: "amount", HeldType: "numeric(8,3)", DeclaredType: row.wantDeclared, Unread: true},
+			})
 		})
 	}
 }

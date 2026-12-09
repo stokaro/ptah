@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlserverbatch"
+	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 )
 
@@ -149,7 +150,7 @@ func addedColumn(dialect string, operation []lexer.Token) (string, creation) {
 	if !written && slices.Contains(addedObjects, keyword(operation, i)) || !isName(dialect, operation, i) {
 		return "", notCreated
 	}
-	column, named := statementName(dialect, operation[i])
+	column, named := storedtype.TokenName(dialect, operation[i])
 	if !named {
 		return "", notCreated
 	}
@@ -554,6 +555,6 @@ func isName(dialect string, tokens []lexer.Token, i int) bool {
 	if i < 0 || i >= len(tokens) {
 		return false
 	}
-	_, ok := statementName(dialect, tokens[i])
+	_, ok := storedtype.TokenName(dialect, tokens[i])
 	return ok
 }

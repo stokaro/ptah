@@ -37,6 +37,11 @@ const triggerSchemaSpace = "trigger schema"
 // own table ([descriptor.TriggerNames.GuardsOwnTable]), answering Error 4100
 // over another.
 func (s *storedNames) trigger(node *ast.CreateTriggerNode) error {
+	// A status-only node sets the status of a trigger declared before it and
+	// creates no name.
+	if node.StatusOnly {
+		return nil
+	}
 	facts := factsOf(s.sourcePlatform)
 	table := s.relation(node.Table)
 	var space, owner string

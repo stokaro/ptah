@@ -1954,6 +1954,8 @@ selected `app`. A migration planned against a dev database, and a checkpoint,
 write such a grant as `ON *`, and a grant on a table or a routine of the
 database by its name alone, so the file grants on the database it is applied
 to. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+`migrations plan` prints such grants the same way, since it shows the SQL
+`migrations generate` writes; measured on MySQL 26.10.
 
 A grant may name columns of a table or a view, as in
 ``GRANT SELECT (id, name) ON t1 TO `reader` ``. The server holds it as a
@@ -2842,6 +2844,23 @@ needs no connection beyond the first either: where the account's
 connections it holds. When the read ends, Ptah closes every connection it
 opened for the bodies, so `ptah schema diff` between two databases of one
 server can still open its connection to the second.
+
+In an SQL schema file or a migration, a trigger's body is one statement, as
+the server's grammar has it: a `BEGIN ... END` block, a plain statement such
+as `SET NEW.n = 1`, or a compound statement written without `BEGIN`, such as
+`IF ... END IF` or a labeled `LOOP`. Ptah reads such a body to the `END` that
+closes it, and a migration sends the whole trigger as one statement. A
+migration sends a procedure or a function whose body is written without
+`BEGIN`, such as `CREATE PROCEDURE p() IF ... END IF`, whole in the same way,
+and so it sends an event's `DO BEGIN ... END` body, in `CREATE EVENT` and in
+`ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`.
+
+`BEGIN` and `END` are not reserved, so a body may name a column `begin` or
+`end`. Ptah reads either word as a block keyword only where a statement starts,
+and an `END` also where it ends a `CASE` expression or the condition after the
+`UNTIL` of a `REPEAT`. An `end` where an operand starts, as in `CASE WHEN end <
+NOW()`, is a column. So is any word after a dot or an `@`: `t.end`, `@case` and
+`@loop` open and close nothing.
 
 ## Replacing a trigger
 

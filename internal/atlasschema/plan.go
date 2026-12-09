@@ -1398,6 +1398,9 @@ type PlanRounding struct {
 	DeclaredType string `json:"declared_type"`
 	// Temporal reports a temporal type; false reports a number.
 	Temporal bool `json:"temporal,omitempty"`
+	// Unread reports a conversion whose values Ptah cannot read, which the
+	// scan refuses while the column holds a non-NULL value.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // planRoundings records only freshly rendered statements. A comparison may
@@ -1421,7 +1424,7 @@ func planRoundings(changes []roundingscan.Change, dialect string, statements []s
 		}
 		recorded[i] = PlanRounding{
 			Table: change.Table, Column: change.Column, HeldType: change.HeldType, DeclaredType: change.DeclaredType,
-			Temporal: change.Temporal,
+			Temporal: change.Temporal, Unread: change.Unread,
 		}
 	}
 	return recorded, nil
@@ -1432,7 +1435,7 @@ func roundingChanges(recorded []PlanRounding) []roundingscan.Change {
 	for i, rounding := range recorded {
 		changes[i] = roundingscan.Change{
 			Table: rounding.Table, Column: rounding.Column, HeldType: rounding.HeldType, DeclaredType: rounding.DeclaredType,
-			Temporal: rounding.Temporal,
+			Temporal: rounding.Temporal, Unread: rounding.Unread,
 		}
 	}
 	return changes

@@ -452,7 +452,8 @@ func consumeSemicolon(state *sqlcompound.State, token lexer.Token, current *stri
 	return false
 }
 
-// observeToken feeds an identifier or an operator to the compound-body state.
+// observeToken feeds an identifier, an operator or a string literal to the
+// compound-body state.
 // Identifiers carry the keywords the state reads, and a quoted `"BEGIN"`
 // arrives with its quotes and is therefore not the keyword. Operators carry
 // the braces around a YQL lambda's body; see [sqlcompound.State.Symbol].
@@ -462,6 +463,8 @@ func observeToken(state *sqlcompound.State, token lexer.Token) {
 		state.Word(token.Value)
 	case lexer.TokenOperator:
 		state.Symbol(token.Value)
+	case lexer.TokenString:
+		state.Literal()
 	}
 }
 

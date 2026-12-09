@@ -34,7 +34,8 @@ import (
 // carried `MODIFY (addr dom_email NULL)`, `MODIFY (score dom_score)` and the
 // drop of the copied CHECK, measured on 23.26.3.0.0.
 func TestOracleDomainColumnsConvergeLive(t *testing.T) {
-	dbURL := dbtarget.URL(t, dbtarget.Oracle)
+	// Oracle 23: the test needs CREATE DOMAIN, which Oracle 19c and 21 answer with ORA-00901.
+	dbURL := dbtarget.URL(t, dbtarget.Oracle23)
 	c := qt.New(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
