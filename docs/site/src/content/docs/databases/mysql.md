@@ -158,6 +158,13 @@ SQL:
   column/key exists`. The rollback of a plan that gives a column its `UNIQUE`
   drops the key again, and a key the rollback adds back is added once, as a
   constraint, not through the column's `UNIQUE` as well.
+- A plan that drops a column the primary key lists drops it in the statement
+  that drops the key: `ALTER TABLE t DROP PRIMARY KEY, DROP COLUMN created,
+  ADD PRIMARY KEY (id)` where the key is replaced, and `ALTER TABLE t DROP
+  PRIMARY KEY, DROP COLUMN created` where it is removed. MariaDB 11.8 and 12.3
+  refuse `DROP COLUMN created` while the key lists `created` beside another
+  column (`ERROR 1072`). Both engines drop a key with its only column, and then
+  answer `DROP PRIMARY KEY` with `ERROR 1091`.
 - A plan that changes a column writes `MODIFY COLUMN` with the whole new
   definition, and writes `UNIQUE` in it only when the change gives the column
   its `UNIQUE`. Both engines read the clause as a request for a new key, so
