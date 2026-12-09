@@ -72,6 +72,11 @@ type Cursor interface {
 	Fallback(string, int) (ast.Node, error)
 	DefinerFallback(int) (ast.Node, error)
 	BatchSeparator() bool
+	// Delimited reports whether the current token stands at or past the
+	// delimiter a script declared, such as `DELIMITER //`, that ends the
+	// statement starting at the offset. A reader ends the statement there
+	// whatever its block tracker holds open.
+	Delimited(int) bool
 	ClaimOptions(*ast.RoutineNode, []OptionSpan, int)
 }
 

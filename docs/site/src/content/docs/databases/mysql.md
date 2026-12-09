@@ -2905,6 +2905,16 @@ migration sends a procedure or a function whose body is written without
 and so it sends an event's `DO BEGIN ... END` body, in `CREATE EVENT` and in
 `ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`.
 
+After a `DELIMITER` line, such as `DELIMITER //`, the delimiter it declares
+ends the statement wherever it stands, as it does in the `mysql` and `mariadb`
+clients. A body Ptah would read as still open, such as an `IF` that no
+`END IF` closes, ends there too: the migration sends the statement as written
+and the server refuses it, and the statement after the delimiter is not sent
+with it. `migrations up`, `migrations lint` and a schema file all end the
+statement at the same place. A semicolon written right before the delimiter, as
+in `END;//`, belongs to the routine. Before one delimiter, statements are still
+sent one at a time, so `SELECT 1; SELECT 2//` is sent as two statements.
+
 `BEGIN` and `END` are not reserved, so a body may name a column `begin` or
 `end`. Ptah reads either word as a block keyword only where a statement starts,
 and an `END` also where it ends a `CASE` expression or the condition after the

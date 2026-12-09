@@ -1,6 +1,7 @@
 package clientdelimiter
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -87,16 +88,103 @@ func Normalize(input string) (string, Origins) {
 // inside a quoted literal, a dollar-quoted body or a block comment is text
 // that happens to look like one, and stays where it was written.
 func NormalizeFor(input string, rules Rules) (string, Origins) {
+	script := ReadFor(input, rules)
+	return script.Text, script.Origins
+}
+
+// Script is a script whose client delimiter directives were read: the text
+// [NormalizeFor] rewrites it into, where each part of that text was written,
+// and the statements the script delimits itself.
+//
+// The zero value is a script with no text. A script with no directive is
+// Script{Text: input}: its text is what was written, and it delimits nothing.
+type Script struct {
+	// Text is the script rewritten into semicolon-terminated SQL.
+	Text string
+	// Origins maps an offset in Text to the offset in the written script.
+	Origins Origins
+	// pieces are the statements the script delimits itself, in order.
+	pieces []Piece
+	// boundaries are the spans of the written script that end a statement
+	// and belong to none, in order: each directive line, and each delimiter
+	// a directive declared.
+	boundaries []Span
+}
+
+// Span is a range of the written script, Start included and End excluded.
+type Span struct {
+	Start, End int
+}
+
+// Boundaries returns the spans of the written script that end a statement and
+// belong to none, in order: each directive line, its line break included, and
+// each delimiter a directive declared. A reader that reads the written script
+// rather than [Script.Text], as the lint scanner does, ends a statement at
+// each, as [Script.Statement] ends one in the rewrite. A script with no
+// directive has none.
+func (s Script) Boundaries() []Span {
+	return slices.Clone(s.boundaries)
+}
+
+// Piece is a statement a script delimits itself: one that stands under a
+// delimiter a directive declared, such as `DELIMITER //`, and runs from the
+// directive or the delimiter before it to the next delimiter, the next
+// directive or the end of the script. Offsets are in [Script.Text].
+//
+// Text[Start:End] is the statement as the script wrote it, the delimiter left
+// out. A semicolon written before the delimiter, as in `END;//`, is part of
+// it, since the mysql client sends the text before the delimiter as it stands.
+// Leading and trailing white space and comments are part of it too.
+type Piece struct {
+	Start, End int
+	// Next is where the text after the statement begins. It is past the
+	// semicolon the rewrite wrote for the delimiter, and equals End where the
+	// rewrite wrote none: after a semicolon, and at the end of the script or
+	// before a directive.
+	Next int
+}
+
+// Statement reports whether the script states where the statement that
+// offset of Text stands in ends, and returns that statement.
+//
+// It is the rule every reader of a script follows, the statement splitter of
+// `migrations up`, the lint scanner and the SQL schema reader alike: under a
+// delimiter the script declared, a statement runs to the delimiter, and it is
+// one statement whatever its words say. A semicolon inside it is its text, and
+// no reader asks a compound-body tracker where a routine in it ends; the
+// tracker answers only for text under the default delimiter, which is what a
+// script without a directive is.
+//
+// A piece of text that holds only white space and comments is not a
+// statement, and offset stands in no statement there.
+func (s Script) Statement(offset int) (Piece, bool) {
+	at := sort.Search(len(s.pieces), func(i int) bool { return s.pieces[i].End > offset })
+	if at == len(s.pieces) || offset < s.pieces[at].Start {
+		return Piece{}, false
+	}
+	return s.pieces[at], true
+}
+
+// Read is [ReadFor] for a script with no dialect, read as [Normalize] reads
+// it.
+func Read(input string) Script {
+	return ReadFor(input, legacyRules)
+}
+
+// ReadFor reads a script's client delimiter directives, the literals spelled
+// by rules: it rewrites the script as [NormalizeFor] does, and records the
+// statements it delimits itself ([Script.Statement]).
+func ReadFor(input string, rules Rules) Script {
 	tags := lexer.NewDollarQuotes(rules.DollarTags, input)
 	delimiter := ";"
 	allowCommentDelimiter := false
 	var output strings.Builder
-	var origins Origins
+	var script Script
 
 	for read := 0; read < len(input); {
-		text, stop := rewriteStatements(input[read:], delimiter, allowCommentDelimiter, rules, tags, &origins, read, output.Len())
-		output.WriteString(text)
-		read += stop
+		region := rewriteStatements(input[read:], delimiter, allowCommentDelimiter, rules, tags, &script, read, output.Len())
+		output.WriteString(region.text)
+		read += region.stop
 		if read >= len(input) {
 			break
 		}
@@ -105,22 +193,33 @@ func NormalizeFor(input string, rules Rules) (string, Origins) {
 			lineEnd = read + nl + 1
 		}
 		next, form, _ := Parse(input[read:lineEnd])
+		script.boundaries = append(script.boundaries, Span{Start: read, End: lineEnd})
 		read = lineEnd
-		origins.add(output.Len(), read)
+		script.Origins.add(output.Len(), read)
 		delimiter, allowCommentDelimiter = next, form == Atlas
 	}
-	return output.String(), origins
+	script.Text = output.String()
+	return script
 }
 
-// rewriteStatements returns input up to the first directive line, and the
-// offset that line starts at, or len(input) where there is none. The statements
-// a delimiter terminates come back terminated by semicolons. Each terminator
-// it drops or shortens moves what follows, and written records that against
-// the offsets input and the rewrite start at.
+// region is what [rewriteStatements] returns: the rewritten text of a region
+// of the script, and the offset the directive line after it starts at, or the
+// length of the input where there is none.
+type region struct {
+	text string
+	stop int
+}
+
+// rewriteStatements rewrites input up to the first directive line. The
+// statements a delimiter terminates come back terminated by semicolons. Each
+// terminator it drops or shortens moves what follows, and script records that
+// against the offsets input and the rewrite start at, together with each
+// statement the delimiter ends ([Script.Statement]).
 //
-// The scan runs under the default delimiter too, which rewrites nothing: it
-// is how a directive line is told from the text of a literal.
-func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rules Rules, tags *lexer.DollarQuotes, written *Origins, inputStart, outputStart int) (string, int) {
+// The scan runs under the default delimiter too, which rewrites nothing and
+// delimits no statement: it is how a directive line is told from the text of a
+// literal.
+func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rules Rules, tags *lexer.DollarQuotes, script *Script, inputStart, outputStart int) region {
 	rewrite := delimiter != "" && delimiter != ";"
 	replacement := ";"
 	if strings.ContainsAny(delimiter, "\r\n") {
@@ -129,36 +228,112 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 
 	var output strings.Builder
 	var names nameScan
+	pieces := pieceScan{declared: rewrite, start: outputStart}
 	for pos := 0; pos < len(input); {
 		if directiveLineAt(input, pos) {
-			return output.String(), pos
+			pieces.end(script, &output, outputStart)
+			return region{text: output.String(), stop: pos}
 		}
 		names.visit(input, pos)
 		switch {
 		case rewrite && allowCommentDelimiter && isCommentDelimiterAt(input, pos, delimiter):
-			writeDelimiterReplacement(&output, replacement)
+			pieces.delimit(script, &output, outputStart, replacement)
+			script.boundaries = append(script.boundaries, Span{Start: inputStart + pos, End: inputStart + pos + len(delimiter)})
 			pos += len(delimiter)
-			written.add(outputStart+output.Len(), inputStart+pos)
+			script.Origins.add(outputStart+output.Len(), inputStart+pos)
 		case strings.HasPrefix(input[pos:], "--"):
 			pos = writeUntilLineEnd(&output, input, pos)
 		case strings.HasPrefix(input[pos:], "/*"):
+			pieces.holds = pieces.holds || executableCommentAt(input, pos)
 			pos = writeUntilBlockCommentEnd(&output, input, pos)
 		case rules.opensLineComment(input, pos) && (!rewrite || !strings.HasPrefix(input[pos:], delimiter)):
 			pos = writeUntilLineEnd(&output, input, pos)
 		case isQuotedAt(input, pos, rules):
+			pieces.holds = true
 			pos = writeQuoted(&output, input, pos, rules)
 		case rewrite && strings.HasPrefix(input[pos:], delimiter):
-			writeDelimiterReplacement(&output, replacement)
+			pieces.delimit(script, &output, outputStart, replacement)
+			script.boundaries = append(script.boundaries, Span{Start: inputStart + pos, End: inputStart + pos + len(delimiter)})
 			pos += len(delimiter)
-			written.add(outputStart+output.Len(), inputStart+pos)
+			script.Origins.add(outputStart+output.Len(), inputStart+pos)
 		case rules.DollarQuotes && input[pos] == '$':
+			pieces.holds = true
 			pos = writeDollarSign(&output, input, pos, inputStart, rules, tags, &names)
 		default:
+			// A semicolon alone is no statement: the mysql client sends one,
+			// and the server reports the query empty.
+			pieces.holds = pieces.holds || !isSpaceByte(input[pos]) && input[pos] != ';'
 			output.WriteByte(input[pos])
 			pos++
 		}
 	}
-	return output.String(), len(input)
+	pieces.end(script, &output, outputStart)
+	return region{text: output.String(), stop: len(input)}
+}
+
+// pieceScan follows the statement a declared delimiter will end while
+// [rewriteStatements] reads its region of the script.
+type pieceScan struct {
+	// declared reports that the region stands under a delimiter a directive
+	// declared. A region under the default delimiter delimits nothing.
+	declared bool
+	// start is the offset in the rewritten text the statement starts at.
+	start int
+	// holds reports that the statement holds something other than white space
+	// and comments, which is what makes it a statement.
+	holds bool
+}
+
+// delimit ends the statement at a delimiter, writing the semicolon the
+// delimiter is read as into output, which the rewrite of the region writes
+// from outputStart on.
+func (p *pieceScan) delimit(script *Script, output *strings.Builder, outputStart int, replacement string) {
+	end := statementEnd(output, outputStart)
+	writeDelimiterReplacement(output, replacement)
+	p.record(script, end, outputStart+output.Len())
+}
+
+// end ends the statement at the end of the region, where the next directive
+// line starts or the script ends: the mysql client sends the text it holds
+// when it reads either.
+func (p *pieceScan) end(script *Script, output *strings.Builder, outputStart int) {
+	p.record(script, statementEnd(output, outputStart), outputStart+output.Len())
+}
+
+// statementEnd is where the statement output holds ends: through the
+// semicolon it ends with, where only white space follows one, since that
+// semicolon is the statement's own, and at the end of output otherwise.
+func statementEnd(output *strings.Builder, outputStart int) int {
+	if builderEndsWithSemicolon(output) {
+		return outputStart + strings.LastIndexByte(output.String(), ';') + 1
+	}
+	return outputStart + output.Len()
+}
+
+// record keeps the statement that ends at end, if it is one, and starts the
+// next at next.
+func (p *pieceScan) record(script *Script, end, next int) {
+	if p.declared && p.holds {
+		script.pieces = append(script.pieces, Piece{Start: p.start, End: end, Next: next})
+	}
+	p.start, p.holds = next, false
+}
+
+// executableCommentAt reports whether the block comment that opens at pos is
+// one the MySQL family runs, `/*!...*/` or MariaDB's `/*M!...*/`. Its text is
+// a statement's, so a statement made of such comments alone, as mysqldump
+// writes a trigger, is a statement.
+func executableCommentAt(input string, pos int) bool {
+	return strings.HasPrefix(input[pos:], "/*!") || strings.HasPrefix(input[pos:], "/*M!")
+}
+
+func isSpaceByte(ch byte) bool {
+	switch ch {
+	case ' ', '\t', '\n', '\r', '\f', '\v':
+		return true
+	default:
+		return false
+	}
 }
 
 // isQuotedAt reports whether a quoted literal or name opens at pos.

@@ -14,7 +14,6 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
-	"ptah.run/internal/lexerext"
 	"ptah.run/internal/sqlbatch"
 	"ptah.run/internal/sqlcompound"
 	"ptah.run/internal/sqlserverbatch"
@@ -234,7 +233,8 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 		return statements, ""
 	}
 
-	sql = normalizeClientDelimitersFor(sql, dialect, caps)
+	script := clientDelimitersFor(sql, dialect, caps)
+	sql = script.Text
 	// Use SQL-standard string scanning so a semicolon inside a string literal
 	// cannot leak out and be mis-split into an extra statement. Backslash
 	// escapes are only honored for the dialects that actually process them;
@@ -253,12 +253,39 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 	// and comments, so a dump restriction is recognized only before one.
 	started := false
 	batchStart := 0
+	// delimited is the statement the script delimits itself that the
+	// statement being read is, when inPiece; see [clientdelimiter.Script.Statement].
+	var delimited clientdelimiter.Piece
+	inPiece := false
 
 	for {
 		token := lexr.NextToken()
 
 		if token.Type == lexer.TokenEOF {
 			break
+		}
+		if inPiece && token.Start >= delimited.End {
+			// The delimiter the script declared ends the statement, whatever
+			// a compound body the tracker reads in it holds open, and the
+			// next statement starts with no body open.
+			statements = endDelimitedStatement(statements, &currentStatement, &state)
+			inPiece, started, skippingLine = false, false, false
+			if token.Start < delimited.Next {
+				// The semicolon the delimiter is read as, or the white
+				// space between the statement's own semicolon and it.
+				continue
+			}
+		}
+		if !inPiece {
+			delimited, inPiece = script.Statement(token.Start)
+			if inPiece && started {
+				// The statement before ends where this one begins, as the
+				// mysql client sends what it holds when it reads a
+				// directive. Comments alone are kept: they stand above the
+				// statement that follows them.
+				statements = endStatement(statements, &currentStatement, &state)
+				started = false
+			}
 		}
 		if skippingLine {
 			skippingLine = !endsLine(token)
@@ -333,6 +360,17 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 	return statements, unterminated
 }
 
+// endDelimitedStatement is [endStatement] at a delimiter the script declared.
+// A semicolon the statement ends with is the one written before the delimiter,
+// as in `END;//`, which a body the tracker holds open took as its text; the
+// statement goes without it, as one a semicolon ends does.
+func endDelimitedStatement(statements []string, current *strings.Builder, state *sqlcompound.State) []string {
+	text := strings.TrimSuffix(strings.TrimSpace(current.String()), ";")
+	current.Reset()
+	current.WriteString(text)
+	return endStatement(statements, current, state)
+}
+
 // endStatement appends the statement current holds to statements, unless it
 // holds only white space, and starts the next one.
 func endStatement(statements []string, current *strings.Builder, state *sqlcompound.State) []string {
@@ -344,35 +382,14 @@ func endStatement(statements []string, current *strings.Builder, state *sqlcompo
 	return statements
 }
 
-// normalizeClientDelimitersFor honors client delimiter directives unless the
-// dialect's descriptor says its scripts carry none
-// (descriptor.Scripts.ClientDelimiters), or the dialect is an engine an
-// executable provider serves whose scanner its provider registered. The
-// rewriter reads strings and comments by the rules most dialects share, so on
-// YQL it would rewrite a delimiter inside an @@...@@ literal and stop at a #
-// it reads as a comment; such an engine's text is read by its provider's
-// rules or not at all, and no YDB client writes a delimiter directive. A blank
-// or unknown dialect honors them.
-func normalizeClientDelimitersFor(sql, dialect string, caps capability.Capabilities) string {
-	normalized, _ := clientDelimitersFor(sql, dialect, caps)
-	return normalized
-}
-
-// clientDelimitersFor is [normalizeClientDelimitersFor] with where each part
-// of the rewrite stands in sql. The origins are the identity where nothing was
-// rewritten.
-func clientDelimitersFor(sql, dialect string, caps capability.Capabilities) (string, clientdelimiter.Origins) {
-	facts := scriptFacts.Get(dialect)
-	if facts.described && !facts.scripts.ClientDelimiters || !facts.described && lexerext.Provided(dialect) != nil {
-		return sql, nil
-	}
-	// A directive stands only outside a literal, and where a literal ends is the
-	// dialect's rule, the one the lexer reads the rewritten text with.
-	rules, ok := dialectlexer.ClientDelimiterRules(dialect, caps)
-	if !ok {
-		return clientdelimiter.Normalize(sql)
-	}
-	return clientdelimiter.NormalizeFor(sql, rules)
+// clientDelimitersFor reads the client delimiter directives of sql as every
+// reader of a script reads them ([dialectlexer.ClientDelimiters]): the text
+// rewritten into semicolon-terminated SQL, where each part of it stands in
+// sql, and the statements sql delimits itself. A directive stands only outside
+// a literal, and where a literal ends is the dialect's rule, the one the lexer
+// reads the rewritten text with.
+func clientDelimitersFor(sql, dialect string, caps capability.Capabilities) clientdelimiter.Script {
+	return dialectlexer.ClientDelimiters(sql, dialect, caps)
 }
 
 // batchSeparator is the word that ends a batch in the dialect's scripts
@@ -386,14 +403,13 @@ func batchSeparator(dialect string) string {
 // A split asks once per script, and copying the whole descriptor through
 // platform.Lookup costs as much as splitting a short one.
 var scriptFacts = descriptortable.New(func(described descriptor.Dialect) describedScripts {
-	return describedScripts{described: described.Name != "", scripts: described.Scripts}
+	return describedScripts{scripts: described.Scripts}
 })
 
-// describedScripts is what [scriptFacts] holds for one dialect: whether the
-// process registry describes it, and what its descriptor states about scripts.
+// describedScripts is what [scriptFacts] holds for one dialect: what its
+// descriptor states about scripts.
 type describedScripts struct {
-	described bool
-	scripts   descriptor.Scripts
+	scripts descriptor.Scripts
 }
 
 // handleBatchSeparator ends the batch at a separator token that stands alone

@@ -102,8 +102,11 @@ type Parser struct {
 	input        string
 	// source is the text as written, and origins maps an offset in input back
 	// to it, since input has its client delimiter directives rewritten.
-	source    string
-	origins   clientdelimiter.Origins
+	source  string
+	origins clientdelimiter.Origins
+	// script is the script's client delimiter directives as read: where a
+	// statement a declared delimiter ends stops ([Parser.atDeclaredDelimiter]).
+	script    clientdelimiter.Script
 	current   lexer.Token
 	previous  lexer.Token
 	startTime time.Time
@@ -230,7 +233,8 @@ func NewParser(input string, opts ...Option) *Parser {
 		opt(p)
 	}
 	options := lexerOptions(p.dialect)
-	p.input, p.origins = normalizeClientDelimiters(input, p.dialect)
+	p.script = readClientDelimiters(input, p.dialect)
+	p.input, p.origins = p.script.Text, p.script.Origins
 	p.input = unwrapDumpStatements(p.input, p.dialect)
 	normalized := p.input
 	p.target = grammarOf(p.dialect)
@@ -262,16 +266,27 @@ func lexerOptions(dialect string) lexer.Options {
 	return dialectlexer.Options(dialect)
 }
 
-// normalizeClientDelimiters honors the script's client delimiter directives,
+// readClientDelimiters honors the script's client delimiter directives,
 // reading its literals by the rules of options so a line inside one is not
 // taken for a directive. A script with no dialect keeps a backslash as an
-// escape in every literal, as [clientdelimiter.Normalize] does.
-func normalizeClientDelimiters(input, dialect string) (string, clientdelimiter.Origins) {
+// escape in every literal, as [clientdelimiter.Read] does.
+func readClientDelimiters(input, dialect string) clientdelimiter.Script {
 	rules, ok := dialectlexer.ClientDelimiterRules(dialect, capability.Capabilities{})
 	if !ok {
-		return clientdelimiter.Normalize(input)
+		return clientdelimiter.Read(input)
 	}
-	return clientdelimiter.NormalizeFor(input, rules)
+	return clientdelimiter.ReadFor(input, rules)
+}
+
+// atDeclaredDelimiter reports whether the current token stands at or past the
+// delimiter a script declared that ends the statement start stands in. Under
+// `DELIMITER //` the statement ends there whatever a body the block tracker
+// reads in it holds open, as the statement splitter of `migrations up` ends it
+// ([clientdelimiter.Script.Statement]); the reader and the executor of one
+// script agree on where each statement ends.
+func (p *Parser) atDeclaredDelimiter(start int) bool {
+	piece, ok := p.script.Statement(start)
+	return ok && p.current.Start >= piece.End
 }
 
 // Parse parses the input SQL and returns a list of AST statements.

@@ -559,6 +559,17 @@ func Collect(p routineext.Cursor, statementStart int) (string, error) {
 			return "", err
 		}
 
+		// A delimiter the script declared ends the routine whatever the
+		// blocks hold open, as it ends the statement `migrations up` sends.
+		// A semicolon written before it, as in `END;//`, is the routine's
+		// own, and the one the delimiter is read as is consumed here.
+		if p.Delimited(statementStart) {
+			sql := strings.TrimSuffix(strings.TrimSpace(p.Fragment(statementStart, p.Current().Start)), ";")
+			if p.Current().Type == lexer.TokenSemicolon {
+				p.Advance()
+			}
+			return sql, nil
+		}
 		// A CASE statement holds semicolons before its END CASE, as a block
 		// does; a CASE expression holds none.
 		if p.Current().Type == lexer.TokenSemicolon && blocks.Depth() == 0 {
