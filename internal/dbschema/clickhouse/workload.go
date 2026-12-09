@@ -26,11 +26,17 @@ import (
 // in upper case, a name quoted only where it must be, and each setting value
 // as it was written.
 //
-// A server before 24.11, or one without the catalogs, has no workload
-// entities: the read records the whole kind as one the server cannot hold,
-// and the comparison refuses a declared entity with that reason. An account
-// refused the catalogs leaves the entities not inspected, and a declared
-// entity is undecided rather than planned.
+// A server before 24.11 has no workload entities, so the read sends no query
+// and records the kind as complete: the set is empty and fully read. That is
+// the release [capability.WorkloadEntities] steps at, and the comparison
+// reads the key, not this record, to refuse a declared entity there.
+//
+// From 24.11 both catalogs exist, but system.tables lists a system table only
+// to an account granted it. Measured on 24.11.5, 25.8.33 and 26.11.9: an
+// account granted SELECT on its own database alone counts neither catalog
+// there, and both reads answer code 497. So an account that sees fewer than
+// both catalogs, or is refused one, leaves the entities not inspected, and a
+// declared entity is undecided rather than planned.
 func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Database) error {
 	major, minor, known := releaseLine(r.version)
 	if !known {
@@ -39,8 +45,7 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 		return nil
 	}
 	if major < 24 || major == 24 && minor < 11 {
-		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Unrepresentable,
-			Reason: fmt.Sprintf("ClickHouse %s has no workload entities; they arrive in 24.11", r.version)}, nil)
+		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	}
 	var tables uint64
 	if err := r.db.QueryRowContext(ctx,
@@ -48,8 +53,9 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 		return fmt.Errorf("clickhouse: look up the workload entity catalogs: %w", err)
 	}
 	if tables < 2 {
-		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Unrepresentable,
-			Reason: "the server has no system.workloads and system.resources; ClickHouse holds workload entities from 24.11"}, nil)
+		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Uninspected,
+			Reason: fmt.Sprintf("the account sees %d of system.resources and system.workloads in system.tables, "+
+				"which lists a system table only to an account granted it", tables)}, nil)
 	}
 	var objects []schemaext.Object
 	var unread []schemaext.SubjectCoverage
