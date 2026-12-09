@@ -241,7 +241,7 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 	// the no-dialect path stays PostgreSQL-safe (backslash is literal).
 	options := dialectlexer.ForSession(dialect, caps)
 	lexr := lexer.NewLexerWithOptions(sql, options)
-	var statements []string
+	statements := make([]string, 0)
 	var currentStatement strings.Builder
 	state := sqlcompound.New(dialect)
 	separator := batchSeparator(dialect)
@@ -253,10 +253,7 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 	// and comments, so a dump restriction is recognized only before one.
 	started := false
 	batchStart := 0
-	// delimited is the statement the script delimits itself that the
-	// statement being read is, when inPiece; see [clientdelimiter.Script.Statement].
-	var delimited clientdelimiter.Piece
-	inPiece := false
+	delimiters := delimitedCut{script: script}
 
 	for {
 		token := lexr.NextToken()
@@ -264,28 +261,11 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 		if token.Type == lexer.TokenEOF {
 			break
 		}
-		if inPiece && token.Start >= delimited.End {
-			// The delimiter the script declared ends the statement, whatever
-			// a compound body the tracker reads in it holds open, and the
-			// next statement starts with no body open.
-			statements = endDelimitedStatement(statements, &currentStatement, &state)
-			inPiece, started, skippingLine = false, false, false
-			if token.Start < delimited.Next {
-				// The semicolon the delimiter is read as, or the white
-				// space between the statement's own semicolon and it.
-				continue
-			}
-		}
-		if !inPiece {
-			delimited, inPiece = script.Statement(token.Start)
-			if inPiece && started {
-				// The statement before ends where this one begins, as the
-				// mysql client sends what it holds when it reads a
-				// directive. Comments alone are kept: they stand above the
-				// statement that follows them.
-				statements = endStatement(statements, &currentStatement, &state)
-				started = false
-			}
+		// The semicolon a delimiter is read as reaches the statement after
+		// it, which it ends while it holds nothing.
+		var cut bool
+		if statements, cut = endAtDelimiter(delimiters.at(token.Start), statements, &currentStatement, &state, started); cut {
+			started, skippingLine = false, false
 		}
 		if skippingLine {
 			skippingLine = !endsLine(token)
@@ -343,21 +323,74 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 	}
 
 	// Add any remaining statement
-	stmt := strings.TrimSpace(currentStatement.String())
-	if stmt != "" {
-		statements = append(statements, stmt)
-	}
 	unterminated := ""
 	if state.Unterminated() {
-		unterminated = stmt
+		unterminated = strings.TrimSpace(currentStatement.String())
 	}
+	return endStatement(statements, &currentStatement, &state), unterminated
+}
 
-	// Ensure we always return a non-nil slice
-	if statements == nil {
-		return make([]string, 0), unterminated
+// delimitedCut follows the statements a script delimits itself
+// ([clientdelimiter.Script.Statement]) while a reader walks the rewritten
+// text token by token. Under a delimiter the script declared, a statement runs
+// to the delimiter, whatever a compound body the block tracker reads in it
+// holds open, and the next statement starts with no body open.
+type delimitedCut struct {
+	script clientdelimiter.Script
+	// piece is the delimited statement the token before stands in, when
+	// inPiece.
+	piece   clientdelimiter.Piece
+	inPiece bool
+}
+
+// delimiterStep is what the script's delimiters do at one token.
+type delimiterStep struct {
+	// ended is the statement whose delimiter the token stands at or past,
+	// when ends.
+	ended clientdelimiter.Piece
+	// ends reports that the delimiter ends the statement being read before
+	// the token.
+	ends bool
+	// delimiter reports a token of the delimiter itself: the semicolon the
+	// rewrite wrote for it, or the white space between the statement's own
+	// semicolon and it. It belongs to no statement.
+	delimiter bool
+	// begins reports that a delimited statement begins at the token, so the
+	// statement read before it ends there, as the mysql client sends what it
+	// holds when it reads a directive.
+	begins bool
+}
+
+// at is the step at the token that starts at offset of the rewritten text.
+// Offsets must not decrease from one call to the next.
+func (c *delimitedCut) at(offset int) delimiterStep {
+	var step delimiterStep
+	if c.inPiece && offset >= c.piece.End {
+		step = delimiterStep{ended: c.piece, ends: true, delimiter: offset < c.piece.Next}
+		c.inPiece = false
+		if step.delimiter {
+			return step
+		}
 	}
+	if !c.inPiece {
+		c.piece, c.inPiece = c.script.Statement(offset)
+		step.begins = c.inPiece && !step.ends
+	}
+	return step
+}
 
-	return statements, unterminated
+// endAtDelimiter ends the statement being read where step says a delimiter
+// ends it, or where a delimited statement begins after a statement that
+// started, and reports whether it ended one. A statement of comments alone is
+// kept before a delimited statement: they stand above it.
+func endAtDelimiter(step delimiterStep, statements []string, current *strings.Builder, state *sqlcompound.State, started bool) ([]string, bool) {
+	switch {
+	case step.ends:
+		return endDelimitedStatement(statements, current, state), true
+	case step.begins && started:
+		return endStatement(statements, current, state), true
+	}
+	return statements, false
 }
 
 // endDelimitedStatement is [endStatement] at a delimiter the script declared.

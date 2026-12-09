@@ -73,34 +73,21 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 	skippingLine, started := false, false
 	// A statement the script delimits itself is cut where
 	// [SplitSQLStatementsForDialect] cuts it, at its delimiter.
-	var delimited clientdelimiter.Piece
-	inPiece := false
+	delimiters := delimitedCut{script: script}
 	for {
 		token := lexr.NextToken()
 		if token.Type == lexer.TokenEOF {
 			break
 		}
-		if inPiece && token.Start >= delimited.End {
-			// The delimiter the script declared ends the statement, whatever
-			// a compound body the tracker reads in it holds open.
-			if started {
-				statements = appendSourceStatement(statements, delimitedStatement(sql, script, delimited, current.String()), options)
-				current.Reset()
-			}
+		step := delimiters.at(token.Start)
+		if step.ends || step.begins && started {
+			statements = appendSourceStatement(statements, sourceAtDelimiter(sql, script, step, current.String()), options)
+			current.Reset()
 			state.Reset()
-			inPiece, started, skippingLine = false, false, false
-			if token.Start < delimited.Next {
-				continue
-			}
+			started, skippingLine = false, false
 		}
-		if !inPiece {
-			delimited, inPiece = script.Statement(token.Start)
-			if inPiece && started {
-				statements = appendSourceStatement(statements, SourceStatement{Text: current.String()}, options)
-				current.Reset()
-				state.Reset()
-				started = false
-			}
+		if step.delimiter {
+			continue
 		}
 		if skippingLine {
 			skippingLine = !endsLine(token)
@@ -140,10 +127,21 @@ func SplitSourceStatements(sql, dialect string) []SourceStatement {
 		observeToken(&state, token)
 		current.WriteString(token.Value)
 	}
-	if inPiece && started {
-		return appendSourceStatement(statements, delimitedStatement(sql, script, delimited, current.String()), options)
+	if delimiters.inPiece && started {
+		return appendSourceStatement(statements, delimitedStatement(sql, script, delimiters.piece, current.String()), options)
 	}
 	return appendSourceStatement(statements, SourceStatement{Text: current.String()}, options)
+}
+
+// sourceAtDelimiter is the source of the statement step ends: one its
+// delimiter ends ([delimitedStatement]), or one a delimited statement after it
+// ends, which runs to where that statement begins. Text of comments alone
+// comes back as a statement [appendSourceStatement] leaves out.
+func sourceAtDelimiter(sql string, script clientdelimiter.Script, step delimiterStep, text string) SourceStatement {
+	if step.ends {
+		return delimitedStatement(sql, script, step.ended, text)
+	}
+	return SourceStatement{Text: text}
 }
 
 // delimitedStatement is the source of the statement a delimiter the script

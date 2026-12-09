@@ -553,7 +553,7 @@ Filegroups with their data files, partition functions and partition schemes
 take no capability key: only SQL Server has them, so their owner binds each
 declaration to SQL Server, and a schema rendered or planned for another target
 leaves them out. So does the placement of a table or an index on a filegroup
-or a scheme, `ON [fg]` or `ON [ps]([column])`; see the
+or a scheme, `ON [fg]` or `ON [ps]` with its partitioning column; see the
 [SQL Server page](site/src/content/docs/databases/sqlserver.md#table-and-index-placement).
 
 YDB has no preset here. The [YDB provider](site/src/content/docs/extend/providers/ydb.md)

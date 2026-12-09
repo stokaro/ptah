@@ -308,7 +308,7 @@ Losing the partitioning produces one ordinary table where a partitioned one was
 declared. The MySQL family refuses this partition key instead of dropping it:
 its own partitioning holds partition definitions the key does not, and is
 declared with `PARTITION BY` or the `partition_by` platform property (see
-[MySQL table partitioning](/databases/mysql/#table-partitioning)). CockroachDB
+[MySQL table partitioning](../../databases/mysql/#table-partitioning)). CockroachDB
 refuses it too. SQLite and Oracle report a schema and a role as unsupported objects
 outright, so they name the loss already and add no second line about a property.
 

@@ -2294,7 +2294,7 @@ server's scheduling. Planning reads a declaration without replaying it.
   of one server.
 - A read of a dev database reads the entities of the dev server, because they
   belong to the server and not to the database. A command that builds the
-  desired state by reading a dev database back takes those entities as
+  desired schema by reading a dev database back takes those entities as
   declared. If the dev server holds entities the target lacks, the plan creates
   them on the target and claims their hierarchies. Replay refuses entities, so
   the dev server holds only those created on it by hand. Use a dev server that

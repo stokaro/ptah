@@ -244,7 +244,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 		case strings.HasPrefix(input[pos:], "--"):
 			pos = writeUntilLineEnd(&output, input, pos)
 		case strings.HasPrefix(input[pos:], "/*"):
-			pieces.holds = pieces.holds || executableCommentAt(input, pos)
+			pieces.comment(input, pos)
 			pos = writeUntilBlockCommentEnd(&output, input, pos)
 		case rules.opensLineComment(input, pos) && (!rewrite || !strings.HasPrefix(input[pos:], delimiter)):
 			pos = writeUntilLineEnd(&output, input, pos)
@@ -260,9 +260,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 			pieces.holds = true
 			pos = writeDollarSign(&output, input, pos, inputStart, rules, tags, &names)
 		default:
-			// A semicolon alone is no statement: the mysql client sends one,
-			// and the server reports the query empty.
-			pieces.holds = pieces.holds || !isSpaceByte(input[pos]) && input[pos] != ';'
+			pieces.byteAt(input, pos)
 			output.WriteByte(input[pos])
 			pos++
 		}
@@ -282,6 +280,19 @@ type pieceScan struct {
 	// holds reports that the statement holds something other than white space
 	// and comments, which is what makes it a statement.
 	holds bool
+}
+
+// comment notes the block comment at pos of input: an executable comment, which
+// the server runs, makes the statement hold something.
+func (p *pieceScan) comment(input string, pos int) {
+	p.holds = p.holds || executableCommentAt(input, pos)
+}
+
+// byteAt notes the byte at pos of input, read outside any literal or comment.
+// A semicolon alone is no statement: the mysql client sends one, and the
+// server reports the query empty.
+func (p *pieceScan) byteAt(input string, pos int) {
+	p.holds = p.holds || !isSpaceByte(input[pos]) && input[pos] != ';'
 }
 
 // delimit ends the statement at a delimiter, writing the semicolon the
