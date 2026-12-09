@@ -863,13 +863,15 @@ read` and `ptah-compat schema inspect` write it back. The server stores an
 expression and a bound in its own spelling, so the comparison reads both
 without letter case, backticks and white space outside quoted literals:
 `YEAR(created)` compares equal to the `year(`created`)` the server reports.
+
 The bound of a `RANGE` or `LIST` partition that is not a `COLUMNS` form must be
 a whole number, `NULL` in a list, or `MAXVALUE`, because the server stores an
-expression there as the number it evaluates to. It stores a whole number
-without leading zeros, so `VALUES LESS THAN (010)` compares equal to the `10`
-it reports. The values of a `LIST` partition compare as a set, `COLUMNS` forms
-included: `VALUES IN (3, 1, 2)` compares equal to `VALUES IN (1, 2, 3)`. A
-plan writes a bound as the source declares it.
+expression there as the number it evaluates to. It stores an unquoted whole
+number without leading zeros in every form, so `VALUES LESS THAN (010)` and
+`VALUES LESS THAN (010, '2020-01-01')` compare equal to the `10` it reports; a
+quoted literal keeps its bytes. The values of a `LIST` partition compare as a
+set, `COLUMNS` forms included: `VALUES IN (3, 1, 2)` compares equal to
+`VALUES IN (1, 2, 3)`. A plan writes a bound as the source declares it.
 
 A plan changes the partitions of a table that exists in place:
 

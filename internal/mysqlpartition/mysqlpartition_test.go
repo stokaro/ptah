@@ -225,6 +225,10 @@ func TestComparableBound(t *testing.T) {
 		{name: "a list sorted", p: listOfID, values: "3, NULL, 01, 2", want: "1,2,3,null"},
 		{name: "a columns literal keeps its zeros", p: rangeColumns, values: "'010'", want: "'010'"},
 		{name: "a range columns tuple keeps its order", p: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"a", "b"}}, values: "5, 1", want: "5,1"},
+		{name: "a range columns number loses its zeros", p: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"a", "d"}},
+			values: "010, '2020-1-1'", want: "10,'2020-1-1'"},
+		{name: "a list columns tuple loses its zeros and is sorted", p: mysqlschema.Partitioning{Method: "LIST", Columns: []string{"a", "r"}},
+			values: "(02, 'b'), (1, '01')", want: "(1,'01'),(2,'b')"},
 		{name: "a hash partition has none", p: mysqlschema.Partitioning{Method: "HASH", Expr: "id"}, values: "", want: ""},
 	}
 	for _, row := range rows {
