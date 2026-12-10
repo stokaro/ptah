@@ -88,6 +88,9 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if scope.TrustedSQL {
 		return nil
 	}
+	if err := refuseSettingsAfterRowsStart(tokens); err != nil {
+		return err
+	}
 	if err := validateClickHouseInsertTarget(scope.Database, tokens); err != nil {
 		return err
 	}

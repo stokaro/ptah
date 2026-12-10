@@ -50,10 +50,17 @@ var numericSettingTypes = map[string]bool{
 	"Milliseconds": true, "Seconds": true,
 }
 
-// allowedTextSettings are the settings of an enumeration type that a migration
-// writes and that do nothing outside the statement that sets them, or the
-// session a SET holds for. A setting joins this list only with a reason.
+// allowedTextSettings are the settings of an enumeration or a time zone type
+// that a migration writes and that do nothing outside the statement that sets
+// them, or the session a SET holds for. A setting joins this list only with a
+// reason.
 var allowedTextSettings = map[string]bool{
+	// date_time_input_format says how text becomes a DateTime in the rows and
+	// literals the statement reads: basic, best_effort or best_effort_us.
+	// Measured on 24.10, `INSERT INTO d VALUES ('2024-01-02T03:04:05Z')` fails
+	// with code 6 under basic and stores the row under best_effort, so a
+	// migration that inserts ISO 8601 times sets it.
+	"date_time_input_format": true,
 	// distributed_ddl_output_mode says how the result of an ON CLUSTER query
 	// reads: a table of hosts, nothing, or NULL for a host that did not
 	// answer. The guard refuses ON CLUSTER, so in a replay it changes no
@@ -65,6 +72,13 @@ var allowedTextSettings = map[string]bool{
 	// server's temporary files at most, which the server removes when the
 	// query ends. An INSERT ... SELECT of a migration sets it for a large join.
 	"join_algorithm": true,
+	// session_timezone gives now() and the DateTime values the session parses
+	// and prints a time zone. The server takes only a name its time zone data
+	// holds: measured on both lines, '/etc/passwd' and '../../../../etc/passwd'
+	// fail with code 36. It does not reach a table: under 'Asia/Tokyo', a
+	// DateTime column and a DEFAULT now() are created as DateTime, and read
+	// back the same.
+	"session_timezone": true,
 }
 
 // settingCatalog is what the guard knows of the dev server's settings, read
@@ -131,8 +145,43 @@ func (c settingCatalog) refusal(name string) string {
 	}
 	allowed := slices.Sorted(maps.Keys(allowedTextSettings))
 	return "its type on the server is " + settingType + ", and a run that does not trust its SQL accepts " +
-		"a setting of a number, boolean or time span type, or " + strings.Join(allowed, " or ") +
+		"a setting of a number, boolean or time span type, or one of " + strings.Join(allowed[:len(allowed)-1], ", ") +
+		" and " + allowed[len(allowed)-1] +
 		": a setting of text can make the server run SQL or write a file that no clause of the statement names"
+}
+
+// booleanSettingTypes are the setting types whose setting 26.11 sets to true
+// when a list names it without a value. Measured on 26.11, a name without a
+// value is refused for every other type with code 53, MaxThreads, Double,
+// String, Map and OverflowMode among them, and a name system.settings does not
+// list with code 115, a custom setting's included (`SELECT 1 SETTINGS SQL_x`).
+// 24.10 refuses any name without a value as a syntax error. BoolAuto and
+// BoolForce were not measured and are counted here, which reads more lists.
+var booleanSettingTypes = map[string]bool{"Bool": true, "BoolAuto": true, "BoolForce": true}
+
+// namesNoSetting reports a list the server does not read as settings: not a
+// SET's nor a table's storage settings, with no name given a value, and with
+// a name the server refuses without one, as a setting it does not list or of a
+// type other than [booleanSettingTypes]. Such a list cannot run as settings,
+// so it holds the statement's own words: in `CREATE TABLE k (id UInt64,
+// settings String)`, `ADD COLUMN settings String` or `INSERT INTO settings
+// VALUES`, the word settings names a column or a table, and the guard reads
+// the word after it as a setting with no value. A list read before a session
+// is read is a list.
+func (c settingCatalog) namesNoSetting(list settingsList) bool {
+	if c.unread != "" || list.session || list.storage {
+		return false
+	}
+	refused := false
+	for _, assignment := range list.assignments {
+		if assignment.value != noValue {
+			return false
+		}
+		if settingType, listed := c.types[assignment.name]; !listed || !booleanSettingTypes[settingType] {
+			refused = true
+		}
+	}
+	return refused
 }
 
 // storageRefusal is [settingCatalog.refusal] for the setting name in a list
@@ -156,13 +205,17 @@ func (c settingCatalog) storageRefusal(name string) string {
 // refuseUntypedSetting refuses, on a run that does not trust its SQL, a
 // statement that sets a setting settings refuses, and a statement with a list
 // of settings the guard does not read to its end. Only the statement's SQL is
-// read ([sqlTokens]).
+// read ([sqlTokens]), and a list the server does not read as settings is
+// skipped ([settingCatalog.namesNoSetting]).
 func refuseUntypedSetting(tokens []lexer.Token, scope replay.Scope, settings settingCatalog) error {
 	if scope.TrustedSQL {
 		return nil
 	}
 	tokens = sqlTokens(tokens)
 	for _, list := range settingsLists(tokens) {
+		if settings.namesNoSetting(list) {
+			continue
+		}
 		if !list.readable {
 			return &replay.Refusal{
 				Dialect:   platform.ClickHouse,
@@ -173,15 +226,14 @@ func refuseUntypedSetting(tokens []lexer.Token, scope replay.Scope, settings set
 			}
 		}
 		for _, assignment := range list.assignments {
-			name := tokenText(tokens[assignment.name])
-			reason := settings.refusal(name)
+			reason := settings.refusal(assignment.name)
 			if list.storage {
-				reason = settings.storageRefusal(name)
+				reason = settings.storageRefusal(assignment.name)
 			}
 			if reason != "" {
 				return &replay.Refusal{
 					Dialect:   platform.ClickHouse,
-					Operation: name + " setting",
+					Operation: assignment.name + " setting",
 					Reason:    reason,
 					Remedy:    "leave the setting out of the migration",
 				}
@@ -212,8 +264,10 @@ type settingsList struct {
 // settingsLists reads every list of settings in tokens: a SET that begins
 // the statement, and each SETTINGS keyword, followed by a list in
 // parentheses, as a dictionary, a column and a projection take it, or by a
-// bare one. A list with no assignment is no list, such as SET ROLE or a
-// column called settings, and is readable.
+// bare one. A list with no assignment is no list, such as SET ROLE, a column
+// called settings or the columns of a table called settings, and is readable:
+// the server reads no list whose first word is not a name followed by an
+// equals sign, a comma or the list's end.
 func settingsLists(tokens []lexer.Token) []settingsList {
 	var lists []settingsList
 	if keywordAt(tokens, 0, "SET") {
@@ -237,7 +291,7 @@ func settingsLists(tokens []lexer.Token) []settingsList {
 			lists = append(lists, settingsList{
 				assignments: assignments,
 				storage:     enclosing[index] != -1,
-				readable:    end == closing && tokens[closing].MatchOperatorValue(")"),
+				readable:    len(assignments) == 0 || end == closing && tokens[closing].MatchOperatorValue(")"),
 			})
 			continue
 		}
@@ -254,8 +308,10 @@ func settingsLists(tokens []lexer.Token) []settingsList {
 // engineSettingsKeywords returns the indexes of the SETTINGS keywords that
 // end an engine clause of a statement that creates a table or a view
 // ([topLevelEngineNameIndexes]): the first SETTINGS outside parentheses after
-// the engine's name, before a word that begins the next clause
-// ([endsEngineClause]). A SETTINGS after AS SELECT is the query's.
+// the engine's name that a setting follows, before a word that begins the
+// next clause ([endsEngineClause]). A SETTINGS after AS SELECT is the query's,
+// and one no setting follows names a column, as in `ORDER BY settings
+// SETTINGS index_granularity = 8192`.
 func engineSettingsKeywords(tokens []lexer.Token) map[int]bool {
 	object, ok := readCreatedObject(tokens)
 	if !ok {
@@ -281,8 +337,11 @@ func engineSettingsKeywords(tokens []lexer.Token) map[int]bool {
 				continue
 			}
 			if keywordAt(tokens, index, "SETTINGS") {
-				keywords[index] = true
-				break
+				if assignments, _ := settingAssignments(tokens, index+1); len(assignments) > 0 {
+					keywords[index] = true
+					break
+				}
+				continue
 			}
 			if endsEngineClause(token) {
 				break

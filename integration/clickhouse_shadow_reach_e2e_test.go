@@ -5,6 +5,7 @@ package integration_test
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -993,12 +994,13 @@ func TestCheckpointShadowRefusesAnErrorsFileE2E(t *testing.T) {
 }
 
 // The settings a migration commonly writes are numbers, booleans and spans of
-// time, or the two settings of another type the guard allows, and a table's
+// time, or the settings of another type the guard allows, and a table's
 // MergeTree settings, a storage policy the server declares among them. A
 // history that writes them replays on either line on a run that does not trust
 // its SQL, and the shadow holds nothing afterwards. allow_nullable_key is a
 // MergeTree setting, which both lines refuse in a SET (code 115), so the
-// history gives it to the table.
+// history gives it to the table. 24.10 refuses the time with a Z in VALUES
+// under the default date_time_input_format (code 6), so the history sets it.
 func TestCheckpointShadowReplaysCommonSettingsE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -1018,14 +1020,135 @@ func TestCheckpointShadowReplaysCommonSettingsE2E(t *testing.T) {
 					"SET alter_sync = 2",
 					"SET allow_experimental_json_type = 1",
 					"SET distributed_ddl_output_mode = 'none'",
+					"SET date_time_input_format = 'best_effort'",
+					"SET session_timezone = 'UTC'",
 					"CREATE TABLE events (k Nullable(UInt64), v String) ENGINE = MergeTree ORDER BY k " +
 						"SETTINGS allow_nullable_key = 1, storage_policy = 'default', index_granularity = 8192",
+					"CREATE TABLE stamps (t DateTime) ENGINE = MergeTree ORDER BY t",
+					"INSERT INTO stamps VALUES ('2024-01-02T03:04:05Z')",
 				},
 				{
 					"INSERT INTO events SETTINGS max_execution_time = 60, max_threads = 1e3 VALUES (1, 'a'), (2, 'b')",
 					"INSERT INTO events SELECT e.k + 10, e.v FROM events AS e JOIN events AS f ON e.k = f.k " +
 						"SETTINGS max_execution_time = 60, join_algorithm = 'hash'",
 					"ALTER TABLE events UPDATE v = 'c' WHERE k = 1",
+				},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// With allow_settings_after_format_in_insert on, the server reads a SETTINGS
+// list after an INSERT's format name or VALUES as settings, so an errors file
+// written there lands in user_files. A run that does not trust its SQL refuses
+// a SET of the setting, and rows that begin with the word SETTINGS where the
+// connection turns it on, which no statement of the migration shows; nothing
+// is written either way.
+func TestCheckpointShadowRefusesSettingsAfterTheFormatE2E(t *testing.T) {
+	engines := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	forms := []struct {
+		name       string
+		connection string
+		set        []string
+		rows       string
+		wantErr    string
+	}{
+		{
+			name:    "a SET of the setting",
+			set:     []string{"SET allow_settings_after_format_in_insert = 1"},
+			rows:    "FORMAT CSV SETTINGS %s\n\"a\"\n1",
+			wantErr: `(?s).*clickhouse migration replay rejects allow_settings_after_format_in_insert setting because .*`,
+		},
+		{
+			name:       "the setting on the connection, rows after FORMAT",
+			connection: "?allow_settings_after_format_in_insert=1",
+			rows:       "FORMAT CSV SETTINGS %s\n\"a\"\n1",
+			wantErr:    `(?s).*clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because .*PTAH_TRUST_REPLAY_SQL.*`,
+		},
+		{
+			name:       "the setting on the connection, rows after VALUES",
+			connection: "?allow_settings_after_format_in_insert=1",
+			rows:       "VALUES SETTINGS %s ('a'), ('1')",
+			wantErr:    `(?s).*clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because .*PTAH_TRUST_REPLAY_SQL.*`,
+		},
+	}
+
+	for _, engine := range engines {
+		for _, form := range forms {
+			t.Run(engine.name+"/"+form.name, func(t *testing.T) {
+				c := qt.New(t)
+				adminURL := dbtarget.URL(c, engine.engine)
+				shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				errorsFile := databaseNameOf(c, shadow) + "_zzafter"
+				settings := "input_format_record_errors_file_path = '" + errorsFile + ".log', input_format_allow_errors_num = 5"
+				dir := writeStepDirectory(c, [][]string{
+					{"CREATE TABLE local_t (n UInt64) ENGINE = MergeTree ORDER BY n"},
+					append(slices.Clone(form.set), "INSERT INTO local_t "+fmt.Sprintf(form.rows, settings)),
+				})
+
+				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+					"migrations", "checkpoint",
+					"--migrations-dir", dir,
+					"--shadow-db", shadow+form.connection,
+					"--dry-run",
+				)
+
+				c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+				c.Assert(got.Stderr, qt.Matches, form.wantErr)
+				c.Assert(catalogReadBack(c, adminURL, []string{
+					"SELECT toString(count()) FROM file('" + errorsFile + "*.log', 'LineAsString', 'line String')",
+				}), qt.DeepEquals, [][]string{{"0"}})
+			})
+		}
+	}
+}
+
+// A column or a table called settings is a name, which the server reads as
+// one, and a history that names one replays on either line on a run that does
+// not trust its SQL.
+func TestCheckpointShadowReplaysNamesCalledSettingsE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{
+					"SET allow_experimental_json_type = 1",
+					"CREATE TABLE last_column (id UInt64, settings String) ENGINE = MergeTree ORDER BY id",
+					"CREATE TABLE sort_key (settings String, id UInt64) ENGINE = MergeTree ORDER BY settings " +
+						"SETTINGS index_granularity = 8192",
+					"CREATE TABLE commented (id UInt64, settings JSON COMMENT 'payload') ENGINE = MergeTree ORDER BY id",
+					"CREATE TABLE added (id UInt64) ENGINE = MergeTree ORDER BY id",
+				},
+				{
+					"ALTER TABLE added ADD COLUMN settings String",
+					"CREATE TABLE settings (key String, value String) ENGINE = MergeTree ORDER BY key",
+					"INSERT INTO settings (key, value) VALUES ('a', 'b')",
+					"INSERT INTO settings VALUES ('c', 'd')",
 				},
 			})
 

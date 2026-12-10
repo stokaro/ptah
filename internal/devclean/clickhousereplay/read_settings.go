@@ -64,6 +64,43 @@ var sessionReadSettings = map[string]bool{"limit": true, "offset": true}
 // evaluated whatever they say.
 var formatOverrideSettings = map[string]bool{"format": true, "input_format": true, "output_format": true}
 
+// grammarSettings are the settings that change where the server's reading of
+// a statement's text as SQL begins or ends, with the reason each is refused.
+// The guard reads every statement as ClickHouse SQL that begins with the
+// word that names it, and the rows of an INSERT as data, so a setting that
+// moves either line makes it read a statement as something it is not. Set to
+// anything but 0 or false, in a SET or in SETTINGS, one is refused on every
+// run, as a SET of dialect is (dialect_setting.go). 26.11 and 24.10 both list
+// them, as Bool.
+//
+// The other settings of 26.11 whose names speak of a dialect, a parser or a
+// syntax move neither line. enable_*_dialect and polyglot_dialect only enable
+// or tune a value of dialect; max_parser_depth, max_parser_backtracks and
+// max_query_size are limits whose breach fails the statement (measured: with
+// max_query_size = 40, an INSERT whose SQL is longer fails with code 62 on both
+// lines); allow_deprecated_syntax_for_merge_tree accepts an older spelling of
+// an engine's arguments; allow_archive_path_syntax changes how a file path
+// reads, and the table functions that take one are refused on a run that does
+// not trust its SQL; readonly makes later writes fail (measured: code 164 on
+// 26.11), which fails the run, and the shadow's cleanup still removes what the
+// run created.
+var grammarSettings = map[string]string{
+	"allow_settings_after_format_in_insert": "the server reads a SETTINGS list after an INSERT's FORMAT name or " +
+		"VALUES keyword as settings of the statement, where the guard reads it as the statement's rows",
+	"implicit_select": "the server runs a statement that begins with an expression as a SELECT " +
+		"(measured: `1 + 2` returns 3 on 26.11 and 24.10), where the guard reads a statement by the word it begins with",
+}
+
+// queryCacheSettings are the settings that turn on the server's query cache.
+// Set to anything but 0 or false, one is refused on a run that does not trust
+// its SQL. Measured on 26.11: with `SETTINGS use_query_cache = 1,
+// query_cache_ttl = 999999999, query_cache_share_between_users = 1` the
+// server keeps a result past `DROP TABLE ... SYNC`, for every user, and a
+// later replay on a dev database of the same name read the earlier run's
+// rows from it. query_cache_ttl and the other query_cache_* settings do
+// nothing while the cache is off.
+var queryCacheSettings = map[string]bool{"use_query_cache": true, "enable_writes_to_query_cache": true}
+
 // refusedSetting is a setting assignment [readSettingAssignment] refuses.
 type refusedSetting struct {
 	// name is the setting's name, lower case.
@@ -85,6 +122,8 @@ const (
 		"are SQL expressions the server evaluates"
 	pageReason = "every later query of the session pages its result: without limit the server refuses each one " +
 		"(code 36 on 26.11), and with limit each read skips (page - 1) * limit rows, the guard's own reads included"
+	queryCacheReason = "it lets the server keep the statement's result in a cache that outlives the run and the dev " +
+		"database, and that a later statement reading a table of the same name may read instead of the table"
 )
 
 // readSettingAssignment reads the assignments of a SET and of every SETTINGS
@@ -95,21 +134,37 @@ const (
 //   - a [sqlTextSettings] or [formatOverrideSettings] setting, in a SET on
 //     every run and in SETTINGS on a run that does not trust its SQL;
 //   - in a SET, page, a [sessionReadSettings] setting or an overflow mode
-//     other than throw, on every run.
+//     other than throw, on every run;
+//   - a [grammarSettings] setting set to anything but 0 or false, on every
+//     run;
+//   - a [queryCacheSettings] setting set to anything but 0 or false, on a run
+//     that does not trust its SQL.
 //
 // A name is read as the server reads it, quoted or not, and compared in any
 // letter case. Only the statement's SQL is read: the rows of an INSERT whose
 // rows follow its header are data, so a CSV row that holds the word SETTINGS
-// is not a settings clause ([sqlTokens]).
+// is not a settings clause ([sqlTokens]). A name written without a value is
+// read only where it is a boolean, a [grammarSettings] or a
+// [queryCacheSettings] one: the server refuses every other setting without a
+// value ([booleanSettingTypes]), so such a name sets nothing. In `INSERT INTO
+// settings FORMAT Values`, as the server prints the rows of a table called
+// settings, FORMAT is the word after the table's name.
 func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 	tokens = sqlTokens(tokens)
 	for _, list := range settingsLists(tokens) {
 		inSet := list.session
 		for _, assignment := range list.assignments {
-			name := strings.ToLower(tokenText(tokens[assignment.name]))
+			name := strings.ToLower(assignment.name)
+			if assignment.value == noValue && grammarSettings[name] == "" && !queryCacheSettings[name] {
+				continue
+			}
 			switch {
 			case assignment.value != noValue && tokens[assignment.value].MatchOperatorValue("{"):
 				return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
+			case grammarSettings[name] != "" && !setToFalse(tokens, assignment):
+				return refusedSetting{name: name, reason: grammarSettings[name], everyRun: true}, true
+			case queryCacheSettings[name] && !setToFalse(tokens, assignment):
+				return refusedSetting{name: name, reason: queryCacheReason}, true
 			case sqlTextSettings[name]:
 				return refusedSetting{name: name, reason: sqlTextReason, everyRun: inSet}, true
 			case formatOverrideSettings[name]:
@@ -133,6 +188,18 @@ func overflowModeOtherThanThrow(tokens []lexer.Token, assignment settingAssignme
 	value := assignment.value
 	return value == noValue || value >= len(tokens) || tokens[value].Type != lexer.TokenString || strings.HasPrefix(tokens[value].Value, `"`) ||
 		!strings.EqualFold(tokenText(tokens[value]), "throw")
+}
+
+// setToFalse reports an assignment whose value is the number 0 or the word
+// false, in any letter case, and nothing else. A name written without a value
+// is set to true.
+func setToFalse(tokens []lexer.Token, assignment settingAssignment) bool {
+	value := assignment.value
+	if value == noValue || value >= len(tokens) || afterSettingValue(tokens, value) != value+1 {
+		return false
+	}
+	token := tokens[value]
+	return token.Type == lexer.TokenIdentifier && (token.Value == "0" || strings.EqualFold(token.Value, "false"))
 }
 
 // refuseReadSetting refuses a statement that sets a setting

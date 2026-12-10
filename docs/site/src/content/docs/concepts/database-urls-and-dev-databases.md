@@ -1105,7 +1105,8 @@ accepts:
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
   through a table function, any table engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose
-  type on the server is not a number, a boolean or a span of time, `BACKUP`,
+  type on the server is not a number, a boolean or a span of time, the query
+  cache turned on, `INSERT` rows that begin with the word `SETTINGS`, `BACKUP`,
   `FREEZE`, `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
@@ -1124,9 +1125,10 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so do a statement the server reads otherwise than the guard and a
-`SET dialect` to a language other than `clickhouse`: the guard cannot say
-where such a statement acts. A `SET` that changes what the guard's own reads
+so do a statement the server reads otherwise than the guard, a
+`SET dialect` to a language other than `clickhouse`, and
+`allow_settings_after_format_in_insert` or `implicit_select` turned on: the
+guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
 of the session return, or the format the server reads a statement's rows in,
 and a setting whose value is a map, stay refused too; the
 [ClickHouse page](../../databases/clickhouse/) lists them.

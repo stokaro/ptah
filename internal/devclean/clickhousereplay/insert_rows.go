@@ -3,6 +3,7 @@ package clickhousereplay
 import (
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 )
@@ -58,11 +59,44 @@ func sqlTokens(tokens []lexer.Token) []lexer.Token {
 	return tokens
 }
 
-// settingAssignment holds the token indexes of one name = value assignment
-// in a list of settings. value is [noValue] for a name written without one,
-// which 26.11 reads as set to true; 24.10 refuses it as a syntax error.
+// With allow_settings_after_format_in_insert on, the server reads a SETTINGS
+// list written after an INSERT's format name, or after its VALUES keyword, as
+// SQL. Measured on 26.11 and 24.10 over one session: after `SET
+// allow_settings_after_format_in_insert = 1`, `INSERT INTO s FORMAT CSV
+// SETTINGS input_format_record_errors_file_path = 'x.log',
+// input_format_allow_errors_num = 5` with one bad row writes user_files/x.log,
+// and `INSERT INTO s VALUES SETTINGS max_threads = 2 ('b')` stores the row.
+// The guard reads the text after the format name or VALUES as rows
+// ([insertHeaderEnd]), so it reads no setting there, and a user profile or the
+// connection can turn the setting on without a statement of the migration.
+// So a run that does not trust its SQL refuses rows that begin with the bare
+// word SETTINGS, whatever the session says.
+
+// refuseSettingsAfterRowsStart refuses an INSERT whose rows follow its header
+// and begin with the bare word SETTINGS, after any comment, in any letter
+// case. The caller calls it on a run that does not trust its SQL only.
+func refuseSettingsAfterRowsStart(tokens []lexer.Token) error {
+	end, ok := insertHeaderEnd(tokens)
+	if !ok || !keywordAt(tokens, end+1, "SETTINGS") {
+		return nil
+	}
+	return &replay.Refusal{
+		Dialect:   platform.ClickHouse,
+		Operation: "SETTINGS after FORMAT or VALUES",
+		Reason: "with allow_settings_after_format_in_insert on, which a user profile or the connection can set, " +
+			"the server reads that list as settings of the statement, where the guard reads it as the statement's rows",
+		Remedy: "write the settings before FORMAT or VALUES, or quote the first value of the rows",
+	}
+}
+
+// settingAssignment is one name = value assignment in a list of settings.
 type settingAssignment struct {
-	name, value int
+	// name is the setting's name as the server reads it ([settingName]).
+	name string
+	// value is the index of the value's first token, or [noValue] for a name
+	// written without one, which 26.11 reads as a boolean set to true; 24.10
+	// refuses it as a syntax error.
+	value int
 }
 
 // noValue is the value index of a setting written without a value.
@@ -80,13 +114,13 @@ const noValue = -1
 func settingAssignments(tokens []lexer.Token, index int) ([]settingAssignment, int) {
 	var assignments []settingAssignment
 	for index < len(tokens) {
-		next := index + 1
+		name, next := settingName(tokens, index)
 		switch {
 		case next < len(tokens) && tokens[next].MatchOperatorValue("="):
-			assignments = append(assignments, settingAssignment{name: index, value: next + 1})
+			assignments = append(assignments, settingAssignment{name: name, value: next + 1})
 			index = afterSettingValue(tokens, next+1)
 		case isNameToken(tokens[index]) && (endsSettingsList(tokens, next) || tokens[next].MatchOperatorValue(",")):
-			assignments = append(assignments, settingAssignment{name: index, value: noValue})
+			assignments = append(assignments, settingAssignment{name: name, value: noValue})
 			index = next
 		default:
 			return assignments, index
@@ -97,6 +131,22 @@ func settingAssignments(tokens []lexer.Token, index int) ([]settingAssignment, i
 		index++
 	}
 	return assignments, index
+}
+
+// settingName reads the setting name that begins at index and returns it with
+// the index after it: the name without its quotes, and a dotted name as its
+// parts joined by dots. Measured on 26.11 and 24.10, `SELECT
+// getSetting('max_threads') SETTINGS SQL_a.b = 1, max_threads = 2` returns 2:
+// the server reads SQL_a.b as one custom setting and the list goes on, so a
+// reader that stopped at the dot would not see the settings after it.
+func settingName(tokens []lexer.Token, index int) (string, int) {
+	parts := []string{tokenText(tokens[index])}
+	index++
+	for index+1 < len(tokens) && tokens[index].MatchOperatorValue(".") && isNameToken(tokens[index+1]) {
+		parts = append(parts, tokenText(tokens[index+1]))
+		index += 2
+	}
+	return strings.Join(parts, "."), index
 }
 
 // endsSettingsList reports a token at index that may follow a settings list

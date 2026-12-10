@@ -28,10 +28,12 @@ func TestGuardValidate_HappyPathSettingType(t *testing.T) {
 		{name: "a fraction with an exponent", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS max_execution_time = 1.5e3, mutations_sync = 1"},
 		{name: "a negative exponent", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS max_execution_time = 1e-3, mutations_sync = 1"},
 		{name: "a fraction with no leading digit", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS max_execution_time = .5e1, mutations_sync = 1"},
-		{name: "a setting with no value", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS use_query_cache, max_threads = 2"},
+		{name: "a setting with no value", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS optimize_on_insert, max_threads = 2"},
 		{name: "an INSERT's settings before its rows", statement: "INSERT INTO ptah_dev.t SETTINGS async_insert = 0, wait_for_async_insert = 1 VALUES (1)"},
 		{name: "the allowed DDL output mode", statement: "SET distributed_ddl_output_mode = 'none'"},
 		{name: "the allowed join algorithm", statement: "INSERT INTO ptah_dev.t SELECT a.x FROM ptah_dev.a JOIN ptah_dev.b ON a.x = b.x SETTINGS join_algorithm = 'hash'"},
+		{name: "the allowed DateTime input format", statement: "SET date_time_input_format = 'best_effort'"},
+		{name: "the allowed time zone", statement: "SET session_timezone = 'Asia/Tokyo'"},
 		{
 			name: "MergeTree settings of text and of an enumeration",
 			statement: "CREATE TABLE ptah_dev.t (k Nullable(UInt64)) ENGINE = MergeTree ORDER BY k SETTINGS allow_nullable_key = 1, " +
@@ -100,7 +102,8 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 				"format_schema = 'SELECT throwIf(1, ''ran'')', format_schema_message_name = 'M' FORMAT Protobuf",
 			wantErr: `clickhouse migration replay rejects format_schema_source setting because its type on the server is String, ` +
 				`and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, ` +
-				`or distributed_ddl_output_mode or join_algorithm: a setting of text can make the server run SQL ` +
+				`or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: ` +
+				`a setting of text can make the server run SQL ` +
 				`or write a file that no clause of the statement names; leave the setting out of the migration`,
 		},
 		{
@@ -130,11 +133,6 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 			wantErr:   `.* rejects dialect setting because its type on the server is Dialect, .*`,
 		},
 		{
-			name:      "a time zone",
-			statement: "SET session_timezone = 'UTC'",
-			wantErr:   `.* rejects session_timezone setting because its type on the server is Timezone, .*`,
-		},
-		{
 			name:      "a name in another letter case",
 			statement: "SET MAX_THREADS = 2",
 			wantErr: `clickhouse migration replay rejects MAX_THREADS setting because the server's system.settings lists ` +
@@ -152,7 +150,7 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 		},
 		{
 			name:      "a setting after a setting with no value",
-			statement: "INSERT INTO ptah_dev.s SELECT x FROM ptah_dev.a SETTINGS use_query_cache, format_schema_source = 'query'",
+			statement: "INSERT INTO ptah_dev.s SELECT x FROM ptah_dev.a SETTINGS optimize_on_insert, format_schema_source = 'query'",
 			wantErr:   `.* rejects format_schema_source setting because .*`,
 		},
 		{
@@ -171,6 +169,14 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 			statement: "CREATE DICTIONARY ptah_dev.d (k UInt64, v String) PRIMARY KEY k SOURCE(NULL()) " +
 				"LAYOUT(FLAT()) LIFETIME(0) SETTINGS(format_schema_source = 'query')",
 			wantErr: `.* rejects format_schema_source setting because its type on the server is String, .*`,
+		},
+		{
+			// Neither line lists a refresh setting in any system table, so its
+			// type cannot be read.
+			name: "a refreshable view's refresh setting",
+			statement: "CREATE MATERIALIZED VIEW ptah_dev.mv REFRESH EVERY 1 HOUR SETTINGS refresh_retries = 3 " +
+				"TO ptah_dev.t AS SELECT x FROM ptah_dev.a",
+			wantErr: `.* rejects refresh_retries setting because the server's system.settings lists no setting of that name, .*`,
 		},
 		{
 			name:      "a number split by a comment",

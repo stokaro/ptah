@@ -630,14 +630,18 @@ replays on. It accepts a number, a boolean or a span of time: the types `Bool`,
 and `Seconds`. 24.10 has all of them but `BoolAuto`, `BoolForce`, `DoubleAuto`,
 `FloatAuto` and `Int32`.
 
-Two settings of another type replay as well, because they do nothing outside
-their statement. `distributed_ddl_output_mode` shapes the result of an
-`ON CLUSTER` query, which the replay refuses anyway. `join_algorithm` chooses
-how a join of the tables the statement names runs; every algorithm returns the
-same rows.
+Some settings of another type replay as well, because they do nothing outside
+their statement or its session. `distributed_ddl_output_mode` shapes the result
+of an `ON CLUSTER` query, which the replay refuses anyway. `join_algorithm`
+chooses how a join of the tables the statement names runs; every algorithm
+returns the same rows. `date_time_input_format` says how text becomes a
+`DateTime`: on 24.10, `INSERT INTO d VALUES ('2024-01-02T03:04:05Z')` fails
+(code 6) unless it is `'best_effort'`. `session_timezone` gives `now()` and the
+session's `DateTime` values a time zone; the server takes only a name its time
+zone data holds, and a table created under it keeps a plain `DateTime` column.
 
-Every other setting is refused: a string, a map, a character, a time zone, an
-enumeration, and a name the server does not list. That includes a name in
+Every other setting is refused: a string, a map, a character, an enumeration,
+and a name the server does not list. That includes a name in
 another letter case, which the server does not know either (code 115), and a
 custom `SQL_` setting. Where the replay cannot read `system.settings`, it
 refuses every setting.
@@ -651,7 +655,7 @@ schema it returns under `format_schemas`. On both lines,
 a file under `user_files`.
 
 ```text
-clickhouse migration replay rejects format_schema_source setting because its type on the server is String, and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, or distributed_ddl_output_mode or join_algorithm: a setting of text can make the server run SQL or write a file that no clause of the statement names; leave the setting out of the migration; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+clickhouse migration replay rejects format_schema_source setting because its type on the server is String, and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: a setting of text can make the server run SQL or write a file that no clause of the statement names; leave the setting out of the migration; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
 ```
 
 A table's settings follow their own rule. In the settings that end an engine
@@ -667,10 +671,33 @@ there (code 115).
 
 The replay reads a list of settings to its end. A number the lexer splits,
 such as `1e3`, `1.5e-3` or `.5`, is one value, as the server reads it, and a
-name with no value, which 26.11 reads as true, is a setting. A list that ends
+dotted name, such as a custom `SQL_a.b`, is one name. A list that ends
 anywhere but at the end of the statement, a closing parenthesis or the clause
 after the list, such as `FORMAT`, `VALUES`, `SELECT` or `AS`, may hold settings
 the replay did not read, and is refused.
+
+A name with no value is a setting only where the server takes it alone: 26.11
+sets a boolean setting named alone to true, and refuses a name of any other
+type (code 53) or one it does not list (code 115); 24.10 refuses every name
+without a value. A list of such names that the server refuses is the
+statement's own words, and replays. So a column or a table called `settings`
+replays, as in `CREATE TABLE k (id UInt64, settings String)`,
+`ALTER TABLE k ADD COLUMN settings String` or `INSERT INTO settings VALUES`,
+where the word after `settings` is no setting.
+
+The settings of a refreshable materialized view's `REFRESH` clause, such as
+`refresh_retries = 3`, are refused on a run that does not trust its SQL:
+neither line lists them in `system.settings` or in another system table, so the
+replay cannot read their type. Such a view replays on a run that trusts its
+SQL.
+
+On a run that does not trust its SQL, the replay refuses `use_query_cache` and
+`enable_writes_to_query_cache` set to anything but `0` or `false`. Measured on
+26.11, with `use_query_cache = 1, query_cache_ttl = 999999999,
+query_cache_share_between_users = 1` the server keeps a result past
+`DROP TABLE ... SYNC` for every user, and a later replay on a dev database of
+the same name read the earlier run's rows from it. The other `query_cache_*`
+settings do nothing while the cache is off, and replay by their type.
 
 Some settings change how the replay's own reads of the session return, and
 their refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1` included:
@@ -698,7 +725,9 @@ replay only on a run that trusts its SQL. A limit or a page in one statement's
 read of a `ReplacingMergeTree` or `CollapsingMergeTree` table returns.
 
 The replay reads settings in the statement's SQL only: the rows of an
-`INSERT ... FORMAT CSV` are data, even where a row holds the word `SETTINGS`.
+`INSERT ... FORMAT CSV` are data, even where a row holds the word `SETTINGS`
+after its first value. Rows that begin with the word are refused; see
+below.
 
 ```text
 clickhouse migration replay rejects additional_result_filter setting because the server reads its value as SQL, or as the name of a table or a database, and the guard does not read what that text does; leave the setting out of the migration
@@ -712,6 +741,34 @@ dialect to anything but `'clickhouse'` on every run, `PTAH_TRUST_REPLAY_SQL=1`
 included. A query's own `SETTINGS dialect = ...` does not change how that query
 reads. It replays on a run that trusts its SQL, and the type rule refuses it on
 any other run, since `Dialect` is an enumeration.
+
+`allow_settings_after_format_in_insert` and `implicit_select` move where the
+server's reading of a statement as SQL begins or ends. With the first on, the
+server reads a `SETTINGS` list written after an `INSERT`'s `FORMAT` name, or
+after `VALUES`, as settings of the statement: measured on both lines,
+`INSERT INTO t FORMAT CSV SETTINGS input_format_record_errors_file_path =
+'x.log', input_format_allow_errors_num = 5` with a bad row then writes
+`user_files/x.log`. With the second on, `1 + 2` runs as a `SELECT`. The replay
+reads an `INSERT`'s rows as data, and a statement by the word it begins with,
+so it refuses either setting set to anything but `0` or `false`, in a `SET` or
+in `SETTINGS`, on every run, `PTAH_TRUST_REPLAY_SQL=1` included.
+
+A user profile, or a setting in the connection URL, can turn
+`allow_settings_after_format_in_insert` on without a statement of the
+migration. So on a run that does not trust its SQL, the replay also refuses an
+`INSERT` whose rows begin with the word `SETTINGS`, after the format name or
+`VALUES`, whatever the session says. Write the settings before `FORMAT`, or
+quote the first value of the rows.
+
+```text
+clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because with allow_settings_after_format_in_insert on, which a user profile or the connection can set, the server reads that list as settings of the statement, where the guard reads it as the statement's rows; write the settings before FORMAT or VALUES, or quote the first value of the rows; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+```
+
+The other settings of 26.11 whose names speak of a dialect, a parser or a
+syntax replay by their type: the `enable_*_dialect` settings and
+`polyglot_dialect` only enable or tune a value of `dialect`; `max_query_size`,
+`max_parser_depth` and `max_parser_backtracks` are limits whose breach fails
+the statement; `readonly` makes later writes fail, which fails the replay.
 
 ## Tables and their engine clauses
 

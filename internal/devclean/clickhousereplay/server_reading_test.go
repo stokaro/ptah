@@ -20,8 +20,9 @@ import (
 // output_format, format_schema_source, format_schema_message_name or database.
 var measuredSettingTypes = map[string]string{
 	"additional_result_filter": "String", "additional_table_filters": "Map", "allow_experimental_json_type": "Bool",
-	"alter_sync": "UInt64", "async_insert": "Bool", "database": "String", "dialect": "Dialect",
-	"distributed_ddl_output_mode": "DistributedDDLOutputMode", "enable_analyzer": "Bool", "format": "String",
+	"allow_settings_after_format_in_insert": "Bool", "alter_sync": "UInt64", "async_insert": "Bool", "database": "String", "dialect": "Dialect",
+	"date_time_input_format": "DateTimeInputFormat", "distributed_ddl_output_mode": "DistributedDDLOutputMode",
+	"enable_analyzer": "Bool", "enable_writes_to_query_cache": "Bool", "format": "String", "implicit_select": "Bool",
 	"format_csv_delimiter": "Char", "format_schema": "String", "format_schema_message_name": "String",
 	"format_schema_source": "String", "input_format": "String", "input_format_allow_errors_num": "UInt64",
 	"input_format_record_errors_file_path":                "String",
@@ -30,7 +31,8 @@ var measuredSettingTypes = map[string]string{
 	"join_algorithm": "JoinAlgorithm", "lightweight_mutation_projection_mode": "LightweightMutationProjectionMode",
 	"limit": "Double", "max_block_size": "NonZeroUInt64", "max_execution_time": "Seconds",
 	"max_result_rows": "UInt64", "max_threads": "MaxThreads", "mutations_sync": "UInt64", "offset": "Double",
-	"output_format": "String", "page": "Double", "result_overflow_mode": "OverflowMode",
+	"optimize_on_insert": "Bool", "output_format": "String", "page": "Double", "query_cache_share_between_users": "Bool",
+	"query_cache_ttl": "Seconds", "result_overflow_mode": "OverflowMode",
 	"session_timezone": "Timezone", "use_query_cache": "Bool", "wait_for_async_insert": "Bool",
 }
 

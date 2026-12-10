@@ -186,11 +186,16 @@ func TestGuardValidate_HappyPathReadSetting(t *testing.T) {
 			// The rows of a CSV INSERT are data: a row that holds the word SETTINGS
 			// is a string, not a settings clause.
 			name:      "a CSV row that reads like a settings clause",
-			statement: "INSERT INTO ptah_dev.s FORMAT CSV SETTINGS filter = 'x'",
+			statement: "INSERT INTO ptah_dev.s FORMAT CSV\nnote SETTINGS filter = 'x'",
 		},
 		{
 			name:      "a TSV row that reads like a settings clause",
-			statement: "INSERT INTO ptah_dev.s FORMAT TSV SETTINGS additional_result_filter = '0'",
+			statement: "INSERT INTO ptah_dev.s FORMAT TSV\nnote SETTINGS additional_result_filter = '0'",
+		},
+		{
+			name:      "CSV rows that begin with the word SETTINGS on a trusted run",
+			statement: "INSERT INTO ptah_dev.s FORMAT CSV SETTINGS filter = 'x'",
+			trusted:   true,
 		},
 		{
 			// These narrow what Values evaluates; the guard reads every Values row
