@@ -211,6 +211,8 @@ func TestCanonical_PostgreSQL_DistinctConditions(t *testing.T) {
 		{name: "a cast to another type", left: "n::text <> ''", right: "((n)::varchar <> ''::text)"},
 		{name: "a string cast to another type", left: "s <> 'a'", right: "(s <> 'a'::character varying)"},
 		{name: "addition inside multiplication", left: "(1 + 2) * 3", right: "(1 + (2 * 3))"},
+		{name: "a comparison cast to text, and the comparison", left: "((('a'::text = x))::text = 't'::text)", right: "('a' = x) = 't'"},
+		{name: "a sum cast to text, and the sum", left: "('1' + x)::text = 'b'", right: "'1' + x = 'b'"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

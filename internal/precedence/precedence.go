@@ -1679,6 +1679,9 @@ func (r *reader) bindsTighter(bound int) bool {
 func (r *reader) atom() (operation, bool) {
 	start := r.pos
 	op, ok := r.primary()
+	// A cast to text is dropped only from a primary that is one string: a
+	// group that begins with one, ('a' = x)::text, is another value.
+	literal := ok && r.pos == start+1 && r.tokens[start].kind == kindLiteral && strings.HasPrefix(r.tokens[start].text, "'")
 	for primary := true; ok; primary = false {
 		next, more := r.peek()
 		if more && r.table.casts && next.kind == kindSymbol && next.text == "::" {
@@ -1692,8 +1695,8 @@ func (r *reader) atom() (operation, bool) {
 			if !typed {
 				return operation{}, false
 			}
-			if !r.table.textLiteralCasts || typ != "text" || !strings.HasPrefix(op.text, "'") {
-				op, r.casts = castOperation(op, typ), true
+			if !r.table.textLiteralCasts || typ != "text" || !literal {
+				op, r.casts, literal = castOperation(op, typ), true, false
 			}
 			continue
 		}
@@ -1708,7 +1711,7 @@ func (r *reader) atom() (operation, bool) {
 		if index, ok = r.expression(0); !ok || !r.consume(kindCloseBracket) {
 			return operation{}, false
 		}
-		op = atomOperation(op.enclosed(atomPrecedence) + "[" + index.text + "]")
+		op, literal = atomOperation(op.enclosed(atomPrecedence)+"["+index.text+"]"), false
 	}
 	return op, ok
 }
