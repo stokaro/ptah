@@ -2,6 +2,7 @@ package clickhouse_test
 
 import (
 	"database/sql/driver"
+	"errors"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -10,69 +11,107 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
-// The two inventories DropAllTables takes, spelled out here rather than
-// imported so the test pins the SQL a reader would have to change on purpose.
-const cleanupViewsQuery = `
-	SELECT name FROM system.tables
+// cleanupObjectsQuery is the one inventory DropAllTables takes, spelled out
+// here rather than imported so the test pins the SQL a reader would have to
+// change on purpose.
+const cleanupObjectsQuery = `
+	SELECT database, name, engine, create_table_query,
+	       loading_dependent_database, loading_dependent_table
+	FROM system.tables
 	WHERE database = currentDatabase()
 	  AND is_temporary = 0
-	  AND engine IN ('View', 'MaterializedView')
 	ORDER BY name
 `
 
-const cleanupTablesQuery = `
-	SELECT name FROM system.tables
-	WHERE database = currentDatabase()
-	  AND is_temporary = 0
-	  AND (
-	    engine LIKE '%MergeTree'
-	    OR engine = 'Memory'
-	    OR engine = 'Log'
-	    OR engine = 'TinyLog'
-	    OR engine = 'StripeLog'
-	  )
-	  AND engine NOT LIKE '%View'
-	ORDER BY name
-`
+// cleanupObjectsColumns are the columns of cleanupObjectsQuery.
+var cleanupObjectsColumns = []string{
+	"database", "name", "engine", "create_table_query", "loading_dependent_database", "loading_dependent_table",
+}
 
-// TestWriterDropAllTables_DropsViewsBeforeTables pins what a ClickHouse reset
-// destroys and in which order.
-//
-// Every caller of DropAllTables replays DDL into the database afterwards -- the
-// shadow replay in migration/generator, the dev-database cleanup in
-// internal/atlasschema, the integration harness -- so a view or materialized
-// view left standing makes the next CREATE fail with "already exists" rather
-// than being a merely smaller destructive scope.
-//
-// The table inventory is read AFTER the views are dropped. Deriving the storage
-// names first and subtracting them is a guess, and in an Ordinary database a
-// materialized view created with TO owns no storage while ".inner.<view name>"
-// is still what a storage-owning view of that name would be called -- so a real
-// table spelled that way, the view's own target included, was left standing by
-// the reset. Asking after the drops needs no guess: what is still there is a
-// table, and the query below subtracts nothing.
-func TestWriterDropAllTables_DropsViewsBeforeTables(t *testing.T) {
-	c := qt.New(t)
-	queries := []sqlMockQuery{
-		{
-			sql: cleanupViewsQuery,
-			result: dbtest.QueryResult{
-				Columns: []string{"name"},
-				Rows:    [][]driver.Value{{"mv_users"}, {"v_users"}},
-			},
-		},
-		{
-			sql: cleanupTablesQuery,
-			result: dbtest.QueryResult{
-				Columns: []string{"name"},
-				Rows:    [][]driver.Value{{"users"}},
-			},
-		},
+// cleanupRow is one row of cleanupObjectsQuery in database ptah_test.
+func cleanupRow(name, engine, createSQL string, dependents ...string) []driver.Value {
+	databases := make([]string, 0, len(dependents))
+	for range dependents {
+		databases = append(databases, "ptah_test")
 	}
+	return []driver.Value{"ptah_test", name, engine, createSQL, databases, append(make([]string, 0), dependents...)}
+}
+
+// TestWriterDropAllTables_DropsEveryObjectInDependencyOrder pins what a
+// ClickHouse reset destroys and in which order: every object of the database,
+// whatever its engine, views first, a dictionary with DROP DICTIONARY, and each
+// object after the objects that need it to load.
+//
+// Every caller of DropAllTables replays DDL into the database afterwards, so an
+// object left standing makes the next CREATE fail with "already exists". The
+// rows are the engines 26.11 and 24.10 keep beside the MergeTree family. The
+// dependencies are the three the servers refuse a drop for: the table a
+// dictionary reads (source), the dictionary a Dictionary-engine table reads
+// (lookup_table), and the dictionary a DEFAULT calls with dictGet (enriched).
+// A materialized view's storage table is listed and dropped after its view,
+// where IF EXISTS skips it.
+func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
+	c := qt.New(t)
+	queries := []sqlMockQuery{{
+		sql: cleanupObjectsQuery,
+		result: dbtest.QueryResult{
+			Columns: cleanupObjectsColumns,
+			Rows: [][]driver.Value{
+				cleanupRow(".inner_id.1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.1` (id UInt64) ENGINE = MergeTree ORDER BY id"),
+				cleanupRow("buffered", "Buffer", "CREATE TABLE ptah_test.buffered (id UInt64) ENGINE = Buffer(ptah_test, source, 1, 1, 1, 1, 1, 1, 1)"),
+				cleanupRow("enriched", "MergeTree", "CREATE TABLE ptah_test.enriched (id UInt64, v String DEFAULT dictGet('ptah_test.lookup', 'v', id)) ENGINE = MergeTree ORDER BY id"),
+				cleanupRow("live", "LiveView", "CREATE LIVE VIEW ptah_test.live AS SELECT count() FROM ptah_test.source"),
+				cleanupRow("lookup", "Dictionary", "CREATE DICTIONARY ptah_test.lookup (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'source')) LIFETIME(0) LAYOUT(FLAT())", "enriched", "lookup_table"),
+				cleanupRow("lookup_table", "Dictionary", "CREATE TABLE ptah_test.lookup_table (id UInt64, v String) ENGINE = Dictionary(ptah_test.lookup)"),
+				cleanupRow("merged", "Merge", "CREATE TABLE ptah_test.merged (id UInt64) ENGINE = Merge(ptah_test, '^source$')"),
+				cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"),
+				cleanupRow("nothing", "Null", "CREATE TABLE ptah_test.nothing (id UInt64) ENGINE = Null"),
+				cleanupRow("source", "MergeTree", "CREATE TABLE ptah_test.source (id UInt64, v String) ENGINE = MergeTree ORDER BY id", "lookup"),
+				cleanupRow("v", "View", "CREATE VIEW ptah_test.v AS SELECT id FROM ptah_test.merged"),
+			},
+		},
+	}}
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `mv_users` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `v_users` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `users` SYNC"},
+		{sql: "DROP VIEW IF EXISTS `live` SYNC"},
+		{sql: "DROP VIEW IF EXISTS `mv` SYNC"},
+		{sql: "DROP VIEW IF EXISTS `v` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `lookup_table` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `.inner_id.1` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `buffered` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `enriched` SYNC"},
+		{sql: "DROP DICTIONARY IF EXISTS `lookup` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `merged` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `nothing` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `source` SYNC"},
+	}
+	db := openClickHouseSQLMock(t, c, queries, execs)
+
+	err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").DropAllTables(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	assertClickHouseSQLMockComplete(c, db, queries, execs)
+}
+
+// TestWriterDropAllTables_IgnoresADependentInAnotherDatabase pins that only a
+// dependent of the same database orders the drops: a dependent elsewhere is
+// not dropped by this reset, so waiting for it would hold the object back
+// forever, and the server's refusal names it instead.
+func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
+	c := qt.New(t)
+	queries := []sqlMockQuery{{
+		sql: cleanupObjectsQuery,
+		result: dbtest.QueryResult{
+			Columns: cleanupObjectsColumns,
+			Rows: [][]driver.Value{
+				{"ptah_test", "a_source", "MergeTree", "CREATE TABLE ptah_test.a_source (id UInt64) ENGINE = MergeTree ORDER BY id",
+					[]string{"other"}, []string{"z_table"}},
+				cleanupRow("z_table", "MergeTree", "CREATE TABLE ptah_test.z_table (id UInt64) ENGINE = MergeTree ORDER BY id"),
+			},
+		},
+	}}
+	execs := []sqlMockExec{
+		{sql: "DROP TABLE IF EXISTS `a_source` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `z_table` SYNC"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 
@@ -89,16 +128,17 @@ func TestWriterDropAllTables_DropsViewsBeforeTables(t *testing.T) {
 // names a table that does not exist and IF EXISTS hides it.
 func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 	c := qt.New(t)
-	queries := []sqlMockQuery{
-		{
-			sql:    cleanupViewsQuery,
-			result: dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{"v`_users"}}},
+	queries := []sqlMockQuery{{
+		sql: cleanupObjectsQuery,
+		result: dbtest.QueryResult{
+			Columns: cleanupObjectsColumns,
+			Rows: [][]driver.Value{
+				cleanupRow(`a\b`, "MergeTree", "CREATE TABLE ptah_test.`a\\\\b` (id UInt64) ENGINE = MergeTree ORDER BY id"),
+				cleanupRow("us`ers", "Memory", "CREATE TABLE ptah_test.`us``ers` (id UInt64) ENGINE = Memory"),
+				cleanupRow("v`_users", "View", "CREATE VIEW ptah_test.`v``_users` AS SELECT 1"),
+			},
 		},
-		{
-			sql:    cleanupTablesQuery,
-			result: dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{`a\b`}, {"us`ers"}}},
-		},
-	}
+	}}
 	execs := []sqlMockExec{
 		{sql: "DROP VIEW IF EXISTS `v``_users` SYNC"},
 		{sql: "DROP TABLE IF EXISTS `a\\\\b` SYNC"},
@@ -110,4 +150,17 @@ func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	assertClickHouseSQLMockComplete(c, db, queries, execs)
+}
+
+// TestWriterDropAllTables_FailurePath pins that a listing the server refuses
+// stops the reset before any drop.
+func TestWriterDropAllTables_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	queries := []sqlMockQuery{{sql: cleanupObjectsQuery, err: errors.New("code 497: not enough privileges")}}
+	db := openClickHouseSQLMock(t, c, queries, nil)
+
+	err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").DropAllTables(t.Context())
+
+	c.Assert(err, qt.ErrorMatches, `clickhouse: list objects to drop: code 497: not enough privileges`)
+	assertClickHouseSQLMockComplete(c, db, queries, nil)
 }

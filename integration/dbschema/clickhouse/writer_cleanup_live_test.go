@@ -7,14 +7,17 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/dbschema"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/schemaclean"
 	"ptah.run/internal/sqlident"
 )
 
@@ -183,6 +186,105 @@ func TestWriterDropDatabaseRealm_RejectsLegacyServerLive(t *testing.T) {
 	).Scan(&objectCount)
 	c.Assert(err, qt.IsNil)
 	c.Assert(objectCount, qt.Equals, uint64(1))
+}
+
+// TestWriterDropAllTablesDropsEveryEngineLive pins that the reset every replay
+// runs before it empties the database whatever engine each object has. Each
+// object below stands in system.tables on 26.11 and 24.10, and the servers
+// refuse three drop orders: the table a dictionary reads before the
+// dictionary, the dictionary a Dictionary-engine table reads before that
+// table, and the dictionary a DEFAULT calls with dictGet before that table
+// (code 630). The URL table names a port nothing listens on, and creating it
+// dials nothing.
+func TestWriterDropAllTablesDropsEveryEngineLive(t *testing.T) {
+	for _, server := range []dbtarget.Engine{dbtarget.ClickHouse, dbtarget.ClickHouse2410} {
+		t.Run(server.String(), func(t *testing.T) {
+			c := qt.New(t)
+			db, database := openLiveClickHouseRealmDatabase(t, server)
+			// Creating a table of the Dictionary engine loads the dictionary,
+			// which connects back to the server as the user it names.
+			address, err := url.Parse(dbtarget.URL(t, server))
+			c.Assert(err, qt.IsNil)
+			password, _ := address.User.Password()
+			credentials := " USER '" + address.User.Username() + "' PASSWORD '" + password + "'"
+			name := func(object string) string { return sqlident.Qualified(platform.ClickHouse, database, object) }
+			quotedDatabase := sqlident.Quote(platform.ClickHouse, database)
+			statements := []string{
+				"CREATE TABLE " + name("source") + " (id UInt64, v String) ENGINE = MergeTree ORDER BY id",
+				"CREATE TABLE " + name("merged") + " AS " + name("source") + " ENGINE = Merge(" + quotedDatabase + ", '^source$')",
+				"CREATE TABLE " + name("buffered") + " AS " + name("source") +
+					" ENGINE = Buffer(" + quotedDatabase + ", source, 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+				"CREATE TABLE " + name("distributed") + " AS " + name("source") +
+					" ENGINE = Distributed(default, " + quotedDatabase + ", source)",
+				"CREATE TABLE " + name("nothing") + " (id UInt64) ENGINE = Null",
+				"CREATE TABLE " + name("members") + " (id UInt64) ENGINE = Set",
+				"CREATE TABLE " + name("joined") + " (id UInt64, v String) ENGINE = Join(ANY, LEFT, id)",
+				"CREATE TABLE " + name("rocks") + " (id UInt64, v String) ENGINE = EmbeddedRocksDB PRIMARY KEY id",
+				"CREATE TABLE " + name("generated") + " (id UInt64) ENGINE = GenerateRandom",
+				"CREATE TABLE " + name("remote_csv") + " (id UInt64) ENGINE = URL('http://127.0.0.1:9/x.csv', CSV)",
+				"CREATE TABLE " + name("local_csv") + " (id UInt64) ENGINE = File(CSV)",
+				"CREATE DICTIONARY " + name("lookup") + " (id UInt64, v String) PRIMARY KEY id " +
+					"SOURCE(CLICKHOUSE(DB '" + database + "' TABLE 'source'" + credentials + ")) LIFETIME(0) LAYOUT(FLAT())",
+				"CREATE TABLE " + name("lookup_table") + " (id UInt64, v String) ENGINE = Dictionary(" + name("lookup") + ")",
+				"CREATE TABLE " + name("enriched") + " (id UInt64, v String DEFAULT dictGet('" + database +
+					".lookup', 'v', id)) ENGINE = MergeTree ORDER BY id",
+				"CREATE VIEW " + name("over_merged") + " AS SELECT id FROM " + name("merged"),
+				"CREATE MATERIALIZED VIEW " + name("stored") + " ENGINE = MergeTree ORDER BY id AS SELECT id FROM " + name("source"),
+			}
+			for _, statement := range statements {
+				_, err := db.ExecContext(t.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("execute ClickHouse fixture statement: %s", statement))
+			}
+
+			// The plan a cleanup shows names what the reset drops: the reader's
+			// tables and views, and the writer's catalog for the rest.
+			address.Path = "/" + database
+			conn, err := dbschema.ConnectToDatabase(t.Context(), address.String())
+			c.Assert(err, qt.IsNil)
+			t.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+			plan, err := schemaclean.Inspect(t.Context(), conn)
+			c.Assert(err, qt.IsNil)
+			planned := make([]string, 0, len(plan.Objects))
+			for _, object := range plan.Objects {
+				planned = append(planned, object.Type+" "+object.Name)
+			}
+			slices.Sort(planned)
+			c.Assert(planned, qt.DeepEquals, []string{
+				"dictionary lookup",
+				"materialized_view stored",
+				"table buffered",
+				"table distributed",
+				"table enriched",
+				"table generated",
+				"table joined",
+				"table local_csv",
+				"table lookup_table",
+				"table members",
+				"table merged",
+				"table nothing",
+				"table remote_csv",
+				"table rocks",
+				"table source",
+				"view over_merged",
+			})
+
+			err = clickhouse.NewClickHouseWriter(db, database).DropAllTables(t.Context())
+			c.Assert(err, qt.IsNil)
+
+			var remaining []string
+			rows, err := db.QueryContext(t.Context(),
+				"SELECT name || ' (' || engine || ')' FROM system.tables WHERE database = ? ORDER BY name", database)
+			c.Assert(err, qt.IsNil)
+			for rows.Next() {
+				var object string
+				c.Assert(rows.Scan(&object), qt.IsNil)
+				remaining = append(remaining, object)
+			}
+			c.Assert(rows.Err(), qt.IsNil)
+			c.Assert(rows.Close(), qt.IsNil)
+			c.Assert(remaining, qt.HasLen, 0)
+		})
+	}
 }
 
 func openLiveClickHouseRealmDatabase(t *testing.T, server dbtarget.Engine) (*sql.DB, string) {

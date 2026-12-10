@@ -137,8 +137,9 @@ func clickHouse() descriptor.Dialect {
 		Quoting: descriptor.Quoting{Style: descriptor.QuoteBacktick},
 
 		// Cleanup: what a development database cleanup reads.
-		// The writer drops tables, views and materialized views, and the
-		// reader already reports both revision tables.
+		// The writer drops every view, dictionary and table, the reader
+		// reports tables, views and materialized views and both revision
+		// tables, and the writer's cleanup catalog lists the rest.
 		Cleanup: descriptor.Cleanup{
 			Views:             true,
 			MaterializedViews: true,

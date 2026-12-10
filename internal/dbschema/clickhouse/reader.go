@@ -411,6 +411,18 @@ type tableRow struct {
 	engineFull, partitionKey, samplingKey, createQuery string
 }
 
+// readTableEnginesPredicate is the condition on system.tables.engine of the
+// tables the reader reads. The writer's cleanup catalog lists the tables it
+// leaves out, so a cleanup plan names every table DropAllTables drops; one
+// predicate keeps the two from disagreeing when an engine joins the reader.
+const readTableEnginesPredicate = `
+	engine LIKE '%MergeTree'
+	OR engine = 'Memory'
+	OR engine = 'Log'
+	OR engine = 'TinyLog'
+	OR engine = 'StripeLog'
+`
+
 // listTables reads the tables of dbName whose engine stores rows, leaving out
 // the storage of materialized views.
 func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, error) {
@@ -420,13 +432,7 @@ func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, err
 		FROM system.tables
 		WHERE database = ?
 		  AND is_temporary = 0
-		  AND (
-		    engine LIKE '%MergeTree'
-		    OR engine = 'Memory'
-		    OR engine = 'Log'
-		    OR engine = 'TinyLog'
-		    OR engine = 'StripeLog'
-		  )
+		  AND (`+readTableEnginesPredicate+`)
 		  AND engine NOT LIKE '%View'
 		  AND name NOT IN (`+materializedViewInnerTablesSubquery+`)
 		ORDER BY name

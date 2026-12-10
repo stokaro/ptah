@@ -306,11 +306,17 @@ databases contain no view-like or dictionary objects and no `Buffer`,
 `Distributed`, or `Merge` tables.
 
 The narrower reset used by shadow verification, by the `schema apply` dev
-rehearsal, and by `schema clean` removes tables, views, and materialized views.
-A materialized view goes as one object, with `DROP VIEW`, so its inner storage
-table leaves with it rather than being dropped out from under it. Live views and
-window views are left alone, matching what the ClickHouse reader reports; use
-the database-realm cleanup above when a database has to be emptied completely.
+rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
+table, view and dictionary of the database, whatever its engine: a `Merge`,
+`Buffer`, `Null` or `Distributed` table, a live or a window view, and a
+dictionary, which it drops with `DROP DICTIONARY`. A materialized view goes as
+one object, with `DROP VIEW`, so its inner storage table leaves with it rather
+than being dropped out from under it. An object goes after the objects that
+need it to load, as the server requires: a dictionary before the table it
+reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
+that dictionary. Unlike the database-realm cleanup above, the reset does not
+check other databases first, and it does not verify the database is empty
+afterwards.
 
 ### Replicated tables in a replayed history
 
