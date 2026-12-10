@@ -27,6 +27,14 @@ import (
 // values: measured on both lines, `CREATE VIEW v AS SELECT x FROM
 // {d:Identifier}.prod` is stored as written, with the session's param_d set
 // or not.
+//
+// The rows of an INSERT are not read for placeholders ([sqlTokens]):
+// there the server reads `{` with the input format, as a map in VALUES or an
+// object in JSONEachRow. A placeholder in the rows fills a value, not a name,
+// and only from the session's SET param_, which the replay refuses. Measured
+// on both lines through the driver: `INSERT INTO p VALUES ({x:UInt64})` is
+// refused with code 456 without that SET, and with the statement's own
+// SETTINGS param_x as well.
 
 // refuseQueryParameterSet refuses a SET whose assignments give the session a
 // query parameter: a name that begins with param_, in any case and however it
@@ -60,12 +68,13 @@ func refuseQueryParameterSet(tokens []lexer.Token) error {
 }
 
 // refuseQueryParameter refuses a statement that holds a query parameter
-// placeholder outside the query of a plain view. ClickHouse reads `{` only as
-// the opening of a placeholder: measured on both lines, `SELECT {'a': 1}` is
-// a syntax error that expects a substitution name.
+// placeholder outside the query of a plain view and the rows of an INSERT.
+// ClickHouse's parser reads `{` only as the opening of a placeholder: measured
+// on both lines, `SELECT {'a': 1}` is a syntax error that expects a
+// substitution name.
 func refuseQueryParameter(tokens []lexer.Token) error {
 	stored := plainViewQueryStart(tokens)
-	for index, token := range tokens {
+	for index, token := range sqlTokens(tokens) {
 		if token.MatchOperatorValue("{") && (stored < 0 || index < stored) {
 			return queryParameterRefusal("query parameter",
 				"the server fills in the {name:Type} placeholder after it parses the statement, from "+

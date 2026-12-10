@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,102 @@ func TestCheckpointShadowReplaysAStatementNearTheQuerySizeLimitE2E(t *testing.T)
 			)
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// mapRowsHistory creates a table with a Map column and fills it with rows that
+// hold a map in VALUES and an object in JSONEachRow: braces the server reads
+// with the input format, not as query parameters.
+var mapRowsHistory = [][]string{
+	{"CREATE TABLE seed (id UInt64, m Map(String, UInt64)) ENGINE = MergeTree ORDER BY id"},
+	{
+		"INSERT INTO seed (id, m) VALUES (1, {'tier': 1})",
+		`INSERT INTO seed (id, m) FORMAT JSONEachRow {"id": 2, "m": {"b": 2}}`,
+	},
+}
+
+// A seed migration writes rows that hold maps. The server reads an INSERT's
+// rows with the input format, where a brace opens a map or an object, so the
+// replay reads the statement up to its rows and replays it, on either line,
+// trusted or not. Read without that cut, the brace reads as a query parameter
+// and the checkpoint is refused.
+func TestCheckpointShadowReplaysMapRowsE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		env    []string
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 trusted", engine: dbtarget.ClickHouse, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+		{name: "24.10 trusted", engine: dbtarget.ClickHouse2410, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), test.env...)},
+				"migrations", "checkpoint",
+				"--migrations-dir", writeStepDirectory(c, mapRowsHistory),
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// historyTarget creates, on the server adminURL names, a database that holds
+// what history makes, run statement by statement outside Ptah, dropped when
+// the test ends, and returns its URL.
+func historyTarget(c *qt.C, adminURL string, history [][]string) string {
+	c.Helper()
+	target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, target)
+	for _, statements := range history {
+		for _, statement := range statements {
+			_, err := conn.ExecContext(c.Context(), statement)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+		}
+	}
+	return target
+}
+
+// The baseline of a target the seed history made replays that history on a
+// shadow database, rows with maps included, and records both versions as
+// applied, on either line.
+func TestBaselineShadowReplaysMapRowsE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			target := historyTarget(c, adminURL, mapRowsHistory)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, mapRowsHistory),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{
+				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied' ORDER BY version",
+			}), qt.DeepEquals, [][]string{{"1", "2"}})
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})
 	}

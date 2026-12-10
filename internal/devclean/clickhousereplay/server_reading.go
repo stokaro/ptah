@@ -217,77 +217,19 @@ func printedRefusal(err error) reading {
 
 // serverText is the part of stmt the server is asked to read: all of it, or,
 // for an INSERT whose rows follow VALUES or a FORMAT name in the statement,
-// after any SETTINGS clause, the text up to them. The server reads such rows with the input format rather
-// than the parser, so formatQuery prints none of them, and a statement whose
-// rows are longer than max_query_size, which the server runs, would not fit
-// in the query that asks. The cut is where the guard reads the rows begin:
-// where the server's statement ends later, the text before the cut ends
-// inside a comment, a quote or a parenthesis for the server and is refused,
-// and where it ends earlier, the server reads the rest of the text before the
-// cut as rows and prints the statement it runs.
+// the text up to them ([insertHeaderEnd]). The server reads such rows with the
+// input format rather than the parser, so formatQuery prints none of them, and
+// a statement whose rows are longer than max_query_size, which the server
+// runs, would not fit in the query that asks. The cut is where the guard reads
+// the rows begin: where the server's statement ends later, the text before the
+// cut ends inside a comment, a quote or a parenthesis for the server and is
+// refused, and where it ends earlier, the server reads the rest of the text
+// before the cut as rows and prints the statement it runs.
 func serverText(stmt string, tokens []lexer.Token) string {
-	if !clickHouseKeywordSequenceAt(tokens, 0, "INSERT", "INTO") {
-		return stmt
-	}
-	index := 2
-	if clickHouseKeywordSequenceAt(tokens, index, "TABLE") {
-		index++
-	}
-	_, after := replay.QualifiedIdentifierAt(tokens, index)
-	if after <= index {
-		return stmt
-	}
-	index = after
-	if index < len(tokens) && tokens[index].MatchOperatorValue("(") {
-		index = closingParenthesis(tokens, index) + 1
-	}
-	if clickHouseKeywordSequenceAt(tokens, index, "SETTINGS") {
-		index = rowsAfterSettings(tokens, index+1)
-	}
-	switch {
-	case clickHouseKeywordSequenceAt(tokens, index, "VALUES"):
-		return stmt[:tokens[index].End]
-	case clickHouseKeywordSequenceAt(tokens, index, "FORMAT") && index+1 < len(tokens):
-		return stmt[:tokens[index+1].End]
+	if end, ok := insertHeaderEnd(tokens); ok {
+		return stmt[:tokens[end].End]
 	}
 	return stmt
-}
-
-// rowsAfterSettings is the index of the VALUES or FORMAT that ends the
-// SETTINGS clause of an INSERT, whose assignments begin at index, or the
-// index after the last token when no such word stands outside parentheses.
-func rowsAfterSettings(tokens []lexer.Token, index int) int {
-	depth := 0
-	for ; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth = max(depth-1, 0)
-		case depth == 0 && (clickHouseKeywordSequenceAt(tokens, index, "VALUES") ||
-			clickHouseKeywordSequenceAt(tokens, index, "FORMAT")):
-			return index
-		}
-	}
-	return index
-}
-
-// closingParenthesis returns the index of the parenthesis that closes the one
-// at open, or the last index when none does.
-func closingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for index := open; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return index
-			}
-		}
-	}
-	return len(tokens) - 1
 }
 
 // statementReading is what the guard's decision on a statement rests on, as
@@ -387,7 +329,7 @@ func engineReading(tokens []lexer.Token, index int) string {
 	}
 	var arguments []string
 	if open := index + 1; open < len(tokens) && tokens[open].MatchOperatorValue("(") {
-		for _, token := range tokens[open+1 : closingParenthesis(tokens, open)] {
+		for _, token := range tokens[open+1 : closingGroup(tokens, open)] {
 			if token.Type == lexer.TokenString {
 				arguments = append(arguments, strconv.Quote(tokenText(token)))
 			}

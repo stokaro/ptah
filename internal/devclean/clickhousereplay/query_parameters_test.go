@@ -67,6 +67,14 @@ func TestGuardValidate_FailurePathQueryParameter(t *testing.T) {
 			statement: "CREATE MATERIALIZED VIEW ptah_dev.mv TO ptah_dev.t AS SELECT x FROM {d:Identifier}.src",
 		},
 		{name: "on a trusted run", statement: "TRUNCATE TABLE {d:Identifier}.prod", trusted: true},
+		{name: "the target of an INSERT with map rows", statement: "INSERT INTO {d:Identifier}.t VALUES ({'a': 1})"},
+		{name: "the column list of an INSERT", statement: "INSERT INTO ptah_dev.t ({c:Identifier}) VALUES (1)"},
+		{name: "the query of an INSERT", statement: "INSERT INTO ptah_dev.t SELECT x FROM {d:Identifier}.prod"},
+		{
+			name: "a query after settings, past an alias named values",
+			statement: "INSERT INTO ptah_dev.t SETTINGS max_threads = 1 SELECT x FROM ptah_dev.s values " +
+				"WHERE x IN (SELECT x FROM {d:Identifier}.prod)",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -82,8 +90,9 @@ func TestGuardValidate_FailurePathQueryParameter(t *testing.T) {
 }
 
 // A plain view stores its query with the placeholder in it, and the server
-// fills it in when the view is read; a brace inside a string is text; and a
-// SET of ordinary settings gives the session no parameter.
+// fills it in when the view is read; a brace inside a string is text; a SET of
+// ordinary settings gives the session no parameter; and the rows of an INSERT,
+// which the server reads with the input format, hold maps and objects.
 func TestGuardValidate_HappyPathQueryParameter(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -93,6 +102,12 @@ func TestGuardValidate_HappyPathQueryParameter(t *testing.T) {
 		{name: "a replaced view's query", statement: "CREATE OR REPLACE VIEW ptah_dev.v AS SELECT x FROM {d:Identifier}.prod"},
 		{name: "a brace in a string", statement: "INSERT INTO ptah_dev.t VALUES ('{d:Identifier}')"},
 		{name: "ordinary settings", statement: "SET max_threads = 1, mutations_sync = 2"},
+		{name: "a map in VALUES rows", statement: "INSERT INTO ptah_dev.seed (id, m) VALUES (1, {'tier': 1})"},
+		{name: "objects in JSONEachRow rows", statement: `INSERT INTO ptah_dev.seed (id, m) FORMAT JSONEachRow {"id": 2, "m": {"b": 2}}`},
+		{
+			name:      "a map in VALUES rows after settings",
+			statement: "INSERT INTO TABLE ptah_dev.seed SETTINGS async_insert = 0, max_threads = 1 VALUES (1, {'tier': 1})",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

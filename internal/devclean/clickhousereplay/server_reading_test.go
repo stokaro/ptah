@@ -138,6 +138,18 @@ func TestSessionGuardValidate_HappyPathServerReading(t *testing.T) {
 			wantSent:  []string{"INSERT INTO events SETTINGS async_insert = 0, wait_for_async_insert = 1 VALUES"},
 		},
 		{
+			name:      "a query after settings with an alias named values",
+			statement: "INSERT INTO events SETTINGS max_threads = 1 SELECT id FROM src values WHERE id IN (SELECT 1)",
+			printed:   "INSERT INTO events SETTINGS max_threads = 1 SELECT id FROM src AS values WHERE id IN (SELECT 1)",
+			wantSent:  []string{"INSERT INTO events SETTINGS max_threads = 1 SELECT id FROM src values WHERE id IN (SELECT 1)"},
+		},
+		{
+			name:      "map rows",
+			statement: "INSERT INTO seed (id, m) VALUES (1, {'tier': 1})",
+			printed:   "INSERT INTO seed (id, m) FORMAT Values",
+			wantSent:  []string{"INSERT INTO seed (id, m) VALUES"},
+		},
+		{
 			name:      "a hex escape the server prints as the byte",
 			statement: `CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^fr\x5ft$')`,
 			printed:   "CREATE TABLE events (`id` UInt64) ENGINE = Merge(currentDatabase(), '^fr_t$')",
