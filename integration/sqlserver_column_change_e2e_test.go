@@ -63,8 +63,8 @@ func sqlServerTableOf(c *qt.C, setup ...string) string {
 // held enabled, held disabled over a row it refuses, or named by the server.
 // The plan drops the CHECK before the ALTER COLUMN and adds it back after, in
 // the state the database holds it in, and a second plan finds nothing to do.
-// One the server named comes back without a name, so the server names it
-// again.
+// One the server named comes back under the name Ptah gives an unnamed CHECK
+// on n, t_n_check, which the second plan pairs with the declaration.
 // Without the drop the server answers the ALTER COLUMN with error 5074, and a
 // disabled CHECK added back checked fails with error 547 on the row
 // (stokaro/ptah#7371).
@@ -96,7 +96,7 @@ func TestSchemaApplyChangesASQLServerColumnUnderACheck_HappyPath(t *testing.T) {
 			name:     "named by the server",
 			setup:    []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL CHECK (n > 1))"},
 			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL CHECK (n > 1));\n",
-			checks:   []string{"1 0 0 ([n]>(1))"},
+			checks:   []string{"0 0 0 ([n]>(1))"},
 		},
 	}
 	for _, test := range tests {
@@ -151,11 +151,45 @@ func TestMigrationsDownRestoresASQLServerColumnUnderACheck_HappyPath(t *testing.
 	c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"0 1 1 ([n]>(1))"})
 }
 
+// TestMigrationsDownRestoresASQLServerColumnUnderAServerNamedCheck_HappyPath
+// holds an unnamed CHECK on n, which the server names CK__t__n__<hash>, and
+// generates the migration that widens n to bigint. The up drops the CHECK and
+// adds it back as t_n_check, the name Ptah gives an unnamed CHECK on n, so the
+// next plan finds nothing to do and the down drops a name the up wrote: added
+// back unnamed, the server names it again and the down's drop of the name the
+// read found fails with error 3728. The down adds it back unnamed, so the
+// server names it, as the change found it.
+func TestMigrationsDownRestoresASQLServerColumnUnderAServerNamedCheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL CHECK (n > 0))")
+	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL CHECK (n > 0));\n")
+	dir := c.TempDir()
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", dir)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
+		"--allow-destructive")
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"t_n_check 0 0"})
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+
+	down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", dir, "--target", "0", "--confirm")
+
+	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+	c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
+}
+
 // TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath
-// applies a schema file that changes the type of n under an index or a primary
-// key. SQL Server answers the ALTER COLUMN with error 5074 while either
-// stands, a longer decimal under the key included, so the plan is refused
-// before any statement runs and n keeps its type (stokaro/ptah#7371).
+// applies a schema file that changes the type or the nullability of n under
+// an index or a primary key. SQL Server answers the ALTER COLUMN with error
+// 5074 while either stands, a longer decimal under the key and NULL to NOT
+// NULL under the index included, so the plan is refused before any statement
+// runs and n keeps its type (stokaro/ptah#7371).
 func TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -177,6 +211,13 @@ func TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath(t *tes
 			document: "CREATE TABLE dbo.t (n decimal(12,2) NOT NULL CONSTRAINT t_pkey PRIMARY KEY);\n",
 			want:     `cannot change while primary key constraint "t_pkey" depends on it`,
 			held:     "decimal(10,2)",
+		},
+		{
+			name:     "a longer NOT NULL under an index",
+			setup:    []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)", "CREATE INDEX ix_n ON dbo.t (n)"},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(20) NOT NULL);\nCREATE INDEX ix_n ON dbo.t (n);\n",
+			want:     `the type, collation or nullability of column "n" of table "dbo.t" cannot change while index "ix_n" depends on it`,
+			held:     "nvarchar",
 		},
 	}
 	for _, test := range tests {

@@ -139,6 +139,79 @@ func TestColumnTypeChangeUnderACheck_HappyPath(t *testing.T) {
 	}
 }
 
+// serverNamedCheck holds on table t the CHECK clause, under the name SQL
+// Server gives an unnamed CHECK on n, in the state disabled says.
+func serverNamedCheck(clause string, disabled bool) *catalog.Database {
+	current := heldTable()
+	current.Constraints = []catalog.Constraint{{
+		Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new(clause),
+		GeneratedName: true, Disabled: disabled, NotValid: disabled,
+	}}
+	return current
+}
+
+// TestColumnTypeChangeUnderAServerNamedCheck_HappyPath changes the type of n
+// under a CHECK the server named, CK__t__n__4AB81AF0, paired with an unnamed
+// CHECK on n. It comes back under the name Ptah gives that declaration,
+// t_n_check, so the next plan pairs it by name and the rollback drops a name
+// the forward plan wrote; the rollback adds it back unnamed, as the database
+// held it. One the database holds disabled comes back under the name it held,
+// which the statements that enable and disable it name.
+func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		disabled bool
+		forward  []string
+		rollback []string
+	}{
+		{
+			name:     "enabled",
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check"},
+			rollback: []string{"drop t_n_check", "alter n", "add (unnamed)"},
+		},
+		{
+			name: "disabled", disabled: true,
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+			rollback: []string{"drop CK__t__n__4AB81AF0", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := widenedTable()
+			desired.Fields[1].Check = "n > 1"
+
+			plan := planBothWays(c, platform.SQLServer, desired, serverNamedCheck("n > 1", test.disabled))
+
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
+// TestColumnTypeChangeUnderAServerNamedCheck_FailurePath refuses to change
+// the type of n under a CHECK the server named that reads n and id: no name
+// Ptah gives an unnamed CHECK pairs with it, so added back unnamed it would
+// take a name the rollback cannot know.
+func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	desired := widenedTable(schemamodel.Constraint{CheckExpression: "n > id"})
+	current := serverNamedCheck("n > id", false)
+	runtime := must.Must(builtin.New())
+	caps := capability.ForDialect(platform.SQLServer)
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
+	c.Assert(err, qt.IsNil)
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`)
+	c.Assert(plan, qt.IsNil)
+}
+
 // columnSOfType holds `t (id int, s)` with s of heldType, read as the SQL
 // Server reader reads a column, and the indexes and constraints given; and
 // declares t with s of declaredType and the indexes given. Where computed is
@@ -302,6 +375,83 @@ func TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath(t *testing.T) {
 				catalog.Column{Name: "n1", DataType: "int", IsNullable: "YES", GeneratedExpression: new(test.computed)})
 			desired := widenedTable()
 			desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "T", Name: "n1", Type: "int", Nullable: true})
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
+}
+
+// TestColumnNullabilityChangeUnderAKey_HappyPath makes s NOT NULL under a
+// CHECK that reads it, which SQL Server takes with the CHECK in place
+// (measured on SQL Server 2025), so the plan and its rollback are the column
+// change alone and the CHECK stays.
+func TestColumnNullabilityChangeUnderAKey_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := columnSOfType("NVARCHAR(10)", "nvarchar(10)", "", nil,
+		[]catalog.Constraint{{Name: "ck_s", TableName: "t", Type: "CHECK", CheckClause: new("len(s) > 0")}})
+	desired.Constraints = []schemamodel.Constraint{{StructName: "T", Table: "t", Name: "ck_s", Type: "CHECK", CheckExpression: "len(s) > 0"}}
+	desired.Fields[1].Nullable = false
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"alter s"})
+	c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"alter s"})
+}
+
+// TestColumnNullabilityChangeUnderAKey_FailurePath refuses NULL to NOT NULL of
+// s under an index, alone or with a longer length, and under a computed
+// column: SQL Server answers the ALTER COLUMN with Msg 5074 while either
+// stands (measured on SQL Server 2025), so the refusal comes before any
+// statement runs. NOT NULL to NULL under an index is a change the server
+// takes, but its rollback is NULL to NOT NULL, so a plan with a rollback is
+// refused for it.
+func TestColumnNullabilityChangeUnderAKey_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+		nullable bool
+		computed string
+		indexes  []catalog.Index
+		want     string
+	}{
+		{
+			name: "NOT NULL under an index", held: "YES", declared: "nvarchar(10)",
+			indexes: []catalog.Index{{Name: "ix_s", TableName: "t", Columns: []string{"s"}}},
+			want:    `.*the type, collation or nullability of column "s" of table "t" cannot change while index "ix_s" depends on it.*`,
+		},
+		{
+			name: "a longer NOT NULL under an index", held: "YES", declared: "nvarchar(20)",
+			indexes: []catalog.Index{{Name: "ix_s", TableName: "t", Columns: []string{"s"}}},
+			want:    `.*column "s" of table "t" cannot change while index "ix_s" depends on it.*`,
+		},
+		{
+			name: "NOT NULL under a computed column", held: "YES", declared: "nvarchar(10)", computed: "(len([s]))",
+			want: `.*column "s" of table "t" cannot change while computed column "n1" depends on it.*`,
+		},
+		{
+			name: "the rollback of NULL under an index", held: "NO", declared: "nvarchar(10)", nullable: true,
+			indexes: []catalog.Index{{Name: "ix_s", TableName: "t", Columns: []string{"s"}}},
+			want:    `error planning reverse migration: .*column "s" of table "t" cannot change while index "ix_s" depends on it.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := columnSOfType("NVARCHAR(10)", test.declared, test.computed, test.indexes, nil)
+			desired.Fields[1].Nullable = test.nullable
+			current.Tables[0].Columns[1].IsNullable = test.held
 			runtime := must.Must(builtin.New())
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,

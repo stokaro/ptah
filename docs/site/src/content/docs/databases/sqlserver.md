@@ -1107,10 +1107,22 @@ and so does a change of the column's collation: the server answers the
 drops each such `CHECK` before the `ALTER COLUMN` and adds it back after, in
 the state the database holds it in. A disabled one is added back with
 `WITH NOCHECK ADD` and disabled again (see
-[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)),
-and one whose name the server chose gets a name from the server again. A
-generated rollback does the same. In a migration file the drop is a
+[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)).
+A generated rollback does the same. In a migration file the drop is a
 `DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
+
+A `CHECK` the server named on one column, such as `CK__t__n__4AB81AF0`, comes
+back under the name Ptah gives an unnamed `CHECK` on that column, `t_n_check`.
+The next plan pairs it with the unnamed declaration and plans nothing, and the
+rollback drops `t_n_check` and adds the `CHECK` back unnamed, so the server
+names it again. The up of a generated migration drops the name the server
+gave when the migration was generated, so it fails with error 3728 on a
+database where the server chose another name, including the same database
+after the rollback. A `CHECK` the server named that the database holds
+disabled comes back under the name it held, because the statements that
+enable and disable it name it so; the next plan renames it. A plan that changes
+a column under a `CHECK` the server named over more than one column is
+refused: no name Ptah gives pairs with that `CHECK`.
 
 An index, a primary key, a unique constraint or a computed column over the
 column blocks a change of its type or collation too, and the plan does not
@@ -1119,8 +1131,17 @@ that names the object; drop it in a change of its own first. An index or a key
 takes one change in place: a longer `varchar`, `nvarchar` or `varbinary` that
 stays short of `(max)`, which is planned. A shorter one is planned too, because
 it is the rollback of a longer one, and the server refuses it with error 5074
-while the index stands. A computed column takes no change. Statistics made
-with `CREATE STATISTICS` and schema-bound views block the change as well. Ptah
+while the index stands. A computed column takes no change.
+
+A change of nullability is refused the same way where the server refuses it:
+`NULL` to `NOT NULL` under an index or a unique constraint, `NOT NULL` to
+`NULL` under a primary key, and either under a computed column. `NOT NULL` to
+`NULL` under an index is planned, but its rollback is `NULL` to `NOT NULL`, so
+`migrations generate` refuses it. A `CHECK`, a default and a foreign key take a
+change of nullability in place.
+
+Statistics made with `CREATE STATISTICS` and schema-bound views block a change
+of type or collation as well, and statistics block `NULL` to `NOT NULL`. Ptah
 does not read them, so the server refuses the `ALTER COLUMN` with error 5074.
 
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
