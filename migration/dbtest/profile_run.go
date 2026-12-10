@@ -76,8 +76,8 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 				Settings:      environment.Settings,
 				IntervalNS:    int64(options.interval()),
 			},
-			Preparation: ProfilePreparation{Steps: []PreparationStep{}, Tables: []TableFingerprint{}},
-			Steps:       []StepProfile{},
+			Preparation: ProfilePreparation{Steps: make([]PreparationStep, 0), Tables: make([]TableFingerprint, 0)},
+			Steps:       make([]StepProfile, 0),
 		},
 		rewriteState: MetricMeasured,
 	}
@@ -339,10 +339,10 @@ func keyOf(lock profiling.Lock) lockKey {
 // lockProfile turns samples into lock spans with the bounds the samples
 // support and nothing more.
 func lockProfile(samples []lockSample, before []profiling.Relation, interrupted error) LockProfile {
-	profile := LockProfile{Locks: []ObservedLock{}}
+	profile := LockProfile{Locks: make([]ObservedLock, 0)}
 	var firstErr error
 	var order []lockKey
-	seen := map[lockKey]bool{}
+	seen := make(map[lockKey]bool)
 	for _, sample := range samples {
 		profile.Samples++
 		if sample.err != nil {
@@ -359,7 +359,7 @@ func lockProfile(samples []lockSample, before []profiling.Relation, interrupted 
 			}
 		}
 	}
-	existed := map[uint32]bool{}
+	existed := make(map[uint32]bool)
 	for _, relation := range before {
 		existed[relation.ID] = true
 	}
@@ -486,7 +486,7 @@ func (p *caseProfiler) rewriteProfile(
 // relationNames maps relation IDs to names, preferring the name after the
 // step.
 func relationNames(before, after []profiling.Relation) map[uint32]string {
-	names := map[uint32]string{}
+	names := make(map[uint32]string)
 	for _, relation := range slices.Concat(before, after) {
 		names[relation.ID] = displayName(relation)
 	}
@@ -507,7 +507,7 @@ func displayName(relation profiling.Relation) string {
 // own ID: a rewrite builds the table a new TOAST relation and the table keeps
 // it, so the ID changes along with the storage.
 func storageChanged(before, after []profiling.Relation) []string {
-	prior := map[string]profiling.Relation{}
+	prior := make(map[string]profiling.Relation)
 	for _, relation := range before {
 		prior[storageKey(relation)] = relation
 	}
@@ -531,9 +531,9 @@ func storageKey(relation profiling.Relation) string {
 // sizeProfile compares two snapshots table by table.
 func sizeProfile(before, after []profiling.Relation, err error) SizeProfile {
 	if err != nil {
-		return SizeProfile{State: MetricFailed, Reason: err.Error(), Tables: []TableSize{}}
+		return SizeProfile{State: MetricFailed, Reason: err.Error(), Tables: make([]TableSize, 0)}
 	}
-	profile := SizeProfile{State: MetricMeasured, Tables: []TableSize{}}
+	profile := SizeProfile{State: MetricMeasured, Tables: make([]TableSize, 0)}
 	beforeTables, beforeOrder := tableBytes(before)
 	afterTables, afterOrder := tableBytes(after)
 	names := relationNames(before, after)
@@ -567,8 +567,8 @@ func sizeProfile(before, after []profiling.Relation, err error) SizeProfile {
 // tableBytes sums one snapshot per table, keyed by table ID, and returns the
 // table IDs.
 func tableBytes(relations []profiling.Relation) (map[uint32]RelationBytes, []uint32) {
-	ids := map[string]uint32{}
-	tables := map[uint32]RelationBytes{}
+	ids := make(map[string]uint32)
+	tables := make(map[uint32]RelationBytes)
 	var order []uint32
 	for _, relation := range relations {
 		if relation.Kind == profiling.RelationTable {

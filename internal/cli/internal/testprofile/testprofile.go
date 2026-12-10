@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ const (
 type Flags struct {
 	enabled       bool
 	interval      time.Duration
-	maxBlocking   time.Duration
+	maxBlocking   string
 	failOnRewrite bool
 	maxGrowth     string
 	require       []string
@@ -52,8 +53,8 @@ func Register(flags *pflag.FlagSet) *Flags {
 			"Each case runs in a database the run creates on the --db-url server")
 	flags.DurationVar(&f.interval, IntervalFlag, dbtest.DefaultProfileInterval,
 		"Time between two lock samples")
-	flags.DurationVar(&f.maxBlocking, MaxBlockingFlag, 0,
-		"Fail a case whose profiled step held a write-blocking lock on an existing relation longer than this; 0 fails on any")
+	flags.StringVar(&f.maxBlocking, MaxBlockingFlag, "",
+		"Fail a case whose profiled step held a write-blocking lock on an existing relation longer than this, such as 100ms; 0 fails on any")
 	flags.BoolVar(&f.failOnRewrite, FailOnRewriteFlag, false,
 		"Fail a case whose profiled step rewrote a table")
 	flags.StringVar(&f.maxGrowth, MaxGrowthFlag, "",
@@ -83,10 +84,14 @@ func (f *Flags) Options(flags *pflag.FlagSet) (*dbtest.ProfileOptions, error) {
 	}
 	options := &dbtest.ProfileOptions{Interval: f.interval}
 	if flags.Changed(MaxBlockingFlag) {
-		if f.maxBlocking < 0 {
-			return nil, fmt.Errorf("--%s must not be negative, got %s", MaxBlockingFlag, f.maxBlocking)
+		limit, err := time.ParseDuration(f.maxBlocking)
+		if err != nil {
+			return nil, fmt.Errorf("--%s: %w", MaxBlockingFlag, err)
 		}
-		options.Limits.MaxBlocking = new(f.maxBlocking)
+		if limit < 0 {
+			return nil, fmt.Errorf("--%s must not be negative, got %s", MaxBlockingFlag, limit)
+		}
+		options.Limits.MaxBlocking = new(limit)
 	}
 	options.Limits.FailOnRewrite = f.failOnRewrite
 	if flags.Changed(MaxGrowthFlag) {
@@ -109,10 +114,8 @@ func (f *Flags) Options(flags *pflag.FlagSet) (*dbtest.ProfileOptions, error) {
 func parseRequire(values []string) ([]dbtest.ProfileMetric, error) {
 	var required []dbtest.ProfileMetric
 	add := func(metric dbtest.ProfileMetric) {
-		for _, existing := range required {
-			if existing == metric {
-				return
-			}
+		if slices.Contains(required, metric) {
+			return
 		}
 		required = append(required, metric)
 	}

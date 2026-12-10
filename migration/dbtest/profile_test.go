@@ -171,7 +171,7 @@ func renderAll(c *qt.C, testCase dbtest.Case) map[string]string {
 		Cases:   []dbtest.Case{testCase},
 	})
 	c.Assert(err, qt.IsNil)
-	rendered := map[string]string{}
+	rendered := make(map[string]string)
 	for _, format := range []string{"text", "json", "html"} {
 		rendered[format] = must.Must(report.Render(format))
 	}
@@ -204,7 +204,7 @@ func profiledReport() *dbtest.Report {
 				}}},
 				Rewrites: dbtest.RewriteProfile{State: dbtest.MetricUnavailable, Reason: "needs a superuser"},
 				Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured, BeforeBytes: 1 << 20, AfterBytes: 2 << 20,
-					GrowthBytes: 1 << 20, Tables: []dbtest.TableSize{}},
+					GrowthBytes: 1 << 20, Tables: make([]dbtest.TableSize, 0)},
 			}},
 			Violations: []dbtest.ProfileViolation{{Step: `step 2 "change"`, Rule: "require rewrites",
 				Cause: "rewrites is unavailable: needs a superuser"}},

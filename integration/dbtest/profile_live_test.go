@@ -534,6 +534,32 @@ func TestProfile_AFailedStepLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+// TestProfile_TheCallersDatabaseIsNeverInstrumented runs a profiled case and
+// reads the database --db-url names: the case's table and the profiler's
+// schema went to a database of the case's own.
+func TestProfile_TheCallersDatabaseIsNeverInstrumented(t *testing.T) {
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			serverURL := dbtarget.URL(c, server.engine)
+
+			report := runProfile(c, serverURL, &dbtest.ProfileOptions{},
+				profiledCase("isolated", dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN x integer"}))
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+			callers := must.Must(dbschema.ConnectToDatabase(context.Background(), serverURL))
+			defer callers.Close()
+			var schemas, tables int
+			c.Assert(callers.QueryRow(`SELECT
+				(SELECT count(*) FROM pg_namespace WHERE nspname = 'ptah_profile'),
+				(SELECT count(*) FROM pg_class WHERE relname = 't' AND relnamespace = 'public'::regnamespace)`).
+				Scan(&schemas, &tables), qt.IsNil)
+			c.Assert(schemas, qt.Equals, 0)
+			c.Assert(tables, qt.Equals, 0)
+		})
+	}
+}
+
 // TestProfile_ACanceledRunLeavesNothingBehind cancels the run while the
 // profiled statement executes, and expects the case's database and the
 // observer session to be gone. The cancellation waits for the server to show

@@ -235,19 +235,22 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 {{if .Environment.Instrumentation}}<div class="note">installed in the case database: {{join .Environment.Instrumentation ", "}}</div>{{end}}
 <div class="note">settings: {{settings .Environment.Settings}}</div>
 <h3>Preparation{{if .Preparation.Baseline}}, baseline migrate_to {{.Preparation.Baseline}}{{end}}</h3>
-<table>{{range .Preparation.Steps}}<tr><td>{{steplabel .Index .Name}}</td><td>{{.Kind}}</td><td>{{if .SHA256}}sha256:{{short .SHA256}}{{end}}{{if .Env}}env {{.Env}}{{end}}{{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{end}}
+<table>{{range .Preparation.Steps}}<tr><td>{{steplabel .Index .Name}}</td><td>{{.Kind}}</td><td>{{if .SHA256}}sha256:{{short .SHA256}}{{end}}{{if .Env}}env {{.Env}}{{end}}{{- /* */ -}}
+{{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{end}}
 {{range .Preparation.Tables}}<tr><td>table {{.Table}}</td><td>{{.Rows}} row(s)</td><td>fingerprint {{.Fingerprint}}</td><td></td></tr>{{end}}</table>
 {{if ne .Preparation.TablesState "measured"}}<div class="state">tables: {{.Preparation.TablesState}} -- {{.Preparation.TablesReason}}</div>{{end}}
 {{range .Steps}}<h3>{{steplabel .Index .Name}} ({{.Kind}}) {{.Outcome}} in {{duration .ElapsedNS}}</h3>
 {{if .Statements}}<table>{{range .Statements}}<tr><td>{{.Label}}</td><td>{{duration .ElapsedNS}}</td><td>{{.Error}}</td></tr>{{end}}</table>{{end}}
 <div class="state">locks: {{.Locks.State}}, {{.Locks.Samples}} sample(s){{if .Locks.Reason}} ({{.Locks.Reason}}){{end}}</div>
 {{if .Locks.Locks}}<table><tr><th>mode</th><th>on</th><th>pid</th><th>granted</th><th>bounds</th><th>blocks writes</th><th>preexisting</th><th>after statement</th><th>seen during</th></tr>
-{{range .Locks.Locks}}<tr><td>{{.Mode}}</td><td>{{if .Relation}}{{.Relation}}{{else}}{{.LockType}}{{end}}</td><td>{{.PID}}</td><td>{{.Granted}}</td><td>{{bounds .}}</td><td>{{.BlocksWrites}}</td><td>{{.Preexisting}}</td><td>{{.HeldAfterStatement}}</td><td>{{join .SeenDuring "; "}}</td></tr>
+{{range .Locks.Locks}}<tr><td>{{.Mode}}</td><td>{{if .Relation}}{{.Relation}}{{else}}{{.LockType}}{{end}}</td><td>{{.PID}}</td>{{- /* */ -}}
+<td>{{.Granted}}</td><td>{{bounds .}}</td><td>{{.BlocksWrites}}</td><td>{{.Preexisting}}</td><td>{{.HeldAfterStatement}}</td><td>{{join .SeenDuring "; "}}</td></tr>
 {{end}}</table>{{end}}
 <div class="state">rewrites: {{.Rewrites.State}}{{if measuredOr .Rewrites.State}}, {{.Rewrites.Count}}{{end}}{{if .Rewrites.Reason}} ({{.Rewrites.Reason}}){{end}}</div>
 {{range .Rewrites.Tables}}<div>rewrote {{.Table}} ({{join .Reasons ", "}})</div>{{end}}
 {{if .Rewrites.StorageChanged}}<div>storage changed: {{join .Rewrites.StorageChanged ", "}}</div>{{end}}
-<div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{if eq .Sizes.State "measured"}}, {{bytes .Sizes.BeforeBytes}} before, {{bytes .Sizes.AfterBytes}} after, stored growth {{signed .Sizes.GrowthBytes}} (not peak){{end}}</div>
+<div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{- /* */ -}}
+{{if eq .Sizes.State "measured"}}, {{bytes .Sizes.BeforeBytes}} before, {{bytes .Sizes.AfterBytes}} after, stored growth {{signed .Sizes.GrowthBytes}} (not peak){{end}}</div>
 {{if eq .Sizes.State "measured"}}<table>{{range .Sizes.Tables}}<tr><td>{{.Table}}</td><td>{{relbytes .Before}}</td><td>{{relbytes .After}}</td><td>{{signed .GrowthBytes}}</td></tr>{{end}}</table>{{end}}
 {{end}}{{range .Violations}}<div class="violation">LIMIT {{.Step}}: {{.Rule}} -- {{.Cause}}</div>
 {{end}}</div>{{end}}`

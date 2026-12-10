@@ -91,7 +91,7 @@ func (c *collector) Close() error {
 }
 
 func (c *collector) Environment(ctx context.Context) (profiling.Environment, error) {
-	env := profiling.Environment{Engine: Dialect, Settings: map[string]string{}}
+	env := profiling.Environment{Engine: Dialect, Settings: make(map[string]string)}
 	if err := c.session.QueryRowContext(ctx, "SELECT current_setting('server_version')").Scan(&env.ServerVersion); err != nil {
 		return profiling.Environment{}, fmt.Errorf("read the server version: %w", err)
 	}

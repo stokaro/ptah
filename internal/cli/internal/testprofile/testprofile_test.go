@@ -74,6 +74,8 @@ func TestOptions_FailurePath(t *testing.T) {
 			wantErr: "--profile-interval must be positive, got 0s"},
 		{name: "a negative blocking limit", args: []string{"--profile", "--profile-max-blocking", "-1s"},
 			wantErr: "--profile-max-blocking must not be negative, got -1s"},
+		{name: "a blocking limit that is not a duration", args: []string{"--profile", "--profile-max-blocking", "soon"},
+			wantErr: `--profile-max-blocking: time: invalid duration "soon"`},
 		{name: "a size without a number", args: []string{"--profile", "--profile-max-growth", "MiB"},
 			wantErr: `--profile-max-growth: "": want a byte count .*`},
 		{name: "an unknown metric", args: []string{"--profile", "--profile-require", "wal"},
