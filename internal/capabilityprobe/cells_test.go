@@ -341,6 +341,10 @@ var notADatabase = map[string]bool{
 	// backend a statement lands on, which is what the tests behind it measure
 	// (stokaro/ptah#1029).
 	"edoburu/pgbouncer": true,
+	// Object storage emulators the artifact backends are tested against.
+	"chrislusf/seaweedfs":                     true,
+	"fsouza/fake-gcs-server":                  true,
+	"mcr.microsoft.com/azure-storage/azurite": true,
 }
 
 // describedByAnotherImage maps a DATABASE these files start onto the dialect
@@ -410,14 +414,18 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 	// one volume, with 0 and then with 1, so that it holds names it folds to
 	// one, and one more MySQL server runs with partial_revokes on. A ClickHouse
 	// server with an embedded Keeper takes configuration files, which a
-	// service container does not.
+	// service container does not, and so do the three object storage
+	// emulators, which are not databases.
 	c.Assert(repositories, qt.ContentEquals, []string{
+		"chrislusf/seaweedfs",
 		"clickhouse/clickhouse-server",
 		"cockroachdb/cockroach",
+		"fsouza/fake-gcs-server",
 		"mariadb",
 		"mariadb",
 		"mariadb",
 		"mariadb",
+		"mcr.microsoft.com/azure-storage/azurite",
 		"mcr.microsoft.com/mssql/server",
 		"mysql",
 		"mysql",
