@@ -123,6 +123,9 @@ func TestCheckpointShadowRefusesAQueryParameterE2E(t *testing.T) {
 // contact a disk's endpoint. Measured on 26.11, CREATE TABLE with an inline
 // s3 disk at a closed port was still retrying after 190 s, with
 // retry_attempts = 0 and timeouts of 200 ms; a refused run ends in seconds.
+// With the refusal taken out, the run hits the bound and the row fails, and
+// the server goes on retrying, so the database's drop waits for it until the
+// test binary's own timeout.
 const inlineDiskTimeout = 90 * time.Second
 
 // A table setting can define a disk in the statement, and the server contacts
