@@ -13,7 +13,6 @@ import (
 // whose descriptor turns on the most scanner rules, and requires that both
 // reach the end of the input. A scanner that stops advancing on a rune it
 // started a token on hangs in NextToken, and the fuzz run reports the input.
-
 func FuzzLexer(f *testing.F) {
 	for _, path := range []string{
 		"../../integration/internal/fixtures/migrations/basic/0000000001_create_users_table.up.sql",
