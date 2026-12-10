@@ -262,6 +262,19 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 // resolveProjectOptions merges the project config under the flags. A command
 // hook the config supplies is checked against the program policy here, before
 // the command opens the database.
+// rollbackVerificationShadow is the shadow database a file-based rollback is
+// verified on, and empty under --plan. --plan takes the dev database for
+// itself: it builds the target schema there to derive the plan from.
+// Verifying a file-based rollback on it first would run exactly the down
+// bodies --plan exists to bypass, and would fail on the migration with no down
+// body that is the reason to reach for --plan at all (stokaro/ptah#1621).
+func rollbackVerificationShadow(opts options) string {
+	if opts.plan {
+		return ""
+	}
+	return opts.shadowDB
+}
+
 func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (options, error) {
 	opts.valueRounding = valuerounding.MigrationPolicy(cmd.Context(), opts.allowValueRounding)
 	effectiveString := func(flagName, flagValue string, field projectconfig.StringField) string {
@@ -691,18 +704,9 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 
 		emitRollbackPlan(emit, opts, mig, status.CurrentVersion, targetVersion, migrationsToRollback)
 
-		// --plan takes the dev database for itself: it builds the target schema
-		// there to derive the plan from. Verifying a file-based rollback on it
-		// first would run exactly the down bodies --plan exists to bypass, and
-		// would fail on the migration with no down body that is the reason to
-		// reach for --plan at all (stokaro/ptah#1621).
-		shadowVerificationURL := resolvedOpts.shadowDB
-		if resolvedOpts.plan {
-			shadowVerificationURL = ""
-		}
 		if err := verifyRollbackOnShadow(cmd.Context(), shadowVerification{
 			targetConnection: conn,
-			shadowDB:         shadowVerificationURL,
+			shadowDB:         rollbackVerificationShadow(resolvedOpts),
 			migrationsFS:     migrationsFS,
 			currentVersion:   status.CurrentVersion,
 			targetVersion:    targetVersion,

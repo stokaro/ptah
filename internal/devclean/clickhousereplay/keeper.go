@@ -78,10 +78,10 @@ const (
 	// and a query of it fails there as one of a table that does not exist.
 	keeperConnectionTableQuery = `SELECT count() FROM system.tables ` +
 		`WHERE database = 'system' AND name = 'zookeeper_connection'`
-	keeperConnectionsQuery = `SELECT count() FROM system.zookeeper_connection`
-	uuidMacro                  = "{uuid}"
-	atomicDatabaseEngine       = "Atomic"
-	replicatedDatabaseEngine   = "Replicated"
+	keeperConnectionsQuery   = `SELECT count() FROM system.zookeeper_connection`
+	uuidMacro                = "{uuid}"
+	atomicDatabaseEngine     = "Atomic"
+	replicatedDatabaseEngine = "Replicated"
 )
 
 // readKeeperPlacement reads what session says about a bare Replicated engine's
