@@ -53,8 +53,13 @@ func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalReq
 			return nil, err
 		}
 		after := chsql.Predicted(change.Before, declared)
+		// The table the reverse direction restores, declared as an inspection
+		// declares it: a down migration that creates the table again writes
+		// the engine a Replicated database takes on every supported line.
+		restored := change.Before.Desired()
+		restored.Engine.Value = chsql.DeclaredEngine(change.Before)
 		result = append(result, schemaext.Reversal{
-			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &chdiff.Table{Before: after, After: change.Before.Desired()}},
+			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &chdiff.Table{Before: after, After: restored}},
 			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: chschema.TableKind, Value: after.Clone()}},
 			Strategy:     strategy(recreate),
 			Limitations:  limitations(change.Before, after, recreate),

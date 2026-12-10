@@ -42,6 +42,60 @@ func SameEngine(current *chschema.ObservedTable, declared string) bool {
 		slices.EqualFunc(held.arguments, want.arguments, slices.Equal[[]string])
 }
 
+// DeclaredEngine is the engine a declaration of current's table writes: the
+// engine as the server reports it, or, for a Replicated MergeTree engine whose
+// Keeper path and replica name are current's [chschema.ReplicaDefaults], the
+// engine without the two, with every other argument as the server reports it:
+// ReplicatedReplacingMergeTree(ver) for
+// ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', ver).
+//
+// The server reports a table created from the bare engine with both arguments
+// filled in, and a file that names them is refused by a Replicated database
+// on 24.10 (code 36, "It's not allowed to specify explicit zookeeper_path and
+// replica_name"), measured on a 24.10 server with Keeper whatever the two say.
+// The bare engine takes the same defaults on every supported line, and
+// [SameEngine] reads it as the table's engine. A path or replica the server
+// would not give the table stays written, since the bare engine would put the
+// table elsewhere; so does every engine without replica defaults on current.
+func DeclaredEngine(current *chschema.ObservedTable) string {
+	defaults := current.ReplicaDefaults
+	held, ok := parseReplicated(current.Engine)
+	if defaults.IsZero() || !ok || !held.located || held.path != defaults.Path || held.replica != defaults.Name {
+		return current.Engine
+	}
+	if len(held.arguments) == 0 {
+		return held.name
+	}
+	return held.name + "(" + argumentsAfterReplica(current.Engine) + ")"
+}
+
+// argumentsAfterReplica is the text of the arguments of engine after its
+// first two, as written, for an engine [parseReplicated] reads as located
+// with more arguments after the replica name.
+func argumentsAfterReplica(engine string) string {
+	lex := lexer.NewLexerWithOptions(engine, dialectlexer.Options(platform.ClickHouse))
+	depth, commas, start := 0, 0, 0
+	for {
+		token := lex.NextToken()
+		switch {
+		case token.Type == lexer.TokenEOF:
+			return strings.TrimSpace(engine[start:])
+		case token.Value == "(" || token.Value == "[":
+			depth++
+		case token.Value == ")" || token.Value == "]":
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(engine[start:token.Start])
+			}
+		case token.Value == "," && depth == 1:
+			commas++
+			if commas == 2 {
+				start = token.End
+			}
+		}
+	}
+}
+
 // replicatedEngine is a Replicated MergeTree engine with its arguments read
 // the way the server reads them.
 type replicatedEngine struct {

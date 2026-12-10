@@ -81,6 +81,10 @@ func TestApplyKeepsABareReplicatedClickHouseTableE2E(t *testing.T) {
 	c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
 	c.Assert(kept.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(kept))
 	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	// The path and replica name are the server's defaults, so inspect writes
+	// the bare engine with its other arguments, the form a Replicated
+	// database on 24.10 takes.
+	c.Assert(inspected.Stdout, qt.Matches, `(?s).*ENGINE = ReplicatedMergeTree ORDER BY .*ENGINE = ReplicatedReplacingMergeTree\(ver\) ORDER BY .*`)
 	c.Assert(replayed.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(replayed))
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
 	c.Assert(refused.Stderr, qt.Matches, `(?s).*Ptah does not create table events again, because its engine ReplicatedMergeTree\('/clickhouse/tables/\{uuid\}/\{shard\}', '\{replica\}'\) is replicated.*`)

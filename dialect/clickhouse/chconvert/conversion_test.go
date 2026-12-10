@@ -93,3 +93,23 @@ func TestConversionHonorsContextForEmptyBatch(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(values, qt.IsNil)
 }
+
+// A replicated table whose Keeper path and replica name are the server's
+// defaults is declared with the bare engine and its other arguments, the form
+// inspect and checkpoints write and a Replicated database on 24.10 takes.
+func TestConversionDeclaresTheBareReplicatedEngine(t *testing.T) {
+	c := qt.New(t)
+	observed := &chschema.ObservedTable{
+		Engine: "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', ver)", OrderBy: "id", PrimaryKey: "id",
+		ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+	}
+
+	values, err := (chconvert.Service{}).ConvertFeatures(t.Context(), schemaext.ConversionRequest{
+		Target: "clickhouse", From: schemaext.Observed, To: schemaext.Desired, Values: []schemaext.Value{observed},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(values, qt.HasLen, 1)
+	c.Assert(values[0].(*chschema.DesiredTable).Engine, qt.DeepEquals,
+		chschema.Setting{State: chschema.Explicit, Value: "ReplicatedReplacingMergeTree(ver)"})
+}

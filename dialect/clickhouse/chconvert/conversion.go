@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 )
 
 // Service preserves observed table, skipping-index, refresh-schedule,
@@ -92,7 +93,7 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 		if err := chschema.ValidateObserved(v); err != nil {
 			return nil, err
 		}
-		return v.Desired(), nil
+		return declaredTable(v), nil
 	case *chschema.ObservedIndex:
 		if err := chschema.ValidateObservedIndex(v); err != nil {
 			return nil, err
@@ -118,4 +119,15 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 	default:
 		return nil, fmt.Errorf("%w: expected observed ClickHouse storage settings, got %T", schemaext.ErrInvalidValue, value)
 	}
+}
+
+// declaredTable is the declaration of the table observed records: every
+// property as observed, and the engine without the Keeper path and replica
+// name where they are the server's defaults ([chsql.DeclaredEngine]), so an
+// inspected or checkpointed table applies to a Replicated database on every
+// supported line.
+func declaredTable(observed *chschema.ObservedTable) *chschema.DesiredTable {
+	declared := observed.Desired()
+	declared.Engine.Value = chsql.DeclaredEngine(observed)
+	return declared
 }

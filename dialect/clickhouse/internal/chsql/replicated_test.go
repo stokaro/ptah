@@ -1,0 +1,109 @@
+package chsql_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
+)
+
+// stockReplicaDefaults are the replica defaults of a server that leaves
+// default_replica_path and default_replica_name as shipped.
+var stockReplicaDefaults = chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"}
+
+// TestDeclaredEngine_WritesTheBareEngine pins the engine a declaration of a
+// table writes when its Keeper path and replica name are the server's
+// defaults: the bare engine, with every argument after the two as the server
+// reported it. A Replicated database on 24.10 refuses the two spelled out.
+func TestDeclaredEngine_WritesTheBareEngine(t *testing.T) {
+	tests := []struct {
+		name     string
+		engine   string
+		defaults chschema.ReplicaDefaults
+		want     string
+	}{
+		{
+			name:     "MergeTree",
+			engine:   "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')",
+			defaults: stockReplicaDefaults,
+			want:     "ReplicatedMergeTree",
+		},
+		{
+			name:     "ReplacingMergeTree with a version",
+			engine:   "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', ver)",
+			defaults: stockReplicaDefaults,
+			want:     "ReplicatedReplacingMergeTree(ver)",
+		},
+		{
+			name:     "arguments that hold commas and brackets",
+			engine:   "ReplicatedSummingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', (a, b))",
+			defaults: stockReplicaDefaults,
+			want:     "ReplicatedSummingMergeTree((a, b))",
+		},
+		{
+			name:     "two arguments after the replica",
+			engine:   "ReplicatedVersionedCollapsingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', sign, ver)",
+			defaults: stockReplicaDefaults,
+			want:     "ReplicatedVersionedCollapsingMergeTree(sign, ver)",
+		},
+		{
+			name:     "defaults with the database and table filled in",
+			engine:   "ReplicatedMergeTree('/clickhouse/tables/app/events/{shard}', '{replica}')",
+			defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/app/events/{shard}", Name: "{replica}"},
+			want:     "ReplicatedMergeTree",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := chsql.DeclaredEngine(&chschema.ObservedTable{Engine: test.engine, ReplicaDefaults: test.defaults})
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestDeclaredEngine_KeepsTheEngineAsReported pins the engines a declaration
+// writes as the server reports them: a path or replica the server would not
+// give the table, which the bare engine would move, a table read without
+// replica defaults, and an engine that is not replicated.
+func TestDeclaredEngine_KeepsTheEngineAsReported(t *testing.T) {
+	tests := []struct {
+		name     string
+		engine   string
+		defaults chschema.ReplicaDefaults
+	}{
+		{
+			name:     "a path of its own",
+			engine:   "ReplicatedMergeTree('/clickhouse/tables/elsewhere/{shard}', '{replica}')",
+			defaults: stockReplicaDefaults,
+		},
+		{
+			name:     "a replica name of its own",
+			engine:   "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', 'r2')",
+			defaults: stockReplicaDefaults,
+		},
+		{
+			name:   "no replica defaults read",
+			engine: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')",
+		},
+		{
+			name:     "an engine that is not replicated",
+			engine:   "ReplacingMergeTree(ver)",
+			defaults: stockReplicaDefaults,
+		},
+		{
+			name:     "the bare engine",
+			engine:   "ReplicatedReplacingMergeTree(ver)",
+			defaults: stockReplicaDefaults,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := chsql.DeclaredEngine(&chschema.ObservedTable{Engine: test.engine, ReplicaDefaults: test.defaults})
+			c.Assert(got, qt.Equals, test.engine)
+		})
+	}
+}

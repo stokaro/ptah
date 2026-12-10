@@ -331,10 +331,10 @@ the replay accepts such a table only when the path is new to it:
   `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. So does an
   engine whose first argument is a column, such as
   `ReplicatedReplacingMergeTree(version)`. An engine whose arguments begin with
-  the path takes that, which must be one string literal; this is the form a
-  checkpoint or a generated migration writes, because the server reports the
-  bare engine with its default arguments filled in. The server evaluates an
-  expression such as `concat(...)` to a path, so that form is refused.
+  the path takes that, which must be one string literal. A checkpoint writes
+  the bare engine where the table's path and replica name are the server's
+  defaults, and the engine with both written out otherwise. The server evaluates an expression
+  such as `concat(...)` to a path, so that form is refused.
 - The table's UUID is fresh. A `Replicated` database gives every table a new one.
   On an `Atomic` database the server expands `{uuid}` only for a UUID the
   statement names, so the replay names a random one, which is what the server
@@ -667,8 +667,17 @@ from the table's is a change, and so is a bare engine on a table whose path or
 replica is not the server's default. A table renamed on a server whose defaults
 name `{database}` or `{table}` keeps the path of its old name, so a bare
 declaration of the new name is a change that the planner refuses for a
-replicated table. `ptah schema inspect` writes the engine as the server reports
-it, and that form compares equal as well.
+replicated table.
+
+`ptah schema inspect`, `migrations checkpoint` and the `CREATE TABLE` of a down
+migration write the bare engine where the table's path and replica name are the
+server's defaults, keeping every other argument: `ReplicatedMergeTree` and
+`ReplicatedReplacingMergeTree(ver)` for the two tables above. A `Replicated`
+database on 24.10 refuses an explicit path and replica name in a table it
+creates, whatever they say (code 36, "It's not allowed to specify explicit
+zookeeper_path and replica_name"), and the bare engine takes the same defaults
+on every supported line. A table whose path or replica is not the server's
+default keeps them written, since the bare engine would put it elsewhere.
 
 ### The NULL-safe comparison in a stored expression
 
