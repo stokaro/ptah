@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -677,7 +678,7 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 	c := qt.New(t)
 
 	bestEffort := cellIDs(func(cell capabilityprobe.Cell) bool { return cell.Support == capability.BestEffort })
-	endOfLife := cellIDs(eolcheck.EndOfLife)
+	endOfLife := cellIDs(endedByToday)
 
 	// ClickHouse 26.3 and 25.8 left this list in stokaro/ptah#916: the matrix
 	// gained a ClickHouse launch recipe, so both lines have a probe job now and
@@ -704,10 +705,16 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 func TestCells_EndOfLifeLinesAreDerived(t *testing.T) {
 	c := qt.New(t)
 
-	endOfLife := cellIDs(eolcheck.EndOfLife)
+	endOfLife := cellIDs(endedByToday)
 
 	c.Assert(len(endOfLife) > 0, qt.IsTrue, qt.Commentf("no Unprobed reason reads as an end of life, so the derivation above is vacuous"))
 	c.Assert(endOfLife, qt.Not(qt.Contains), "oracle-21")
+}
+
+// endedByToday reports whether a cell's Unprobed reason reads as an end of
+// life before the day the test runs.
+func endedByToday(cell capabilityprobe.Cell) bool {
+	return eolcheck.EndOfLife(cell, time.Now())
 }
 
 // cellIDs returns the ids of the declared cells keep accepts, in declaration

@@ -72,6 +72,9 @@ func TestRestatus_FailurePath(t *testing.T) {
 	c.Assert(dropped, qt.IsNil)
 }
 
+// endOfLifeReadOn is the day the EndOfLife rows are read on.
+var endOfLifeReadOn = time.Date(2026, time.December, 10, 0, 0, 0, 0, time.UTC)
+
 // TestEndOfLife_HappyPath recognizes the reason a demotion writes, read back
 // from [eolcheck.Finding.UnprobedReason] for a date and for none published,
 // so the census reading it and the generator writing it cannot drift apart.
@@ -98,15 +101,15 @@ func TestEndOfLife_HappyPath(t *testing.T) {
 			cell := test.finding.Cell
 			cell.Unprobed = test.finding.UnprobedReason()
 
-			c.Assert(eolcheck.EndOfLife(cell), qt.IsTrue)
+			c.Assert(eolcheck.EndOfLife(cell, endOfLifeReadOn), qt.IsTrue)
 		})
 	}
 }
 
 // TestEndOfLife_OtherReasons leaves out a reason in any other shape: one
 // written for a release kind, one cited to another dialect's calendar, one
-// with a date that does not parse, one for a dialect no calendar covers, and
-// none at all.
+// with a date that does not parse, one for a dialect no calendar covers, none
+// at all, and one whose date is not before the day it is read.
 func TestEndOfLife_OtherReasons(t *testing.T) {
 	tests := []struct {
 		name string
@@ -126,12 +129,18 @@ func TestEndOfLife_OtherReasons(t *testing.T) {
 			Dialect: platform.SQLite, Unprobed: "upstream support ended on 2026-11-12 (endoflife.date/sqlite)",
 		}},
 		{name: "no reason", cell: capabilityprobe.Cell{Dialect: platform.Postgres}},
+		{name: "a date not yet reached", cell: capabilityprobe.Cell{
+			Dialect: platform.Postgres, Unprobed: "upstream support ended on 2027-11-11 (endoflife.date/postgresql)",
+		}},
+		{name: "the day it is read", cell: capabilityprobe.Cell{
+			Dialect: platform.Postgres, Unprobed: "upstream support ended on 2026-12-10 (endoflife.date/postgresql)",
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(eolcheck.EndOfLife(test.cell), qt.IsFalse)
+			c.Assert(eolcheck.EndOfLife(test.cell, endOfLifeReadOn), qt.IsFalse)
 		})
 	}
 }
