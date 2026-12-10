@@ -107,6 +107,7 @@ func corpus() []Fixture {
 		{Name: "table-pk-options", Schema: primaryKeyOptionsFixture()},
 		{Name: "constraint-pk-options", Schema: primaryKeyConstraintOptionsFixture()},
 		{Name: "table-pk-parts", Schema: tablePrimaryKeyPartsFixture()},
+		{Name: "table-pk-server-named", Schema: tablePrimaryKeyServerNamedFixture()},
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
@@ -837,6 +838,22 @@ func tablePrimaryKeyFixture() schemamodel.Database {
 		Tables: []schemamodel.Table{{
 			StructName: "T", Name: "t",
 			PrimaryKey: []string{"a", "b"}, PrimaryKeyName: "t_pk",
+		}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", FieldName: "A", Name: "a", Type: "VARCHAR(16)"},
+			{StructName: "T", FieldName: "B", Name: "b", Type: "BIGINT"},
+		},
+	}
+}
+
+// tablePrimaryKeyServerNamedFixture is a composite primary key a description
+// read under a name the server chose. SQL Server, which Ptah otherwise names an
+// unnamed key for, renders it unnamed; ablated, it renders as t_pkey.
+func tablePrimaryKeyServerNamedFixture() schemamodel.Database {
+	return schemamodel.Database{
+		Tables: []schemamodel.Table{{
+			StructName: "T", Name: "t",
+			PrimaryKey: []string{"a", "b"}, PrimaryKeyServerNamed: true,
 		}},
 		Fields: []schemamodel.Field{
 			{StructName: "T", FieldName: "A", Name: "a", Type: "VARCHAR(16)"},

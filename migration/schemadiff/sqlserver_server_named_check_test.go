@@ -193,3 +193,69 @@ func TestCompareWithDatabase_SQLServerServerNamedCheck_NotPaired(t *testing.T) {
 		})
 	}
 }
+
+// itemsKeyed declares table items, with columns id and n, keyed on id under
+// name, or unnamed where name is empty.
+func itemsKeyed(name string) *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Item", Name: "items", PrimaryKey: []string{"id"}, PrimaryKeyName: name}},
+		Fields: []schemamodel.Field{
+			{StructName: "Item", Name: "id", Type: "INT", Primary: true},
+			{StructName: "Item", Name: "n", Type: "INT", Nullable: true},
+		},
+	}
+}
+
+// itemsHoldingServerNamedKey is the read of dbo.items keyed on id under the
+// name SQL Server chose, PK__items__3213E83F1435EC19.
+func itemsHoldingServerNamedKey() *catalog.Database {
+	held := itemsHolding(catalog.Constraint{})
+	held.Constraints = []catalog.Constraint{{
+		Name: "PK__items__3213E83F1435EC19", TableName: "items", Schema: "dbo", Type: "PRIMARY KEY",
+		ColumnNames: []string{"id"}, ColumnName: "id", GeneratedName: true,
+	}}
+	return held
+}
+
+// TestCompareWithDatabase_SQLServerServerNamedKey_HappyPath compares a key the
+// declaration leaves unnamed with the key SQL Server named itself over the same
+// column. The two are one key, so nothing is planned.
+func TestCompareWithDatabase_SQLServerServerNamedKey_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsKeyed(""), itemsHoldingServerNamedKey(),
+		nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
+}
+
+// TestCompareWithDatabase_SQLServerServerNamedKeyRenamed_HappyPath compares a
+// key the author named with the key SQL Server named itself over the same
+// column. The author asked for the name, so the addition renames the server's
+// key to it, and the removal stays beside it for the planner to write the two
+// as one rename. That holds for items_pkey, the name Ptah writes for an unnamed
+// key, too.
+func TestCompareWithDatabase_SQLServerServerNamedKeyRenamed_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+	}{
+		{name: "the name Ptah writes for an unnamed key", declared: "items_pkey"},
+		{name: "another name", declared: "items_pk"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsKeyed(test.declared),
+				itemsHoldingServerNamedKey(), nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{test.declared})
+			c.Assert(diff.ConstraintsAdded[0].RenamedFrom, qt.Equals, "PK__items__3213E83F1435EC19")
+			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, []string{"PK__items__3213E83F1435EC19"})
+		})
+	}
+}

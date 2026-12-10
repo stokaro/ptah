@@ -558,6 +558,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Table.PrimaryKeyComment", Disposition: DDL},
 	{Field: "schemamodel.Table.PrimaryKeyName", Disposition: DDL},
 	{Field: "schemamodel.Table.PrimaryKeyParts", Disposition: DDL},
+	{Field: "schemamodel.Table.PrimaryKeyServerNamed", Disposition: DDL},
 	{Field: "schemamodel.Table.Schema", Disposition: DDL},
 	{Field: "schemamodel.Table.StructName", Disposition: DDL},
 	{Field: "schemamodel.TargetNames.GraphQL", Disposition: Export, Reason: "the name one export format carries, overriding the general one"},

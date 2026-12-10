@@ -66,6 +66,22 @@ func TestTableConstraints_NamedPrimaryKeyAndCheck(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{{Name: "pk_t1", Table: "dbo.t1"}, {Name: "ck_n", Table: "dbo.t1"}})
 }
 
+// TestTableConstraints_ServerNamedPrimaryKey lists the constraints of a table
+// whose primary key a description read under a name SQL Server chose. The
+// render writes that key with no name, so no name it writes can collide, and
+// only the column CHECK is listed.
+func TestTableConstraints_ServerNamedPrimaryKey(t *testing.T) {
+	c := qt.New(t)
+	fields := []schemamodel.Field{
+		{StructName: "t1", Name: "id", Primary: true},
+		{StructName: "t1", Name: "n", Check: "n > 0"},
+	}
+
+	got := identifiervalidation.TableConstraints("dbo.t1", schemamodel.Table{Name: "t1", PrimaryKeyServerNamed: true}, fields, nil, "sqlserver")
+
+	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{{Name: "t1_n_check", Table: "dbo.t1"}})
+}
+
 // TestTableConstraints_PrimaryKeyAsATableConstraint reads a primary key a
 // created table declares as one of its constraints: a named one is listed
 // under its name alone, and an unnamed one under the name Ptah writes.

@@ -260,6 +260,7 @@ func convertTablesAndFields(
 	defaults map[columnsemantics.Column]*schemacomparison.ColumnDefaultReceipt,
 ) map[string]string {
 	tableStructNames := assignTableStructNames(dbSchema.Tables)
+	serverNamedKeys := serverNamedPrimaryKeys(dbSchema)
 	for _, dbTable := range dbSchema.Tables {
 		structName := tableStructNames[dbTable.QualifiedName()]
 		primaryKey := tablePrimaryKeys[dbTable.QualifiedName()]
@@ -275,6 +276,9 @@ func convertTablesAndFields(
 			// The name rides with the key where the dialect keeps one; see
 			// keptPrimaryKeyName.
 			PrimaryKeyName: primaryKey.name,
+			// A key the server named stays unnamed in every spelling, the
+			// column's flag included; see [schemamodel.Table.PrimaryKeyServerNamed].
+			PrimaryKeyServerNamed: serverNamedKeys[dbTable.QualifiedName()],
 			// The payload rides with the key it belongs to. Nothing else can
 			// carry it: convertConstraint refuses a PRIMARY KEY outright so the
 			// key renders once, and the column flag has no slot for it.
@@ -758,6 +762,20 @@ func primaryKeyColumnSets(primaryKeysByTable map[string]tablePrimaryKey) map[str
 			columnSet[column] = true
 		}
 		result[tableName] = columnSet
+	}
+	return result
+}
+
+// serverNamedPrimaryKeys answers the tables whose primary key holds a name the
+// server chose ([catalog.Constraint.GeneratedName]), keyed by qualified table
+// name. Measured on SQL Server 2025, a key declared with no name is held as
+// PK__items__3213E83F1435EC19 and reads is_system_named 1.
+func serverNamedPrimaryKeys(dbSchema *catalog.Database) map[string]bool {
+	result := make(map[string]bool)
+	for _, constraint := range dbSchema.Constraints {
+		if constraint.GeneratedName && strings.EqualFold(constraint.Type, "PRIMARY KEY") {
+			result[constraint.QualifiedTableName()] = true
+		}
 	}
 	return result
 }

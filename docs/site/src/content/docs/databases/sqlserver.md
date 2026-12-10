@@ -853,21 +853,24 @@ hash of the whole name in front of the suffix.
 `ptah schema inspect --format sql` and `ptah db read` write the name a primary key
 carries, so a database built from the file holds the same name, and a later
 `DROP CONSTRAINT` written against one database runs on the other. A key the server
-named is written without a name, as its declaration was: the server marks it
-`is_system_named`, and a database built from the file names it `<table>_pkey`.
+named, which it marks `is_system_named`, is written without a name: `[id] INT PRIMARY
+KEY`, or `PRIMARY KEY ([a], [b])` for a composite key. The file planned back against
+the database it came from pairs the unnamed key with the server's and finds the
+schema synced. A database built from the file holds a name the server chooses again.
 
 A schema that names a primary key differently from the key the database holds, over
 the same columns, plans a rename: `EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk',
 N'OBJECT';`. The key keeps its columns, the index that backs it takes the new name,
-and a foreign key over it has nothing to do. A key the server named itself is renamed
-the same way. A schema that names no key keeps the name the database holds.
+and a foreign key over it references the renamed key. A key the server named itself
+is renamed the same way to any name the schema writes, `<table>_pkey` and the
+cut-short name included: the author asked for the name, and a later
+`DROP CONSTRAINT <table>_pkey` finds the key. A schema that names no key keeps the
+name the database holds. The rename runs in the apply's transaction.
 
-So does a schema that declares `<table>_pkey`, or the cut-short name, over a key the
-server named. That is the name the SQL renderer writes for the key a description
-leaves unnamed, so a description read back declares it, and renaming the key would
-plan `sp_rename` against the database the description came from. An author who
-writes that very name over such a key keeps the server's name for the same reason:
-the two files are one text. Any other name renames the key.
+A rollback that `migrations generate` writes for such a rename renames the key back
+to the name the server chose, since rebuilding it would stop at a foreign key over
+it. The server then marks that name as a user's, `is_system_named` 0, and a schema
+that names no key still pairs with it.
 
 ## Unique constraints and checks nobody named
 
@@ -894,6 +897,11 @@ server's name in place.
 without a name, `CHECK (([n]>(0)))`, as its declaration was: the server marks it
 `is_system_named`. The file planned back against the database it came from pairs the
 unnamed `CHECK` with the server's and finds the schema synced.
+
+A rollback that `migrations generate` writes for such a rename drops the named `CHECK`
+and adds it back without a name, so the server names it again. Renamed back, the
+`CHECK` would carry a name the server marks as a user's, and a schema that leaves the
+`CHECK` unnamed would plan to drop it and add it again.
 
 A `CHECK` name is held once per schema, across its tables. Two `CHECK`
 constraints of one name, spelled the same, are refused before any statement

@@ -115,7 +115,9 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 // unnamed column CHECK ([schemaprep.DefaultCheckName]), and each is listed
 // under it. Measured on SQL Server 2025, CREATE VIEW t1_pkey beside a table t1
 // whose primary key nobody named fails with error 2714. On another server the
-// server names such a constraint, and it is left out.
+// server names such a constraint, and it is left out, as is a key whose name
+// the server chose ([schemamodel.Table.PrimaryKeyServerNamed]), which the
+// render writes with none.
 func TableConstraints(host string, table schemamodel.Table, fields []schemamodel.Field, constraints []schemamodel.Constraint, dialect string) []Hosted {
 	described, _ := platform.Lookup(dialect)
 	writesNames := described.ConstraintNaming == descriptor.ConstraintNamingServerHash
@@ -126,7 +128,7 @@ func TableConstraints(host string, table schemamodel.Table, fields []schemamodel
 		}
 	}
 	key := table.PrimaryKeyName
-	if key == "" && writesNames && unnamedPrimaryKey(table, fields, constraints) {
+	if key == "" && writesNames && !table.PrimaryKeyServerNamed && unnamedPrimaryKey(table, fields, constraints) {
 		leaf := table.Name
 		if ref, ok := tableref.Parse(table.Name); ok {
 			leaf = ref.Name
