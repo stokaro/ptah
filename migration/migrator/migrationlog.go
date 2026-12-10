@@ -574,7 +574,11 @@ func (m *Migrator) ensureMigrationLogTable(ctx context.Context) error {
 		return fmt.Errorf("create the migration log table: %w", err)
 	}
 	if create {
-		if _, err := m.conn.ExecContext(ctx, m.createMigrationLogTableSQL()); err != nil {
+		createSQL, err := m.metadataTableStatement(m.createMigrationLogTableSQL())
+		if err != nil {
+			return fmt.Errorf("create the migration log table: %w", err)
+		}
+		if _, err := m.conn.ExecContext(ctx, createSQL); err != nil {
 			return fmt.Errorf("create the migration log table: %w", err)
 		}
 	}

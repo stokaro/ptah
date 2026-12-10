@@ -253,13 +253,39 @@ func RegisterActorFlag(flags *pflag.FlagSet, target *string, log string) {
 // history exists on one node only and every replica reports itself consistent
 // (stokaro/ptah#2234).
 //
+// A replay on a shadow or dev database creates its own revision table with the
+// same engine family, since a database of the Replicated engine refuses a
+// table of any other. It removes a replica path and replica name the engine
+// names as string literals, so the table takes a path keyed on its own UUID
+// rather than the target's, and the replay guard holds the result to the rule
+// a replayed table is held to.
+//
 // Empty means the dialect's own default, which is what every other engine has
 // always used. The variable, PTAH_MIGRATIONS_ENGINE, refuses an empty value
 // all the same: read as unset, it creates the revision table with the default
 // engine, and on a replicated cluster that table exists on one node only.
 func RegisterMigrationsEngineFlag(flags *pflag.FlagSet, target *string) {
 	flags.StringVar(target, MigrationsEngineFlagName, "",
-		"Storage engine for Ptah's migration tracking table (ClickHouse; for example \"ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')\"). Empty uses the dialect default.")
+		"Storage engine for Ptah's migration tracking tables (ClickHouse; for example \"ReplicatedMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')\", "+
+			"or the bare ReplicatedMergeTree, which takes the server's default replica path). "+
+			"A shadow or dev database replay creates its tables with the replica path and replica name removed, "+
+			"so each takes a path keyed on its own UUID. "+
+			"Empty uses the dialect default.")
+	RefuseEmptyValueEnv(flags, MigrationsEngineFlagName, OmittedMigrationsEngine)
+}
+
+// RegisterShadowMigrationsEngineFlag registers --migrations-engine on a command
+// that writes no revision table on its target and replays the migrations on a
+// shadow database, where the engine gives the replay's own revision table its
+// engine family; see [RegisterMigrationsEngineFlag]. The variable refuses an
+// empty value as it does there.
+func RegisterShadowMigrationsEngineFlag(flags *pflag.FlagSet, target *string) {
+	flags.StringVar(target, MigrationsEngineFlagName, "",
+		"Storage engine of the migration tracking tables the shadow database replay creates "+
+			"(ClickHouse; the engine the target's tracking tables use, such as ReplicatedMergeTree, "+
+			"which a shadow database of the Replicated engine requires). "+
+			"The replay removes the replica path and replica name, so each table takes a path keyed on its own UUID. "+
+			"This command writes no tracking table on the target. Empty uses the dialect default.")
 	RefuseEmptyValueEnv(flags, MigrationsEngineFlagName, OmittedMigrationsEngine)
 }
 

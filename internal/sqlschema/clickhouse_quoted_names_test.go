@@ -64,16 +64,11 @@ func TestRead_ClickHouseQuotedNameEscapes_FailurePath(t *testing.T) {
 }
 
 // TestRead_ClickHouseQuotedNameEscapes_OnlyNamesAreRead pins that the refusal
-// reads names alone: a string literal with the same text is a value, and a
-// dialect whose quoted names take no escapes reads the name as written.
+// reads the names of a dialect whose quoted names take escapes alone: a
+// dialect whose quoted names take none reads the name as written.
 func TestRead_ClickHouseQuotedNameEscapes_OnlyNamesAreRead(t *testing.T) {
 	c := qt.New(t)
-	sql := "CREATE TABLE tq (id Int32, s String DEFAULT 'a\\x4') ENGINE = MergeTree ORDER BY id;"
-	database, _, err := readWithOwners([]byte(sql), platform.ClickHouse)
-	c.Assert(err, qt.IsNil)
-	c.Assert(fieldNames(database), qt.DeepEquals, []string{"id", "s"})
-
-	database, _, err = readWithOwners([]byte("CREATE TABLE tq (id INT, `a\\x4` INT);"), platform.MySQL)
+	database, _, err := readWithOwners([]byte("CREATE TABLE tq (id INT, `a\\x4` INT);"), platform.MySQL)
 	c.Assert(err, qt.IsNil)
 	c.Assert(fieldNames(database), qt.DeepEquals, []string{"id", `a\x4`})
 }
@@ -84,4 +79,23 @@ func fieldNames(database schemamodel.Database) []string {
 		names = append(names, field.Name)
 	}
 	return names
+}
+
+// A ClickHouse string literal is decoded by the server's escapes too, and one
+// the server refuses refuses the file: measured on 26.11 and 24.10, a column
+// default 'a\x4' is a syntax error, and 'a\x4b' is the text aK.
+func TestRead_ClickHouseStringEscapes_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	sql := "CREATE TABLE tq (id Int32, s String DEFAULT 'a\\x4b') ENGINE = MergeTree ORDER BY id;"
+	database, _, err := readWithOwners([]byte(sql), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	c.Assert(fieldNames(database), qt.DeepEquals, []string{"id", "s"})
+}
+
+func TestRead_ClickHouseStringEscapes_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	sql := "CREATE TABLE tq (id Int32, s String DEFAULT 'a\\x4') ENGINE = MergeTree ORDER BY id;"
+	database, _, err := readWithOwners([]byte(sql), platform.ClickHouse)
+	c.Assert(err, qt.ErrorMatches, `line 1, column 45: expected default value: 'a\\x4' is not a string constant the server reads, for the default value`)
+	c.Assert(database.Tables, qt.HasLen, 0)
 }

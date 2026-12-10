@@ -59,6 +59,14 @@ type RollbackVerifyOptions struct {
 	// shadow database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 }
 
 // VerifyRollback replays a rollback plan on a disposable shadow
@@ -140,7 +148,8 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 		return fmt.Errorf("rollback verification failed: register migrations: %w", err)
 	}
 	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).
-		WithSkipChecks(opts.SkipChecks).WithValueRounding(opts.ValueRounding).WithAppliedHistoryReplay())
+		WithSkipChecks(opts.SkipChecks).WithValueRounding(opts.ValueRounding).
+		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 
 	// DropAllTables leaves the revision table behind, because it is metadata
 	// rather than part of the schema under test. Rows left in it name versions

@@ -312,6 +312,235 @@ table leaves with it rather than being dropped out from under it. Live views and
 window views are left alone, matching what the ClickHouse reader reports; use
 the database-realm cleanup above when a database has to be emptied completely.
 
+### Replicated tables in a replayed history
+
+A table of a `Replicated*MergeTree` engine registers in Keeper under a replica
+path, and every table registered under the same path is a replica of the same
+data, in whatever database it lives. A replayed table at a production table's
+path would receive production's parts and send it what the replay writes. So
+the replay accepts such a table only when the path is new to it:
+
+- The path contains the `{uuid}` macro. The bare engine, `ReplicatedMergeTree`
+  with no arguments, takes the server's `default_replica_path`, which is
+  `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. So does an
+  engine whose first argument is a column, such as
+  `ReplicatedReplacingMergeTree(version)`. An engine whose arguments begin with
+  the path takes that, which must be one string literal; this is the form a
+  checkpoint or a generated migration writes, because the server reports the
+  bare engine with its default arguments filled in. The server evaluates an
+  expression such as `concat(...)` to a path, so that form is refused.
+- The table's UUID is fresh. A `Replicated` database gives every table a new one.
+  On an `Atomic` database the server expands `{uuid}` only for a UUID the
+  statement names, so the replay names a random one, which is what the server
+  would have assigned anyway. The file's text, its checksum and the history are
+  unchanged.
+- The statement names no UUID of its own, and the table is not the inner table
+  of a materialized view or a window view, whose UUID the replay does not
+  assign.
+
+Any other database engine, a path without `{uuid}`, and a server whose
+`default_replica_path` could not be read are refused before the statement runs.
+The cleanup drops each table with `SYNC`, which removes its replica from Keeper
+before the run returns. `PTAH_TRUST_REPLAY_SQL=1` lifts the refusal, as it lifts
+the other refusals whose only reason is confinement.
+
+The replay reads every engine clause of a statement. A window view names two,
+`INNER ENGINE` first and then `ENGINE`, and the server creates a table with
+each, so an `ENGINE` that reaches past the shadow database, such as a fixed
+replica path or `Distributed`, is refused behind a local `INNER ENGINE` as it
+is alone.
+
+ClickHouse nests block comments: it ends a comment that holds `/*` at the
+matching `*/`, so `SELECT 1 /* /* */ , 2 */` returns one column. Ptah reads
+ClickHouse SQL the same way, and the replay refuses a statement that a reader
+ending the comment at the first `*/` would read differently, on every run.
+Such a reader sees a bare engine in
+`ReplicatedMergeTree /* /* */ -- */ ('/clickhouse/tables/01/events', 'r2')`,
+where the server reads the replica path after the comment:
+
+```text
+clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /* at its matching */, and a reader that ends it at the first */ reads other statements and arguments; remove the /* inside the comment
+```
+
+A file that ends inside a block comment, as `/* load logs/*.csv */` leaves one,
+is refused before any of its statements runs, by `migrations up` and by a read
+of the file as a schema: every statement after the comment's opening would be
+comment text.
+
+A line comment, whether `--`, `#` or `//`, ends at a line feed. A carriage
+return inside it is part of the comment, so
+`SELECT 1 AS a -- x\r/*\n, 2 AS b -- */` returns two columns on 26.11 and
+24.10. Ptah reads ClickHouse SQL the same way, so the replay reads an engine
+written after such a comment as the server does. A migration file with a line
+comment that holds a carriage return no line feed follows, as in a file whose
+lines end in a carriage return alone, is refused before any of its statements
+runs: the statements after the comment are comment text to the server.
+
+ClickHouse reads `‘...’` as a string literal and `“...”` as a quoted name, with
+no escape inside either, so `SELECT ‘/*’` returns the text `/*`. Ptah reads
+both quotes the same way, when it splits a file and in the replay, so a `/*`
+inside one opens no comment.
+
+A backslash in a string reads as on the server. `\x` and two hexadecimal digits
+is one byte, so `'^fr\x5ft$'` is the pattern `^fr_t$`. `\a`, `\b`, `\e`, `\f`,
+`\n`, `\r`, `\t`, `\v` and `\0` are control characters, and `\N` stands for
+nothing. Before a quote, a slash, an equals sign, another backslash or a
+control character the backslash drops. Before any other character it stays,
+so `'\z'` and `'\%'` are two characters each. A `\x` without two hexadecimal
+digits is refused, as 26.11 and 24.10 refuse it or read a byte that differs
+between them.
+
+ClickHouse 24.10 reads a heredoc tag of any characters except a dollar sign,
+such as `$a-b$` and `$a b$`. 26.11 reads only letters, digits and underscores
+there, and reads `$a-b$` as the names `$a` and `b$`. Ptah reads heredocs as
+26.11 does, and the replay refuses a statement that the 24.10 rule reads
+differently, on every run and on either release line:
+
+```text
+clickhouse migration replay rejects heredoc tag because ClickHouse 24.10 reads a heredoc tag of any characters but a dollar sign, such as $a-b$, where 26.11 reads only letters, digits and underscores, so the two read other statements and arguments; spell the heredoc tag with letters, digits and underscores only
+```
+
+Ptah also asks the shadow or dev server how it reads each statement the replay
+accepts, before the statement runs. `formatQuery` parses the statement as the
+server parses one it runs, prints it back without comments and in one quoting,
+and runs nothing. The replay refuses a statement when it refuses the printed
+reading, or when the printed reading names another object, table UUID, engine
+clause, string argument of an engine or written-to table. This catches a
+spelling where Ptah's reading and the server's differ even when nobody has
+measured that spelling yet. The run still sends the statement as written, so
+the checksums and the recorded text stay the file's own.
+
+For an `INSERT`, the server is asked about the text up to its rows, after any `SETTINGS` clause,
+because it reads the rows with the input format. The question lifts
+`max_query_size` for itself and for the statement it asks about, so a
+statement the server would run is never refused for its size. A statement the
+server cannot print back, such as a syntax error, is not run either. The
+refusal names the part to rewrite:
+
+```text
+clickhouse migration replay rejects statement the server reads otherwise because ClickHouse prints it back without comments and in its own quoting, and the server reads the engine clauses [MERGE("^b")] where the guard reads [MERGE("^a")]; write the engine clauses and their arguments so that formatQuery prints what the text shows: a comment, a typographic quote, a heredoc tag or an escape in or around them is read one way by Ptah and another by the server
+```
+
+Both refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1` included. Trust
+lifts the refusals whose reason is where a statement's effect lands, and the
+guard can only say where that is from a reading the server shares. The
+replica path rewrite and the Keeper refusals below depend on that reading too.
+
+`ptah migrations lint` reads a file without a server, so it reports only what
+Ptah's own reading finds.
+
+A server with no Keeper creates no table of a `Replicated` engine. The replay
+refuses one there before the statement runs, naming the engine, on every run,
+`PTAH_TRUST_REPLAY_SQL=1` included, since the reason is what the server can do
+rather than where the data lands.
+
+### Query parameters in a replayed history
+
+A query parameter is a `{name:Type}` placeholder that the server fills in after
+it parses a statement and before it runs it. The value comes from the session,
+which `SET param_name = '...'` gives one, or on 26.11 from the statement's own
+`SETTINGS param_name = '...'`. `formatQuery` prints the placeholder as written,
+so neither Ptah nor the server's printed reading sees what the statement acts
+on. After `SET param_d = 'billing'`, the statement
+`TRUNCATE TABLE {d:Identifier}.{t:Identifier}` truncates a table in the
+`billing` database, wherever the shadow database is.
+
+The replay refuses a `SET` that gives the session a parameter, in any case,
+quoted or not, and among other assignments. It also refuses any statement that
+holds a placeholder, wherever its value comes from:
+
+```text
+clickhouse migration replay rejects query parameter because the server fills in the {name:Type} placeholder after it parses the statement, from values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the statement acts on; write the names and values into the statement in place of the placeholders
+```
+
+The query of a plain view keeps its placeholders. The server stores the view
+with them and fills them in when the view is read, with the reader's values, so
+`CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}` replays. A placeholder in
+the name of the view, or in the query of a materialized, live or window view,
+is refused. Both refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included: they say what the guard cannot read, not where the data lands.
+
+The rows of an `INSERT` are data. The server reads them with the input format,
+where a brace opens a map or an object, so
+`INSERT INTO seed (id, m) VALUES (1, {'tier': 1})` and
+`INSERT INTO seed FORMAT JSONEachRow {"id": 2, "m": {"b": 2}}` replay. The
+replay reads the statement up to `VALUES` or the format name, after any
+`SETTINGS` clause. A placeholder in the rows takes its value only from the
+session's `SET param_`, which the replay refuses, and the server refuses the
+row without one.
+
+### Disks and storage policies in a replayed history
+
+A MergeTree table can get storage outside the shadow database from its
+settings, with no engine clause that says so. The replay looks for these
+settings in the whole statement, but for the rows of an `INSERT`, and does not
+read where a settings list begins or ends. It refuses a `disk(...)` call, and
+the names below unless a token that makes them a column follows them, as the
+end of this section lists. A name is read bare, in backticks or in double
+quotes, and with the `merge_tree_` prefix a session's `SET` gives it. A setting
+written with no value, which 26.11 reads as set to true, is refused too. A name
+after a dot or after one of the words `TABLE`, `INTO`, `EXISTS`, `VIEW`,
+`DICTIONARY` and `TO` names a table, a view or a dictionary, and is not read as
+a setting.
+
+- `disk(...)` as a setting's value, a disk the statement defines, of any type.
+  The server contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web`
+  disk while it creates the table, and a `local` disk names a directory.
+- `remote_fs_zero_copy_zookeeper_path`, a Keeper path.
+- `table_disk`, which puts the table at the root of its disk rather than under
+  a path of its own.
+
+`EmbeddedRocksDB` with a second argument names the directory the table keeps
+its data in. 24.10 takes any path there and 26.11 a path under `user_files`.
+Two tables that name one directory share it, and dropping the database leaves
+it behind, so the replay refuses that form too. `EmbeddedRocksDB` and
+`EmbeddedRocksDB(ttl)` keep the data under the table's own path and replay.
+
+A disk or a storage policy that the server's configuration declares replays:
+`storage_policy = 'tiered'`, `disk = 'local2'` and
+`TTL ... TO DISK 'cold'` or `TO VOLUME 'remote'`. The server keeps each table's
+parts under a path of its own on such a disk, and on an S3 disk under object
+keys of its own, so the cleanup removes them with the table. Measured on 26.11
+with a local disk and an S3 disk: dropping a database with three such tables
+removed its objects, and a table of another database on the same disks kept
+its objects and its rows.
+
+Because the replay reads no list, a value such as `1e-100`, a name with no
+value or a clause that ends in a column called `key` cannot hide a setting
+after it. The cost is a column that shares one of these names. The replay
+reads such a name as the setting, and refuses the statement, unless one of
+these follows it: a comparison other than `=`, an arithmetic operator, `||`, a
+subscript, a cast, `?`, or one of the words `AND`, `BETWEEN`, `FROM`, `GLOBAL`,
+`ILIKE`, `IN`, `IS`, `LIKE`, `NOT` and `OR`. Any other token leaves it the
+setting: `=`, `,`, `)`, `.`, `AS`, `DESC`, a type, or the end of the statement.
+
+```text
+clickhouse migration replay rejects table_disk setting because it gives a table storage the server reaches outside the dev database, a disk the statement defines, a Keeper path or a disk's root, which the cleanup does not remove; name a disk or a storage policy the server's configuration declares, or leave the setting out; a column of the same name is read as the setting unless a comparison other than =, an arithmetic operator, ||, a subscript, a cast, ? or one of AND, BETWEEN, FROM, GLOBAL, ILIKE, IN, IS, LIKE, NOT and OR follows it, and replays on a run that trusts its SQL
+```
+
+That is the refusal of `ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`,
+and of `ORDER BY table_disk` too. `SELECT table_disk FROM volumes` and
+`ALTER TABLE volumes DELETE WHERE table_disk IN ('hot')` replay. A table named
+`disk` or `table_disk` replays where a dot, `TABLE`, `INTO`, `EXISTS`, `VIEW`,
+`DICTIONARY` or `TO` comes before its name: `CREATE TABLE disk (...)`,
+`INSERT INTO metrics.disk (...)` and `ALTER TABLE table_disk ...`. Neither
+line takes a disk call after any of them. `SELECT ... FROM table_disk` is
+refused. A history that assigns such a column replays with
+`PTAH_TRUST_REPLAY_SQL=1`.
+
+`ALTER TABLE ... FETCH PARTITION` and `FETCH PART` read the replicated table at
+the Keeper path the statement names and copy its parts from that table's
+replicas into the altered table. On a shadow database the path is a production
+table's, so the replay refuses the action, bare or in the parentheses both
+release lines take around an action, as in `ALTER TABLE events (FETCH ...)`:
+
+```text
+clickhouse migration replay rejects ALTER TABLE ... FETCH because it reads the Keeper path it names, the path of a replicated table outside the dev database, and copies that table's parts from its replicas into the dev table; write the rows the dev table needs with INSERT, or fetch outside the migrations
+```
+
+`PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this section, as it lifts the
+other refusals whose only reason is confinement.
+
 ## Tables and their engine clauses
 
 A MergeTree table's sorting key is carried through the read, so a table Ptah
@@ -2410,8 +2639,18 @@ every replica then reports itself consistent. Name the engine instead:
 
 ```console
 $ ptah migrations up --db-url 'clickhouse://…' \
-    --migrations-engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')"
+    --migrations-engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')"
 ```
+
+The value is the engine of the migration log, the repeatable migration record
+and the schema apply log as well as the revision table, so a replica path names
+`{table}`. A fixed path such as `/clickhouse/tables/{shard}/schema_migrations`
+registers the migration log at the revision table's path, the server refuses
+it with code 342 because the two tables differ, and the log loses every entry.
+A database of the `Replicated` engine refuses a replica path and replica name
+other than its defaults unless
+`database_replicated_allow_replicated_engine_arguments` is set; name the bare
+`ReplicatedMergeTree` there, and the database places each table.
 
 `PTAH_MIGRATIONS_ENGINE` carries the same value, and is the only spelling on the
 compatibility surface — `ptah-compat` registers no flag for it, because the
@@ -2437,6 +2676,43 @@ Whichever command creates the table decides its engine, so both of these hold:
   afterwards would leave one Ptah will neither use nor recreate. Every path of
   `migrations tag` refuses it too, `--version` included, since the tag table
   stands beside the revision table.
+
+The value also decides the revision table a replay writes on a shadow or dev
+database and drops afterwards: `migrations baseline`, `checkpoint`, `generate`,
+`down` and `drift`, and the drift check of `migrations up`, all pass it there.
+A shadow database of the `Replicated` engine on a server that sets
+`database_replicated_allow_only_replicated_engine` refuses a `MergeTree`
+revision table with code 56, so a history written for such a cluster is
+replayed with the same value it is applied with:
+
+```console
+$ ptah migrations baseline --db-url 'clickhouse://…/app' --migrations-dir migrations \
+    --shadow-db 'clickhouse://…/app_shadow' --migrations-engine ReplicatedMergeTree
+```
+
+On a shadow or dev database the replay keeps the engine family and removes the
+replica path and replica name when the value names both as string literals, and
+keeps every other argument, such as a version column. The server then gives
+each table its default replica path, keyed on the table's own UUID, so a
+shadow revision table never joins the target's replica set, whatever path the
+target uses. The result is held to the rule a replayed table is held to
+([Replicated tables in a replayed history](#replicated-tables-in-a-replayed-history)).
+A value whose replica path is not a string literal, such as one computed by
+`concat`, is refused there. The target keeps the value as written.
+
+A `Replicated` value needs a shadow on a server with Keeper. A shadow database
+Ptah starts from a `docker://` URL runs no Keeper, and neither does a server
+configured without one, so the run is refused before the shadow creates its
+revision table:
+
+```text
+error: baseline shadow check failed: replay migrations: failed to initialize migrations table: migrations engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')" is refused on this database: clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection, and a table of a Replicated engine needs one; give the replay a database on a server with Keeper, or a --migrations-engine without Replicated when the engine is the revision table's
+```
+
+Give the replay a shadow database on a server with Keeper, or leave
+`--migrations-engine` out of the replaying command when the history creates no
+`Replicated` table: the shadow's revision table is dropped with the shadow, and
+its engine decides nothing on the target.
 
 ## Atlas revision metadata
 

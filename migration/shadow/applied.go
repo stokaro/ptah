@@ -78,6 +78,14 @@ type AppliedVerifyOptions struct {
 	// shadow database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 }
 
 // AppliedResult is what [VerifyApplied] found when it could compare the target
@@ -169,7 +177,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, appliedErrorWithDisplayMessage("reset-schemas", "schema_reset_error", err.Error(), err)
 	}
 
-	if err := replayApplied(ctx, shadowConn, lease, replay); err != nil {
+	if err := replayApplied(ctx, shadowConn, lease, replay, opts.MigrationsEngine); err != nil {
 		return AppliedResult{}, err
 	}
 
@@ -241,8 +249,10 @@ func replayApplied(
 	shadowConn *dbschema.DatabaseConnection,
 	lease *shadowdb.Lease,
 	replay migrator.MigrationProvider,
+	engine string,
 ) error {
-	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, replay).WithAppliedHistoryReplay())
+	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, replay).
+		WithMigrationsEngine(engine).WithAppliedHistoryReplay())
 	metadata := []string{mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier()}
 	lease.DropsMetadata(metadata...)
 	if err := mig.MigrateUp(ctx); err != nil {

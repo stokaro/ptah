@@ -489,6 +489,34 @@ func (g *ReplayGuard) serverRemedy(stmt string) string {
 	return ""
 }
 
+// RewriteStatement returns the statement a run sends in place of stmt, a
+// statement [ReplayGuard.ValidateStatement] accepted: the rewrite the
+// dialect's guard gives it where that guard is a [replay.Rewriter], and stmt
+// itself otherwise. On ClickHouse a table of a Replicated MergeTree engine on
+// an Atomic database gets a fresh UUID, which its acceptance depends on.
+func (g *ReplayGuard) RewriteStatement(stmt string) string {
+	rewriter, ok := g.guard.(replay.Rewriter)
+	if !ok {
+		return stmt
+	}
+	return rewriter.Rewrite(stmt, g.statementScope(g.realm, g.trustSQL))
+}
+
+// ConfineMetadataTable returns stmt, which creates one of the migrator's own
+// tables with the engine the run was configured with, as the run creates it on
+// the dev database: as the dialect's guard confines it where that guard is a
+// [replay.MetadataTableConfiner], and stmt itself otherwise. On ClickHouse a
+// Replicated MergeTree engine loses the replica path and replica name it
+// names as string literals, so the table takes the server's default path,
+// derived from its own UUID.
+func (g *ReplayGuard) ConfineMetadataTable(stmt string) string {
+	confiner, ok := g.guard.(replay.MetadataTableConfiner)
+	if !ok {
+		return stmt
+	}
+	return confiner.ConfineMetadataTable(stmt)
+}
+
 // validate is [ReplayGuard.ValidateStatement] for one realm and one answer to
 // trust. It asks the guard of the connection's dialect, and refuses a dialect
 // no engine guards.
@@ -500,6 +528,12 @@ func (g *ReplayGuard) validate(stmt string, realm ReplayRealm, trusted bool) err
 		}
 		return replay.Refuse(unsupportedDialect, "unsupported dialect")
 	}
+	return g.guard.Validate(stmt, g.statementScope(realm, trusted))
+}
+
+// statementScope is the scope a statement of the run is read under, in realm
+// and with trusted as the answer to trust.
+func (g *ReplayGuard) statementScope(realm ReplayRealm, trusted bool) replay.Scope {
 	scope := realm.scope(g.info.Schema)
 	scope.Session = g.session
 	scope.SchemaStateReturned = g.schemaStateReturned
@@ -514,7 +548,7 @@ func (g *ReplayGuard) validate(stmt string, realm ReplayRealm, trusted bool) err
 	if g.databaseRoles != nil {
 		scope.DatabaseRoles = g.databaseRoles()
 	}
-	return g.guard.Validate(stmt, scope)
+	return scope
 }
 
 // replayGuard returns the guard of the engine dialect names, folded through

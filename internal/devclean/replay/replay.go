@@ -137,6 +137,43 @@ type Guard interface {
 	Validate(stmt string, scope Scope) error
 }
 
+// Rewriter is a [Guard] whose acceptance of a statement holds only for the
+// statement it rewrites, which a run sends in place of the one it validated.
+//
+// It exists for a statement whose effect the guard can confine only by
+// adding to it what the server would otherwise take from outside the dev
+// database, such as a fresh table UUID that a replica path is derived from.
+// The guard accepts such a statement in Validate because Rewrite gives it
+// that addition, so a run that executes the statement as written runs
+// something the guard did not accept.
+type Rewriter interface {
+	// Rewrite returns the statement a run sends for stmt under scope, or
+	// stmt itself when the guard sends it as written. It is asked of a
+	// statement Validate accepted, once, just before the statement runs, and
+	// a statement it returns rewritten is one it leaves as it is when asked
+	// again.
+	Rewrite(stmt string, scope Scope) string
+}
+
+// MetadataTableConfiner is a [Guard] that confines the tables a run creates
+// for its own bookkeeping, such as the revision table, where the engine the
+// run was configured with reaches past the dev database.
+//
+// That engine is chosen for the target database. On ClickHouse a Replicated
+// MergeTree engine with a fixed Keeper path is how the revision table on every
+// node of the target joins one replica set, and the same path on the dev
+// database joins the replay's revision table to it. The run's own tables carry
+// no data the replay depends on keeping in that form, so the guard may change
+// their engine where a statement of the history it would only refuse.
+type MetadataTableConfiner interface {
+	// ConfineMetadataTable returns stmt, which creates one of the run's own
+	// tables with the engine the run was configured with, as the run creates
+	// it on the dev database, or stmt itself when the guard has nothing to
+	// change. The run validates and rewrites the result as it does any
+	// statement, so a result the guard cannot confine is refused.
+	ConfineMetadataTable(stmt string) string
+}
+
 // Service is the guard one engine provides, under the canonical name of the
 // dialect it serves.
 type Service struct {

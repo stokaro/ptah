@@ -70,6 +70,14 @@ type BaselineVerifyOptions struct {
 	// shadow database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 }
 
 // VerifyBaseline replays migrations up to Version on the shadow database
@@ -144,7 +152,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	}
 
 	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, migrator.NewRegisteredMigrationProvider(migrations...)).
-		WithAppliedHistoryReplay())
+		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateUp(ctx); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {

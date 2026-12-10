@@ -16,12 +16,15 @@ import (
 //
 //   - `'...'`, where a doubled quote stands for one, and where a backslash
 //     escapes the next character only when opts.BackslashEscapes is set, as
-//     MySQL and MariaDB read it;
+//     MySQL and MariaDB read it, or opts.ControlAndHexEscapes, as ClickHouse
+//     reads it;
 //   - `E'...'` when opts.PostgreSQLEscapeStrings is set, with PostgreSQL's
 //     backslash escapes;
 //   - `$tag$...$tag$`, whose text is taken exactly as written;
 //   - `"..."`, read like `'...'`. Whether a double-quoted token is a string at
 //     all is the dialect's question, which the caller has answered by asking;
+//   - `‘...’` when opts.UnicodeQuotes is set, whose text is what stands
+//     between the quotes, taken exactly as written;
 //   - `q'[...]'` and `nq'[...]'` when opts.AlternativeQuoting is set, whose
 //     text is what stands between the delimiter and its closing form, taken
 //     exactly as written.
@@ -48,6 +51,8 @@ func StringValue(token string, opts Options) (string, bool) {
 		read = continuedValue
 	}
 	switch {
+	case opts.UnicodeQuotes && strings.HasPrefix(token, string(leftSingleQuote)):
+		return unicodeQuotedValue(token)
 	case opts.AlternativeQuoting && alternativeQuoteIntroducer(token) > 0:
 		return alternativeQuotedValue(token)
 	case strings.HasPrefix(token, "$"):
@@ -60,6 +65,8 @@ func StringValue(token string, opts Options) (string, bool) {
 			return "", false
 		}
 		return text, true
+	case opts.ControlAndHexEscapes:
+		return quotedValue(token, ControlAndHexEscape)
 	case opts.BackslashEscapes:
 		return quotedValue(token, mysqlEscape)
 	default:
@@ -388,6 +395,49 @@ func mysqlEscape(text string) (string, int, bool) {
 	return text[:size], size, true
 }
 
+// ControlAndHexEscape decodes the backslash escape whose text, after the
+// backslash, begins text, as [Options.ControlAndHexEscapes] reads it, and
+// returns what it stands for and how many bytes of text it takes. It reports
+// false for a \x without two hexadecimal digits. text must not be empty.
+// A quoted ClickHouse name takes the same escapes, so a reader of names
+// decodes them with it too.
+func ControlAndHexEscape(text string) (string, int, bool) {
+	switch character := text[0]; character {
+	case 'x':
+		if len(text) < 3 || !isHexDigit(text[1]) || !isHexDigit(text[2]) {
+			return "", 0, false
+		}
+		return string([]byte{byteValue(text[1:3], 16)}), 3, true
+	case 'N':
+		return "", 1, true
+	case 'a':
+		return "\a", 1, true
+	case 'b':
+		return "\b", 1, true
+	case 'e':
+		return "\x1b", 1, true
+	case 'f':
+		return "\f", 1, true
+	case 'n':
+		return "\n", 1, true
+	case 'r':
+		return "\r", 1, true
+	case 't':
+		return "\t", 1, true
+	case 'v':
+		return "\v", 1, true
+	case '0':
+		return "\x00", 1, true
+	case '\\', '\'', '"', '`', '/', '=':
+		return text[:1], 1, true
+	default:
+		if character < 0x20 {
+			return text[:1], 1, true
+		}
+		return `\` + text[:1], 1, true
+	}
+}
+
 // hexValue reads hex digits as a code point.
 func hexValue(digits string) rune {
 	var value rune
@@ -434,4 +484,15 @@ func isHexDigit(character byte) bool {
 
 func isOctalDigit(character byte) bool {
 	return character >= '0' && character <= '7'
+}
+
+// unicodeQuotedValue answers the text of `‘...’`: what stands between the
+// quotes, with no escape, and false for a token whose closing quote is missing
+// or stands inside it, which the server would read as the end.
+func unicodeQuotedValue(token string) (string, bool) {
+	text, closed := strings.CutSuffix(strings.TrimPrefix(token, string(leftSingleQuote)), string(rightSingleQuote))
+	if !closed || strings.ContainsRune(text, rightSingleQuote) {
+		return "", false
+	}
+	return text, true
 }

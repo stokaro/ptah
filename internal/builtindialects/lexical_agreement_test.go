@@ -36,9 +36,12 @@ import (
 // switch gave it, so a name such as [a;b] is one token wherever SQLite text
 // is lexed. The PostgreSQL family and SQL Server state nested block comments,
 // which no switch read and which PostgreSQL 18.6, CockroachDB v26.3.5,
-// YugabyteDB 2026.1.2 and SQL Server 2025 read as one comment. ClickHouse
-// states its heredocs, which no switch read: 26.10 reads `$1abc$` as one,
-// and `SELECT 1 AS $ab$` as a column alias. MySQL and MariaDB state that a
+// YugabyteDB 2026.1.2 and SQL Server 2025 read as one comment, and so does
+// ClickHouse: 26.11 and 24.10 read `SELECT 1 /* /* */ , 2 */` as one column.
+// ClickHouse also states that a line comment ends at a line feed alone: 26.11
+// and 24.10 read `SELECT 1 AS a -- x\r/*\n, 2 AS b -- */` as two columns.
+// ClickHouse states its heredocs, which no switch read: 26.10 reads `$1abc$`
+// as one, and `SELECT 1 AS $ab$` as a column alias. MySQL and MariaDB state that a
 // line comment ends at a line feed alone and that a dollar sign, a leading
 // digit and every character outside ASCII are name characters, which MySQL
 // 8.4.13 and MariaDB 11.8.9 read and no switch read. Oracle states that a
@@ -64,7 +67,8 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 		},
 		platform.ClickHouse: {
 			LineComments: []string{"#", "//"}, BackslashEscapes: true, IdentifierBackslashEscapes: true,
-			HeredocDollarTags: true,
+			HeredocDollarTags: true, NestedComments: true, LineCommentsEndAtLineFeed: true, UnicodeQuotes: true,
+			ControlAndHexEscapes: true,
 		},
 		platform.SQLite:    {BracketIdentifiers: true},
 		platform.SQLServer: {BracketIdentifiers: true, HashNames: true, NestedComments: true},

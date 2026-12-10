@@ -9,17 +9,25 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/dataext"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/sqlutil"
 	"ptah.run/internal/devclean"
 )
 
 // replaySession is a dev session that reads statements as the guard does. On
 // a MySQL or MariaDB server it runs as 'replay'@'%', an account no statement
 // below names, holding no role; on SQL Server it is in the database ptah_dev
-// and reaches every database a statement names. It answers each query a
+// and reaches every database a statement names; on ClickHouse its database is
+// an Atomic one, on a server with one Keeper connection whose default replica
+// path names the table's UUID, and it prints a statement back as it is
+// written. It answers each query a
 // session guard asks, which it tells apart by a word only that query holds.
 type replaySession struct{}
 
-func (replaySession) QueryRowContext(_ context.Context, query string, _ ...any) dataext.Row {
+func (replaySession) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
+	if strings.Contains(query, "formatQuery") {
+		return printedRow(args[0].(string))
+	}
 	marker := slices.IndexFunc(replaySessionMarkers, func(marker string) bool { return strings.Contains(query, marker) })
 	return replaySessionAnswers[marker]
 }
@@ -27,8 +35,13 @@ func (replaySession) QueryRowContext(_ context.Context, query string, _ ...any) 
 // replaySessionMarkers tell the session guards' queries apart: the setting
 // only the PostgreSQL family reads, the SQL Server guard's read of its
 // database, and its question whether a name is a database the session
-// reaches. A query holding none of them is the MySQL or MariaDB guard's.
-var replaySessionMarkers = []string{"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS"}
+// reaches, then the ClickHouse guard's read of its database's engine, of
+// the server's default replica path and of its Keeper connections. A query
+// holding none of them is the MySQL or MariaDB guard's.
+var replaySessionMarkers = []string{
+	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
+	"zookeeper_connection",
+}
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
 // index of their marker: a MySQL or MariaDB guard reads the client character
@@ -47,6 +60,9 @@ var replaySessionAnswers = map[int]dataext.Row{
 	},
 	1: replaySessionRow{"ptah_dev"},
 	2: reachedDatabaseRow{},
+	3: replaySessionRow{"Atomic"},
+	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
+	5: countRow{},
 }
 
 type replaySessionRow []string
@@ -59,6 +75,24 @@ func (r replaySessionRow) Scan(dest ...any) error {
 }
 
 func (replaySessionRow) Err() error { return nil }
+
+// printedRow is formatQuery printing a statement back as the guard reads it:
+// with every comment taken out, which is all the ClickHouse statements these
+// tests send need of it.
+func printedRow(statement string) dataext.Row {
+	return replaySessionRow{strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))}
+}
+
+// countRow is a count() answering 1: the table system.zookeeper_connection
+// exists, and holds one connection.
+type countRow struct{}
+
+func (countRow) Scan(dest ...any) error {
+	*dest[0].(*uint64) = 1
+	return nil
+}
+
+func (countRow) Err() error { return nil }
 
 // reachedDatabaseRow is HAS_DBACCESS answering 1.
 type reachedDatabaseRow struct{}

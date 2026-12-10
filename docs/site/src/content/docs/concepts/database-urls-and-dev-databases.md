@@ -1102,8 +1102,9 @@ accepts:
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
-  through a table function, any table engine, dictionary sources, `BACKUP`,
-  `FREEZE`, `UNFREEZE` and `INTO OUTFILE`;
+  through a table function, any table engine, dictionary sources, a table
+  setting that defines a disk or names a Keeper path, `BACKUP`, `FREEZE`,
+  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
@@ -1119,6 +1120,10 @@ statement that acts on the whole server, such as `SHUTDOWN`, `KILL` or a
 replication change; and a MySQL executable comment, which hides SQL from the
 guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
+
+On ClickHouse, a query parameter, set or used, stays refused under trust, and
+so does a statement the server reads otherwise than the guard: the guard
+cannot say where such a statement acts.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

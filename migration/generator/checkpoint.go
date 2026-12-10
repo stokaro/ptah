@@ -408,6 +408,14 @@ type CheckpointFromShadowOptions struct {
 	// database, and the remedies a refusal ends with; see
 	// [ptah.run/migration/shadow.ReplayTrust]. The zero value trusts nothing.
 	Trust shadow.ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 	// Diagnostics receives the notes about what the checkpoint leaves out of
 	// the replayed schema, such as the grants the history gives to MySQL and
 	// MariaDB logins, which no checkpoint statement creates. Nil writes none.
@@ -508,6 +516,7 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 
 	mig := shadowdb.GuardedMigrator(lease, migrator.NewMigrator(shadowConn, migrator.NewRegisteredMigrationProvider(migrations...)).
 		WithMigrationLockTimeout(opts.MigrationLockTimeout).
+		WithMigrationsEngine(opts.MigrationsEngine).
 		WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateUp(ctx); err != nil {

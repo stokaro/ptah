@@ -290,6 +290,14 @@ type MigrationVerifyOptions struct {
 	// shadow database, and the remedies a refusal ends with; see
 	// [ReplayTrust]. The zero value trusts nothing.
 	Trust ReplayTrust
+	// MigrationsEngine names the storage engine of the revision table the
+	// replay writes on the shadow database and drops afterwards, as
+	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
+	// leaves the dialect's default. Only ClickHouse reads it, where a shadow
+	// database of the Replicated engine refuses a revision table of any other
+	// engine family. An engine whose storage reaches past the shadow database is
+	// refused as a replayed statement with that engine is.
+	MigrationsEngine string
 }
 
 // Candidate is one migration under verification: a version, a name, and the
@@ -400,10 +408,10 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 	}
 
 	provider := migrator.NewRegisteredMigrationProvider(migrations...)
-	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider))
+	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider).WithMigrationsEngine(opts.MigrationsEngine))
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	previousVersion := latestMigrationVersion(prior)
-	if err := replayVerified(ctx, conn, lease, provider, mig, previousVersion); err != nil {
+	if err := replayVerified(ctx, conn, lease, provider, mig, previousVersion, opts.MigrationsEngine); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {
 			return newVerificationError("replay", "replay_error", description, err)
 		}
@@ -435,9 +443,11 @@ func replayVerified(
 	provider migrator.MigrationProvider,
 	mig *migrator.Migrator,
 	previousVersion int64,
+	engine string,
 ) error {
 	if previousVersion > 0 {
-		history := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider).WithAppliedHistoryReplay())
+		history := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider).
+			WithMigrationsEngine(engine).WithAppliedHistoryReplay())
 		if err := history.MigrateTo(ctx, previousVersion); err != nil {
 			return err
 		}

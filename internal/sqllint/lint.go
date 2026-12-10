@@ -221,6 +221,9 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	}
 
 	var findings []Finding
+	if open := openCommentFinding(source, opts); open != nil {
+		findings = append(findings, *open)
+	}
 	var unanalyzedKinds []string
 	fileTables := declaredTablesIn(source, opts, caps)
 	nameFindings, namesJudged := storedNameFindings(source, items, opts)
@@ -687,6 +690,29 @@ func firstKeyword(statement, dialect string) (keyword string, offset int) {
 // statement alone, so the offset it states counts from the statement's start, and
 // the line and column it names would count from there too. The finding names the
 // file's, and its message is the reason without them.
+// openCommentFinding is the parse error of a source that ends inside a block
+// comment on a dialect whose block comments nest, or nil for any other
+// source; see [sqlutil.VerifyCommentsTerminated]. The split reads every
+// statement after the comment's opening as comment text, so without it a file
+// whose statements an open comment swallows would be reported clean.
+func openCommentFinding(source Source, opts Options) *Finding {
+	position, ok := errors.AsType[*sqlutil.PositionError](sqlutil.VerifyCommentsTerminated(source.SQL, opts.Dialect))
+	if !ok {
+		return nil
+	}
+	return &Finding{
+		Rule:      RuleParseError,
+		Title:     "SQL parse error",
+		Severity:  SeverityError,
+		File:      source.Name,
+		Line:      position.Line,
+		Column:    position.Column,
+		Dialect:   opts.Dialect,
+		Message:   position.Error(),
+		Rationale: "The statements after the comment's opening are comment text to the server, so no rule read them.",
+	}
+}
+
 func parseErrorFinding(source Source, statement sourceStatement, opts Options, err error) Finding {
 	offset, message := statement.offset, err.Error()
 	if at, ok := errors.AsType[*ptaherr.ParseError](err); ok {

@@ -134,3 +134,20 @@ func guardRehearsedPlan(statements []string, guard *devclean.ReplayGuard, dev ca
 	}
 	return nil
 }
+
+// rewriteRehearsedStatements returns statements as the dev database runs them,
+// each passed through rewrite, the guard's RewriteStatement: see
+// [devclean.ReplayGuard.RewriteStatement]. A guard accepts some statements
+// because of what the rewrite adds to them, so running the accepted statement
+// as written runs something the guard did not accept. On ClickHouse, a bare
+// Replicated MergeTree table on an Atomic dev database is accepted because the
+// rewrite names a fresh table UUID, and the server refuses it without one (code
+// 36). The rewritten statements are run and nothing else reads them: the
+// statements the guard read are what the rest of the rehearsal names.
+func rewriteRehearsedStatements(statements []string, rewrite func(string) string) []string {
+	rewritten := make([]string, len(statements))
+	for i, statement := range statements {
+		rewritten[i] = rewrite(statement)
+	}
+	return rewritten
+}

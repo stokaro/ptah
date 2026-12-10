@@ -172,6 +172,9 @@ type GenerateMigrationOptions struct {
 	// replays, and the remedies a refusal ends with; see
 	// [ptah.run/migration/shadow.ReplayTrust]. The zero value trusts nothing.
 	ShadowTrust shadow.ReplayTrust
+	// ShadowMigrationsEngine is the MigrationsEngine of the shadow
+	// verification; see [shadow.MigrationVerifyOptions.MigrationsEngine].
+	ShadowMigrationsEngine string
 	// ShadowGenerated is the desired schema the shadow verification compares
 	// with, for a target that binds a declared value to the database it names.
 	// A value bound to the database the plan reads cannot be bound again, so a

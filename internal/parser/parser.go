@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
+	"ptah.run/core/sqlutil"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
@@ -311,6 +312,13 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 	if lexerOptions(p.dialect).Scanner != nil {
 		return nil, fmt.Errorf("%w: the shared SQL grammar does not read %s documents; the owner of the target reads them",
 			ptaherr.ErrUnsupportedFeature, p.dialect)
+	}
+	// A document that ends inside a block comment it cannot close, as a glob
+	// in a ClickHouse or PostgreSQL comment leaves one, holds its statements
+	// after the comment's opening as comment text. Read anyway, it reads as a
+	// schema without them.
+	if err := sqlutil.VerifyCommentsTerminated(p.source, p.dialect); err != nil {
+		return nil, err
 	}
 
 	statements := &ast.StatementList{

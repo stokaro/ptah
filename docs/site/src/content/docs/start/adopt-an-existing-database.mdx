@@ -327,8 +327,20 @@ Baselined 1 migration(s) through version <timestamp> in "schema_migrations"
 
 Keep `--shadow-db` for SQL, HCL, DBML, and separately authored YAML sources.
 Without it, `baseline` prints
-`No --shadow-db provided; using weaker entity drift verification.` and can only
-compare the Go annotations selected by `--root-dir` with the target database.
+`No --shadow-db provided; using weaker entity drift verification against the Go entities under --root-dir "./".`
+and can only compare the Go annotations selected by `--root-dir` with the target
+database. A project with SQL migrations and no annotations has nothing to
+compare, so the run is refused rather than report every table of the target as
+removed:
+
+```text illustration
+error: baseline drift verification has nothing to compare against: the Go entities
+under --root-dir "./" declare no object; pass --shadow-db to replay the migrations
+on a disposable database, or --root-dir to name the directory of Ptah-annotated
+Go entities
+```
+
+`--force` records the baseline anyway, with the refusal printed as a warning.
 The shadow replay is the format-neutral proof that the migration directory
 reproduces the adopted schema.
 
