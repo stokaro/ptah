@@ -527,7 +527,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.Initially` | `ddl` | — |
 | `schemamodel.Constraint.Match` | `ddl` | — |
 | `schemamodel.Constraint.Name` | `ddl` | — |
-| `schemamodel.Constraint.NameDerived` | `derived` | set where default foreign key names and the names of column CHECKs, unlabeled HCL check blocks and checks-list entries are assigned, so a comparison can tell a derived name from a written one |
+| `schemamodel.Constraint.NameDerived` | `derived` | set where Ptah names a foreign key or a CHECK the declaration leaves unnamed, so a comparison can tell a derived name from a written one |
 | `schemamodel.Constraint.NotEnforced` | `ddl` | — |
 | `schemamodel.Constraint.NotValid` | `ddl` | — |
 | `schemamodel.Constraint.NullsDistinct` | `ddl` | — |
