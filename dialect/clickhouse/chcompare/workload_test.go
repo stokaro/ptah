@@ -181,8 +181,7 @@ func TestWorkloadEntityService_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorAs, &refusal)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `ClickHouse RESOURCE "io" cannot be declared on this server: `+
-				`ClickHouse holds workload entities from 24\.11 and this run plans for an earlier release; `+
-				`for a server on 24\.11 or newer, name its version with --server-version or plan against the server itself`)
+				`workload entities need ClickHouse 24\.11 or later, and the capabilities this run plans with lack workload_entities`)
 			c.Assert(result.Complete, qt.IsFalse)
 		})
 	}

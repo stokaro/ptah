@@ -14,6 +14,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -166,7 +167,9 @@ func TestApplyClickHouseWorkloadEntitiesE2E_RefusesOn2410(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(applied.Stderr, qt.Matches, "(?s).*ClickHouse WORKLOAD \""+p+"root\" cannot be declared on this server: "+
-		"ClickHouse holds workload entities from 24\\.11 and this run plans for an earlier release.*")
+		"workload entities need ClickHouse 24\\.11 or later, and the capabilities this run plans with lack workload_entities.*")
+	// The run plans against the server itself, so it names no flag.
+	c.Assert(applied.Stderr, qt.Not(qt.Contains), "--server-version")
 	c.Assert(catalogReadBack(c, url, []string{
 		"SELECT name FROM system.tables WHERE database = 'system' AND name = 'workloads'",
 		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name != 'ptah_schema_apply_log'",
@@ -201,26 +204,65 @@ func TestClickHouseWorkloadEntitiesE2E_InspectsAndRehearsesOn2410(t *testing.T) 
 	}), qt.DeepEquals, [][]string{{"added", "kept"}})
 }
 
-// TestClickHouseWorkloadEntitiesE2E_SchemaDiffPlansForTheNamedServerVersion
-// diffs two files that declare workloads with a ClickHouse 24.10 dev database.
-// Two files hold no connection to the server they are planned for, so the run
-// plans for the oldest ClickHouse line and refuses the declared workload by
-// name, and --server-version naming 26.11 lets the comparison reach it.
-func TestClickHouseWorkloadEntitiesE2E_SchemaDiffPlansForTheNamedServerVersion(t *testing.T) {
+// workloadDiffFiles writes the two files the schema diff rows compare into a
+// new directory and returns it: from.sql holds a table, and to.sql holds the
+// table and a workload. Neither file claims to describe the server's workload
+// entities, so where the target can hold them the workload is undecided.
+func workloadDiffFiles(c *qt.C) string {
+	c.Helper()
+	dir := c.TempDir()
+	table := "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "from.sql"), []byte(table), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "to.sql"), []byte(table+"CREATE WORKLOAD rv_all;\n"), 0o600), qt.IsNil)
+	return dir
+}
+
+// TestClickHouseWorkloadEntitiesE2E_SchemaDiffOfTwoFilesPlansForTheDevServer
+// diffs two files with a ClickHouse 26.11 dev database on both binaries. Two
+// files hold no connection to the target, so the run plans for the server the
+// dev database answers with, which can hold workload entities: nothing is
+// refused, and the workload is reported as not compared.
+func TestClickHouseWorkloadEntitiesE2E_SchemaDiffOfTwoFilesPlansForTheDevServer(t *testing.T) {
+	c := qt.New(t)
+	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := workloadDiffFiles(c)
+
+	native := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "schema", "diff", "--from", "from.sql", "--to", "to.sql", "--dev-url", dev)
+	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir},
+		"schema", "diff", "--from", "file://from.sql", "--to", "file://to.sql", "--dev-url", dev)
+
+	for _, run := range []clirun.Result{native, compat} {
+		c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+		c.Assert(run.Stderr, qt.Contains, "workload-entity rv_all could not be compared between --from and --to")
+		c.Assert(run.Stderr, qt.Not(qt.Contains), "cannot be declared on this server")
+	}
+}
+
+// TestClickHouseWorkloadEntitiesE2E_SchemaDiffOfTwoFilesRefusesOn2410 diffs
+// the same files with a ClickHouse 24.10 dev database, which cannot hold a
+// workload. Both binaries refuse it by name. The native one names
+// --server-version as the way to plan for another server, and the
+// compatibility one, which has no such flag, names none. A version on 24.11
+// or later lifts the refusal.
+func TestClickHouseWorkloadEntitiesE2E_SchemaDiffOfTwoFilesRefusesOn2410(t *testing.T) {
 	c := qt.New(t)
 	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse2410), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-	dir := c.TempDir()
-	from := filepath.Join(dir, "from.sql")
-	to := filepath.Join(dir, "to.sql")
-	c.Assert(os.WriteFile(from, []byte("CREATE WORKLOAD all;\n"), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(to, []byte("CREATE WORKLOAD all;\nCREATE WORKLOAD team IN all;\n"), 0o600), qt.IsNil)
+	dir := workloadDiffFiles(c)
+	refusal := "(?s).*ClickHouse WORKLOAD \"rv_all\" cannot be declared on this server: workload entities need ClickHouse 24\\.11 or later, " +
+		"and the capabilities this run plans with lack workload_entities"
 
-	unpinned := runPtahIn(c, "schema", "diff", "--from", from, "--to", to, "--dev-url", dev)
-	pinned := runPtahIn(c, "schema", "diff", "--from", from, "--to", to, "--dev-url", dev, "--server-version", "26.11.9")
+	native := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "schema", "diff", "--from", "from.sql", "--to", "to.sql", "--dev-url", dev)
+	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir},
+		"schema", "diff", "--from", "file://from.sql", "--to", "file://to.sql", "--dev-url", dev)
+	pinned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
+		"schema", "diff", "--from", "from.sql", "--to", "to.sql", "--dev-url", dev, "--server-version", "26.11.9")
 
-	c.Assert(unpinned.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(unpinned.Stderr, qt.Matches, "(?s).*ClickHouse WORKLOAD \"all\" cannot be declared on this server: "+
-		"ClickHouse holds workload entities from 24\\.11 and this run plans for an earlier release.*")
-	c.Assert(pinned.ExitCode, qt.Equals, 0, qt.Commentf("%s", pinned.Stderr))
-	c.Assert(pinned.Stderr, qt.Not(qt.Contains), "cannot be declared on this server")
+	c.Assert(native.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(native.Stderr, qt.Matches, refusal+"; the run plans for the server the dev database answered with, "+
+		"and --server-version names the version of another server to plan for.*")
+	c.Assert(compat.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(compat.Stderr, qt.Matches, refusal+".*")
+	c.Assert(compat.Stderr, qt.Not(qt.Contains), "--server-version")
+	c.Assert(pinned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pinned.Stdout, pinned.Stderr))
+	c.Assert(pinned.Stderr, qt.Contains, "workload-entity rv_all could not be compared between --from and --to")
 }

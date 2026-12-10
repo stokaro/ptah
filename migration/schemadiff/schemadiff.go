@@ -88,8 +88,9 @@ func CompareReportingUndecidedAdditions(
 
 // CompareReportingUndecidedAdditionsFor is [CompareReportingUndecidedAdditions]
 // for a target whose capabilities the caller states without a connection, such
-// as the server version an offline diff names: what a capability says the
-// target can hold decides what the comparison plans, refuses or reports. The
+// as the server version an offline diff names or the server a dev database
+// answers with: what a capability says the target can hold decides what the
+// comparison plans, refuses or reports. The
 // zero set takes the dialect's default preset, which is what
 // CompareReportingUndecidedAdditions plans for. Like that entry point, it
 // records no connected account.

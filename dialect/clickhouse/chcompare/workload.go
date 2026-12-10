@@ -105,9 +105,9 @@ func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state work
 		return schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
 			Code: schemavalidation.UnsupportedFeature, Kind: string(chschema.WorkloadEntityKind),
 			Object: state.desiredRef.Name.Source, Feature: string(capability.WorkloadEntities),
-			Message: fmt.Sprintf("ClickHouse %s %q cannot be declared on this server: ClickHouse holds workload entities "+
-				"from 24.11 and this run plans for an earlier release; for a server on 24.11 or newer, name its version "+
-				"with --server-version or plan against the server itself", state.desired.Noun(), state.desiredRef.Name.Source),
+			Message: fmt.Sprintf("ClickHouse %s %q cannot be declared on this server: workload entities need ClickHouse 24.11 "+
+				"or later, and the capabilities this run plans with lack %s", state.desired.Noun(), state.desiredRef.Name.Source,
+				capability.WorkloadEntities),
 		}}}.Err(platform.ClickHouse)
 	}
 	switch {
