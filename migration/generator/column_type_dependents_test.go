@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -138,31 +139,126 @@ func TestColumnTypeChangeUnderACheck_HappyPath(t *testing.T) {
 	}
 }
 
-// TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath changes a column under an
-// index to a longer length of the same type, which SQL Server takes with the
-// index in place (measured on SQL Server 2025), so the plan is the column
-// change alone.
-func TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath(t *testing.T) {
-	c := qt.New(t)
+// columnSOfType holds `t (id int, s)` with s of heldType, read as the SQL
+// Server reader reads a column, and the indexes and constraints given; and
+// declares t with s of declaredType and the indexes given. Where computed is
+// not empty, t holds a computed column n1 over it as well, declared as a plain
+// column: the refusal under test comes before the plan meets that change. A held index or constraint the declaration leaves out is dropped
+// after the column changes, too late for the ALTER COLUMN, so it blocks the
+// change as one the declaration keeps does.
+func columnSOfType(heldType, declaredType, computed string, indexes []catalog.Index, constraints []catalog.Constraint) (*schemamodel.Database, *catalog.Database) {
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t", PrimaryKey: []string{"id"}}},
 		Fields: []schemamodel.Field{
 			{StructName: "T", Name: "id", Type: "int", Primary: true},
-			{StructName: "T", Name: "s", Type: "varchar(20)", Nullable: true},
+			{StructName: "T", Name: "s", Type: declaredType, Nullable: true},
 		},
-		Indexes: []schemamodel.Index{{StructName: "T", Name: "ix_s", Fields: []string{"s"}}},
+	}
+	for _, index := range indexes {
+		desired.Indexes = append(desired.Indexes, schemamodel.Index{
+			StructName: "T", Name: index.Name, Fields: index.Columns, IncludeColumns: index.IncludeColumns,
+		})
 	}
 	current := &catalog.Database{
 		Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
-			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
-			{Name: "s", DataType: "varchar", CharacterMaxLength: new(10), IsNullable: "YES"},
+			{Name: "id", DataType: "INT", ColumnType: "INT", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
+			{Name: "s", DataType: strings.ToUpper(strings.Split(heldType, "(")[0]), ColumnType: heldType, IsNullable: "YES", TypeIsDeclaredText: true},
 		}}},
-		Indexes: []catalog.Index{{Name: "ix_s", TableName: "t", Columns: []string{"s"}}},
+		Indexes:     indexes,
+		Constraints: constraints,
 	}
+	if computed != "" {
+		desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "T", Name: "n1", Type: "int", Nullable: true})
+		current.Tables[0].Columns = append(current.Tables[0].Columns, catalog.Column{
+			Name: "n1", DataType: "INT", ColumnType: "INT", IsNullable: "YES", TypeIsDeclaredText: true, GeneratedExpression: new(computed),
+		})
+	}
+	return desired, current
+}
 
-	plan := planBothWays(c, platform.SQLServer, desired, current)
+// TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath changes a column an index
+// reads, as a key or as an included column, to a longer length of the same
+// varying type, which SQL Server takes with the index in place (measured on
+// SQL Server 2025), so the plan is the column change alone.
+func TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+		index    catalog.Index
+	}{
+		{
+			name: "longer nvarchar under an index", held: "NVARCHAR(10)", declared: "nvarchar(20)",
+			index: catalog.Index{Name: "ix_s", TableName: "t", Columns: []string{"s"}},
+		},
+		{
+			name: "longer varbinary included in an index", held: "VARBINARY(10)", declared: "varbinary(20)",
+			index: catalog.Index{Name: "ix_id", TableName: "t", Columns: []string{"id"}, IncludeColumns: []string{"s"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := columnSOfType(test.held, test.declared, "", []catalog.Index{test.index}, nil)
 
-	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"alter s"})
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"alter s"})
+		})
+	}
+}
+
+// TestSameTypeColumnChangeUnderAKey_FailurePath refuses a change of the
+// length, precision or scale of a column that SQL Server refuses while an
+// index, a key or a computed column reads it, measured on SQL Server 2025: an
+// index takes only a longer varchar, nvarchar or varbinary short of max, and
+// a computed column takes no change at all. A shorter length is the rollback
+// of a longer one, so the plan leaves it to the server.
+func TestSameTypeColumnChangeUnderAKey_FailurePath(t *testing.T) {
+	tests := []struct {
+		name        string
+		held        string
+		declared    string
+		computed    string
+		indexes     []catalog.Index
+		constraints []catalog.Constraint
+		want        string
+	}{
+		{
+			name: "longer decimal under a unique constraint", held: "DECIMAL(10,2)", declared: "decimal(12,2)",
+			indexes:     []catalog.Index{{Name: "uq_s", TableName: "t", Columns: []string{"s"}, IsUnique: true}},
+			constraints: []catalog.Constraint{{Name: "uq_s", TableName: "t", Type: "UNIQUE", ColumnNames: []string{"s"}}},
+			want:        `.*column "s" of table "t" cannot change while unique constraint "uq_s" depends on it.*`,
+		},
+		{
+			name: "nvarchar to max included in an index", held: "NVARCHAR(10)", declared: "nvarchar(max)",
+			indexes: []catalog.Index{{Name: "ix_id", TableName: "t", Columns: []string{"id"}, IncludeColumns: []string{"s"}}},
+			want:    `.*column "s" of table "t" cannot change while index "ix_id" depends on it.*`,
+		},
+		{
+			name: "longer nvarchar under a computed column", held: "NVARCHAR(10)", declared: "nvarchar(20)", computed: "(len([s]))",
+			want: `.*column "s" of table "t" cannot change while computed column "n1" depends on it.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := columnSOfType(test.held, test.declared, test.computed, test.indexes, test.constraints)
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
 }
 
 // TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath refuses to change the

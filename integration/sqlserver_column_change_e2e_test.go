@@ -37,7 +37,9 @@ func sqlServerColumnType(c *qt.C, url string) string {
 	c.Helper()
 	var name string
 	c.Assert(connectDevDialect(c, url).QueryRowContext(c.Context(),
-		"SELECT TYPE_NAME(user_type_id) FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n'").Scan(&name), qt.IsNil)
+		"SELECT CASE WHEN TYPE_NAME(user_type_id) IN (N'decimal', N'numeric') "+
+			"THEN CONCAT(TYPE_NAME(user_type_id), N'(', precision, N',', scale, N')') ELSE TYPE_NAME(user_type_id) END "+
+			"FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n'").Scan(&name), qt.IsNil)
 	return name
 }
 
@@ -150,21 +152,44 @@ func TestMigrationsDownRestoresASQLServerColumnUnderACheck_HappyPath(t *testing.
 }
 
 // TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath
-// applies a schema file that widens n from int to bigint under an index.
-// SQL Server answers the ALTER COLUMN with error 5074 while the index stands,
-// so the plan is refused before any statement runs and n stays int
-// (stokaro/ptah#7371).
+// applies a schema file that changes the type of n under an index or a primary
+// key. SQL Server answers the ALTER COLUMN with error 5074 while either
+// stands, a longer decimal under the key included, so the plan is refused
+// before any statement runs and n keeps its type (stokaro/ptah#7371).
 func TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c,
-		"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL)",
-		"CREATE INDEX ix_n ON dbo.t (n)",
-	)
-	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL);\nCREATE INDEX ix_n ON dbo.t (n);\n")
+	tests := []struct {
+		name     string
+		setup    []string
+		document string
+		want     string
+		held     string
+	}{
+		{
+			name:     "int to bigint under an index",
+			setup:    []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL)", "CREATE INDEX ix_n ON dbo.t (n)"},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL);\nCREATE INDEX ix_n ON dbo.t (n);\n",
+			want:     `cannot change while index "ix_n" depends on it`,
+			held:     "int",
+		},
+		{
+			name:     "a longer decimal under a primary key",
+			setup:    []string{"CREATE TABLE dbo.t (n decimal(10,2) NOT NULL CONSTRAINT t_pkey PRIMARY KEY)"},
+			document: "CREATE TABLE dbo.t (n decimal(12,2) NOT NULL CONSTRAINT t_pkey PRIMARY KEY);\n",
+			want:     `cannot change while primary key constraint "t_pkey" depends on it`,
+			held:     "decimal(10,2)",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.setup...)
+			document := sqlServerSchemaFile(c, test.document)
 
-	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
 
-	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(run.Stderr, qt.Contains, `cannot change while index "ix_n" depends on it`)
-	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, test.want)
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, test.held)
+		})
+	}
 }

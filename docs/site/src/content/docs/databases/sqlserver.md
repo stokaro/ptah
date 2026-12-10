@@ -1114,12 +1114,14 @@ generated rollback does the same. In a migration file the drop is a
 
 An index, a primary key, a unique constraint or a computed column over the
 column blocks a change of its type or collation too, and the plan does not
-move them, so the plan is refused before any statement runs, with a message
-that names the object. Drop it in a change of its own first. A longer length,
-precision or scale of the same type passes with them in place, and is planned;
-a move to or from `(max)` does not. Statistics made with `CREATE STATISTICS`
-and schema-bound views block the change as well. Ptah does not read them, so
-the server refuses the `ALTER COLUMN` with error 5074.
+move them. So the plan is refused before any statement runs, with a message
+that names the object; drop it in a change of its own first. An index or a key
+takes one change in place: a longer `varchar`, `nvarchar` or `varbinary` that
+stays short of `(max)`, which is planned. A shorter one is planned too, because
+it is the rollback of a longer one, and the server refuses it with error 5074
+while the index stands. A computed column takes no change. Statistics made
+with `CREATE STATISTICS` and schema-bound views block the change as well. Ptah
+does not read them, so the server refuses the `ALTER COLUMN` with error 5074.
 
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
 hold seven fractional-second digits where a column declares none, so `datetime2` and

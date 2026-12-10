@@ -3,6 +3,7 @@ package mysql
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
@@ -103,8 +104,8 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, table := range diff.TablesModified {
-		_, blocking := changedColumnsOf(table, semantics)
-		if err := refuseTableColumnChangeDependents(table, blocking, semantics); err != nil {
+		changed, indexBlocked := changedColumnsOf(table, semantics)
+		if err := refuseTableColumnChangeDependents(table, changed, indexBlocked, semantics); err != nil {
 			return err
 		}
 	}
@@ -134,14 +135,12 @@ func heldCheckAddition(table string, held catalog.Constraint, disables bool) []a
 }
 
 // changedColumnsOf answers the columns of table whose type or collation
-// changes, as identity keys, and among them the ones whose change SQL Server
-// refuses under any dependent: a change of the base type, a move to or from
-// max, or a change of collation. Measured on SQL Server 2025, an index over a
-// varchar column takes a longer length, and the server refuses int to bigint
-// under it.
-func changedColumnsOf(table difftypes.TableDiff, semantics identifier.Semantics) (changed, blocking map[string]bool) {
+// changes, as identity keys, and among them the ones whose change an index
+// over the column blocks: every change but the one [indexTakesTypeChange]
+// accepts.
+func changedColumnsOf(table difftypes.TableDiff, semantics identifier.Semantics) (changed, indexBlocked map[string]bool) {
 	changed = make(map[string]bool)
-	blocking = make(map[string]bool)
+	indexBlocked = make(map[string]bool)
 	for _, column := range table.ColumnsModified {
 		typeChange := strings.TrimSpace(column.Changes["type"])
 		collationChange := strings.TrimSpace(column.Changes["collation"])
@@ -150,27 +149,37 @@ func changedColumnsOf(table difftypes.TableDiff, semantics identifier.Semantics)
 		}
 		key := semantics.ColumnIdentityKey(column.ColumnName)
 		changed[key] = true
-		if collationChange != "" || typeChangeBlocks(typeChange) {
-			blocking[key] = true
+		if collationChange != "" || !indexTakesTypeChange(typeChange) {
+			indexBlocked[key] = true
 		}
 	}
-	return changed, blocking
+	return changed, indexBlocked
 }
 
-// typeChangeBlocks reports whether the type change written as `held ->
-// declared` changes the base type, or moves the column to or from max. A
-// change it cannot read blocks.
-func typeChangeBlocks(change string) bool {
-	if change == "" {
-		return false
-	}
+// indexTakesTypeChange reports whether a column's type change, written as
+// `held -> declared`, may meet an index, a primary key or a unique constraint
+// that reads the column, as a key or as an included column.
+//
+// Measured on SQL Server 2025, the server takes a longer length of varchar,
+// nvarchar or varbinary short of max, and refuses with Msg 5074 a shorter
+// one, a move to max, char(10) to char(20), decimal(10,2) to decimal(12,2)
+// and datetime2(7) to datetime2(3). A shorter length passes here all the
+// same: it is the rollback of every longer one, so refusing it refuses the
+// migration that widens the column, and the server refuses it when the
+// rollback runs. An empty change, a collation change alone, does not pass.
+func indexTakesTypeChange(change string) bool {
 	held, declared, found := strings.Cut(change, " -> ")
 	if !found {
-		return true
+		return false
 	}
 	heldBase, heldArgs := splitType(held)
 	declaredBase, declaredArgs := splitType(declared)
-	return heldBase != declaredBase || (heldArgs == "max") != (declaredArgs == "max")
+	if heldBase != declaredBase || !slices.Contains([]string{"varchar", "nvarchar", "varbinary"}, heldBase) {
+		return false
+	}
+	_, heldErr := strconv.Atoi(heldArgs)
+	_, declaredErr := strconv.Atoi(declaredArgs)
+	return heldErr == nil && declaredErr == nil
 }
 
 // splitType answers the base name of a type and its arguments, both in lower
@@ -181,15 +190,16 @@ func splitType(spelled string) (base, args string) {
 	return strings.TrimSpace(base), strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(args), ")"))
 }
 
-// refuseTableColumnChangeDependents refuses a type or collation change of a
-// column in blocking that an index, a key or a computed column of table
-// depends on.
+// refuseTableColumnChangeDependents refuses a change of a column in
+// indexBlocked that an index, a primary key or a unique constraint of table
+// reads, and a change of a column in changed that a computed column reads:
+// measured on SQL Server 2025, a computed column takes no type change, not
+// even a longer varchar.
 // SQL Server answers the ALTER COLUMN with Msg 5074 and Msg 4922 while one
-// stands, measured on SQL Server 2025, and the plan does not take them out of
-// the way, so the refusal comes before any statement runs rather than in the
-// middle of the migration.
-func refuseTableColumnChangeDependents(table difftypes.TableDiff, blocking map[string]bool, semantics identifier.Semantics) error {
-	if len(blocking) == 0 {
+// stands, and the plan does not take them out of the way, so the refusal
+// comes before any statement runs rather than in the middle of the migration.
+func refuseTableColumnChangeDependents(table difftypes.TableDiff, changed, indexBlocked map[string]bool, semantics identifier.Semantics) error {
+	if len(changed) == 0 {
 		return nil
 	}
 	refuse := func(column, kind, name string) error {
@@ -207,7 +217,7 @@ func refuseTableColumnChangeDependents(table difftypes.TableDiff, blocking map[s
 		}
 		keyNames[strings.ToLower(held.Name)] = true
 		for _, column := range held.ColumnNamesOrDefault() {
-			if blocking[semantics.ColumnIdentityKey(column)] {
+			if indexBlocked[semantics.ColumnIdentityKey(column)] {
 				return refuse(column, strings.ToLower(kind)+" constraint", held.Name)
 			}
 		}
@@ -217,7 +227,7 @@ func refuseTableColumnChangeDependents(table difftypes.TableDiff, blocking map[s
 			continue
 		}
 		for _, column := range slices.Concat(index.Columns, index.IncludeColumns) {
-			if blocking[semantics.ColumnIdentityKey(column)] {
+			if indexBlocked[semantics.ColumnIdentityKey(column)] {
 				return refuse(column, "index", index.Name)
 			}
 		}
@@ -226,24 +236,14 @@ func refuseTableColumnChangeDependents(table difftypes.TableDiff, blocking map[s
 		if computed.GeneratedExpression == nil {
 			continue
 		}
-		for column := range blocking {
-			if readsAnyColumn(*computed.GeneratedExpression, map[string]bool{column: true}, semantics) {
-				return refuse(columnSpelling(table, column, semantics), "computed column", computed.Name)
+		for _, column := range table.ColumnsModified {
+			key := semantics.ColumnIdentityKey(column.ColumnName)
+			if changed[key] && readsAnyColumn(*computed.GeneratedExpression, map[string]bool{key: true}, semantics) {
+				return refuse(column.ColumnName, "computed column", computed.Name)
 			}
 		}
 	}
 	return nil
-}
-
-// columnSpelling answers the name of the column of table whose identity key
-// is key, as the diff spells it.
-func columnSpelling(table difftypes.TableDiff, key string, semantics identifier.Semantics) string {
-	for _, column := range table.ColumnsModified {
-		if semantics.ColumnIdentityKey(column.ColumnName) == key {
-			return column.ColumnName
-		}
-	}
-	return key
 }
 
 // readsAnyColumn reports whether the SQL Server expression names one of the
