@@ -61,15 +61,37 @@ type DesiredTable struct {
 // server; it does not enumerate configuration inherited outside the table. An empty
 // optional value is an observed absence, not an unread value. Incomplete reads
 // must report coverage limits instead of constructing this value.
+//
+// ReplicaDefaults is a server fact rather than a clause: the Keeper path and
+// replica name the server gives a Replicated MergeTree engine declared without
+// them. Its zero value means the read reported none, and a comparison then
+// reads Engine as written.
 type ObservedTable struct {
-	Engine      string `json:"engine"`
-	OrderBy     string `json:"order_by"`
-	PrimaryKey  string `json:"primary_key"`
-	PartitionBy string `json:"partition_by"`
-	SampleBy    string `json:"sample_by"`
-	TTL         string `json:"ttl"`
-	Settings    string `json:"settings"`
+	Engine          string          `json:"engine"`
+	OrderBy         string          `json:"order_by"`
+	PrimaryKey      string          `json:"primary_key"`
+	PartitionBy     string          `json:"partition_by"`
+	SampleBy        string          `json:"sample_by"`
+	TTL             string          `json:"ttl"`
+	Settings        string          `json:"settings"`
+	ReplicaDefaults ReplicaDefaults `json:"replica_defaults,omitzero"`
 }
+
+// ReplicaDefaults is the Keeper path and the replica name a server gives a
+// Replicated MergeTree engine whose arguments leave them out: its
+// default_replica_path and default_replica_name, with the {database} and
+// {table} macros filled in for the table, as the server fills them in when it
+// creates one. The server writes the two into the table's metadata, so the
+// engine a table reports always names them. Other macros, such as {uuid},
+// {shard} and {replica}, stay as written. The zero value means none was read.
+type ReplicaDefaults struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// IsZero reports a read that recorded no replica defaults, for omitzero
+// serialization.
+func (d ReplicaDefaults) IsZero() bool { return d == ReplicaDefaults{} }
 
 // Kind returns the owned table model identity.
 func (*DesiredTable) Kind() schemaext.Kind { return TableKind }
@@ -113,7 +135,8 @@ func (v *ObservedTable) Equal(other schemaext.Value) bool {
 
 // Desired captures every observed property as exact desired state, including
 // empty optional settings. It does not turn an observed absence into a default
-// request. A nil receiver remains nil.
+// request. Engine keeps the arguments the server reported, and ReplicaDefaults,
+// a server fact, has no desired counterpart. A nil receiver remains nil.
 func (v *ObservedTable) Desired() *DesiredTable {
 	if v == nil {
 		return nil
@@ -181,14 +204,23 @@ func validateDesired(v *DesiredTable) error {
 }
 
 // ValidateObserved checks that a complete observation names its engine and has
-// representable text. Nil and the zero observation are invalid. Server support
-// and SQL equivalence are decisions for the selected target adapter. Invalid
-// data returns a schemaext.InvalidModelError for the observed representation.
+// representable text, its replica defaults included. Nil and the zero
+// observation are invalid. Server support and SQL equivalence are decisions for
+// the selected target adapter. Invalid data returns a
+// schemaext.InvalidModelError for the observed representation.
 func ValidateObserved(v *ObservedTable) error {
 	if v == nil {
 		return modelValidation(schemaext.Observed, fmt.Errorf("%w: nil ClickHouse table observation", schemaext.ErrInvalidValue))
 	}
-	return modelValidation(schemaext.Observed, validateDesired(v.Desired()))
+	if err := validateDesired(v.Desired()); err != nil {
+		return modelValidation(schemaext.Observed, err)
+	}
+	for _, text := range []string{v.ReplicaDefaults.Path, v.ReplicaDefaults.Name} {
+		if err := validateSetting(Setting{State: Explicit, Value: text}); err != nil {
+			return modelValidation(schemaext.Observed, fmt.Errorf("ClickHouse replica_defaults: %w", err))
+		}
+	}
+	return nil
 }
 
 func modelValidation(representation schemaext.Representation, err error) error {

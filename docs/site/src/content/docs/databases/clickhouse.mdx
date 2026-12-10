@@ -410,6 +410,23 @@ prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, 
 refused by name: Ptah models no declared projection, so leave it out of the file.
 A plan leaves the projections a table holds as they are.
 
+A `Replicated*MergeTree` engine written without its Keeper path and replica
+name, such as `ENGINE = ReplicatedMergeTree` or
+`ENGINE = ReplicatedReplacingMergeTree(ver)`, takes the server's
+`default_replica_path` and `default_replica_name`. The server stores the table
+with the two filled in, and reports `ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')`
+for the first. Ptah reads both settings from `system.server_settings` and
+compares the bare engine with the engine the server would create from it, so a
+second apply of the same file plans nothing.
+
+The server fills in `{database}` and `{table}` when it creates the table, and
+so does the comparison; other macros, such as `{uuid}`, compare as written. An
+engine that names a path or a replica compares as written: a path that differs
+from the table's is a change,
+and so is a bare engine on a table whose path or replica is not the server's
+default. `ptah schema inspect` writes the engine as the server reports it, and
+that form compares equal as well.
+
 ### The NULL-safe comparison in a stored expression
 
 ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
