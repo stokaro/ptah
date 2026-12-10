@@ -686,6 +686,66 @@ jobs:
             mariadb:12.3 \
             --lower-case-table-names=1
 
+      # A ClickHouse server with an embedded Keeper and the shard and replica
+      # macros, which a Replicated database and a Replicated MergeTree table
+      # need, and a default profile that sets
+      # database_replicated_allow_only_replicated_engine, so a Replicated
+      # database refuses a table of any other engine family, as a managed
+      # cluster does. A service container takes no configuration file, so it
+      # starts here. Only the tests that ask for dbtarget.ClickHouseKeeper use
+      # it.
+      - name: Start a ClickHouse server with Keeper
+        run: |
+          config="$RUNNER_TEMP/clickhouse-keeper"
+          mkdir -p "$config"
+          cat > "$config/keeper.xml" <<'XML'
+          <clickhouse>
+            <keeper_server>
+              <tcp_port>9181</tcp_port>
+              <server_id>1</server_id>
+              <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+              <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+              <raft_configuration>
+                <server>
+                  <id>1</id>
+                  <hostname>localhost</hostname>
+                  <port>9234</port>
+                </server>
+              </raft_configuration>
+            </keeper_server>
+            <zookeeper>
+              <node>
+                <host>localhost</host>
+                <port>9181</port>
+              </node>
+            </zookeeper>
+            <macros>
+              <shard>01</shard>
+              <replica>r1</replica>
+            </macros>
+          </clickhouse>
+          XML
+          cat > "$config/replicated-only.xml" <<'XML'
+          <clickhouse>
+            <profiles>
+              <default>
+                <database_replicated_allow_only_replicated_engine>1</database_replicated_allow_only_replicated_engine>
+              </default>
+            </profiles>
+          </clickhouse>
+          XML
+          # renovate: datasource=docker depName=clickhouse/clickhouse-server
+          docker run --detach --name ptah-clickhouse-keeper \
+            --env CLICKHOUSE_DB=ptah_test \
+            --env CLICKHOUSE_USER=ptah_user \
+            --env CLICKHOUSE_PASSWORD=ptah_password \
+            --env CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+            --volume "$config/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro" \
+            --volume "$config/replicated-only.xml:/etc/clickhouse-server/users.d/replicated-only.xml:ro" \
+            --publish 8125:8123 \
+            --publish 9002:9000 \
+            clickhouse/clickhouse-server:26.11
+
       - name: Wait for databases to be ready
         run: |
           echo "Waiting for PostgreSQL..."
@@ -745,6 +805,13 @@ jobs:
             sleep 2
           done
           echo "Legacy ClickHouse is ready!"
+
+          echo "Waiting for ClickHouse with Keeper..."
+          until curl --silent --fail http://127.0.0.1:8125/ping; do
+            echo "ClickHouse with Keeper is unavailable - sleeping"
+            sleep 2
+          done
+          echo "ClickHouse with Keeper is ready!"
 
           echo "Waiting for CockroachDB..."
           until docker exec ptah-cockroachdb /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 --execute="SELECT 1"; do
@@ -1020,6 +1087,8 @@ jobs:
           MYSQL_GTID_SERVER_URL: "mysql://root:root_password@tcp(127.0.0.1:3306)/mysql"
           CLICKHOUSE_URL: "clickhouse://ptah_user:ptah_password@localhost:9000/ptah_test"
           CLICKHOUSE_24_10_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9001/ptah_test"
+          # The ClickHouse server with Keeper started above.
+          CLICKHOUSE_KEEPER_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9002/ptah_test"
           COCKROACHDB_TEST_DSN: "postgresql://root@localhost:26257/defaultdb?sslmode=disable"
           COCKROACHDB_URL: "cockroachdb://root@localhost:26257/defaultdb?sslmode=disable"
           YUGABYTEDB_TEST_DSN: "postgresql://yugabyte@localhost:5433/yugabyte?sslmode=disable"

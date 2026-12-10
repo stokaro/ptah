@@ -91,7 +91,7 @@ func clickHouseQueriesContaining(recorded []string, needle string) []string {
 func TestReaderReadSchema_SubtractsInnerStorageByOneSpellingPerView(t *testing.T) {
 	c := qt.New(t)
 	var recorded []string
-	db := dbtest.Open(t, recordingClickHouseReaderQuery(&recorded))
+	db := dbtest.OpenOneConnection(t, recordingClickHouseReaderQuery(&recorded))
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	_, err := reader.ReadSchemaContext(t.Context())

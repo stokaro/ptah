@@ -115,7 +115,7 @@ func clickHouseMaterializedViewReaderFailureQuery(
 
 func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, clickHouseViewReaderQuery)
+	db := dbtest.OpenOneConnection(t, clickHouseViewReaderQuery)
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	schema, err := reader.ReadSchemaContext(t.Context())
@@ -145,7 +145,7 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 // would still return the same name and body under the wrong key.
 func TestReaderReadSchema_LoadsMaterializedViews(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, clickHouseViewReaderQuery)
+	db := dbtest.OpenOneConnection(t, clickHouseViewReaderQuery)
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	schema, err := reader.ReadSchemaContext(t.Context())
@@ -162,7 +162,7 @@ func TestReaderReadSchema_LoadsMaterializedViews(t *testing.T) {
 
 func TestReaderReadSchema_MaterializedViewCatalogFailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, clickHouseMaterializedViewReaderFailureQuery)
+	db := dbtest.OpenOneConnection(t, clickHouseMaterializedViewReaderFailureQuery)
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	schema, err := reader.ReadSchemaContext(t.Context())
@@ -173,7 +173,7 @@ func TestReaderReadSchema_MaterializedViewCatalogFailurePath(t *testing.T) {
 
 func TestReaderReadSchema_ViewCatalogFailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, clickHouseViewReaderFailureQuery)
+	db := dbtest.OpenOneConnection(t, clickHouseViewReaderFailureQuery)
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	schema, err := reader.ReadSchemaContext(t.Context())
@@ -239,7 +239,7 @@ func clickHouseRefreshableViewReaderQuery(
 // Both views have a known schedule, the second a known absence.
 func TestReaderReadSchema_ReadsAScheduleOnlyForAViewTheServerSchedules(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, clickHouseRefreshableViewReaderQuery)
+	db := dbtest.OpenOneConnection(t, clickHouseRefreshableViewReaderQuery)
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 
 	schema, err := reader.ReadSchemaContext(t.Context())
@@ -290,7 +290,7 @@ func unreadableRefreshQuery(query string, args []driver.NamedValue) (dbtest.Quer
 // as absent, it would plan a replacement that drops the view's rows.
 func TestReaderReadSchema_AnUnreadableScheduleIsUnknown(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, unreadableRefreshQuery)
+	db := dbtest.OpenOneConnection(t, unreadableRefreshQuery)
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -332,7 +332,7 @@ func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, refreshCatalogQuery(test.failure))
+			db := dbtest.OpenOneConnection(t, refreshCatalogQuery(test.failure))
 
 			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -350,7 +350,7 @@ func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t
 // account that may not read the catalog of them reads it unchanged.
 func TestReaderReadSchema_NoMaterializedViewsNeedNoRefreshCatalog(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, noMaterializedViewsQuery)
+	db := dbtest.OpenOneConnection(t, noMaterializedViewsQuery)
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -376,7 +376,7 @@ func noMaterializedViewsQuery(query string, args []driver.NamedValue) (dbtest.Qu
 // that drop the views' rows.
 func TestReaderReadSchema_AFailedRefreshCatalogRead_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, refreshCatalogQuery(errViewRefreshes))
+	db := dbtest.OpenOneConnection(t, refreshCatalogQuery(errViewRefreshes))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 

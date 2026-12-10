@@ -3,8 +3,9 @@
 // and reversal. It does not assert general SQL equivalence; only token spacing,
 // outer key-list grouping, the order of table settings, the operations of a
 // key element and of a TTL rule as ClickHouse's precedence reads them
-// ([precedence.Canonical]), and the action keywords of TTL rules are
-// normalized.
+// ([precedence.Canonical]), the action keywords of TTL rules, and the Keeper
+// path and replica name a Replicated engine leaves to the server's defaults
+// ([SameEngine]) are normalized.
 package chsql
 
 import (
@@ -19,10 +20,10 @@ import (
 )
 
 // SameTable compares current storage a with declared storage b, clause by
-// clause: keys without their outer grouping, settings as a set of entries in
-// which index_granularity that only a names does not count, TTL rules by
-// [SameTTL], and everything else by tokens. Two observations compare the same
-// way.
+// clause: the engine by [SameEngine], keys without their outer grouping,
+// settings as a set of entries in which index_granularity that only a names
+// does not count, TTL rules by [SameTTL], and everything else by tokens. Two
+// observations compare the same way.
 func SameTable(a, b *chschema.ObservedTable) bool { return len(Changed(a, b)) == 0 }
 
 // SameIndex compares type tokens and the exact unsigned granularity. Type

@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -86,8 +87,74 @@ func OpenWithExecContext(
 	return open(t, queryHandler, execHandler, nil)
 }
 
+// ErrStatementWhileRowsOpen is the error a database [OpenOneConnection]
+// opened returns for a statement sent while a result set it returned is
+// still open.
+var ErrStatementWhileRowsOpen = errors.New("dbtest: a statement arrived on the one connection while a result set it returned was still open")
+
+// OpenOneConnection is [Open] for a caller that runs on one connection, as a
+// reader over a pinned connection does: a query, an exec or a transaction
+// begun while a result set from an earlier query is still open fails with
+// [ErrStatementWhileRowsOpen]. A pool would open a second connection for it
+// and hide the defect. On a real connection the driver refuses such a
+// statement, and when it reports [driver.ErrBadConn], database/sql closes the
+// connection and then waits forever for the open result set to release it.
+// The error here is not ErrBadConn, so the caller sees it at once.
+func OpenOneConnection(t interface{ Cleanup(func()) }, handler QueryHandler) *DB {
+	return openWith(t, handler, nil, nil, new(openResults))
+}
+
+// OpenOneConnectionWithExec is [OpenOneConnection] with an exec handler, as
+// [OpenWithExec] is [Open] with one.
+func OpenOneConnectionWithExec(t interface{ Cleanup(func()) }, queryHandler QueryHandler, execHandler ExecHandler) *DB {
+	var withContext ExecContextHandler
+	if execHandler != nil {
+		withContext = func(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+			return execHandler(query, args)
+		}
+	}
+	return openWith(t, queryHandler, withContext, nil, new(openResults))
+}
+
+// openResults counts the result sets a one-connection database has handed
+// out and not yet seen closed.
+type openResults struct {
+	count atomic.Int64
+}
+
+// refuse returns [ErrStatementWhileRowsOpen] while a result set is open. A
+// nil openResults refuses nothing.
+func (o *openResults) refuse() error {
+	if o == nil || o.count.Load() == 0 {
+		return nil
+	}
+	return ErrStatementWhileRowsOpen
+}
+
+// opened records a result set handed out and returns what closes it, once.
+func (o *openResults) opened() func() {
+	if o == nil {
+		return func() {}
+	}
+	o.count.Add(1)
+	return sync.OnceFunc(func() { o.count.Add(-1) })
+}
+
 // open registers a driver answering with the handlers and opens a pool on it.
 func open(t interface{ Cleanup(func()) }, queryHandler QueryHandler, execHandler ExecContextHandler, connect ConnectHandler) *DB {
+	return openWith(t, queryHandler, execHandler, connect, nil)
+}
+
+// openWith is [open] with results, which a one-connection database shares
+// across the connections of its pool, so that a second connection opened for a
+// statement meets the result set the first one holds open.
+func openWith(
+	t interface{ Cleanup(func()) },
+	queryHandler QueryHandler,
+	execHandler ExecContextHandler,
+	connect ConnectHandler,
+	results *openResults,
+) *DB {
 	name := "ptah_dbtest_" + strconv.FormatInt(driverID.Add(1), 10)
 	queryCount := new(atomic.Int64)
 	execCount := new(atomic.Int64)
@@ -96,6 +163,7 @@ func open(t interface{ Cleanup(func()) }, queryHandler QueryHandler, execHandler
 	rollbacks := new(atomic.Int64)
 	prepared := new(preparedLog)
 	sql.Register(name, &countingDriver{
+		results:      results,
 		connect:      connect,
 		prepared:     prepared,
 		queryHandler: queryHandler,
@@ -172,6 +240,7 @@ func (db *DB) RollbackCount() int {
 var driverID atomic.Int64
 
 type countingDriver struct {
+	results      *openResults
 	connect      ConnectHandler
 	attempts     atomic.Int64
 	prepared     *preparedLog
@@ -192,6 +261,7 @@ func (d *countingDriver) Open(_ string) (driver.Conn, error) {
 		}
 	}
 	return &countingConn{
+		results:      d.results,
 		prepared:     d.prepared,
 		queryHandler: d.queryHandler,
 		execHandler:  d.execHandler,
@@ -204,6 +274,7 @@ func (d *countingDriver) Open(_ string) (driver.Conn, error) {
 }
 
 type countingConn struct {
+	results      *openResults
 	prepared     *preparedLog
 	queryHandler QueryHandler
 	execHandler  ExecContextHandler
@@ -231,12 +302,18 @@ func (c *countingConn) Begin() (driver.Tx, error) {
 }
 
 func (c *countingConn) BeginTx(_ context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	if err := c.results.refuse(); err != nil {
+		return nil, err
+	}
 	c.beginCount.Add(1)
 	return &tx{commits: c.commits, rollbacks: c.rollbacks}, nil
 }
 
 func (c *countingConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.queryCount.Add(1)
+	if err := c.results.refuse(); err != nil {
+		return nil, err
+	}
 	if err := checkBinds(query, args); err != nil {
 		return nil, err
 	}
@@ -247,11 +324,14 @@ func (c *countingConn) QueryContext(_ context.Context, query string, args []driv
 	if err != nil {
 		return nil, err
 	}
-	return &rows{columns: result.Columns, rows: result.Rows, terminalErr: result.TerminalErr}, nil
+	return &rows{columns: result.Columns, rows: result.Rows, terminalErr: result.TerminalErr, closed: c.results.opened()}, nil
 }
 
 func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	c.execCount.Add(1)
+	if err := c.results.refuse(); err != nil {
+		return nil, err
+	}
 	if err := checkBinds(query, args); err != nil {
 		return nil, err
 	}
@@ -327,6 +407,8 @@ type rows struct {
 	rows        [][]driver.Value
 	index       int
 	terminalErr error
+	// closed records the close with the database's open result sets.
+	closed func()
 }
 
 func (r *rows) Columns() []string {
@@ -334,6 +416,7 @@ func (r *rows) Columns() []string {
 }
 
 func (r *rows) Close() error {
+	r.closed()
 	return nil
 }
 

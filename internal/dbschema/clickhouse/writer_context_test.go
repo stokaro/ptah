@@ -13,7 +13,7 @@ import (
 
 func TestWriterDropAllTables_CanceledContext(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, emptyClickHouseCleanupQuery)
+	db := dbtest.OpenOneConnection(t, emptyClickHouseCleanupQuery)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, "default")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

@@ -41,9 +41,19 @@
           "partition_by": {"type": "string", "pattern": "^[^\u0000]*$"},
           "sample_by": {"type": "string", "pattern": "^[^\u0000]*$"},
           "ttl": {"type": "string", "pattern": "^[^\u0000]*$"},
-          "settings": {"type": "string", "pattern": "^[^\u0000]*$"}
+          "settings": {"type": "string", "pattern": "^[^\u0000]*$"},
+          "replica_defaults": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "name"],
+            "properties": {
+              "path": {"type": "string", "pattern": "^[^\u0000]*$"},
+              "name": {"type": "string", "pattern": "^[^\u0000]*$"}
+            },
+            "meaning": "A server fact, not a clause: the Keeper path and replica name the server gives a Replicated MergeTree engine declared without them, with {database} and {table} filled in for the table. Omitted when the read recorded none."
+          }
         },
-        "constraint": "Engine cannot be blank. All properties must be present strings; an empty optional string records inspected absence. Incomplete inspection belongs in coverage."
+        "constraint": "Engine cannot be blank. Every clause property must be a present string; an empty optional string records inspected absence. Incomplete inspection belongs in coverage."
       }
     }
   },

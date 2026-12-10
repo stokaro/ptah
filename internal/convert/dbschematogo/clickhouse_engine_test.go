@@ -2,6 +2,7 @@ package dbschematogo_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -56,11 +57,17 @@ func TestConvert_CarriesEveryClickHouseEngineClause(t *testing.T) {
 	}
 }
 
+// markedClickHouseProperties marks every clause of an observation. The
+// replica defaults are a server fact a declaration does not carry, so they
+// stay unmarked.
 func markedClickHouseProperties() *chschema.ObservedTable {
 	table := new(chschema.ObservedTable)
 	value := reflect.ValueOf(table).Elem()
-	for i := range value.NumField() {
-		value.Field(i).SetString("marker_" + value.Type().Field(i).Name)
+	clauses := slices.DeleteFunc(slices.Collect(value.Type().Fields()), func(field reflect.StructField) bool {
+		return field.Type.Kind() != reflect.String
+	})
+	for _, field := range clauses {
+		value.FieldByIndex(field.Index).SetString("marker_" + field.Name)
 	}
 	return table
 }

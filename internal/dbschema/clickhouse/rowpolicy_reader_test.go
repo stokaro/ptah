@@ -23,7 +23,7 @@ import (
 // that a later plan keeps a policy whose view that plan may remove.
 func TestReaderReadSchema_PolicyExportDoesNotPredictThePlan(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicyRelations([][]driver.Value{
+	db := dbtest.OpenOneConnection(t, answerRowPolicyRelations([][]driver.Value{
 		{"on_view", "active_users", "1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)},
 	}, nil, [][]driver.Value{{"orders", "MergeTree"}, {"active_users", "View"}}, nil))
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(c.Context())
@@ -83,7 +83,7 @@ func answerRowPolicyRelations(rows [][]driver.Value, refusal error, relations []
 // refuses that read.
 func TestReaderReadSchema_ReadsRowPoliciesAsOwnerObjects(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicies([][]driver.Value{
+	db := dbtest.OpenOneConnection(t, answerRowPolicies([][]driver.Value{
 		{"tenant", "orders", "tenant_id = 1", uint8(1), uint8(1), make([]string, 0), []string{"admin"}},
 		{"open", "orders", nil, uint8(0), uint8(0), []string{"alice", "bob"}, make([]string, 0)},
 	}, nil))
@@ -120,7 +120,7 @@ func TestReaderReadSchema_ReadsAPolicyItsTableOutlived(t *testing.T) {
 	policy := func(name, table string) []driver.Value {
 		return []driver.Value{name, table, "1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)}
 	}
-	db := dbtest.Open(t, answerRowPolicyRelations([][]driver.Value{
+	db := dbtest.OpenOneConnection(t, answerRowPolicyRelations([][]driver.Value{
 		policy("tenant", "orders"), policy("leak", "dropped"), policy("on_view", "active_users"),
 		policy("on_dist", "events_all"), policy("on_log", "ptah_schema_apply_log"), policy("wide", ""),
 	}, nil, [][]driver.Value{
@@ -162,7 +162,7 @@ func TestReaderReadSchema_ReadsAPolicyItsTableOutlived(t *testing.T) {
 // plan would drop.
 func TestReaderReadSchema_RowPolicyRelationsTheReadCannotListFailTheRead(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicyRelations([][]driver.Value{
+	db := dbtest.OpenOneConnection(t, answerRowPolicyRelations([][]driver.Value{
 		{"leak", "dropped", "1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)},
 	}, nil, nil, errors.New("catalog unavailable")))
 
@@ -178,7 +178,7 @@ func TestReaderReadSchema_RowPolicyRelationsTheReadCannotListFailTheRead(t *test
 // undecided, not created over one the read did not see.
 func TestReaderReadSchema_RowPoliciesTheAccountMayNotReadAreUninspected(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicies(nil,
+	db := dbtest.OpenOneConnection(t, answerRowPolicies(nil,
 		&clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."}))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())

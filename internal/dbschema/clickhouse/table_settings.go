@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"ptah.run/catalog"
@@ -15,19 +16,38 @@ import (
 	"ptah.run/internal/chkey"
 )
 
+// serverDefaults reads the server facts a table's observation may depend on,
+// each once per read and only when a table needs it.
+type serverDefaults struct {
+	// nullableKey reads the server's merge_tree default of allow_nullable_key.
+	nullableKey func() (bool, error)
+	// replicas reads the server's default_replica_path and
+	// default_replica_name, as the server reports them.
+	replicas func() (chschema.ReplicaDefaults, error)
+}
+
+// tableName is the database and the name of a table, as the server spells
+// them.
+type tableName struct {
+	database, table string
+}
+
 // Catalog properties retain their own spelling and inspected absence. Equal
 // sorting and primary keys remain separate facts; neither implies the other.
 //
 // The settings are the ones the table states, plus allow_nullable_key where a
 // MergeTree table depends on the server's default for it
 // ([chkey.DependsOnServerNullableKey]) and that default is on: types maps
-// each column to its type, and serverNullableKey reads the server's merge_tree
-// default, which only such a table needs.
-func observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, serverNullableKey func() (bool, error)) (schemaext.Facets, error) {
+// each column to its type, and server reads the server's merge_tree default,
+// which only such a table needs.
+//
+// A table of a Replicated engine also records the server's replica defaults
+// ([chschema.ReplicaDefaults]), which a declaration of the bare engine takes.
+func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, server serverDefaults) (schemaext.Facets, error) {
 	clauses := parseEngineFull(engineFull)
 	settings := clauses.Settings
 	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, types) {
-		on, err := serverNullableKey()
+		on, err := server.nullableKey()
 		if err != nil {
 			return schemaext.Facets{}, fmt.Errorf("read the merge_tree default of allow_nullable_key: %w", err)
 		}
@@ -39,6 +59,13 @@ func observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, sam
 		Engine: clauses.Engine, OrderBy: sortingKey, PrimaryKey: primaryKey,
 		PartitionBy: partitionKey, SampleBy: samplingKey, TTL: clauses.TTL, Settings: settings,
 	}
+	if strings.HasPrefix(clauses.Engine, "Replicated") && chresolve.IsMergeTree(clauses.Engine) {
+		defaults, err := server.replicas()
+		if err != nil {
+			return schemaext.Facets{}, fmt.Errorf("read the server's default_replica_path and default_replica_name: %w", err)
+		}
+		value.ReplicaDefaults = name.expand(defaults)
+	}
 	if err := chschema.ValidateObserved(value); err != nil {
 		return schemaext.Facets{}, err
 	}
@@ -47,6 +74,18 @@ func observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, sam
 		return schemaext.Facets{}, err
 	}
 	return facets.WithTargetScope(chschema.TableKind, platform.ClickHouse)
+}
+
+// expand fills in the {database} and {table} macros of the server's replica
+// defaults with the table's database and name. The server fills in these two
+// when it creates a table and writes the result into the table's metadata, so
+// that a renamed table keeps its Keeper path; {uuid} it keeps as a macro.
+// Measured on 24.10 and 26.11: an explicit path
+// '/clickhouse/tables/{database}/{table}/{shard}' on table a1.x1 is reported as
+// '/clickhouse/tables/a1/x1/{shard}'.
+func (n tableName) expand(defaults chschema.ReplicaDefaults) chschema.ReplicaDefaults {
+	macros := strings.NewReplacer("{database}", n.database, "{table}", n.table)
+	return chschema.ReplicaDefaults{Path: macros.Replace(defaults.Path), Name: macros.Replace(defaults.Name)}
 }
 
 // observedIndexSettings records an index's type, with its parameters, and its

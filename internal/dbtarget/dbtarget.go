@@ -266,6 +266,18 @@ const (
 	// the same reason as Oracle23: a test asking for it needs a privilege or a
 	// feature Oracle 19c lacks, such as CREATE MLE.
 	OracleAdmin23
+	// ClickHouseKeeper is a ClickHouse server with an embedded Keeper, the
+	// shard and replica macros, and an account whose profile sets
+	// database_replicated_allow_only_replicated_engine, reached with an
+	// account that may create and drop databases.
+	//
+	// It is an engine of its own because Keeper is what it is for. A
+	// Replicated database and a table of a Replicated MergeTree engine need
+	// it, and a server without one refuses both, so a test of a migration
+	// directory written for a replicated cluster reaches nothing on
+	// ClickHouse. The profile setting makes a Replicated database refuse a
+	// table of any other engine family, as a managed cluster does.
+	ClickHouseKeeper
 )
 
 // source is where one engine's address comes from.
@@ -378,6 +390,10 @@ var sources = map[Engine]source{
 	OracleAdmin23: {
 		canonical: "ORACLE_ADMIN_23_TEST_URL",
 		scheme:    []string{"oracle"},
+	},
+	ClickHouseKeeper: {
+		canonical: "CLICKHOUSE_KEEPER_TEST_URL",
+		scheme:    []string{"clickhouse"},
 	},
 	MySQLSocket: {
 		canonical: "MYSQL_SOCKET_TEST_URL",
@@ -587,6 +603,7 @@ var engineNames = map[Engine]string{
 	MySQLGTIDServer:           "MySQL server that enforces GTID consistency",
 	Oracle23:                  "Oracle 23 server",
 	OracleAdmin23:             "Oracle 23 with an administrative account",
+	ClickHouseKeeper:          "ClickHouse server with Keeper",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -739,7 +756,7 @@ func Engines() []Engine {
 		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
-		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23,
+		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23, ClickHouseKeeper,
 	}
 }
 

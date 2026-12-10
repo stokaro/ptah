@@ -82,7 +82,7 @@ func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResul
 // clause the server stores, so nothing reads it as Ptah's storage.
 func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, storedViewsQuery)
+	db := dbtest.OpenOneConnection(t, storedViewsQuery)
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(observed.MatViews, qt.HasLen, len(storedViews))
@@ -106,7 +106,7 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 // SELECT id FROM db.src`.
 func TestReadSchemaReadsTheViewTarget(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, storedViewsQuery)
+	db := dbtest.OpenOneConnection(t, storedViewsQuery)
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	facets := make(map[string]schemaext.Facets, len(observed.MatViews))

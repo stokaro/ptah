@@ -366,8 +366,53 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
-	serverNullableKey := sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) })
+	listed, err := r.listTables(ctx, dbName)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The server facts are read after the table rows are closed. The reader
+	// may run on one connection, and a query sent on it while rows are open
+	// waits forever once the driver refuses it: database/sql closes the
+	// connection and waits for the open rows to release it. Measured on 26.11:
+	// a read of system.server_settings inside the loop over the rows hung one
+	// apply in three.
+	server := serverDefaults{
+		nullableKey: sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) }),
+		replicas:    sync.OnceValues(func() (chschema.ReplicaDefaults, error) { return r.serverReplicaDefaults(ctx) }),
+	}
 
+	var tables []catalog.Table
+	var constraints []catalog.Constraint
+	for _, row := range listed {
+		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment}
+		t.Columns = columnsByTable[row.name]
+		types := make(map[string]string, len(t.Columns))
+		for _, column := range t.Columns {
+			types[column.Name] = column.DataType
+		}
+		t.Facets, err = observedTableSettings(tableName{database: dbName, table: row.name}, row.engineFull, row.sortingKey, row.primaryKey, row.partitionKey, row.samplingKey, types, server)
+		if err != nil {
+			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+		}
+		checks, err := withTableElements(&t, row.createQuery)
+		if err != nil {
+			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+		}
+		tables = append(tables, t)
+		constraints = append(constraints, checks...)
+	}
+	return tables, constraints, nil
+}
+
+// tableRow is one row of the read of system.tables.
+type tableRow struct {
+	name, comment, sortingKey, primaryKey              string
+	engineFull, partitionKey, samplingKey, createQuery string
+}
+
+// listTables reads the tables of dbName whose engine stores rows, leaving out
+// the storage of materialized views.
+func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
 		       engine_full, partition_key, sampling_key, create_table_query
@@ -386,42 +431,55 @@ func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table
 		ORDER BY name
 	`, dbName, dbName)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
 
-	var tables []catalog.Table
-	var constraints []catalog.Constraint
+	var listed []tableRow
 	for rows.Next() {
-		var name, comment, sortingKey, primaryKey string
-		var engineFull, partitionKey, samplingKey, createQuery string
+		var row tableRow
 		if err := rows.Scan(
-			&name, &comment, &sortingKey, &primaryKey,
-			&engineFull, &partitionKey, &samplingKey, &createQuery,
+			&row.name, &row.comment, &row.sortingKey, &row.primaryKey,
+			&row.engineFull, &row.partitionKey, &row.samplingKey, &row.createQuery,
 		); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		t := catalog.Table{Name: name, Type: "TABLE", Comment: comment}
-		t.Columns = columnsByTable[name]
-		types := make(map[string]string, len(t.Columns))
-		for _, column := range t.Columns {
-			types[column.Name] = column.DataType
-		}
-		t.Facets, err = observedTableSettings(engineFull, sortingKey, primaryKey, partitionKey, samplingKey, types, serverNullableKey)
-		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", name, err)
-		}
-		checks, err := withTableElements(&t, createQuery)
-		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", name, err)
-		}
-		tables = append(tables, t)
-		constraints = append(constraints, checks...)
+		listed = append(listed, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return tables, constraints, nil
+	return listed, nil
+}
+
+// serverReplicaDefaults reads the server's default_replica_path and
+// default_replica_name, the Keeper path and replica name a Replicated MergeTree
+// engine declared without them takes. Both lines Ptah supports list them in
+// system.server_settings: measured on 24.10 and 26.11, where getServerSetting
+// exists on 26.11 alone. A server that lists neither has none to give.
+func (r *Reader) serverReplicaDefaults(ctx context.Context) (chschema.ReplicaDefaults, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT name, value FROM system.server_settings WHERE name IN ('default_replica_path', 'default_replica_name')")
+	if err != nil {
+		return chschema.ReplicaDefaults{}, err
+	}
+	defer rows.Close()
+	var defaults chschema.ReplicaDefaults
+	for rows.Next() {
+		var name, value string
+		if err := rows.Scan(&name, &value); err != nil {
+			return chschema.ReplicaDefaults{}, err
+		}
+		switch name {
+		case "default_replica_path":
+			defaults.Path = value
+		case "default_replica_name":
+			defaults.Name = value
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return chschema.ReplicaDefaults{}, err
+	}
+	return defaults, nil
 }
 
 // serverAllowsNullableKey reads the server's merge_tree default of

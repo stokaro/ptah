@@ -24,7 +24,7 @@ import (
 func TestReadColumnsByTable_MarksTheTypeAsTheTargetsOwn(t *testing.T) {
 	c := qt.New(t)
 
-	db := dbtest.Open(t, answeringClickHouseTypes)
+	db := dbtest.OpenOneConnection(t, answeringClickHouseTypes)
 	reader := NewClickHouseReader(db.SQL, "app")
 
 	columns, err := reader.readColumnsByTable(t.Context(), "app")
