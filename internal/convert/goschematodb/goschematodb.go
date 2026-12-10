@@ -957,6 +957,7 @@ func toDBTriggers(triggers []schemamodel.Trigger, tables map[string]schemamodel.
 			Comment: trigger.Comment,
 
 			When:              trigger.When,
+			WhenUnread:        trigger.WhenUnread,
 			OldTable:          trigger.OldTable,
 			NewTable:          trigger.NewTable,
 			OldAlias:          trigger.OldAlias,

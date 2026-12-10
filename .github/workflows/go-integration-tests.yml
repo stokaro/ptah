@@ -594,6 +594,17 @@ jobs:
             cockroachdb/cockroach:v26.4.2 \
             start-single-node --insecure --advertise-addr=localhost:26257
 
+          # The CockroachDB 25.4 line, which has no pg_get_triggerdef, so a
+          # read reports every trigger without its WHEN condition. Only the
+          # tests that ask for dbtarget.CockroachDB25 use it. It stays on its
+          # line: renovate.json freezes the pin, because a newer tag removes
+          # that read's coverage without failing anything.
+          # renovate: datasource=docker depName=cockroachdb/cockroach
+          docker run --detach --name ptah-cockroachdb-25 \
+            --publish 26258:26257 \
+            cockroachdb/cockroach:latest-v25.4 \
+            start-single-node --insecure --advertise-addr=localhost:26258
+
           # renovate: datasource=docker depName=yugabytedb/yugabyte
           docker run --detach --name ptah-yugabytedb \
             --publish 5433:5433 \
@@ -819,6 +830,13 @@ jobs:
             sleep 2
           done
           echo "CockroachDB is ready!"
+
+          echo "Waiting for CockroachDB 25.4..."
+          until docker exec ptah-cockroachdb-25 /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 --execute="SELECT 1"; do
+            echo "CockroachDB 25.4 is unavailable - sleeping"
+            sleep 2
+          done
+          echo "CockroachDB 25.4 is ready!"
 
           echo "Waiting for YugabyteDB..."
           until docker exec ptah-yugabytedb bash -lc 'ip=$(hostname -i); ip=${ip%% *}; bin/ysqlsh -h "$ip" -p 5433 -U yugabyte -d yugabyte -c "SELECT 1"'; do
@@ -1091,6 +1109,7 @@ jobs:
           CLICKHOUSE_KEEPER_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9002/ptah_test"
           COCKROACHDB_TEST_DSN: "postgresql://root@localhost:26257/defaultdb?sslmode=disable"
           COCKROACHDB_URL: "cockroachdb://root@localhost:26257/defaultdb?sslmode=disable"
+          COCKROACHDB_25_TEST_URL: "cockroachdb://root@localhost:26258/defaultdb?sslmode=disable"
           YUGABYTEDB_TEST_DSN: "postgresql://yugabyte@localhost:5433/yugabyte?sslmode=disable"
           YUGABYTEDB_URL: "yugabytedb://yugabyte@localhost:5433/yugabyte?sslmode=disable"
           SQLSERVER_TEST_DSN: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"

@@ -79,13 +79,13 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-567 fields are reachable from the desired schema, and each one carries
+568 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
 | `ddl` | 462 | reaches rendered SQL on at least one target |
-| `comparison` | 39 | read when two schemas are compared, and written into no statement |
+| `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
 | `source` | 21 | identifies the source text the declaration was read from |
@@ -246,7 +246,7 @@ migration nobody asked for.
 
 ### Compared fields the round trip cannot ask about
 
-28, besides the ones only a recorded loss hides.
+29, besides the ones only a recorded loss hides.
 
 | Field | Why |
 | --- | --- |
@@ -277,6 +277,7 @@ migration nobody asked for.
 | `schemamodel.Grant.OnDatabase` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
 | `schemamodel.Grant.OnObject` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
 | `schemamodel.Role.Group` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
+| `schemamodel.Trigger.WhenUnread` | only a declaration converted from a read that could not report a WHEN condition carries it, and a plan that would write such a trigger is refused, so no census fixture declares it; the trigger comparison and planner tests measure it |
 | `schemamodel.Role.MemberOfStated` | it decides only whether a membership the server holds and the declaration leaves out is revoked, and a round trip reads back no membership its fixture does not declare; the membership comparison tests measure it |
 
 ### Every field
@@ -815,6 +816,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.Table` | `ddl` | — |
 | `schemamodel.Trigger.Timing` | `ddl` | — |
 | `schemamodel.Trigger.When` | `ddl` | — |
+| `schemamodel.Trigger.WhenUnread` | `comparison` | a read that could not report the WHEN condition says so; the comparison leaves the condition uncompared and the planner refuses to write the trigger, so no statement carries it |
 | `schemamodel.View.Attributes` | `ddl` | — |
 | `schemamodel.View.Body` | `ddl` | — |
 | `schemamodel.View.Comment` | `ddl` | — |

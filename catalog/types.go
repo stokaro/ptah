@@ -1857,8 +1857,10 @@ type Trigger struct {
 	// release without pg_get_triggerdef, which the catalog_trigger_definitions
 	// capability describes. A comparison does not compare the condition of
 	// such a trigger, since comparing it would plan the declared one again on
-	// every run. A trigger a document states never sets it, so its condition
-	// is compared on every release line.
+	// every run. The mark travels with a read used as the desired schema
+	// ([ptah.run/core/schemamodel.Trigger.WhenUnread]), where a plan that
+	// would write the trigger is refused. A trigger a document states never
+	// sets it, so its condition is compared on every release line.
 	WhenUnread bool `json:"when_unread,omitempty"`
 	// OldTable and NewTable name the transition tables of a REFERENCING
 	// clause. Empty means the trigger declares none.

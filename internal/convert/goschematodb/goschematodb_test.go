@@ -298,3 +298,35 @@ func TestToDBSchema_KeepsForceAndRestrictive(t *testing.T) {
 		})
 	}
 }
+
+// TestToDBSchema_KeepsAnUnreadTriggerCondition converts a trigger read without
+// its WHEN condition back into a catalog. The mark goes with it, so a read
+// used as the current side again still says its condition was not read, and a
+// comparison does not plan the declared condition over it.
+func TestToDBSchema_KeepsAnUnreadTriggerCondition(t *testing.T) {
+	tests := []struct {
+		name       string
+		whenUnread bool
+	}{
+		{name: "a condition the read could not report", whenUnread: true},
+		{name: "a condition the read reported", whenUnread: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Order", Name: "orders"}},
+				Fields: []schemamodel.Field{{StructName: "Order", Name: "id", Type: "INT8", Primary: true}},
+				Triggers: []schemamodel.Trigger{{
+					Name: "touch_orders", Table: "orders", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW",
+					ExecuteFunction: "touch", WhenUnread: test.whenUnread,
+				}},
+			}
+
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, must.Must(builtin.New())))
+
+			c.Assert(got.Triggers, qt.HasLen, 1)
+			c.Assert(got.Triggers[0].WhenUnread, qt.Equals, test.whenUnread)
+		})
+	}
+}

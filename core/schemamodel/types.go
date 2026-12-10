@@ -1158,8 +1158,16 @@ type Trigger struct {
 	Comment string // Optional comment for documentation
 
 	// When is the condition of the trigger's WHEN clause, without its
-	// parentheses. Empty means the trigger fires unconditionally.
+	// parentheses. Empty means the trigger fires unconditionally, unless
+	// WhenUnread is set.
 	When string `json:",omitempty"`
+	// WhenUnread reports that the trigger was converted from a database read
+	// that could not report its WHEN condition, so When is empty whatever the
+	// server holds; see [ptah.run/catalog.Trigger.WhenUnread]. A comparison
+	// does not compare such a condition, and a plan that creates or replaces
+	// the trigger is refused, since no statement it could write is known to
+	// be right. A trigger a document states never sets it.
+	WhenUnread bool `json:",omitempty"`
 	// OldTable and NewTable name the transition tables of a REFERENCING
 	// clause. Empty means the trigger declares none.
 	OldTable string `json:",omitempty"`

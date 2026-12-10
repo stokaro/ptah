@@ -133,6 +133,12 @@ func GenerateSchemaDiffAST(ctx context.Context, runtime PlanningRuntime, diff *d
 //     under a name its rules may read as the same name, fails the same way:
 //     the create would run while the other object holds the name. A function
 //     and a procedure are two kinds here
+//   - a diff that creates or replaces a trigger whose WHEN condition the
+//     database read it comes from could not report, as
+//     schemamodel.Trigger.WhenUnread says, fails with an error satisfying
+//     errors.Is against ptaherr.ErrInvalidSchemaDiff: the statement would
+//     state no condition, and the trigger would fire on every row. A change
+//     of status alone is planned, since ALTER TRIGGER keeps the condition
 //   - a plan in which an owner operation shares a node with other work fails
 //     with an error satisfying errors.Is against [ErrInvalidPlan]: each owner
 //     operation is planned as a node of its own, so its verdict belongs to
@@ -188,6 +194,9 @@ func GenerateSchemaDiffASTWithOptions(
 		return nil, wrapPlanError(dialect, err)
 	}
 	if err := refuseMovedTables(diff, semantics, dialect, opts); err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
+	if err := refuseUnreadTriggerConditions(diff); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
 	planner, err := runtime.MigrationPlanner(dialect, opts)

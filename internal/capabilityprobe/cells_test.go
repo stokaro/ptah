@@ -410,9 +410,11 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 	// one volume, with 0 and then with 1, so that it holds names it folds to
 	// one, and one more MySQL server runs with partial_revokes on. A ClickHouse
 	// server with an embedded Keeper takes configuration files, which a
-	// service container does not.
+	// service container does not. Two CockroachDB lines run, the newest and
+	// 25.4, which reads triggers without their conditions.
 	c.Assert(repositories, qt.ContentEquals, []string{
 		"clickhouse/clickhouse-server",
+		"cockroachdb/cockroach",
 		"cockroachdb/cockroach",
 		"mariadb",
 		"mariadb",

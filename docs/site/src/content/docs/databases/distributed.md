@@ -471,9 +471,21 @@ than build it visible.
 A trigger's `WHEN` condition is read through `pg_get_triggerdef`, which
 CockroachDB 25.4 does not have. On that line Ptah reads each trigger without
 its condition and does not compare one, so a declared condition is neither
-reported as missing nor planned again. CockroachDB 26.2 and 26.3 have the
-function and print the condition without the outer parentheses and with each
-constant annotated, `(new).a > 0:::INT8`; the comparison drops the annotation.
+reported as missing nor planned again.
+
+A 25.4 read used as the desired schema, such as `--to` on `schema diff` or
+`schema apply`, carries the same mark. Its condition is not compared, so a
+trigger the other side holds with a condition is not replaced by one without
+it. A plan that would create or replace such a trigger, because the other side
+lacks it or another clause differs, is refused: the statement could not state
+the condition, and a trigger without `WHEN` fires on every row. Read the
+desired schema from a line that has the function, or state the trigger in a
+schema file. A rollback generated against a 25.4 database is held to the same
+rule.
+
+CockroachDB 26.2 and 26.3 have the function and print the condition without
+the outer parentheses and with each constant annotated, `(new).a > 0:::INT8`;
+the comparison drops the annotation.
 Every YugabyteDB line prints the condition as PostgreSQL does.
 
 CockroachDB takes a condition on a row value written as `(NEW).a`, and refuses

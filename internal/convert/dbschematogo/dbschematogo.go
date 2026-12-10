@@ -580,6 +580,7 @@ func convertTriggers(database *schemamodel.Database, dbTriggers []catalog.Trigge
 			Comment: dbTrigger.Comment,
 
 			When:              dbTrigger.When,
+			WhenUnread:        dbTrigger.WhenUnread,
 			OldTable:          dbTrigger.OldTable,
 			NewTable:          dbTrigger.NewTable,
 			OldAlias:          dbTrigger.OldAlias,

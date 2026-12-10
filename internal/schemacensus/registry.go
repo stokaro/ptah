@@ -582,6 +582,11 @@ var registry = []Entry{
 	{Field: "schemamodel.Trigger.Table", Disposition: DDL},
 	{Field: "schemamodel.Trigger.Timing", Disposition: DDL},
 	{Field: "schemamodel.Trigger.When", Disposition: DDL},
+	{
+		Field: "schemamodel.Trigger.WhenUnread", Disposition: Comparison,
+		Reason: "a read that could not report the WHEN condition says so; the comparison leaves the condition " +
+			"uncompared and the planner refuses to write the trigger, so no statement carries it",
+	},
 	{Field: "schemamodel.View.Attributes", Disposition: DDL},
 	{Field: "schemamodel.View.Body", Disposition: DDL},
 	{Field: "schemamodel.View.Comment", Disposition: DDL},

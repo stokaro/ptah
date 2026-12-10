@@ -163,6 +163,9 @@ func RoundTripUnmeasured() []UnmeasuredEntry {
 		{Field: "schemamodel.Grant.OnDatabase", Reason: providerOnly},
 		{Field: "schemamodel.Grant.OnObject", Reason: providerOnly},
 		{Field: "schemamodel.Role.Group", Reason: providerOnly},
+		{Field: "schemamodel.Trigger.WhenUnread", Reason: "only a declaration converted from a read that could " +
+			"not report a WHEN condition carries it, and a plan that would write such a trigger is refused, so no " +
+			"census fixture declares it; the trigger comparison and planner tests measure it"},
 		{Field: "schemamodel.Role.MemberOfStated", Reason: "it decides only whether a membership the server " +
 			"holds and the declaration leaves out is revoked, and a round trip reads back no membership its " +
 			"fixture does not declare; the membership comparison tests measure it"},
