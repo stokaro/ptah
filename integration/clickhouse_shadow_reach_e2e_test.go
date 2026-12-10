@@ -293,6 +293,77 @@ func TestCheckpointShadowRefusesASessionReadSettingE2E(t *testing.T) {
 	}
 }
 
+// An object of another database on the server reaches what it reaches for
+// any reader: a URL table dials its address, and merge() reads the other
+// database's tables into the replay. The victim here holds the table prod and
+// a URL table at a closed port on the server's loopback. The replay refuses
+// each read before the shadow runs it, on either line, and the shadow and the
+// victim are as they were. With the refusal taken out, the URL row dials the
+// port and the merge row copies the victim's two rows into the shadow.
+func TestCheckpointShadowRefusesAnotherDatabaseObjectE2E(t *testing.T) {
+	histories := []struct {
+		name    string
+		history func(victim string) []string
+		wantErr string
+	}{
+		{
+			name: "a URL table of another database",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("INSERT INTO local_t SELECT s FROM %s.url_table", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects \S+\.url_table outside the dev database because .*`,
+		},
+		{
+			name: "merge over another database",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("INSERT INTO local_t SELECT toString(x) FROM merge('%s', '^prod$')", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects database \S+ outside the dev database because .*`,
+		},
+	}
+	type row struct {
+		name    string
+		engine  dbtarget.Engine
+		history func(victim string) []string
+		wantErr string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.11 " + history.name, engine: dbtarget.ClickHouse, history: history.history, wantErr: history.wantErr},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, history: history.history, wantErr: history.wantErr},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			_, err := connectDevDialect(c, victim).ExecContext(c.Context(),
+				"CREATE TABLE url_table (s String) ENGINE = URL('http://127.0.0.1:9/x.csv', CSV)")
+			c.Assert(err, qt.IsNil)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history(databaseNameOf(c, victim)),
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // inlineDiskTimeout bounds a run whose statement would make the server
 // contact a disk's endpoint. Measured on 26.11, CREATE TABLE with an inline
 // s3 disk at a closed port was still retrying after 190 s, with

@@ -18,7 +18,8 @@ import (
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; a read through a table function that
-// reaches outside the server ([externalTableFunction]); a setting of a statement's
+// reaches outside the server ([externalTableFunction]); a read of an object of
+// another database ([otherDatabaseObject]); a setting of a statement's
 // SETTINGS whose value is SQL text ([readSettingAssignment]); and a table engine, a
 // dictionary source, a table setting that defines a disk or names a Keeper
 // path ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
@@ -90,7 +91,10 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if err := validateClickHouseInsertTarget(scope.Database, tokens); err != nil {
 		return err
 	}
-	return validateClickHouseSecondaryTargets(scope.Database, tokens)
+	if err := validateClickHouseSecondaryTargets(scope.Database, tokens); err != nil {
+		return err
+	}
+	return refuseOtherDatabaseObject(tokens, scope.Database)
 }
 
 // refuseUnconfinedClickHouseEngine refuses a statement that creates a table or

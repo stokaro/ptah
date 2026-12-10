@@ -582,6 +582,33 @@ clickhouse migration replay rejects url table function because it reads or write
 `PTAH_TRUST_REPLAY_SQL=1` lifts the table function refusal, as it lifts the
 other refusals whose only reason is confinement.
 
+An object of another database on the same server reaches what it reaches for
+any reader. A `URL` table dials its address, `dictGet('prod.http_dict', ...)`
+loads the dictionary from its source, and `merge('prod', '.*')` reads every
+table of `prod` it matches. So the replay refuses a statement that reads an
+object of a database other than the dev database:
+
+- a qualified name where a table expression begins, such as
+  `INSERT INTO t SELECT * FROM prod.url_table` or `x IN prod.ids`;
+- the dictionary or `Join` table that `dictGet`, `dictHas`, `dictIsIn`,
+  `joinGet` and their relatives name, written as `'prod.d'` or `prod.d`;
+- the database of `merge`, `loop`, the `mergeTree*` and `timeSeries*` table
+  functions and the `Merge` engine, and the dictionary of `dictionary()`;
+- `hasColumnInTable` given a host.
+
+Reads of `system`, `INFORMATION_SCHEMA` and `information_schema` replay, and so
+do unqualified names and names qualified with the dev database. A shadow replay
+does not rename databases, so a migration that qualifies a read with the
+target's own name reads the target and is refused like any other database;
+write the name unqualified. An argument the replay cannot read as a name, such
+as `REGEXP('pro.*')` or `concat(...)`, is refused too.
+
+```text
+clickhouse migration replay rejects prod.url_table outside the dev database because the replay reads it on the dev server, and an object of another database can reach outside the server as a table function does: a URL, S3, MySQL or Distributed table, or a dictionary with an external source; read from objects of the dev database, or replay on a run that trusts its SQL
+```
+
+`PTAH_TRUST_REPLAY_SQL=1` lifts this refusal too.
+
 Some settings hold SQL text, or the name of a table or a database, which the
 replay does not read: `additional_result_filter`, `additional_table_filters`,
 `parallel_replicas_custom_key`, `database`, and on 26.11 `filter`, `order`,
