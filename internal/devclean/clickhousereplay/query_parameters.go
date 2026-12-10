@@ -89,15 +89,15 @@ func queryParameterRefusal(operation, reason string) error {
 
 // plainViewQueryStart is the index of the first token of the query a plain
 // view stores, CREATE or REPLACE VIEW name ... AS query, or -1 for any other
-// statement, a materialized, live or window view among them, which the server
-// runs as it creates them.
+// statement. A materialized, live or window view, which the server runs as it
+// creates it, names its kind with a word before VIEW, and that word is the
+// kind [replay.StatementObjectKindIndex] finds.
 func plainViewQueryStart(tokens []lexer.Token) int {
 	if len(tokens) == 0 || !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) {
 		return -1
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound || replay.NormalizedIdentifier(tokens[kindIndex]) != "VIEW" ||
-		kindIndex > 0 && isClickHouseTableLikeKind(replay.NormalizedIdentifier(tokens[kindIndex-1])) {
+	if kindIndex == replay.MutationTargetNotFound || replay.NormalizedIdentifier(tokens[kindIndex]) != "VIEW" {
 		return -1
 	}
 	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
