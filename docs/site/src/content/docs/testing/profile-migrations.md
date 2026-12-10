@@ -31,10 +31,11 @@ version of it, and turns the difference into a CI check.
 
 Profiling measures PostgreSQL 11 and later. The run takes three inputs: a
 migrations directory, a test file whose steps prepare rows and mark the step to
-measure, and a PostgreSQL server you can create databases on. You need a `ptah`
-binary ([install Ptah](../../start/install/)). The rewrite evidence needs a
-superuser; the [last section](#what-a-profile-cannot-tell-you) says what changes
-without one.
+measure, and a PostgreSQL server where your role has `CREATEDB`; a run without
+it is refused before it starts. You need a `ptah` binary
+([install Ptah](../../start/install/)). The rewrite evidence needs a superuser;
+the [last section](#what-a-profile-cannot-tell-you) says what changes without
+one.
 
 ## Prepare the data
 
@@ -81,8 +82,16 @@ digest and affected row count of each `exec` step, and the environment and file
 checksums of each `seed` step. Before the marked step runs, it records each
 table's row count and a fingerprint of its rows. A generator that produces the
 same rows produces the same fingerprint on every run, so two profiles can be
-compared knowing they measured the same data. Seed steps can prepare the rows
-instead of `exec`; see [Database test commands](../../reference/test-cases/).
+compared knowing they measured the same data. The fingerprint leaves out the
+revision history the baseline wrote, whose rows record when it ran, and the
+report lists those tables.
+
+The fingerprint covers every other stored value. The generator above writes
+every column, so it repeats. A column the server fills from the clock or from
+`gen_random_uuid()` differs on every run, and so does the fingerprint: write
+such values in the preparation step when you need to compare runs. Seed steps
+can prepare the rows instead of `exec`; see
+[Database test commands](../../reference/test-cases/).
 
 ## Profile a problematic migration
 

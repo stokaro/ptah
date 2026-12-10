@@ -138,13 +138,22 @@ run. These rules decide what a run does and what it reports:
   database afterward, including after a failure or an interruption. The
   database `--db-url` names is never instrumented. A run without `--db-url`, a
   non-PostgreSQL URL, and a run where no selected case marks a step are refused
-  before anything connects. An account that cannot create a database fails the
-  run when the first case's database is created.
+  before anything connects. A role with neither `CREATEDB` nor `SUPERUSER` is
+  refused before the first case's database is created, and the message names
+  the role.
 - **Preparation.** Steps that are not marked are preparation and are not
   measured. The report records each one: the SQL digest and the row count of an
   `exec` step, the environment and file checksums of a `seed` step, and the
   version a `migrate_to` step reached. Before the first marked step, the report
   records each user table's row count and a fingerprint of its rows.
+- **Fingerprint.** The fingerprint does not depend on the order rows were
+  inserted in or on the session's time zone and output formats. It leaves out
+  the revision history tables a `migrate_to` step writes, wherever
+  `--migrations-schema` puts them, because their rows record when each
+  migration was applied; the report lists the tables it left out. Every other
+  stored value counts, so a column the server fills from the clock or a random
+  generator makes the fingerprint differ between runs. Write those values in
+  the preparation steps when the fingerprint has to repeat.
 - **Elapsed time.** Each marked step and each statement of a migration file is
   timed on the client.
 - **Locks.** A second connection samples `pg_locks` every `--profile-interval`
