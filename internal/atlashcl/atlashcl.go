@@ -1885,8 +1885,13 @@ func (p *parser) parseCheck(
 		name = fmt.Sprintf("%s_check_%d", tableName, unlabeledOrdinal)
 	}
 	return schemamodel.Constraint{
-		StructName:      structName,
-		Name:            name,
+		StructName: structName,
+		Name:       name,
+		// A check block with no label names no CHECK, so the name above is
+		// Ptah's. Taken as written, it renames a CHECK the server named, and
+		// a description of a SQL Server database, which writes such a CHECK
+		// with no label, plans sp_rename against the database it came from.
+		NameDerived:     len(block.Labels) == 0,
 		Type:            "CHECK",
 		Table:           tableName,
 		CheckExpression: expr,

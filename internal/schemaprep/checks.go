@@ -102,8 +102,11 @@ func ColumnCheckNames(
 }
 
 // TableCheckConstraints returns the model constraints declared by a table's
-// checks list. An explicit CHECK with the same expression supersedes the list
-// entry. The names the table declares and the names its columns' CHECKs take on
+// checks list. An entry names no CHECK, so each name is marked
+// [schemamodel.Constraint.NameDerived]: a CHECK the server named satisfies it
+// as it satisfies an unnamed declaration, rather than being renamed to it. An
+// explicit CHECK with the same expression supersedes the list entry. The names
+// the table declares and the names its columns' CHECKs take on
 // dialect -- see [ColumnCheckNames] -- are taken, so an entry is numbered past
 // them: the server creates a column's CHECK first, and an entry under the same
 // name is refused with `check constraint "e_check" already exists`.
@@ -142,8 +145,11 @@ func TableCheckConstraints(
 		taken[name] = struct{}{}
 		ordinal++
 		constraints = append(constraints, schemamodel.Constraint{
-			StructName:      table.StructName,
-			Name:            name,
+			StructName: table.StructName,
+			Name:       name,
+			// An entry of the list names no CHECK, so the name is Ptah's
+			// ([schemamodel.Constraint.NameDerived]).
+			NameDerived:     true,
 			Type:            "CHECK",
 			Table:           table.QualifiedName(),
 			CheckExpression: expression,

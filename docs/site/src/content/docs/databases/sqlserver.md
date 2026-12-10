@@ -850,13 +850,15 @@ other database answers that it is not a constraint. So Ptah writes the name:
 within the server's limit of 128 characters, the name is the table's cut short with a
 hash of the whole name in front of the suffix.
 
-`ptah schema inspect --format sql` and `ptah db read` write the name a primary key
-carries, so a database built from the file holds the same name, and a later
-`DROP CONSTRAINT` written against one database runs on the other. A key the server
-named, which it marks `is_system_named`, is written without a name: `[id] INT PRIMARY
-KEY`, or `PRIMARY KEY ([a], [b])` for a composite key. The file planned back against
-the database it came from pairs the unnamed key with the server's and finds the
-schema synced. A database built from the file holds a name the server chooses again.
+`ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
+schema inspect` write the name a primary key carries, so a database built from the
+file holds the same name, and a later `DROP CONSTRAINT` written against one database
+runs on the other. A key the server named, which it marks `is_system_named`, is
+written without a name: in SQL `[id] INT PRIMARY KEY`, or `PRIMARY KEY ([a], [b])`
+for a composite key. The file planned back against the database it came from pairs
+the unnamed key with the server's and finds the schema synced. A database built from
+the file holds the key under `<table>_pkey`, the name Ptah writes for a key nobody
+named.
 
 A schema that names a primary key differently from the key the database holds, over
 the same columns, plans a rename: `EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk',
@@ -893,10 +895,15 @@ unnamed `CHECK`, and a later `DROP CONSTRAINT items_n_check` finds the constrain
 rename runs in the apply's transaction, so a statement that fails after it leaves the
 server's name in place.
 
-`ptah schema inspect --format sql` and `ptah db read` write a `CHECK` the server named
-without a name, `CHECK (([n]>(0)))`, as its declaration was: the server marks it
-`is_system_named`. The file planned back against the database it came from pairs the
-unnamed `CHECK` with the server's and finds the schema synced.
+`ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
+schema inspect` write a `CHECK` the server named without a name, as its declaration
+was: the server marks it `is_system_named`. SQL writes `CHECK (([n]>(0)))`, HCL a
+`check` block with no label, and DBML a `Checks` entry with no `name`. Each reader
+gives such a `CHECK` the name Ptah gives an unnamed one, which is not a name the
+author wrote, so the file planned back against the database it came from pairs the
+unnamed `CHECK` with the server's and finds the schema synced. A database built from
+the file holds the `CHECK` under the name Ptah writes for an unnamed one. A label or
+a `name` is the author's, and renames the server's `CHECK` to it.
 
 A rollback that `migrations generate` writes for such a rename drops the named `CHECK`
 and adds it back without a name, so the server names it again. Renamed back, the
