@@ -36,8 +36,8 @@ const publicRole = "PUBLIC"
 // CockroachDB creates schema public with CREATE and USAGE for PUBLIC, and a
 // read reports both. Without CREATE in the baseline, a diff from a schema file
 // to a CockroachDB database plans `GRANT CREATE ON SCHEMA "public" TO PUBLIC`
-// for a privilege both hold (stokaro/ptah#7356). YugabyteDB creates it as
-// PostgreSQL 15 and later do.
+// for a privilege both hold (stokaro/ptah#7356). YugabyteDB 2025.1 and later
+// create it as PostgreSQL 15 and later do.
 //
 // A privilege is left out when db grants or revokes it, or ALL, on the schema
 // to PUBLIC itself: a grant is described by [ToDBSchema], and a revoke says
@@ -45,9 +45,9 @@ const publicRole = "PUBLIC"
 // without one. A document that clears the comment holds no comment the model
 // can tell from one it left out, so it compares as the server's.
 //
-// PostgreSQL 14 and earlier give PUBLIC CREATE on public as well. A dialect
-// names no release, so against such a server a diff from a file still plans
-// that GRANT.
+// PostgreSQL 14 and earlier give PUBLIC CREATE on public as well, and so does
+// YugabyteDB 2024.2, whose engine is PostgreSQL 11. A dialect names no
+// release, so against such a server a diff from a file still plans that GRANT.
 func WithDefaultSchemaBaseline(current *catalog.Database, db *schemamodel.Database, dialect string) *catalog.Database {
 	described, _ := platform.Lookup(dialect)
 	schema, conversion := described.DefaultSchema, described.Conversion
