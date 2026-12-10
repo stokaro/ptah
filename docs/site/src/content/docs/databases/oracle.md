@@ -640,6 +640,11 @@ PRIMARY KEY (id)`. A column that loses a key Oracle named is planned as `DROP
 PRIMARY KEY`, which finds the key without a name. A key a declaration names is
 dropped by that name.
 
+A plan that drops a column of the primary key drops the key first and the
+column after it. Oracle refuses `DROP COLUMN` on a column of a key over several
+columns with `ORA-12991`, and drops a key with its only column, so a `DROP
+CONSTRAINT` after that drop answers `ORA-02443`.
+
 A primary key makes its columns NOT NULL by itself, and a `NOT NULL` written
 beside it is a second constraint: `id NUMBER(10) NOT NULL PRIMARY KEY` holds
 the key and a server-named `"ID" IS NOT NULL` check. Ptah leaves a key

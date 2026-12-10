@@ -64,6 +64,7 @@ func prepareAtlasApplyDrift(
 	targetURL, devURL string,
 	conn *dbschema.DatabaseConnection,
 	plan atlasmigrate.ApplyPlan,
+	migrationsEngine string,
 ) (*driftgate.Check, func(), error) {
 	drift := config.PreApplyDrift
 	if drift == nil {
@@ -101,6 +102,7 @@ func prepareAtlasApplyDrift(
 		OnDrift:            onDrift,
 		SkipWithoutHistory: true,
 		Trust:              dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine:   migrationsEngine,
 	}), release, nil
 }
 

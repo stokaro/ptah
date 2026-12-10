@@ -261,6 +261,7 @@ func convertTablesAndFields(
 	defaults map[columnsemantics.Column]*schemacomparison.ColumnDefaultReceipt,
 ) map[string]string {
 	tableStructNames := assignTableStructNames(dbSchema.Tables)
+	serverNamedKeys := serverNamedPrimaryKeys(dbSchema)
 	for _, dbTable := range dbSchema.Tables {
 		structName := tableStructNames[dbTable.QualifiedName()]
 		primaryKey := tablePrimaryKeys[dbTable.QualifiedName()]
@@ -276,6 +277,9 @@ func convertTablesAndFields(
 			// The name rides with the key where the dialect keeps one; see
 			// keptPrimaryKeyName.
 			PrimaryKeyName: primaryKey.name,
+			// A key the server named stays unnamed in every spelling, the
+			// column's flag included; see [schemamodel.Table.PrimaryKeyServerNamed].
+			PrimaryKeyServerNamed: serverNamedKeys[dbTable.QualifiedName()],
 			// The payload rides with the key it belongs to. Nothing else can
 			// carry it: convertConstraint refuses a PRIMARY KEY outright so the
 			// key renders once, and the column flag has no slot for it.
@@ -764,6 +768,20 @@ func primaryKeyColumnSets(primaryKeysByTable map[string]tablePrimaryKey) map[str
 	return result
 }
 
+// serverNamedPrimaryKeys answers the tables whose primary key holds a name the
+// server chose ([catalog.Constraint.GeneratedName]), keyed by qualified table
+// name. Measured on SQL Server 2025, a key declared with no name is held as
+// PK__items__3213E83F1435EC19 and reads is_system_named 1.
+func serverNamedPrimaryKeys(dbSchema *catalog.Database) map[string]bool {
+	result := make(map[string]bool)
+	for _, constraint := range dbSchema.Constraints {
+		if constraint.GeneratedName && strings.EqualFold(constraint.Type, "PRIMARY KEY") {
+			result[constraint.QualifiedTableName()] = true
+		}
+	}
+	return result
+}
+
 // primaryKeysByTable selects the primary keys that need a declaration of their
 // own, keyed by qualified table name.
 //
@@ -1035,6 +1053,7 @@ func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[str
 		Facets:          dbConstraint.Facets,
 		StructName:      structNameForTable(tableStructNames, dbConstraint.QualifiedTableName(), dbConstraint.TableName),
 		Name:            declaredConstraintName(dbConstraint),
+		ServerNamed:     serverNamedConstraint(dbConstraint),
 		Type:            constraintType,
 		Table:           dbConstraint.QualifiedTableName(),
 		UsingMethod:     derefString(dbConstraint.UsingMethod),
@@ -1068,10 +1087,21 @@ func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[str
 // another account, where the server may later choose the same name for one of
 // its own and refuse it with ORA-02264.
 func declaredConstraintName(dbConstraint catalog.Constraint) string {
-	if dbConstraint.GeneratedName && (strings.EqualFold(dbConstraint.Type, "UNIQUE") || strings.EqualFold(dbConstraint.Type, "CHECK")) {
+	if serverNamedConstraint(dbConstraint) {
 		return ""
 	}
 	return dbConstraint.Name
+}
+
+// serverNamedConstraint reports a UNIQUE or CHECK whose name the server chose,
+// which a description leaves unnamed and marks
+// [schemamodel.Constraint.ServerNamed]. Measured on SQL Server 2025, a table
+// created with an unnamed CHECK (n > 0) holds CK__items__n__4AB81AF0; the
+// description writes CHECK (([n]>(0))) with no name rather than the name Ptah
+// writes for an unnamed CHECK of a schema file, so planned back against that
+// database it pairs with the server's CHECK and renames nothing.
+func serverNamedConstraint(dbConstraint catalog.Constraint) bool {
+	return dbConstraint.GeneratedName && (strings.EqualFold(dbConstraint.Type, "UNIQUE") || strings.EqualFold(dbConstraint.Type, "CHECK"))
 }
 
 func constraintBackedIndexesByTable(

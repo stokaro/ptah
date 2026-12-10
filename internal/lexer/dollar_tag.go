@@ -32,6 +32,15 @@ const (
 	// tag follows opens nothing, so `SELECT 1 AS $ab$` names a column and the
 	// statement ends at the next semicolon.
 	HeredocDollarTags
+	// AnyByteHeredocDollarTags is the rule of a ClickHouse 24.10 heredoc. A
+	// tag holds any byte but a dollar sign: 24.10 reads `$a-b$`, `$a b$`,
+	// `$*/$`, `$'$` and a tag that holds a line break as heredoc tags, where
+	// 26.11 reads `$a` and `b$` as names or refuses the statement with code
+	// 62. A tag that no closing tag follows opens nothing, as under
+	// [HeredocDollarTags]. No descriptor selects it: a reader that has to
+	// agree with both release lines compares its reading under this rule
+	// with its reading under HeredocDollarTags.
+	AnyByteHeredocDollarTags
 )
 
 // OpeningTag reports the length of the tag that opens a dollar-quoted string
@@ -74,13 +83,14 @@ func NewDollarQuotes(rule DollarTagRule, text string) *DollarQuotes {
 // Opening reports the length of the tag that opens a dollar-quoted string at
 // offset pos of the text, both dollar signs included. Under
 // [PostgreSQLDollarTags] it is [DollarTagRule.OpeningTag]. Under
-// [HeredocDollarTags] the same tag must also start again at or after the end
-// of this one, since ClickHouse reads a tag nothing closes as part of a name.
+// [HeredocDollarTags] and [AnyByteHeredocDollarTags] the same tag must also
+// start again at or after the end of this one, since ClickHouse reads a tag
+// nothing closes as part of a name.
 // Whether the dollar sign starts a token is the caller's question; see
 // [NameStart].
 func (q *DollarQuotes) Opening(pos int) (int, bool) {
 	length, ok := q.rule.OpeningTag(q.text[pos:])
-	if !ok || q.rule != HeredocDollarTags {
+	if !ok || q.rule == PostgreSQLDollarTags {
 		return length, ok
 	}
 	if !q.Closes(q.text[pos:pos+length], pos+length) {
@@ -185,6 +195,8 @@ func ParameterEnd(text string, pos int) int {
 // so reading bytes is reading characters here.
 func (rule DollarTagRule) allows(b byte, first bool) bool {
 	switch {
+	case rule == AnyByteHeredocDollarTags:
+		return b != '$'
 	case b == '_', 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', b >= utf8.RuneSelf:
 		return true
 	case '0' <= b && b <= '9':

@@ -62,13 +62,14 @@ func verifyPlannedShadowMigration(
 		IdentifierSemantics: cloneIdentifierSemanticsValue(
 			diff.IdentifierSemantics,
 		),
-		Candidates:  shadowCandidatesFromSpecs(specs),
-		Generated:   desired,
-		CompareOpts: opts.CompareOptions,
-		Schemas:     opts.Schemas,
-		Exclude:     opts.Exclude,
-		Include:     opts.Include,
-		Trust:       opts.ShadowTrust,
+		Candidates:       shadowCandidatesFromSpecs(specs),
+		Generated:        desired,
+		CompareOpts:      opts.CompareOptions,
+		Schemas:          opts.Schemas,
+		Exclude:          opts.Exclude,
+		Include:          opts.Include,
+		Trust:            opts.ShadowTrust,
+		MigrationsEngine: opts.ShadowMigrationsEngine,
 	})
 }
 

@@ -677,6 +677,7 @@ func fromTableWithFieldConverter(
 	// verbatim; see [ptah.run/core/ast.CreateTableNode.CustomSQL] for why
 	// it is not an Options entry (stokaro/ptah#2590).
 	createTable.CustomSQL = newTable.CustomSQL
+	createTable.PrimaryKeyServerNamed = newTable.PrimaryKeyServerNamed
 
 	// Add columns for fields that belong to this table
 	tableLevelPK := schemaprep.NeedsPrimaryKeyConstraint(newTable, fields)

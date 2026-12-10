@@ -83,6 +83,10 @@ type Options struct {
 	// Trust is the caller's trust in the SQL the replay runs on the shadow
 	// database; see [shadow.ReplayTrust].
 	Trust shadow.ReplayTrust
+	// MigrationsEngine is the storage engine of the revision table the replay
+	// writes on the shadow database; see
+	// [shadow.AppliedVerifyOptions.MigrationsEngine].
+	MigrationsEngine string
 }
 
 // Check is one run's drift check. A nil *Check is a check nobody asked for: it
@@ -233,6 +237,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Scope:             c.scope(),
 		ConnectTimeout:    c.opts.ConnectTimeout,
 		Trust:             c.opts.Trust,
+		MigrationsEngine:  c.opts.MigrationsEngine,
 	})
 	if err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "shadow", "verification_error", err.Error()

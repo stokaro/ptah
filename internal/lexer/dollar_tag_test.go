@@ -28,6 +28,12 @@ func TestDollarTagRule_OpeningTag_HappyPath(t *testing.T) {
 		{name: "heredoc character outside ASCII", rule: lexer.HeredocDollarTags, text: "$é$x$é$", want: 4},
 		{name: "heredoc character outside ASCII after a letter", rule: lexer.HeredocDollarTags, text: "$aé$", want: 5},
 		{name: "heredoc tag never closed", rule: lexer.HeredocDollarTags, text: "$ab$ x", want: 4},
+		{name: "any byte hyphen", rule: lexer.AnyByteHeredocDollarTags, text: "$a-b$", want: 5},
+		{name: "any byte space", rule: lexer.AnyByteHeredocDollarTags, text: "$a b$", want: 5},
+		{name: "any byte comment close", rule: lexer.AnyByteHeredocDollarTags, text: "$*/$", want: 4},
+		{name: "any byte quote", rule: lexer.AnyByteHeredocDollarTags, text: "$'$", want: 3},
+		{name: "any byte line break", rule: lexer.AnyByteHeredocDollarTags, text: "$a\nb$", want: 5},
+		{name: "any byte empty tag", rule: lexer.AnyByteHeredocDollarTags, text: "$$", want: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -54,6 +60,7 @@ func TestDollarTagRule_OpeningTag_FailurePath(t *testing.T) {
 		{name: "postgres no closing sign", rule: lexer.PostgreSQLDollarTags, text: "$ab"},
 		{name: "heredoc hyphen", rule: lexer.HeredocDollarTags, text: "$a-b$"},
 		{name: "heredoc space", rule: lexer.HeredocDollarTags, text: "$a b$"},
+		{name: "any byte no closing sign", rule: lexer.AnyByteHeredocDollarTags, text: "$a b"},
 		{name: "no dollar sign first", rule: lexer.PostgreSQLDollarTags, text: "a$b$"},
 		{name: "empty text", rule: lexer.HeredocDollarTags, text: ""},
 	} {
@@ -86,6 +93,8 @@ func TestDollarQuotes_End_HappyPath(t *testing.T) {
 		{name: "heredoc digit first", rule: lexer.HeredocDollarTags, text: "$1abc$x$1abc$;", pos: 0, want: 13},
 		{name: "heredoc closed inside a comment", rule: lexer.HeredocDollarTags, text: "$a$ -- $a$\n", pos: 0, want: 10},
 		{name: "heredoc after another", rule: lexer.HeredocDollarTags, text: "$a$x$a$ $a$y$a$", pos: 8, want: 15},
+		{name: "any byte hyphen", rule: lexer.AnyByteHeredocDollarTags, text: "SELECT $a-b$ /* $a-b$ AS s", pos: 7, want: 21},
+		{name: "any byte closed after a sign inside", rule: lexer.AnyByteHeredocDollarTags, text: "$a b$ x $a b$", pos: 0, want: 13},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -112,6 +121,8 @@ func TestDollarQuotes_End_FailurePath(t *testing.T) {
 		{name: "heredoc never closed", rule: lexer.HeredocDollarTags, text: "SELECT 1 AS $ab$; SELECT 2", pos: 12},
 		{name: "heredoc repeated only inside itself", rule: lexer.HeredocDollarTags, text: "$ab$ab$", pos: 0},
 		{name: "heredoc closed only before", rule: lexer.HeredocDollarTags, text: "$a$x$a$ $a$y", pos: 8},
+		{name: "heredoc hyphen", rule: lexer.HeredocDollarTags, text: "SELECT $a-b$ /* $a-b$ AS s", pos: 7},
+		{name: "any byte never closed", rule: lexer.AnyByteHeredocDollarTags, text: "SELECT $a b$ x", pos: 7},
 		{name: "no dollar sign", rule: lexer.PostgreSQLDollarTags, text: "abc", pos: 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -1,10 +1,10 @@
 package sqlident
 
 import (
-	"strconv"
 	"strings"
 
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // NamesArePaths reports whether dialect names an object by one path, as
@@ -76,69 +76,19 @@ func readEscaped(written string) (string, bool) {
 }
 
 // unescape reads the escape that starts at body[at], the byte after a
-// backslash, and returns the text it stands for and the index after it. It
-// follows the server, measured on ClickHouse 24.10 and 26.10:
-//
-//   - \a, \b, \e, \f, \n, \r, \t, \v and \0 stand for their control bytes;
-//   - \xHH stands for the byte HH;
-//   - \N stands for nothing;
-//   - a backslash before a backslash, a quote of any kind, a slash, an equals
-//     sign or a control byte stands for that byte;
-//   - a backslash before any other byte is kept, so `a\zb` names a\zb.
-//
-// It reports false for an escape body ends inside, and for \x followed by
-// anything but two hexadecimal digits, which the server reads as a byte that
-// differs between its versions.
+// backslash, and returns the text it stands for and the index after it, as
+// [lexer.ControlAndHexEscape] decodes it, the reading of ClickHouse strings,
+// which the server applies to quoted names too: measured on 24.10 and 26.10,
+// `a\zb` names a\zb and `a\x41` names aA. It reports false for an escape
+// body ends inside, and for \x followed by anything but two hexadecimal
+// digits, which the server refuses or reads as a byte that differs between
+// its versions.
 func unescape(body string, at int) (string, int, bool) {
 	if at >= len(body) {
 		return "", 0, false
 	}
-	switch escaped := body[at]; escaped {
-	case 'x':
-		if at+2 >= len(body) {
-			return "", 0, false
-		}
-		value, err := strconv.ParseUint(body[at+1:at+3], 16, 8)
-		if err != nil {
-			return "", 0, false
-		}
-		return string([]byte{byte(value)}), at + 3, true
-	case 'N':
-		return "", at + 1, true
-	default:
-		decoded := escapedByte(escaped)
-		if decoded > 0x1f && strings.IndexByte(`\'"`+"`"+`/=`, decoded) < 0 {
-			return string([]byte{'\\', decoded}), at + 1, true
-		}
-		return string([]byte{decoded}), at + 1, true
-	}
-}
-
-// escapedByte is the byte a letter after a backslash stands for, or the
-// letter itself.
-func escapedByte(letter byte) byte {
-	switch letter {
-	case 'a':
-		return '\a'
-	case 'b':
-		return '\b'
-	case 'e':
-		return 0x1b
-	case 'f':
-		return '\f'
-	case 'n':
-		return '\n'
-	case 'r':
-		return '\r'
-	case 't':
-		return '\t'
-	case 'v':
-		return '\v'
-	case '0':
-		return 0
-	default:
-		return letter
-	}
+	value, width, ok := lexer.ControlAndHexEscape(body[at:])
+	return value, at + width, ok
 }
 
 // SplitPath splits a path name, as a dialect [NamesArePaths] reports writes

@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
@@ -78,7 +79,20 @@ func NewMigrateBaselineCommand() *cobra.Command {
 Use this when adopting Ptah on a database whose schema already exists. Generate
 the initial migration from an empty scratch database, verify the existing
 database matches that migration, then baseline the existing database so future
-ptah migrations up runs apply only new migrations.`,
+ptah migrations up runs apply only new migrations.
+
+Before it writes a row, the run verifies that the target holds what the
+migrations create. With --shadow-db, the migrations up to the baseline version
+are replayed on that disposable database, which is then compared with the
+target. Without it, the target is compared with the Ptah-annotated Go entities
+under --root-dir, which a directory of SQL migrations does not have: a run whose
+entities declare no object is refused, because that comparison would report
+every object of the target as removed. --force records the baseline when the
+verification fails.
+
+On ClickHouse, --migrations-engine names the revision table's engine on the
+target and on the shadow database alike, so a shadow database of the Replicated
+engine takes a ReplicatedMergeTree revision table.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return migrateBaselineCommand(cmd, args, &opts)
 		},
@@ -97,7 +111,8 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show the metadata rows that would be inserted without writing them")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Disposable shadow database URL used to verify baselined migrations reproduce the target schema")
 	dbcli.RegisterShadowTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
-	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Root directory to scan for Go entities when --shadow-db is not set")
+	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Directory of the Ptah-annotated Go entities the target is compared with when --shadow-db is not set; "+
+		"a run whose entities declare no object is refused")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.StringVar(&opts.lockTimeout, lockTimeoutFlag, "", "Timeout for acquiring the session-level migration advisory lock, such as 10s or 2m; "+
@@ -260,20 +275,21 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		return err
 	}
 	if err := verifyBaseline(ctx, baselineVerifyOptions{
-		runtime:        runtime,
-		diagnostics:    cmd.ErrOrStderr(),
-		dbURL:          opts.dbURL,
-		shadowDB:       shadowDB,
-		rootDir:        opts.rootDir,
-		version:        version,
-		force:          opts.force,
-		conn:           conn,
-		connectTimeout: connectTimeout,
-		schemas:        schemas,
-		migrationsDir:  opts.migrationsDir,
-		migrationsFS:   migrationsFS,
-		providerOpts:   providerOpts,
-		trust:          dbcli.ShadowReplayTrust(cmd.Context()),
+		runtime:          runtime,
+		diagnostics:      cmd.ErrOrStderr(),
+		dbURL:            opts.dbURL,
+		shadowDB:         shadowDB,
+		rootDir:          opts.rootDir,
+		version:          version,
+		force:            opts.force,
+		conn:             conn,
+		connectTimeout:   connectTimeout,
+		schemas:          schemas,
+		migrationsDir:    opts.migrationsDir,
+		migrationsFS:     migrationsFS,
+		providerOpts:     providerOpts,
+		trust:            dbcli.ShadowReplayTrust(cmd.Context()),
+		migrationsEngine: opts.migrationsEngine,
 	}); err != nil {
 		return err
 	}
@@ -304,6 +320,9 @@ type baselineVerifyOptions struct {
 	providerOpts   []migrator.FSProviderOption
 	// trust is the run's trust in the SQL the shadow replay runs.
 	trust shadow.ReplayTrust
+	// migrationsEngine is the storage engine of the revision table the shadow
+	// replay writes, the one the target's revision table takes.
+	migrationsEngine string
 }
 
 func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
@@ -325,12 +344,14 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			ProviderOptions:   opts.providerOpts,
 			ConnectTimeout:    opts.connectTimeout,
 			Trust:             opts.trust,
+			MigrationsEngine:  opts.migrationsEngine,
 		})
 		handler.kind = "shadow"
 		return handler.handle(err)
 	}
 
-	fmt.Println("No --shadow-db provided; using weaker entity drift verification.")
+	fmt.Printf("No --shadow-db provided; using weaker entity drift verification against the Go entities under --%s %q.\n",
+		rootDirFlag, opts.rootDir)
 	result, err := schemaops.Compare(ctx, schemaops.CompareOptions{
 		Runtime:        opts.runtime,
 		RootDirs:       []string{opts.rootDir},
@@ -341,9 +362,25 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 	if err != nil {
 		return err
 	}
-	undecidednote.Report(ctx, opts.diagnostics, result.Undecided, "the database", "the entities")
 	handler.kind = "drift"
+	if !schemaload.DeclaresObjects(result.Generated) {
+		return handler.handle(noEntitiesError(opts.rootDir))
+	}
+	undecidednote.Report(ctx, opts.diagnostics, result.Undecided, "the database", "the entities")
 	return handler.handle(entityDriftError(result))
+}
+
+// noEntitiesError refuses an entity drift verification whose desired side
+// declares nothing. Compared with nothing, every object of the target reads as
+// removed, which says nothing about the target and looks like a schema defect.
+// It is what a directory of SQL migrations meets when no --shadow-db is set,
+// since --root-dir then reaches Go code without Ptah annotations, or none.
+// --schemas chooses which schemas of the database are read and leaves the
+// entities whole, so it plays no part here.
+func noEntitiesError(rootDir string) error {
+	return fmt.Errorf("baseline drift verification has nothing to compare against: the Go entities under --%s %q declare no object; "+
+		"pass --%s to replay the migrations on a disposable database, or --%s to name the directory of Ptah-annotated Go entities",
+		rootDirFlag, rootDir, shadowDBFlag, rootDirFlag)
 }
 
 // entityDriftError is the answer of the entity drift verification: nil when

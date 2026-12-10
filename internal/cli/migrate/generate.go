@@ -155,6 +155,7 @@ note in place of each check; it permits both rounding and time-zone loss.`,
 	dbcli.RegisterTrustReplaySQLFlag(flags, new(bool))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
+	dbcli.RegisterShadowMigrationsEngineFlag(flags, new(string))
 	tablerebuild.Register(cmd)
 	movedtables.Register(cmd)
 	checkscan.Register(cmd)
@@ -219,6 +220,21 @@ func generateComparisonScope(
 		return comparisonScope{}, fmt.Errorf("invalid --%s: %w", generateIncludeFlag, err)
 	}
 	return comparisonScope{ignoreExtensions: ignoreExtensions, exclude: exclude, excludeSources: excludeSources, include: include}, nil
+}
+
+// shadowFlags reads the shadow database URL and the engine of the revision
+// table its verification writes there, which a shadow database of the
+// Replicated engine needs to be a replicated one.
+func shadowFlags(cmd *cobra.Command) (url, migrationsEngine string, err error) {
+	url, err = cmd.Flags().GetString(generateShadowDBFlag)
+	if err != nil {
+		return "", "", err
+	}
+	migrationsEngine, err = cmd.Flags().GetString(dbcli.MigrationsEngineFlagName)
+	if err != nil {
+		return "", "", err
+	}
+	return url, migrationsEngine, nil
 }
 
 // revisionTables names the bookkeeping tables `migrations up` writes under the
@@ -629,7 +645,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	shadowDB, err := cmd.Flags().GetString(generateShadowDBFlag)
+	shadowDB, shadowMigrationsEngine, err := shadowFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -803,20 +819,21 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		CompareOptions: dbcli.CompareOptionsIgnoringExtensions(
 			cmd, scope.ignoreExtensions, projectCfg, nil,
 		),
-		DatabaseURL:       targetURL,
-		MigrationName:     name,
-		OutputDir:         migrationsDir,
-		Schemas:           schemas,
-		RevisionTables:    revisionTables,
-		CheckDestructive:  checkDestructive,
-		AllowDestructive:  allowDestructive,
-		ReportFormat:      reportFormat,
-		ShadowDatabaseURL: shadowDB,
-		ShadowTrust:       dbcli.ShadowReplayTrust(cmd.Context()),
-		PriorMigrationsFS: priorMigrations,
-		SchemaQualifier:   qualifierValue,
-		DiffPolicy:        diffPolicy,
-		Diagnostics:       cmd.ErrOrStderr(),
+		DatabaseURL:            targetURL,
+		MigrationName:          name,
+		OutputDir:              migrationsDir,
+		Schemas:                schemas,
+		RevisionTables:         revisionTables,
+		CheckDestructive:       checkDestructive,
+		AllowDestructive:       allowDestructive,
+		ReportFormat:           reportFormat,
+		ShadowDatabaseURL:      shadowDB,
+		ShadowTrust:            dbcli.ShadowReplayTrust(cmd.Context()),
+		ShadowMigrationsEngine: shadowMigrationsEngine,
+		PriorMigrationsFS:      priorMigrations,
+		SchemaQualifier:        qualifierValue,
+		DiffPolicy:             diffPolicy,
+		Diagnostics:            cmd.ErrOrStderr(),
 	}
 	scope.selectIn(&generateOpts)
 	outcome := &generateOutcome{current: "the database"}

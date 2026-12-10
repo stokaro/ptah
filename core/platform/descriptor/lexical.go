@@ -83,6 +83,21 @@ type Lexical struct {
 	// reads as CREATE TRIGGER. The shared lexer reads it. Unset, a carriage
 	// return ends a line comment too.
 	LineCommentsEndAtLineFeed bool `json:"line_comments_end_at_line_feed,omitempty"`
+	// UnicodeQuotes reports that U+2018 opens a string literal that ends at
+	// the first U+2019, and U+201C a quoted name that ends at the first
+	// U+201D, with no escape inside either, as on ClickHouse, where
+	// `SELECT ‘a’ AS “x y”` is the string a under the name x y. The
+	// shared lexer reads it. Unset, the four are operator characters.
+	UnicodeQuotes bool `json:"unicode_quotes,omitempty"`
+	// ControlAndHexEscapes reports that a backslash escape in a string reads
+	// as on ClickHouse, where BackslashEscapes is set too: \a \b \e \f \n \r
+	// \t \v and \0 name control characters, \x and two hexadecimal digits
+	// one byte, and \N nothing; before a quote of any kind, a slash, an
+	// equals sign, a backslash or a control byte the backslash drops; before
+	// any other character it stays, so '\z' is the two characters \z. The
+	// shared lexer reads it when it decodes a string. Unset, BackslashEscapes
+	// reads MySQL's C-style set.
+	ControlAndHexEscapes bool `json:"control_and_hex_escapes,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
 	// and the host in root@$ are names, and on Oracle, where PL/SQL's

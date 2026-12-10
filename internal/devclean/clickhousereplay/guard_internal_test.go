@@ -132,6 +132,30 @@ func TestValidateClickHouseReplayStatement_HappyPath(t *testing.T) {
 			name:      "start merges of a qualified local table",
 			statement: "SYSTEM START MERGES ptah_dev.`ptah_rebuild_events`",
 		},
+		{
+			name:      "engine named without an equals sign",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64) ENGINE MergeTree ORDER BY id",
+		},
+		{
+			name: "column named engine in the sorting key",
+			statement: "CREATE TABLE ptah_dev.cars (engine String, id UInt64) ENGINE = MergeTree ORDER BY engine " +
+				"SETTINGS index_granularity = 8192",
+		},
+		{
+			name: "window view whose engine clauses both stay local",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = MergeTree ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+		},
+		{
+			name: "quoted column named ENGINE in a TTL expression",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64, `ENGINE` DateTime) ENGINE = MergeTree ORDER BY id " +
+				"TTL `ENGINE` + INTERVAL 1 DAY",
+		},
+		{
+			name: "double-quoted column named ENGINE in a TTL expression",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64, \"ENGINE\" DateTime) ENGINE = MergeTree ORDER BY id " +
+				"TTL \"ENGINE\" + INTERVAL 1 DAY",
+		},
 	}
 
 	for _, test := range tests {
@@ -140,6 +164,7 @@ func TestValidateClickHouseReplayStatement_HappyPath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.IsNil)
 		})
@@ -246,6 +271,7 @@ func TestValidateClickHouseReplayStatement_GlobalFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -309,6 +335,43 @@ func TestValidateClickHouseReplayStatement_EngineFailurePath(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine .*`,
 		},
 		{
+			name: "window view engine with a replica path after a local inner engine",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "window view engine after a sorting key column named select",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY `select` " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "window view engine after a sorting key column named select in double quotes",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY \"select\" " +
+				"ENGINE = Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+		{
+			name: "window view engine that distributes after a local inner engine",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+		{
+			name: "window view engine named without an equals sign",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+		{
+			name: "window view inner engine with a replica path",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv TO ptah_dev.target " +
+				"INNER ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/01/prod_inner', 'r2') ORDER BY w_id " +
+				"AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDAGGREGATINGMERGETREE table engine because its replica path .*`,
+		},
+		{
 			name:      "unknown engine fails closed",
 			statement: "CREATE TABLE ptah_dev.events (id UInt64) ENGINE = FutureRemoteEngine('endpoint')",
 			wantErr:   `clickhouse migration replay rejects FUTUREREMOTEENGINE table engine .*`,
@@ -321,6 +384,7 @@ func TestValidateClickHouseReplayStatement_EngineFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -381,6 +445,7 @@ func TestValidateClickHouseReplayStatement_LifecycleFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -451,6 +516,7 @@ func TestValidateClickHouseReplayStatement_CrossDatabaseFailurePath(t *testing.T
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -497,6 +563,7 @@ func TestValidateClickHouseReplayStatement_InsertFailurePath(t *testing.T) {
 			err := validateClickHouseReplayStatement(
 				clickHouseReplayTokens(test.statement),
 				replay.Scope{Database: "ptah_dev"},
+				keeperPlacement{},
 			)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})

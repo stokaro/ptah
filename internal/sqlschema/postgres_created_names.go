@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgnamespace"
+	"ptah.run/internal/schemaprep"
 )
 
 // ErrDuplicateConstraintName is the class of a PostgreSQL CREATE TABLE that
@@ -163,7 +164,7 @@ func nameCreatedConstraints(
 	sourcePlatform string,
 ) error {
 	if namesConstraintsForTheServer(sourcePlatform) {
-		nameConstraintsForTheServer(database, base, table, created)
+		nameConstraintsForTheServer(database, base, table, created, sourcePlatform)
 		return nil
 	}
 	if !namesConstraintsLikePostgres(sourcePlatform) {
@@ -205,7 +206,7 @@ func nameCreatedConstraints(
 // nameConstraintsForTheServer names the unnamed UNIQUE and CHECK constraints one CREATE
 // TABLE declares on the table, on a server whose own names differ by database. A name the
 // statement writes is taken wherever the statement writes it.
-func nameConstraintsForTheServer(database, base *schemamodel.Database, table schemamodel.Table, created createdRange) {
+func nameConstraintsForTheServer(database, base *schemamodel.Database, table schemamodel.Table, created createdRange, sourcePlatform string) {
 	names := statementNames(database, base, table, created)
 	constraints := database.Constraints[created.constraints:]
 	for i := range constraints {
@@ -219,11 +220,26 @@ func nameConstraintsForTheServer(database, base *schemamodel.Database, table sch
 	for i := range constraints {
 		constraint := &constraints[i]
 		if isCheck(*constraint) && constraint.Name == "" {
-			constraint.Name = claimCheckName(table.Name, constraint.CheckExpression, columns, names.constraints)
+			constraint.Name = claimWrittenCheckName(table.Name, constraint.CheckExpression, columns, names.constraints, sourcePlatform)
+			constraint.NameDerived = constraint.Name != ""
 			continue
 		}
 		nameIndexedConstraint(constraint, table.Name, names.constraints, names.relations)
 	}
+}
+
+// claimWrittenCheckName names an unnamed CHECK on table the name Ptah writes for
+// it on a server that would name it with a hash, as [schemaprep.WrittenTableCheckName]
+// states for every source, and claims it in the constraint namespace. It is
+// the same rule a Go entity's CHECK is named by, so a CHECK declared in either
+// form takes one name. A dialect the rule does not cover leaves the CHECK
+// unnamed.
+func claimWrittenCheckName(table, expression string, columns []string, constraints pgnamespace.Names, sourcePlatform string) string {
+	name, written := schemaprep.WrittenTableCheckName(sourcePlatform, table, expression, columns, constraints.Taken)
+	if written {
+		constraints.Claim(name)
+	}
+	return name
 }
 
 // numberedKeyOnTable is the UNIQUE on the table that a column's own UNIQUE the

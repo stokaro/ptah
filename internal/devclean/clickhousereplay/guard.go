@@ -18,11 +18,14 @@ import (
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; and a table engine, a dictionary
-// source, BACKUP, FREEZE, UNFREEZE and INTO OUTFILE, which move data across the
-// server's edge.
+// source, a table setting that defines a disk or names a Keeper path
+// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
+// OUTFILE, which move data across the server's edge.
 //
 // It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
-// ROLE, which change the replay's session; SYSTEM and a global SET, which act
+// ROLE, which change the replay's session; a query parameter, set or used
+// ([refuseQueryParameterSet], [refuseQueryParameter]), whose value the server
+// fills in after the guard reads the statement; SYSTEM and a global SET, which act
 // on the server, but for the STOP MERGES and START MERGES of one table in the
 // dev database ([confinedClickHouseMergeControl]); ALTER of a database, user or role, a quota and a settings
 // profile, which can change the database or the limits and settings the run's
@@ -30,12 +33,21 @@ import (
 // ATTACH, DETACH, UNDROP and RESTORE, which move tables in and out of what the
 // realm cleanup sees; a TEMP object; and PARALLEL WITH, whose statements run at
 // once and are read here as one.
-func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope) error {
+//
+// A table of a Replicated MergeTree engine is accepted where placement proves
+// that its Keeper replica path is new; see the note in keeper.go.
+func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
 	if len(tokens) == 0 {
 		return nil
 	}
 	if containsClickHouseKeywordSequence(tokens, "PARALLEL", "WITH") {
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
+	}
+	if err := refuseQueryParameterSet(tokens); err != nil {
+		return err
+	}
+	if err := refuseQueryParameter(tokens); err != nil {
+		return err
 	}
 	if err := rejectClickHouseGlobalMutation(tokens, scope); err != nil {
 		return err
@@ -43,8 +55,13 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope)
 	if source := unsafeClickHouseDictionarySource(tokens); source != "" && !scope.TrustedSQL {
 		return replay.Refuse(platform.ClickHouse, source+" dictionary source")
 	}
-	if engine := unconfinedClickHouseEngine(tokens); engine != "" && !scope.TrustedSQL {
-		return replay.Refuse(platform.ClickHouse, engine+" table engine")
+	if !scope.TrustedSQL {
+		if err := refuseExternalStorageSetting(tokens); err != nil {
+			return err
+		}
+	}
+	if err := refuseUnconfinedClickHouseEngine(tokens, scope, placement); err != nil {
+		return err
 	}
 	if err := validateClickHouseReplayStatementBase(tokens, scope); err != nil {
 		return err
@@ -58,32 +75,66 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope)
 	return validateClickHouseSecondaryTargets(scope.Database, tokens)
 }
 
-func unconfinedClickHouseEngine(tokens []lexer.Token) string {
-	if replay.NormalizedIdentifier(tokens[0]) != "CREATE" || replay.UsesTemporaryObject(tokens) {
-		return ""
+// refuseUnconfinedClickHouseEngine refuses a statement that creates a table or
+// a view, CREATE or REPLACE, when one of its engine clauses gives a table
+// storage that reaches past the dev database: every clause is read, a window
+// view's INNER ENGINE and its ENGINE alike. A table, or a materialized view
+// without TO, that names no engine takes the server's default, which the guard
+// cannot read, and is refused. A run that trusts its SQL refuses none of
+// these. A Replicated engine on a server without Keeper is refused after
+// them, on every run; see [refuseReplicatedWithoutKeeper]. What the statement
+// says is reported before what the server lacks, so a statement that names a
+// production replica path is refused for that path on any server.
+func refuseUnconfinedClickHouseEngine(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
+	object, ok := readCreatedObject(tokens)
+	if !ok {
+		return nil
 	}
-	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound ||
-		!isClickHouseTableLikeKind(replay.NormalizedIdentifier(tokens[kindIndex])) {
-		return ""
-	}
-	engine, assigned := replay.TopLevelValueAfterKeyword(
-		tokens,
-		"ENGINE",
-		replay.ObjectNameIndex(tokens, kindIndex)+1,
-	)
-	if !assigned || engine == "" {
-		if replay.NormalizedIdentifier(tokens[kindIndex]) == "TABLE" ||
-			replay.NormalizedIdentifier(tokens[kindIndex]) == "MATERIALIZED" &&
-				!replay.ContainsIdentifier(tokens, "TO") {
-			return "implicit/default"
+	engines := topLevelEngineNameIndexes(tokens, object.afterName)
+	if !scope.TrustedSQL {
+		if err := refuseUnconfinedEngines(tokens, object, engines, placement); err != nil {
+			return err
 		}
-		return ""
 	}
-	if isConfinedClickHouseEngine(engine) {
-		return ""
+	return refuseReplicatedWithoutKeeper(tokens, engines, placement)
+}
+
+// refuseUnconfinedEngines refuses the engine clauses of object, at engines,
+// whose storage reaches past the dev database, and an object that names no
+// engine where the server's default would decide it.
+func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines []int, placement keeperPlacement) error {
+	if len(engines) == 0 {
+		if object.kind == "TABLE" || object.kind == "MATERIALIZED" && !replay.ContainsIdentifier(tokens, "TO") {
+			return replay.Refuse(platform.ClickHouse, "implicit/default table engine")
+		}
+		return nil
 	}
-	return engine
+	for _, engineIndex := range engines {
+		engine := replay.NormalizedIdentifier(tokens[engineIndex])
+		if isReplicatedClickHouseEngine(engine) {
+			if err := refuseUnconfinedReplicatedTable(object.replicatedTable(tokens, engineIndex), placement); err != nil {
+				return err
+			}
+			continue
+		}
+		if engine == "" {
+			engine = tokens[engineIndex].Value
+		}
+		if embeddedRocksDBDirectory(tokens, engineIndex) {
+			return &replay.Refusal{
+				Dialect:   platform.ClickHouse,
+				Operation: "EmbeddedRocksDB directory",
+				Reason: "the table keeps its data in the directory the second argument names, which another " +
+					"table may name too and which the cleanup does not remove",
+				Remedy: "leave the directory out, EmbeddedRocksDB or EmbeddedRocksDB(ttl), so the table keeps " +
+					"its data under its own path",
+			}
+		}
+		if !isConfinedClickHouseEngine(engine) {
+			return replay.Refuse(platform.ClickHouse, engine+" table engine")
+		}
+	}
+	return nil
 }
 
 func unsafeClickHouseDictionarySource(tokens []lexer.Token) string {
@@ -150,8 +201,9 @@ func isConfinedClickHouseEngine(engine string) bool {
 }
 
 // rejectClickHouseGlobalMutation refuses a statement by its first words. Under
-// [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot and a database-wide
-// TRUNCATE are not refused; see [validateClickHouseReplayStatement].
+// [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot, a FETCH
+// and a database-wide TRUNCATE are not refused; see
+// [validateClickHouseReplayStatement].
 func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) error {
 	first := replay.NormalizedIdentifier(tokens[0])
 	switch first {
@@ -166,8 +218,11 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 	case "ATTACH", "DETACH", "UNDROP", "RESTORE":
 		return replay.Refuse(platform.ClickHouse, first)
 	case "ALTER":
-		if clickHouseHasPersistentSnapshotAction(tokens) && !scope.TrustedSQL {
+		if clickHouseAlterTableAction(tokens, "FREEZE", "UNFREEZE") && !scope.TrustedSQL {
 			return replay.Refuse(platform.ClickHouse, "persistent table snapshot")
+		}
+		if clickHouseAlterTableAction(tokens, "FETCH") && !scope.TrustedSQL {
+			return fetchRefusal()
 		}
 	case "SET":
 		if clickHouseKeywordSequenceAt(tokens, 1, "ROLE") ||
@@ -184,33 +239,98 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 	return nil
 }
 
-func clickHouseHasPersistentSnapshotAction(tokens []lexer.Token) bool {
+// fetchRefusal refuses an ALTER TABLE ... FETCH PARTITION or FETCH PART. The
+// action reads the replicated table at the Keeper path FROM names and copies
+// its parts from that table's replicas into the altered table's detached
+// parts. Measured on 26.11 with Keeper, a FETCH PARTITION from a table of
+// another database into a replicated table left the source's Keeper nodes,
+// its log and its rows as they were and put the source's part in the target's
+// detached parts; a plain MergeTree table refuses the action (code 48). The
+// statement chooses the path, the class of path the replay confines for
+// CREATE, and the replay has nothing to confine it to: a fetch from a table of
+// the dev database copies nothing a migration needs.
+func fetchRefusal() error {
+	return &replay.Refusal{
+		Dialect:   platform.ClickHouse,
+		Operation: "ALTER TABLE ... FETCH",
+		Reason: "it reads the Keeper path it names, the path of a replicated table outside the dev " +
+			"database, and copies that table's parts from its replicas into the dev table",
+		Remedy: "write the rows the dev table needs with INSERT, or fetch outside the migrations",
+	}
+}
+
+// clickHouseAlterTableAction reports an ALTER TABLE statement with an action
+// that begins with one of words; see [clickHouseAlterActionStarts].
+func clickHouseAlterTableAction(tokens []lexer.Token, words ...string) bool {
+	for _, start := range clickHouseAlterActionStarts(tokens) {
+		for _, word := range words {
+			if clickHouseKeywordSequenceAt(tokens, start, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clickHouseAlterActionStarts returns the index of the first word of each
+// action of an ALTER TABLE statement. Measured on 26.11 and 24.10, the
+// actions are separated by commas and are either all bare or all in
+// parentheses, one action to a pair: `(DROP COLUMN a), (FETCH PART ...)`. Both
+// lines take the parenthesized form, and 26.11's formatQuery prints every
+// action in it. An UPDATE runs to its WHERE before a comma separates it from
+// the next action, since its assignments are separated by commas too: `UPDATE
+// a = 1, fetch = 2 WHERE 1` is one action, and `UPDATE a = 1 WHERE 1, FREEZE`
+// two.
+//
+// A comma that the server reads inside an action, between two TTL elements or
+// two tables of MODIFY QUERY, is read here as the start of another action.
+// That reads more actions than the server does, never fewer, so a refused word
+// there refuses a statement the server would have read as a column or a table.
+func clickHouseAlterActionStarts(tokens []lexer.Token) []int {
 	if !clickHouseKeywordSequenceAt(tokens, 0, "ALTER", "TABLE") {
-		return false
+		return nil
 	}
 	_, index := replay.QualifiedIdentifierAt(tokens, 2)
 	if clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") {
 		_, index = replay.QualifiedIdentifierAt(tokens, index+2)
 	}
-	expectAction := true
+	var starts []int
+	for index < len(tokens) {
+		if tokens[index].MatchOperatorValue("(") {
+			starts = append(starts, index+1)
+			index = closingGroup(tokens, index) + 1
+		} else {
+			starts = append(starts, index)
+			index = bareAlterActionEnd(tokens, index)
+		}
+		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
+			return starts
+		}
+		index++
+	}
+	return starts
+}
+
+// bareAlterActionEnd returns the index of the comma that ends the bare action
+// beginning at start, or len(tokens) when none does: the first comma outside
+// brackets, after the WHERE of an UPDATE.
+func bareAlterActionEnd(tokens []lexer.Token, start int) int {
+	seekWhere := clickHouseKeywordSequenceAt(tokens, start, "UPDATE")
 	depth := 0
-	for ; index < len(tokens); index++ {
+	for index := start; index < len(tokens); index++ {
+		token := tokens[index]
 		switch {
-		case tokens[index].MatchOperatorValue("("):
+		case token.MatchOperatorValue("("), token.MatchOperatorValue("["), token.MatchOperatorValue("{"):
 			depth++
-		case tokens[index].MatchOperatorValue(")"):
+		case token.MatchOperatorValue(")"), token.MatchOperatorValue("]"), token.MatchOperatorValue("}"):
 			depth = max(depth-1, 0)
-		case depth == 0 && tokens[index].MatchOperatorValue(","):
-			expectAction = true
-		case depth == 0 && expectAction:
-			if clickHouseKeywordSequenceAt(tokens, index, "FREEZE") ||
-				clickHouseKeywordSequenceAt(tokens, index, "UNFREEZE") {
-				return true
-			}
-			expectAction = false
+		case depth == 0 && seekWhere:
+			seekWhere = !clickHouseKeywordSequenceAt(tokens, index, "WHERE")
+		case depth == 0 && token.MatchOperatorValue(","):
+			return index
 		}
 	}
-	return false
+	return len(tokens)
 }
 
 func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error {
@@ -384,13 +504,19 @@ func containsClickHouseKeywordSequence(tokens []lexer.Token, values ...string) b
 	return false
 }
 
+// clickHouseKeywordSequenceAt reports whether the tokens from index on are
+// the keywords values, in order. A keyword is a bare word: ClickHouse reads
+// `select`, "ENGINE" and “ENGINE” as names, so ORDER BY `select` orders by a
+// column and the clauses after it are still the statement's.
 func clickHouseKeywordSequenceAt(tokens []lexer.Token, index int, values ...string) bool {
 	if index < 0 || index+len(values) > len(tokens) {
 		return false
 	}
 	for offset, value := range values {
 		token := tokens[index+offset]
-		if token.Type != lexer.TokenIdentifier || replay.NormalizedIdentifier(token) != value {
+		if token.Type != lexer.TokenIdentifier || strings.HasPrefix(token.Value, "`") ||
+			strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "\u201c") ||
+			replay.NormalizedIdentifier(token) != value {
 			return false
 		}
 	}

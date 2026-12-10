@@ -996,6 +996,15 @@ named `<table>_check`, `<table>_check1` and on, past the names the column
 `CHECK`s take: a column `CHECK` over two columns takes `<table>_check`, and
 the first entry beside it takes `<table>_check1`.
 
+Those names are Ptah's, as is `<table>_check`, the name an HCL `check` block
+with no label takes, so a `CHECK` the server named answers for such a
+declaration. Over a table holding `CHECK (n > 0)` under `accounts_n_check`,
+an HCL `check { expr = "n > 0" }` or `checks = ["n > 0"]` plans nothing and
+the server's name stays. MySQL, MariaDB and Oracle pair the same way with
+`accounts_chk_1`, `CONSTRAINT_1` and `SYS_C...`. A declaration whose condition
+differs is another `CHECK`: the plan adds it under Ptah's name and drops the
+server's.
+
 ## Unvalidated constraints
 
 A `CHECK` or a foreign key added with `NOT VALID` checks new rows and leaves

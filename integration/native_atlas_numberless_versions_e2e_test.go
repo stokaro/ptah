@@ -210,6 +210,10 @@ func TestNativeAtlasSpelledNumberVersionsE2E(t *testing.T) {
 
 // TestNativeAtlasSpelledNumberVersionBaselineE2E baselines a fresh database
 // through 00 and through -5. The Atlas baseline records only the boundary.
+// The directory carries no Go entities and the run has no shadow database, so
+// it passes --force, as TestNativeAtlasNumberlessVersionBaselineE2E does: the
+// test is about the version spelling, and the drift verification would refuse
+// a comparison with nothing on its desired side.
 func TestNativeAtlasSpelledNumberVersionBaselineE2E(t *testing.T) {
 	tests := []struct {
 		version  string
@@ -226,7 +230,7 @@ func TestNativeAtlasSpelledNumberVersionBaselineE2E(t *testing.T) {
 			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
 				spelledNumberFiles)
 
-			got := nativePtah(c, dir, "migrations", "baseline", "--version="+tt.version)
+			got := nativePtah(c, dir, "migrations", "baseline", "--version="+tt.version, "--force")
 
 			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
 			c.Assert(got.Stdout, qt.Contains, tt.wantOut)

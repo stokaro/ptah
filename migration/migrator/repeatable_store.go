@@ -263,17 +263,20 @@ func (m *Migrator) ensureRepeatableTable(ctx context.Context) error {
 		}
 		return nil
 	}
-	ddl := expandTableStatement(
-		m.revisionTable().CreateRepeatables,
-		m.repeatableTable(),
-		sqlStringLiteral(m.metadataObjectName(m.repeatableTableName())),
-		revisionEngineClauseFor(m.connectionDialect(), m.migrationsEngine),
-	)
 	create, err := m.createsMetadataTable(ctx, m.repeatableTableName())
 	if err != nil {
 		return fmt.Errorf("failed to create the repeatable migration record: %w", err)
 	}
 	if create {
+		ddl, err := m.metadataTableStatement(expandTableStatement(
+			m.revisionTable().CreateRepeatables,
+			m.repeatableTable(),
+			sqlStringLiteral(m.metadataObjectName(m.repeatableTableName())),
+			revisionEngineClauseFor(m.connectionDialect(), m.migrationsEngine),
+		))
+		if err != nil {
+			return fmt.Errorf("failed to create the repeatable migration record: %w", err)
+		}
 		if _, err := m.conn.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("failed to create the repeatable migration record: %w", err)
 		}

@@ -161,6 +161,26 @@ func namedKey(table string, constraint *ast.ConstraintNode) *ast.ConstraintNode 
 	return &named
 }
 
+// namedTableKey gives an unnamed primary key of a created table its name,
+// except a key whose name the server chose ([ast.CreateTableNode.PrimaryKeyServerNamed]),
+// which is written as it was declared, with none.
+func namedTableKey(table *ast.CreateTableNode, constraint *ast.ConstraintNode) *ast.ConstraintNode {
+	if table.PrimaryKeyServerNamed {
+		return constraint
+	}
+	return namedKey(table.Name, constraint)
+}
+
+// renderCreatedColumn writes a column of a created table as [renderColumnOf]
+// does, except the primary key of a table whose key name the server chose
+// ([ast.CreateTableNode.PrimaryKeyServerNamed]), which is written with no name.
+func renderCreatedColumn(table *ast.CreateTableNode, column *ast.ColumnNode) (string, error) {
+	if table.PrimaryKeyServerNamed {
+		return renderColumn(column)
+	}
+	return renderColumnOf(table.Name, column)
+}
+
 // renderColumnOf writes a column of a table, with the name of the primary key it declares.
 func renderColumnOf(table string, column *ast.ColumnNode) (string, error) {
 	line, err := renderColumn(column)
@@ -213,14 +233,14 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 
 	lines := make([]string, 0, len(node.Columns)+len(node.Constraints))
 	for _, column := range node.Columns {
-		line, err := renderColumnOf(node.Name, namedColumnCheck(node.Name, column))
+		line, err := renderCreatedColumn(node, namedColumnCheck(node.Name, column))
 		if err != nil {
 			return fmt.Errorf("render column %s: %w", column.Name, err)
 		}
 		lines = append(lines, line)
 	}
 	for _, constraint := range node.Constraints {
-		line, err := renderConstraint(namedKey(node.Name, constraint))
+		line, err := renderConstraint(namedTableKey(node, constraint))
 		if err != nil {
 			return fmt.Errorf("render constraint: %w", err)
 		}

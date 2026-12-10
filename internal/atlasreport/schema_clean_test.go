@@ -15,7 +15,7 @@ func TestSchemaCleanFormatRendersJSONWithRedactedURL(t *testing.T) {
 	c := qt.New(t)
 	report := atlasreport.NewSchemaClean(atlasreport.SchemaCleanOptions{
 		Driver: "sqlite",
-		URL:    "sqlite://user:secret@db.sqlite?password=hidden&token=private",
+		URL:    "sqlite://user:secret@db.sqlite?password=pw-H1dd3n&token=s3cr3t-T0ken",
 		DryRun: true,
 		Plan: schemaclean.Plan{
 			Objects: []schemaclean.Object{{Type: "table", Name: "users"}},
@@ -115,7 +115,7 @@ func TestSchemaCleanFormatRendersURLAsStringInCustomTemplate(t *testing.T) {
 	c := qt.New(t)
 	report := atlasreport.NewSchemaClean(atlasreport.SchemaCleanOptions{
 		Driver: "sqlite",
-		URL:    "sqlite://user:secret@db.sqlite?password=hidden&token=private",
+		URL:    "sqlite://user:secret@db.sqlite?password=pw-H1dd3n&token=s3cr3t-T0ken",
 	})
 
 	var out bytes.Buffer

@@ -903,6 +903,8 @@ table "accounts" {
 	c.Assert(db.Fields[2].Default, qt.Equals, "active")
 	c.Assert(db.Fields[2].DefaultSet, qt.IsTrue)
 	c.Assert(db.Constraints, qt.HasLen, 1)
+	c.Assert(db.Constraints[0].Name, qt.Equals, "status_valid")
+	c.Assert(db.Constraints[0].NameDerived, qt.IsFalse)
 	c.Assert(db.Constraints[0].CheckExpression, qt.Equals, "status IN ('active', 'disabled')")
 	c.Assert(db.Constraints[0].NameDerived, qt.IsFalse)
 }
@@ -928,6 +930,11 @@ table "invoices" {
 	c.Assert(db.Fields[1].Type, qt.Equals, "decimal(5,4)")
 }
 
+// TestParseUnlabeledCheckBlock names a check block with no label after its
+// table and marks the name derived, since the block names no CHECK. Taken as
+// written, the name renames a CHECK SQL Server named to it, and a description
+// of such a database, which writes the CHECK with no label, plans sp_rename
+// against the database it came from.
 func TestParseUnlabeledCheckBlock(t *testing.T) {
 	c := qt.New(t)
 

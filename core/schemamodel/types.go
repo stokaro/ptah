@@ -542,6 +542,13 @@ type Constraint struct {
 	// [Field.ForeignKeyNameDerived].
 	NameDerived bool
 
+	// ServerNamed marks a CHECK or UNIQUE a description of a database read
+	// under a name the server chose ([ptah.run/catalog.Constraint.GeneratedName]).
+	// The description leaves it unnamed, and a render writes it with no name,
+	// as its declaration was, so the server names it again. Ptah names no
+	// such CHECK itself, where it names an unnamed CHECK of any other source.
+	ServerNamed bool
+
 	// UsingMethod is the index access method of a PRIMARY KEY.
 	UsingMethod string
 
@@ -693,6 +700,14 @@ type Table struct {
 	// synced afterwards -- for a composite key as well as a single-column one
 	// (stokaro/ptah#2180).
 	PrimaryKeyName string
+	// PrimaryKeyServerNamed marks a primary key a description of a database
+	// read under a name the server chose
+	// ([ptah.run/catalog.Constraint.GeneratedName]). The description leaves the
+	// key unnamed, and a render writes it with no name, as its declaration was,
+	// so the server names it again. Ptah names no such key itself, where it
+	// names an unnamed key of any other source on a server that would name it
+	// with a hash.
+	PrimaryKeyServerNamed bool
 	// PrimaryKeyParts carries dialect-specific metadata for composite primary
 	// key elements, such as MySQL prefix lengths and DESC ordering.
 	PrimaryKeyParts []PrimaryKeyPart

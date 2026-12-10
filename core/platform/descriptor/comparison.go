@@ -108,6 +108,10 @@ type Comparison struct {
 	// so a declared name over the columns the key holds is a rename, with no
 	// rebuild of the key and nothing to do for a foreign key over it.
 	PrimaryKeyRenames bool `json:"primary_key_renames,omitempty"`
+	// CheckRenames reports that a statement renames a CHECK in place, so a
+	// name the author writes over a CHECK the server named, of the same
+	// condition, is a rename rather than a drop and an add.
+	CheckRenames bool `json:"check_renames,omitempty"`
 
 	// IdentityColumns reports that a read says which identity generation a
 	// column holds, and that ALTER COLUMN adds, changes and drops it, so a

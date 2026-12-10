@@ -204,7 +204,7 @@ func planWorkloadEntityChange(record schemaext.ChangeRecord) (plannedEntity, err
 	case change.Before == nil:
 		action, strategy = plangraph.Create, "create the entity with CREATE "+change.After.Noun()
 	case change.After == nil:
-		action, strategy = plangraph.Drop, "drop the workload with DROP "+change.Before.Noun()+"; the declaration states its parent but not it"
+		action, strategy = plangraph.Drop, "drop the entity with DROP "+change.Before.Noun()
 	}
 	effects := []plangraph.Effect{{Subject: record.Subject, Action: action}}
 	if change.After != nil {

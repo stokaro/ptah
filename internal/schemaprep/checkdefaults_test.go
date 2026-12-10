@@ -81,6 +81,76 @@ func TestAssignDefaultCheckNames_NamesAnUnnamedCheckOnClickHouse(t *testing.T) {
 	}
 }
 
+// SQL Server names an unnamed CHECK with a hash that differs from one
+// database to the next -- measured on SQL Server 2025, CHECK (n > 0) on items
+// is held as CK__items__n__4CA06362 -- so no comparison can find it by name.
+// Each one a schema leaves unnamed takes the name a schema file read for SQL
+// Server gives it: `<table>_<column>_check` for a condition on one column and
+// `<table>_check` otherwise, numbered past the names the schema's constraints
+// declare and its columns' CHECKs take, across the tables of the schema. Each
+// derived name is marked derived, and a declared one is not.
+func TestAssignDefaultCheckNames_NamesAnUnnamedCheckOnSQLServer(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		given       []schemamodel.Constraint
+		want        []string
+		wantDerived []bool
+	}{
+		{
+			name:        "a condition on one column names the column",
+			given:       []schemamodel.Constraint{check("u", "", "id > 0")},
+			want:        []string{"u_id_check"},
+			wantDerived: []bool{true},
+		},
+		{
+			name:        "a condition on no column names the table",
+			given:       []schemamodel.Constraint{check("u", "", "1 > 0")},
+			want:        []string{"u_check"},
+			wantDerived: []bool{true},
+		},
+		{
+			name:        "two conditions on one column are numbered",
+			given:       []schemamodel.Constraint{check("u", "", "id > 0"), check("u", "", "id < 9")},
+			want:        []string{"u_id_check", "u_id_check1"},
+			wantDerived: []bool{true, true},
+		},
+		{
+			name:        "a declared name is passed over",
+			given:       []schemamodel.Constraint{check("u", "", "id > 0"), check("u", "u_id_check", "id < 9")},
+			want:        []string{"u_id_check1", "u_id_check"},
+			wantDerived: []bool{true, false},
+		},
+		{
+			name:        "a column CHECK's name is passed over",
+			given:       []schemamodel.Constraint{check("t", "", "v < 10")},
+			want:        []string{"t_v_check1"},
+			wantDerived: []bool{true},
+		},
+		{
+			name:        "a name another table of the schema declares is passed over",
+			given:       []schemamodel.Constraint{check("t", "u_id_check", "v < 10"), check("u", "", "id > 0")},
+			want:        []string{"u_id_check", "u_id_check1"},
+			wantDerived: []bool{false, true},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := checkNamingDatabase(test.given...)
+
+			assigned := schemaprep.AssignDefaultCheckNames(database, platform.SQLServer)
+
+			names := make([]string, len(assigned.Constraints))
+			derived := make([]bool, len(assigned.Constraints))
+			for i, constraint := range assigned.Constraints {
+				names[i], derived[i] = constraint.Name, constraint.NameDerived
+			}
+			c.Assert(names, qt.DeepEquals, test.want)
+			c.Assert(derived, qt.DeepEquals, test.wantDerived)
+			c.Assert(database.Constraints, qt.DeepEquals, test.given)
+		})
+	}
+}
+
 // A server that names a CHECK itself is left to name it, since the comparison
 // looks for the name that server gives; and a schema with nothing to name is
 // the input itself.
@@ -92,6 +162,7 @@ func TestAssignDefaultCheckNames_LeavesTheSchemaAsItIs(t *testing.T) {
 	}{
 		{name: "PostgreSQL names a CHECK", dialect: platform.Postgres, database: checkNamingDatabase(check("t", "", "v < 10"))},
 		{name: "MySQL names a CHECK", dialect: platform.MySQL, database: checkNamingDatabase(check("t", "", "v < 10"))},
+		{name: "MariaDB names a CHECK", dialect: platform.MariaDB, database: checkNamingDatabase(check("t", "", "v < 10"))},
 		{name: "every CHECK has a name", dialect: platform.ClickHouse, database: checkNamingDatabase(check("t", "c", "v < 10"))},
 		{name: "no schema", dialect: platform.ClickHouse},
 	} {

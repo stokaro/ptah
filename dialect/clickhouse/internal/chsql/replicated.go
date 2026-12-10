@@ -2,10 +2,12 @@ package chsql
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // SameEngine compares the engine of current storage with a declared engine.
@@ -127,80 +129,16 @@ func literal(argument []string) bool {
 	return first == '\'' || first >= '0' && first <= '9'
 }
 
-// unquoteLiteral returns the text a single-quoted ClickHouse literal spells: a
-// backslash and the character after it stand for what [unescaped] says, \x
-// before two hexadecimal digits for one byte, and a doubled quote for one
-// quote. A number is returned as
-// written. It reports false for a literal that does not close and for a \x
-// without two digits, so an engine it cannot read compares as written.
+// unquoteLiteral returns the text a single-quoted ClickHouse literal spells,
+// decoded as the server decodes it, and a number as written. The decoding is
+// the shared lexer's for ClickHouse strings, the one the replay guard reads an
+// engine's arguments with, so an escape reads the same in a comparison and in
+// a replay. It reports false for a literal that does not close and for a \x
+// without two hexadecimal digits, so an engine it cannot read compares as
+// written.
 func unquoteLiteral(token string) (string, bool) {
 	if !strings.HasPrefix(token, "'") {
 		return token, true
 	}
-	if len(token) < 2 || !strings.HasSuffix(token, "'") {
-		return "", false
-	}
-	body := token[1 : len(token)-1]
-	var b strings.Builder
-	for i := 0; i < len(body); i++ {
-		switch c := body[i]; {
-		case c == '\\' && i+1 < len(body) && body[i+1] == 'x':
-			if i+3 >= len(body) {
-				return "", false
-			}
-			value, err := strconv.ParseUint(body[i+2:i+4], 16, 8)
-			if err != nil {
-				return "", false
-			}
-			b.WriteByte(byte(value))
-			i += 3
-		case c == '\\' && i+1 < len(body):
-			i++
-			b.WriteString(unescaped(body[i]))
-		case c == '\'' && i+1 < len(body) && body[i+1] == '\'':
-			i++
-			b.WriteByte('\'')
-		case c == '\\' || c == '\'':
-			return "", false
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String(), true
-}
-
-// unescaped returns the text a backslash and the character c stand for, as
-// 24.10 and 26.11 read them: a, b, e, f, n, r, t, v and 0 name control
-// characters, N stands for nothing, a backslash, a quote of any kind, a slash
-// and a control character stand for themselves, and before any other
-// character the server keeps the backslash.
-func unescaped(c byte) string {
-	switch c {
-	case 'a':
-		return "\a"
-	case 'b':
-		return "\b"
-	case 'e':
-		return "\x1b"
-	case 'f':
-		return "\f"
-	case 'n':
-		return "\n"
-	case 'r':
-		return "\r"
-	case 't':
-		return "\t"
-	case 'v':
-		return "\v"
-	case '0':
-		return "\x00"
-	case 'N':
-		return ""
-	case '\\', '\'', '"', '`', '/':
-		return string([]byte{c})
-	}
-	if c < 0x20 || c == 0x7f {
-		return string([]byte{c})
-	}
-	return string([]byte{'\\', c})
+	return lexer.StringValue(token, dialectlexer.Options(platform.ClickHouse))
 }

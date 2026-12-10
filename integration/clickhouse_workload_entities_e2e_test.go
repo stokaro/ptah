@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -55,41 +56,51 @@ func dropWorkloadEntitiesOnCleanup(c *qt.C, conn *dbschema.DatabaseConnection, p
 	})
 }
 
+// unmanagedEntityLine is the line a plan prints for a workload entity of noun
+// the server holds and the schema does not declare.
+func unmanagedEntityLine(noun, name string) string {
+	return "UNMANAGED: ClickHouse " + strings.ToLower(noun) + " " + name + ": the schema does not declare it, so nothing is planned for it; " +
+		"DROP " + noun + " in a migration removes it"
+}
+
 // TestApplyClickHouseWorkloadEntitiesE2E declares a disk resource and a
-// workload hierarchy, applies it, changes a setting and takes a child out of
-// the hierarchy, and reads the server back after each run. An inspection writes
-// the applied entities, the parent before the child. The entities a declaration
-// does not claim, a resource and a hierarchy of their own, stay as they were,
-// and so does a table the run leaves alone. Entities belong to the server, so
-// every name carries a suffix of its own and the test drops exactly what it
-// created.
+// workload hierarchy, applies it, and reads the server back. An inspection
+// writes the applied entities, the parent before the child. An administrator
+// then adds a workload below the declared root and one below a declared
+// child, and the next declaration changes a setting and leaves two declared
+// workloads out. The hierarchy gives the declaration no authority over a
+// workload it does not state: the apply drops nothing, prints an UNMANAGED
+// line for each undeclared entity, and the server still holds each one; the
+// next plan reports the schema synced beside the same lines, and so do schema
+// diff and migrations generate. Each workload hangs below one root, so the
+// test runs on 24.11 to 25.x, which hold one root, as on 26.x. Entities
+// belong to the server, so every name carries a suffix of its own and the test
+// drops exactly what it created. 25.8 refuses a byte rate written as a string
+// such as '2Mi', so the rate is a number.
 func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	c := qt.New(t)
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 	conn := connectDevDialect(c, url)
 	p := "pw" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
 	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"below_child", "DROP WORKLOAD IF EXISTS "+p+"below_root",
 		"DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"grand", "DROP WORKLOAD IF EXISTS "+p+"child",
-		"DROP WORKLOAD IF EXISTS "+p+"root", "DROP RESOURCE IF EXISTS "+p+"io",
-		"DROP WORKLOAD IF EXISTS "+p+"u_child", "DROP WORKLOAD IF EXISTS "+p+"u_root",
-		"DROP RESOURCE IF EXISTS "+p+"u_io",
+		"DROP WORKLOAD IF EXISTS "+p+"root", "DROP RESOURCE IF EXISTS "+p+"io", "DROP RESOURCE IF EXISTS "+p+"u_io",
 	)
 	rebuildExec(c, conn,
 		"CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id",
 		"CREATE RESOURCE "+p+"u_io (READ DISK default)",
-		"CREATE WORKLOAD "+p+"u_root",
-		"CREATE WORKLOAD "+p+"u_child IN "+p+"u_root SETTINGS weight = 7",
 	)
-	unrelatedResources := []string{p + "u_io: CREATE RESOURCE " + p + "u_io (READ DISK default)"}
-	unrelatedWorkloads := []string{
-		p + "u_child: CREATE WORKLOAD " + p + "u_child IN " + p + "u_root SETTINGS weight = 7",
-		p + "u_root: CREATE WORKLOAD " + p + "u_root",
-	}
-	apply := func(c *qt.C, schema string) string {
+	unrelatedResource := p + "u_io: CREATE RESOURCE " + p + "u_io (READ DISK default)"
+	write := func(c *qt.C, schema string) string {
 		c.Helper()
 		file := filepath.Join(c.TempDir(), "schema.sql")
 		c.Assert(os.WriteFile(file, []byte(strings.ReplaceAll(schema, "P_", p)), 0o600), qt.IsNil)
-		applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
+		return file
+	}
+	apply := func(c *qt.C, schema string) string {
+		c.Helper()
+		applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", write(c, schema), "--auto-approve")
 		c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
 		return applied.Stdout + applied.Stderr
 	}
@@ -102,12 +113,12 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	apply(c, first)
 
 	c.Assert(catalogReadBack(c, url, workloadEntityReads(p)), qt.DeepEquals, [][]string{
-		append([]string{p + "io: CREATE RESOURCE " + p + "io (READ DISK default, WRITE DISK default)"}, unrelatedResources...),
-		append([]string{
+		{p + "io: CREATE RESOURCE " + p + "io (READ DISK default, WRITE DISK default)", unrelatedResource},
+		{
 			p + "child: CREATE WORKLOAD " + p + "child IN " + p + "root SETTINGS weight = 3, max_io_requests = 10 FOR " + p + "io",
 			p + "grand: CREATE WORKLOAD " + p + "grand IN " + p + "child",
 			p + "root: CREATE WORKLOAD " + p + "root SETTINGS weight = 2",
-		}, unrelatedWorkloads...),
+		},
 		{"kept"},
 	})
 	c.Assert(apply(c, first), qt.Contains, "Schema is synced, no changes to be made.")
@@ -116,23 +127,266 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 	c.Assert(inspected.Stdout, qt.Matches, "(?s).*CREATE RESOURCE "+p+"io \\(READ DISK default, WRITE DISK default\\);\n.*"+
 		"CREATE WORKLOAD "+p+"root SETTINGS weight = 2;\n.*CREATE WORKLOAD "+p+"child IN "+p+"root .*")
 
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"below_root IN "+p+"root",
+		"CREATE WORKLOAD "+p+"below_child IN "+p+"child SETTINGS weight = 7",
+	)
 	second := "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
 		"CREATE RESOURCE P_io (READ DISK default);\n" +
 		"CREATE WORKLOAD P_root SETTINGS weight = 5;\n" +
-		"CREATE WORKLOAD P_leaf IN P_root SETTINGS max_bytes_per_second = '2Mi' FOR P_io;\n"
+		"CREATE WORKLOAD P_leaf IN P_root SETTINGS max_bytes_per_second = 2000000 FOR P_io;\n"
+	unmanaged := []string{
+		unmanagedEntityLine("WORKLOAD", p+"below_child"), unmanagedEntityLine("WORKLOAD", p+"below_root"),
+		unmanagedEntityLine("WORKLOAD", p+"child"), unmanagedEntityLine("WORKLOAD", p+"grand"),
+		unmanagedEntityLine("RESOURCE", p+"u_io"),
+	}
 
 	output := apply(c, second)
 
-	c.Assert(output, qt.Matches, "(?s).*DROP WORKLOAD "+p+"grand;\nDROP WORKLOAD "+p+"child;\n.*")
 	c.Assert(catalogReadBack(c, url, workloadEntityReads(p)), qt.DeepEquals, [][]string{
-		append([]string{p + "io: CREATE RESOURCE " + p + "io (READ DISK default)"}, unrelatedResources...),
-		append([]string{
-			p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "root SETTINGS max_bytes_per_second = '2Mi' FOR " + p + "io",
+		{p + "io: CREATE RESOURCE " + p + "io (READ DISK default)", unrelatedResource},
+		{
+			p + "below_child: CREATE WORKLOAD " + p + "below_child IN " + p + "child SETTINGS weight = 7",
+			p + "below_root: CREATE WORKLOAD " + p + "below_root IN " + p + "root",
+			p + "child: CREATE WORKLOAD " + p + "child IN " + p + "root SETTINGS weight = 3, max_io_requests = 10 FOR " + p + "io",
+			p + "grand: CREATE WORKLOAD " + p + "grand IN " + p + "child",
+			p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "root SETTINGS max_bytes_per_second = 2000000 FOR " + p + "io",
 			p + "root: CREATE WORKLOAD " + p + "root SETTINGS weight = 5",
-		}, unrelatedWorkloads...),
+		},
 		{"kept"},
 	})
-	c.Assert(apply(c, second), qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(output, qt.Not(qt.Contains), "DROP WORKLOAD "+p)
+	for _, line := range unmanaged {
+		c.Assert(output, qt.Contains, line+"\n")
+	}
+
+	settled := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", write(c, second), "--dry-run")
+
+	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", qt.Commentf("stderr:\n%s", settled.Stderr))
+	diffed := runPtahIn(c, "schema", "diff", "--from", url, "--to", write(c, second))
+	c.Assert(diffed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diffed.Stdout, diffed.Stderr))
+	migrations := c.TempDir()
+	generated := runPtahIn(c, "migrations", "generate", "--db-url", url, "--migrations-dir", migrations, "--schema-file", write(c, second), "--name", "same")
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	c.Assert(generated.Stdout, qt.Contains, "Schema is synced with ")
+	for _, line := range unmanaged {
+		c.Assert(settled.Stderr, qt.Contains, line+"\n")
+		c.Assert(diffed.Stderr, qt.Contains, line+"\n")
+		c.Assert(generated.Stderr, qt.Contains, line+"\n")
+	}
+}
+
+// TestClickHouseWorkloadDropMigrationsE2E runs DROP WORKLOAD written in
+// versioned migrations against a hierarchy an administrator created. A leaf
+// is dropped, with no warning, since the account reads the server's entities.
+// A parent whose child no migration drops is refused by Ptah before the first
+// statement of the run, naming the parent and the child, so the table the
+// same migration creates first is not created and the server still holds both
+// workloads. So is the same drop written ON CLUSTER with a string literal
+// after a CREATE that puts a second child below the parent: the refusal names
+// the child the run creates beside the held one, and the CREATE does not run.
+// The same migration dropping the child before the parent runs. The workloads
+// hang below one root, so the test runs on 24.11 to 25.x as on 26.x.
+func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pm" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"x", "DROP WORKLOAD IF EXISTS "+p+"member", "DROP WORKLOAD IF EXISTS "+p+"team",
+		"DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"root",
+	)
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"root",
+		"CREATE WORKLOAD "+p+"team IN "+p+"root",
+		"CREATE WORKLOAD "+p+"member IN "+p+"team",
+		"CREATE WORKLOAD "+p+"leaf IN "+p+"root",
+	)
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	migration := func(c *qt.C, name, body string) {
+		c.Helper()
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(strings.ReplaceAll(body, "P_", p)), 0o600), qt.IsNil)
+	}
+	reads := []string{
+		"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 'marker'",
+	}
+	migration(c, "20240101000001_leaf.up.sql", "DROP WORKLOAD P_leaf;\n")
+
+	leaf := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(leaf.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", leaf.Stdout, leaf.Stderr))
+	c.Assert(leaf.Stderr, qt.Not(qt.Contains), uncheckedDrops)
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
+
+	migration(c, "20240101000002_team.up.sql", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD P_team;\n")
+
+	refused := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, "20240101000002_team.up.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server); ")
+
+	migration(c, "20240101000002_team.up.sql", "CREATE WORKLOAD P_x IN P_team;\nDROP WORKLOAD P_team ON CLUSTER 'default';\n")
+
+	clustered := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
+	c.Assert(clustered.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(clustered.Stderr, qt.Contains, "20240101000002_team.up.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server), "+p+"x (created by the run); ")
+
+	migration(c, "20240101000002_team.up.sql",
+		"CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD P_member;\nDROP WORKLOAD P_team;\n")
+
+	together := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(together.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", together.Stdout, together.Stderr))
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "root"}, {"marker"}})
+}
+
+// uncheckedDrops is the start of the warning a run that drops a workload
+// entity prints when the account may not read the server's entities.
+const uncheckedDrops = "Could not read the server's ClickHouse workload entities, so the drops of this run are not checked against them"
+
+// TestClickHouseWorkloadDropMigrationsE2E_WarnsWithoutTheCatalogs drops a
+// leaf as an account that may drop workloads and may not read
+// system.resources or system.workloads, as a database-scoped account cannot
+// on 26.11. The drop runs, and the run warns that its drops went unchecked
+// against the server's entities.
+func TestClickHouseWorkloadDropMigrationsE2E_WarnsWithoutTheCatalogs(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pw" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p, "DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"root")
+	user := p + "user"
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"root",
+		"CREATE WORKLOAD "+p+"leaf IN "+p+"root",
+		"CREATE USER "+user+" IDENTIFIED BY 'unchecked'",
+		"GRANT ALL ON "+conn.Info().Schema+".* TO "+user,
+		"GRANT CREATE WORKLOAD, DROP WORKLOAD ON *.* TO "+user,
+	)
+	c.Cleanup(func() {
+		_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+user)
+		c.Check(err, qt.IsNil)
+	})
+	parsed, err := neturl.Parse(url)
+	c.Assert(err, qt.IsNil)
+	parsed.User = neturl.UserPassword(user, "unchecked")
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "20240101000001_leaf.up.sql"), []byte("DROP WORKLOAD "+p+"leaf;\n"), 0o600), qt.IsNil)
+
+	dropped := runPtahIn(c, "migrations", "up", "--db-url", parsed.String(), "--migrations-dir", dir)
+
+	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", dropped.Stdout, dropped.Stderr))
+	c.Assert(dropped.Stderr, qt.Contains, uncheckedDrops)
+	c.Assert(dropped.Stderr, qt.Contains, "SELECT ON system.resources")
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+	}), qt.DeepEquals, [][]string{{p + "root"}})
+}
+
+// TestClickHouseWorkloadMigrationsRoundTripE2E generates versioned
+// migrations for a declared workload under a declared parent, runs them up and
+// rolls them back. The down file drops the child before the parent, and the
+// down file of a later migration that replaces both restores each definition
+// the server held. An administrator then adds a workload below the declared
+// parent: Ptah refuses the rollback that drops the parent before its first
+// statement, naming both, so the table beside them stays. With the
+// administrator's workload gone the rollback runs and leaves only the root the
+// administrator created. The declared parent hangs below that root, so the
+// test runs on 24.11 to 25.x, which hold one root, as on 26.x.
+func TestClickHouseWorkloadMigrationsRoundTripE2E(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pg" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"member", "DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"team",
+		"DROP WORKLOAD IF EXISTS "+p+"root",
+	)
+	rebuildExec(c, conn, "CREATE WORKLOAD "+p+"root")
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	schema := func(c *qt.C, body string) string {
+		c.Helper()
+		file := filepath.Join(c.TempDir(), "schema.sql")
+		c.Assert(os.WriteFile(file, []byte(strings.ReplaceAll(body, "P_", p)), 0o600), qt.IsNil)
+		return file
+	}
+	generate := func(c *qt.C, file, name string) (version, down string) {
+		c.Helper()
+		generated := runPtahIn(c, "migrations", "generate", "--db-url", url, "--migrations-dir", dir, "--schema-file", file, "--name", name)
+		c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+		files, err := filepath.Glob(filepath.Join(dir, "*_"+name+".down.sql"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(files, qt.HasLen, 1)
+		body, err := os.ReadFile(files[0])
+		c.Assert(err, qt.IsNil)
+		version, _, _ = strings.Cut(filepath.Base(files[0]), "_")
+		return version, string(body)
+	}
+	run := func(c *qt.C, args ...string) {
+		c.Helper()
+		ran := runPtahIn(c, append(args, "--db-url", url, "--migrations-dir", dir)...)
+		c.Assert(ran.ExitCode, qt.Equals, 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, ran.Stdout, ran.Stderr))
+	}
+	reads := []string{
+		"SELECT name || ': ' || create_query FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 't'",
+	}
+	declared := [][]string{{
+		p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "team SETTINGS weight = 3",
+		p + "root: CREATE WORKLOAD " + p + "root",
+		p + "team: CREATE WORKLOAD " + p + "team IN " + p + "root",
+	}, {"t"}}
+
+	first, down := generate(c, schema(c, "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id;\n"+
+		"CREATE WORKLOAD P_team IN P_root;\nCREATE WORKLOAD P_leaf IN P_team SETTINGS weight = 3;\n"), "declare")
+	run(c, "migrations", "up")
+
+	c.Assert(down, qt.Contains, "DROP WORKLOAD "+p+"leaf;\nDROP WORKLOAD "+p+"team;\n")
+	c.Assert(down, qt.Not(qt.Contains), p+"root")
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, declared)
+
+	_, down = generate(c, schema(c, "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id;\n"+
+		"CREATE WORKLOAD P_team IN P_root SETTINGS weight = 2;\nCREATE WORKLOAD P_leaf IN P_team SETTINGS weight = 5;\n"), "replace")
+	run(c, "migrations", "up")
+
+	c.Assert(down, qt.Contains, "CREATE OR REPLACE WORKLOAD "+p+"team IN "+p+"root;\n"+
+		"CREATE OR REPLACE WORKLOAD "+p+"leaf IN "+p+"team SETTINGS weight = 3;")
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{
+		p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "team SETTINGS weight = 5",
+		p + "root: CREATE WORKLOAD " + p + "root",
+		p + "team: CREATE WORKLOAD " + p + "team IN " + p + "root SETTINGS weight = 2",
+	}, {"t"}})
+
+	run(c, "migrations", "down", "--target", first, "--confirm")
+
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, declared)
+
+	rebuildExec(c, conn, "CREATE WORKLOAD "+p+"member IN "+p+"team")
+	refused := runPtahIn(c, "migrations", "down", "--target", "0", "--confirm", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, first+"_declare.down.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server); ")
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{
+		p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "team SETTINGS weight = 3",
+		p + "member: CREATE WORKLOAD " + p + "member IN " + p + "team",
+		p + "root: CREATE WORKLOAD " + p + "root",
+		p + "team: CREATE WORKLOAD " + p + "team IN " + p + "root",
+	}, {"t"}})
+
+	rebuildExec(c, conn, "DROP WORKLOAD "+p+"member")
+	run(c, "migrations", "down", "--target", "0", "--confirm")
+
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "root: CREATE WORKLOAD " + p + "root"}, {}})
 }
 
 // TestApplyClickHouseWorkloadEntitiesE2E_RefusesAnUnsupportedForm declares a

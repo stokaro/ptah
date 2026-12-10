@@ -5,12 +5,9 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaprep"
-	"ptah.run/internal/sqlservername"
-	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/generatedschema"
 )
 
@@ -365,7 +362,7 @@ func tablePrimaryKeyConstraintName(
 ) string {
 	wanted := newQualifiedTableIdentity(table.QualifiedName(), semantics)
 	live, found := livePrimaryKey(dbConstraints, wanted, semantics)
-	if declaresKeyName(table, dialect) && (!live.GeneratedName || !declaresWrittenKeyName(table, dialect, semantics)) {
+	if declaresKeyName(table, dialect) {
 		return table.PrimaryKeyName
 	}
 	if found {
@@ -383,36 +380,15 @@ func tablePrimaryKeyConstraintName(
 
 // declaresKeyName reports a primary key name the table declares, on a dialect that
 // compares it with the live key's name. Without it a declared name over the columns
-// the key holds reads as synced, and the two names stay apart for good. A live key
-// the server named itself ([catalog.Constraint.GeneratedName]) keeps its name only
-// where the declared name is the one Ptah writes for a key nobody named
-// ([declaresWrittenKeyName]); every other declared name renames it.
+// the key holds reads as synced, and the two names stay apart for good. The name
+// is the author's whatever it is: over a key the server named itself
+// ([catalog.Constraint.GeneratedName]) it renames that key too, the name Ptah
+// writes for a key nobody named included. Measured on SQL Server 2025, a schema
+// declaring CONSTRAINT items_pkey over PK__items__3213E83F1435EC19 renames the
+// key, and a later DROP CONSTRAINT items_pkey finds it. A key the declaration
+// leaves unnamed takes the live key's name.
 func declaresKeyName(table schemamodel.Table, dialect string) bool {
 	return table.PrimaryKeyName != "" && comparisonOf(dialect).PrimaryKeyRenames
-}
-
-// declaresWrittenKeyName reports that the primary key name table declares is the
-// one Ptah writes for a key the declaration leaves unnamed, on a server that would
-// otherwise name it with a hash ([descriptor.ConstraintNamingServerHash]): SQL
-// Server's table_pkey, cut short with a hash past 128 characters
-// ([sqlservername.PrimaryKey]). A description of a database renders a key the
-// server named, PK__t1__3213E83F1435EC19, as a key with no name, which the renderer
-// writes under that name, so the description read back declares it. Over a key
-// the server named, that name is no rename: renaming it would plan sp_rename
-// against the database the description came from. An author who writes that very
-// name over such a key keeps the server's name for the same reason, since the two
-// declarations are one text.
-func declaresWrittenKeyName(table schemamodel.Table, dialect string, semantics identifier.Semantics) bool {
-	if constraintNamingOf(dialect) != descriptor.ConstraintNamingServerHash {
-		return false
-	}
-	leaf := table.Name
-	if ref, ok := tableref.Parse(table.Name); ok {
-		leaf = ref.Name
-	}
-	qualified := table.QualifiedName()
-	return constraintIdentity(qualified, table.PrimaryKeyName, semantics) ==
-		constraintIdentity(qualified, sqlservername.PrimaryKey(leaf), semantics)
 }
 
 // addedPrimaryKeyNamed gives a primary key that replaces the live one the name

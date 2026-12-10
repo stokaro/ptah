@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/constraintowner"
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/schemaprep"
 )
 
 // Constraints compares constraint definitions between generated and database schemas.
@@ -96,7 +97,7 @@ func ConstraintsWithSemantics(
 	if opts != nil {
 		dialect = opts.Dialect
 	}
-	genConstraints, dbConstraints := pairedConstraints(desired, database, dialect, semantics)
+	genConstraints, dbConstraints := pairedConstraints(desired, database, dialect, checkExpressionsOf(opts), semantics)
 
 	// Find added constraints (constraints in generated schema but not in database)
 	for constraintKey, genConstraint := range genConstraints {
@@ -119,8 +120,8 @@ func ConstraintsWithSemantics(
 		}
 	}
 
-	renamed := renamedPrimaryKeys(genConstraints, dbConstraints, dialect, semantics)
-	markRenamedPrimaryKeys(diff.ConstraintsAdded, renamed, dbConstraints, semantics)
+	renamed := renamedConstraints(genConstraints, dbConstraints, dialect, checkExpressionsOf(opts), semantics)
+	markRenamedConstraints(diff.ConstraintsAdded, renamed, dbConstraints, semantics)
 
 	// Find modified constraints (constraints that exist in both but have different definitions)
 	underRemovedKey := foreignKeysOverRemovedKeys(genConstraints, constraintsLessRenames(dbConstraints, renamed), database, diff, dialect, semantics, opts)
@@ -188,11 +189,13 @@ func ConstraintsWithSemantics(
 //
 // It is the one pairing, because the definitions and the comments of a
 // constraint are compared by two functions that must agree on which database
-// constraint a declaration is.
+// constraint a declaration is. checks are the server's spellings of the
+// declared CHECKs, nil where nothing resolved them.
 func pairedConstraints(
 	desired *schemamodel.Database,
 	database *catalog.Database,
 	dialect string,
+	checks map[string]config.CheckExpression,
 	semantics identifier.Semantics,
 ) (genConstraints map[tableMemberKey]schemamodel.Constraint, dbConstraints map[tableMemberKey]catalog.Constraint) {
 	// Create maps for detailed constraint comparison
@@ -222,7 +225,7 @@ func pairedConstraints(
 	)
 	pairNumberedForeignKeys(genConstraints, dbConstraints, dialect, semantics)
 	pairGeneratedNameForeignKeys(genConstraints, dbConstraints, semantics)
-	pairGeneratedNameChecks(genConstraints, dbConstraints, database, dialect)
+	pairGeneratedNameChecks(genConstraints, dbConstraints, database, dialect, checks, semantics)
 	pairGeneratedNameUniques(genConstraints, dbConstraints, semantics)
 
 	return genConstraints, dbConstraints
@@ -604,7 +607,13 @@ func comparedDeclaredConstraint(
 // ComparedCheckConstraints returns every CHECK constraint the constraint
 // comparison holds for the desired side against database on dialect: the
 // declared ones, and the ones it synthesizes from a column's check and a
-// table's checks list. They are ordered by table and name.
+// table's checks list. They are ordered by table and name. A table CHECK
+// desired leaves unnamed is returned under the name the comparison gives it
+// ([schemaprep.AssignDefaultCheckNames]), whether or not the caller named it
+// first: the resolver reads this set before the comparison names the CHECKs,
+// and keys each answer by name. Read unnamed, SQL Server's CHECK (n > 0) on
+// items is never asked about, and the comparison finds items_n_check, which
+// the server holds as ([n]>(0)), changed on every plan.
 //
 // The resolver that asks the server to spell each CHECK reads this set, so the
 // set it resolves is the set compared. The resolver read the declared
@@ -621,6 +630,7 @@ func ComparedCheckConstraints(
 	if desired == nil {
 		return nil
 	}
+	desired = schemaprep.AssignDefaultCheckNames(desired, dialect)
 	var checks []schemamodel.Constraint
 	for _, constraint := range declaredAndCheckConstraints(desired, database, dialect, semantics) {
 		if strings.EqualFold(constraint.Type, "CHECK") {

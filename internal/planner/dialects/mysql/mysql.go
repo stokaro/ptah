@@ -964,7 +964,12 @@ func primaryKeyWrittenWithItsColumn(diff *difftypes.SchemaDiff, table, column st
 	return difftypes.ConstraintAdditionInfo{}
 }
 
-func (p *Planner) removeColumns(result []ast.Node, tableDiff *difftypes.TableDiff, keys autoIncrementKeys) ([]ast.Node, error) {
+func (p *Planner) removeColumns(
+	result []ast.Node,
+	tableDiff *difftypes.TableDiff,
+	keys autoIncrementKeys,
+	keyColumns keyColumnDrops,
+) ([]ast.Node, error) {
 	if p.targetDialect() == platform.SQLServer && len(tableDiff.ColumnsRemoved) > 0 {
 		return result, &ptaherr.CapabilityError{
 			Dialect: p.targetDialect(),
@@ -977,17 +982,23 @@ func (p *Planner) removeColumns(result []ast.Node, tableDiff *difftypes.TableDif
 		}
 	}
 	for _, column := range tableDiff.ColumnsRemoved {
-		// Generate DROP COLUMN statement using AST
+		// The statement that replaces the key the column is in drops it; see
+		// [keyColumnDrops].
+		if keyColumns.held(tableDiff.TableName, column.Name) {
+			continue
+		}
 		alterNode := &ast.AlterTableNode{
 			Name:       tableDiff.TableName,
 			Operations: []ast.AlterOperation{&ast.DropColumnOperation{ColumnName: column.Name}},
 		}
-		if drops := keys.droppedWith(tableDiff.TableName, column.Name); len(drops) > 0 {
+		drops := slices.Concat(
+			keyColumns.droppedWith(tableDiff.TableName, column.Name, p.capabilities()),
+			keys.droppedWith(tableDiff.TableName, column.Name),
+		)
+		if len(drops) > 0 {
 			alterNode = oneStatement(tableDiff.TableName, append(drops, alterNode.Operations...)...)
 		}
-		result = append(result, alterNode)
-		astCommentNode := ast.NewDescriptiveComment(fmt.Sprintf("WARNING: Dropping column %s.%s - This will delete data!", tableDiff.TableName, column.Name))
-		result = append(result, astCommentNode)
+		result = append(result, alterNode, droppedColumnWarning(tableDiff.TableName, column.Name))
 	}
 	return result, nil
 }
@@ -1169,6 +1180,7 @@ func (p *Planner) modifyExistingTables(
 	diff *difftypes.SchemaDiff,
 	holders columnKeyHolders,
 	taken *takeoverLedger,
+	keyColumns keyColumnDrops,
 ) (_, columnDrops []ast.Node, _ error) {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	keys := p.autoIncrementKeysOf(diff)
@@ -1194,7 +1206,7 @@ func (p *Planner) modifyExistingTables(
 		inPlace = withTableCollation(tableDiff, inPlace)
 
 		// Remove columns (dangerous!)
-		drops, err := p.removeColumns(nil, &tableDiff, keys)
+		drops, err := p.removeColumns(nil, &tableDiff, keys, keyColumns)
 		if err != nil {
 			return result, nil, err
 		}
@@ -2285,7 +2297,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
-		With(keyrelease.UnderColumnKeys(diff, p.targetDialect()))
+		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
+		With(p.primaryKeysUnderColumnDrops(diff))
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
 	autoIncrement := p.autoIncrementKeysOf(diff)
@@ -2294,7 +2307,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	taken := newTakeoverLedger(diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	result = p.releaseKeyNames(result, diff, released.Without(holders.all), taken)
 
-	result, columnDrops, err := p.modifyExistingTables(result, diff, holders, taken)
+	// 4b. A column the removed primary key of its table lists is dropped in the
+	// statement that drops the key; see [keyColumnDrops].
+	keyColumns := p.keyColumnDropsOf(diff, released, autoIncrement)
+	result, columnDrops, err := p.modifyExistingTables(result, diff, holders, taken, keyColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -2342,6 +2358,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	maps.Copy(alreadyDropped, keyrelease.UniquesTakenOver(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, released.ConstraintSet())
 	maps.Copy(alreadyDropped, uniquesRebuilt.ConstraintSet())
+	maps.Copy(alreadyDropped, keyColumns.keysDroppedWithColumns())
 	leftovers := p.replacementLeftovers(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	leftovers = append(leftovers, p.primaryKeyRemovalsBeforeAdditions(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
 	// 5.4. A key the plan adds over the column list another key holds goes
@@ -2354,7 +2371,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	restoredKeys, restoredDropped := p.columnKeysRestored(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()), alreadyDropped)
 	result = append(result, restoredKeys...)
 	maps.Copy(alreadyDropped, restoredDropped)
-	result, err = p.addNewConstraints(result, diff, alreadyDropped, leftovers, released.IndexSet(), taken)
+	result, err = p.addNewConstraints(result, diff, alreadyDropped, leftovers, released.IndexSet(), taken, keyColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -2692,12 +2709,14 @@ func (p *Planner) addNewConstraints(
 	leftovers []difftypes.ConstraintRemovalInfo,
 	releasedIndexes map[difftypes.IndexRef]struct{},
 	taken *takeoverLedger,
+	keyColumns keyColumnDrops,
 ) ([]ast.Node, error) {
 	state := newConstraintPlanState(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	state.indexesNamedByForeignKeys = indexesNamedByForeignKeys(diff, p.targetDialect())
 	state.diff = diff
 	state.releasedIndexes = releasedIndexes
 	state.taken = taken
+	state.keyColumns = keyColumns
 
 	// A foreign key whose column also changes type was already dropped before
 	// the column modifications (issue #694, step 4). Seeding those (table, name)
@@ -2770,7 +2789,9 @@ type constraintPlanState struct {
 	releasedIndexes map[difftypes.IndexRef]struct{}
 	// taken is what the plan's statements have dropped of what additions take over
 	// from.
-	taken              *takeoverLedger
+	taken *takeoverLedger
+	// keyColumns is the column drops a statement replacing a primary key holds.
+	keyColumns         keyColumnDrops
 	semantics          identifier.Semantics
 	removedNames       map[string]struct{}
 	removalByTableName map[constraintHostKey]difftypes.ConstraintRemovalInfo
@@ -2918,7 +2939,8 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		if len(alter.OneStatement) > 0 {
 			alter.OneStatement = slices.Clone(alter.Operations)
 		}
-		result = append(result, alter)
+		warnings := state.keyColumns.withKeyReplacement(add.TableName, alter)
+		result = append(append(result, alter), warnings...)
 		state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 	}
 	return result
@@ -3040,6 +3062,16 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		// (stokaro/ptah#2315).
 		if constraintRecordDescribes(add) {
 			handled[semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		}
+		// A CHECK the server named takes the name the author wrote in place
+		// ([difftypes.ConstraintAdditionInfo.RenamedFrom]), and
+		// [renamedPrimaryKeys] leaves the old name's removal alone.
+		if add.Type == "CHECK" && add.RenamedFrom != "" {
+			result = append(result, &ast.AlterTableNode{
+				Name:       add.TableName,
+				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
+			})
+			continue
 		}
 		// A CHECK on a target that parses but does not enforce CHECK
 		// (capability.CheckConstraintsEnforced absent -- MySQL before 8.0.16)
@@ -3364,8 +3396,8 @@ func (p *Planner) removeConstraints(
 	return result
 }
 
-// renamedPrimaryKeys answers the removed primary keys an addition renames in place
-// ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The comparison keeps each in
+// renamedPrimaryKeys answers the removed primary keys and CHECKs an addition
+// renames in place ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The comparison keeps each in
 // the removals, because a rollback reads it there to rename the key back, so the
 // removal step has to leave it alone: after the rename the old name is gone, and on
 // SQL Server its drop answers Msg 3728, `'rich_pkey' is not a constraint`.
@@ -3518,9 +3550,6 @@ func (p *Planner) dropReplacedPrimaryKey(result []ast.Node, alter *ast.AlterTabl
 		return result
 	}
 	state.droppedForModify[info.Identity] = struct{}{}
-	alter.Operations = append([]ast.AlterOperation{&ast.DropConstraintOperation{
-		ConstraintName: info.Name, PrimaryKey: true,
-		IfExists: p.capabilities().Has(capability.DropConstraintIfExists),
-	}}, alter.Operations...)
+	alter.Operations = append([]ast.AlterOperation{dropPrimaryKeyOperation(info, p.capabilities())}, alter.Operations...)
 	return result
 }

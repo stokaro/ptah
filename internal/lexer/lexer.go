@@ -278,6 +278,24 @@ type Options struct {
 	// for a dialect whose descriptor states it, as ClickHouse's does.
 	DollarTags DollarTagRule
 
+	// UnicodeQuotes reads U+2018 as the opening quote of a string literal
+	// that ends at the first U+2019, and U+201C as the opening quote of a
+	// name that ends at the first U+201D, as ClickHouse reads them: nothing
+	// inside escapes the closing quote, so `‘a\’` is the string a\.
+	// One that is never closed runs to the end of the text. Unset, both are
+	// operator characters.
+	UnicodeQuotes bool
+	// ControlAndHexEscapes reads a backslash escape in a string as ClickHouse
+	// reads it, in place of the C-style set BackslashEscapes reads, when
+	// [StringValue] decodes the string: \a \b \e \f \n \r \t \v and \0 name
+	// control characters, \x and two hexadecimal digits one byte, and \N
+	// nothing; before a quote of any kind, a slash, an equals sign, a
+	// backslash or a control byte the backslash drops, and before any other
+	// character it stays. A \x without two hexadecimal digits is refused, as
+	// the server refuses it or reads a byte that differs by release line. It
+	// changes no token boundary: BackslashEscapes decides those.
+	ControlAndHexEscapes bool
+
 	// ByteStringEscapes reads b'...' the way PostgreSQLEscapeStrings reads
 	// E'...', a backslash escaping the next character, as CockroachDB reads
 	// its byte strings. B'...' is a bit string there, as b'...' and B'...'
@@ -504,6 +522,8 @@ func (l *Lexer) scanSpecialToken(ch rune) (Token, bool) {
 		return l.scanBacktickedIdentifier(), true
 	case ch == '[' && l.opts.BracketIdentifiers:
 		return l.scanBracketedIdentifier(), true
+	case l.opts.UnicodeQuotes && (ch == leftSingleQuote || ch == leftDoubleQuote):
+		return l.scanUnicodeQuote(), true
 	case l.opts.LineCommentsDeclared && l.declaredCommentMarkerLen() > 0:
 		return l.scanMarkedLineComment(l.declaredCommentMarkerLen()), true
 	case ch == '#' && l.opts.DisableHashComments && isTemporaryIdentifierStart(l.peekNext()):
@@ -514,6 +534,30 @@ func (l *Lexer) scanSpecialToken(ch rune) (Token, bool) {
 		return l.scanAlternativeQuote(), true
 	default:
 		return Token{}, false
+	}
+}
+
+// The quotes [Options.UnicodeQuotes] reads: a left quote opens, and only its
+// right mate closes.
+const (
+	leftSingleQuote  = '\u2018'
+	rightSingleQuote = '\u2019'
+	leftDoubleQuote  = '\u201c'
+	rightDoubleQuote = '\u201d'
+)
+
+// scanUnicodeQuote scans a string literal that U+2018 opens or a name that
+// U+201C opens, up to and including the right mate of the opening quote, or
+// to the end of the text when there is none.
+func (l *Lexer) scanUnicodeQuote() Token {
+	tokenType, closing := TokenString, rightSingleQuote
+	if l.advance() == leftDoubleQuote {
+		tokenType, closing = TokenIdentifier, rightDoubleQuote
+	}
+	for {
+		if ch := l.advance(); ch == eof || ch == closing {
+			return l.emit(tokenType)
+		}
 	}
 }
 
@@ -860,6 +904,22 @@ func (l *Lexer) scanBlockComment() Token {
 		return l.scanNestedBlockComment()
 	}
 	return l.scanBlockToken(TokenComment)
+}
+
+// BlockCommentClosed reports whether comment, the text of a block comment
+// token read under opts, ends with the */ that closes it. A block comment
+// nothing closes runs to the end of the text, so its token is the last one.
+// Under [Options.NestedBlockComments] each /* inside a comment needs a */ of
+// its own, so `/* logs/*.csv */` is not closed there, and it is anywhere else.
+func BlockCommentClosed(comment string, opts Options) bool {
+	if !strings.HasPrefix(comment, "/*") {
+		return false
+	}
+	if opts.NestedBlockComments {
+		token, err := pgsyntax.Next(comment, pgsyntax.Options{})
+		return err == nil && token.Kind == pgsyntax.BlockComment && token.End == len(comment)
+	}
+	return len(comment) >= len("/**/") && strings.HasSuffix(comment, "*/")
 }
 
 // scanNestedBlockComment reads a comment that may hold comments. One that does

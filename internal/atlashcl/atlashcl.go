@@ -1940,7 +1940,10 @@ func (p *parser) parseCheck(
 		return schemamodel.Constraint{}, err
 	}
 	// An unlabeled block takes a name Ptah derives, so a CHECK the server
-	// named for the same condition answers for it.
+	// named for the same condition answers for it. Taken as written, the name
+	// renames a CHECK the server named, and a description of a SQL Server
+	// database, which writes such a CHECK with no label, plans sp_rename
+	// against the database it came from.
 	name, derived := tableName+"_check", true
 	if len(block.Labels) == 1 {
 		name, derived = block.Labels[0], false

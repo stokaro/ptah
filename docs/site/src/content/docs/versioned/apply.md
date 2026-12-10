@@ -1263,10 +1263,12 @@ it did not create; running it against one fails on the first object that
 already exists. `ptah migrations baseline` is the native way to adopt an
 existing database, and `--shadow-db` verifies that the baselined history
 reproduces the schema it was pointed at. Without `--shadow-db` it compares the
-Go entities with the database as `ptah schema compare` does. On a PostgreSQL
-URL that pins no `search_path`, a table the entities name without a schema
-matches only a table in the connection's current schema, where the migrations
-would create it.
+Go entities with the database as `ptah schema compare` does, and refuses when
+the entities under `--root-dir` declare no object, as in a project whose
+history is SQL files only; the refusal names `--shadow-db` and `--root-dir`.
+On a PostgreSQL URL that pins no `search_path`, a table the entities name
+without a schema matches only a table in the connection's current schema,
+where the migrations would create it.
 
 ## Migrations on YDB
 
@@ -1413,6 +1415,28 @@ MySQL and MariaDB under `--tx-mode file`, a statement the transaction witness
 refuses, such as a table on a non-InnoDB engine. What needs the database's
 answer, such as a pre-migration check or the storage engines the witness
 verifies, is asked when the run reaches the file.
+
+**A file that ends inside a block comment stops the run before it starts**
+(exit `2`). On ClickHouse, PostgreSQL, CockroachDB, YugabyteDB and SQL Server a
+block comment holds block comments, so a `/*` inside one, such as the glob in
+`/* load logs/*.csv */`, opens a comment that needs a `*/` of its own. The outer
+comment then runs to the end of the file, with every statement after it. The
+refusal names the file and the line where the open comment begins, and no
+migration of the run is applied:
+
+```text illustration
+error: error running migrations: migration 2 cannot run up on clickhouse: 0000000002_backfill.up.sql: the script ends inside a block comment that begins at line 3, column 1: each /* inside a block comment opens a comment that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out
+```
+
+On ClickHouse, MySQL and MariaDB a line comment ends at a line feed, and a
+carriage return inside it is part of the comment. A file whose lines end in a
+carriage return alone therefore reads as one comment from its first `--`, `#`
+or `//` to the end. Such a file stops the run before it starts too, with the
+line and column of the carriage return:
+
+```text illustration
+error: error running migrations: migration 1 cannot run up on clickhouse: 0000000001_create.up.sql: a line comment holds a carriage return that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment, up to the next line feed, so the statements there do not run; end the line with a line feed
+```
 
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see

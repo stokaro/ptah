@@ -489,15 +489,16 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
 	check := driftgate.New(driftgate.Options{
-		ShadowURL:      shadowURL,
-		Selection:      selection,
-		ConnectTimeout: set.connectTimeout,
-		Runtime:        runtime,
-		Conn:           conn,
-		History:        mig,
-		MetadataTables: metadataTables,
-		OnDrift:        driftgate.Continue,
-		Trust:          dbcli.ShadowReplayTrust(cmd.Context()),
+		ShadowURL:        shadowURL,
+		Selection:        selection,
+		ConnectTimeout:   set.connectTimeout,
+		Runtime:          runtime,
+		Conn:             conn,
+		History:          mig,
+		MetadataTables:   metadataTables,
+		OnDrift:          driftgate.Continue,
+		Trust:            dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine: opts.migrationsEngine,
 	})
 
 	var (

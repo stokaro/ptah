@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/fsnapshot"
@@ -171,6 +172,9 @@ type GenerateMigrationOptions struct {
 	// replays, and the remedies a refusal ends with; see
 	// [ptah.run/migration/shadow.ReplayTrust]. The zero value trusts nothing.
 	ShadowTrust shadow.ReplayTrust
+	// ShadowMigrationsEngine is the MigrationsEngine of the shadow
+	// verification; see [shadow.MigrationVerifyOptions.MigrationsEngine].
+	ShadowMigrationsEngine string
 	// ShadowGenerated is the desired schema the shadow verification compares
 	// with, for a target that binds a declared value to the database it names.
 	// A value bound to the database the plan reads cannot be bound again, so a
@@ -517,8 +521,9 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 // compareForPlan compares desired with the database a migration is planned
 // against, under the options' diff policy, with the secret rotations the
 // caller asked for, which no comparison finds by itself. It reports what the
-// comparison withheld and the schemas whose tables the plan removes only
-// because the read reached them.
+// comparison withheld, the schemas whose tables the plan removes only
+// because the read reached them, and the feature objects the database holds
+// that the desired state does not manage.
 func compareForPlan(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -549,6 +554,7 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
+	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	return diff, undecided, nil
 }
 

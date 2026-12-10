@@ -45,6 +45,8 @@ func TestTableComparison_BareReplicatedEngineMatchesServerDefaults(t *testing.T)
 		{name: "a path with escaped slashes and an escaped N", held: `ReplicatedMergeTree('\/clickhouse\/tables/{uuid}\N/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: stockReplicaDefaults},
 		{name: "a path where the server keeps the backslash", held: `ReplicatedMergeTree('/clickhouse/tables/\%/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: `/clickhouse/tables/\%/{shard}`, Name: "{replica}"}},
 		{name: "a path with control character escapes", held: `ReplicatedMergeTree('/clickhouse/tables/\a\b\e\f\n\r\t\v', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/\a\b\x1b\f\n\r\t\v", Name: "{replica}"}},
+		{name: "a path with an escaped equals sign", held: `ReplicatedMergeTree('/clickhouse/tables/a\=b', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/a=b", Name: "{replica}"}},
+		{name: "a path where the server keeps the backslash before DEL", held: "ReplicatedMergeTree('/clickhouse/tables/a\\\x7f', '{replica}')", declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/a\\\x7f", Name: "{replica}"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

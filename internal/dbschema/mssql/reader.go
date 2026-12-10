@@ -790,9 +790,16 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 // the same two columns of sys.foreign_keys. Without them a disabled
 // constraint reads as one the server enforces, and a plan against a
 // declaration that holds it enforced changes nothing (stokaro/ptah#7352).
+//
+// A CHECK the server named, because its declaration gave none, is marked
+// [catalog.Constraint.GeneratedName]: measured on SQL Server 2025, an unnamed
+// CHECK (n > 0) on items is held as CK__items__n__4CA06362, a name that
+// differs from one database to the next, with is_system_named 1. The
+// comparison pairs it with an unnamed declaration of the same condition, and
+// a description leaves it unnamed, as its declaration did.
 func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted
+		SELECT s.name, t.name, cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted, cc.is_system_named
 		FROM sys.check_constraints AS cc
 		JOIN sys.tables AS t ON t.object_id = cc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -810,7 +817,7 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	for rows.Next() {
 		var constraint catalog.Constraint
 		if err := rows.Scan(&constraint.Schema, &constraint.TableName, &constraint.Name, &constraint.CheckClause,
-			&constraint.Disabled, &constraint.NotValid); err != nil {
+			&constraint.Disabled, &constraint.NotValid, &constraint.GeneratedName); err != nil {
 			return nil, err
 		}
 		constraint.Schema = r.outputSchema(constraint.Schema)

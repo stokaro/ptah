@@ -69,14 +69,22 @@ func HostedTrigger(name, table string) Hosted {
 
 // DeclaredConstraints lists the constraints desired names on dialect, each
 // with the table it belongs to: the ones [TableConstraints] reads off each
-// table, and each table-level constraint that carries a name. Every caller
-// passes a desired whose foreign keys and table-level CHECKs carry the names
-// the plan writes ([schemaprep.AssignDefaultConstraintNames]). A nil desired
-// lists none.
+// table, and each table-level constraint that carries a name. A foreign key or
+// a table-level CHECK desired leaves unnamed is listed under the name the plan
+// writes for it ([schemaprep.AssignDefaultConstraintNames]), so a desired
+// schema yields the same list whether or not its caller named them first. A
+// nil desired lists none.
+//
+// A comparison asks the server about these names before it names the
+// constraints, and checks the answer against the named declaration. Read
+// without the naming here, the first list leaves out fk_orders_doc_id, the
+// name of a foreign key declared as foreign="documents(id)", and the check
+// refuses the server's answer for a name nobody asked it about.
 func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted {
 	if desired == nil {
 		return nil
 	}
+	desired = schemaprep.AssignDefaultConstraintNames(desired, dialect)
 	var hosted []Hosted
 	for _, table := range desired.Tables {
 		hosted = append(hosted, TableConstraints(table.QualifiedName(), table, generatedschema.FieldsForTable(desired, table), nil, dialect)...)
@@ -107,7 +115,9 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 // unnamed column CHECK ([schemaprep.DefaultCheckName]), and each is listed
 // under it. Measured on SQL Server 2025, CREATE VIEW t1_pkey beside a table t1
 // whose primary key nobody named fails with error 2714. On another server the
-// server names such a constraint, and it is left out.
+// server names such a constraint, and it is left out, as is a key whose name
+// the server chose ([schemamodel.Table.PrimaryKeyServerNamed]), which the
+// render writes with none.
 func TableConstraints(host string, table schemamodel.Table, fields []schemamodel.Field, constraints []schemamodel.Constraint, dialect string) []Hosted {
 	described, _ := platform.Lookup(dialect)
 	writesNames := described.ConstraintNaming == descriptor.ConstraintNamingServerHash
@@ -118,7 +128,7 @@ func TableConstraints(host string, table schemamodel.Table, fields []schemamodel
 		}
 	}
 	key := table.PrimaryKeyName
-	if key == "" && writesNames && unnamedPrimaryKey(table, fields, constraints) {
+	if key == "" && writesNames && !table.PrimaryKeyServerNamed && unnamedPrimaryKey(table, fields, constraints) {
 		leaf := table.Name
 		if ref, ok := tableref.Parse(table.Name); ok {
 			leaf = ref.Name

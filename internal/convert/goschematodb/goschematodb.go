@@ -624,6 +624,8 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 			Comment:        table.PrimaryKeyComment,
 
 			WithoutOverlaps: table.PrimaryKeyWithoutOverlaps,
+			// A key a description read under a name the server chose.
+			GeneratedName: table.PrimaryKeyServerNamed,
 		})
 	}
 	for _, constraint := range constraints {
@@ -631,6 +633,7 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 		dbConstraint := catalog.Constraint{
 			Facets:         constraint.Facets,
 			Name:           constraint.Name,
+			GeneratedName:  constraint.ServerNamed,
 			TableName:      tableName,
 			Schema:         schema,
 			Type:           constraint.Type,

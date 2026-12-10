@@ -343,6 +343,7 @@ func runAtlasMigrateDownFormat(
 			SkipChecks:          opts.skipChecks,
 			ValueRounding:       valuerounding.MigrationPolicy(cmd.Context(), false),
 			Trust:               dbcli.ShadowReplayTrust(cmd.Context()),
+			MigrationsEngine:    opts.migrationsEngine,
 		})
 		if err != nil {
 			return err

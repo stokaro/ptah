@@ -323,6 +323,39 @@ func PrimaryKeysUnderColumnChanges(diff *difftypes.SchemaDiff, dialect string) R
 	return released
 }
 
+// PrimaryKeysUnderColumnDrops answers the removed primary keys of diff that list a
+// column their table drops. A planner that drops columns before it removes constraints
+// drops these keys ahead of the column changes. Measured on Oracle Free 23.26,
+// `DROP COLUMN created` answers ORA-12991 while the key lists created beside another
+// column. Where the column is the key's only column, the server drops the key with it,
+// and the `DROP CONSTRAINT` that follows answers ORA-02443. A primary key the plan adds
+// back is one of these too: its drop only moves ahead of the column changes.
+func PrimaryKeysUnderColumnDrops(diff *difftypes.SchemaDiff, dialect string) Releases {
+	if diff == nil {
+		return Releases{}
+	}
+	semantics := diff.EffectiveIdentifierSemantics(dialect)
+	dropped := make(map[string][]string)
+	for _, table := range diff.TablesModified {
+		key := semantics.QualifiedTableIdentityKey(table.TableName)
+		for _, field := range table.ColumnsRemoved {
+			dropped[key] = append(dropped[key], semantics.ColumnIdentityKey(field.Name))
+		}
+	}
+	var released Releases
+	for _, info := range diff.ConstraintsRemoved {
+		columns := dropped[semantics.QualifiedTableIdentityKey(info.TableName)]
+		if !strings.EqualFold(info.Type, "PRIMARY KEY") || !slices.ContainsFunc(info.Columns, func(listed string) bool {
+			return slices.Contains(columns, semantics.ColumnIdentityKey(listed))
+		}) {
+			continue
+		}
+		info.Identity = constraintscope.Identity(semantics, info.TableName, info.Name)
+		released.Constraints = append(released.Constraints, info)
+	}
+	return released
+}
+
 // relaxesAColumnOf reports whether one of columns allows NULL again and is a
 // column the removed key lists. A column that also gives up AUTO_INCREMENT stays
 // behind its own change, as in [columnChangesRequireNoPrimaryKey].

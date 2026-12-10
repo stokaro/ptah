@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/goannotationcleanup"
 	"ptah.run/internal/goannotationsource"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/schemaload"
 )
 
 var (
@@ -240,7 +241,7 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 	if err != nil {
 		return renderedExport{}, fmt.Errorf("parse Go annotations: %w", err)
 	}
-	if !databaseHasSchemaObjects(db) {
+	if !schemaload.DeclaresObjects(db) {
 		return renderedExport{}, ErrNoAnnotations
 	}
 	bindSnapshotManagedDataSourceRoot(db.ManagedData, plan.snapshot.Root())
@@ -279,7 +280,7 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 	if plan.options.Cleanup && len(diagnostics) > 0 {
 		return renderedExport{}, lossyCleanupError(diagnostics)
 	}
-	if !databaseHasSchemaObjects(exportedDB) {
+	if !schemaload.DeclaresObjects(exportedDB) {
 		return renderedExport{}, ErrNoExportableSchema
 	}
 	if plan.options.Cleanup {
@@ -292,29 +293,6 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 		hcl:         canonicalHCL,
 		diagnostics: diagnostics,
 	}, nil
-}
-
-func databaseHasSchemaObjects(db *schemamodel.Database) bool {
-	objectCount := len(db.Schemas) +
-		len(db.Tables) +
-		len(db.Fields) +
-		len(db.Indexes) +
-		len(db.Constraints) +
-		len(db.Enums) +
-		len(db.EmbeddedFields) +
-		len(db.Functions) +
-		len(db.Sequences) +
-		len(db.Views) +
-		len(db.MaterializedViews) +
-		len(db.Triggers) +
-		len(db.RLSPolicies) +
-		len(db.RLSEnabledTables) +
-		len(db.Roles) +
-		len(db.Grants) +
-		len(db.RevokedGrants) +
-		len(db.ManagedData) +
-		db.FeatureObjects.Len()
-	return objectCount > 0
 }
 
 func bindSnapshotManagedDataSourceRoot(values []schemamodel.ManagedData, root string) {

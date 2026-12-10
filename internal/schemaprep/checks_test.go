@@ -9,6 +9,10 @@ import (
 	"ptah.run/internal/schemaprep"
 )
 
+// TestTableCheckConstraints names each entry of a table's checks list past the
+// names the table declares and leaves out an entry an explicit CHECK spells.
+// An entry names no CHECK, so each name is marked derived: taken as written,
+// it renames a CHECK the server named to it.
 func TestTableCheckConstraints(t *testing.T) {
 	c := qt.New(t)
 	t.Parallel()
