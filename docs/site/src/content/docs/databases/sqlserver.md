@@ -931,6 +931,12 @@ migration's transaction takes back every statement before it, so the
 constraint stays as it was. Every later plan writes the same statement until
 the rows agree with the constraint.
 
+A generated rollback restores the state the migration started from. It
+disables again a constraint the migration enabled, and it enables, checking
+every row, a constraint the migration disabled, which fails with error 547 on a
+row the table took in between. A constraint the migration created disabled,
+alone or with its table, is dropped by the rollback without being checked.
+
 A constraint that is enabled and not trusted has no spelling: `WITH NOCHECK
 ADD` is refused with `unsupported ALTER operation`. `schema inspect` writes it
 as an enforced one, so a diff from the database to its own description plans
