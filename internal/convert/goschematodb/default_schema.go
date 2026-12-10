@@ -14,9 +14,10 @@ const publicRole = "PUBLIC"
 
 // WithDefaultSchemaBaseline returns current, the catalog [ToDBSchema] made of
 // db, with what the server of dialect gives the default schema of every
-// database and db leaves to it: USAGE for PUBLIC, as one [catalog.Grant]
-// marked Implicit, and the schema's comment. current is not changed, and a
-// dialect whose descriptor states neither returns it as it is.
+// database and db leaves to it: USAGE for PUBLIC, and CREATE where the server
+// gives that too, each as one [catalog.Grant] marked Implicit, and the
+// schema's comment. current is not changed, and a dialect whose descriptor
+// states none of them returns it as it is.
 //
 // A comparison whose current side is a document reads that document as the
 // database a server builds from it, and the database holds its default schema
@@ -32,11 +33,16 @@ const publicRole = "PUBLIC"
 // what is declared. Counted as declared, the default schema's privilege would
 // stay in the inspected output of every document.
 //
-// The privilege is left out when db grants or revokes USAGE or ALL on the
-// schema to PUBLIC itself: a grant is described by [ToDBSchema], and a revoke
-// says the privilege is absent. The comment is added only to a schema db
-// declares without one. A document that clears the comment holds no comment
-// the model can tell from one it left out, so it compares as the server's.
+// CockroachDB creates schema public with CREATE and USAGE for PUBLIC, and a
+// read reports both. Without CREATE in the baseline, a diff from a schema file
+// to a CockroachDB database plans `GRANT CREATE ON SCHEMA "public" TO PUBLIC`
+// for a privilege both hold (stokaro/ptah#7356).
+//
+// A privilege is left out when db grants or revokes it, or ALL, on the schema
+// to PUBLIC itself: a grant is described by [ToDBSchema], and a revoke says
+// the privilege is absent. The comment is added only to a schema db declares
+// without one. A document that clears the comment holds no comment the model
+// can tell from one it left out, so it compares as the server's.
 //
 // PostgreSQL 14 and earlier give PUBLIC CREATE on public as well. A dialect
 // names no release, so against such a server a diff from a file still plans
@@ -56,28 +62,36 @@ func WithDefaultSchemaBaseline(current *catalog.Database, db *schemamodel.Databa
 			}
 		}
 	}
-	if conversion.DefaultSchemaUsage && !publicUsageDeclared(db, schema) {
-		out.Grants = append(slices.Clone(current.Grants), catalog.Grant{
-			Role:       publicRole,
-			Privilege:  "USAGE",
-			ObjectType: "SCHEMA",
-			ObjectName: schema,
-			Implicit:   true,
-		})
+	given := map[string]bool{"CREATE": conversion.DefaultSchemaCreate, "USAGE": conversion.DefaultSchemaUsage}
+	var baseline []catalog.Grant
+	for _, privilege := range []string{"CREATE", "USAGE"} {
+		if given[privilege] && !publicPrivilegeDeclared(db, schema, privilege) {
+			baseline = append(baseline, catalog.Grant{
+				Role:       publicRole,
+				Privilege:  privilege,
+				ObjectType: "SCHEMA",
+				ObjectName: schema,
+				Implicit:   true,
+			})
+		}
+	}
+	if len(baseline) > 0 {
+		out.Grants = append(slices.Clone(current.Grants), baseline...)
 	}
 	return &out
 }
 
-// publicUsageDeclared reports whether db grants or revokes PUBLIC's USAGE on
-// schema itself, either of which replaces the privilege the server gives it.
-func publicUsageDeclared(db *schemamodel.Database, schema string) bool {
+// publicPrivilegeDeclared reports whether db grants or revokes PUBLIC's
+// privilege on schema itself, either of which replaces the privilege the
+// server gives it.
+func publicPrivilegeDeclared(db *schemamodel.Database, schema, privilege string) bool {
 	if db == nil {
 		return false
 	}
 	matches := func(grant schemamodel.Grant) bool {
 		grant.Canonicalize()
 		return strings.EqualFold(grant.Role, publicRole) && grant.OnSchema == schema &&
-			(slices.Contains(grant.Privileges, "USAGE") || slices.Contains(grant.Privileges, "ALL"))
+			(slices.Contains(grant.Privileges, privilege) || slices.Contains(grant.Privileges, "ALL"))
 	}
 	return slices.ContainsFunc(db.RevokedGrants, matches) || slices.ContainsFunc(db.Grants, matches)
 }

@@ -63,6 +63,9 @@ type Conversion struct {
 	// DefaultSchemaUsage reports that the server creates every database's
 	// default schema with USAGE for PUBLIC, which a read reports.
 	DefaultSchemaUsage bool `json:"default_schema_usage,omitempty"`
+	// DefaultSchemaCreate reports that the server creates every database's
+	// default schema with CREATE for PUBLIC as well, which a read reports.
+	DefaultSchemaCreate bool `json:"default_schema_create,omitempty"`
 	// DefaultSchemaComment is the comment the server creates every
 	// database's default schema with, which a read reports. Empty means none.
 	DefaultSchemaComment string `json:"default_schema_comment,omitempty"`

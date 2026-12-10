@@ -514,6 +514,21 @@ statement written from a read names the relations of the database it runs on.
 A qualifier that names another database stays. PostgreSQL and YugabyteDB store
 a body as it is written.
 
+A comparison asks the server how it stores a declared body only on a
+connection to the side the plan changes. `schema diff --from <database> --to
+schema.sql` and `schema apply` ask the database and need no dev database.
+`schema diff --from schema.sql --to <database>` has no database on the
+`--from` side, so without `--dev-url` it compares the file's body as written
+with the read's rewrite, and plans `CREATE OR REPLACE FUNCTION` for a routine
+both hold. With `--dev-url` the file is replayed on the dev database, both
+bodies are the server's, and the diff reports the schemas synced.
+
+A schema file is read as the database CockroachDB builds from it. Every
+CockroachDB database holds schema `public` with `CREATE` and `USAGE` for
+`PUBLIC`, so a file that leaves both to the server compares equal to a
+database that holds them, and a diff from the file plans no `GRANT` for them.
+Measured on v25.4 and v26.4.2.
+
 ## YugabyteDB's own extensions
 
 Every YugabyteDB database starts with extensions the server installs into

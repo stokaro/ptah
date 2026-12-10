@@ -33,12 +33,15 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		EmptyPolicyRolesArePublic: true,
 		AutoIncrementIdentity:     true,
 	}
-	// PostgreSQL states the schema every database is created with, measured
-	// on 18.6. The other members of the family were not measured, and state
-	// nothing.
+	// PostgreSQL and CockroachDB state the schema every database is created
+	// with, measured on PostgreSQL 18.6 and on CockroachDB v25.4 and v26.4.2,
+	// which gives PUBLIC CREATE as well and no comment.
 	postgres := postgresFamily
 	postgres.DefaultSchemaUsage = true
 	postgres.DefaultSchemaComment = "standard public schema"
+	cockroach := postgresFamily
+	cockroach.DefaultSchemaUsage = true
+	cockroach.DefaultSchemaCreate = true
 	mysqlFamily := descriptor.Conversion{
 		PropertyShortcuts:    true,
 		SerialForeignKeyType: "INT",
@@ -47,7 +50,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	}
 	want := map[string]descriptor.Conversion{
 		platform.Postgres:    postgres,
-		platform.CockroachDB: postgresFamily,
+		platform.CockroachDB: cockroach,
 		platform.YugabyteDB:  postgresFamily,
 		platform.MySQL:       mysqlFamily,
 		platform.MariaDB:     mysqlFamily,

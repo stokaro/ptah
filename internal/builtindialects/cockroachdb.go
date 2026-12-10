@@ -253,7 +253,9 @@ func cockroachDB() descriptor.Dialect {
 		// the one spelling that keeps the declared type. `GRANT SELECT ON s1`
 		// and `GRANT SELECT ON TABLE s1` grant on a sequence s1, which the read
 		// reports as a sequence grant, measured on v26.4.1 with SHOW GRANTS ON
-		// SEQUENCE.
+		// SEQUENCE. Every database holds schema public with CREATE and USAGE
+		// for PUBLIC and no comment, measured on v25.4 and v26.4.2 with SHOW
+		// GRANTS ON SCHEMA public.
 		Conversion: descriptor.Conversion{
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
@@ -262,6 +264,8 @@ func cockroachDB() descriptor.Dialect {
 			RowLevelSecurity:          true,
 			EmptyPolicyRolesArePublic: true,
 			AutoIncrementIdentity:     true,
+			DefaultSchemaUsage:        true,
+			DefaultSchemaCreate:       true,
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach
