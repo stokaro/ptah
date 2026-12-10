@@ -4,8 +4,15 @@ import (
 	"os"
 	"testing"
 
+	"ptah.run/core/platform"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
+
+// FuzzLexer lexes each input with the default options and with ClickHouse's,
+// whose descriptor turns on the most scanner rules, and requires that both
+// reach the end of the input. A scanner that stops advancing on a rune it
+// started a token on hangs in NextToken, and the fuzz run reports the input.
 
 func FuzzLexer(f *testing.F) {
 	for _, path := range []string{
@@ -23,18 +30,24 @@ func FuzzLexer(f *testing.F) {
 		"CREATE TABLE таблица (ключ INT);",
 		"$тег$héllo$тег$",
 		"SELECT 'héllo 🚀';",
+		// unicode.IsDigit starts a number on a digit outside ASCII.
+		"CREATE TABLE t (a UInt8 DEFAULT ٣) ENGINE = Memory",
+		"SELECT １, ٣e٣, 0x٣, 1_٣, 1.٣",
 	} {
 		f.Add(seed)
 	}
 
+	options := []lexer.Options{{}, dialectlexer.Options(platform.ClickHouse)}
 	f.Fuzz(func(t *testing.T, input string) {
-		l := lexer.NewLexer(input)
-		reached := false
-		for tokens := 0; tokens <= len(input)+1 && !reached; tokens++ {
-			reached = l.NextToken().Type == lexer.TokenEOF
-		}
-		if !reached {
-			t.Fatalf("lexer did not reach EOF after %d tokens", len(input)+1)
+		for _, opts := range options {
+			l := lexer.NewLexerWithOptions(input, opts)
+			reached := false
+			for tokens := 0; tokens <= len(input)+1 && !reached; tokens++ {
+				reached = l.NextToken().Type == lexer.TokenEOF
+			}
+			if !reached {
+				t.Fatalf("lexer did not reach EOF after %d tokens", len(input)+1)
+			}
 		}
 	})
 }

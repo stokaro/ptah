@@ -68,7 +68,7 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 		platform.ClickHouse: {
 			LineComments: []string{"#", "//"}, BackslashEscapes: true, IdentifierBackslashEscapes: true,
 			HeredocDollarTags: true, NestedComments: true, LineCommentsEndAtLineFeed: true, UnicodeQuotes: true,
-			ControlAndHexEscapes: true, ExtendedNumbers: true,
+			ControlAndHexEscapes: true,
 		},
 		platform.SQLite:    {BracketIdentifiers: true},
 		platform.SQLServer: {BracketIdentifiers: true, HashNames: true, NestedComments: true},
