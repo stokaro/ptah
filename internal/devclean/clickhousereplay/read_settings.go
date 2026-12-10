@@ -46,6 +46,24 @@ var sqlTextSettings = map[string]bool{
 // the guard's reads are of the catalog.
 var sessionReadSettings = map[string]bool{"limit": true, "offset": true}
 
+// formatOverrideSettings are the settings of 26.11 that replace the format a
+// statement names; 24.10 has none of them (code 115). Measured on 26.11,
+// `INSERT INTO s SETTINGS input_format = 'Values' FORMAT CSV (concat('ev-',
+// toString(1+1)))` stores ev-2, and so do SETTINGS format = 'Values' before
+// FORMAT TSV and a session SET input_format = 'Values' before such an INSERT:
+// the server evaluates the rows as Values expressions, and a url call there
+// dials. The guard reads the rows of a CSV or TSV INSERT as data and leaves
+// them out ([sqlTokens]). output_format replaces the format of every result.
+// A SET of one is refused on every run, and the same setting in a statement's
+// SETTINGS on a run that does not trust its SQL.
+//
+// The input_format_values_* settings are left alone. They narrow what Values
+// evaluates: with input_format_values_interpret_expressions and
+// input_format_values_deduce_templates_of_expressions both 0, both lines refuse
+// an expression in a row (code 344), and the guard reads every Values row as
+// evaluated whatever they say.
+var formatOverrideSettings = map[string]bool{"format": true, "input_format": true, "output_format": true}
+
 // refusedSetting is a setting assignment [readSettingAssignment] refuses.
 type refusedSetting struct {
 	// name is the setting's name, lower case.
@@ -62,20 +80,28 @@ const (
 	sessionReadReason = "it changes what every later read of the session returns, the guard's own reads included"
 	mapValueReason    = "its value is a map, which the guard does not read: the map-valued query setting " +
 		"both lines have, additional_table_filters, maps a table to a filter in SQL"
+	formatOverrideReason = "it replaces the format the statement names, so the server reads the statement's rows " +
+		"in a format the guard did not read them with: with input_format = 'Values', the rows of FORMAT CSV " +
+		"are SQL expressions the server evaluates"
+	pageReason = "every later query of the session pages its result: without limit the server refuses each one " +
+		"(code 36 on 26.11), and with limit each read skips (page - 1) * limit rows, the guard's own reads included"
 )
 
 // readSettingAssignment reads the assignments of a SET and of every SETTINGS
 // clause in tokens and returns the first one the guard refuses:
 //
 //   - a value that is a map, {...}, in a SET or in SETTINGS, on every run;
-//   - a [sqlTextSettings] setting, in a SET on every run and in SETTINGS on a
-//     run that does not trust its SQL;
-//   - in a SET, a [sessionReadSettings] setting or an overflow mode other than
-//     throw, on every run.
+//   - a [sqlTextSettings] or [formatOverrideSettings] setting, in a SET on
+//     every run and in SETTINGS on a run that does not trust its SQL;
+//   - in a SET, page, a [sessionReadSettings] setting or an overflow mode
+//     other than throw, on every run.
 //
 // A name is read as the server reads it, quoted or not, and compared in any
-// letter case.
+// letter case. Only the statement's SQL is read: the rows of an INSERT whose
+// rows follow its header are data, so a CSV row that holds the word SETTINGS
+// is not a settings clause ([sqlTokens]).
 func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
+	tokens = sqlTokens(tokens)
 	session := keywordAt(tokens, 0, "SET")
 	var lists []int
 	if session {
@@ -96,6 +122,10 @@ func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 				return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
 			case sqlTextSettings[name]:
 				return refusedSetting{name: name, reason: sqlTextReason, everyRun: inSet}, true
+			case formatOverrideSettings[name]:
+				return refusedSetting{name: name, reason: formatOverrideReason, everyRun: inSet}, true
+			case inSet && name == "page":
+				return refusedSetting{name: name, reason: pageReason, everyRun: true}, true
 			case inSet && (sessionReadSettings[name] || overflowModeOtherThanThrow(tokens, assignment, name)):
 				return refusedSetting{name: name, reason: sessionReadReason, everyRun: true}, true
 			}

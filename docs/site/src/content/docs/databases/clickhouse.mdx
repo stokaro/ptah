@@ -619,18 +619,29 @@ that calls `url` dials, in a statement's `SETTINGS` and after a `SET`, and
 `SET additional_result_filter = '0'` leaves every later read of the session
 empty, the replay's own reads included.
 
+On 26.11, `format`, `input_format` and `output_format` replace the format a
+statement names. With `input_format = 'Values'`, the rows of
+`INSERT ... FORMAT CSV` are read as `Values`, whose expressions the server
+evaluates, so a `url` call in a row dials, in the statement's `SETTINGS` and
+after a `SET`. 24.10 has none of the three. The `input_format_values_*`
+settings replay: they only narrow what `Values` evaluates, and the replay
+reads every `Values` row as evaluated.
+
 The refusals differ in the runs they hold on:
 
-- a `SET` of one of them on every run, `PTAH_TRUST_REPLAY_SQL=1` included, and
-  the same setting in a statement's `SETTINGS` on a run that does not trust
-  its SQL;
-- on every run, a `SET` of `limit`, `offset` or an overflow mode other than
-  `'throw'`, which cut what every later read returns;
+- a `SET` of a setting that holds SQL text or replaces the format on every run,
+  `PTAH_TRUST_REPLAY_SQL=1` included, and the same setting in a statement's
+  `SETTINGS` on a run that does not trust its SQL;
+- on every run, a `SET` of `limit`, `offset`, `page` or an overflow mode other
+  than `'throw'`, which cut or page what every later read returns; on 26.11,
+  `SET page = 2` without a limit makes every later query fail (code 36);
 - on every run, a setting whose value is a map, `{...}`, wherever it stands.
 
-A limit in one statement's `SETTINGS` replays, and so does `final`, which
-changes only what a read of a `ReplacingMergeTree` or `CollapsingMergeTree`
-table returns.
+The replay reads settings in the statement's SQL only: the rows of an
+`INSERT ... FORMAT CSV` are data, even where a row holds the word `SETTINGS`.
+A limit or a page in one statement's `SETTINGS` replays, and so does `final`,
+which changes only what a read of a `ReplacingMergeTree` or
+`CollapsingMergeTree` table returns.
 
 ```text
 clickhouse migration replay rejects additional_result_filter setting because the server reads its value as SQL, or as the name of a table or a database, and the guard does not read what that text does; leave the setting out of the migration

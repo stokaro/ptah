@@ -8,10 +8,11 @@ import (
 	"ptah.run/internal/devclean/replay"
 )
 
-// A setting whose value is SQL text, or a table or a database, is refused in
-// a SET on every run and in a statement's SETTINGS on a run that does not
-// trust its SQL. A SET of a setting that cuts what later reads return, and a
-// map value anywhere, are refused on every run.
+// A setting whose value is SQL text, or a table or a database, and a setting
+// that replaces the format a statement names, are refused in a SET on every
+// run and in a statement's SETTINGS on a run that does not trust its SQL. A
+// SET of a setting that cuts or pages what later reads return, and a map
+// value anywhere, are refused on every run.
 func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -89,6 +90,50 @@ func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
 			statement: "SET read_overflow_mode_leaf = 'break'",
 			wantErr:   `clickhouse migration replay rejects read_overflow_mode_leaf setting because it changes what every later read .*`,
 		},
+		{
+			name: "an input format that makes CSV rows Values, in an INSERT's SETTINGS",
+			statement: "INSERT INTO ptah_dev.s SETTINGS input_format = 'Values' FORMAT CSV " +
+				"((SELECT toString(count()) FROM url('http://127.0.0.1:9/f.csv', CSV, 'a String')))",
+			wantErr: `clickhouse migration replay rejects input_format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name: "a format that makes TSV rows Values, in an INSERT's SETTINGS",
+			statement: "INSERT INTO ptah_dev.s SETTINGS format = 'Values' FORMAT TSV " +
+				"((SELECT toString(count()) FROM url('http://127.0.0.1:9/f.csv', CSV, 'a String')))",
+			wantErr: `clickhouse migration replay rejects format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name:      "a session input format",
+			statement: "SET input_format = 'Values'",
+			wantErr:   `clickhouse migration replay rejects input_format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name:      "a session input format on a trusted run",
+			statement: "SET input_format = 'Values'",
+			trusted:   true,
+			wantErr:   `clickhouse migration replay rejects input_format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name:      "a session format, quoted, after another setting",
+			statement: "SET max_threads = 1, `Format` = 'Values'",
+			wantErr:   `clickhouse migration replay rejects format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name:      "a session output format",
+			statement: "SET output_format = 'JSON'",
+			wantErr:   `clickhouse migration replay rejects output_format setting because it replaces the format the statement names.*`,
+		},
+		{
+			name:      "a session page",
+			statement: "SET page = 2",
+			wantErr:   `clickhouse migration replay rejects page setting because every later query of the session pages its result.*`,
+		},
+		{
+			name:      "a session page on a trusted run",
+			statement: "SET page = 2",
+			trusted:   true,
+			wantErr:   `clickhouse migration replay rejects page setting because every later query of the session pages its result.*`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -102,9 +147,11 @@ func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
 	}
 }
 
-// A setting that changes nothing the guard reads replays: a limit in one
-// statement's SETTINGS, an overflow mode that throws, a table setting, and on
-// a run that trusts its SQL, a filter in one statement's SETTINGS.
+// A setting that changes nothing the guard reads replays: a limit or a page in
+// one statement's SETTINGS, an overflow mode that throws, a table setting, the
+// Values settings that narrow evaluation, the rows of a data-format INSERT,
+// and on a run that trusts its SQL, a filter or a format in one statement's
+// SETTINGS.
 func TestGuardValidate_HappyPathReadSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -119,6 +166,32 @@ func TestGuardValidate_HappyPathReadSetting(t *testing.T) {
 			name:      "a result filter in one statement's SETTINGS on a trusted run",
 			statement: "INSERT INTO ptah_dev.t SELECT s FROM ptah_dev.a SETTINGS additional_result_filter = 's > 0'",
 			trusted:   true,
+		},
+		{
+			name:      "an input format in one statement's SETTINGS on a trusted run",
+			statement: "INSERT INTO ptah_dev.s SETTINGS input_format = 'Values' FORMAT CSV (concat('ev-', toString(1+1)))",
+			trusted:   true,
+		},
+		{
+			name:      "a page in one statement's SETTINGS",
+			statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS limit = 3, page = 2",
+		},
+		{
+			// The rows of a CSV INSERT are data: a row that holds the word SETTINGS
+			// is a string, not a settings clause.
+			name:      "a CSV row that reads like a settings clause",
+			statement: "INSERT INTO ptah_dev.s FORMAT CSV SETTINGS filter = 'x'",
+		},
+		{
+			name:      "a TSV row that reads like a settings clause",
+			statement: "INSERT INTO ptah_dev.s FORMAT TSV SETTINGS additional_result_filter = '0'",
+		},
+		{
+			// These narrow what Values evaluates; the guard reads every Values row
+			// as evaluated whatever they say.
+			name: "Values settings that narrow evaluation",
+			statement: "INSERT INTO ptah_dev.s SETTINGS input_format_values_interpret_expressions = 0, " +
+				"input_format_values_deduce_templates_of_expressions = 0 VALUES ('a')",
 		},
 	}
 	for _, test := range tests {

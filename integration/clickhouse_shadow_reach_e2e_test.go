@@ -293,6 +293,66 @@ func TestCheckpointShadowRefusesASessionReadSettingE2E(t *testing.T) {
 	}
 }
 
+// On 26.11 the settings input_format and format replace the format an INSERT
+// names, so the rows of FORMAT CSV or FORMAT TSV are read as Values, whose
+// expressions the server evaluates: a url call in a row dials, and a control
+// row (concat('ev-', toString(1+1))) is stored as ev-2. The replay refuses the
+// setting in the INSERT's SETTINGS and in a session SET before the shadow runs
+// either, and the shadow and the victim are as they were. 24.10 has neither
+// setting (code 115), so the rows run on 26.11 only.
+func TestCheckpointShadowRefusesAFormatOverrideE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		history []string
+		wantErr string
+	}{
+		{
+			name: "an input format in an INSERT's SETTINGS",
+			history: []string{"INSERT INTO local_t SETTINGS input_format = 'Values' FORMAT CSV " +
+				"((SELECT toString(count()) FROM url('http://127.0.0.1:9/f.csv', CSV, 'a String')))"},
+			wantErr: `(?s).*clickhouse migration replay rejects input_format setting because it replaces the format .*`,
+		},
+		{
+			name:    "a format in an INSERT's SETTINGS, with a control row",
+			history: []string{"INSERT INTO local_t SETTINGS format = 'Values' FORMAT TSV (concat('ev-', toString(1+1)))"},
+			wantErr: `(?s).*clickhouse migration replay rejects format setting because it replaces the format .*`,
+		},
+		{
+			name: "a session input format",
+			history: []string{
+				"SET input_format = 'Values'",
+				"INSERT INTO local_t FORMAT TSV ((SELECT toString(count()) FROM url('http://127.0.0.1:9/f.csv', CSV, 'a String')))",
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects input_format setting because it replaces the format .*`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history,
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // An object of another database on the server reaches what it reaches for
 // any reader: a URL table dials its address, and merge() reads the other
 // database's tables into the replay. The victim here holds the table prod and
