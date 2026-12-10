@@ -1208,6 +1208,19 @@ directory:
 only local file:// migration directories are supported
 ```
 
+**A backup is a root, as `url` is.** The repository name is appended to each
+backup: `backup = ["gs://acme-migrations-backup/registry"]` holds `app` at
+`gs://acme-migrations-backup/registry/app`. The Atlas documentation does not
+say whether its backup URL is a root or the location of one repository, and
+its examples end in a root-like segment (`atlas-backup`, `atlas-registry`), so
+Ptah reads `url` and `backup` the same way and one backup list can serve every
+repository of a project.
+
+**Ptah cannot read a bucket Atlas wrote.** Ptah stores an OCI layout under the
+root; Atlas writes its own layout, which Ptah does not read. When you move a
+project from Atlas, publish each directory again with `ptah migrations push`
+before you point the repo block at the bucket.
+
 ## SQL data source
 
 `data "sql"` executes one query against `url`. The query must return one
