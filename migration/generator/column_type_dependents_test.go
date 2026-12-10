@@ -1,0 +1,224 @@
+package generator_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/catalog"
+	"ptah.run/core/ast"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemamodel"
+	"ptah.run/engine/builtin"
+	"ptah.run/migration/generator"
+	"ptah.run/migration/schemadiff"
+)
+
+// widenedTable declares `t (id, n bigint)`, with the CHECKs given on table t.
+func widenedTable(checks ...schemamodel.Constraint) *schemamodel.Database {
+	for i := range checks {
+		checks[i].StructName, checks[i].Table, checks[i].Type = "T", "t", "CHECK"
+	}
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "n", Type: "bigint", Nullable: true},
+		},
+		Constraints: checks,
+	}
+}
+
+// columnChangeStatements names, in plan order, each statement of nodes that
+// changes a column or adds, drops or disables a constraint. An ADD that checks
+// no row the table holds is marked unchecked, and one without a name is `add
+// (unnamed)`.
+func columnChangeStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			switch op := operation.(type) {
+			case *ast.ModifyColumnOperation:
+				statements = append(statements, "alter "+op.Column.Name)
+			case *ast.AddConstraintOperation:
+				statement := "add " + op.Constraint.Name
+				if op.Constraint.Name == "" {
+					statement = "add (unnamed)"
+				}
+				if op.Disabled {
+					statement += " unchecked"
+				}
+				statements = append(statements, statement)
+			case *ast.DropConstraintOperation:
+				statements = append(statements, "drop "+op.ConstraintName)
+			case *ast.DisableConstraintOperation:
+				statements = append(statements, "disable "+op.ConstraintName)
+			}
+		}
+	}
+	return statements
+}
+
+// TestColumnTypeChangeUnderACheck_HappyPath changes the type of n from int to
+// bigint under a CHECK that reads it. On SQL Server the CHECK leaves ahead of
+// the ALTER COLUMN and comes back after it, in the state the database holds
+// it in, and the rollback does the same: the server answers the ALTER COLUMN
+// with Msg 5074 while a CHECK reads the column, enabled or disabled
+// (stokaro/ptah#7371). A disabled CHECK comes back unchecked and disabled. A
+// CHECK the change replaces leaves once and comes back with the new
+// condition; one it removes does not come back. A CHECK over another column
+// stays, and MySQL, which takes the change under a CHECK, plans the column
+// change alone.
+func TestColumnTypeChangeUnderACheck_HappyPath(t *testing.T) {
+	declared := schemamodel.Constraint{Name: "t_n_positive", CheckExpression: "n > 1"}
+	tests := []struct {
+		name     string
+		dialect  string
+		desired  *schemamodel.Database
+		held     catalog.Constraint
+		forward  []string
+		rollback []string
+	}{
+		{
+			name: "enabled", dialect: platform.SQLServer, desired: widenedTable(declared),
+			held:     catalog.Constraint{CheckClause: new("n > 1")},
+			forward:  []string{"drop t_n_positive", "alter n", "add t_n_positive"},
+			rollback: []string{"drop t_n_positive", "alter n", "add t_n_positive"},
+		},
+		{
+			name: "disabled", dialect: platform.SQLServer,
+			desired:  widenedTable(schemamodel.Constraint{Name: "t_n_positive", CheckExpression: "n > 1", Disabled: true}),
+			held:     catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true},
+			forward:  []string{"drop t_n_positive", "alter n", "add t_n_positive unchecked", "disable t_n_positive"},
+			rollback: []string{"drop t_n_positive", "alter n", "add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "replaced", dialect: platform.SQLServer,
+			desired:  widenedTable(schemamodel.Constraint{Name: "t_n_positive", CheckExpression: "n >= 0"}),
+			held:     catalog.Constraint{CheckClause: new("([n]>(1))")},
+			forward:  []string{"drop t_n_positive", "alter n", "add t_n_positive"},
+			rollback: []string{"drop t_n_positive", "alter n", "add t_n_positive"},
+		},
+		{
+			name: "removed", dialect: platform.SQLServer, desired: widenedTable(),
+			held:     catalog.Constraint{CheckClause: new("([n]>(1))")},
+			forward:  []string{"drop t_n_positive", "alter n"},
+			rollback: []string{"alter n", "add t_n_positive"},
+		},
+		{
+			name: "control: a CHECK over another column", dialect: platform.SQLServer,
+			desired:  widenedTable(schemamodel.Constraint{Name: "t_n_positive", CheckExpression: "id > 1"}),
+			held:     catalog.Constraint{CheckClause: new("id > 1")},
+			forward:  []string{"alter n"},
+			rollback: []string{"alter n"},
+		},
+		{
+			name: "control: MySQL", dialect: platform.MySQL, desired: widenedTable(declared),
+			held:     catalog.Constraint{CheckClause: new("(`n` > 1)")},
+			forward:  []string{"alter n"},
+			rollback: []string{"alter n"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, test.dialect, test.desired, heldTable(test.held))
+
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
+// TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath changes a column under an
+// index to a longer length of the same type, which SQL Server takes with the
+// index in place (measured on SQL Server 2025), so the plan is the column
+// change alone.
+func TestColumnTypeChangeUnderAnIndexOrAKey_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "s", Type: "varchar(20)", Nullable: true},
+		},
+		Indexes: []schemamodel.Index{{StructName: "T", Name: "ix_s", Fields: []string{"s"}}},
+	}
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: "s", DataType: "varchar", CharacterMaxLength: new(10), IsNullable: "YES"},
+		}}},
+		Indexes: []catalog.Index{{Name: "ix_s", TableName: "t", Columns: []string{"s"}}},
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"alter s"})
+}
+
+// TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath refuses to change the
+// type of n from int to bigint on SQL Server while an index, a UNIQUE
+// constraint or a computed column depends on it: the server answers the ALTER
+// COLUMN with Msg 5074 and the plan does not take them out of the way, so the
+// refusal comes before any statement runs (stokaro/ptah#7371).
+func TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath(t *testing.T) {
+	tests := []struct {
+		name        string
+		indexes     []catalog.Index
+		constraints []catalog.Constraint
+		computed    string
+		want        string
+	}{
+		{
+			name:     "index",
+			indexes:  []catalog.Index{{Name: "ix_n", TableName: "t", Columns: []string{"n"}}},
+			computed: "([id]+(1))",
+			want:     `.*column "n" of table "t" cannot change while index "ix_n" depends on it: SQL Server refuses the ALTER COLUMN with error 5074; drop the index in a change of its own first`,
+		},
+		{
+			name:        "UNIQUE constraint",
+			constraints: []catalog.Constraint{{Name: "uq_n", TableName: "t", Type: "UNIQUE", ColumnNames: []string{"n"}}},
+			indexes:     []catalog.Index{{Name: "uq_n", TableName: "t", Columns: []string{"n"}, IsUnique: true}},
+			computed:    "([id]+(1))",
+			want:        `.*column "n" of table "t" cannot change while unique constraint "uq_n" depends on it.*`,
+		},
+		{
+			name:     "computed column",
+			computed: "([n]+(1))",
+			want:     `.*column "n" of table "t" cannot change while computed column "n1" depends on it.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			current := heldTable()
+			current.Indexes, current.Constraints = test.indexes, test.constraints
+			current.Tables[0].Columns = append(current.Tables[0].Columns,
+				catalog.Column{Name: "n1", DataType: "int", IsNullable: "YES", GeneratedExpression: new(test.computed)})
+			desired := widenedTable()
+			desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "T", Name: "n1", Type: "int", Nullable: true})
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
+}

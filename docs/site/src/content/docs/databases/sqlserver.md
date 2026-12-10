@@ -1101,6 +1101,26 @@ the `ALTER COLUMN`. It does this for a longer length of the same type too,
 which the server would accept with the default in place. A nullability change
 leaves the default where it is.
 
+A `CHECK` that reads the column blocks the same change, enabled or disabled,
+and so does a change of the column's collation: the server answers the
+`ALTER COLUMN` with error 5074. A plan that changes the type or the collation
+drops each such `CHECK` before the `ALTER COLUMN` and adds it back after, in
+the state the database holds it in. A disabled one is added back with
+`WITH NOCHECK ADD` and disabled again (see
+[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)),
+and one whose name the server chose gets a name from the server again. A
+generated rollback does the same. In a migration file the drop is a
+`DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
+
+An index, a primary key, a unique constraint or a computed column over the
+column blocks a change of its type or collation too, and the plan does not
+move them, so the plan is refused before any statement runs, with a message
+that names the object. Drop it in a change of its own first. A longer length,
+precision or scale of the same type passes with them in place, and is planned;
+a move to or from `(max)` does not. Statistics made with `CREATE STATISTICS`
+and schema-bound views block the change as well. Ptah does not read them, so
+the server refuses the `ALTER COLUMN` with error 5074.
+
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
 hold seven fractional-second digits where a column declares none, so `datetime2` and
 `datetime2(7)` are one type and `datetime2(3)` is another. A plan that lowers a
@@ -1770,7 +1790,8 @@ before it plans the cascade; an offline render cannot make that check.
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
   the server how it stores the declaration.
-- Column drift planning handles type, nullability, and default changes (see
+- Column drift planning handles type, nullability, and default changes, and
+  the `CHECK`s that read a column whose type changes (see
   [Column defaults](#column-defaults)). A change of a computed column's
   expression or kind, and unique and `CHECK` changes, need a manual
   migration; the plan refuses them by name.

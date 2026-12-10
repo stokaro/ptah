@@ -1,0 +1,170 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
+)
+
+// sqlServerCheckRows answers is_system_named, is_disabled, is_not_trusted
+// and the definition of every CHECK in the database at url, as `named
+// disabled untrusted definition` rows in definition order, leaving out the
+// name the server may have chosen.
+func sqlServerCheckRows(c *qt.C, url string) []string {
+	c.Helper()
+	rows, err := connectDevDialect(c, url).QueryContext(c.Context(), `
+		SELECT CONCAT(is_system_named, ' ', is_disabled, ' ', is_not_trusted, ' ', definition)
+		FROM sys.check_constraints ORDER BY definition`)
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	var states []string
+	for rows.Next() {
+		var state string
+		c.Assert(rows.Scan(&state), qt.IsNil)
+		states = append(states, state)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return states
+}
+
+// sqlServerColumnType answers the type of dbo.t.n in the database at url.
+func sqlServerColumnType(c *qt.C, url string) string {
+	c.Helper()
+	var name string
+	c.Assert(connectDevDialect(c, url).QueryRowContext(c.Context(),
+		"SELECT TYPE_NAME(user_type_id) FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n'").Scan(&name), qt.IsNil)
+	return name
+}
+
+// sqlServerTableOf creates a new database, runs setup in it, and answers its
+// URL.
+func sqlServerTableOf(c *qt.C, setup ...string) string {
+	c.Helper()
+	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
+		"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s",
+		replaceSQLServerDatabase)
+	conn := connectDevDialect(c, database)
+	for _, statement := range setup {
+		_, err := conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	return database
+}
+
+// TestSchemaApplyChangesASQLServerColumnUnderACheck_HappyPath applies a
+// schema file that widens n from int to bigint under a CHECK that reads it,
+// held enabled, held disabled over a row it refuses, or named by the server.
+// The plan drops the CHECK before the ALTER COLUMN and adds it back after, in
+// the state the database holds it in, and a second plan finds nothing to do.
+// One the server named comes back without a name, so the server names it
+// again.
+// Without the drop the server answers the ALTER COLUMN with error 5074, and a
+// disabled CHECK added back checked fails with error 547 on the row
+// (stokaro/ptah#7371).
+func TestSchemaApplyChangesASQLServerColumnUnderACheck_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    []string
+		document string
+		checks   []string
+	}{
+		{
+			name:     "enabled",
+			setup:    []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 1))"},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL, CONSTRAINT ck_n CHECK (n > 1));\n",
+			checks:   []string{"0 0 0 ([n]>(1))"},
+		},
+		{
+			name: "disabled over a row it refuses",
+			setup: []string{
+				"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 1))",
+				"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n",
+				"INSERT INTO dbo.t (id, n) VALUES (1, 0)",
+			},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL, CONSTRAINT ck_n CHECK (n > 1));\n" +
+				"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n;\n",
+			checks: []string{"0 1 1 ([n]>(1))"},
+		},
+		{
+			name:     "named by the server",
+			setup:    []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL CHECK (n > 1))"},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL CHECK (n > 1));\n",
+			checks:   []string{"1 0 0 ([n]>(1))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.setup...)
+			document := sqlServerSchemaFile(c, test.document)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, test.checks)
+			again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+		})
+	}
+}
+
+// TestMigrationsDownRestoresASQLServerColumnUnderACheck_HappyPath holds ck_n
+// disabled over a row it refuses, generates the migration that widens n from
+// int to bigint, applies it, and rolls it back. The rollback drops ck_n before
+// it narrows n back to int and adds it back disabled after, so the server
+// reads back int and ck_n disabled, as the change found them
+// (stokaro/ptah#7371).
+func TestMigrationsDownRestoresASQLServerColumnUnderACheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 1))",
+		"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n",
+		"INSERT INTO dbo.t (id, n) VALUES (1, 0)",
+	)
+	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL, CONSTRAINT ck_n CHECK (n > 1));\n"+
+		"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n;\n")
+	dir := c.TempDir()
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", dir)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	// The drop of ck_n ahead of the column change is a DROP CONSTRAINT, which
+	// the apply gate refuses without --allow-destructive.
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
+		"--allow-destructive")
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+
+	down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", dir, "--target", "0", "--confirm")
+
+	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+	c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"0 1 1 ([n]>(1))"})
+}
+
+// TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath
+// applies a schema file that widens n from int to bigint under an index.
+// SQL Server answers the ALTER COLUMN with error 5074 while the index stands,
+// so the plan is refused before any statement runs and n stays int
+// (stokaro/ptah#7371).
+func TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL)",
+		"CREATE INDEX ix_n ON dbo.t (n)",
+	)
+	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL);\nCREATE INDEX ix_n ON dbo.t (n);\n")
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(run.Stderr, qt.Contains, `cannot change while index "ix_n" depends on it`)
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+}

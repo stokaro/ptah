@@ -2065,6 +2065,9 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseConstraintDisables(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return err
 	}
+	if err := p.refuseColumnChangeDependents(diff); err != nil {
+		return err
+	}
 	// A nil diff is refused as invalid further on, where every planner refuses it.
 	if diff != nil {
 		if err := p.refuseUnreadRoutinePrivileges(diff); err != nil {
@@ -2287,6 +2290,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	p.releaseForeignKeysOverReplacements(diff, &fkPlan)
 	result = append(result, fkPlan.drops...)
 
+	// 4.05. On SQL Server, the CHECKs over a column whose type or collation
+	// changes leave ahead of the column changes and come back after them; see
+	// [Planner.planColumnChangeChecks].
+	checks := p.planColumnChangeChecks(diff)
+	result = append(result, checks.drops...)
+
 	// 4a. Drop a removed key that holds the name a column's own UNIQUE takes,
 	// before the column changes below add that key. Otherwise the server names
 	// the column's key `x_2`, and the next comparison plans the key again.
@@ -2316,6 +2325,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 
 	result = append(result, fkPlan.readds...)
+	result = append(result, checks.readds...)
 	windows := featurehost.Windows{Creation: len(result)}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the
@@ -2354,6 +2364,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// released the drop of a key step 4a took ahead of the column changes.
 	alreadyDropped := make(map[constraintHostKey]struct{}, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
+	maps.Copy(alreadyDropped, checks.dropped)
 	maps.Copy(alreadyDropped, keyrelease.DroppedWithColumns(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, keyrelease.UniquesTakenOver(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, released.ConstraintSet())
