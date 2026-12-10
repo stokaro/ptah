@@ -294,6 +294,8 @@ func reverseSchemaDiffWithPrior(
 		// A comment transition carries both of its states, as an object's
 		// does, so the reversal swaps them.
 		ConstraintCommentsChanged: reverseConstraintComments(diff.ConstraintCommentsChanged),
+		// A rollback validates what the change disabled and disables what it
+		// enabled; each function says which constraints it leaves out.
 		ConstraintsValidated: reverseConstraintDisables(diff),
 		ConstraintsDisabled:  reverseConstraintEnables(diff.ConstraintsValidated, caps),
 	}
