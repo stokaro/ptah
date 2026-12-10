@@ -707,7 +707,8 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			rs.name, rt.name, rc.name,
 			fk.delete_referential_action_desc,
 			fk.update_referential_action_desc,
-			fkc.constraint_column_id
+			fkc.constraint_column_id,
+			fk.is_disabled, fk.is_not_trusted
 		FROM sys.foreign_keys AS fk
 		JOIN sys.tables AS t ON t.object_id = fk.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -734,8 +735,10 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			refSchema, refTable, refColumn      string
 			deleteRule, updateRule              string
 			ordinal                             int
+			disabled, notTrusted                bool
 		)
-		if err := rows.Scan(&schemaName, &tableName, &name, &column, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &column, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule, &ordinal,
+			&disabled, &notTrusted); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -753,6 +756,8 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 				ForeignSchema: r.outputSchema(refSchema),
 				DeleteRule:    normalizeRule(deleteRule),
 				UpdateRule:    normalizeRule(updateRule),
+				Disabled:      disabled,
+				NotValid:      notTrusted,
 			}
 			byKey[key] = constraint
 			order = append(order, key)
@@ -777,9 +782,17 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 	return constraints, nil
 }
 
+// readChecks reads every CHECK constraint with its state. A constraint
+// `ALTER TABLE ... NOCHECK CONSTRAINT` disabled is is_disabled, and
+// [catalog.Constraint.Disabled]; one the server has not checked the table's
+// rows against, because it was disabled or added WITH NOCHECK, is
+// is_not_trusted, and [catalog.Constraint.NotValid]. readForeignKeys reads
+// the same two columns of sys.foreign_keys. Without them a disabled
+// constraint reads as one the server enforces, and a plan against a
+// declaration that holds it enforced changes nothing (stokaro/ptah#7352).
 func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, cc.name, cc.definition
+		SELECT s.name, t.name, cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted
 		FROM sys.check_constraints AS cc
 		JOIN sys.tables AS t ON t.object_id = cc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -796,7 +809,8 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	var constraints []catalog.Constraint
 	for rows.Next() {
 		var constraint catalog.Constraint
-		if err := rows.Scan(&constraint.Schema, &constraint.TableName, &constraint.Name, &constraint.CheckClause); err != nil {
+		if err := rows.Scan(&constraint.Schema, &constraint.TableName, &constraint.Name, &constraint.CheckClause,
+			&constraint.Disabled, &constraint.NotValid); err != nil {
 			return nil, err
 		}
 		constraint.Schema = r.outputSchema(constraint.Schema)

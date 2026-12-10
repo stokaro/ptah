@@ -1209,10 +1209,13 @@ type Constraint struct {
 	// too.
 	Deferrable bool `json:"deferrable,omitempty"`
 	// Disabled reports a constraint the server keeps and checks no row
-	// against, as Oracle's DISABLE does, read from ALL_CONSTRAINTS.STATUS.
-	// No declaration states a disabled constraint, so a disabled CHECK or
+	// against, as Oracle's DISABLE and SQL Server's NOCHECK CONSTRAINT do,
+	// read from ALL_CONSTRAINTS.STATUS on Oracle and from is_disabled of
+	// sys.check_constraints and sys.foreign_keys on SQL Server. No
+	// declaration states a disabled constraint, so a disabled CHECK or
 	// foreign key whose definition matches the declared one is planned
-	// enabled in place, where the target takes ENABLE VALIDATE CONSTRAINT.
+	// enabled in place: ENABLE VALIDATE CONSTRAINT on Oracle, WITH CHECK
+	// CHECK CONSTRAINT on SQL Server.
 	Disabled bool `json:"disabled,omitempty"`
 	// GeneratedName reports that the server chose the constraint's name
 	// because its declaration gave none, as Oracle names an unnamed CHECK
@@ -1245,10 +1248,11 @@ type Constraint struct {
 	Period bool `json:"period,omitempty"`
 	// NotValid reports a CHECK or foreign key the server has not validated
 	// against the rows the table held when it was added, as
-	// pg_get_constraintdef marks it with NOT VALID and Oracle's
-	// ALL_CONSTRAINTS.VALIDATED with NOT VALIDATED. A constraint declared NOT
-	// ENFORCED is not reported here, though PostgreSQL 18.6 records it with
-	// convalidated false, because VALIDATE CONSTRAINT refuses it.
+	// pg_get_constraintdef marks it with NOT VALID, Oracle's
+	// ALL_CONSTRAINTS.VALIDATED with NOT VALIDATED, and SQL Server's
+	// is_not_trusted with 1. A constraint declared NOT ENFORCED is not
+	// reported here, though PostgreSQL 18.6 records it with convalidated
+	// false, because VALIDATE CONSTRAINT refuses it.
 	NotValid    bool    `json:"not_valid,omitempty"`
 	CheckClause *string `json:"check_clause"` // For CHECK constraints
 	// ColumnLevelCheck identifies a MariaDB CHECK whose catalog LEVEL is

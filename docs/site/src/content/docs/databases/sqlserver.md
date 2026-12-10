@@ -886,6 +886,29 @@ accepts it. Ptah compares the names exactly and refuses only what holds under
 every collation, so a pair that differs in case reaches the server, which
 decides.
 
+## Checks and foreign keys the server does not check
+
+`ALTER TABLE ... NOCHECK CONSTRAINT` keeps a `CHECK` or a foreign key and
+stops checking rows against it, and a constraint enabled again without
+`WITH CHECK`, or added `WITH NOCHECK`, checks new rows and not the rows the
+table held. The server does not trust either: `sys.check_constraints` and
+`sys.foreign_keys` report `is_disabled` and `is_not_trusted`, and Ptah reads
+both. A schema file cannot disable a constraint or leave its rows unchecked:
+the SQL reader refuses `NOCHECK CONSTRAINT` and `WITH NOCHECK ADD` with
+`unsupported ALTER operation`. So a constraint whose definition is the one
+declared is enabled in place, and every row checked:
+
+```sql
+ALTER TABLE [dbo].[t] WITH CHECK CHECK CONSTRAINT [ck_n];
+```
+
+A row the constraint refuses fails the statement with error 547, and the
+migration's transaction takes back every statement before it, so the
+constraint stays as it was. Every later plan writes the same statement until
+the rows agree with the constraint. `schema inspect` writes such a constraint
+as an enforced one, because no format Ptah writes can say otherwise, so a diff
+from the database to its own description plans the same statement.
+
 ## A lower scale or precision
 
 `ALTER COLUMN` rounds each value to the new digits and succeeds: `999.95` under
