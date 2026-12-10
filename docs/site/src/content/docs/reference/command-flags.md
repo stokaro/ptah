@@ -1103,6 +1103,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--branch` | `string` | — | `PTAH_BRANCH` | — |
 | `--ca-file` | `string` | — | `PTAH_CA_FILE` | — |
 | `--commit` | `string` | — | `PTAH_COMMIT` | — |
@@ -1125,6 +1126,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
 | `--generated-version` | `bool` | `false` | `PTAH_GENERATED_VERSION` | — |

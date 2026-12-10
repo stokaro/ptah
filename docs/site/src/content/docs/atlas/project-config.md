@@ -1063,8 +1063,9 @@ env "prod" {
 }
 ```
 
-It resolves against `PTAH_ATLAS_REGISTRY` exactly as the data source does, and
-produces the same read-only directory, so `migrate status`, `migrate apply`,
+It resolves against `PTAH_ATLAS_REGISTRY` exactly as the data source does, or
+against the storage the env's `repo` block names, and produces the same
+read-only directory, so `migrate status`, `migrate apply`,
 `migrate validate` and `migrate lint` work against it while the writing verbs
 refuse and name the reference.
 
@@ -1080,6 +1081,83 @@ atlas:// references require an OCI backing registry in Ptah: set PTAH_ATLAS_REGI
 namespace holding them, for example PTAH_ATLAS_REGISTRY=ghcr.io/acme, or write the oci://
 reference itself
 ```
+
+### The repo block names the storage
+
+An env's `migration.repo` block says where its `atlas://` directory lives.
+`url` is the primary storage and `backup` lists the stores read when it is
+unavailable:
+
+```hcl
+env "prod" {
+  url = getenv("DATABASE_URL")
+
+  migration {
+    dir = "atlas://app?tag=prod"
+    repo {
+      name   = "app"
+      url    = "s3://acme-migrations/registry?region=eu-west-1"
+      backup = ["gs://acme-migrations-backup/registry"]
+    }
+  }
+}
+```
+
+The reference resolves beneath `url`: the block above reads
+`s3://acme-migrations/registry/app:prod?region=eu-west-1`, and its backup
+`gs://acme-migrations-backup/registry/app:prod`. A `--dir atlas://...` flag
+resolves against the selected env's block the same way.
+
+| Scheme | Root | Credentials |
+| --- | --- | --- |
+| `oci://` | `oci://registry.example.com/acme` | `ptah oci login`, `PTAH_OCI_USERNAME` and `PTAH_OCI_PASSWORD`, or Docker's credential configuration; `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` for a local registry |
+| `s3://` | `s3://bucket/path?region=...` | The AWS SDK's default chain: environment, shared configuration and SSO, then instance or task roles. `endpoint` and `use_path_style=true` reach an S3-compatible service |
+| `gs://` | `gs://bucket/path` | Application Default Credentials; `STORAGE_EMULATOR_HOST` reaches an emulator |
+| `azureblob://` | `azureblob://container/path?storage_account=...` | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
+
+A root carries no credentials: an `oci://` root with a user name or password,
+or a bucket URL with user information, is refused.
+
+**One storage, never two.** A `url` beside `PTAH_ATLAS_REGISTRY` is refused
+rather than ranked, because either order would read from a store the other
+setting did not name:
+
+```text
+atlas:// references resolve against one storage, and two are named: the atlas.hcl repo url
+s3://acme-migrations/registry and PTAH_ATLAS_REGISTRY=ghcr.io/acme; unset PTAH_ATLAS_REGISTRY
+or remove the repo url
+```
+
+A block with `backup` and no `url` adds backups to the namespace
+`PTAH_ATLAS_REGISTRY` names.
+
+**A backup serves a read only when the primary cannot answer.** A refused or
+reset connection, a timeout, or a server error moves the read to the next
+store. A store that answers "not found" or "access denied" ends the read, so a
+backup never serves a version the primary does not hold. Every layer is
+checked against its digest, whichever store served it.
+
+**An unsupported scheme is refused while the file is read**, with its line, so
+a pipeline does not fall through to another store:
+
+```text
+atlas.hcl env.migration.repo at atlas.hcl:5: the repository storage
+"ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry" uses the scheme "ecr", which Ptah
+does not support; the supported schemes are oci://, s3://, gs:// and azureblob://
+```
+
+A bucket holds the same OCI artifact a registry does, under
+`<path>/<repository>/blobs/sha256/<digest>` and
+`<path>/<repository>/tags/<tag>`, so an artifact copied between a bucket and a
+registry keeps its digest. A version tag is created with the provider's
+conditional write, and a second push of different content under it is refused.
+`ptah migrations push` publishes to a bucket; see
+[OCI registry artifacts](../../operate/oci-registry/#store-artifacts-in-object-storage).
+
+`name` is type-checked and reported as having no effect.
+`PTAH_ATLAS_STRICT_COMPAT=1` leaves `url` and `backup` unread, as the community
+binary does, and so refuses them as ignored names. `data "remote_dir"` and
+`env.schema.repo` resolve against `PTAH_ATLAS_REGISTRY` only.
 
 ## SQL data source
 

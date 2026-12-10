@@ -107,16 +107,16 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 217 capabilities below:
+Across the 218 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 199 |
+| Ptah supports it fully | 200 |
 | Ptah supports it with a stated limitation | 7 |
 | Ptah does not implement it | 0 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 11 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 60 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 61 |
 | Ptah has it and neither Atlas edition does | 29 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
 | An Atlas column is ❔ — not established by this page's evidence | 15 |
@@ -450,7 +450,7 @@ is genuinely absent and the difference column names the issue that owns it.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
-| `atlas://` vendor protocol | 🔷 | ❌ | ✅ | Ptah addresses any OCI registry with `oci://` and its own push and pull verbs. The vendor spelling resolves against the namespace `PTAH_ATLAS_REGISTRY` names, on desired-state flags and atlas.hcl. |
+| `atlas://` vendor protocol | 🔷 | ❌ | ✅ | Ptah addresses any OCI registry with `oci://` and its own push and pull verbs. The vendor spelling resolves beneath an env's repo url, or the namespace `PTAH_ATLAS_REGISTRY` names. |
 | `migrate push` and `schema push` | 🔷 | ❌ | ✅ | `ptah schema push` and `ptah migrations push` publish to any OCI registry. The Atlas verbs address the hosted registry an account owns; the compat stubs say so and exit 1. |
 | `schema plan --edit` and `--name-format` | ✅ | ❌ | ✅ | `--edit` preserves comments and re-derives dialect-aware severity; `--name-format` uses Atlas-shaped Base64 .FromHash/.ToHash values. |
 | `schema plan --format` and `--directive` | 🔷 | ❌ | ✅ | Both are implemented under Ptah's own payload and directive vocabulary. Atlas gates the verb behind its hosted registry, so its field names and directive set are not obtainable. |
@@ -464,6 +464,7 @@ is genuinely absent and the difference column names the issue that owns it.
 | Atlas Copilot (AI assistant) | 🔷 | ❌ | ✅ | `ptah mcp` gives any AI client Ptah's schema operations over the Model Context Protocol, locally, plus a gated write surface for migration, schema and test files (stokaro/ptah#1487). |
 | Column-level data lineage | ✅ | ❌ | ✅ | `ptah schema lineage` derives column-to-column edges from view and materialized-view bodies and emits them as a table or JSON. A body it cannot resolve is reported, not omitted. |
 | Hosted Schema Docs (schema documentation) | 🔷 | ❌ | ✅ | `ptah schema export --to markdown` writes reference documentation locally: a section per table with columns, types, defaults, keys, comments, indexes and enums. Not a hosted service. |
+| Repository storage in atlas.hcl (`repo { url, backup }`) | ✅ | ❌ | ✅ | `url` takes `oci://`, `s3://`, `gs://` or `azureblob://`; backups serve reads only when the primary is unavailable. A failed backup write fails the push, where Atlas documents a warning. |
 | Reviewer approval and policy workflows | ✅ | ❌ | ✅ | `ptah schema approve` signs a plan with an SSH key; `--require-approval` refuses to apply one that does not verify against a committed allowed_signers file. No identity service. |
 | Schema monitoring, hosted UI, login | 🔷 | ❌ | ✅ | `ptah schema serve` shows drift live and `schema export --to html` writes the same view as one file. No login, and none intended (stokaro/ptah#1857). |
 

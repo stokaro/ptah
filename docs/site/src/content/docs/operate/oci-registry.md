@@ -10,6 +10,7 @@ sourceOfTruth:
   - "internal/cli/migrationspush"
   - "internal/cli/migrationspull"
   - "internal/schemaartifact"
+  - "internal/artifactstore"
 generated: false
 searchAliases:
   - "OCI schema source"
@@ -246,6 +247,19 @@ report what an artifact says. A file the format does not read is then reported
 by the next command that reads the directory, such as `migrations status --json`. Every check of the artifact
 itself still runs, and an artifact with no SQL file is still refused. `--json`
 adds `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
+
+## Store artifacts in object storage
+
+`ptah migrations push` and `ptah migrations pull` also take
+`s3://bucket/team/app:tag?region=eu-west-1`, `gs://bucket/team/app:tag` and
+`azureblob://container/team/app:tag?storage_account=acme`, with the credentials
+and parameters [the repo block reference](../../atlas/project-config/#the-repo-block-names-the-storage)
+lists. A bucket holds the same OCI artifact a registry does, so `ptah oci copy`
+keeps its digest, and a version tag is created with a conditional write.
+`--backup` names a repository that receives every push and serves a pull when
+the primary is unavailable; a failed backup write fails the push. `migrations
+up` and the other consuming verbs read only `oci://` and directories, so pull
+first.
 
 ## Understand deployment reporting
 
