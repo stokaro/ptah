@@ -1416,6 +1416,18 @@ refuses, such as a table on a non-InnoDB engine. What needs the database's
 answer, such as a pre-migration check or the storage engines the witness
 verifies, is asked when the run reaches the file.
 
+**A file that ends inside a block comment stops the run before it starts**
+(exit `2`). On ClickHouse, PostgreSQL, CockroachDB, YugabyteDB and SQL Server a
+block comment holds block comments, so a `/*` inside one, such as the glob in
+`/* load logs/*.csv */`, opens a comment that needs a `*/` of its own. The outer
+comment then runs to the end of the file, with every statement after it. The
+refusal names the file and the line where the open comment begins, and no
+migration of the run is applied:
+
+```text illustration
+error: error running migrations: migration 2 cannot run up on clickhouse: 0000000002_backfill.up.sql: the script ends inside a block comment that begins at line 3, column 1: each /* inside a block comment opens a comment that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out
+```
+
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see
 [Maintain migration history](../maintain-history/). A failed *rollback* records

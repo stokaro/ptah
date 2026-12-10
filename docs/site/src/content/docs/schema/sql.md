@@ -1010,10 +1010,15 @@ default or label written as a continued string or a `U&'...'` string is
 refused: CockroachDB applies a different continuation rule and has no `U&'...'`
 strings.
 
-On PostgreSQL, CockroachDB and YugabyteDB a block comment may hold another, as
-`/* a /* b */ c */`, and reads as one comment to its own `*/`, as the server
-reads it. The same holds for a migration body, which `migrations up` splits into
-statements by these rules. Every other dialect ends a comment at the first `*/`.
+On PostgreSQL, CockroachDB, YugabyteDB, SQL Server and ClickHouse a block
+comment may hold another, as `/* a /* b */ c */`, and reads as one comment to
+its own `*/`, as the server reads it. The same holds for a migration body, which
+`migrations up` splits into statements by these rules. The other dialects end a
+comment at the first `*/`. A file that ends inside a block comment on one of
+these dialects is refused, as a schema file and as a migration body, with the
+line where the open comment begins: a `/*` inside a comment, such as the glob
+in `/* logs/*.csv */`, needs a `*/` of its own, so every statement after it
+would be comment text.
 
 **A version-guarded span is stepped over, except where it holds a key's
 options, a database's defaults, a trigger, a view or a `SET`.** `mysqldump` writes

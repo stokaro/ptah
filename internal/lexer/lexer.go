@@ -862,6 +862,22 @@ func (l *Lexer) scanBlockComment() Token {
 	return l.scanBlockToken(TokenComment)
 }
 
+// BlockCommentClosed reports whether comment, the text of a block comment
+// token read under opts, ends with the */ that closes it. A block comment
+// nothing closes runs to the end of the text, so its token is the last one.
+// Under [Options.NestedBlockComments] each /* inside a comment needs a */ of
+// its own, so `/* logs/*.csv */` is not closed there, and it is anywhere else.
+func BlockCommentClosed(comment string, opts Options) bool {
+	if !strings.HasPrefix(comment, "/*") {
+		return false
+	}
+	if opts.NestedBlockComments {
+		token, err := pgsyntax.Next(comment, pgsyntax.Options{})
+		return err == nil && token.Kind == pgsyntax.BlockComment && token.End == len(comment)
+	}
+	return len(comment) >= len("/**/") && strings.HasSuffix(comment, "*/")
+}
+
 // scanNestedBlockComment reads a comment that may hold comments. One that does
 // not close runs to the end of the text, as an unnested one does.
 func (l *Lexer) scanNestedBlockComment() Token {

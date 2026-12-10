@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sourcepos"
 	"ptah.run/internal/sqlbatch"
 	"ptah.run/internal/sqlcompound"
 	"ptah.run/internal/sqlserverbatch"
@@ -220,6 +221,47 @@ func VerifyUnitsTerminated(sql, dialect string) error {
 			ErrUnterminatedUnit, first, line)
 	}
 	return fmt.Errorf("%w: %s; complete the unit and end it with a semicolon", ErrUnterminatedUnit, first)
+}
+
+// ErrUnterminatedComment reports a script that ends inside a block comment;
+// see [VerifyCommentsTerminated].
+var ErrUnterminatedComment = errors.New("the script ends inside a block comment")
+
+// VerifyCommentsTerminated returns an error wrapping [ErrUnterminatedComment]
+// when sql, read as [SplitSQLStatementsForDialect] reads it for dialect, ends
+// inside a block comment, for a dialect whose block comments nest: the
+// PostgreSQL family, ClickHouse and SQL Server. A block comment holds block
+// comments there, so a /* inside one, such as the glob in
+// `/* load logs/*.csv */`, opens a comment that needs a */ of its own, and the
+// outer comment runs to the end of the script with every statement after it.
+// Cut anyway, those statements are comment text that nothing runs, and the
+// script reads as run, so a caller that runs a script refuses it before the
+// first statement instead. The error names the line and column, each counted
+// from 1 as internal/sourcepos counts them, where the open comment begins.
+// VerifyCommentsTerminated returns nil
+// for a script whose comments all close, and for a dialect whose block
+// comments do not nest, where a comment ends at the first */.
+func VerifyCommentsTerminated(sql, dialect string) error {
+	dialect = lexicalDialect(dialect)
+	options := dialectlexer.Options(dialect)
+	if !options.NestedBlockComments || options.Scanner != nil {
+		return nil
+	}
+	script := clientDelimitersFor(sql, dialect, capability.Capabilities{})
+	scanner := lexer.NewLexerWithOptions(script.Text, options)
+	var last lexer.Token
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.Type != lexer.TokenWhitespace {
+			last = token
+		}
+	}
+	if last.Type != lexer.TokenComment || !strings.HasPrefix(last.Value, "/*") || lexer.BlockCommentClosed(last.Value, options) {
+		return nil
+	}
+	line, column := sourcepos.Locate(sql, script.Origins.Of(last.Start))
+	return fmt.Errorf("%w that begins at line %d, column %d: each /* inside a block comment opens a comment "+
+		"that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out",
+		ErrUnterminatedComment, line, column)
 }
 
 // cutSQLStatements is [splitSQLStatements], and also returns the text of a

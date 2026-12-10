@@ -179,6 +179,12 @@ func clickHouse() descriptor.Dialect {
 			// A reader that ends the comment at the first */ sees text the
 			// server skips, and skips text the server runs.
 			NestedComments: true,
+			// 26.11 and 24.10 read `SELECT 1 AS a -- x\r/*\n, 2 AS b -- */`
+			// as two columns, and the same with // comments: a line comment
+			// ends at a line feed, and a carriage return is part of it. A
+			// reader that ends the comment at the carriage return reads a
+			// block comment the server never opens.
+			LineCommentsEndAtLineFeed: true,
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

@@ -32,7 +32,8 @@ import (
 // its heredocs, whose tag may begin with a digit, so `$1abc$` opens one on
 // ClickHouse 26.10, and which a tag never closed does not open, and nested
 // block comments, which 26.11 and 24.10 read: `SELECT 1 /* /* */ , 2 */`
-// returns one column. MySQL and
+// returns one column, and line comments that end at a line feed alone, as
+// 26.11 and 24.10 end them. MySQL and
 // MariaDB differ as well: their descriptors state the rules the replay guard
 // has to share with the server, measured on MySQL 8.4.13 and MariaDB 11.8.9 --
 // a line comment ends at a line feed alone, a backslash in a backtick-quoted
@@ -72,7 +73,7 @@ var switchAnswers = map[string]lexer.Options{
 	},
 	platform.ClickHouse: {
 		StandardStrings: true, BackslashEscapes: true, LineCommentsDeclared: true, LineComments: []string{"#", "//"},
-		DollarTags: lexer.HeredocDollarTags, NestedBlockComments: true,
+		DollarTags: lexer.HeredocDollarTags, NestedBlockComments: true, LineCommentsEndAtLineFeed: true,
 	},
 	platform.SQLite: {StandardStrings: true, BracketIdentifiers: true, LineCommentsDeclared: true},
 	platform.SQLServer: {

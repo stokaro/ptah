@@ -362,6 +362,27 @@ where the server reads the replica path after the comment:
 clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /* at its matching */, and a reader that ends it at the first */ reads other statements and arguments; remove the /* inside the comment
 ```
 
+A file that ends inside a block comment, as `/* load logs/*.csv */` leaves one,
+is refused before any of its statements runs, by `migrations up` and by a read
+of the file as a schema: every statement after the comment's opening would be
+comment text.
+
+A line comment, whether `--`, `#` or `//`, ends at a line feed. A carriage
+return inside it is part of the comment, so
+`SELECT 1 AS a -- x\r/*\n, 2 AS b -- */` returns two columns on 26.11 and
+24.10. Ptah reads ClickHouse SQL the same way, so the replay reads an engine
+written after such a comment as the server does.
+
+ClickHouse 24.10 reads a heredoc tag of any characters except a dollar sign,
+such as `$a-b$` and `$a b$`. 26.11 reads only letters, digits and underscores
+there, and reads `$a-b$` as the names `$a` and `b$`. Ptah reads heredocs as
+26.11 does, and the replay refuses a statement that the 24.10 rule reads
+differently, on every run and on either release line:
+
+```text
+clickhouse migration replay rejects heredoc tag because ClickHouse 24.10 reads a heredoc tag of any characters but a dollar sign, such as $a-b$, where 26.11 reads only letters, digits and underscores, so the two read other statements and arguments; spell the heredoc tag with letters, digits and underscores only
+```
+
 A server with no Keeper creates no table of a `Replicated` engine. The replay
 refuses one there before the statement runs, naming the engine, on every run,
 `PTAH_TRUST_REPLAY_SQL=1` included, since the reason is what the server can do

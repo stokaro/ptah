@@ -411,13 +411,18 @@ func containsClickHouseKeywordSequence(tokens []lexer.Token, values ...string) b
 	return false
 }
 
+// clickHouseKeywordSequenceAt reports whether the tokens from index on are
+// the keywords values, in order. A keyword is a bare word: ClickHouse reads
+// `select` and "ENGINE" as names, so ORDER BY `select` orders by a column
+// and the clauses after it are still the statement's.
 func clickHouseKeywordSequenceAt(tokens []lexer.Token, index int, values ...string) bool {
 	if index < 0 || index+len(values) > len(tokens) {
 		return false
 	}
 	for offset, value := range values {
 		token := tokens[index+offset]
-		if token.Type != lexer.TokenIdentifier || replay.NormalizedIdentifier(token) != value {
+		if token.Type != lexer.TokenIdentifier || strings.HasPrefix(token.Value, "`") ||
+			strings.HasPrefix(token.Value, `"`) || replay.NormalizedIdentifier(token) != value {
 			return false
 		}
 	}

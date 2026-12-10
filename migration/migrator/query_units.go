@@ -189,6 +189,18 @@ func (g bodyGrammar) refuse(sqlText string) error {
 	return g.units.refuse(sqlText)
 }
 
+// refuseOpenComment returns why a run must not start sqlText: a body that
+// ends inside a block comment ([sqlutil.VerifyCommentsTerminated]), whose
+// statements after the comment's opening would be dropped as comment text and
+// the file recorded as applied. A provider that splits migration bodies reads
+// the comments of its engine itself.
+func (g bodyGrammar) refuseOpenComment(sqlText string) error {
+	if g.units != nil {
+		return nil
+	}
+	return sqlutil.VerifyCommentsTerminated(sqlText, g.dialect)
+}
+
 // commitsWithCheckpoint reports whether the unit at index, counted from one,
 // of sqlText changes data only and so commits together with its checkpoint.
 func (g bodyGrammar) commitsWithCheckpoint(sqlText string, index int) bool {
@@ -231,6 +243,10 @@ func (m *Migrator) refuseUnsplittableMigrations(ctx context.Context, migrations 
 	}
 	grammar := m.grammar()
 	for _, migration := range migrations {
+		if err := grammar.refuseOpenComment(migrationSQLForDirection(migration, direction)); err != nil {
+			return fmt.Errorf("migration %d cannot run %s on %s: %s: %w", m.versionText(migration.Version), direction,
+				m.connectionDialect(), migrationSourceName(migration, direction), err)
+		}
 		if err := grammar.refuse(migrationSQLForDirection(migration, direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %w",
 				m.versionText(migration.Version), direction, m.connectionDialect(), err)

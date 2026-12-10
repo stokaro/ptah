@@ -186,6 +186,20 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
 		},
 		{
+			name: "replica path behind a carriage return in a dash comment",
+			statement: "CREATE TABLE ptah_dev.t (id UInt64) ENGINE = ReplicatedMergeTree -- x\r/*\n" +
+				"('/clickhouse/tables/01/prod_events', 'r2') ORDER BY id -- */ ORDER BY id",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "replica path behind a carriage return in a double slash comment",
+			statement: "CREATE TABLE ptah_dev.t (id UInt64) ENGINE = ReplicatedMergeTree // x\r/*\n" +
+				"('/clickhouse/tables/01/prod_events', 'r2') ORDER BY id // */ ORDER BY id",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
 			name:      "replacing table with a path of its own",
 			statement: "REPLACE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/events', '{replica}') ORDER BY id",
 			placement: atomicPlacement,

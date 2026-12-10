@@ -89,30 +89,64 @@ func (sessionGuard) ConfineMetadataTable(stmt string) string {
 }
 
 // statementTokens returns the tokens of stmt the guard reads, and refuses a
-// statement whose tokens depend on whether a block comment nests.
+// statement whose tokens depend on a reading [otherReadings] lists.
+//
+// The guard does not decide such a statement on one reading, whatever it
+// holds, and a run that trusts its SQL is refused it too, since the refusal is
+// about what the statement says, not about where its effects land.
+func statementTokens(stmt string) ([]lexer.Token, error) {
+	tokens := replay.Tokens(stmt, lexerOptions())
+	for _, other := range otherReadings {
+		options := lexerOptions()
+		other.read(&options)
+		if !slices.EqualFunc(tokens, replay.Tokens(stmt, options), sameToken) {
+			refusal := other.refusal
+			return nil, &refusal
+		}
+	}
+	return tokens, nil
+}
+
+// otherReadings are the readings of a statement that differ from the
+// descriptor's and that a server the replay may reach, or a reader on the
+// way to it, takes. Each changes the lexer options the descriptor gives, and
+// a statement whose tokens differ under one is refused with its refusal.
 //
 // ClickHouse reads a block comment that holds /* as one comment that ends at
 // its matching */, and the lexer reads it that way too. A reader that ends
 // the comment at the first */ reads text the server skips: an engine name
 // followed by a commented-out argument list reads as a bare engine there,
-// while the server creates the table at the replica path the list names. The
-// guard does not decide such a statement on one reading, whatever it holds,
-// and a run that trusts its SQL is refused it too, since the refusal is about
-// what the statement says, not about where its effects land.
-func statementTokens(stmt string) ([]lexer.Token, error) {
-	tokens := replay.Tokens(stmt, lexerOptions())
-	flat := lexerOptions()
-	flat.NestedBlockComments = false
-	if !slices.EqualFunc(tokens, replay.Tokens(stmt, flat), sameToken) {
-		return nil, &replay.Refusal{
+// while the server creates the table at the replica path the list names.
+//
+// ClickHouse 24.10 reads a heredoc tag of any bytes but a dollar sign
+// ([lexer.AnyByteHeredocDollarTags]), where 26.11 reads `$a-b$` as the name
+// `$a`, a minus and the name `b$`. The descriptor follows 26.11, so on 24.10
+// a statement such as `... DEFAULT $a-b$ /* $a-b$) ENGINE = URL(...) -- */`
+// creates a URL table the 26.11 reading does not see.
+var otherReadings = []struct {
+	read    func(options *lexer.Options)
+	refusal replay.Refusal
+}{
+	{
+		read: func(options *lexer.Options) { options.NestedBlockComments = false },
+		refusal: replay.Refusal{
 			Dialect:   platform.ClickHouse,
 			Operation: "nested block comment",
 			Reason: "ClickHouse ends a block comment that holds /* at its matching */, " +
 				"and a reader that ends it at the first */ reads other statements and arguments",
 			Remedy: "remove the /* inside the comment",
-		}
-	}
-	return tokens, nil
+		},
+	},
+	{
+		read: func(options *lexer.Options) { options.DollarTags = lexer.AnyByteHeredocDollarTags },
+		refusal: replay.Refusal{
+			Dialect:   platform.ClickHouse,
+			Operation: "heredoc tag",
+			Reason: "ClickHouse 24.10 reads a heredoc tag of any characters but a dollar sign, such as $a-b$, " +
+				"where 26.11 reads only letters, digits and underscores, so the two read other statements and arguments",
+			Remedy: "spell the heredoc tag with letters, digits and underscores only",
+		},
+	},
 }
 
 // sameToken reports two tokens of the same type and text.

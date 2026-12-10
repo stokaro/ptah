@@ -146,6 +146,16 @@ func TestValidateClickHouseReplayStatement_HappyPath(t *testing.T) {
 			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
 				"ENGINE = MergeTree ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
 		},
+		{
+			name: "quoted column named ENGINE in a TTL expression",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64, `ENGINE` DateTime) ENGINE = MergeTree ORDER BY id " +
+				"TTL `ENGINE` + INTERVAL 1 DAY",
+		},
+		{
+			name: "double-quoted column named ENGINE in a TTL expression",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64, \"ENGINE\" DateTime) ENGINE = MergeTree ORDER BY id " +
+				"TTL \"ENGINE\" + INTERVAL 1 DAY",
+		},
 	}
 
 	for _, test := range tests {
@@ -329,6 +339,18 @@ func TestValidateClickHouseReplayStatement_EngineFailurePath(t *testing.T) {
 			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
 				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
 			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "window view engine after a sorting key column named select",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY `select` " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "window view engine after a sorting key column named select in double quotes",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY \"select\" " +
+				"ENGINE = Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
 		},
 		{
 			name: "window view engine that distributes after a local inner engine",

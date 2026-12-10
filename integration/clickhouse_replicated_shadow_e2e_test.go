@@ -385,6 +385,26 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 			engine:  "ReplicatedMergeTree",
 			wantErr: `(?s).*clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /\* at its matching \*/.*`,
 		},
+		{
+			name: "carriage return in a dash comment hides the production path",
+			history: [][]string{
+				{"CREATE TABLE events (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree -- x\r/*\n" +
+					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w -- */ ORDER BY w"},
+				{"TRUNCATE TABLE events"},
+			},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "carriage return in a double slash comment hides the production path",
+			history: [][]string{
+				{"CREATE TABLE events (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree // x\r/*\n" +
+					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w // */ ORDER BY w"},
+				{"TRUNCATE TABLE events"},
+			},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/prod_events" does not contain \{uuid\}.*`,
+		},
 	}
 
 	for _, test := range tests {
@@ -459,6 +479,44 @@ func TestBaselineShadowRefusesAWindowViewEngineE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// ClickHouse 24.10 reads a heredoc tag of any characters but a dollar sign,
+// where 26.11 reads `$a`, a minus and `b$`. On 24.10 the heredoc below holds
+// the column default's closing parenthesis, and the server creates a URL table
+// the 26.11 reading takes for a comment. The replay refuses a statement the
+// two lines read apart before the shadow runs it, on either line.
+func TestBaselineShadowRefusesAHeredocTagOnlyOlderServersReadE2E(t *testing.T) {
+	tests := []struct {
+		name string
+		tag  string
+	}{
+		{name: "tag with a hyphen", tag: "$a-b$"},
+		{name: "tag with a space", tag: "$a b$"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse2410)
+			target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			history := [][]string{{
+				"CREATE TABLE events (id UInt64, s String DEFAULT " + test.tag + " /* " + test.tag + ") " +
+					"ENGINE = URL('http://127.0.0.1:1/x', CSV) -- */) ENGINE = MergeTree ORDER BY id",
+			}}
+
+			got := runPtahIn(c, "migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, history),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects heredoc tag because ClickHouse 24\.10 reads a heredoc tag of any characters but a dollar sign, .*`)
 			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})
 	}

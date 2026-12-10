@@ -53,3 +53,49 @@ func TestLexer_UnclosedNestedBlockComment(t *testing.T) {
 
 	c.Assert(found, qt.DeepEquals, []string{"x", "/* a /* b */ c"})
 }
+
+// A block comment is closed when its last */ closes it: under nested comments
+// each /* inside needs a */ of its own, and without them the first */ closes
+// it.
+func TestBlockCommentClosed_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		comment string
+		nested  bool
+	}{
+		{name: "nested comment that holds one", comment: "/* a /* b */ c */", nested: true},
+		{name: "nested empty comment", comment: "/**/", nested: true},
+		{name: "flat comment that holds an opening", comment: "/* logs/*.csv */"},
+		{name: "flat empty comment", comment: "/**/"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(lexer.BlockCommentClosed(test.comment, lexer.Options{NestedBlockComments: test.nested}), qt.IsTrue)
+		})
+	}
+}
+
+// A block comment that runs to the end of the text is not closed, nor is
+// text that is no block comment.
+func TestBlockCommentClosed_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		comment string
+		nested  bool
+	}{
+		{name: "nested comment holding an unbalanced opening", comment: "/* logs/*.csv */\nCREATE TABLE a (id int);", nested: true},
+		{name: "nested comment ending in a closing that closes the inner one", comment: "/* /* */", nested: true},
+		{name: "flat comment without a closing", comment: "/* a"},
+		{name: "flat comment whose closing overlaps its opening", comment: "/*/"},
+		{name: "line comment", comment: "-- a */"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(lexer.BlockCommentClosed(test.comment, lexer.Options{NestedBlockComments: test.nested}), qt.IsFalse)
+		})
+	}
+}
