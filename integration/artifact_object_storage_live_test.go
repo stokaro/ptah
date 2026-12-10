@@ -6,12 +6,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -97,10 +98,15 @@ func s3Query(endpoint string) string {
 func gcsTestRoot(c *qt.C, emulatorHost string) string {
 	c.Setenv("STORAGE_EMULATOR_HOST", emulatorHost)
 	bucket := uniqueBucketName(c)
-	client, err := storage.NewClient(context.Background())
+	// The JSON API's buckets.insert; the emulator takes any project.
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		"http://"+emulatorHost+"/storage/v1/b?project=ptah-test", strings.NewReader(`{"name":"`+bucket+`"}`))
 	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() { _ = client.Close() })
-	c.Assert(client.Bucket(bucket).Create(context.Background(), "ptah-test", nil), qt.IsNil)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { _ = response.Body.Close() })
+	c.Assert(response.StatusCode, qt.Equals, http.StatusOK)
 	return "gs://" + bucket + "/registry"
 }
 

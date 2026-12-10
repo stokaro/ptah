@@ -5,17 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 )
 
 // The variables the Azure CLI and the storage SDKs read for a storage
@@ -27,8 +26,11 @@ const (
 	azureSASTokenEnv         = "AZURE_STORAGE_SAS_TOKEN"
 )
 
+// azureBucket opens a block blob client per object. It builds them from the
+// blockblob package rather than the azblob service client, whose container
+// package links Apache Arrow for a listing format Ptah does not read.
 type azureBucket struct {
-	container *container.Client
+	blob func(key string) (*blockblob.Client, error)
 }
 
 // openAzure connects to the container the reference names.
@@ -41,14 +43,23 @@ type azureBucket struct {
 // environment service principal, workload identity, managed identity and the
 // Azure CLI login.
 func openAzure(_ context.Context, ref Reference) (Bucket, error) {
-	client, err := azureClient(ref)
+	opener, err := azureBlobOpener(ref)
 	if err != nil {
 		return nil, err
 	}
-	return &azureBucket{container: client.ServiceClient().NewContainerClient(ref.Bucket())}, nil
+	return &azureBucket{blob: func(key string) (*blockblob.Client, error) {
+		client, err := opener(key)
+		if err != nil {
+			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", err)
+		}
+		return client, nil
+	}}, nil
 }
 
-func azureClient(ref Reference) (*azblob.Client, error) {
+// azureBlobOpener returns how a block blob client for one key of the
+// reference's container is built, after choosing the credential once.
+func azureBlobOpener(ref Reference) (func(key string) (*blockblob.Client, error), error) {
+	container := ref.Bucket()
 	named := ref.Param(ParamStorageAccount)
 	if connection := os.Getenv(azureConnectionStringEnv); connection != "" {
 		if account := connectionStringAccount(connection); named != "" && account != "" && account != named {
@@ -56,11 +67,9 @@ func azureClient(ref Reference) (*azblob.Client, error) {
 				"%s names the storage account %q and the reference names %q; one of them would be ignored",
 				azureConnectionStringEnv, account, named)
 		}
-		client, err := azblob.NewClientFromConnectionString(connection, nil)
-		if err != nil {
-			return nil, fmt.Errorf("open the Azure Blob Storage client from %s: %w", azureConnectionStringEnv, err)
-		}
-		return client, nil
+		return func(key string) (*blockblob.Client, error) {
+			return blockblob.NewClientFromConnectionString(connection, container, key, nil)
+		}, nil
 	}
 	account := named
 	if account == "" {
@@ -71,29 +80,35 @@ func azureClient(ref Reference) (*azblob.Client, error) {
 			"%s names no storage account: add ?%s=<account>, or set %s or %s",
 			ref, ParamStorageAccount, azureAccountEnv, azureConnectionStringEnv)
 	}
-	serviceURL := "https://" + account + ".blob.core.windows.net/"
+	blobURL := func(key string) string {
+		segments := strings.Split(key, "/")
+		for i, segment := range segments {
+			segments[i] = url.PathEscape(segment)
+		}
+		return "https://" + account + ".blob.core.windows.net/" + url.PathEscape(container) + "/" + strings.Join(segments, "/")
+	}
 	if key := os.Getenv(azureKeyEnv); key != "" {
-		credential, err := azblob.NewSharedKeyCredential(account, key)
+		credential, err := blob.NewSharedKeyCredential(account, key)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", azureKeyEnv, err)
 		}
-		return newAzureClient(azblob.NewClientWithSharedKeyCredential(serviceURL, credential, nil))
+		return func(name string) (*blockblob.Client, error) {
+			return blockblob.NewClientWithSharedKeyCredential(blobURL(name), credential, nil)
+		}, nil
 	}
 	if token := os.Getenv(azureSASTokenEnv); token != "" {
-		return newAzureClient(azblob.NewClientWithNoCredential(serviceURL+"?"+strings.TrimPrefix(token, "?"), nil))
+		query := strings.TrimPrefix(token, "?")
+		return func(name string) (*blockblob.Client, error) {
+			return blockblob.NewClientWithNoCredential(blobURL(name)+"?"+query, nil)
+		}, nil
 	}
 	credential, err := azidentity.NewDefaultAzureCredential(nil)
 	if err != nil {
 		return nil, fmt.Errorf("open the Azure default credential chain: %w", err)
 	}
-	return newAzureClient(azblob.NewClient(serviceURL, credential, nil))
-}
-
-func newAzureClient(client *azblob.Client, err error) (*azblob.Client, error) {
-	if err != nil {
-		return nil, fmt.Errorf("open the Azure Blob Storage client: %w", err)
-	}
-	return client, nil
+	return func(name string) (*blockblob.Client, error) {
+		return blockblob.NewClient(blobURL(name), credential, nil)
+	}, nil
 }
 
 // connectionStringAccount returns the AccountName a connection string
@@ -108,7 +123,11 @@ func connectionStringAccount(connection string) string {
 }
 
 func (b *azureBucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {
-	response, err := b.container.NewBlobClient(key).DownloadStream(ctx, nil)
+	client, err := b.blob(key)
+	if err != nil {
+		return nil, err
+	}
+	response, err := client.DownloadStream(ctx, nil)
 	if err != nil {
 		return nil, classifyAzure(err)
 	}
@@ -117,7 +136,11 @@ func (b *azureBucket) Get(ctx context.Context, key string, maxBytes int64) ([]by
 }
 
 func (b *azureBucket) Exists(ctx context.Context, key string) (bool, error) {
-	_, err := b.container.NewBlobClient(key).GetProperties(ctx, nil)
+	client, err := b.blob(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = client.GetProperties(ctx, nil)
 	if err == nil {
 		return true, nil
 	}
@@ -129,18 +152,25 @@ func (b *azureBucket) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (b *azureBucket) Put(ctx context.Context, key string, data []byte) error {
-	_, err := b.container.NewBlockBlobClient(key).Upload(ctx, streaming.NopCloser(bytes.NewReader(data)), nil)
-	return classifyAzure(err)
+	return b.upload(ctx, key, data, nil)
 }
 
 // PutIfAbsent sends If-None-Match: *, which the service evaluates with the
 // write.
 func (b *azureBucket) PutIfAbsent(ctx context.Context, key string, data []byte) error {
-	_, err := b.container.NewBlockBlobClient(key).Upload(ctx, streaming.NopCloser(bytes.NewReader(data)), &blockblob.UploadOptions{
+	return b.upload(ctx, key, data, &blockblob.UploadOptions{
 		AccessConditions: &blob.AccessConditions{
 			ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: new(azcore.ETagAny)},
 		},
 	})
+}
+
+func (b *azureBucket) upload(ctx context.Context, key string, data []byte, options *blockblob.UploadOptions) error {
+	client, err := b.blob(key)
+	if err != nil {
+		return err
+	}
+	_, err = client.Upload(ctx, streaming.NopCloser(bytes.NewReader(data)), options)
 	return classifyAzure(err)
 }
 
@@ -154,8 +184,7 @@ func classifyAzure(err error) error {
 	case bloberror.HasCode(err, bloberror.BlobAlreadyExists, bloberror.ConditionNotMet):
 		return fmt.Errorf("%w: %w", ErrObjectExists, err)
 	}
-	var response *azcore.ResponseError
-	if errors.As(err, &response) && unavailableStatus(response.StatusCode) {
+	if response, ok := errors.AsType[*azcore.ResponseError](err); ok && unavailableStatus(response.StatusCode) {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return err
