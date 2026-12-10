@@ -91,9 +91,9 @@ var postgresCompoundConditions = []struct {
 
 // TestCompare_PostgreSQLCompoundCheck_HappyPath compares each declared CHECK
 // with the CHECK PostgreSQL 18 stores for it, with no server to ask: named,
-// and unnamed in the file with the name the server gave it held. Nothing is
-// planned. Compared as text, every one is dropped and added again on every
-// run (stokaro/ptah#7357).
+// and unnamed in the file, with a name Ptah derived that no held CHECK has,
+// against the name the server gave it. Nothing is planned. Compared as text,
+// every one is dropped and added again on every run (stokaro/ptah#7357).
 func TestCompare_PostgreSQLCompoundCheck_HappyPath(t *testing.T) {
 	for _, test := range postgresCompoundConditions {
 		t.Run(test.name+", named", func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestCompare_PostgreSQLCompoundCheck_HappyPath(t *testing.T) {
 		t.Run(test.name+", unnamed", func(t *testing.T) {
 			c := qt.New(t)
 			declared := accountsDeclared("", schemamodel.Constraint{
-				StructName: "accounts", Name: "accounts_check", NameDerived: true, Type: "CHECK", Table: "accounts",
+				StructName: "accounts", Name: "accounts_check_2", NameDerived: true, Type: "CHECK", Table: "accounts",
 				CheckExpression: test.declared,
 			})
 
