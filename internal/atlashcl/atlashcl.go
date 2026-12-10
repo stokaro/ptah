@@ -20,6 +20,7 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -785,6 +786,7 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 			return err
 		}
 		table.PrimaryKey = primaryKey.columns
+		table.PrimaryKeyName = primaryKey.name
 		table.PrimaryKeyParts = primaryKey.parts
 		table.PrimaryKeyInclude = primaryKey.include
 		table.PrimaryKeyMethod = primaryKey.method
@@ -1556,6 +1558,10 @@ func (p *parser) indexPartNullsOrder(block *hclsyntax.Block) (string, error) {
 }
 
 type primaryKeySpec struct {
+	// name is the block's label, the name the author gave the key, empty
+	// where the block has none. It reaches the comparison as a written name,
+	// as a `check` or an `index` label does.
+	name    string
 	columns []string
 	parts   []schemamodel.PrimaryKeyPart
 	include []string
@@ -1569,6 +1575,39 @@ type primaryKeySpec struct {
 }
 
 func (p *parser) parsePrimaryKey(block *hclsyntax.Block) (primaryKeySpec, error) {
+	if len(block.Labels) > 1 {
+		return primaryKeySpec{}, p.blockError(block, "primary_key block accepts at most one label")
+	}
+	spec, err := p.parsePrimaryKeyBody(block)
+	if err != nil {
+		return primaryKeySpec{}, err
+	}
+	if len(block.Labels) == 1 {
+		if err := p.refusePrimaryKeyLabel(block, block.Labels[0]); err != nil {
+			return primaryKeySpec{}, err
+		}
+		spec.name = block.Labels[0]
+	}
+	return spec, nil
+}
+
+// refusePrimaryKeyLabel refuses a primary_key label on a dialect whose server
+// gives every primary key a name of its own
+// ([descriptor.Comparison.PrimaryKeyName]): MySQL and MariaDB call each one
+// PRIMARY whatever the statement wrote, so the name would be dropped where
+// the key is created, without a word. A label spelling the server's own name
+// asks for nothing it loses.
+func (p *parser) refusePrimaryKeyLabel(block *hclsyntax.Block, label string) error {
+	described, ok := platform.Lookup(p.dialect)
+	if !ok || described.Comparison.PrimaryKeyName == "" ||
+		strings.EqualFold(label, described.Comparison.PrimaryKeyName) {
+		return nil
+	}
+	return p.blockError(block, "primary_key label %q: %s names every primary key %s, so the key cannot carry the name; remove the label",
+		label, p.dialect, described.Comparison.PrimaryKeyName)
+}
+
+func (p *parser) parsePrimaryKeyBody(block *hclsyntax.Block) (primaryKeySpec, error) {
 	if err := p.rejectUnsupportedPrimaryKeyAttrs(block); err != nil {
 		return primaryKeySpec{}, err
 	}
