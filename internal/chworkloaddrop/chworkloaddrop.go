@@ -13,10 +13,15 @@
 // descendants, in the same migration or an earlier one of the run, passes.
 //
 // The check reads every statement that creates, replaces or drops an entity,
-// since a creation can put a child below a parent the run drops later. It
-// fails closed: in a run that drops an entity, a statement that begins as
-// such a change but cannot be read refuses the run, because the check cannot
-// say what it does.
+// since a creation can put a child below a parent the run drops later, and
+// reads each statement a PARALLEL WITH group joins. The server runs a group's
+// statements at once, so a drop in a group is checked with every creation of
+// the group already made and none of its other drops: `DROP WORKLOAD c
+// PARALLEL WITH DROP WORKLOAD p` is refused, since nothing orders the two. The
+// check reads statements with the shared ClickHouse lexer, as the migrator
+// splits them and the server reads them. It fails closed: in a run that drops
+// an entity, a statement that begins as such a change but cannot be read
+// refuses the run, because the check cannot say what it does.
 //
 // The migrator calls [CheckSources] beside its other run checks. [Check] is
 // the same decision over entities and statements the caller supplies.
@@ -148,19 +153,32 @@ type walk struct {
 	created map[string]bool
 }
 
-// apply applies one statement of source to the walk, or returns why the run
-// is refused at it.
+// apply applies one statement of source to the walk, the statements of its
+// PARALLEL WITH group at once, or returns why the run is refused at it. Every
+// creation of the group is applied before any drop is checked, and no drop of
+// the group is applied before every drop is checked, since the server runs the
+// group's statements in no order it states.
 func (w *walk) apply(source, statement string) error {
-	change, ok, err := chworkload.ReadChange(statement)
-	if err != nil {
-		return &UnreadableError{Source: source, Statement: statement, Err: err}
+	var changes []chworkload.Change
+	for _, part := range chworkload.ParallelStatements(statement) {
+		change, ok, err := chworkload.ReadChange(part)
+		if err != nil {
+			return &UnreadableError{Source: source, Statement: statement, Err: err}
+		}
+		if ok {
+			changes = append(changes, change)
+		}
 	}
-	if !ok {
-		return nil
+	for _, change := range changes {
+		if _, exists := w.state[change.Name]; !change.Drop && (!change.IfNotExists || !exists) {
+			w.created[change.Name] = w.created[change.Name] || !exists
+			w.state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
+		}
 	}
-	_, exists := w.state[change.Name]
-	switch {
-	case change.Drop && exists:
+	for _, change := range changes {
+		if _, exists := w.state[change.Name]; !change.Drop || !exists {
+			continue
+		}
 		if dependents := dependentsOf(w.state, change.Name); len(dependents) > 0 {
 			refusal := &OrphanError{Source: source, Noun: w.state[change.Name].Noun, Name: change.Name, Dependents: dependents}
 			for _, name := range dependents {
@@ -170,11 +188,12 @@ func (w *walk) apply(source, statement string) error {
 			}
 			return refusal
 		}
-		delete(w.state, change.Name)
-		delete(w.created, change.Name)
-	case !change.Drop && (!change.IfNotExists || !exists):
-		w.created[change.Name] = w.created[change.Name] || !exists
-		w.state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
+	}
+	for _, change := range changes {
+		if change.Drop {
+			delete(w.state, change.Name)
+			delete(w.created, change.Name)
+		}
 	}
 	return nil
 }
@@ -248,12 +267,14 @@ func releaseLine(version string) (major, minor int, known bool) {
 }
 
 // dropsAnEntity reports a run holding a DROP RESOURCE or DROP WORKLOAD, read
-// or not.
+// or not, alone or in a PARALLEL WITH group.
 func dropsAnEntity(sources []Source) bool {
 	return slices.ContainsFunc(sources, func(source Source) bool {
 		return slices.ContainsFunc(source.Statements, func(statement string) bool {
-			change, ok, _ := chworkload.ReadChange(statement)
-			return ok && change.Drop
+			return slices.ContainsFunc(chworkload.ParallelStatements(statement), func(part string) bool {
+				change, ok, _ := chworkload.ReadChange(part)
+				return ok && change.Drop
+			})
 		})
 	})
 }

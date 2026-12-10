@@ -58,6 +58,13 @@ func TestParse_HappyPath(t *testing.T) {
 			}}}},
 		},
 		{
+			name: "names in typographic quotes and an exponent with a sign",
+			text: "CREATE WORKLOAD \u201cw\u201d IN \u201call\u201d SETTINGS weight = 1.5e-3, priority = .5",
+			want: chworkload.Statement{Name: "w", Entity: chschema.WorkloadEntity{Workload: &chschema.Workload{Parent: "all", Settings: []chschema.WorkloadSetting{
+				{Name: "weight", Value: "1.5e-3"}, {Name: "priority", Value: ".5"},
+			}}}},
+		},
+		{
 			name: "a resource and a disk named by keywords",
 			text: "CREATE RESOURCE disk (READ DISK any, WRITE ANY DISK)",
 			want: chworkload.Statement{Name: "disk", Entity: chschema.WorkloadEntity{Resource: &chschema.Resource{Clauses: []chschema.ResourceClause{
@@ -198,6 +205,34 @@ func TestReadChange_HappyPath(t *testing.T) {
 		{name: "a workload named if", text: "DROP WORKLOAD if", want: chworkload.Change{Noun: "WORKLOAD", Name: "if", Drop: true}},
 		{name: "a conditional drop of a workload named if", text: "DROP WORKLOAD IF EXISTS if", want: chworkload.Change{Noun: "WORKLOAD", Name: "if", Drop: true}},
 		{
+			name: "a name in typographic double quotes", text: "DROP WORKLOAD \u201cp\u201d",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
+			name: "a child and a parent in typographic double quotes", text: "CREATE WORKLOAD \u201cw\u201d IN \u201cp\u201d",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "w", References: []string{"p"}},
+		},
+		{
+			name: "a hexadecimal escape in a backticked name", text: "DROP WORKLOAD `\\x70`",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
+			name: "a hexadecimal escape in a double-quoted name", text: `DROP WORKLOAD "\x70"`,
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
+			name: "a nested block comment", text: "DROP WORKLOAD /* a /* b */ c */ p",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
+			name: "a form feed and a vertical tab", text: "DROP\fWORKLOAD\vp",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
+			name: "a line comment a carriage return does not end", text: "DROP -- x\rWORKLOAD q\nWORKLOAD p",
+			want: chworkload.Change{Noun: "WORKLOAD", Name: "p", Drop: true},
+		},
+		{
 			name: "every literal the server reads as a value", text: "CREATE WORKLOAD w SETTINGS a = +2, b = -1, c = 0x10, d = 1_000, e = 2e6, " +
 				"f = 2000000., g = 'x', h = TRUE, i = null, `j` = 3 FOR io # trailing comment",
 			want: chworkload.Change{Noun: "WORKLOAD", Name: "w", References: []string{"io"}},
@@ -259,6 +294,13 @@ func TestReadChange_FailurePath(t *testing.T) {
 		{name: "a value no literal", text: "CREATE WORKLOAD team SETTINGS weight = now()", want: chworkload.Change{Noun: "WORKLOAD"}},
 		{name: "a resource left open", text: "CREATE RESOURCE io (READ DISK d", want: chworkload.Change{Noun: "RESOURCE"}},
 		{name: "unterminated comment", text: "DROP WORKLOAD team /* left open", want: chworkload.Change{Noun: "WORKLOAD", Drop: true}},
+		{
+			name: "a nested comment left open", text: "DROP WORKLOAD /* a /* b */ team",
+			want: chworkload.Change{Noun: "WORKLOAD", Drop: true},
+		},
+		{name: "a typographic quote left open", text: "DROP WORKLOAD \u201cteam", want: chworkload.Change{Noun: "WORKLOAD", Drop: true}},
+		{name: "an escape the server refuses", text: "DROP WORKLOAD `\\xZZ`", want: chworkload.Change{Noun: "WORKLOAD", Drop: true}},
+		{name: "a query parameter as the name", text: "DROP WORKLOAD {name:Identifier}", want: chworkload.Change{Noun: "WORKLOAD", Drop: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -269,6 +311,32 @@ func TestReadChange_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, chworkload.ErrUnreadable)
 			c.Assert(ok, qt.IsTrue)
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A PARALLEL WITH group runs its statements at once, so each is read alone;
+// the words split nothing inside parentheses, a comment or a quoted name, and
+// a comment may stand between them.
+func TestParallelStatements(t *testing.T) {
+	tests := []struct {
+		name, text string
+		want       []string
+	}{
+		{"no group", "DROP WORKLOAD p", []string{"DROP WORKLOAD p"}},
+		{
+			"a creation and a drop", "CREATE TABLE t (id UInt64) ENGINE = Memory PARALLEL WITH DROP WORKLOAD p",
+			[]string{"CREATE TABLE t (id UInt64) ENGINE = Memory ", " DROP WORKLOAD p"},
+		},
+		{"three statements, a comment between the words", "A parallel /* c */ with B PARALLEL WITH C", []string{"A ", " B ", " C"}},
+		{"inside parentheses", "SELECT (1 PARALLEL WITH 2)", []string{"SELECT (1 PARALLEL WITH 2)"}},
+		{"inside a comment", "SELECT 1 /* PARALLEL WITH DROP WORKLOAD p */", []string{"SELECT 1 /* PARALLEL WITH DROP WORKLOAD p */"}},
+		{"a quoted name", "SELECT `parallel` with", []string{"SELECT `parallel` with"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chworkload.ParallelStatements(test.text), qt.DeepEquals, test.want)
 		})
 	}
 }
