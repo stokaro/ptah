@@ -523,11 +523,16 @@ with the read's rewrite, and plans `CREATE OR REPLACE FUNCTION` for a routine
 both hold. With `--dev-url` the file is replayed on the dev database, both
 bodies are the server's, and the diff reports the schemas synced.
 
-A schema file is read as the database CockroachDB builds from it. Every
-CockroachDB database holds schema `public` with `CREATE` and `USAGE` for
-`PUBLIC`, so a file that leaves both to the server compares equal to a
-database that holds them, and a diff from the file plans no `GRANT` for them.
-Measured on v25.4 and v26.4.2.
+## Schema public
+
+A schema file is read as the database the server builds from it, schema
+`public` included. Every CockroachDB database holds `public` with `CREATE` and
+`USAGE` for `PUBLIC` and no comment. Every YugabyteDB database holds it as
+PostgreSQL 15 does, with `USAGE` for `PUBLIC` and the comment `standard public
+schema`. A file that leaves these to the server compares equal to a database
+that holds them, so a diff from the file plans no `GRANT` or `COMMENT ON
+SCHEMA` for them. Measured on CockroachDB v25.4 and v26.4.2 and on YugabyteDB
+2026.1.2.
 
 ## YugabyteDB's own extensions
 

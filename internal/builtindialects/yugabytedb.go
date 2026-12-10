@@ -192,7 +192,10 @@ func yugabyteDB() descriptor.Dialect {
 		// the one spelling that keeps the declared type. `GRANT SELECT ON s1`
 		// and `GRANT SELECT ON TABLE s1` grant on a sequence s1, which the read
 		// reports as a sequence grant, measured on 2026.1.2 in the sequence's
-		// relacl.
+		// relacl. Every database holds schema public with USAGE for PUBLIC
+		// and the comment `standard public schema`, as PostgreSQL 15 and later
+		// do, measured on 2026.1.2 in pg_namespace, for the yugabyte database
+		// and for one CREATE DATABASE made.
 		Conversion: descriptor.Conversion{
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
@@ -201,6 +204,8 @@ func yugabyteDB() descriptor.Dialect {
 			RowLevelSecurity:          true,
 			EmptyPolicyRolesArePublic: true,
 			AutoIncrementIdentity:     true,
+			DefaultSchemaUsage:        true,
+			DefaultSchemaComment:      "standard public schema",
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach

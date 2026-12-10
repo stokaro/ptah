@@ -75,6 +75,13 @@ func TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated(t *testing
 			wantSchemas: make([]catalog.Schema, 0),
 		},
 		{
+			name:        "a YugabyteDB document that declares public without a comment",
+			dialect:     platform.YugabyteDB,
+			db:          &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "public"}, {Name: "app"}}},
+			wantGrants:  []catalog.Grant{usage},
+			wantSchemas: []catalog.Schema{{Name: "public", Comment: "standard public schema"}, {Name: "app"}},
+		},
+		{
 			name:        "a CockroachDB document that names no schema",
 			dialect:     platform.CockroachDB,
 			db:          &schemamodel.Database{},

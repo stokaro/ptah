@@ -36,7 +36,8 @@ const publicRole = "PUBLIC"
 // CockroachDB creates schema public with CREATE and USAGE for PUBLIC, and a
 // read reports both. Without CREATE in the baseline, a diff from a schema file
 // to a CockroachDB database plans `GRANT CREATE ON SCHEMA "public" TO PUBLIC`
-// for a privilege both hold (stokaro/ptah#7356).
+// for a privilege both hold (stokaro/ptah#7356). YugabyteDB creates it as
+// PostgreSQL 15 and later do.
 //
 // A privilege is left out when db grants or revokes it, or ALL, on the schema
 // to PUBLIC itself: a grant is described by [ToDBSchema], and a revoke says

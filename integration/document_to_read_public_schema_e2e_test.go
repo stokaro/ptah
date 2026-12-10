@@ -76,3 +76,28 @@ func TestSchemaDiffFromADocumentToTheDatabaseItStates_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaDiffFromADocumentToAYugabyteDBDatabaseItStates_HappyPath diffs a
+// schema file to a YugabyteDB database holding the table the file states.
+// YugabyteDB creates schema public as PostgreSQL 15 does, with USAGE for PUBLIC
+// and the comment `standard public schema`, and the file is read with both, so
+// nothing is planned on schema public. Without them in the YugabyteDB
+// descriptor the diff plans `GRANT USAGE ON SCHEMA "public" TO PUBLIC`.
+//
+// The test is not a row of the one above because the diff is not synced: it
+// plans the extensions YugabyteDB installs in every database,
+// pg_stat_statements and postgres_fdw, which the file does not state.
+func TestSchemaDiffFromADocumentToAYugabyteDBDatabaseItStates_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.YugabyteDB), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath)
+	statement := "CREATE TABLE items (id INT PRIMARY KEY)"
+	_, err := connectDevDialect(c, database).ExecContext(c.Context(), statement)
+	c.Assert(err, qt.IsNil)
+	path := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(path, []byte(statement+";\n"), 0o600), qt.IsNil)
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", path, "--to", database)
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Not(qt.Contains), "ON SCHEMA")
+}
