@@ -66,8 +66,13 @@ type SchemaOptions struct {
 	// header naming the wrong verb is the first thing a reader trusts and the
 	// last thing they check (stokaro/ptah#1211).
 	ReportKind string
-	// ResolveSchema loads the desired state a `schema` block's url names. It
-	// backs the `schema` block of a plan case.
+	// ResolveSchema loads the desired state a `schema` block's url names, for
+	// the database conn the case runs on. It backs the `schema` block of a
+	// plan case.
+	//
+	// It receives the connection because a document is read as the dialect of
+	// the server it is created on, and only the connection names that server:
+	// a postgres:// URL may reach CockroachDB, and a mysql:// URL MariaDB.
 	//
 	// It resolves rather than applies, so the applying stays in one place: the
 	// same convergence path every other schema step uses. Which URL schemes
@@ -75,7 +80,7 @@ type SchemaOptions struct {
 	// that knows about schema files (stokaro/ptah#1211). A case using the step
 	// with no callback set fails, rather than silently skipping the state it
 	// was meant to establish.
-	ResolveSchema func(url string) (*schemamodel.Database, error)
+	ResolveSchema func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error)
 	// ApplyPlan executes the saved plan file at url against the connected
 	// database. It backs the `apply` block of a plan case, and is supplied by
 	// the caller for the same reason.

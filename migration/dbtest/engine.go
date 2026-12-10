@@ -691,7 +691,7 @@ type runner struct {
 	// are nil for a run that never sees one; a case using the step then fails
 	// with the reason rather than skipping the state it meant to establish
 	// (stokaro/ptah#1211).
-	resolveSchema func(url string) (*schemamodel.Database, error)
+	resolveSchema func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error)
 	applyPlan     func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) error
 }
 
@@ -1339,7 +1339,7 @@ func (r *runner) runEstablishSchema(
 	if r.resolveSchema == nil {
 		return false, "schema steps are only available in a plan test run"
 	}
-	desired, err := r.resolveSchema(step.URL)
+	desired, err := r.resolveSchema(ctx, r.conn, step.URL)
 	if err != nil {
 		return false, fmt.Sprintf("schema %s failed: %v", step.URL, err)
 	}

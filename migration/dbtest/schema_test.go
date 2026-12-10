@@ -8,6 +8,10 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/goschema"
+	"ptah.run/core/schemamodel"
+	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/migration/dbtest"
 )
 
@@ -55,6 +59,42 @@ func TestRunSchemaTest_AppliesDesiredSchema(t *testing.T) {
 	c.Assert(report.Cases[0].Steps[0].Detail, qt.Equals, "desired schema already applied")
 	// The report header identifies the schema-test surface, not the migration one.
 	c.Assert(report.Text(), qt.Contains, "=== SCHEMA TEST ===")
+}
+
+// TestRunSchemaTest_ResolvesASchemaStepForTheCaseConnection hands the
+// resolver of a schema step the connection the case runs on, and the step
+// establishes what the resolver returned. The connection names the server's
+// dialect, which a resolver reads a document as: a URL scheme can name another
+// dialect of the same wire protocol.
+func TestRunSchemaTest_ResolvesASchemaStepForTheCaseConnection(t *testing.T) {
+	c := qt.New(t)
+	runtime := selectedRuntime(c)
+	rootDir := writeUsersEntity(c)
+	var dialects, urls []string
+	resolve := func(_ context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error) {
+		dialects = append(dialects, conn.Info().Dialect)
+		urls = append(urls, url)
+		return goschema.ParseDir(runtime.Annotations(), rootDir)
+	}
+	cases := []dbtest.Case{{
+		Name: "a schema step establishes the resolved state",
+		Steps: []dbtest.Step{
+			{Name: "establish", EstablishSchema: &dbtest.SchemaSourceStep{URL: "file://users.sql"}},
+			{Name: "users exists and is empty", Assert: &dbtest.Assertion{Query: "SELECT id FROM users", RowCount: new(0)}},
+		},
+	}}
+
+	report, err := dbtest.RunSchemaTest(t.Context(), dbtest.SchemaOptions{
+		Runtime:       runtime,
+		Cases:         cases,
+		DBURL:         atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "plan.db")),
+		ResolveSchema: resolve,
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+	c.Assert(dialects, qt.DeepEquals, []string{"sqlite"})
+	c.Assert(urls, qt.DeepEquals, []string{"file://users.sql"})
 }
 
 func TestRunSchemaTest_ApplySchemaRepairsDrift(t *testing.T) {
