@@ -156,7 +156,7 @@ func TestGuardValidate_HappyPathQueryParameter(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+			err := typedSessionGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
 
 			c.Assert(err, qt.IsNil)
 		})

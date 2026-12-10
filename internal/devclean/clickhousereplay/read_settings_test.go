@@ -159,7 +159,13 @@ func TestGuardValidate_HappyPathReadSetting(t *testing.T) {
 		trusted   bool
 	}{
 		{name: "a session setting the guard does not read", statement: "SET max_threads = 1"},
-		{name: "an overflow mode that throws", statement: "SET result_overflow_mode = 'throw'"},
+		{
+			// An overflow mode is an enumeration, which a run that does not trust
+			// its SQL refuses by its type.
+			name:      "an overflow mode that throws on a trusted run",
+			statement: "SET result_overflow_mode = 'throw'",
+			trusted:   true,
+		},
 		{name: "a limit in one statement's SETTINGS", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS limit = 1"},
 		{name: "a table setting", statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"},
 		{
@@ -198,7 +204,7 @@ func TestGuardValidate_HappyPathReadSetting(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
+			err := typedSessionGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
 
 			c.Assert(err, qt.IsNil)
 		})

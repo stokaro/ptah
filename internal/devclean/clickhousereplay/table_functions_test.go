@@ -227,7 +227,8 @@ func TestGuardValidate_FailurePathForeignDialect(t *testing.T) {
 }
 
 // The dialect set to clickhouse, and a query's own SETTINGS dialect, which
-// does not change how the query reads, are accepted.
+// does not change how the query reads, are accepted on a run that trusts its
+// SQL. A run that does not refuses both by the setting's type, Dialect.
 func TestGuardValidate_HappyPathDialect(t *testing.T) {
 	for _, statement := range []string{
 		"SET dialect = 'clickhouse'",
@@ -236,7 +237,7 @@ func TestGuardValidate_HappyPathDialect(t *testing.T) {
 		t.Run(statement, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(statement, replay.Scope{Database: "ptah_dev"})
+			err := clickHouseGuard(c).Validate(statement, replay.Scope{Database: "ptah_dev", TrustedSQL: true})
 
 			c.Assert(err, qt.IsNil)
 		})

@@ -283,7 +283,7 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
+			err := typedSessionGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
 
 			c.Assert(err, qt.IsNil)
 		})

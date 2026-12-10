@@ -29,8 +29,9 @@ func Services() []replay.Service {
 
 // guard is the guard before a session is read. It refuses every table of a
 // Replicated MergeTree engine, since nothing it knows proves a replica path
-// new, and reads a statement with the lexer alone: no server is there to read
-// it too. Every run that executes statements validates them with the guard
+// new, and on a run that does not trust its SQL every setting, since it reads
+// a setting's type from the session ([refuseUntypedSetting]). It reads a
+// statement with the lexer alone: no server is there to read it too. Every run that executes statements validates them with the guard
 // [guard.ValidateSession] returns.
 type guard struct{}
 
@@ -43,17 +44,21 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 	if err != nil {
 		return err
 	}
-	return validateClickHouseReplayStatement(tokens, scope, keeperPlacement{})
+	if err := validateClickHouseReplayStatement(tokens, scope, keeperPlacement{}); err != nil {
+		return err
+	}
+	return refuseUntypedSetting(tokens, scope, noSessionSettings)
 }
 
 // ValidateSession reads where session places a table of a bare Replicated
-// MergeTree engine, and returns the guard that reads the run's statements
-// with that placement. It refuses no session: a value it cannot read leaves
-// that engine refused, with the reason.
+// MergeTree engine, and the types of the session's settings, and returns the
+// guard that reads the run's statements with them. It refuses no session: a
+// value it cannot read leaves that engine, or every setting, refused, with
+// the reason.
 func (guard) ValidateSession(ctx context.Context, session replay.Session, _ replay.Scope) (replay.Guard, error) {
 	return sessionGuard{
 		placement: readKeeperPlacement(ctx, session),
-		server:    serverReader{ctx: ctx, session: session},
+		server:    serverReader{ctx: ctx, session: session, settings: readSettingCatalog(ctx, session)},
 	}, nil
 }
 
@@ -74,6 +79,9 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 		return err
 	}
 	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {
+		return err
+	}
+	if err := refuseUntypedSetting(tokens, scope, g.server.settings); err != nil {
 		return err
 	}
 	return g.server.confirm(stmt, tokens, scope, g.placement)

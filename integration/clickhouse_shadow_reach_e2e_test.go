@@ -887,3 +887,157 @@ func TestCheckpointShadowRefusesAFetchE2E(t *testing.T) {
 		})
 	}
 }
+
+// On 26.11 format_schema_source = 'query' makes the server run the query
+// format_schema holds while it reads an INSERT's Protobuf or CapnProto rows,
+// and keep the schema a successful query returns under format_schemas, which
+// the cleanup does not remove. A throwIf in that query fails the INSERT with
+// code 395 when the server runs it. The replay refuses the setting by its
+// type, String, before the shadow runs it, in an INSERT's SETTINGS and in a
+// session SET, and names the trust variable as the way to replay it; the
+// shadow and the victim are as they were. 24.10 has no such setting.
+func TestCheckpointShadowRefusesAFormatSchemaQueryE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		history []string
+	}{
+		{
+			name: "Protobuf rows with the setting in the INSERT",
+			history: []string{"INSERT INTO local_t SETTINGS format_schema_source = 'query', " +
+				"format_schema = 'SELECT throwIf(1, ''ran'')', format_schema_message_name = 'M' FORMAT Protobuf x"},
+		},
+		{
+			name: "CapnProto rows with the setting in the INSERT",
+			history: []string{"INSERT INTO local_t SETTINGS format_schema_source = 'query', " +
+				"format_schema = 'SELECT throwIf(1, ''ran'')', format_schema_message_name = 'M' FORMAT CapnProto x"},
+		},
+		{
+			name: "Protobuf rows after a session SET",
+			history: []string{
+				"SET format_schema_source = 'query'",
+				"SET format_schema = 'SELECT throwIf(1, ''ran'')'",
+				"INSERT INTO local_t SETTINGS format_schema_message_name = 'M' FORMAT Protobuf x",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history,
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects format_schema_source setting `+
+				`because its type on the server is String, .*PTAH_TRUST_REPLAY_SQL.*`)
+			c.Assert(got.Stderr, qt.Not(qt.Matches), `(?s).*code: 395.*`)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// input_format_record_errors_file_path names a file under the server's
+// user_files that an INSERT with a bad row writes. On either line, the INSERT
+// below writes it when the replay runs it, and nothing removes it. The replay
+// refuses the setting by its type, String, so the file is never written: the
+// server lists no file of the name afterwards.
+func TestCheckpointShadowRefusesAnErrorsFileE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			errorsFile := databaseNameOf(c, shadow) + "_errors"
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{"INSERT INTO local_t SETTINGS input_format_record_errors_file_path = '" + errorsFile + ".log', " +
+					"input_format_allow_errors_num = 5 FORMAT CSV\n\"a\"\n1,2,3,4\n\"b\""},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects input_format_record_errors_file_path `+
+				`setting because its type on the server is String, .*PTAH_TRUST_REPLAY_SQL.*`)
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT toString(count()) FROM file('" + errorsFile + "*.log', 'LineAsString', 'line String')",
+			}), qt.DeepEquals, [][]string{{"0"}})
+		})
+	}
+}
+
+// The settings a migration commonly writes are numbers, booleans and spans of
+// time, or the two settings of another type the guard allows, and a table's
+// MergeTree settings, a storage policy the server declares among them. A
+// history that writes them replays on either line on a run that does not trust
+// its SQL, and the shadow holds nothing afterwards. allow_nullable_key is a
+// MergeTree setting, which both lines refuse in a SET (code 115), so the
+// history gives it to the table.
+func TestCheckpointShadowReplaysCommonSettingsE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{
+					"SET mutations_sync = 2",
+					"SET alter_sync = 2",
+					"SET allow_experimental_json_type = 1",
+					"SET distributed_ddl_output_mode = 'none'",
+					"CREATE TABLE events (k Nullable(UInt64), v String) ENGINE = MergeTree ORDER BY k " +
+						"SETTINGS allow_nullable_key = 1, storage_policy = 'default', index_granularity = 8192",
+				},
+				{
+					"INSERT INTO events SETTINGS max_execution_time = 60, max_threads = 1e3 VALUES (1, 'a'), (2, 'b')",
+					"INSERT INTO events SELECT e.k + 10, e.v FROM events AS e JOIN events AS f ON e.k = f.k " +
+						"SETTINGS max_execution_time = 60, join_algorithm = 'hash'",
+					"ALTER TABLE events UPDATE v = 'c' WHERE k = 1",
+				},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}

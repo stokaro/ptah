@@ -14,8 +14,55 @@ import (
 	"ptah.run/internal/devclean/replay"
 )
 
+// measuredSettingTypes are settings of 26.11 with the type its
+// system.settings gives them. 24.10 gives limit and offset the type UInt64 and
+// max_block_size UInt64, and has no page, format, input_format,
+// output_format, format_schema_source, format_schema_message_name or database.
+var measuredSettingTypes = map[string]string{
+	"additional_result_filter": "String", "additional_table_filters": "Map", "allow_experimental_json_type": "Bool",
+	"alter_sync": "UInt64", "async_insert": "Bool", "database": "String", "dialect": "Dialect",
+	"distributed_ddl_output_mode": "DistributedDDLOutputMode", "enable_analyzer": "Bool", "format": "String",
+	"format_csv_delimiter": "Char", "format_schema": "String", "format_schema_message_name": "String",
+	"format_schema_source": "String", "input_format": "String", "input_format_allow_errors_num": "UInt64",
+	"input_format_record_errors_file_path":                "String",
+	"input_format_values_deduce_templates_of_expressions": "Bool",
+	"input_format_values_interpret_expressions":           "Bool", "insert_deduplication_token": "String",
+	"join_algorithm": "JoinAlgorithm", "lightweight_mutation_projection_mode": "LightweightMutationProjectionMode",
+	"limit": "Double", "max_block_size": "NonZeroUInt64", "max_execution_time": "Seconds",
+	"max_result_rows": "UInt64", "max_threads": "MaxThreads", "mutations_sync": "UInt64", "offset": "Double",
+	"output_format": "String", "page": "Double", "result_overflow_mode": "OverflowMode",
+	"session_timezone": "Timezone", "use_query_cache": "Bool", "wait_for_async_insert": "Bool",
+}
+
+// measuredStorageSettings are MergeTree settings both lines list in
+// system.merge_tree_settings, but table_disk, which 26.11 alone has.
+var measuredStorageSettings = []string{
+	"allow_nullable_key", "async_insert", "disk", "index_granularity", "lightweight_mutation_projection_mode",
+	"max_compress_block_size", "merge_with_ttl_timeout", "min_compress_block_size",
+	"ratio_of_defaults_for_sparse_serialization", "remote_fs_zero_copy_zookeeper_path", "storage_policy", "table_disk",
+}
+
+// settingTypeLines renders settings as the guard's query of system.settings
+// returns them: a name, a tab and its type on each line.
+func settingTypeLines(settings map[string]string) string {
+	var lines []string
+	for name, settingType := range settings {
+		lines = append(lines, name+"\t"+settingType)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// typedSessionGuard is the ClickHouse guard of a run on a server that prints
+// each statement as written and lists the settings [measuredSettingTypes]
+// and [measuredStorageSettings] give.
+func typedSessionGuard(c *qt.C) replay.Guard {
+	c.Helper()
+	return sessionGuard(c, printingServer{sent: new([]string)})
+}
+
 // printingServer is a dev session on an Atomic database of a server with one
-// Keeper connection, whose default replica path names the table's UUID. Its
+// Keeper connection, whose default replica path names the table's UUID. It
+// lists the settings of [measuredSettingTypes] and [measuredStorageSettings]. Its
 // formatQuery prints printed back for every statement, or, where printed is
 // empty, the statement with its comments taken out, which is how the server
 // prints a statement every reader reads alike. sent records the texts
@@ -36,6 +83,10 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 			printed = strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))
 		}
 		return answer{text: printed, err: s.err}
+	case strings.Contains(query, "system.merge_tree_settings"):
+		return answer{text: strings.Join(measuredStorageSettings, "\n")}
+	case strings.Contains(query, "system.settings"):
+		return answer{text: settingTypeLines(measuredSettingTypes)}
 	case strings.Contains(query, "system.databases"):
 		return answer{text: "Atomic"}
 	case strings.Contains(query, "default_replica_path"):

@@ -88,7 +88,8 @@ const (
 )
 
 // readSettingAssignment reads the assignments of a SET and of every SETTINGS
-// clause in tokens and returns the first one the guard refuses:
+// clause in tokens ([settingsLists]) and returns the first one the guard
+// refuses:
 //
 //   - a value that is a map, {...}, in a SET or in SETTINGS, on every run;
 //   - a [sqlTextSettings] or [formatOverrideSettings] setting, in a SET on
@@ -102,23 +103,12 @@ const (
 // is not a settings clause ([sqlTokens]).
 func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 	tokens = sqlTokens(tokens)
-	session := keywordAt(tokens, 0, "SET")
-	var lists []int
-	if session {
-		lists = append(lists, 1)
-	}
-	for index := range tokens {
-		if keywordAt(tokens, index, "SETTINGS") {
-			lists = append(lists, index+1)
-		}
-	}
-	for _, start := range lists {
-		inSet := session && start == 1
-		assignments, _ := settingAssignments(tokens, start)
-		for _, assignment := range assignments {
+	for _, list := range settingsLists(tokens) {
+		inSet := list.session
+		for _, assignment := range list.assignments {
 			name := strings.ToLower(tokenText(tokens[assignment.name]))
 			switch {
-			case assignment.value < len(tokens) && tokens[assignment.value].MatchOperatorValue("{"):
+			case assignment.value != noValue && tokens[assignment.value].MatchOperatorValue("{"):
 				return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
 			case sqlTextSettings[name]:
 				return refusedSetting{name: name, reason: sqlTextReason, everyRun: inSet}, true
@@ -141,7 +131,7 @@ func overflowModeOtherThanThrow(tokens []lexer.Token, assignment settingAssignme
 		return false
 	}
 	value := assignment.value
-	return value >= len(tokens) || tokens[value].Type != lexer.TokenString || strings.HasPrefix(tokens[value].Value, `"`) ||
+	return value == noValue || value >= len(tokens) || tokens[value].Type != lexer.TokenString || strings.HasPrefix(tokens[value].Value, `"`) ||
 		!strings.EqualFold(tokenText(tokens[value]), "throw")
 }
 

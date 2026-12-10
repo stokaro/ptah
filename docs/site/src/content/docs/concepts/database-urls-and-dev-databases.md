@@ -1104,8 +1104,9 @@ accepts:
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
   through a table function, any table engine, dictionary sources, a table
-  setting that defines a disk or names a Keeper path, `BACKUP`, `FREEZE`,
-  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
+  setting that defines a disk or names a Keeper path, a query setting whose
+  type on the server is not a number, a boolean or a span of time, `BACKUP`,
+  `FREEZE`, `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
@@ -1125,7 +1126,10 @@ guard. SQLite keeps
 On ClickHouse, a query parameter, set or used, stays refused under trust, and
 so do a statement the server reads otherwise than the guard and a
 `SET dialect` to a language other than `clickhouse`: the guard cannot say
-where such a statement acts.
+where such a statement acts. A `SET` that changes what the guard's own reads
+of the session return, or the format the server reads a statement's rows in,
+and a setting whose value is a map, stay refused too; the
+[ClickHouse page](../../databases/clickhouse/) lists them.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and
