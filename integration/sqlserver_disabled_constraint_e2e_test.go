@@ -176,3 +176,36 @@ func TestSchemaApplyDisablesASQLServerConstraintTheSchemaDeclaresDisabled_HappyP
 		})
 	}
 }
+
+// TestMigrationsDownDropsATableCreatedWithADisabledSQLServerConstraint_HappyPath
+// generates the migration that creates t with ck_n disabled, applies it, and
+// inserts a row ck_n refuses. The down migration drops t. Validating ck_n
+// first, the rollback fails with error 547 on that row and never reaches the
+// drop (stokaro/ptah#7359).
+func TestMigrationsDownDropsATableCreatedWithADisabledSQLServerConstraint_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
+		"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s",
+		replaceSQLServerDatabase)
+	document := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(document, []byte("CREATE TABLE dbo.t (id int PRIMARY KEY, n int, CONSTRAINT ck_n CHECK (n > 0));\n"+
+		"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n;\n"), 0o600), qt.IsNil)
+	dir := c.TempDir()
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", dir)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	_, err := connectDevDialect(c, database).ExecContext(c.Context(), "INSERT INTO dbo.t (id, n) VALUES (1, -1)")
+	c.Assert(err, qt.IsNil)
+
+	down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", dir, "--target", "0", "--confirm")
+
+	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+	c.Assert(sqlServerConstraintStates(c, database), qt.HasLen, 0)
+	var tables int
+	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+		"SELECT COUNT(*) FROM sys.tables WHERE name = 't'").Scan(&tables), qt.IsNil)
+	c.Assert(tables, qt.Equals, 0)
+}

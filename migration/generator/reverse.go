@@ -299,11 +299,7 @@ func reverseSchemaDiffWithPrior(
 		// rows the validation checked satisfy the constraint whether it is
 		// marked or not. A declaration that allowed NOT VALID is satisfied by
 		// the validated constraint the rollback leaves.
-		//
-		// A disable reverses to the validation that enables the constraint
-		// and checks every row again, which fails on a row the table took
-		// while it was disabled, as re-adding a dropped constraint does.
-		ConstraintsValidated: slices.Clone(diff.ConstraintsDisabled),
+		ConstraintsValidated: reverseConstraintDisables(diff),
 		ConstraintsDisabled:  nil,
 	}
 	// A re-created table brings its own primary key and field-level foreign keys
@@ -637,4 +633,28 @@ func reverseRoleMembershipChanges(changes []difftypes.RoleMembershipChange) []di
 		})
 	}
 	return reversed
+}
+
+// reverseConstraintDisables is what a rollback validates: each constraint the
+// change disables while the database keeps it. The validation enables the
+// constraint and checks every row again, which fails on a row the table took
+// while it was disabled, as re-adding a dropped constraint does.
+//
+// A constraint the change adds disabled, alone, with its table or in place of
+// one of its name, is not here: the rollback drops it, and the MySQL-family
+// planner validates before it drops, so the validation would fail on such a
+// row and the drop would never run.
+func reverseConstraintDisables(diff *difftypes.SchemaDiff) []difftypes.ConstraintValidation {
+	type member struct{ table, name string }
+	added := make(map[member]bool, len(diff.ConstraintsAdded))
+	for _, add := range diff.ConstraintsAdded {
+		added[member{add.TableName, add.Name}] = true
+	}
+	var validations []difftypes.ConstraintValidation
+	for _, disabled := range diff.ConstraintsDisabled {
+		if !added[member{disabled.TableName, disabled.Name}] {
+			validations = append(validations, disabled)
+		}
+	}
+	return validations
 }
