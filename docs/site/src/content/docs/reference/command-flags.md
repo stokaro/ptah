@@ -1364,6 +1364,12 @@ Read the columns as follows.
 | `--dir-format` | `string` | `ptah` | `PTAH_DIR_FORMAT` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
+| `--profile` | `bool` | `false` | — | — |
+| `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
+| `--profile-interval` | `duration` | `10ms` | — | — |
+| `--profile-max-blocking` | `string` | — | — | — |
+| `--profile-max-growth` | `string` | — | — | — |
+| `--profile-require` | `stringArray` | `[]` | — | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
@@ -2072,6 +2078,12 @@ Read the columns as follows.
 | `--db-url` | `string` | — | — | — |
 | `--dir` | `string` | `./tests` | `PTAH_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
+| `--profile` | `bool` | `false` | — | — |
+| `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
+| `--profile-interval` | `duration` | `10ms` | — | — |
+| `--profile-max-blocking` | `string` | — | — | — |
+| `--profile-max-growth` | `string` | — | — | — |
+| `--profile-require` | `stringArray` | `[]` | — | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |

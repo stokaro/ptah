@@ -40,6 +40,15 @@ render a report, and return a non-zero status when any case fails.
 | `--var` | No | Repeatable `name=value` value for a `variable` block of an HCL desired-schema file or a `.test.hcl` document | No overrides |
 | `--run` | Go regular expression matched against case names | Go regular expression matched against case names | All cases |
 | `--report` | `text`, `json`, or `html` | `text`, `json`, or `html` | `text` |
+| `--profile` | Measure the steps marked `profile: true`; see [Profiling](#profiling) | Same | Off |
+| `--profile-interval` | Time between two lock samples | Same | `10ms` |
+| `--profile-max-blocking` | Fail a case whose profiled step held a write-blocking lock on an existing relation longer than this; `0` fails on any | Same | No limit |
+| `--profile-fail-on-rewrite` | Fail a case whose profiled step rewrote a table | Same | Off |
+| `--profile-max-growth` | Fail a case whose profiled step grew stored size by more than this, such as `64MiB` or `500MB` | Same | No limit |
+| `--profile-require` | Repeatable `locks`, `rewrites`, `sizes` or `all`: fail a case whose profiled step could not fully measure the metric | Same | Nothing required |
+
+The profiling flags read no environment variable. A `--profile-*` flag without
+`--profile` is refused.
 
 ## YAML model
 
@@ -56,7 +65,11 @@ sets exactly one action:
 
 Assertion conditions are `row_count` (a non-negative integer), `scalar`, and
 `error_contains`. Unknown fields, unnamed cases, empty step lists, and steps
-with zero or multiple actions are errors. Every seed step must either set `dir`
+with zero or multiple actions are errors.
+
+A step may also set `profile: true`, which marks the change `--profile`
+measures. Without `--profile` the marker changes nothing. A `log` step and a
+cleanup step cannot carry it. Every seed step must either set `dir`
 or receive a run-level `--seed-dir`.
 
 ## Isolation
@@ -114,12 +127,54 @@ error which selector names that source exactly. HCL files also accept repeatable
 `variable` blocks: a supplied value wins over a `default` and satisfies a block
 that has none, and a block with neither is refused by name.
 
+## Profiling
+
+`--profile` measures the steps marked `profile: true` on PostgreSQL 11 and
+later. [Profile a migration](../../testing/profile-migrations/) walks through a
+run. These rules decide what a run does and what it reports:
+
+- **Target.** `--db-url` names a PostgreSQL server, and the run creates a
+  database for each case on it, runs the cases one at a time, and drops each
+  database afterward, including after a failure or an interruption. The
+  database `--db-url` names is never instrumented. A run without `--db-url`, a
+  non-PostgreSQL URL, and a run where no selected case marks a step are refused
+  before anything connects. An account that cannot create a database fails the
+  run when the first case's database is created.
+- **Preparation.** Steps that are not marked are preparation and are not
+  measured. The report records each one: the SQL digest and the row count of an
+  `exec` step, the environment and file checksums of a `seed` step, and the
+  version a `migrate_to` step reached. Before the first marked step, the report
+  records each user table's row count and a fingerprint of its rows.
+- **Elapsed time.** Each marked step and each statement of a migration file is
+  timed on the client.
+- **Locks.** A second connection samples `pg_locks` every `--profile-interval`
+  while the step runs and once before and after it. A lock seen in a sample is
+  reported with a lower bound of how long it was held and, when samples without
+  it were taken on both sides, an upper bound. A lock shorter than the interval
+  can be missed, so the report never states that a lock was absent. A lock
+  still held after the statement that took it ends is flagged, because a
+  migration file's transaction holds it until the file commits.
+- **Rewrites.** A `table_rewrite` event trigger records each rewritten table and
+  the reason. Installing it needs a superuser; without one the metric is
+  `unavailable`, and the storage changes (`relfilenode`) are still reported.
+- **Sizes.** Heap, index and TOAST bytes of every user table, before and after
+  the step. The growth is the stored-size difference, not the peak during the
+  step.
+
+Every metric reports one of the states `measured`, `partial`, `unavailable`,
+`unsupported`, or `failed`, with a reason when it is not `measured`. A metric
+that was not measured is never reported as zero. `--profile-require` and every
+limit turn a metric that is not `measured` into a case failure. A case that
+exceeds a limit fails with its whole profile in the report, in every `--report`
+format. Without `--profile`, a run and its report are byte for byte the same
+whether or not a step is marked.
+
 ## Exit contract
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | Every case passed. |
-| `1` | The runner completed and at least one case failed. |
+| `1` | The runner completed and at least one case failed, including a case that exceeded a profiling limit. |
 | `2` | Usage, input, connection, interruption, setup, or report failure. |
 
 For examples and CI guidance, see

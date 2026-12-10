@@ -250,6 +250,7 @@ export const sidebar = [
     items: [
       { slug: 'testing/overview', label: 'Overview' },
       { slug: 'testing/migrations-and-schema' },
+      { slug: 'testing/profile-migrations' },
       { slug: 'testing/ci', label: 'Run checks in CI' },
     ],
   },
