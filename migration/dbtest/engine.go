@@ -479,8 +479,8 @@ var reportHTMLTemplate = template.Must(template.Must(template.New("dbtest-report
       {{if .Detail}}<span class="detail">{{.Detail}}</span>{{end}}
     </li>
     {{end}}
-  </ul>{{if .Profile}}{{template "profile" .Profile}}{{end}}
-  {{range .Warnings}}<div class="detail">WARNING {{.}}</div>{{end}}
+  </ul>{{if .Profile}}{{template "profile" .Profile}}{{end}}{{range .Warnings}}
+  <div class="detail">WARNING {{.}}</div>{{end}}
 </div>
 {{end}}
 </div>
