@@ -197,6 +197,7 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		DevURL:              opts.devURL,
 		SkipUnusedDevURL:    !dbcli.ChecksUnusedDevURL(cmd, diffDevURLFlag),
 		ServerVersion:       opts.serverVersion,
+		ServerVersionFlag:   "--" + serverversion.FlagName,
 		Exclude:             exclude,
 		ExcludeSources:      excludeSources,
 		Schemas:             schemas,

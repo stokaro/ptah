@@ -41,15 +41,17 @@ func clickHouse() descriptor.Dialect {
 
 		// SELECT version() answers a bare "26.7.3.19"; system.build_options
 		// reports VERSION_FULL "ClickHouse 26.7.3.19", which is the server
-		// naming itself. CHECK GRANT arrived in 24.11, 25.10 is the first
-		// release that evaluates the null-safe comparison in a table's stored
-		// expressions, and 26.11 the first that keeps a quoted not quoted in a
-		// stored definition. A string with no readable version takes the lower
-		// arm: a database-realm cleanup that the CHECK GRANT key guards is one
-		// Ptah would rather decline than run on a privilege answer it could not
-		// obtain (stokaro/ptah#916), and a table that stores <=> or `not` is
-		// refused rather than planned for a server that may refuse its rows or
-		// fail to read it back.
+		// naming itself. CHECK GRANT and the workload entities arrived in
+		// 24.11, 25.10 is the first release that evaluates the null-safe
+		// comparison in a table's stored expressions, and 26.11 the first that
+		// keeps a quoted not quoted in a stored definition. A string with no
+		// readable version takes the lower arm: a database-realm cleanup that
+		// the CHECK GRANT key guards is one Ptah would rather decline than run
+		// on a privilege answer it could not obtain (stokaro/ptah#916), a table
+		// that stores <=> or `not` is refused rather than planned for a server
+		// that may refuse its rows or fail to read it back, and a declared
+		// workload entity is refused rather than planned for a server that may
+		// have none.
 		// Ptah models no identifier limit for ClickHouse.
 		Capabilities: descriptor.Capabilities{
 			DefaultPreset: "ClickHouse24",

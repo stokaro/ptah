@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/core/sqlext"
-	"ptah.run/core/yamlext"
 	"ptah.run/dbschema"
+	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testexternal"
@@ -171,12 +171,16 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	dialect, err := atlasurl.DialectFromURL(devURL)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{
 		Runtime:               runtime,
 		Cases:                 cases,
 		DBURL:                 devURL,
 		ReportKind:            "PLAN",
-		ResolveSchema:         atlasPlanTestSchemaResolver(cmd.Context(), dir, runtime.YAML(), runtime.SQL()),
+		ResolveSchema:         atlasPlanTestSchemaResolver(cmd.Context(), dir, dialect, runtime),
 		ApplyPlan:             atlasPlanTestPlanApplier(dir, runtime),
 		AllowExternalCommands: allowExternal,
 	})
@@ -198,14 +202,21 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 // atlasPlanTestSchemaResolver loads the desired state a `schema` block names.
 //
 // Paths resolve against the directory holding the test files, which is what
-// makes a case portable: the snapshot it names travels with it.
-func atlasPlanTestSchemaResolver(ctx context.Context, dir string, owners yamlext.Set, sql sqlext.Set) func(string) (*schemamodel.Database, error) {
+// makes a case portable: the snapshot it names travels with it. The snapshot
+// is read as a document of the dev database's dialect, with the runtime's
+// owners and coverage vocabulary, as `schema apply` reads it: a ClickHouse
+// table keeps the ORDER BY of its engine, and a header that names an owner's
+// kind, such as the `workload_entity` record of a ClickHouse schema inspected
+// by a restricted account, is read rather than refused.
+func atlasPlanTestSchemaResolver(ctx context.Context, dir, dialect string, runtime *engine.Runtime) func(string) (*schemamodel.Database, error) {
 	return func(url string) (*schemamodel.Database, error) {
 		path, err := atlasPlanTestLocalPath(dir, url, "schema")
 		if err != nil {
 			return nil, err
 		}
-		return schemafile.Load(ctx, path, schemafile.Options{YAML: owners, SQL: sql})
+		return schemafile.Load(ctx, path, schemafile.Options{
+			Dialect: dialect, YAML: runtime.YAML(), SQL: runtime.SQL(), CoverageVocabulary: runtime.CoverageVocabulary(),
+		})
 	}
 }
 

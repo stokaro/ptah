@@ -33,7 +33,7 @@ func planFor(dialect string) (plan, bool) {
 	withChangefeeds := withTopicKeys(withAccessKeys(withChangefeedKeys(withColumnFamilies, normalized)), normalized)
 	withObjects := withCoordinationNodes(withReplicationKeys(withChangefeeds, normalized))
 	withTableSettings := withTableSettingKeys(withObjects, normalized)
-	withWorkloads := withWorkloadKeys(withFullTextKeys(withVectorKeys(withTableSettings, normalized), normalized))
+	withWorkloads := withWorkloadEntities(withWorkloadKeys(withFullTextKeys(withVectorKeys(withTableSettings, normalized), normalized)), normalized)
 	return withSessionModeKeys(withRoutineReplacement(withColumnStoreKeys(withExternalKeys(withSecretKeys(withWorkloads)), normalized))), true
 }
 

@@ -83,6 +83,25 @@ func CompareReportingUndecidedAdditions(
 	opts *config.CompareOptions,
 	runtime schemapreparation.Runtime,
 ) (*difftypes.SchemaDiff, Diagnostics, error) {
+	return CompareReportingUndecidedAdditionsFor(ctx, desired, database, opts, capability.Capabilities{}, runtime)
+}
+
+// CompareReportingUndecidedAdditionsFor is [CompareReportingUndecidedAdditions]
+// for a target whose capabilities the caller states without a connection, such
+// as the server version an offline diff names or the server a dev database
+// answers with: what a capability says the target can hold decides what the
+// comparison plans, refuses or reports. The
+// zero set takes the dialect's default preset, which is what
+// CompareReportingUndecidedAdditions plans for. Like that entry point, it
+// records no connected account.
+func CompareReportingUndecidedAdditionsFor(
+	ctx context.Context,
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	opts *config.CompareOptions,
+	caps capability.Capabilities,
+	runtime schemapreparation.Runtime,
+) (*difftypes.SchemaDiff, Diagnostics, error) {
 	// No connection read how the server compares database and table names,
 	// so a name that matches another only without regard to case is refused
 	// rather than planned under either answer.
@@ -97,7 +116,7 @@ func CompareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
-	return compareReportingUndecidedAdditions(ctx, desired, database, opts, capability.Capabilities{}, 0, runtime, nil)
+	return compareReportingUndecidedAdditions(ctx, desired, database, opts, caps, 0, runtime, nil)
 }
 
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
@@ -265,7 +284,7 @@ func compareReportingUndecidedAdditions(
 	}
 	// An index of a view whose query changes, where that change drops it.
 	compare.IndexesOfChangedViews(desired, database, diff, opts.Dialect, identifierSemantics)
-	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions, caps)
+	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions)
 
 	// Compare RLS policies (PostgreSQL-specific feature)
 	compare.RLSPoliciesWithSemantics(
