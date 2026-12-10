@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/revisiontable"
@@ -294,7 +295,7 @@ func (l *SchemaApplyLog) ensureTable(ctx context.Context, m *Migrator) error {
 	if err := m.refuseForeignMetadataTable(ctx, revisiontable.ApplyLog); err != nil {
 		return err
 	}
-	ddl, err := m.createSchemaApplyLogTableSQL()
+	ddl, err := m.createSchemaApplyLogTableSQL(ctx)
 	if err != nil {
 		return err
 	}
@@ -334,19 +335,55 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.qualifiedMetadataT
 }
 
 // createSchemaApplyLogTableSQL is the DDL for the schema apply log in the
-// spelling the engine's revision table states. An engine that describes its
+// spelling the engine's revision table states, with the engine clause
+// [Migrator.schemaApplyLogEngineClause] chooses. An engine that describes its
 // own tables and not this one keeps no schema apply log, and every entry is
 // lost with that reason rather than written in another engine's spelling.
-func (m *Migrator) createSchemaApplyLogTableSQL() (string, error) {
+func (m *Migrator) createSchemaApplyLogTableSQL(ctx context.Context) (string, error) {
 	statement := m.revisionTable().CreateApplyLog
 	if statement == "" {
 		return "", fmt.Errorf("the %s revision table descriptor states no schema apply log", m.connectionDialect())
+	}
+	engine, err := m.schemaApplyLogEngineClause(ctx)
+	if err != nil {
+		return "", err
 	}
 	table := m.qualifiedMetadataTable(revisiontable.ApplyLog)
 	object := m.quoteIdentifier(revisiontable.ApplyLog)
 	if schema := m.metadataTableSchemaName(); schema != "" {
 		object = m.quoteIdentifier(schema) + "." + object
 	}
-	return expandTableStatement(statement, table, sqlStringLiteral(object),
-		revisionEngineClauseFor(m.connectionDialect(), m.migrationsEngine)), nil
+	return expandTableStatement(statement, table, sqlStringLiteral(object), engine), nil
+}
+
+// schemaApplyLogEngineClause is the engine clause of the schema apply log: the
+// engine the migrator was given; else, on an engine whose databases decide a
+// table's engine, the clause the descriptor states for the engine of the
+// database the log is created in
+// ([descriptor.RevisionTable.DatabaseEngineClauses]); else the engine's usual
+// clause. `ptah schema apply` names no engine, so on ClickHouse the log in a
+// Replicated database is a replicated table, which that database requires
+// under database_replicated_allow_only_replicated_engine, and which keeps
+// every replica's entries in one record without it.
+func (m *Migrator) schemaApplyLogEngineClause(ctx context.Context) (string, error) {
+	dialect := m.connectionDialect()
+	table := m.revisionTable()
+	if m.migrationsEngine != "" || table.DatabaseEngineQuery == "" {
+		return revisionEngineClauseFor(dialect, m.migrationsEngine), nil
+	}
+	var engine string
+	query := sqlutil.Rebind(dialect, table.DatabaseEngineQuery)
+	if err := m.conn.QueryRowContext(ctx, query, m.metadataTableSchemaName()).Scan(&engine); err != nil {
+		return "", fmt.Errorf("read the engine of the database the schema apply log is created in: %w", err)
+	}
+	return databaseEngineClause(dialect, table, engine), nil
+}
+
+// databaseEngineClause is the engine clause table states for a database of
+// engine, else the dialect's usual clause.
+func databaseEngineClause(dialect string, table descriptor.RevisionTable, engine string) string {
+	if clause, found := table.DatabaseEngineClauses[engine]; found {
+		return clause
+	}
+	return revisionEngineClauseFor(dialect, "")
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -20,15 +21,26 @@ import (
 const bareReplicatedSchema = "CREATE TABLE events (id UInt64, ver UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;\n" +
 	"CREATE TABLE versions (id UInt64, ver UInt64) ENGINE = ReplicatedReplacingMergeTree(ver) ORDER BY id;\n"
 
+// replicatedDatabaseEngine is the engine of a Replicated database whose Keeper
+// path is its own name, for [keeperDatabaseOf].
+const replicatedDatabaseEngine = "Replicated('/clickhouse/databases/{database_name}', '{shard}', '{replica}')"
+
 // bareReplicatedDatabase creates a Replicated database, whose Keeper path is
-// its own name, on the ClickHouse server with Keeper, dropped with SYNC when
-// the test ends, and returns its URL.
+// its own name, on the ClickHouse server with Keeper, and returns its URL.
 func bareReplicatedDatabase(c *qt.C) string {
+	c.Helper()
+	return keeperDatabaseOf(c, replicatedDatabaseEngine)
+}
+
+// keeperDatabaseOf creates a database of engine on the ClickHouse server with
+// Keeper, dropped with SYNC when the test ends, and returns its URL.
+// {database_name} in engine stands for the database's name.
+func keeperDatabaseOf(c *qt.C, engine string) string {
 	c.Helper()
 	adminURL := dbtarget.URL(c, dbtarget.ClickHouseKeeper)
 	admin := connectDevDialect(c, adminURL)
 	name := devDialectScratchName()
-	_, err := admin.ExecContext(c.Context(), "CREATE DATABASE "+name+" ENGINE = Replicated('/clickhouse/databases/"+name+"', '{shard}', '{replica}')")
+	_, err := admin.ExecContext(c.Context(), "CREATE DATABASE "+name+" ENGINE = "+strings.ReplaceAll(engine, "{database_name}", name))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() {
 		_, dropErr := admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" SYNC")

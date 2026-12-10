@@ -33,6 +33,11 @@ func TestNewRegistry_RevisionTable_HappyPath(t *testing.T) {
 			EngineClause:   " ENGINE=InnoDB",
 			RequiredEngine: "InnoDB",
 		}},
+		{name: "database engine clauses with their query and an engine clause", table: descriptor.RevisionTable{
+			EngineClause:          " ENGINE = MergeTree",
+			DatabaseEngineQuery:   "SELECT engine FROM system.databases WHERE name = ?",
+			DatabaseEngineClauses: map[string]string{"Replicated": " ENGINE = ReplicatedMergeTree"},
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -84,6 +89,39 @@ func TestNewRegistry_RevisionTable_FailurePath(t *testing.T) {
 			name:  "a query size setting with no limit",
 			table: descriptor.RevisionTable{QuerySizeSetting: "max_query_size"},
 			want:  `invalid dialect descriptor: dialect "alpha": a query size limit and the setting it reads are stated together`,
+		},
+		{
+			name: "a database engine query with no clauses",
+			table: descriptor.RevisionTable{
+				EngineClause:        " ENGINE = MergeTree",
+				DatabaseEngineQuery: "SELECT engine FROM system.databases WHERE name = ?",
+			},
+			want: `invalid dialect descriptor: dialect "alpha": a database engine query and the clauses it selects are stated together`,
+		},
+		{
+			name: "database engine clauses with no query",
+			table: descriptor.RevisionTable{
+				EngineClause:          " ENGINE = MergeTree",
+				DatabaseEngineClauses: map[string]string{"Replicated": " ENGINE = ReplicatedMergeTree"},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": a database engine query and the clauses it selects are stated together`,
+		},
+		{
+			name: "database engine clauses with no engine clause",
+			table: descriptor.RevisionTable{
+				DatabaseEngineQuery:   "SELECT engine FROM system.databases WHERE name = ?",
+				DatabaseEngineClauses: map[string]string{"Replicated": " ENGINE = ReplicatedMergeTree"},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": database engine clauses need an engine clause for the other databases`,
+		},
+		{
+			name: "an empty database engine clause",
+			table: descriptor.RevisionTable{
+				EngineClause:          " ENGINE = MergeTree",
+				DatabaseEngineQuery:   "SELECT engine FROM system.databases WHERE name = ?",
+				DatabaseEngineClauses: map[string]string{"Atomic": " ENGINE = MergeTree", "Replicated": " "},
+			},
+			want: `invalid dialect descriptor: dialect "alpha": the database engine "Replicated" has an empty engine clause`,
 		},
 	}
 	for _, test := range tests {

@@ -91,6 +91,17 @@ both are refused before the command connects.
 [the migration log](../../versioned/migration-log/#the-run-reference) stores
 them the same way.
 
+## The table on ClickHouse
+
+On ClickHouse the log is a `MergeTree` table. In a database of the `Replicated`
+engine it is a `ReplicatedMergeTree` table written without arguments, so the
+server gives it its `default_replica_path` and `default_replica_name`. Such a
+database refuses a `MergeTree` table when
+`database_replicated_allow_only_replicated_engine` is on, and without the
+setting it keeps a `MergeTree` table's rows on the replica that wrote them.
+Ptah reads the database's engine from `system.databases` before it creates the
+table. A log that exists keeps the engine it was created with.
+
 ## When an entry cannot be written
 
 A failed write never fails the apply, and it changes neither the outcome nor
