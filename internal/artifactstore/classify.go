@@ -30,12 +30,13 @@ var errCredentials = errors.New("obtaining the credentials for the store failed"
 // 429 from the service), a request that timed out, a connection that could not
 // be opened or that broke while reading or writing, a connection the server
 // closed before it answered (io.EOF inside a *url.Error, which a TLS handshake
-// cut short reports too), a response cut short, and a name lookup the resolver
-// calls temporary or that timed out. A certificate that does not verify, a
-// credential that cannot be obtained or that the service refuses, and any
-// other failed name lookup -- a host that does not resolve, an answer with no
-// usable address -- are refusals: they describe the configuration, and serving
-// the read from a backup would hide them. Everything else, "not found",
+// cut short reports too, or the idle close net/http reports for the same EOF),
+// a response cut short, and a name lookup the resolver calls temporary or that
+// timed out. A certificate that does not verify, a credential that cannot be
+// obtained or that the service refuses, and any other failed name lookup -- a
+// host that does not resolve, an answer with no usable address -- are
+// refusals: they describe the configuration, and serving the read from a
+// backup would hide them. Everything else, "not found",
 // "access denied" and a proxy that cannot be reached included, is an answer
 // and not an outage.
 //
@@ -54,7 +55,7 @@ func IsUnavailable(err error) bool {
 	}
 	// A body that ends is io.EOF too; only the transport's EOF, before any
 	// answer, is an outage.
-	if urlErr, ok := errors.AsType[*url.Error](err); ok && errors.Is(urlErr.Err, io.EOF) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && closedBeforeAnswer(urlErr.Err) {
 		return true
 	}
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
@@ -96,6 +97,29 @@ func isRefusal(err error) bool {
 	}
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && !dnsErr.IsTemporary && !dnsErr.IsTimeout {
 		return true
+	}
+	return false
+}
+
+// serverClosedIdle is the text net/http gives a connection the server closed
+// before the transport had registered the request on it. The transport reads
+// the server's EOF as an idle close then, retries the request only on a
+// reused connection, and does not export the error, so the text is the only
+// way to know it.
+const serverClosedIdle = "http: server closed idle connection"
+
+// closedBeforeAnswer reports whether a transport error says the server closed
+// the connection before it answered: io.EOF, or the idle close net/http
+// reports for the same EOF when it reads it before the request is on the
+// connection. Which of the two a closing server produces depends on timing.
+func closedBeforeAnswer(err error) bool {
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err.Error() == serverClosedIdle {
+			return true
+		}
 	}
 	return false
 }
