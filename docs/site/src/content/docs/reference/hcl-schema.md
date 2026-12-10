@@ -136,9 +136,12 @@ block. PostgreSQL names it `<table>_<column>_check`, and
 `check { expr = "n > 0 AND n < 100" }` is synced with the CHECK
 `accounts_n_check` that `CHECK (n > 0 AND n < 100)` creates.
 
-`disabled = true` on a `check` or a `foreign_key` declares a SQL Server
-constraint the server keeps and checks no row against, which a plan writes as
-`ALTER TABLE ... NOCHECK CONSTRAINT`. Another engine refuses the declaration.
+`disabled = true` on a `check`, a `foreign_key`, or a `constraint` block of
+type `CHECK` or `FOREIGN KEY` declares a SQL Server constraint the server keeps
+and checks no row against, which a plan writes as
+`ALTER TABLE ... NOCHECK CONSTRAINT`. `schema inspect` writes a constraint
+block for a `CHECK` or foreign key that carries what its own block has no room
+for, such as a comment, and writes the state there too. Another engine refuses the declaration.
 See [checks and foreign keys the server does not check](../../databases/sqlserver/#checks-and-foreign-keys-the-server-does-not-check).
 
 The YDB provider claims the `coordination_node` block and no attribute of a

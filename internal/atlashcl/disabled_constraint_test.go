@@ -93,3 +93,82 @@ func TestParse_DisabledConstraint_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s).*disabled.*`)
 	c.Assert(db, qt.IsNil)
 }
+
+// constraintBlockDocument declares a CHECK and a foreign key of child as Ptah
+// constraint blocks, the shape a constraint that does not fit its Atlas block
+// takes, with body written in each block.
+func constraintBlockDocument(body string) []byte {
+	return []byte(`schema "dbo" {
+}
+
+table "parent" {
+  schema = schema.dbo
+  column "id" {
+    type = int
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+
+table "child" {
+  schema = schema.dbo
+  column "n" {
+    type = int
+  }
+  column "parent_id" {
+    type = int
+  }
+  constraint "ck_n" {
+    type    = "CHECK"
+    check   = "n > 0"
+    comment = "positive"
+` + body + `
+  }
+  constraint "fk_parent" {
+    type            = "FOREIGN KEY"
+    columns         = ["parent_id"]
+    foreign_table   = "dbo.parent"
+    foreign_columns = ["id"]
+    comment         = "owner"
+` + body + `
+  }
+}
+`)
+}
+
+// TestParse_DisabledConstraintBlock_HappyPath reads `disabled` on a Ptah
+// constraint block, which the HCL writer uses for a CHECK or foreign key that
+// carries what its Atlas block cannot, such as a comment. Read back enabled,
+// the export of a database plans the enable that the rows refuse.
+func TestParse_DisabledConstraintBlock_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want map[string]bool
+	}{
+		{name: "disabled", body: "    disabled = true", want: map[string]bool{"ck_n": true, "fk_parent": true}},
+		{name: "left out", body: "", want: map[string]bool{"ck_n": false, "fk_parent": false}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.Parse(t.Context(), constraintBlockDocument(test.body), "schema.hcl")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(constraintStates(db), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestParse_DisabledConstraintBlock_FailurePath refuses a value that is no
+// boolean in a constraint block.
+func TestParse_DisabledConstraintBlock_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := atlashcl.Parse(t.Context(), constraintBlockDocument(`    disabled = "yes"`), "schema.hcl")
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*disabled.*`)
+	c.Assert(db, qt.IsNil)
+}

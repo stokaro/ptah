@@ -1198,9 +1198,6 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 }
 
 func (r *renderer) renderPtahConstraint(constraint schemamodel.Constraint) {
-	if constraint.Disabled {
-		r.warn(constraintPath(constraint), "a disabled constraint written as a constraint block is read back enabled")
-	}
 	r.linef(`  constraint %s {`, quote(constraint.Name))
 	r.stringAttr(2, "type", constraint.Type)
 	r.stringAttr(2, "using", constraint.UsingMethod)
@@ -1225,6 +1222,9 @@ func (r *renderer) renderPtahConstraint(constraint schemamodel.Constraint) {
 	r.stringAttr(2, "on_delete", constraint.OnDelete)
 	r.stringAttr(2, "on_update", constraint.OnUpdate)
 	r.stringAttr(2, "comment", constraint.Comment)
+	if constraint.Disabled {
+		r.rawAttr(2, "disabled", "true")
+	}
 	r.line("  }")
 }
 

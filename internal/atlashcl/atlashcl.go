@@ -1206,6 +1206,12 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	// A CHECK or foreign key that does not fit its Atlas block is written
+	// here, disabled or not; the renderer refuses the state on any other kind.
+	disabled, err := p.boolAttr(block, "disabled", "constraint", false)
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	constraint := schemamodel.Constraint{
 		StructName:      table.StructName,
 		Name:            block.Labels[0],
@@ -1223,6 +1229,7 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		Comment:         comment,
 		WithoutOverlaps: withoutOverlaps,
 		Period:          period,
+		Disabled:        disabled,
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
@@ -2161,6 +2168,7 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 		"on_delete":        true,
 		"on_update":        true,
 		"comment":          true,
+		"disabled":         true,
 	}, "constraint")
 }
 
