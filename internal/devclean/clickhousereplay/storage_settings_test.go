@@ -428,11 +428,78 @@ func TestGuardValidate_FailurePathSettingAfterAKeywordColumn(t *testing.T) {
 	}
 }
 
-// A column named like a storage setting is read as the setting where the
-// token after it does not make it part of an expression: where it is declared,
-// assigned, compared with an equals sign or listed before a comma. The guard
-// refuses it there rather than read which list it stands in; a run that
-// trusts its SQL replays it.
+// A table, a view or a dictionary named disk or table_disk is not a setting:
+// after a dot or after TABLE, INTO, EXISTS, VIEW, DICTIONARY or TO the name
+// is the object's, in the statement as written and in the server's reading of
+// it, which on 26.11 prints an ALTER's actions in parentheses after the
+// table's name.
+func TestGuardValidate_HappyPathTableNamedLikeAStorageSetting(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+	}{
+		{name: "CREATE TABLE", statement: "CREATE TABLE disk (ts DateTime, free UInt64) ENGINE = MergeTree ORDER BY ts"},
+		{name: "CREATE TABLE qualified", statement: "CREATE TABLE ptah_dev.disk (ts DateTime, free UInt64) ENGINE = MergeTree ORDER BY ts"},
+		{name: "CREATE TABLE in backticks", statement: "CREATE TABLE `disk` (ts DateTime, free UInt64) ENGINE = MergeTree ORDER BY ts"},
+		{name: "CREATE TABLE IF NOT EXISTS", statement: "CREATE TABLE IF NOT EXISTS disk (ts DateTime, free UInt64) ENGINE = MergeTree ORDER BY ts"},
+		{name: "INSERT INTO VALUES", statement: "INSERT INTO disk (ts, free) VALUES (now(), 1)"},
+		{name: "INSERT INTO SELECT qualified", statement: "INSERT INTO ptah_dev.disk (ts, free) SELECT now(), 1"},
+		{name: "ALTER TABLE as 26.11 prints it", statement: "ALTER TABLE disk\n    (ADD COLUMN `x` UInt8)"},
+		{name: "CREATE VIEW", statement: "CREATE VIEW disk (ts DateTime) AS SELECT ts FROM ptah_dev.metrics"},
+		{
+			name:      "CREATE MATERIALIZED VIEW TO",
+			statement: "CREATE MATERIALIZED VIEW ptah_dev.disk_mv TO disk (ts DateTime, free UInt64) AS SELECT ts, free FROM ptah_dev.metrics",
+		},
+		{
+			name:      "CREATE DICTIONARY",
+			statement: "CREATE DICTIONARY disk (k UInt64, v String) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)",
+		},
+		{name: "a table named table_disk", statement: "CREATE TABLE table_disk (ts DateTime) ENGINE = MergeTree ORDER BY ts"},
+		{name: "rows into a table named table_disk", statement: "INSERT INTO ptah_dev.table_disk (ts) VALUES (now())"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// Only a bare word and a dot put a name in an object's place. A disk call
+// after any other token is refused, a quoted word included.
+func TestGuardValidate_FailurePathDiskCallAfterAnotherWord(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+	}{
+		{name: "after FROM", statement: "INSERT INTO ptah_dev.t SELECT * FROM disk(type = local, path = '/tmp/x/')"},
+		{
+			name:      "after a quoted TABLE",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = `TABLE` disk(type = local, path = '/tmp/x/')",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, `clickhouse migration replay rejects inline disk definition because .*`)
+		})
+	}
+}
+
+// A column named like a storage setting is read as the setting unless the
+// token after it makes it part of an expression ([isColumnFollower] in the
+// package): a comparison other than =, an arithmetic operator, ||, a
+// subscript, a cast, ? or one of the words of IN, LIKE, BETWEEN, IS, AND, OR,
+// GLOBAL and FROM. Every other token leaves it the setting. The guard refuses
+// it there rather than read which list it stands in; a run that trusts its SQL
+// replays it.
 func TestGuardValidate_FailurePathStorageSettingNameAsAColumn(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -458,6 +525,36 @@ func TestGuardValidate_FailurePathStorageSettingNameAsAColumn(t *testing.T) {
 			name:      "selected before another column",
 			statement: "INSERT INTO ptah_dev.paths SELECT remote_fs_zero_copy_zookeeper_path, x FROM ptah_dev.src",
 			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+		{
+			name:      "before a closing parenthesis",
+			statement: "CREATE TABLE ptah_dev.volumes (id UInt64, d String) ENGINE = MergeTree ORDER BY (id, table_disk)",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "at the end of the statement",
+			statement: "CREATE TABLE ptah_dev.volumes (id UInt64, d String) ENGINE = MergeTree ORDER BY table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "before AS",
+			statement: "INSERT INTO ptah_dev.paths SELECT table_disk AS d FROM ptah_dev.src",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "before DESC",
+			statement: "CREATE TABLE ptah_dev.volumes (id UInt64, d String) ENGINE = MergeTree ORDER BY table_disk DESC",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "before a dot",
+			statement: "INSERT INTO ptah_dev.paths SELECT table_disk.1 FROM ptah_dev.src",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a table read after FROM",
+			statement: "INSERT INTO ptah_dev.paths SELECT d FROM table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
 		},
 	}
 	for _, test := range tests {

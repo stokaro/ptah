@@ -41,23 +41,25 @@ import (
 // lines, the server takes neither a setting's name nor the disk call in single
 // quotes.
 //
-// The name is a setting unless the token after it makes it a column in an
-// expression ([isColumnFollower]). An equals sign does not: 26.11 and 24.10
-// read `table_disk == 1` as the setting too. Neither does the end of a list,
-// since 26.11 reads a setting written with no value, `SETTINGS table_disk`, as
-// set to true.
+// A name the token before it puts in an object's place ([namesAnObject]) is
+// that object's name, so a table called disk or table_disk is not refused.
+// Every other name is a setting unless the token after it makes it a column
+// in an expression ([isColumnFollower]). An equals sign does not: 26.11 and
+// 24.10 read `table_disk == 1` as the setting too. Neither does the end of a
+// list, since 26.11 reads a setting written with no value, `SETTINGS
+// table_disk`, as set to true.
 //
 // A reader that follows the grammar of every list is only as strong as its
 // rules for the end of a list, and each rule it gets wrong hides the settings
 // after it: a number the lexer splits where the server does not, a name
 // written with no value, a clause the reader does not know. The scan reads no
-// such rule. Its cost is a column of the same name, refused where it is
-// declared, assigned, compared with an equals sign or listed before a comma,
-// and a run that trusts its SQL lifts the refusal.
+// such rule. Its cost is a column of the same name, refused wherever no
+// column follower comes after it, and a run that trusts its SQL lifts the
+// refusal.
 func externalStorageSetting(tokens []lexer.Token) string {
 	tokens = sqlTokens(tokens)
 	for index, token := range tokens {
-		if !isNameToken(token) {
+		if !isNameToken(token) || index > 0 && namesAnObject(tokens[index-1]) {
 			continue
 		}
 		name := strings.ToLower(tokenText(token))
@@ -78,6 +80,31 @@ func externalStorageSetting(tokens []lexer.Token) string {
 func isNameToken(token lexer.Token) bool {
 	return token.Type == lexer.TokenIdentifier ||
 		token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)
+}
+
+// namesAnObject reports a token after which a name is the name of a table, a
+// view or a dictionary: the dot of a qualified name, and the unquoted words
+// TABLE, INTO, EXISTS, VIEW, DICTIONARY and TO, after which CREATE, ALTER,
+// INSERT and a materialized view's TO clause take a name and then a list in
+// parentheses. Measured on 26.11 and 24.10, neither line takes a disk call
+// after any of them, `disk = db.disk(...)` and `disk = TABLE disk(...)`
+// included, and either prints a disk the statement defines as `disk =
+// disk(...)`, so the server's reading of a statement still shows every such
+// disk to the scan. A qualified setting name, `x.table_disk`, is an unknown
+// setting on both lines.
+func namesAnObject(token lexer.Token) bool {
+	if token.MatchOperatorValue(".") {
+		return true
+	}
+	if token.Type != lexer.TokenIdentifier {
+		return false
+	}
+	switch strings.ToUpper(token.Value) {
+	case "DICTIONARY", "EXISTS", "INTO", "TABLE", "TO", "VIEW":
+		return true
+	default:
+		return false
+	}
 }
 
 // isStorageSettingName reports the lower-case name of a setting the note above
@@ -136,8 +163,9 @@ func refuseExternalStorageSetting(tokens []lexer.Token) error {
 		Reason: "it gives a table storage the server reaches outside the dev database, a disk the statement " +
 			"defines, a Keeper path or a disk's root, which the cleanup does not remove",
 		Remedy: "name a disk or a storage policy the server's configuration declares, or leave the setting out; " +
-			"a column of the same name is read as the setting unless IN, FROM or a comparison other than = " +
-			"follows it, and replays on a run that trusts its SQL",
+			"a column of the same name is read as the setting unless a comparison other than =, an arithmetic " +
+			"operator, ||, a subscript, a cast, ? or one of AND, BETWEEN, FROM, GLOBAL, ILIKE, IN, IS, LIKE, " +
+			"NOT and OR follows it, and replays on a run that trusts its SQL",
 	}
 }
 

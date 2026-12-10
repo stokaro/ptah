@@ -405,6 +405,51 @@ func TestBaselineShadowReplaysMapRowsE2E(t *testing.T) {
 	}
 }
 
+var diskTableHistory = [][]string{
+	{"CREATE TABLE disk (ts DateTime, free UInt64) ENGINE = MergeTree ORDER BY ts"},
+	{
+		"ALTER TABLE disk ADD COLUMN host String",
+		"INSERT INTO disk (ts, free, host) VALUES (now(), 1, 'a')",
+	},
+}
+
+// A history that creates, alters and fills a table named disk, as a metrics
+// schema names one, replays on a shadow database on either line. The replay
+// reads disk followed by a parenthesis as a disk the statement defines unless
+// a dot or a word such as TABLE or INTO puts it in a table's place, and 26.11
+// prints the ALTER as `ALTER TABLE disk (ADD COLUMN ...)`, so without that
+// reading the baseline is refused.
+func TestBaselineShadowReplaysATableNamedDiskE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			target := historyTarget(c, adminURL, diskTableHistory)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, diskTableHistory),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{
+				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied' ORDER BY version",
+			}), qt.DeepEquals, [][]string{{"1", "2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // Two statements the server decides are confined: a plain view stores its
 // query with the placeholder in it, unsubstituted, and fills it in only when
 // the view is read; and a disk or a storage policy the server's configuration
