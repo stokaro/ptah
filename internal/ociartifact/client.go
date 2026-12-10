@@ -48,6 +48,13 @@ type ClientOptions struct {
 	// in three places that must not disagree. An attachment may still override
 	// it. The zero value is [ReferrerPolicyAuto].
 	ReferrerPolicy ReferrerPolicy
+	// Backups name stores that mirror the one a push or pull addresses: a
+	// push writes the artifact to each after the primary and fails when any
+	// write fails, and a pull reads from the first available store. Each is
+	// a repository location without a tag or digest, an oci:// repository or
+	// an object-storage reference; the selector comes from the reference the
+	// push or pull names. Copies and every other operation ignore them.
+	Backups []string
 }
 
 // Client stores and retrieves Ptah artifacts from OCI repositories.
@@ -131,7 +138,11 @@ func (c *Client) Push(ctx context.Context, rawRef string, fsys fs.FS, opts PushO
 	// an air-gapped producer must not be given a second code path to trust.
 	// copyDestination refuses a digest, so this function does not make that
 	// check for itself.
-	endpoint, err := c.copyDestination(rawRef)
+	endpoint, err := c.copyDestination(ctx, rawRef)
+	if err != nil {
+		return PushResult{}, err
+	}
+	endpoint, err = c.withBackups(ctx, endpoint)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -158,7 +169,11 @@ func (c *Client) Pull(ctx context.Context, rawRef string, opts PullOptions) (Art
 	// A layout is readable here for the same reason it is writable above.
 	// Without it, embedrelease.Fetch has to branch on the reference kind
 	// itself, which is one recognition living in two places.
-	endpoint, err := c.copySource(rawRef)
+	endpoint, err := c.copySource(ctx, rawRef)
+	if err != nil {
+		return Artifact{}, err
+	}
+	endpoint, err = c.withBackups(ctx, endpoint)
 	if err != nil {
 		return Artifact{}, err
 	}

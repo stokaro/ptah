@@ -10,6 +10,8 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/errdef"
+
+	"ptah.run/internal/artifactstore"
 )
 
 // ErrTagRequired reports a promotion asked for without naming the alias to move.
@@ -139,9 +141,12 @@ type copyEndpoint struct {
 // import from one are the same operation as a registry-to-registry copy, and
 // making them a separate verb would give an air-gapped environment a second
 // code path to trust.
-func (c *Client) copySource(raw string) (copyEndpoint, error) {
+func (c *Client) copySource(ctx context.Context, raw string) (copyEndpoint, error) {
 	if IsLayoutRef(raw) {
 		return openLayoutEndpoint(raw)
+	}
+	if artifactstore.IsReference(raw) {
+		return openObjectSource(ctx, raw)
 	}
 	ref, err := ParseRef(raw)
 	if err != nil {
@@ -163,9 +168,12 @@ func (c *Client) copySource(raw string) (copyEndpoint, error) {
 //
 // A digest names content that already exists, so there is nothing for a copy to
 // create at that address.
-func (c *Client) copyDestination(raw string) (copyEndpoint, error) {
+func (c *Client) copyDestination(ctx context.Context, raw string) (copyEndpoint, error) {
 	if IsLayoutRef(raw) {
 		return openLayoutEndpoint(raw)
+	}
+	if artifactstore.IsReference(raw) {
+		return openObjectDestination(ctx, raw)
 	}
 	ref, err := ParseRef(raw)
 	if err != nil {
@@ -221,11 +229,11 @@ func (c *Client) CopyArtifact(
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	source, err := c.copySource(srcRef)
+	source, err := c.copySource(ctx, srcRef)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("parse source: %w", err)
 	}
-	destination, err := c.copyDestination(dstRef)
+	destination, err := c.copyDestination(ctx, dstRef)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("parse destination: %w", err)
 	}

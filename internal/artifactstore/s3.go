@@ -1,0 +1,136 @@
+package artifactstore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
+)
+
+// defaultS3Region signs requests when neither the reference nor the AWS
+// configuration names a region. S3-compatible services accept it, and AWS
+// answers a bucket in another region with a redirect error that names the
+// right one rather than reading anything.
+const defaultS3Region = "us-east-1"
+
+type s3Bucket struct {
+	client *s3.Client
+	bucket string
+}
+
+// openS3 connects with the AWS SDK's default credential chain: environment
+// variables, the shared configuration and credentials files with
+// AWS_PROFILE, web identity, and the container or instance role.
+func openS3(ctx context.Context, ref Reference) (Bucket, error) {
+	var loadOptions []func(*config.LoadOptions) error
+	if region := ref.Param(ParamRegion); region != "" {
+		loadOptions = append(loadOptions, config.WithRegion(region))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
+	if err != nil {
+		return nil, fmt.Errorf("load the AWS configuration: %w", err)
+	}
+	if cfg.Region == "" {
+		cfg.Region = defaultS3Region
+	}
+	// ParseReference validated the value; the empty string is false.
+	pathStyle, _ := strconv.ParseBool(ref.Param(ParamUsePathStyle))
+	client := s3.NewFromConfig(cfg, func(options *s3.Options) {
+		if endpoint := ref.Param(ParamEndpoint); endpoint != "" {
+			options.BaseEndpoint = aws.String(endpoint)
+		}
+		options.UsePathStyle = pathStyle
+	})
+	return &s3Bucket{client: client, bucket: ref.Bucket()}, nil
+}
+
+func (b *s3Bucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {
+	output, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(key)})
+	if err != nil {
+		return nil, classifyS3(err)
+	}
+	defer func() { _ = output.Body.Close() }()
+	return readBounded(output.Body, maxBytes, key)
+}
+
+func (b *s3Bucket) Exists(ctx context.Context, key string) (bool, error) {
+	_, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(key)})
+	if err == nil {
+		return true, nil
+	}
+	err = classifyS3(err)
+	if errors.Is(err, ErrObjectNotFound) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (b *s3Bucket) Put(ctx context.Context, key string, data []byte) error {
+	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(b.bucket),
+		Key:    aws.String(key),
+		Body:   bytes.NewReader(data),
+	})
+	return classifyS3(err)
+}
+
+func (b *s3Bucket) PutIfAbsent(ctx context.Context, key string, data []byte) error {
+	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(b.bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(data),
+		IfNoneMatch: aws.String("*"),
+	})
+	return classifyS3(err)
+}
+
+// classifyS3 maps an S3 answer onto this package's sentinels, keeping the
+// SDK error beneath so its message still reaches the operator.
+func classifyS3(err error) error {
+	if err == nil {
+		return nil
+	}
+	var noSuchKey *types.NoSuchKey
+	var notFound *types.NotFound
+	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+		return fmt.Errorf("%w: %w", ErrObjectNotFound, err)
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchBucket" {
+		return err
+	}
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
+		switch status := response.HTTPStatusCode(); {
+		case status == http.StatusNotFound:
+			return fmt.Errorf("%w: %w", ErrObjectNotFound, err)
+		case status == http.StatusPreconditionFailed:
+			return fmt.Errorf("%w: %w", ErrObjectExists, err)
+		case unavailableStatus(status):
+			return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+	}
+	return err
+}
+
+// readBounded reads at most maxBytes from r and refuses an object larger than
+// that without reading the rest.
+func readBounded(r io.Reader, maxBytes int64, key string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", key, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %s is larger than the %d bytes expected", ErrDigestMismatch, key, maxBytes)
+	}
+	return data, nil
+}

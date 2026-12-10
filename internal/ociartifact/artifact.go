@@ -254,7 +254,7 @@ func PushTo(ctx context.Context, target oras.Target, fsys fs.FS, opts PushOption
 	if err := verifyWriteOnceTags(ctx, target, descriptor, writeOnceTags); err != nil {
 		return PushResult{}, err
 	}
-	return applyTags(ctx, target, descriptor, tags)
+	return applyTags(ctx, target, descriptor, tags, writeOnceTags)
 }
 
 // PullFrom validates and reconstructs an artifact from target.
@@ -314,15 +314,35 @@ func PullFrom(ctx context.Context, target oras.ReadOnlyTarget, selector string, 
 	}, nil
 }
 
+// onceTagger is a target that creates a tag only when it is absent, in one
+// conditional write, and answers what the tag holds afterwards. An object
+// store offers it; a registry does not, and for one the check before
+// [applyTags] is the whole guard.
+type onceTagger interface {
+	TagOnce(ctx context.Context, desc ocispec.Descriptor, reference string) (ocispec.Descriptor, error)
+}
+
+// eachStoreResolver is a target spanning several stores, each of which a
+// write-once tag must be checked in.
+type eachStoreResolver interface {
+	ResolveEach(ctx context.Context, reference string) ([]ocispec.Descriptor, error)
+}
+
 func applyTags(
 	ctx context.Context,
 	target oras.Target,
 	descriptor ocispec.Descriptor,
-	tags []string,
+	tags, writeOnce []string,
 ) (PushResult, error) {
 	result := PushResult{Descriptor: descriptor}
 	for _, tag := range tags {
-		if err := target.Tag(ctx, descriptor, tag); err != nil {
+		apply := target.Tag
+		if slices.Contains(writeOnce, tag) {
+			apply = func(ctx context.Context, descriptor ocispec.Descriptor, tag string) error {
+				return applyWriteOnceTag(ctx, target, descriptor, tag)
+			}
+		}
+		if err := apply(ctx, descriptor, tag); err != nil {
 			return result, &PartialPushError{
 				Descriptor:  descriptor,
 				AppliedTags: slices.Clone(result.Tags),
@@ -333,6 +353,25 @@ func applyTags(
 		result.Tags = append(result.Tags, tag)
 	}
 	return result, nil
+}
+
+// applyWriteOnceTag writes a write-once tag through the target's conditional
+// write when it has one, so two writers racing for the same version cannot
+// both win. A registry has none, and the check before any tag moved is what
+// refuses there.
+func applyWriteOnceTag(ctx context.Context, target oras.Target, descriptor ocispec.Descriptor, tag string) error {
+	tagger, conditional := target.(onceTagger)
+	if !conditional {
+		return target.Tag(ctx, descriptor, tag)
+	}
+	held, err := tagger.TagOnce(ctx, descriptor, tag)
+	if err != nil {
+		return err
+	}
+	if held.Digest != descriptor.Digest {
+		return fmt.Errorf("%w: %q resolves to %s instead of %s", ErrTagConflict, tag, held.Digest, descriptor.Digest)
+	}
+	return nil
 }
 
 func pushFileLayers(
@@ -546,24 +585,39 @@ func verifyWriteOnceTags(
 	tags []string,
 ) error {
 	for _, tag := range tags {
-		existing, err := target.Resolve(ctx, tag)
-		if errors.Is(err, errdef.ErrNotFound) {
-			continue
-		}
+		held, err := resolveWriteOnceTag(ctx, target, tag)
 		if err != nil {
 			return fmt.Errorf("resolve write-once OCI tag %q: %w", tag, err)
 		}
-		if existing.Digest != descriptor.Digest {
-			return fmt.Errorf(
-				"%w: %q resolves to %s instead of %s",
-				ErrTagConflict,
-				tag,
-				existing.Digest,
-				descriptor.Digest,
-			)
+		for _, existing := range held {
+			if existing.Digest != descriptor.Digest {
+				return fmt.Errorf(
+					"%w: %q resolves to %s instead of %s",
+					ErrTagConflict,
+					tag,
+					existing.Digest,
+					descriptor.Digest,
+				)
+			}
 		}
 	}
 	return nil
+}
+
+// resolveWriteOnceTag answers what tag holds in every store target spans, and
+// nothing for a store that lacks it.
+func resolveWriteOnceTag(ctx context.Context, target oras.Target, tag string) ([]ocispec.Descriptor, error) {
+	if stores, ok := target.(eachStoreResolver); ok {
+		return stores.ResolveEach(ctx, tag)
+	}
+	existing, err := target.Resolve(ctx, tag)
+	if errors.Is(err, errdef.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []ocispec.Descriptor{existing}, nil
 }
 
 // acceptedLayerMediaTypes is the set of layer media types a pull admits.
