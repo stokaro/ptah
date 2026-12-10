@@ -133,19 +133,45 @@ const inlineDiskTimeout = 90 * time.Second
 // an s3 disk's endpoint while it creates the table: a replay that ran it would
 // reach whatever host the migration names. The replay refuses the statement by
 // the setting's name before the shadow runs it, on either line, and the target
-// and the shadow hold nothing.
+// and the shadow hold nothing. The setting is read after a number written with
+// an exponent, which formatQuery prints back as written on both lines, and on
+// 26.11 after a setting named with no value.
 func TestBaselineShadowRefusesAnInlineDiskE2E(t *testing.T) {
+	const disk = "disk = disk(type = 's3', endpoint = 'http://127.0.0.1:1/bucket/root/', access_key_id = 'a', secret_access_key = 'b')"
 	tests := []struct {
-		name   string
-		engine dbtarget.Engine
+		name      string
+		engine    dbtarget.Engine
+		statement string
 	}{
-		{name: "26.11", engine: dbtarget.ClickHouse},
-		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{
+			name:      "26.11",
+			engine:    dbtarget.ClickHouse,
+			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " + disk,
+		},
+		{
+			name:      "24.10",
+			engine:    dbtarget.ClickHouse2410,
+			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " + disk,
+		},
+		{
+			name:   "26.11 after an exponent",
+			engine: dbtarget.ClickHouse,
+			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
+				"ratio_of_defaults_for_sparse_serialization = 1e-100, " + disk,
+		},
+		{
+			name:   "24.10 after an exponent",
+			engine: dbtarget.ClickHouse2410,
+			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
+				"ratio_of_defaults_for_sparse_serialization = 1e-100, " + disk,
+		},
+		{
+			name:   "26.11 after a setting with no value",
+			engine: dbtarget.ClickHouse,
+			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
+				"ratio_of_defaults_for_sparse_serialization, " + disk,
+		},
 	}
-	history := [][]string{{
-		"CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS disk = disk(type = 's3', " +
-			"endpoint = 'http://127.0.0.1:1/bucket/root/', access_key_id = 'a', secret_access_key = 'b')",
-	}}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -157,7 +183,7 @@ func TestBaselineShadowRefusesAnInlineDiskE2E(t *testing.T) {
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
 				"migrations", "baseline",
 				"--db-url", target,
-				"--migrations-dir", writeStepDirectory(c, history),
+				"--migrations-dir", writeStepDirectory(c, [][]string{{test.statement}}),
 				"--shadow-db", shadow,
 			)
 
@@ -405,39 +431,52 @@ func TestCheckpointShadowReplaysAStoredPlaceholderAndConfiguredStorageE2E(t *tes
 // path it names and copies that table's parts from its replicas into the
 // altered table. On a shadow database it would read a production table's
 // path and pull its rows into the shadow. The replay refuses the statement
-// before the shadow runs it; the source table keeps its rows and the shadow
-// holds nothing. Measured with the refusal taken out, the replay ran the
-// fetch and the checkpoint passed; run by hand on the same server, the fetch
-// put the source's part in the target table's detached parts.
+// before the shadow runs it, bare and in the parentheses both lines take
+// around an action and 26.11's formatQuery prints back; the source table keeps
+// its rows and the shadow holds nothing. Measured with the refusal taken out,
+// the replay ran the fetch and the checkpoint passed; run by hand on the same
+// server, the fetch put the source's part in the target table's detached
+// parts.
 func TestCheckpointShadowRefusesAFetchE2E(t *testing.T) {
-	c := qt.New(t)
-	source := keeperDatabase(c, atomicDatabaseEngine)
-	sourcePath := "/clickhouse/tables/" + databaseNameOf(c, source) + "/prod"
-	conn := connectDevDialect(c, source)
-	for _, statement := range []string{
-		"CREATE TABLE prod (x Int32) ENGINE = ReplicatedMergeTree('" + sourcePath + "', '{replica}') ORDER BY x",
-		"INSERT INTO prod VALUES (1), (2)",
-	} {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	tests := []struct {
+		name   string
+		format string
+	}{
+		{name: "bare", format: "ALTER TABLE events FETCH PARTITION tuple() FROM '%s'"},
+		{name: "in parentheses", format: "ALTER TABLE events (FETCH PARTITION tuple() FROM '%s')"},
 	}
-	shadow := keeperDatabase(c, atomicDatabaseEngine)
-	history := [][]string{
-		{"CREATE TABLE events (x Int32) ENGINE = ReplicatedMergeTree ORDER BY x"},
-		{"ALTER TABLE events FETCH PARTITION tuple() FROM '" + sourcePath + "'"},
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			source := keeperDatabase(c, atomicDatabaseEngine)
+			sourcePath := "/clickhouse/tables/" + databaseNameOf(c, source) + "/prod"
+			conn := connectDevDialect(c, source)
+			for _, statement := range []string{
+				"CREATE TABLE prod (x Int32) ENGINE = ReplicatedMergeTree('" + sourcePath + "', '{replica}') ORDER BY x",
+				"INSERT INTO prod VALUES (1), (2)",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			shadow := keeperDatabase(c, atomicDatabaseEngine)
+			history := [][]string{
+				{"CREATE TABLE events (x Int32) ENGINE = ReplicatedMergeTree ORDER BY x"},
+				{fmt.Sprintf(test.format, sourcePath)},
+			}
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", writeStepDirectory(c, history),
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects ALTER TABLE \.\.\. FETCH because .*`)
+			c.Assert(catalogReadBack(c, source, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{
+				heldTables,
+				"SELECT toString(count()) FROM system.detached_parts WHERE database = currentDatabase()",
+			}), qt.DeepEquals, [][]string{{}, {"0"}})
+		})
 	}
-
-	got := runPtahIn(c, "migrations", "checkpoint",
-		"--migrations-dir", writeStepDirectory(c, history),
-		"--shadow-db", shadow,
-		"--dry-run",
-	)
-
-	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-	c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects ALTER TABLE \.\.\. FETCH because .*`)
-	c.Assert(catalogReadBack(c, source, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
-	c.Assert(catalogReadBack(c, shadow, []string{
-		heldTables,
-		"SELECT toString(count()) FROM system.detached_parts WHERE database = currentDatabase()",
-	}), qt.DeepEquals, [][]string{{}, {"0"}})
 }
