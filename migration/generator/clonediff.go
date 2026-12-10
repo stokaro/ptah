@@ -75,7 +75,17 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.ConstraintsAdded = slices.Clone(diff.ConstraintsAdded)
 	clone.ConstraintsRemoved = slices.Clone(diff.ConstraintsRemoved)
 	clone.ForeignKeysRemovedWithTables = cloneForeignKeyRemovalInfos(diff.ForeignKeysRemovedWithTables)
+	clone.ConstraintsValidated = cloneConstraintValidations(diff.ConstraintsValidated)
+	clone.ConstraintsDisabled = cloneConstraintValidations(diff.ConstraintsDisabled)
 	return &clone
+}
+
+func cloneConstraintValidations(values []difftypes.ConstraintValidation) []difftypes.ConstraintValidation {
+	cloned := slices.Clone(values)
+	for position := range cloned {
+		cloned[position].Columns = slices.Clone(cloned[position].Columns)
+	}
+	return cloned
 }
 
 func cloneForeignKeyRemovalInfos(values []difftypes.ForeignKeyRemovalInfo) []difftypes.ForeignKeyRemovalInfo {
