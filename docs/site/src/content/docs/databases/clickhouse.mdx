@@ -476,7 +476,8 @@ settings, with no engine clause that says so. The replay refuses these
 settings by name, bare or quoted, wherever a statement assigns a setting: after
 `SETTINGS` in `CREATE TABLE`, the inner engine of a view, `CREATE DATABASE` and
 a query, in `ALTER TABLE ... MODIFY SETTING` and in a session's
-`SET merge_tree_...`. A column with the same name, as in
+`SET merge_tree_...`. A setting written with no value, which 26.11 reads as
+set to true, is refused by name too. A column with the same name, as in
 `ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`, is not a setting
 and replays.
 
@@ -502,10 +503,26 @@ with a local disk and an S3 disk: dropping a database with three such tables
 removed its objects, and a table of another database on the same disks kept
 its objects and its rows.
 
+The replay reads each settings list to its end. A value is an optional sign
+and one literal, or a `disk(...)` call, which is what both release lines take.
+Numbers are read as the server reads them, so `1e-100`, `0x2000`, `0b101` and
+`1_000` are one value each. A list that ends at anything other than the end of
+the statement or a clause the server reads after it, such as the `+` of
+`index_granularity = 1 + 1`, is refused, on a run that trusts its SQL too,
+because a setting after that point is one the replay did not read:
+
+```text
+clickhouse migration replay rejects a SETTINGS list that ends at "+" because the guard reads a list as names, each with an optional = and a literal value, and a list it cannot read to its end can hold a setting it does not see; write each setting as name = value with a literal value, and quote a column or a table called settings in backticks
+```
+
+A column or a table called `settings` opens no list where a name stands, as in
+`(id UInt64, settings String)` or `UPDATE settings = '{}'`.
+
 `ALTER TABLE ... FETCH PARTITION` and `FETCH PART` read the replicated table at
 the Keeper path the statement names and copy its parts from that table's
 replicas into the altered table. On a shadow database the path is a production
-table's, so the replay refuses the action:
+table's, so the replay refuses the action, bare or in the parentheses both
+release lines take around an action, as in `ALTER TABLE events (FETCH ...)`:
 
 ```text
 clickhouse migration replay rejects ALTER TABLE ... FETCH because it reads the Keeper path it names, the path of a replicated table outside the dev database, and copies that table's parts from its replicas into the dev table; write the rows the dev table needs with INSERT, or fetch outside the migrations
