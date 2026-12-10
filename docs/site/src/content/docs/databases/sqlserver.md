@@ -1118,11 +1118,21 @@ rollback drops `t_n_check` and adds the `CHECK` back unnamed, so the server
 names it again. The up of a generated migration drops the name the server
 gave when the migration was generated, so it fails with error 3728 on a
 database where the server chose another name, including the same database
-after the rollback. A `CHECK` the server named that the database holds
-disabled comes back under the name it held, because the statements that
-enable and disable it name it so; the next plan renames it. A plan that changes
-a column under a `CHECK` the server named over more than one column is
-refused: no name Ptah gives pairs with that `CHECK`.
+after the rollback.
+
+One the database holds disabled comes back disabled as `t_n_check` too, and a
+plan that enables or disables it names `t_n_check`. A schema file can disable
+a `CHECK` only by name, so a declaration that keeps it disabled names it
+`t_n_check`, and the plan adds it under that name rather than renaming the one
+the column change dropped. The rollback drops `t_n_check` and adds the `CHECK`
+back disabled under the name the server gave it, `CK__t__n__4AB81AF0`, since
+the statement that disables it has to name it. The server then reports that
+name as chosen by a user, so a later plan pairs it with a file that names
+`CK__t__n__4AB81AF0` and replaces it for a file that names `t_n_check`. A
+second up of the same migration succeeds, because the name it drops exists.
+
+A plan that changes a column under a `CHECK` the server named over more than
+one column is refused: no name Ptah gives pairs with that `CHECK`.
 
 An index, a primary key, a unique constraint or a computed column over the
 column blocks a change of its type or collation too, and the plan does not

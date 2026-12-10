@@ -135,18 +135,16 @@ func Reads(expression string, columns map[string]bool, semantics identifier.Sema
 //     drop. Added back unnamed, the server names it again with a hash no file
 //     can know, and the rollback's drop of the old name fails with error 3728.
 //     A CHECK the server named over more than one column has no such name.
-//   - One the server named and holds disabled comes back under the name it
-//     held: the statements that enable or disable it name it so, the plan's
-//     own and its rollback's alike.
+//     One the database holds disabled takes the same name: the plan's
+//     statements that enable or disable it name the CHECK the plan adds back.
 //   - A CHECK under that derived name whose declaration is a CHECK the server
-//     named on the same column comes back unnamed, so the server names it
-//     again: it is the rollback of the case above, and the database held it
-//     that way.
+//     named on the same column comes back as that declaration has it: it is
+//     the rollback of the case above. Unnamed, the server names it again, as
+//     the database held it. One the database held disabled is described under
+//     the name the server gave it, since the statement that disables it names
+//     it, so it comes back under that name and the rollback's disable finds it.
 //   - Any other CHECK comes back under its own name.
 func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
-	if held.GeneratedName && held.Disabled {
-		return held.Name, true
-	}
 	column, single := singleColumn(table, held, semantics)
 	if held.GeneratedName {
 		if !single {
@@ -154,8 +152,10 @@ func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint, seman
 		}
 		return schemaprep.DefaultCheckName(table.TableName, column), true
 	}
-	if single && held.Name == schemaprep.DefaultCheckName(table.TableName, column) && declaresServerNamedCheck(table, column, held.Name, semantics) {
-		return "", true
+	if single && held.Name == schemaprep.DefaultCheckName(table.TableName, column) {
+		if declared, found := serverNamedDeclaration(table, column, held.Name, semantics); found {
+			return declared, true
+		}
 	}
 	return held.Name, true
 }
@@ -208,25 +208,26 @@ func singleColumn(table difftypes.TableDiff, held catalog.Constraint, semantics 
 	return spelled[read[0]], true
 }
 
-// declaresServerNamedCheck reports whether the declaration of table holds a
-// CHECK the server named that reads column alone, and no CHECK named name.
-func declaresServerNamedCheck(table difftypes.TableDiff, column, name string, semantics identifier.Semantics) bool {
+// serverNamedDeclaration answers the name of the CHECK the server named that
+// the declaration of table holds over column alone, empty where it describes
+// the CHECK unnamed, and false where it holds none or a CHECK named name.
+func serverNamedDeclaration(table difftypes.TableDiff, column, name string, semantics identifier.Semantics) (string, bool) {
 	key := semantics.ColumnIdentityKey(column)
-	found := false
+	declaredName, found := "", false
 	for _, declared := range table.Desired.Constraints {
 		if !strings.EqualFold(declared.Type, "CHECK") {
 			continue
 		}
 		if declared.Name == name {
-			return false
+			return "", false
 		}
 		if declared.ServerNamed && slices.Equal(readColumns(declared.CheckExpression, func(candidate string) bool {
 			return declaresField(table, candidate, semantics)
 		}, semantics), []string{key}) {
-			found = true
+			declaredName, found = declared.Name, true
 		}
 	}
-	return found
+	return declaredName, found
 }
 
 // declaresField reports whether the declaration of table holds the column

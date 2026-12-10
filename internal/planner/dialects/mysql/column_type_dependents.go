@@ -27,10 +27,46 @@ import (
 //     replacement, and a removed CHECK has nothing to come back.
 //   - dropped is the set of CHECKs dropped here, so the constraint machinery
 //     does not drop them a second time.
+//   - renamed maps each CHECK that comes back under another name to that
+//     name, so the plan's later statements that name it find it.
 type columnChangeChecks struct {
-	drops   []ast.Node
-	readds  []ast.Node
-	dropped map[constraintHostKey]struct{}
+	drops     []ast.Node
+	readds    []ast.Node
+	dropped   map[constraintHostKey]struct{}
+	renamed   map[constraintHostKey]string
+	semantics identifier.Semantics
+}
+
+// retarget points each validation and disable among nodes that names a CHECK
+// that came back under another name at that name. The diff names a CHECK as
+// the database holds it: one the server named and holds disabled, paired with
+// an enabled declaration, is enabled after it comes back as t_n_check.
+func (c columnChangeChecks) retarget(nodes []ast.Node) {
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			switch op := operation.(type) {
+			case *ast.ValidateConstraintOperation:
+				if renamed := c.nameOf(alter.Name, op.ConstraintName); renamed != op.ConstraintName {
+					// The CHECK comes back under a name the plan wrote.
+					op.ConstraintName, op.GeneratedName = renamed, false
+				}
+			case *ast.DisableConstraintOperation:
+				op.ConstraintName = c.nameOf(alter.Name, op.ConstraintName)
+			}
+		}
+	}
+}
+
+// nameOf answers the name the CHECK held as name on table comes back under.
+func (c columnChangeChecks) nameOf(table, name string) string {
+	if renamed, found := c.renamed[constraintscope.Identity(c.semantics, table, name)]; found {
+		return renamed
+	}
+	return name
 }
 
 // planColumnChangeChecks plans the CHECK constraints a column type or
@@ -57,11 +93,12 @@ type columnChangeChecks struct {
 // on a rollback, so a rollback puts back what the forward plan left and its
 // own disables and validations restore the rest.
 func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChangeChecks {
-	plan := columnChangeChecks{dropped: make(map[constraintHostKey]struct{})}
+	plan := columnChangeChecks{dropped: make(map[constraintHostKey]struct{}), renamed: make(map[constraintHostKey]string)}
 	if diff == nil || p.targetDialect() != platform.SQLServer {
 		return plan
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	plan.semantics = semantics
 	removed := make(map[constraintHostKey]bool, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
 		removed[info.Identity] = true
@@ -91,7 +128,11 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 			}
 			// A CHECK without a name to come back under is refused up front.
 			name, _ := sqlservercolumnchange.ReleasedCheckName(table, held, semantics)
-			plan.readds = append(plan.readds, heldCheckAddition(table.TableName, held, name, disables)...)
+			readds, added := heldCheckAddition(table.TableName, held, name, disables)
+			plan.readds = append(plan.readds, readds...)
+			if added != "" && added != held.Name {
+				plan.renamed[identity] = added
+			}
 		}
 	}
 	return plan
@@ -114,10 +155,11 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 }
 
 // heldCheckAddition adds back on table the CHECK held, under name, in the
-// state the database holds it in. An empty name adds it unnamed, so the
-// server names it, unless it is disabled: the statement that disables it
-// names it, so it goes back under the name it held.
-func heldCheckAddition(table string, held catalog.Constraint, name string, disables bool) []ast.Node {
+// state the database holds it in, and answers the name it is added under. An
+// empty name adds it unnamed, so the server names it, unless it is disabled:
+// the statement that disables it names it, so it goes back under the name it
+// held.
+func heldCheckAddition(table string, held catalog.Constraint, name string, disables bool) ([]ast.Node, string) {
 	disabled := disables && held.Disabled
 	if disabled && name == "" {
 		name = held.Name
@@ -131,7 +173,7 @@ func heldCheckAddition(table string, held catalog.Constraint, name string, disab
 			&ast.DisableConstraintOperation{ConstraintName: name},
 		}})
 	}
-	return nodes
+	return nodes, name
 }
 
 // refuseTableColumnChangeDependents refuses a column change of table that an

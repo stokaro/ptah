@@ -184,6 +184,72 @@ func TestMigrationsDownRestoresASQLServerColumnUnderAServerNamedCheck_HappyPath(
 	c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
 }
 
+// TestMigrationsDownRestoresASQLServerColumnUnderADisabledServerNamedCheck_HappyPath
+// holds an unnamed CHECK on n disabled, which the server names
+// CK__t__n__<hash>, and generates the migration that widens n to bigint.
+//
+// The up drops the CHECK and adds it back disabled as t_n_check, so the next
+// plan finds nothing to do. A declaration that disables it names it
+// t_n_check, and the up adds it under that name in place of a rename, whose
+// old name the column change has dropped; over a row the CHECK refuses, it
+// stays disabled. One the declaration leaves unnamed and enabled comes back as
+// t_n_check too, and the up enables it under that name. The down drops
+// t_n_check and adds the CHECK back disabled under the name the server gave
+// it, which the down's disable names: added back unnamed, no statement could
+// name it to disable it.
+func TestMigrationsDownRestoresASQLServerColumnUnderADisabledServerNamedCheck_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		rows     []string
+		document string
+		up       string
+	}{
+		{
+			name: "declared disabled as t_n_check over a row it refuses",
+			rows: []string{"INSERT INTO dbo.t (id, n) VALUES (1, 0)"},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL, CONSTRAINT t_n_check CHECK (n > 0));\n" +
+				"ALTER TABLE dbo.t NOCHECK CONSTRAINT t_n_check;\n",
+			up: "t_n_check 1 1",
+		},
+		{
+			name:     "declared unnamed and enabled",
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint NULL CHECK (n > 0));\n",
+			up:       "t_n_check 0 0",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, append([]string{
+				"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL CHECK (n > 0))",
+				"DECLARE @c sysname = (SELECT name FROM sys.check_constraints); EXEC('ALTER TABLE dbo.t NOCHECK CONSTRAINT ' + @c)",
+			}, test.rows...)...)
+			held := sqlServerConstraintStates(c, database)
+			document := sqlServerSchemaFile(c, test.document)
+			dir := c.TempDir()
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+				"--schema-file", document, "--migrations-dir", dir)
+			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
+				"--allow-destructive")
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{test.up})
+			again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+				"--migrations-dir", dir, "--target", "0", "--confirm")
+
+			c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, held)
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"0 1 1 ([n]>(0))"})
+		})
+	}
+}
+
 // TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath
 // applies a schema file that changes the type or the nullability of n under
 // an index or a primary key. SQL Server answers the ALTER COLUMN with error

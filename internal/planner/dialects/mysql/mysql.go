@@ -2424,7 +2424,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	for _, leftover := range leftovers {
 		alreadyDropped[leftover.Identity] = struct{}{}
 	}
+	validated := len(result)
 	result = validateConstraints(result, diff)
+	checks.retarget(result[validated:])
 
 	// 5.6. Add field-level foreign keys for new tables after referenced
 	// unique indexes and constraints have been created.
@@ -2432,7 +2434,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 5.65. Disable the constraints the declaration disables, once every
 	// constraint the plan adds exists.
+	disabled := len(result)
 	result = disableConstraints(result, diff)
+	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
 	result, err = p.planGrants(result, diff)
@@ -3112,7 +3116,11 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		// A CHECK the server named takes the name the author wrote in place
 		// ([difftypes.ConstraintAdditionInfo.RenamedFrom]), and
 		// [renamedPrimaryKeys] leaves the old name's removal alone.
-		if add.Type == "CHECK" && add.RenamedFrom != "" {
+		//
+		// One a SQL Server column change dropped out of its way has no old
+		// name left to rename, so it is added under the name the author wrote.
+		_, dropped := droppedForModify[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)]
+		if add.Type == "CHECK" && add.RenamedFrom != "" && !dropped {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,
 				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},

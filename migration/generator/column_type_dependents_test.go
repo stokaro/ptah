@@ -61,6 +61,8 @@ func columnChangeStatements(nodes []ast.Node) []string {
 				statements = append(statements, "drop "+op.ConstraintName)
 			case *ast.DisableConstraintOperation:
 				statements = append(statements, "disable "+op.ConstraintName)
+			case *ast.ValidateConstraintOperation:
+				statements = append(statements, "validate "+op.ConstraintName)
 			}
 		}
 	}
@@ -155,12 +157,17 @@ func serverNamedCheck(clause string, disabled bool) *catalog.Database {
 // CHECK on n. It comes back under the name Ptah gives that declaration,
 // t_n_check, so the next plan pairs it by name and the rollback drops a name
 // the forward plan wrote; the rollback adds it back unnamed, as the database
-// held it. One the database holds disabled comes back under the name it held,
-// which the statements that enable and disable it name.
+// held it. One the database holds disabled comes back disabled as t_n_check,
+// and the validation the enabled declaration asks for names t_n_check; its
+// rollback adds it back under the name the server gave it, the one the
+// rollback's disable names. One the declaration names t_n_check and disables
+// is added under that name rather than renamed, since the column change
+// dropped the name a rename would start from.
 func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
 		disabled bool
+		declared []schemamodel.Constraint
 		forward  []string
 		rollback []string
 	}{
@@ -171,14 +178,20 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 		},
 		{
 			name: "disabled", disabled: true,
-			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
-			rollback: []string{"drop CK__t__n__4AB81AF0", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check unchecked", "disable t_n_check", "validate t_n_check"},
+			rollback: []string{"drop t_n_check", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+		},
+		{
+			name: "disabled and declared disabled as t_n_check", disabled: true,
+			declared: []schemamodel.Constraint{{Name: "t_n_check", CheckExpression: "n > 1", Disabled: true}},
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check unchecked", "disable t_n_check"},
+			rollback: []string{"drop t_n_check", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			desired := widenedTable()
+			desired := widenedTable(test.declared...)
 			desired.Fields[1].Check = "n > 1"
 
 			plan := planBothWays(c, platform.SQLServer, desired, serverNamedCheck("n > 1", test.disabled))
