@@ -954,10 +954,19 @@ key written on its column has no room for the state: the SQL reader refuses
 `NOCHECK CONSTRAINT` on one, and it is written as a constraint of the table
 instead. `NOCHECK CONSTRAINT ALL` names no constraint and is refused.
 
-A plan disables a declared-disabled constraint the database holds enabled,
-and creates a missing one with its rows checked before it disables it. It
-enables a declared-enabled constraint the database holds disabled, checking
-every row:
+A plan disables a declared-disabled constraint the database holds enabled.
+It creates a missing one without checking the rows the table holds, and then
+disables it:
+
+```sql
+ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 0);
+ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];
+```
+
+`WITH NOCHECK ADD` alone leaves the constraint enabled and not trusted, so
+new rows are still checked until the second statement disables it. It enables
+a declared-enabled constraint the database holds disabled, checking every
+row:
 
 ```sql
 ALTER TABLE [dbo].[t] WITH CHECK CHECK CONSTRAINT [ck_n];
@@ -972,12 +981,19 @@ A generated rollback restores the state the migration started from. It
 disables again a constraint the migration enabled, and it enables, checking
 every row, a constraint the migration disabled, which fails with error 547 on a
 row the table took in between. A constraint the migration created disabled,
-alone or with its table, is dropped by the rollback without being checked.
+alone or with its table, is dropped by the rollback without being checked. A
+constraint the database held disabled and the migration dropped or replaced
+is added back the same way a plan creates one, without checking the rows,
+and disabled. One whose name the server chose is added back under that name,
+since the statement that disables it names it.
 
-A constraint that is enabled and not trusted has no spelling: `WITH NOCHECK
-ADD` is refused with `unsupported ALTER operation`. `schema inspect` writes it
-as an enforced one, so a diff from the database to its own description plans
-the same validation.
+A constraint that is enabled and not trusted has no spelling: a schema file
+that writes `WITH NOCHECK ADD` is refused with `unsupported ALTER operation`.
+`schema inspect` writes it as an enforced one, so a diff from the database to
+its own description plans the same validation. A migration that Ptah writes
+uses `WITH NOCHECK ADD` only before the `NOCHECK CONSTRAINT` that disables the
+constraint. Without a dev database, `migrations lint` reports that statement,
+and `WITH CHECK CHECK CONSTRAINT`, as statements it could not read.
 
 ## A lower scale or precision
 

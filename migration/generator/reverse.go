@@ -329,6 +329,8 @@ func reverseSchemaDiffWithPrior(
 	reversed.ConstraintsAdded = append(reversed.ConstraintsAdded,
 		reverseUnnamedPrimaryKeyLosses(diff, dbSchema, dialect, semantics)...)
 	renameKeysBack(reversed.ConstraintsAdded, diff.ConstraintsAdded, semantics)
+	reversed.ConstraintsDisabled = append(reversed.ConstraintsDisabled,
+		restoredDisables(reversed.ConstraintsAdded, dbSchema, caps)...)
 	// Last of the constraint additions, so these read every key they restore.
 	reversed.ConstraintsRemoved = append(reversed.ConstraintsRemoved,
 		reverseColumnKeyRemovals(diff, reversed.ConstraintsAdded, dialect, semantics)...)

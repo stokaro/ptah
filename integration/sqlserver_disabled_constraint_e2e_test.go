@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -229,5 +230,67 @@ func TestMigrationsDownDisablesASQLServerConstraintTheMigrationEnabled_HappyPath
 		"--migrations-dir", dir, "--target", "0", "--confirm")
 
 	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 0 0"})
+}
+
+// TestMigrationsDownRestoresADisabledSQLServerConstraint_HappyPath holds ck_n
+// disabled over a row it refuses, generates the migration that replaces ck_n
+// with another condition or drops it, applies it, and rolls it back. The
+// rollback adds ck_n back without checking the rows and disables it, so the
+// server reads it back disabled and untrusted, with its condition. Added
+// checked, as a constraint the server enforces, the rollback fails with error
+// 547 on that row (stokaro/ptah#7370).
+func TestMigrationsDownRestoresADisabledSQLServerConstraint_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		document string
+	}{
+		{name: "replaced", document: strings.Replace(sqlServerConstrainedDDL, "CHECK (n > 0)", "CHECK (n >= 0)", 1)},
+		{name: "dropped", document: strings.Replace(sqlServerConstrainedDDL, "CONSTRAINT ck_n CHECK (n > 0), ", "", 1)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, _ := sqlServerConstrainedTables(c, "ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n", "INSERT INTO dbo.t (id, n) VALUES (1, 0)")
+			document := filepath.Join(c.TempDir(), "changed.sql")
+			c.Assert(os.WriteFile(document, []byte(test.document), 0o600), qt.IsNil)
+			dir := c.TempDir()
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+				"--schema-file", document, "--migrations-dir", dir)
+			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
+				"--allow-destructive")
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+				"--migrations-dir", dir, "--target", "0", "--confirm")
+
+			c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 0 0"})
+			var condition string
+			c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+				"SELECT definition FROM sys.check_constraints WHERE name = 'ck_n'").Scan(&condition), qt.IsNil)
+			c.Assert(condition, qt.Equals, "([n]>(0))")
+		})
+	}
+}
+
+// TestSchemaApplyAddsADisabledSQLServerConstraintOverRowsItRefuses_HappyPath
+// applies a schema file that declares ck_n disabled to a table that holds a
+// row ck_n refuses and no ck_n. The plan adds ck_n without checking the rows
+// and disables it, and the server reads it back disabled and untrusted.
+// Added checked, the apply fails with error 547 on that row
+// (stokaro/ptah#7370).
+func TestSchemaApplyAddsADisabledSQLServerConstraintOverRowsItRefuses_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database, _ := sqlServerConstrainedTables(c, "ALTER TABLE dbo.t DROP CONSTRAINT ck_n", "INSERT INTO dbo.t (id, n) VALUES (1, 0)")
+	document := filepath.Join(c.TempDir(), "disabled.sql")
+	c.Assert(os.WriteFile(document, []byte(sqlServerConstrainedDDL+"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n;\n"), 0o600), qt.IsNil)
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Contains, "ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 0);\n"+
+		"ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];")
 	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 0 0"})
 }

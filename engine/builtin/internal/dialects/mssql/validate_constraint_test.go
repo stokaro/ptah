@@ -79,3 +79,33 @@ func TestMSSQL_DisableConstraint_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestMSSQL_AddDisabledConstraint_HappyPath renders the ADD of a constraint
+// the plan disables next as WITH NOCHECK ADD, which checks no row the table
+// holds, and every other ADD as a plain one, which checks each row. Measured
+// on SQL Server 2025, a plain ADD fails with error 547 on a row the constraint
+// refuses (stokaro/ptah#7370).
+func TestMSSQL_AddDisabledConstraint_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		disabled bool
+		want     string
+	}{
+		{name: "disabled next", disabled: true, want: "ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 1);\n"},
+		{name: "enforced", want: "ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_n] CHECK (n > 1);\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			check := &ast.ConstraintNode{Type: ast.CheckConstraint, Name: "ck_n", Expression: "n > 1"}
+			alter := &ast.AlterTableNode{Name: "dbo.t", Operations: []ast.AlterOperation{
+				&ast.AddConstraintOperation{Constraint: check, Disabled: test.disabled},
+			}}
+
+			sql, err := mssql.New().Render(alter)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, test.want)
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -135,6 +136,132 @@ func TestReverseOfAnEnabledConstraint(t *testing.T) {
 			c.Assert(plan.Forward.Diff.ConstraintsValidated, qt.HasLen, 1)
 			c.Assert(plan.Reverse.Diff.ConstraintsDisabled, qt.DeepEquals, test.disabled)
 			c.Assert(plan.Reverse.Diff.ConstraintsValidated, qt.HasLen, 0)
+		})
+	}
+}
+
+// uncheckedTable declares `t (id, n)` with no CHECK.
+func uncheckedTable() *schemamodel.Database {
+	declared := checkedTable("n > 0", false)
+	declared.Constraints = nil
+	return declared
+}
+
+// constraintStatements names, in plan order, each statement of nodes that
+// adds, drops, enables or disables a constraint. An ADD that checks no row
+// the table holds is marked unchecked.
+func constraintStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			switch op := operation.(type) {
+			case *ast.AddConstraintOperation:
+				statements = append(statements, "add "+op.Constraint.Name+map[bool]string{true: " unchecked"}[op.Disabled])
+			case *ast.DropConstraintOperation:
+				statements = append(statements, "drop "+op.ConstraintName)
+			case *ast.ValidateConstraintOperation:
+				statements = append(statements, "validate "+op.ConstraintName)
+			case *ast.DisableConstraintOperation:
+				statements = append(statements, "disable "+op.ConstraintName)
+			}
+		}
+	}
+	return statements
+}
+
+// TestReverseOfARemovedDisabledConstraint adds back disabled, in the
+// rollback, a CHECK the database held disabled and the change drops or
+// replaces: unchecked, then disabled. Measured on SQL Server 2025, added
+// checked it fails with error 547 on any row the CHECK refuses, and without
+// such a row it comes back enabled where the change found it disabled. One
+// the server named goes back under the name it held, which the disable
+// names. A CHECK held enabled comes back checked, and Oracle, which plans no
+// disable, adds it back checked (stokaro/ptah#7370).
+func TestReverseOfARemovedDisabledConstraint(t *testing.T) {
+	disabled := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true}
+	serverNamed := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true, GeneratedName: true}
+	tests := []struct {
+		name       string
+		dialect    string
+		desired    *schemamodel.Database
+		held       catalog.Constraint
+		disabled   []difftypes.ConstraintValidation
+		statements []string
+	}{
+		{
+			name: "replaced by another condition", dialect: platform.SQLServer, desired: checkedTable("n >= 0", false), held: disabled,
+			disabled:   []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
+			statements: []string{"drop t_n_positive", "add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "dropped", dialect: platform.SQLServer, desired: uncheckedTable(), held: disabled,
+			disabled:   []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
+			statements: []string{"add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "dropped, named by the server", dialect: platform.SQLServer, desired: uncheckedTable(), held: serverNamed,
+			disabled:   []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
+			statements: []string{"add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "control: dropped, held enabled", dialect: platform.SQLServer, desired: uncheckedTable(),
+			held: catalog.Constraint{CheckClause: new("n > 1")}, statements: []string{"add t_n_positive"},
+		},
+		{
+			name: "control: Oracle, dropped, held disabled", dialect: platform.Oracle, desired: uncheckedTable(), held: disabled,
+			statements: []string{"add t_n_positive"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, test.dialect, test.desired, heldTable(test.held))
+
+			c.Assert(plan.Reverse.Diff.ConstraintsDisabled, qt.DeepEquals, test.disabled)
+			c.Assert(constraintStatements(plan.Reverse.Nodes), qt.DeepEquals, test.statements)
+		})
+	}
+}
+
+// TestDisabledConstraintAddedToAHeldTable adds a CHECK the declaration holds
+// disabled to a table the database holds, alone or in place of one of its
+// name, without checking the rows the table holds, then disables it: checked,
+// the ADD fails with error 547 on a row the CHECK refuses although the plan
+// keeps it disabled (stokaro/ptah#7370). A CHECK the declaration holds
+// enforced is added checked.
+func TestDisabledConstraintAddedToAHeldTable(t *testing.T) {
+	tests := []struct {
+		name       string
+		desired    *schemamodel.Database
+		held       []catalog.Constraint
+		statements []string
+	}{
+		{
+			name: "added", desired: checkedTable("n > 0", true),
+			statements: []string{"add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "in place of one of its name", desired: checkedTable("n > 0", true),
+			held:       []catalog.Constraint{{CheckClause: new("n > 1")}},
+			statements: []string{"drop t_n_positive", "add t_n_positive unchecked", "disable t_n_positive"},
+		},
+		{
+			name: "control: added enforced", desired: checkedTable("n > 0", false),
+			statements: []string{"add t_n_positive"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, platform.SQLServer, test.desired, heldTable(test.held...))
+
+			c.Assert(constraintStatements(plan.Forward.Nodes), qt.DeepEquals, test.statements)
 		})
 	}
 }

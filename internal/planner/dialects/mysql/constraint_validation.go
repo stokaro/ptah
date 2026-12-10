@@ -46,7 +46,30 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 // one only for a declaration a target with
 // [capability.DisabledConstraints] accepts. It runs after every constraint
 // the plan adds, with a new table or alone, so the constraint exists.
+//
+// The plan's ADD of a constraint it disables here is marked
+// [ast.AddConstraintOperation.Disabled], so it checks no row the table
+// holds: a row the constraint refuses fails a checked ADD although the
+// constraint ends disabled, and a rollback that restores a constraint the
+// database held disabled meets exactly such rows.
 func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+	type member struct{ table, name string }
+	disables := make(map[member]bool, len(diff.ConstraintsDisabled))
+	for _, disabled := range diff.ConstraintsDisabled {
+		disables[member{disabled.TableName, disabled.Name}] = true
+	}
+	for _, node := range result {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			if add, ok := operation.(*ast.AddConstraintOperation); ok && add.Constraint != nil &&
+				disables[member{alter.Name, add.Constraint.Name}] {
+				add.Disabled = true
+			}
+		}
+	}
 	for _, disabled := range diff.ConstraintsDisabled {
 		result = append(result, &ast.AlterTableNode{
 			Name:       disabled.TableName,

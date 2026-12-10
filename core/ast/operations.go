@@ -318,6 +318,14 @@ func (op *AlterGeneratedColumnExpressionOperation) alterOperation() {}
 type AddConstraintOperation struct {
 	// Constraint contains the complete constraint definition to add
 	Constraint *ConstraintNode
+	// Disabled adds a CHECK or a foreign key that a
+	// [DisableConstraintOperation] later in the plan disables, without
+	// checking the rows the table holds: SQL Server writes WITH NOCHECK ADD.
+	// Checked, the ADD fails on a row the constraint refuses although the
+	// plan keeps it disabled. A target without
+	// [capability.DisabledConstraints] never sees it: its planner refuses a
+	// diff that disables a constraint before any statement is built.
+	Disabled bool
 }
 
 // Accept hands the visitor this operation.

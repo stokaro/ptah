@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
@@ -156,6 +157,55 @@ func reverseConstraintAdditions(
 		}
 	}
 	return infos
+}
+
+// restoredDisables is what a rollback disables among the constraints it adds
+// back: each CHECK and foreign key the database held disabled, on a target
+// with [capability.DisabledConstraints]. The planner adds each without
+// checking the rows the table holds and then disables it, which restores the
+// state the change started from. Added checked, as a constraint the server
+// enforces, the rollback fails with error 547 on any row the constraint
+// refuses, measured on SQL Server 2025 (stokaro/ptah#7370).
+//
+// The statement that disables a constraint names it, so one the server named
+// goes back under the name it held: left to the server, it gets another name,
+// and the disable finds nothing.
+func restoredDisables(
+	additions difftypes.ConstraintAdditions,
+	dbSchema *catalog.Database,
+	caps capability.Capabilities,
+) []difftypes.ConstraintValidation {
+	if dbSchema == nil || !caps.Has(capability.DisabledConstraints) {
+		return nil
+	}
+	held := make(map[tableMemberKey]bool)
+	for _, constraint := range dbSchema.Constraints {
+		if constraint.Disabled && (constraint.Type == "CHECK" || constraint.Type == "FOREIGN KEY") {
+			held[tableMemberKey{table: constraint.QualifiedTableName(), member: constraint.Name}] = true
+		}
+	}
+	var disables []difftypes.ConstraintValidation
+	for i, add := range additions {
+		if !held[tableMemberKey{table: add.TableName, member: add.Name}] {
+			continue
+		}
+		additions[i].GeneratedName = false
+		// The constraint goes back under the name it held, so the disable
+		// finds it by that name and carries no definition to find it by.
+		// HeldDisabled describes a validation, not a disable.
+		disables = append(disables, difftypes.ConstraintValidation{
+			TableName:       add.TableName,
+			Name:            add.Name,
+			Type:            "",
+			GeneratedName:   false,
+			Columns:         nil,
+			CheckExpression: "",
+			Deferrable:      false,
+			Initially:       "",
+			HeldDisabled:    false,
+		})
+	}
+	return disables
 }
 
 // generatedNameRemoval is removal, the reversal of add, marked as the removal
