@@ -83,6 +83,41 @@ func TestRun_RunsInTheDirectoryItIsGiven(t *testing.T) {
 	c.Assert(got.Stdout+got.Stderr, qt.Not(qt.Contains), filepath.Dir(dir)+"/..")
 }
 
+// heldStdinChild is the child mode in which
+// TestRun_HoldStdinLetsACommandThatDoesNotReadFinish gives gofmt no file.
+const heldStdinChild = "held-stdin"
+
+// TestRun_HoldStdinLetsACommandThatDoesNotReadFinish runs gofmt on a file
+// with standard input held open: gofmt reads no input, so the run finishes. In
+// the child TestRun_HoldStdinStopsACommandThatReads starts, gofmt is given no
+// file and reads standard input instead, and the run is given a second.
+func TestRun_HoldStdinLetsACommandThatDoesNotReadFinish(t *testing.T) {
+	c := qt.New(t)
+	file := filepath.Join(c.TempDir(), "x.go")
+	c.Assert(os.WriteFile(file, []byte("package x\n"), 0o600), qt.IsNil)
+	mode := os.Getenv(childMode)
+	args := map[string][]string{"": {"-l", file}, heldStdinChild: {}}[mode]
+	timeout := map[string]time.Duration{"": clirun.DefaultTimeout, heldStdinChild: time.Second}[mode]
+
+	got := clirun.Run(c, smallTarget, clirun.Options{HoldStdin: true, Timeout: timeout}, args...)
+
+	c.Assert(got.ExitCode, qt.Equals, 0)
+	c.Assert(got.Stdout, qt.Equals, "")
+	c.Assert(got.Stderr, qt.Equals, "")
+}
+
+// TestRun_HoldStdinStopsACommandThatReads runs the test above in a child where
+// gofmt reads standard input. The held input never ends, so the run fails on
+// its timeout; an input that ended would let gofmt format nothing and exit 0.
+func TestRun_HoldStdinStopsACommandThatReads(t *testing.T) {
+	c := qt.New(t)
+
+	output, err := runChildTest(c, c.TempDir(), heldStdinChild, "TestRun_HoldStdinLetsACommandThatDoesNotReadFinish")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(output, qt.Contains, "did not finish within 1s")
+}
+
 // TestBuild_CompilesOncePerTarget is the property that makes a new end-to-end
 // test cheap.
 //
@@ -233,7 +268,13 @@ func TestBuild_KeepsTheDirectoryOfARunningProcess(t *testing.T) {
 // child's combined output and the error exec reports for it.
 func runChild(c *qt.C, temp, mode string) (string, error) {
 	c.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestBuild_BuildsAMainPackageByImportPath$", "-test.v") // #nosec G204 G702 -- this test binary, run again on a fixed test
+	return runChildTest(c, temp, mode, "TestBuild_BuildsAMainPackageByImportPath")
+}
+
+// runChildTest is [runChild] on the named test.
+func runChildTest(c *qt.C, temp, mode, test string) (string, error) {
+	c.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.v") // #nosec G204 G702 -- this test binary, run again on a test of its own
 	// TMPDIR is where Unix looks for the temp directory, and TMP and TEMP are
 	// where Windows does.
 	cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, childMode+"="+mode)

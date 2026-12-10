@@ -93,6 +93,12 @@ type Options struct {
 	Env []string
 	// Stdin is fed to the command.
 	Stdin string
+	// HoldStdin gives the command, in place of Stdin, a pipe the test holds
+	// open until it ends, so a read of standard input waits where Stdin
+	// answers end of file once it is read. A command that reads it
+	// runs into the timeout, which is how a test proves a command does not
+	// wait for input. Stdin must be empty.
+	HoldStdin bool
 	// Timeout overrides DefaultTimeout.
 	Timeout time.Duration
 }
@@ -345,6 +351,9 @@ func Run(c *qt.C, target Target, opts Options, args ...string) Result {
 	cmd.Dir = opts.Dir
 	cmd.Env = opts.Env
 	cmd.Stdin = bytes.NewBufferString(opts.Stdin)
+	if opts.HoldStdin {
+		cmd.Stdin = heldStdin(c, opts.Stdin)
+	}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -354,6 +363,22 @@ func Run(c *qt.C, target Target, opts Options, args ...string) Result {
 			filepath.Base(path), args, timeout, stdout.String(), stderr.String()))
 
 	return Result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: exitCode(c, err)}
+}
+
+// heldStdin is the read end of a pipe whose write end stays open until the
+// test ends. An *os.File reaches the child as its standard input as it is;
+// any other reader is copied by a goroutine that Wait waits for, and a reader
+// that never returns would hold Run past the command's exit.
+func heldStdin(c *qt.C, stdin string) *os.File {
+	c.Helper()
+	c.Assert(stdin, qt.Equals, "", qt.Commentf("clirun.Options.HoldStdin feeds nothing; leave Stdin empty"))
+	read, write, err := os.Pipe()
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_ = write.Close()
+		_ = read.Close()
+	})
+	return read
 }
 
 // exitCode reads the status out of what exec returned.
