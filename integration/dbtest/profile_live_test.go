@@ -466,6 +466,33 @@ func fingerprintedTables(preparation dbtest.ProfilePreparation) []string {
 	return tables
 }
 
+// TestProfile_FingerprintsDoNotDependOnSessionSettings prepares the same rows
+// as two roles whose sessions write timestamps in different time zones and
+// date styles. A row's text form follows those settings, so the observer fixes
+// them before it hashes; without that the two fingerprints differ.
+func TestProfile_FingerprintsDoNotDependOnSessionSettings(t *testing.T) {
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			serverURL := dbtarget.URL(c, server.engine)
+			_, plainURL := createRole(c, serverURL, "CREATEDB")
+			styled, styledURL := createRole(c, serverURL, "CREATEDB")
+			admin := must.Must(dbschema.ConnectToDatabase(context.Background(), serverURL))
+			defer admin.Close()
+			_, err := admin.Exec("ALTER ROLE " + styled + " SET TimeZone = 'Pacific/Chatham'")
+			c.Assert(err, qt.IsNil)
+			_, err = admin.Exec("ALTER ROLE " + styled + " SET DateStyle = 'SQL, DMY'")
+			c.Assert(err, qt.IsNil)
+
+			plain := preparationOf(c, plainURL, "", []string{explicitRows})
+			other := preparationOf(c, styledURL, "", []string{explicitRows})
+
+			c.Assert(fingerprintedTables(other), qt.DeepEquals, []string{"public.t"})
+			c.Assert(other.Tables, qt.DeepEquals, plain.Tables)
+		})
+	}
+}
+
 // TestProfile_ARoleThatCannotCreateDatabasesIsRefusedBeforeAnyCase runs a
 // profiled case as a role without CREATEDB. The run is refused by name before
 // it creates anything, rather than failing on the first case's CREATE
