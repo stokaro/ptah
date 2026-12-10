@@ -30,7 +30,7 @@ func TestAtlasMigrationRepoStorage_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	cfg, err := projectconfig.ParseAtlas([]byte(repoStorageProject), "atlas.hcl", "prod")
 	c.Assert(err, qt.IsNil)
-	c.Assert(cfg.Migration.Repo, qt.DeepEquals, &projectconfig.MigrationRepoConfig{
+	c.Assert(cfg.Migration.Repo, qt.DeepEquals, &projectconfig.RepoStorage{
 		URL:     "s3://bucket/registry?region=us-east-1",
 		Backups: []string{"gs://backup/registry", "azureblob://mirror/registry?storage_account=acct"},
 	})

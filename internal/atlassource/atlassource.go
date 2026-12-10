@@ -107,9 +107,13 @@ type Source struct {
 	Path string
 	// EnvAttr is the referenced attribute for env:// sources.
 	EnvAttr string
-	// OCIReference is the registry reference a [KindRemoteSchema] source pulls,
-	// carrying the oci:// scheme every Ptah artifact API expects.
+	// OCIReference is the reference a [KindRemoteSchema] source pulls: an
+	// oci://, s3://, gs:// or azureblob:// location, as every Ptah artifact
+	// API accepts.
 	OCIReference string
+	// Backups are the repositories that mirror OCIReference, read when its
+	// store is unavailable, as the atlas.hcl `schema.repo` block declares.
+	Backups []string
 	// FileSystem is the directory a project file already registered, and is
 	// nil for every source that has a local path instead.
 	//
@@ -342,6 +346,12 @@ func IsReservedScheme(scheme string) bool {
 // references are returned unexpanded; use ClassifySet to expand them against
 // an evaluated atlas.hcl environment.
 func Classify(rawURL string, databaseTargets map[string]string) (Source, error) {
+	return classifyIn(rawURL, databaseTargets, atlasregistry.Storage{})
+}
+
+// classifyIn is [Classify] with the storage an `atlas://` reference resolves
+// beneath: the selected env's `schema.repo` block, or none.
+func classifyIn(rawURL string, databaseTargets map[string]string, storage atlasregistry.Storage) (Source, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	// Query parameters are cut before scheme detection so malformed values
 	// keep the schema-file loader's error messages.
@@ -378,7 +388,7 @@ func Classify(rawURL string, databaseTargets map[string]string) (Source, error) 
 	case atlasurl.IsDockerScheme(scheme):
 		return Source{}, fmt.Errorf("%s:// URLs provision Atlas dev databases and cannot be used as a desired-state source; pass a directly connectable database URL", scheme)
 	case role == atlasSourceScheme:
-		return classifyAtlasReference(trimmed)
+		return classifyAtlasReference(trimmed, storage)
 	case role == remoteSourceScheme:
 		// Reserved for the same reason ptah-external-schema is, and refused for
 		// a sharper one: `oci://` is deliberately NOT a desired-state scheme on
@@ -438,7 +448,7 @@ func (e *UnsupportedSchemeError) Error() string {
 func ClassifySet(flag string, rawURLs []string, env ProjectEnv, databaseTargets map[string]string) (Set, error) {
 	set := Set{Flag: flag, Kind: KindLocalFile}
 	for _, rawURL := range rawURLs {
-		source, err := Classify(rawURL, databaseTargets)
+		source, err := classifyIn(rawURL, databaseTargets, env.schemaStorage())
 		if err != nil {
 			return Set{}, fmt.Errorf("%s %q: %w", flag, dburldisplay.Format(rawURL), err)
 		}
@@ -786,7 +796,7 @@ func expandEnvSchemaSources(source Source, env ProjectEnv, databaseTargets map[s
 			sources = append(sources, source)
 			continue
 		}
-		source, err := classifyEnvValue(value, env.BaseDir, databaseTargets)
+		source, err := classifyEnvValue(value, env.BaseDir, databaseTargets, env.schemaStorage())
 		if err != nil {
 			return nil, fmt.Errorf("atlas.hcl schema source %q: %w", value, err)
 		}
@@ -862,21 +872,35 @@ func envSelectsExternalSchema(env ProjectEnv) bool {
 // hosted service is in the path -- the same shape AGENTS.md's compatibility
 // policy describes for every capability that reaches past the pinned surface
 // (stokaro/ptah#1210).
-func classifyAtlasReference(trimmed string) (Source, error) {
+//
+// storage is what the selected env's `schema.repo` block declares. Its url and
+// PTAH_ATLAS_REGISTRY together are refused by the resolver.
+func classifyAtlasReference(trimmed string, storage atlasregistry.Storage) (Source, error) {
 	// Asked before resolving, so an unconfigured run keeps the refusal it has
 	// always given rather than a message about a namespace it never set.
-	if _, err := atlasregistry.Namespace(); err != nil {
+	if _, err := atlasregistry.Namespace(); err != nil && strings.TrimSpace(storage.URL) == "" {
 		return Source{}, fmt.Errorf(
 			"atlas:// registry URLs name a hosted namespace; set %s to the OCI namespace they "+
-				"stand for, or use oci:// with a native Ptah command, a local schema file, a "+
-				"migration directory, a database URL, or an env:// reference",
+				"stand for, declare the storage in the env's schema.repo url, or use oci:// with "+
+				"a native Ptah command, a local schema file, a migration directory, a database "+
+				"URL, or an env:// reference",
 			atlasregistry.NamespaceEnvVar)
 	}
-	reference, err := atlasregistry.Resolve(trimmed)
+	reference, err := atlasregistry.ResolveIn(trimmed, storage)
 	if err != nil {
 		return Source{}, err
 	}
-	return Source{Raw: trimmed, Kind: KindRemoteSchema, OCIReference: reference.Location}, nil
+	return Source{Raw: trimmed, Kind: KindRemoteSchema, OCIReference: reference.Location, Backups: reference.Backups}, nil
+}
+
+// schemaStorage is the storage the env's `schema.repo` block declares, and
+// none when no env was evaluated or the block declares none.
+func (e ProjectEnv) schemaStorage() atlasregistry.Storage {
+	repo := e.Config.Schema.Repo.Storage
+	if !e.Loaded || repo == nil {
+		return atlasregistry.Storage{}
+	}
+	return atlasregistry.Storage{URL: repo.URL, Backups: slices.Clone(repo.Backups)}
 }
 
 // EnvSourceIsLocal reports whether value, one of the desired-state sources an
@@ -896,7 +920,7 @@ func EnvSourceIsLocal(value string) bool {
 	return !strings.Contains(base, "://") || strings.HasPrefix(base, "file://")
 }
 
-func classifyEnvValue(value, baseDir string, databaseTargets map[string]string) (Source, error) {
+func classifyEnvValue(value, baseDir string, databaseTargets map[string]string, storage atlasregistry.Storage) (Source, error) {
 	trimmed := strings.TrimSpace(value)
 	// A remote-schema marker is recognized HERE and nowhere else: this function
 	// reads values the project file minted, while [Classify] reads values a
@@ -907,10 +931,15 @@ func classifyEnvValue(value, baseDir string, databaseTargets map[string]string) 
 		if strings.TrimSpace(reference) == "" {
 			return Source{}, errors.New("remote schema marker carries no artifact reference")
 		}
-		return Source{Raw: trimmed, Kind: KindRemoteSchema, OCIReference: reference}, nil
+		source, err := classifyAtlasReference(reference, storage)
+		if err != nil {
+			return Source{}, err
+		}
+		source.Raw = trimmed
+		return source, nil
 	}
 	if !EnvSourceIsLocal(trimmed) {
-		source, err := Classify(trimmed, databaseTargets)
+		source, err := classifyIn(trimmed, databaseTargets, storage)
 		if err != nil {
 			return Source{}, err
 		}

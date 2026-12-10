@@ -1880,7 +1880,7 @@ func atlasDiffSettings(values projectconfig.DialectDiffValues) atlasschema.DiffS
 
 // repoStorage is the storage an env's migration.repo block names; a nil block
 // names none.
-func repoStorage(repo *projectconfig.MigrationRepoConfig) atlasregistry.Storage {
+func repoStorage(repo *projectconfig.RepoStorage) atlasregistry.Storage {
 	if repo == nil {
 		return atlasregistry.Storage{}
 	}

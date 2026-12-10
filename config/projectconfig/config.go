@@ -204,6 +204,9 @@ type MigrationDirectorySource struct {
 	// a literal `oci:/registry/repo:tag` directory and report success while the
 	// registry stayed unchanged (stokaro/ptah#1210).
 	ReadOnly bool
+	// reference is the `atlas://` reference a `data "remote_dir"` block
+	// names, read through the selected env's repo block once it is parsed.
+	reference string
 }
 
 // MigrationDirectoryFS returns the immutable filesystem produced for a
@@ -714,7 +717,8 @@ type SchemaConfig struct {
 }
 
 // SchemaRepoConfig holds Atlas env.schema.repo settings: the name of the schema
-// repository a hosted registry would store the desired state under.
+// repository a hosted registry would store the desired state under, and the
+// storage the env's `atlas://` desired state is read from.
 //
 // The name is decoded and type-checked because the pinned community binary
 // decodes it -- `repo { name = 1 }` is refused with `value of attr "name"
@@ -729,6 +733,11 @@ type SchemaConfig struct {
 // nothing is exact parity, not silent non-enforcement.
 type SchemaRepoConfig struct {
 	Name string
+	// Storage is what the block's `url` and `backup` name for the env's
+	// `atlas://` schema sources and `data "remote_schema"` blocks. It is nil
+	// when the block names none, and a reference then resolves against
+	// PTAH_ATLAS_REGISTRY.
+	Storage *RepoStorage
 }
 
 // SchemaModeConfig holds Atlas env.schema.mode settings.
@@ -796,14 +805,14 @@ type MigrationConfig struct {
 	// for its `atlas://` migration directory. It is nil when the block names
 	// none, and an `atlas://` reference then resolves against
 	// PTAH_ATLAS_REGISTRY.
-	Repo *MigrationRepoConfig
+	Repo *RepoStorage
 }
 
-// MigrationRepoConfig holds the `url` and `backup` attributes of an atlas.hcl
-// env.migration.repo block. A URL and PTAH_ATLAS_REGISTRY together are
-// refused when an `atlas://` reference is resolved, rather than one taking
-// precedence.
-type MigrationRepoConfig struct {
+// RepoStorage holds the `url` and `backup` attributes of an atlas.hcl
+// env.migration.repo or env.schema.repo block. A URL and PTAH_ATLAS_REGISTRY
+// together are refused when an `atlas://` reference is resolved, rather than
+// one taking precedence.
+type RepoStorage struct {
 	// URL is the storage root repositories are read from: an oci://
 	// namespace or an s3://, gs:// or azureblob:// bucket.
 	URL string
@@ -812,9 +821,10 @@ type MigrationRepoConfig struct {
 	Backups []string
 }
 
-// storage returns the repo block as the resolver reads it; a nil block
-// names no storage.
-func (c *MigrationRepoConfig) storage() atlasregistry.Storage {
+// storage returns the repo block as the `atlas://` resolver reads it. A nil
+// block names no storage, and a reference then resolves against
+// PTAH_ATLAS_REGISTRY.
+func (c *RepoStorage) storage() atlasregistry.Storage {
 	if c == nil {
 		return atlasregistry.Storage{}
 	}
@@ -1424,6 +1434,9 @@ func mergeSchema(
 		overridePresence,
 		resultPresence,
 	)
+	if override.Repo.Storage != nil {
+		result.Repo.Storage = override.Repo.Storage
+	}
 	result.Mode.Funcs = mergeBool(result.Mode.Funcs, override.Mode.Funcs)
 	result.Mode.Objects = mergeBool(result.Mode.Objects, override.Mode.Objects)
 	result.Mode.Permissions = mergeBool(result.Mode.Permissions, override.Mode.Permissions)

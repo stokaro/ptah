@@ -50,22 +50,30 @@ func Open(ctx context.Context, reference string, storage atlasregistry.Storage) 
 
 // pull resolves the reference and fetches the artifact it names.
 //
-// An `oci://` reference is already a location: it carries registry, repository
-// and tag, so it skips [atlasregistry.Resolve], which exists to compose those
-// from the configured namespace for a bare `atlas://` repository. Sending one
-// through anyway would either refuse it -- Resolve accepts only the vendor
-// scheme -- or, if it did not, prefix a namespace onto a registry the author
-// already named (stokaro/ptah#1215).
+// An `oci://`, `s3://`, `gs://` or `azureblob://` reference is already a
+// location: it carries the store, the repository and the tag, so it skips
+// [atlasregistry.ResolveIn], which exists to compose those from the
+// configured storage for a bare `atlas://` repository. Composing anyway would
+// prefix a root onto a store the author already named (stokaro/ptah#1215).
+// The storage still decides its backups: a location beneath the repo block's
+// url is mirrored by the block's backups as the `atlas://` reference naming
+// it would be, so spelling the location out does not lose the fallback.
 func pull(ctx context.Context, reference string, storage atlasregistry.Storage) (fs.FS, error) {
 	location := strings.TrimSpace(reference)
 	var backups []string
-	if !atlasregistry.IsOCIReference(location) {
+	if atlasregistry.IsReference(location) {
 		resolved, err := atlasregistry.ResolveIn(reference, storage)
 		if err != nil {
 			return nil, err
 		}
 		location = resolved.Location
 		backups = resolved.Backups
+	} else {
+		mirrors, err := atlasregistry.BackupsFor(location, storage)
+		if err != nil {
+			return nil, err
+		}
+		backups = mirrors
 	}
 	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
 	if err != nil {

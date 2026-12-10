@@ -150,32 +150,3 @@ env "local" {
 	c.Assert(err.Error(), qt.Not(qt.Contains), "Unsupported argument")
 	c.Assert(err.Error(), qt.Contains, "data.gcp_cloudsql_token.token")
 }
-
-// TestParseAtlas_RemoteSourcesStillRefuse is the control for the pair this
-// change does NOT implement: remote_dir and remote_schema fetch from the Atlas
-// registry, and they keep their explicit refusal.
-func TestParseAtlas_RemoteSourcesStillRefuse(t *testing.T) {
-	c := qt.New(t)
-	remoteDir := []byte(`
-data "remote_dir" "d" {
-  name = "x"
-}
-env "local" {
-  url = "sqlite://x.db?${data.remote_dir.d.url}"
-}
-`)
-	remoteSchema := []byte(`
-data "remote_schema" "s" {
-  name = "x"
-}
-env "local" {
-  url = "sqlite://x.db?${data.remote_schema.s.url}"
-}
-`)
-
-	_, dirErr := projectconfig.ParseAtlas(remoteDir, "atlas.hcl", "local")
-	_, schemaErr := projectconfig.ParseAtlas(remoteSchema, "atlas.hcl", "local")
-
-	c.Assert(dirErr, qt.IsNotNil)
-	c.Assert(schemaErr, qt.IsNotNil)
-}

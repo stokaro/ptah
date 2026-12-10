@@ -2,6 +2,7 @@ package projectconfig_test
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -164,36 +165,48 @@ env "local" {
 	return err
 }
 
-// TestParseAtlas_ReferencedRemoteSchemaNeedsARegistry is where the refusal for
-// `remote_schema` MOVED to.
-//
-// "Unsupported construct" is the wrong refusal here. The source resolves
-// through Ptah's OCI backend, so what is left is a configuration question --
-// which namespace holds the artifact -- and the refusal must name that rather
-// than the construct, and must never fall back to a hosted service
-// (stokaro/ptah#1210).
-func TestParseAtlas_ReferencedRemoteSchemaNeedsARegistry(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlasregistry.NamespaceEnvVar, "")
+// TestParseAtlas_ReferencedRemoteSourcesResolveWhenRead pins where the
+// namespace question is asked for the two registry data sources: when the
+// directory or the schema is read, not when the project file is. Both are
+// evaluated before the env whose repo block decides where they live, and a
+// project file is read by every verb (stokaro/ptah#1210).
+func TestParseAtlas_ReferencedRemoteSourcesResolveWhenRead(t *testing.T) {
+	for _, sourceType := range []string{"remote_dir", "remote_schema"} {
+		t.Run(sourceType, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(atlasregistry.NamespaceEnvVar, "")
 
-	err := referencedRemoteDataSource(c, "remote_schema")
+			err := referencedRemoteDataSource(c, sourceType)
 
-	c.Assert(err, qt.ErrorMatches, `.*require an OCI backing registry in Ptah.*`)
-	c.Assert(err.Error(), qt.Contains, atlasregistry.NamespaceEnvVar)
+			c.Assert(err, qt.IsNil)
+		})
+	}
 }
 
-// TestParseAtlas_ReferencedRemoteDirNeedsARegistry is the half stokaro/ptah#1210
-// implemented. The source resolves through Ptah's OCI backend now, so the
-// refusal is about configuration rather than about the construct -- and it must
-// never fall back to a hosted service.
-func TestParseAtlas_ReferencedRemoteDirNeedsARegistry(t *testing.T) {
+// TestParseAtlas_RemoteDirNeedsARegistryWhenRead is the refusal the deferral
+// above moves: reading the directory with no storage configured names the
+// variable, and never falls back to a hosted service.
+func TestParseAtlas_RemoteDirNeedsARegistryWhenRead(t *testing.T) {
 	c := qt.New(t)
 	t.Setenv(atlasregistry.NamespaceEnvVar, "")
+	cfg, err := projectconfig.ParseAtlas([]byte(`
+data "remote_dir" "selected" {
+  name = "cloud-object"
+}
+env "local" {
+  url = "sqlite://app.db"
+  migration {
+    dir = data.remote_dir.selected.url
+  }
+}
+`), "atlas.hcl", "local")
+	c.Assert(err, qt.IsNil)
+	fsys, ok := cfg.MigrationDirectoryFS(cfg.StringValue(projectconfig.StringMigrationDir).Value)
+	c.Assert(ok, qt.IsTrue)
 
-	err := referencedRemoteDataSource(c, "remote_dir")
+	_, err = fs.ReadDir(fsys, ".")
 
-	c.Assert(err, qt.ErrorMatches, `data\.remote_dir\.selected: resolving the reference: atlas:// references require an OCI backing registry.*`)
-	c.Assert(err.Error(), qt.Not(qt.Contains), "unsupported atlas.hcl construct")
+	c.Assert(err, qt.ErrorMatches, `atlas:// references require an OCI backing registry.*`)
 }
 
 func TestParseAtlas_ReportsDataSourceDependencyCycleBeforeExecution(t *testing.T) {

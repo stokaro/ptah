@@ -1,6 +1,7 @@
 package atlasregistry_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -127,4 +128,72 @@ func TestValidateStorage_HappyPath(t *testing.T) {
 		Backups: []string{"s3://bucket/backup?region=us-east-1"},
 	})
 	c.Assert(err, qt.IsNil)
+}
+
+// An explicit location beneath a repo block's url is mirrored by its backups
+// at the same path; one anywhere else has no backup.
+
+func TestBackupsFor_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		location string
+		storage  atlasregistry.Storage
+		want     []string
+	}{
+		{
+			name:     "an oci repository beneath the url",
+			location: "oci://registry.example/acme/team/app:v1",
+			storage:  atlasregistry.Storage{URL: "oci://registry.example/acme", Backups: []string{"s3://bucket/mirror?region=eu-west-1"}},
+			want:     []string{"s3://bucket/mirror/team/app?region=eu-west-1"},
+		},
+		{
+			name:     "a bucket repository beneath the url, pinned by digest",
+			location: "gs://bucket/registry/app@sha256:" + strings.Repeat("a", 64),
+			storage:  atlasregistry.Storage{URL: "gs://bucket/registry", Backups: []string{"oci://registry.example/acme", "azureblob://c/m?storage_account=acct"}},
+			want:     []string{"oci://registry.example/acme/app", "azureblob://c/m/app?storage_account=acct"},
+		},
+		{
+			name:     "a bucket root that names the whole bucket",
+			location: "s3://bucket/app:v1?region=us-east-1",
+			storage:  atlasregistry.Storage{URL: "s3://bucket?region=us-east-1", Backups: []string{"gs://backup"}},
+			want:     []string{"gs://backup/app"},
+		},
+		{
+			name:     "another registry",
+			location: "oci://other.example/acme/app:v1",
+			storage:  atlasregistry.Storage{URL: "oci://registry.example/acme", Backups: []string{"gs://backup"}},
+		},
+		{
+			name:     "a sibling namespace sharing a prefix",
+			location: "oci://registry.example/acme-prod/app:v1",
+			storage:  atlasregistry.Storage{URL: "oci://registry.example/acme", Backups: []string{"gs://backup"}},
+		},
+		{
+			name:     "the same bucket path on another endpoint",
+			location: "s3://bucket/registry/app:v1?endpoint=http://minio.local:9000",
+			storage:  atlasregistry.Storage{URL: "s3://bucket/registry", Backups: []string{"gs://backup"}},
+		},
+		{
+			name:     "a block with no backup",
+			location: "oci://registry.example/acme/app:v1",
+			storage:  atlasregistry.Storage{URL: "oci://registry.example/acme"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv(atlasregistry.NamespaceEnvVar, "")
+			got, err := atlasregistry.BackupsFor(tt.location, tt.storage)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, tt.want)
+		})
+	}
+}
+
+func TestBackupsFor_MirrorsTheNamespaceWhenNoURLIsDeclared(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+	got, err := atlasregistry.BackupsFor("oci://ghcr.io/acme/app:prod", atlasregistry.Storage{Backups: []string{"gs://backup"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{"gs://backup/app"})
 }

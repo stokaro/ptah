@@ -119,25 +119,11 @@ func Resolve(raw string) (Reference, error) {
 // than ignored, because ignoring one would resolve to a different artifact than
 // the reference asked for and say nothing.
 func ResolveIn(raw string, storage Storage) (Reference, error) {
-	trimmed := strings.TrimSpace(raw)
-	if !IsReference(trimmed) {
-		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", raw, Scheme)
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", raw, err)
-	}
-	if err := refuseUnusedReferenceParts(parsed, raw); err != nil {
-		return Reference{}, err
-	}
-	repository := strings.Trim(parsed.Host+parsed.Path, "/")
-	if repository == "" {
-		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", raw)
-	}
-	tag, immutable, err := referenceTag(parsed.Query(), raw)
+	parsed, err := parseReference(raw)
 	if err != nil {
 		return Reference{}, err
 	}
+	repository, tag := parsed.Repository, parsed.Tag
 	root, err := primaryRoot(storage)
 	if err != nil {
 		return Reference{}, err
@@ -160,8 +146,124 @@ func ResolveIn(raw string, storage Storage) (Reference, error) {
 		Backups:    backups,
 		Repository: repository,
 		Tag:        tag,
-		Immutable:  immutable,
+		Immutable:  parsed.Immutable,
 	}, nil
+}
+
+// Validate checks an `atlas://` reference the way [ResolveIn] does, without
+// choosing a storage root, so a reference whose storage is decided later is
+// still refused for its own mistakes when it is written.
+func Validate(raw string) error {
+	_, err := parseReference(raw)
+	return err
+}
+
+// parseReference reads the repository and the tag of an `atlas://`
+// reference into a [Reference] that names no storage yet.
+func parseReference(raw string) (Reference, error) {
+	trimmed := strings.TrimSpace(raw)
+	if !IsReference(trimmed) {
+		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", raw, Scheme)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", raw, err)
+	}
+	if err := refuseUnusedReferenceParts(parsed, raw); err != nil {
+		return Reference{}, err
+	}
+	repository := strings.Trim(parsed.Host+parsed.Path, "/")
+	if repository == "" {
+		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", raw)
+	}
+	tag, immutable, err := referenceTag(parsed.Query(), raw)
+	if err != nil {
+		return Reference{}, err
+	}
+	return Reference{Repository: repository, Tag: tag, Immutable: immutable}, nil
+}
+
+// BackupsFor returns the repositories that mirror an explicit location under
+// the storage a `repo` block declares. location is an oci://, s3://, gs:// or
+// azureblob:// reference. When its repository lies beneath the block's url,
+// each backup root mirrors it at the same path below the root, which is where
+// the `atlas://` reference naming that path resolves its backups. A location
+// outside the url, and a block that declares no backup, have none. A block
+// with backups and no url mirrors the PTAH_ATLAS_REGISTRY namespace, as it
+// does for an `atlas://` reference; with that unset too, there is no root for
+// location to lie beneath.
+//
+// Like [Reference.Backups], the repositories carry no tag or digest; the
+// reader applies location's selector to each.
+func BackupsFor(location string, storage Storage) ([]string, error) {
+	if len(storage.Backups) == 0 {
+		return nil, nil
+	}
+	root := strings.TrimSpace(storage.URL)
+	if root == "" {
+		namespace := strings.Trim(strings.TrimSpace(os.Getenv(NamespaceEnvVar)), "/")
+		if namespace == "" {
+			return nil, nil
+		}
+		root = OCIScheme + namespace
+	}
+	repository, beneath := repositoryBeneath(root, strings.TrimSpace(location))
+	if !beneath {
+		return nil, nil
+	}
+	backups := make([]string, 0, len(storage.Backups))
+	for _, backup := range storage.Backups {
+		joined, err := joinRoot(backup, repository, "")
+		if err != nil {
+			return nil, err
+		}
+		backups = append(backups, joined)
+	}
+	return backups, nil
+}
+
+// repositoryBeneath returns the path of location's repository below root, and
+// reports whether location lies beneath root at all. A root and a location on
+// different schemes, hosts, buckets or endpoints never match.
+func repositoryBeneath(root, location string) (string, bool) {
+	switch {
+	case IsOCIReference(root) && IsOCIReference(location):
+		namespace := strings.Trim(root[len(OCIScheme):], "/")
+		parsed, err := registry.ParseReference(location[len(OCIScheme):])
+		if err != nil {
+			return "", false
+		}
+		repository, found := strings.CutPrefix(parsed.Registry+"/"+parsed.Repository, namespace+"/")
+		return repository, found && repository != ""
+	case artifactstore.IsReference(root) && artifactstore.IsReference(location):
+		parsedRoot, err := artifactstore.ParseRoot(root)
+		if err != nil {
+			return "", false
+		}
+		parsed, err := artifactstore.ParseReference(location)
+		if err != nil {
+			return "", false
+		}
+		repository := parsed.Path()
+		if parsedRoot.Path() != "" {
+			var found bool
+			if repository, found = strings.CutPrefix(parsed.Path(), parsedRoot.Path()+"/"); !found {
+				return "", false
+			}
+		}
+		// The rebuilt reference compares what the paths do not: the scheme,
+		// the bucket and the endpoint parameters.
+		joined, err := parsedRoot.Join(repository)
+		if err != nil {
+			return "", false
+		}
+		unselected, err := parsed.WithSelector("")
+		if err != nil {
+			return "", false
+		}
+		return repository, repository != "" && joined.String() == unselected.String()
+	}
+	return "", false
 }
 
 // primaryRoot answers the storage root a reference resolves beneath.

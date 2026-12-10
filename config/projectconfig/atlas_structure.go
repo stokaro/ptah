@@ -295,18 +295,20 @@ func atlasNamingStructure() atlasBodyStructure {
 	}
 }
 
-// withMigrationRepoStorage adds the env.migration.repo names the default
-// surface reads, `url` and `backup`, to what the pinned community binary
-// decodes there. A run that leaves them unread, as the strict policy does,
-// keeps reporting them as ignored in every env.
-func withMigrationRepoStorage(structure atlasBodyStructure) atlasBodyStructure {
-	migration := structure.blocks["migration"]
-	repo := migration.body.blocks["repo"]
-	repo.body.attributes = append(slices.Clone(repo.body.attributes), "backup", "url")
-	migration.body.blocks = maps.Clone(migration.body.blocks)
-	migration.body.blocks["repo"] = repo
+// withRepoStorage adds the env.migration.repo and env.schema.repo names the
+// default surface reads, `url` and `backup`, to what the pinned community
+// binary decodes there. A run that leaves them unread, as the strict policy
+// does, keeps reporting them as ignored in every env.
+func withRepoStorage(structure atlasBodyStructure) atlasBodyStructure {
 	structure.blocks = maps.Clone(structure.blocks)
-	structure.blocks["migration"] = migration
+	for _, scope := range []string{"migration", "schema"} {
+		block := structure.blocks[scope]
+		repo := block.body.blocks["repo"]
+		repo.body.attributes = append(slices.Clone(repo.body.attributes), "backup", "url")
+		block.body.blocks = maps.Clone(block.body.blocks)
+		block.body.blocks["repo"] = repo
+		structure.blocks[scope] = block
+	}
 	return structure
 }
 
@@ -770,7 +772,7 @@ func emptyAtlasStructValue(value cty.Value) bool {
 func (p atlasParser) validateAtlasEnvStructures(envs []atlasEnvBlock) error {
 	structure := atlasEnvBodyStructure()
 	if !p.ignoreRepoStorage {
-		structure = withMigrationRepoStorage(structure)
+		structure = withRepoStorage(structure)
 	}
 	for _, env := range envs {
 		if err := p.validateAtlasBodyStructure("env", env.block.Body, structure); err != nil {

@@ -24,6 +24,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
@@ -655,6 +656,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 	// error, so these are the only two ways here.
 	if len(selected) == 0 {
 		base.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
+		p.bindRemoteDirectories(base.migrationDirectories, atlasregistry.Storage{})
 		base.compositeSchemas = mergeCompositeSchemas(p.compositeSchemas, nil)
 		base.IgnoredConstructs = p.ignoredConstructs(nil)
 		return []Config{base}, nil
@@ -669,6 +671,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 		for _, instance := range instances {
 			merged := Merge(base, instance)
 			merged.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
+			p.bindRemoteDirectories(merged.migrationDirectories, merged.Migration.Repo.storage())
 			merged.compositeSchemas = mergeCompositeSchemas(p.compositeSchemas, nil)
 			if err := p.resolveExternalSchemaMarkers(&merged); err != nil {
 				return nil, err
@@ -1294,23 +1297,30 @@ func (p atlasParser) parseSchemaModeBlock(block *hclsyntax.Block, cfg *Config, s
 	return p.parseSchemaMode(block, cfg)
 }
 
-// parseSchemaRepo decodes env.schema.repo, whose only decoded attribute is a
-// string `name`. See SchemaRepoConfig for what the pinned community binary was
-// measured to do with the value: type-check it, and nothing else.
+// parseSchemaRepo decodes env.schema.repo. `name` is a string; see
+// SchemaRepoConfig for what the pinned community binary was measured to do
+// with it: type-check it, and nothing else. `url` and `backup` name the
+// storage the env's `atlas://` desired state is read from, as they do in
+// env.migration.repo.
 func (p atlasParser) parseSchemaRepo(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
+	var storage RepoStorage
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[attrName]
-		switch attrName {
-		case "name":
+		switch {
+		case attrName == "name":
 			value, err := p.stringAttr(attrName, attr)
 			if err != nil {
 				return err
 			}
 			cfg.Schema.Repo.Name = value
 			cfg.presence.mark(fieldSchemaRepoName)
+		case (attrName == "url" || attrName == "backup") && !p.ignoreRepoStorage:
+			if err := p.parseRepoStorageAttr(attrName, attr, &storage); err != nil {
+				return err
+			}
 		default:
 			if err := p.tolerateUnknownAttr("env.schema.repo", attrName, attr); err != nil {
 				return err
@@ -1319,6 +1329,13 @@ func (p atlasParser) parseSchemaRepo(block *hclsyntax.Block, cfg *Config) error 
 	}
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
+	}
+	if err := atlasregistry.ValidateStorage(storage.storage()); err != nil {
+		return fmt.Errorf("atlas.hcl env.schema.repo at %s:%d: %w",
+			block.TypeRange.Filename, block.TypeRange.Start.Line, err)
+	}
+	if storage.URL != "" || len(storage.Backups) > 0 {
+		cfg.Schema.Repo.Storage = &storage
 	}
 	return nil
 }
@@ -1681,7 +1698,7 @@ func (p atlasParser) parseMigrationRepo(block *hclsyntax.Block, migration *Migra
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	var repo MigrationRepoConfig
+	var repo RepoStorage
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[attrName]
 		if err := p.parseMigrationRepoAttr(attrName, attr, &repo); err != nil {
@@ -1701,28 +1718,37 @@ func (p atlasParser) parseMigrationRepo(block *hclsyntax.Block, migration *Migra
 	return nil
 }
 
-func (p atlasParser) parseMigrationRepoAttr(attrName string, attr *hclsyntax.Attribute, repo *MigrationRepoConfig) error {
+func (p atlasParser) parseMigrationRepoAttr(attrName string, attr *hclsyntax.Attribute, repo *RepoStorage) error {
 	switch {
 	case attrName == "name":
 		if _, err := p.stringAttr(attrName, attr); err != nil {
 			return err
 		}
 		p.noteIgnored("attribute", attrName, ignoredConstructPath("env.migration.repo", attrName), attr.NameRange, cty.NilVal)
-	case attrName == "url" && !p.ignoreRepoStorage:
+	case (attrName == "url" || attrName == "backup") && !p.ignoreRepoStorage:
+		return p.parseRepoStorageAttr(attrName, attr, repo)
+	default:
+		return p.tolerateUnknownAttr("env.migration.repo", attrName, attr)
+	}
+	return nil
+}
+
+// parseRepoStorageAttr decodes the `url` or `backup` attribute of a repo
+// block, which mean the same in env.migration.repo and env.schema.repo.
+func (p atlasParser) parseRepoStorageAttr(attrName string, attr *hclsyntax.Attribute, storage *RepoStorage) error {
+	if attrName == "url" {
 		value, err := p.stringAttr(attrName, attr)
 		if err != nil {
 			return err
 		}
-		repo.URL = value
-	case attrName == "backup" && !p.ignoreRepoStorage:
-		values, err := p.stringListAttr(attrName, attr)
-		if err != nil {
-			return err
-		}
-		repo.Backups = values
-	default:
-		return p.tolerateUnknownAttr("env.migration.repo", attrName, attr)
+		storage.URL = value
+		return nil
 	}
+	values, err := p.stringListAttr(attrName, attr)
+	if err != nil {
+		return err
+	}
+	storage.Backups = values
 	return nil
 }
 
@@ -3665,8 +3691,9 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // migrationDirValue resolves what `migration.dir` names into what the rest of
 // the tree can open.
 //
-// A local path stays a local path. An `atlas://` or `oci://` reference names a
-// directory held in a registry, and is registered as an in-memory read-only
+// A local path stays a local path. An `atlas://`, `oci://`, `s3://`, `gs://`
+// or `azureblob://` reference names a directory held in a registry or a
+// bucket, and is registered as an in-memory read-only
 // directory -- the same shape `data "remote_dir"` produces, so every consumer
 // that already accepts one accepts this. Resolving it here rather than at the
 // consumer is what makes the capability reach every verb without a second pull
@@ -3686,7 +3713,7 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // than one nothing resolved.
 func (p atlasParser) migrationDirValue(value string, storage atlasregistry.Storage) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	if !atlasregistry.IsReference(trimmed) && !atlasregistry.IsOCIReference(trimmed) {
+	if !atlasregistry.IsReference(trimmed) && !atlasregistry.IsOCIReference(trimmed) && !artifactstore.IsReference(trimmed) {
 		return normalizeAtlasMigrationDir(value), nil
 	}
 	return p.registerRemoteMigrationDir(trimmed, storage), nil
