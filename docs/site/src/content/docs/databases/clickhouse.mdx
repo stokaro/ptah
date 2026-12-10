@@ -776,6 +776,12 @@ zookeeper_path and replica_name"), and the bare engine takes the same defaults
 on every supported line. A table whose path or replica is not the server's
 default keeps them written, since the bare engine would put it elsewhere.
 
+A table created with an explicit path and replica name that equal the server's
+defaults is written back bare too. The catalog cannot tell it from a table
+created bare: measured on 26.11, the two report the same `engine_full` and the
+same `create_table_query`. The bare engine names the same path and replica on
+the server that was read, so the written form creates the same table there.
+
 ### The NULL-safe comparison in a stored expression
 
 ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
