@@ -4383,8 +4383,8 @@ snapshot is refused rather than replaced by fallback name rules.
 coverage limits and feature limits with structured subject identities and
 reasons. `schemadiff.CompareReportingUndecidedAdditionsFor` provides the same
 report for a target whose capabilities the caller states without a connection,
-such as an offline comparison for a named server version; an empty set takes the
-dialect's default preset. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions`
+such as a named server version or the server a dev database answers with; an
+empty set takes the dialect's default preset. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions`
 provides the same report while resolving the connected catalog's identifier
 semantics.
 Callers presenting partial results must also report those limits. Non-reporting

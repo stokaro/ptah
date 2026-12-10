@@ -2271,9 +2271,15 @@ Workload entities arrive in ClickHouse 24.11, which the capability
 refuses a declared entity by name and applies nothing, because the server
 cannot hold it. A read of 24.10 records that the server holds no entity, so
 `ptah schema inspect` and the replay of the target on a dev database work there.
-A run with no server takes the oldest ClickHouse line and refuses a declared
-entity too; name the server's version with `--server-version` to plan for 24.11
-or newer. The resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
+
+`schema diff` of two files plans for the dev database's server, because that is
+the only server the run connects to. With a 24.10 dev server it refuses a
+declared entity, and with a dev server on 24.11 or later it reports the entity
+as not compared, because a file does not describe the target's entities. The
+native `ptah schema diff` takes `--server-version` to plan for another release:
+a version on 24.11 or later leaves the entity not compared, and an earlier one
+refuses it. `ptah-compat schema diff` has no such flag and always plans for the
+dev server. The resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
 and 26.11 adds memory resources. Lines before 26.x refuse a second root
 workload.
 
@@ -2282,7 +2288,8 @@ The plan runs `CREATE WORKLOAD`, `CREATE RESOURCE`, `DROP WORKLOAD` and
 The read queries `system.resources` and `system.workloads`.
 `system.tables` lists them only to an account granted them, so an account that
 does not see both, or is refused them, leaves the entities not inspected, and
-nothing is planned for them. A selector `*[type=workload_entity]` leaves every entity out of a run
+nothing is planned for them. A schema that `ptah schema inspect` writes from
+such a read starts with `ptah:not-described workload_entity`. A selector `*[type=workload_entity]` leaves every entity out of a run
 and keeps the read away from both tables.
 
 Ptah manages the entities of the server it connects to. Definitions in the
