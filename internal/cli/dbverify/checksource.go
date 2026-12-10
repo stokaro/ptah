@@ -41,6 +41,18 @@ type sourcedCheck struct {
 	Source string
 }
 
+// validateChecksSource refuses, before the dial, a checks source that names
+// object storage. Every other verb reads such a reference as an artifact, so
+// read here as a path it would fail with a file-system error that does not
+// say why.
+func validateChecksSource(path string) error {
+	if strings.HasPrefix(path, ociartifact.Scheme) || !ociartifact.IsArtifactRef(path) {
+		return nil
+	}
+	return fmt.Errorf("--%s %s: checks are read from a .sql file, a directory of them or an %s schema artifact; "+
+		"object storage is not a checks source", checksFlag, path, ociartifact.Scheme)
+}
+
 // loadChecks reads every check from path in a deterministic order.
 //
 // path is a file, a directory of `.sql` files, or an `oci://` reference to a

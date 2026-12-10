@@ -85,6 +85,9 @@ func runVerify(cmd *cobra.Command, opts *options) error {
 	if opts.checks == "" {
 		return fmt.Errorf("--%s is required", checksFlag)
 	}
+	if err := validateChecksSource(opts.checks); err != nil {
+		return err
+	}
 	// Asked before the dial, like `db capabilities` does: a --format typo
 	// resolved afterwards reports a connection failure for a target the
 	// operator never meant to reach.

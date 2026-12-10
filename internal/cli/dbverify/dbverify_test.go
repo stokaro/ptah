@@ -164,6 +164,16 @@ func TestVerify_FailurePath(t *testing.T) {
 			`checks file .*010_bad\.sql: \+ptah check requires a non-empty assert predicate`)
 	})
 
+	t.Run("an object-storage checks source is refused before the dial", func(t *testing.T) {
+		c := qt.New(t)
+		unreachable := "postgres://ptah@127.0.0.1:1/absent"
+
+		_, err := runVerify(c, "--db-url", unreachable, "--checks", "s3://bucket/checks:v1")
+
+		c.Assert(err, qt.ErrorMatches, `--checks s3://bucket/checks:v1: checks are read from a \.sql file, `+
+			`a directory of them or an oci:// schema artifact; object storage is not a checks source`)
+	})
+
 	t.Run("a missing checks path is reported", func(t *testing.T) {
 		c := qt.New(t)
 		url := fixture(c, "free")
