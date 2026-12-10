@@ -406,9 +406,9 @@ func TestCheckpointShadowReplaysAStoredPlaceholderAndConfiguredStorageE2E(t *tes
 // altered table. On a shadow database it would read a production table's
 // path and pull its rows into the shadow. The replay refuses the statement
 // before the shadow runs it; the source table keeps its rows and the shadow
-// holds nothing. Measured with the refusal taken out, the fetch put the
-// source's part in the shadow table's detached parts and the checkpoint
-// passed.
+// holds nothing. Measured with the refusal taken out, the replay ran the
+// fetch and the checkpoint passed; run by hand on the same server, the fetch
+// put the source's part in the target table's detached parts.
 func TestCheckpointShadowRefusesAFetchE2E(t *testing.T) {
 	c := qt.New(t)
 	source := keeperDatabase(c, atomicDatabaseEngine)
