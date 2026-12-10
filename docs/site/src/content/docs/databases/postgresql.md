@@ -559,11 +559,15 @@ difference:
 An unquoted name folds A to Z only, as PostgreSQL folds it, so an unquoted `Ä`
 is the stored `"Ä"`. On a `numeric`, `char(n)`, `varchar` or enum column the
 server casts each element of an `IN` list, or the column, as in
-`(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))`. Between two schema files
-such a list is not compared, since a cast cannot be taken away to compare the
-rest, so a change to it is not planned either, with or without `--dev-url`. A
-diff whose `--from` side is a database, and `schema apply`, ask that database
-how it stores the declared condition, so there a changed list is planned and an
+`(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))`. One pair of schema files
+hides a change to such a list: a `--from` file that holds the server's
+spelling with the casts, as `schema inspect` writes it, and a `--to` file that
+writes the list as an author does. A cast cannot be taken away to compare the
+rest, so a list changed between those two files is not planned. Two files
+written by an author, two that both hold the casts, and an authored `--from`
+file against a `--to` file with the casts plan the change. A diff whose
+`--from` side is a database, and `schema apply`, ask that database how it
+stores the declared condition, so there a changed list is planned and an
 unchanged one is not.
 
 A default, CHECK or policy the server rewrote in any other way is planned

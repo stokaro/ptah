@@ -533,12 +533,12 @@ bodies are the server's, and the diff reports the schemas synced.
 
 A schema file is read as the database the server builds from it, schema
 `public` included. Every CockroachDB database holds `public` with `CREATE` and
-`USAGE` for `PUBLIC` and no comment. A YugabyteDB 2025.1 or later database
+`USAGE` for `PUBLIC` and no comment. A YugabyteDB 2025.2 or 2026.1 database
 holds it as PostgreSQL 15 does, with `USAGE` for `PUBLIC` and the comment
 `standard public schema`. A file that leaves these to the server compares
 equal to a database that holds them, so a diff from the file plans no `GRANT`
 or `COMMENT ON SCHEMA` for them. Measured on CockroachDB v25.4 and v26.4.2 and
-on YugabyteDB 2026.1.2.
+on YugabyteDB 2025.2.9.1 and 2026.1.2.
 
 YugabyteDB 2024.2, whose engine is PostgreSQL 11, holds `public` with `CREATE`
 and `USAGE` for `PUBLIC` and no comment. Ptah reads the newer lines' state for
