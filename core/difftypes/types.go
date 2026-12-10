@@ -1624,6 +1624,10 @@ type ConstraintValidation struct {
 	CheckExpression string `json:"check_expression,omitempty"`
 	Deferrable      bool   `json:"deferrable,omitempty"`
 	Initially       string `json:"initially,omitempty"`
+	// HeldDisabled reports, in [SchemaDiff.ConstraintsValidated], that the
+	// database holds the constraint disabled rather than only unvalidated:
+	// the validation enables it, and a rollback disables it again.
+	HeldDisabled bool `json:"held_disabled,omitempty"`
 }
 
 // ConstraintCommentChange is the comment transition of one table constraint.

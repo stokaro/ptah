@@ -155,6 +155,7 @@ func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
 				TableName: "APP.THINGS", Name: "SYS_C008933", Type: "CHECK", GeneratedName: true, CheckExpression: "id > 0",
+				HeldDisabled: test.held.Disabled,
 			}})
 		})
 	}

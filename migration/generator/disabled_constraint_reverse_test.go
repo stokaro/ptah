@@ -95,3 +95,46 @@ func TestReverseOfADisabledConstraint(t *testing.T) {
 		})
 	}
 }
+
+// TestReverseOfAnEnabledConstraint disables again in the rollback a CHECK the
+// change enabled where the database held it disabled. A CHECK held only
+// unvalidated, as PostgreSQL holds NOT VALID, has no reverse statement, and
+// Oracle, which reads a disabled CHECK and enables it, plans no disable, so
+// its rollback leaves the CHECK enabled.
+func TestReverseOfAnEnabledConstraint(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		held     catalog.Constraint
+		disabled []difftypes.ConstraintValidation
+	}{
+		{
+			name: "SQL Server, held disabled", dialect: platform.SQLServer,
+			held:     catalog.Constraint{CheckClause: new("n > 0"), Disabled: true, NotValid: true},
+			disabled: []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
+		},
+		{
+			name: "SQL Server, held untrusted", dialect: platform.SQLServer,
+			held: catalog.Constraint{CheckClause: new("n > 0"), NotValid: true},
+		},
+		{
+			name: "PostgreSQL, held NOT VALID", dialect: platform.Postgres,
+			held: catalog.Constraint{CheckClause: new("n > 0"), NotValid: true},
+		},
+		{
+			name: "Oracle, held disabled", dialect: platform.Oracle,
+			held: catalog.Constraint{CheckClause: new("n > 0"), Disabled: true, NotValid: true},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, test.dialect, checkedTable("n > 0", false), heldTable(test.held))
+
+			c.Assert(plan.Forward.Diff.ConstraintsValidated, qt.HasLen, 1)
+			c.Assert(plan.Reverse.Diff.ConstraintsDisabled, qt.DeepEquals, test.disabled)
+			c.Assert(plan.Reverse.Diff.ConstraintsValidated, qt.HasLen, 0)
+		})
+	}
+}

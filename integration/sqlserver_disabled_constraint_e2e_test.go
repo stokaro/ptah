@@ -209,3 +209,25 @@ func TestMigrationsDownDropsATableCreatedWithADisabledSQLServerConstraint_HappyP
 		"SELECT COUNT(*) FROM sys.tables WHERE name = 't'").Scan(&tables), qt.IsNil)
 	c.Assert(tables, qt.Equals, 0)
 }
+
+// TestMigrationsDownDisablesASQLServerConstraintTheMigrationEnabled_HappyPath
+// generates the migration that enables ck_n, which the database holds
+// disabled, applies it, and rolls it back. The rollback disables ck_n again,
+// so the server reads it back disabled and untrusted, as it was.
+func TestMigrationsDownDisablesASQLServerConstraintTheMigrationEnabled_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database, document := sqlServerConstrainedTables(c, "ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n")
+	dir := c.TempDir()
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", dir)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 0 0", "fk_p 0 0"})
+
+	down := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", dir, "--target", "0", "--confirm")
+
+	c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
+	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 0 0"})
+}

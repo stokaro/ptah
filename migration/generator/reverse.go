@@ -294,13 +294,8 @@ func reverseSchemaDiffWithPrior(
 		// A comment transition carries both of its states, as an object's
 		// does, so the reversal swaps them.
 		ConstraintCommentsChanged: reverseConstraintComments(diff.ConstraintCommentsChanged),
-		// A validation has no reverse statement: PostgreSQL has no way to mark
-		// a validated constraint NOT VALID again short of dropping it, and the
-		// rows the validation checked satisfy the constraint whether it is
-		// marked or not. A declaration that allowed NOT VALID is satisfied by
-		// the validated constraint the rollback leaves.
 		ConstraintsValidated: reverseConstraintDisables(diff),
-		ConstraintsDisabled:  nil,
+		ConstraintsDisabled:  reverseConstraintEnables(diff.ConstraintsValidated, caps),
 	}
 	// A re-created table brings its own primary key and field-level foreign keys
 	// back with it, so listing those a second time as constraint additions is
@@ -657,4 +652,28 @@ func reverseConstraintDisables(diff *difftypes.SchemaDiff) []difftypes.Constrain
 		}
 	}
 	return validations
+}
+
+// reverseConstraintEnables is what a rollback disables: each constraint the
+// change enables that the database holds disabled, on a target with
+// [capability.DisabledConstraints]. Oracle reads a disabled constraint and a
+// plan enables it, but no plan there disables one, so its rollback leaves the
+// constraint enabled rather than carry a disable the planner refuses.
+//
+// A validation of a constraint the database holds only unvalidated has no
+// reverse statement: PostgreSQL has no way to mark a validated constraint
+// NOT VALID again short of dropping it, and the rows the validation checked
+// satisfy the constraint whether it is marked or not.
+func reverseConstraintEnables(validated []difftypes.ConstraintValidation, caps capability.Capabilities) []difftypes.ConstraintValidation {
+	if !caps.Has(capability.DisabledConstraints) {
+		return nil
+	}
+	var disables []difftypes.ConstraintValidation
+	for _, validation := range validated {
+		if validation.HeldDisabled {
+			validation.HeldDisabled = false
+			disables = append(disables, validation)
+		}
+	}
+	return disables
 }

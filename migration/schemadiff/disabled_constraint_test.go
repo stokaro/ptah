@@ -53,7 +53,8 @@ func TestCompare_DisabledConstraint_PlansTheState(t *testing.T) {
 		},
 		{
 			name: "enabled declared, disabled held", desired: disabledCheckTable(false),
-			live: liveDisabledCheckTable(true, true), wantValidated: disabledCheck,
+			live:          liveDisabledCheckTable(true, true),
+			wantValidated: []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive", HeldDisabled: true}},
 		},
 		{
 			name: "disabled declared, absent", desired: disabledCheckTable(true),

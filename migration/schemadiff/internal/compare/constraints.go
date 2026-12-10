@@ -430,7 +430,9 @@ func appendStateChange(diff *difftypes.SchemaDiff, genConstraint schemamodel.Con
 	case genConstraint.Disabled && !dbConstraint.Disabled:
 		diff.ConstraintsDisabled = append(diff.ConstraintsDisabled, constraintValidation(dbConstraint))
 	case needsValidation(genConstraint, dbConstraint):
-		diff.ConstraintsValidated = append(diff.ConstraintsValidated, constraintValidation(dbConstraint))
+		validation := constraintValidation(dbConstraint)
+		validation.HeldDisabled = dbConstraint.Disabled
+		diff.ConstraintsValidated = append(diff.ConstraintsValidated, validation)
 	}
 }
 
