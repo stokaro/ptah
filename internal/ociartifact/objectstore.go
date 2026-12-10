@@ -146,7 +146,7 @@ func (c *Client) withBackups(ctx context.Context, primary copyEndpoint, use back
 	for _, raw := range c.options.Backups {
 		name, open, err := c.planBackup(ctx, strings.TrimSpace(raw), primary.selector)
 		if err != nil {
-			return copyEndpoint{}, fmt.Errorf("backup %s: %w", raw, err)
+			return copyEndpoint{}, fmt.Errorf("backup %s: %w", artifactstore.RedactQuery(raw), err)
 		}
 		var target oras.Target = &lazyTarget{open: open}
 		if use == backupsForWrite {
@@ -178,6 +178,11 @@ func (c *Client) planBackup(ctx context.Context, raw, selector string) (string, 
 		}
 		return ref.String(), func() (oras.Target, error) { return artifactstore.Open(ctx, ref) }, nil
 	case strings.HasPrefix(raw, Scheme):
+		// The parser repeats a malformed repository or tag in its error, and
+		// the query is part of either; refused first, it is repeated nowhere.
+		if strings.ContainsAny(raw, "?#") {
+			return "", nil, fmt.Errorf("%w: query strings and fragments are not supported", ErrInvalidReference)
+		}
 		parsed, err := registry.ParseReference(strings.TrimPrefix(raw, Scheme))
 		if err != nil {
 			return "", nil, fmt.Errorf("%w: %v", ErrInvalidReference, err)
@@ -265,7 +270,7 @@ func (l *lazyTarget) Tag(ctx context.Context, desc ocispec.Descriptor, reference
 func errBackupSelector(raw string) error {
 	return fmt.Errorf(
 		"%w: %s names a tag or a digest; a backup names a repository, and takes the tag or digest of the reference it mirrors",
-		ErrInvalidReference, raw)
+		ErrInvalidReference, artifactstore.RedactQuery(raw))
 }
 
 // servedBackup names the backup that served the reads from target, and is

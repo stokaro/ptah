@@ -109,6 +109,33 @@ func TestResolve_RefusesAReferenceWithNoRepository(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*names no repository`)
 }
 
+// A refusal names the reference with its query values hidden, whichever
+// check refused it first, so a token pasted into a reference does not reach a
+// log.
+func TestResolve_RefusalRepeatsNoQueryValue(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "a reference that does not parse", raw: "atlas://app?token=SECRET\x7f", want: `atlasregistry: parse "atlas://app\?token=REDACTED": net/url: invalid control character in URL`},
+		{name: "a reference with no repository", raw: "atlas://?token=SECRET", want: `atlasregistry: "atlas://\?token=REDACTED" names no repository`},
+		{name: "a reference with a fragment", raw: "atlas://app?token=SECRET#staging", want: `atlasregistry: "atlas://app\?token=REDACTED" carries a fragment .*`},
+		{name: "a parameter the grammar does not read", raw: "atlas://app?token=SECRET", want: `atlasregistry: "atlas://app\?token=REDACTED" carries the query parameter "token".*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+
+			_, err := atlasregistry.Resolve(test.raw)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "SECRET")
+		})
+	}
+}
+
 // TestResolve_TrimsNamespaceSlashes is the paper cut a configured value picks
 // up from a copy-paste: a trailing slash must not produce a double one.
 func TestResolve_TrimsNamespaceSlashes(t *testing.T) {

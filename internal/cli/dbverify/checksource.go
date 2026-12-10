@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -50,7 +51,7 @@ func validateChecksSource(path string) error {
 		return nil
 	}
 	return fmt.Errorf("--%s %s: checks are read from a .sql file, a directory of them or an %s schema artifact; "+
-		"object storage is not a checks source", checksFlag, path, ociartifact.Scheme)
+		"object storage is not a checks source", checksFlag, artifactstore.RedactQuery(path), ociartifact.Scheme)
 }
 
 // loadChecks reads every check from path in a deterministic order.
@@ -158,7 +159,7 @@ func loadChecksFromArtifact(
 	}
 	artifact, err := schemaartifact.Pull(ctx, client, reference, owners.CoverageVocabulary(), owners.HCL())
 	if err != nil {
-		return nil, fmt.Errorf("read checks from %s: %w", reference, err)
+		return nil, fmt.Errorf("read checks from %s: %w", artifactstore.RedactQuery(reference), err)
 	}
 	if len(artifact.Checks) == 0 {
 		return nil, fmt.Errorf(

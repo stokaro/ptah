@@ -13,6 +13,7 @@
 package atlasregistry
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -163,18 +164,22 @@ func Validate(raw string) error {
 func parseReference(raw string) (Reference, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !IsReference(trimmed) {
-		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", raw, Scheme)
+		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", redactReference(raw), Scheme)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", raw, err)
+		// A *url.Error repeats the whole reference, query included.
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = urlErr.Err
+		}
+		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", redactReference(raw), err)
 	}
 	if err := refuseUnusedReferenceParts(parsed, raw); err != nil {
 		return Reference{}, err
 	}
 	repository := strings.Trim(parsed.Host+parsed.Path, "/")
 	if repository == "" {
-		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", raw)
+		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", redactReference(raw))
 	}
 	tag, immutable, err := referenceTag(parsed.Query(), raw)
 	if err != nil {
@@ -391,15 +396,17 @@ func unusedReferencePart(raw, part string) error {
 		redactReference(raw), part, Scheme)
 }
 
-// redactReference strips user information so a password in an authored
-// reference does not reach a log through the refusal that rejected it.
+// redactReference strips user information and query values so a password
+// or a token in an authored reference does not reach a log through the
+// refusal that rejected it. The query is redacted as text, so a reference
+// that does not parse loses its values too.
 func redactReference(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.User == nil {
-		return raw
+	shown := raw
+	if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil && parsed.User != nil {
+		parsed.User = url.User("redacted")
+		shown = parsed.String()
 	}
-	parsed.User = url.User("redacted")
-	return parsed.String()
+	return artifactstore.RedactQuery(shown)
 }
 
 // referenceTag reads the tag out of the query, refusing the combination that

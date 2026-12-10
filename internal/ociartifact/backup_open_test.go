@@ -55,3 +55,48 @@ func TestClientBackups_FailurePath(t *testing.T) {
 		c.Assert(err, qt.IsNotNil)
 	})
 }
+
+// A backup the client refuses is named in the refusal with its query values
+// hidden: an Azure shared access signature or a registry token pasted into
+// --backup must not reach a terminal or a log.
+func TestClientBackups_RefusalRepeatsNoSecret(t *testing.T) {
+	tests := []struct {
+		name   string
+		backup string
+		want   string
+	}{
+		{
+			name:   "an object-storage backup with parameters it does not read",
+			backup: "azureblob://c/app?sv=1&sig=BACKUPSECRET",
+			want:   `backup azureblob://c/app\?sv=REDACTED&sig=REDACTED: .*carries the parameter.*`,
+		},
+		{
+			name:   "an object-storage backup that names a tag",
+			backup: "s3://bucket/app:prod?region=SECRETREGION",
+			want:   `backup s3://bucket/app:prod\?region=REDACTED: .*s3://bucket/app:prod\?region=REDACTED names a tag or a digest.*`,
+		},
+		{
+			name:   "a registry backup with a query",
+			backup: "oci://reg.example/app?token=OCISECRET",
+			want:   `backup oci://reg.example/app\?token=REDACTED: invalid OCI reference: query strings and fragments are not supported`,
+		},
+		{
+			name:   "a registry backup with a tag and a query",
+			backup: "oci://reg.example/app:prod?token=OCISECRET",
+			want:   `backup oci://reg.example/app:prod\?token=REDACTED: invalid OCI reference: query strings and fragments are not supported`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			primary := ociartifact.LayoutScheme + c.TempDir() + "/store:prod"
+			client, err := ociartifact.NewClient(ociartifact.ClientOptions{Backups: []string{test.backup}})
+			c.Assert(err, qt.IsNil)
+
+			_, err = client.Pull(context.Background(), primary, ociartifact.PullOptions{})
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "SECRET")
+		})
+	}
+}
