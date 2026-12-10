@@ -15,7 +15,7 @@ boundary of the `ptah-compat` binary.
 | --- | --- |
 | Publish a migration artifact | `ptah migrations push <oci-reference>` |
 | Reconstruct a migration directory | `ptah migrations pull <oci-reference> --out <dir>` |
-| Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
+| Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull`, and every `--schema-file` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
 | Apply directly from OCI | `ptah migrations up --migrations-dir <oci-reference>` |
 | Inspect or roll back against OCI migrations | `ptah migrations status` / `down --migrations-dir <oci-reference>` |
 | Lint and optionally attach the report | `ptah migrations lint --dir <oci-reference> [--attach]` |

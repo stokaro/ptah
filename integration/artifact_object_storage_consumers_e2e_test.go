@@ -49,6 +49,43 @@ func TestObjectStorageMigrationsUpE2E(t *testing.T) {
 	c.Assert(out, qt.Contains, "no deployment report was attached: "+canonicalObjectReference(c, reference)+" is in object storage")
 }
 
+func TestObjectStorageSchemaFileE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	endpoint := requiredTestService(t, s3EndpointEnv)
+	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	reference := canonicalObjectReference(c, s3TestRoot(c, endpoint)+"/schema:v1"+s3Query(endpoint))
+	work := c.TempDir()
+	schemaFile := filepath.Join(work, "schema.sql")
+	c.Assert(os.WriteFile(schemaFile, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+
+	pushed, err := runInDir(ctx, work, binaries.ptah, nil,
+		"schema", "push", reference, "--schema-file", schemaFile, "--dialect", "sqlite")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", pushed))
+
+	t.Run("schema apply reads the desired schema from the bucket", func(t *testing.T) {
+		c := qt.New(t)
+		database := filepath.Join(c.TempDir(), "apply.db")
+		out, err := runInDir(ctx, work, binaries.ptah, nil,
+			"schema", "apply", "--db-url", "sqlite://"+filepath.ToSlash(database),
+			"--schema-file", reference, "--auto-approve")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		c.Assert(sqliteTables(c, database), qt.Contains, "users")
+	})
+
+	t.Run("migrations plan --attach refuses a bucket source", func(t *testing.T) {
+		c := qt.New(t)
+		database := filepath.Join(c.TempDir(), "plan.db")
+		out, err := runInDir(ctx, work, binaries.ptah, nil,
+			"migrations", "plan", "--db-url", "sqlite://"+filepath.ToSlash(database),
+			"--schema-file", reference, "--attach")
+		c.Assert(err, qt.IsNotNil)
+		c.Assert(out, qt.Contains,
+			"--attach requires an OCI --schema-file source in a registry: "+reference+" is in object storage, which keeps no referrers")
+	})
+}
+
 // pullReceipt is the part of a pull's JSON receipt that names the store.
 type pullReceipt struct {
 	ServedBy string `json:"served_by"`

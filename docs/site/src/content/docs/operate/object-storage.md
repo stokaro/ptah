@@ -23,10 +23,10 @@ disposition: keep
 
 A bucket holds the same OCI artifact a registry does: the same manifest, the
 same layers and the same digest. `migrations push` and `pull`, `schema push`
-and `pull`, `oci copy` and the verbs that read a migration directory take an
-`s3://`, `gs://` or `azureblob://` reference where they take an `oci://` one,
-so a team without a registry can keep migrations and desired schemas in the
-storage it already runs. The registry workflow itself is
+and `pull`, `oci copy`, the verbs that read a migration directory and the
+verbs that read `--schema-file` take an `s3://`, `gs://` or `azureblob://`
+reference where they take an `oci://` one, so a team without a registry can
+keep migrations and desired schemas in the storage it already runs. The registry workflow itself is
 described in [OCI registry artifacts](../oci-registry/).
 
 ## Choose a reference
@@ -129,6 +129,20 @@ Note: no deployment report was attached: s3://acme-migrations/team/app:prod?regi
 `--git-base` refuses one because an artifact has no Git history.
 `migrations hash` refuses any artifact source, because an artifact is
 immutable.
+
+A desired schema is read the same way. `schema plan`, `schema apply`,
+`schema compare`, `schema inspect`, `schema export`, `migrations generate` and
+`migrations plan` take a bucket reference as `--schema-file`:
+
+```bash
+ptah schema apply \
+  --db-url "$DATABASE_URL" \
+  --schema-file "s3://acme-migrations/team/schema:prod?region=eu-west-1"
+```
+
+`migrations plan --attach` refuses a bucket source, because the plan report is
+a referrer too. `schema serve` refuses any artifact source, because it re-reads
+its schema on every request.
 
 ## Use object storage from atlas.hcl
 

@@ -193,6 +193,7 @@ func TestHandler_RefusesARegistrySchemaSource_FailurePath(t *testing.T) {
 		// Second in the list, because a check that reads only the first entry
 		// passes every single-source row above it.
 		{name: "after a local file", schemaFiles: []string{"schema.sql", "oci://ghcr.io/acme/schema:v1"}},
+		{name: "in object storage", schemaFiles: []string{"s3://bucket/acme/schema:v1?region=us-east-1"}},
 	}
 
 	for _, row := range rows {

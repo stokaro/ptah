@@ -311,7 +311,7 @@ func materializeOCISchemaFiles(
 	projectCfg projectconfig.Config,
 ) ([]string, func(), error) {
 	sources := trimmedSchemaFiles(opts)
-	if !slices.ContainsFunc(sources, isOCISchemaReference) {
+	if !slices.ContainsFunc(sources, ociartifact.IsArtifactRef) {
 		return nil, nil, nil
 	}
 	owners, err := engineruntime.Resolve(cmd.Context())
@@ -363,7 +363,7 @@ func materializeOCISchemaFiles(
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	materialized := make([]string, 0, len(sources))
 	for index, reference := range sources {
-		if !isOCISchemaReference(reference) {
+		if !ociartifact.IsArtifactRef(reference) {
 			materialized = append(materialized, reference)
 			continue
 		}
@@ -393,12 +393,6 @@ func materializeOCISchemaFiles(
 		materialized = append(materialized, written[0])
 	}
 	return materialized, cleanup, nil
-}
-
-// isOCISchemaReference reports whether a --schema-file value names a registry
-// artifact rather than a path on this machine.
-func isOCISchemaReference(reference string) bool {
-	return strings.HasPrefix(reference, ociartifact.Scheme)
 }
 
 // resolveInspectSource maps the native source flags onto one inspection URL.

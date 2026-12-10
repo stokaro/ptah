@@ -49,8 +49,9 @@ type Options struct {
 	// RootDirs. Each is re-read on every request, exactly as an annotation root
 	// is re-scanned, so the page shows what its source says now.
 	//
-	// [Handler] refuses an oci:// reference. Re-reading on a timer is the whole
-	// contract here, and a registry artifact satisfies neither half of it:
+	// [Handler] refuses an artifact reference, in a registry or in object
+	// storage. Re-reading on a timer is the whole contract here, and an
+	// artifact satisfies neither half of it:
 	// pulling on every request puts a registry on a schedule nobody asked for,
 	// and pulling once serves a copy that stopped matching the reference from a
 	// page whose only reason to exist is freshness (stokaro/ptah#3103).
@@ -101,9 +102,10 @@ type schemaSnapshot struct {
 	Content string
 }
 
-// ErrRegistrySchemaSource reports an oci:// schema source asked of a view that
-// re-reads its schema on every request. See [Options.SchemaFiles].
-var ErrRegistrySchemaSource = errors.New("oci:// schema source cannot be served")
+// ErrRegistrySchemaSource reports an artifact schema source, oci:// or in
+// object storage, asked of a view that re-reads its schema on every request.
+// See [Options.SchemaFiles].
+var ErrRegistrySchemaSource = errors.New("artifact schema source cannot be served")
 
 // Handler serves the dashboard.
 func Handler(ctx context.Context, opts Options) (http.Handler, error) {
@@ -128,11 +130,11 @@ func Handler(ctx context.Context, opts Options) (http.Handler, error) {
 	return mux, nil
 }
 
-// refuseRegistrySource reports the first oci:// schema source, naming the
+// refuseRegistrySource reports the first artifact schema source, naming the
 // command that takes one.
 func refuseRegistrySource(schemaFiles []string) error {
 	for _, schemaFile := range schemaFiles {
-		if !strings.HasPrefix(strings.TrimSpace(schemaFile), ociartifact.Scheme) {
+		if !ociartifact.IsArtifactRef(schemaFile) {
 			continue
 		}
 		return fmt.Errorf(

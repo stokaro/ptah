@@ -19,6 +19,26 @@ func IsArtifactRef(raw string) bool {
 	return strings.HasPrefix(trimmed, Scheme) || artifactstore.IsReference(trimmed)
 }
 
+// ParseArtifactRef parses a reference [IsArtifactRef] accepts. An oci://
+// reference is read by [ParseRef]; an s3://, gs:// or azureblob:// one by the
+// object-storage grammar, and [Reference.IsObjectStorage] reports it. Either
+// kind with no selector resolves to :latest.
+func ParseArtifactRef(raw string) (Reference, error) {
+	if !artifactstore.IsReference(raw) {
+		return ParseRef(raw)
+	}
+	ref, err := artifactstore.ParseReference(raw)
+	if err != nil {
+		return Reference{}, err
+	}
+	if ref.Selector() == "" {
+		if ref, err = ref.WithSelector(DefaultTag); err != nil {
+			return Reference{}, err
+		}
+	}
+	return Reference{object: ref.String(), selector: ref.Selector(), tag: ref.Tag(), digest: ref.Digest() != ""}, nil
+}
+
 // openObjectSource opens the repository an object-storage reference names
 // for reading.
 func openObjectSource(ctx context.Context, raw string) (copyEndpoint, error) {
