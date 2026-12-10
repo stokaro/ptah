@@ -49,7 +49,7 @@ func TestCreateAndDropWorkload_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		var sent []string
 
-		does, ran, leftover := createAndDropWorkload("p_wl", scriptedExec(map[string]bool{}, &sent))
+		does, ran, leftover := createAndDropWorkload("p_wl", scriptedExec(nil, &sent))
 
 		c.Assert(does, qt.IsFalse)
 		c.Assert(ran, qt.DeepEquals, []Attempt{{Statement: "CREATE WORKLOAD p_wl"}})
