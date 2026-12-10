@@ -221,10 +221,17 @@ func printedRefusal(err error) reading {
 // input format rather than the parser, so formatQuery prints none of them, and
 // a statement whose rows are longer than max_query_size, which the server
 // runs, would not fit in the query that asks. The cut is where the guard reads
-// the rows begin: where the server's statement ends later, the text before the
+// the rows begin. Where the server's statement ends later, the text before the
 // cut ends inside a comment, a quote or a parenthesis for the server and is
-// refused, and where it ends earlier, the server reads the rest of the text
-// before the cut as rows and prints the statement it runs.
+// refused; where it ends earlier, the server reads the rest of the text before
+// the cut as rows and prints the statement it runs, which the guard reads.
+//
+// The second reading catches a disagreement only where the printed text reads
+// differently: the guard reads it with the same lexer and the same readers, so
+// a token the lexer splits where the server does not is split in both readings
+// and the two agree. Such a split is closed where it arises, in the lexer
+// (lexer.Options.ExtendedNumbers) and in readers that refuse a list they
+// cannot read to its end ([refuseUnreadableSettingList]).
 func serverText(stmt string, tokens []lexer.Token) string {
 	if end, ok := insertHeaderEnd(tokens); ok {
 		return stmt[:tokens[end].End]
