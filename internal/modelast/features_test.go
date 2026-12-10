@@ -342,6 +342,44 @@ func TestCollectDatabase_RefusesUnresolvedFeatureKnowledge(t *testing.T) {
 	}
 }
 
+// A source that holds no object of a kind and names no subject of it, yet
+// calls the whole kind unrepresentable, reads a database that cannot hold the
+// kind at all, as a ClickHouse server before 24.11 holds no workload entity.
+// The render goes on and lowers what the database holds.
+// TestCollectDatabase_RefusesAnUnrepresentableKindItHoldsASubjectOf and the
+// "unrepresentable kind" row of TestCollectDatabase_RefusesUnresolvedFeatureKnowledge
+// are the controls: the same claim beside an object or a subject is refused.
+func TestCollectDatabase_LowersAKindTheDatabaseCannotHold(t *testing.T) {
+	c := qt.New(t)
+	database := loweringFeatureFixture("postgres")
+	database.FeatureObjects = schemaext.Objects{}
+	want, err := modelast.CollectDatabase(database, "postgres", modelast.Lowering{Context: context.Background()})
+	c.Assert(err, qt.IsNil)
+	database.FeatureCoverage = loweringCoverage(schemaext.Desired,
+		schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "the server holds no object of this kind"}, nil)
+
+	got, err := modelast.CollectDatabase(database, "postgres", modelast.Lowering{Context: context.Background()})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, want)
+}
+
+func TestCollectDatabase_RefusesAnUnrepresentableKindItHoldsASubjectOf(t *testing.T) {
+	c := qt.New(t)
+	database := loweringFeatureFixture("postgres")
+	database.FeatureObjects = schemaext.Objects{}
+	undescribed := objectidentity.NewBuilder(identifier.ForDialect("postgres")).ColumnParts("", "table.with.dot", "undescribed")
+	undescribed.Kind = objectidentity.Kind(loweringKind)
+	database.FeatureCoverage = loweringCoverage(schemaext.Desired,
+		schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "requires owner interpretation"},
+		[]schemaext.SubjectCoverage{{Kind: loweringKind, Subject: undescribed, Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "no declaration can name it"}}})
+
+	list, err := modelast.CollectDatabase(database, "postgres", modelast.Lowering{Context: context.Background()})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(list, qt.IsNil)
+}
+
 // A reader that meets an object it cannot describe leaves it undeclared and
 // says so in its coverage, as the CockroachDB reader does for a default
 // privilege set FOR ALL ROLES. There is nothing to lower, so the render goes
