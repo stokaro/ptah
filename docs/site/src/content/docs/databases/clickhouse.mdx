@@ -2257,6 +2257,13 @@ DROP WORKLOAD reports;
 DROP WORKLOAD analytics;
 ```
 
+`ptah migrations generate` writes the rollback of each entity change into the
+down file. A created entity is dropped there, a child before its parent and a
+workload before a resource its settings name. A replaced entity is replaced
+back with the definition the server held. The down file goes through the same
+check when it runs, so a workload an administrator added below a created
+parent stops the rollback before its first statement.
+
 ### Supported forms
 
 | Form | Supported |

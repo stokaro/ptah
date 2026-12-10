@@ -132,6 +132,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RefreshKind}, Service: chreverse.RefreshService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.ColumnKind}, Service: chreverse.ColumnService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RowPolicyKind}, Service: chreverse.RowPolicyService{}},
+		{Target: name, Kinds: []schemaext.Kind{chdiff.WorkloadEntityKind}, Service: chreverse.WorkloadEntityService{}},
 	}
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		provider.Reporting = append(provider.Reporting,
