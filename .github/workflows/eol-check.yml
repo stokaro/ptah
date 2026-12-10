@@ -199,6 +199,25 @@ jobs:
             git checkout -q -B "$branch" "$base"
             go run ./internal/cmd/eolcheck demote "$id" --reason "$(field reason)"
             scripts/check-docsync.sh --write
+
+            # The status page holds one row per runnable cell, and the demoted
+            # cell stopped being runnable, so the documented-matrix gate
+            # refuses the page until it is written again. The run the page
+            # reports measured every line the matrix still runs, so its
+            # per-cell results answer for them, and restatus leaves the
+            # demoted cell's result out. The artifacts are kept seven days;
+            # past that the page stays as it is and the body says so.
+            # status-run and restatus are `go run`, so both read the demoted
+            # declaration rather than the one this job started from.
+            run_id="$(go run ./internal/cmd/eolcheck status-run)"
+            restated=""
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'capability-cell-*' --dir "$RUNNER_TEMP/cells-$id"; then
+              go run ./internal/cmd/eolcheck restatus --results "$RUNNER_TEMP/cells-$id"
+              restated="$run_id"
+            else
+              echo "::warning::the cell results of run $run_id could not be downloaded, so $id leaves the status page as it is"
+            fi
             git add -u
             git commit -q \
               -m "chore(matrix): $(field dialect) $(field line) drops to best-effort" \
@@ -230,10 +249,13 @@ jobs:
                 "$(field product)" "$(field line)" "$(field eol)"
               printf 'This branch drops the declared support level to best-effort and gives the cell an `Unprobed` reason, which is what stops a probe job being spent on the line. `scripts/check-docsync.sh --write` regenerated the support matrix from it.\n\n'
               printf 'Nothing was removed. The line keeps its capability preset, its container image and its row in the matrix, because upstream end of life lowers what Ptah promises and is not a reason to refuse a server. What it loses is the guarantee: a best-effort line may break as the code around it moves.\n\n'
-              printf 'It is a draft because three questions are left:\n\n'
-              printf -- '- Whether the line should keep being measured instead. `legacy-tested` is the level for a line deliberately kept as a regression sentinel, which is what PostgreSQL 13 is (stokaro/ptah#341).\n'
-              printf -- '- `TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes` pins the best-effort lines one by one, so it is red until `%s` is added there with a sentence saying why. That red is the point: the list exists so a line losing its coverage is read by somebody.\n' "$id"
-              printf -- '- `docs/site/src/content/docs/databases/capability-status.md` is a measurement over one matrix run and cannot be regenerated here. Comment `/capability-matrix` on this pull request and rewrite the file from that run.\n\n'
+              printf 'It is a draft because a reviewer decides whether the line should keep being measured instead. `legacy-tested` is the level for a line deliberately kept as a regression sentinel, which is what PostgreSQL 13 is (stokaro/ptah#341).\n\n'
+              printf '`TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes` derives `%s` from its `Unprobed` reason, which is the sentence this check writes, so the census needs no edit.\n\n' "$id"
+              if [ -n "$restated" ]; then
+                printf '`docs/site/src/content/docs/databases/capability-status.md` was written again with `eolcheck restatus` from the per-cell results of run %s, the run it reports, minus `%s`, which moves to the lines the tier cannot run. No verdict changes.\n\n' "$restated" "$id"
+              else
+                printf '`docs/site/src/content/docs/databases/capability-status.md` still lists `%s` as runnable, so the documented-matrix gate is red: the cell results of run %s, the run it reports, could not be downloaded. Comment `/capability-matrix` on this pull request and rewrite the file from that run with `capmatrix status`.\n\n' "$id" "$run_id"
+              fi
               printf 'The cell keeps its own `Note`, which still describes the line as certified. Re-read it.\n\n'
               if [ -n "$starters" ]; then
                 printf 'These still start a server on `%s`, so the line is exercised by something the declaration no longer accounts for:\n\n' "$image"

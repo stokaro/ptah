@@ -188,6 +188,40 @@ func (f Finding) UnprobedReason() string {
 	return fmt.Sprintf("upstream support ended %s (%s)", when, f.Cite)
 }
 
+// EndOfLife reports whether a cell's Unprobed reason is the sentence
+// [Finding.UnprobedReason] writes for its dialect: an end of support on a
+// date, or with none published, cited to the calendar [Calendars] declares
+// for that dialect.
+//
+// It is how a reader tells a line this check demoted from one demoted for
+// another reason. capabilityprobe's census pins the second kind by name and
+// derives the first from here, so a pull request this check opens is complete
+// without an edit to the census, and a reason written by hand in another shape
+// is still one somebody has to name.
+func EndOfLife(cell capabilityprobe.Cell) bool {
+	calendar, found := Calendars[cell.Dialect]
+	if !found {
+		return false
+	}
+	when, ok := strings.CutPrefix(cell.Unprobed, "upstream support ended ")
+	if !ok {
+		return false
+	}
+	when, ok = strings.CutSuffix(when, " ("+calendar.Cite+")")
+	if !ok {
+		return false
+	}
+	if when == "with no date published" {
+		return true
+	}
+	date, ok := strings.CutPrefix(when, "on ")
+	if !ok {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", date)
+	return err == nil
+}
+
 // Unanswered is one declared line no vendor calendar covers.
 type Unanswered struct {
 	// Cell is the declared line.

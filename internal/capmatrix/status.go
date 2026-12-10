@@ -167,3 +167,39 @@ func measuredDate(measured string) string {
 	}
 	return measured
 }
+
+// ProvenanceOf reads back the tier and the provenance [WriteStatus] wrote into
+// a rendered status file, so the page can be written again for the same run.
+// It refuses a file that lacks any of them, naming the first one missing.
+func ProvenanceOf(rendered string) (int, Provenance, error) {
+	var (
+		tier       int
+		provenance Provenance
+		found      = make(map[string]bool)
+	)
+	for line := range strings.SplitSeq(rendered, "\n") {
+		if rest, ok := strings.CutPrefix(line, "What the tier "); ok {
+			if _, err := fmt.Sscanf(rest, "%d capability matrix measured", &tier); err == nil {
+				found["tier"] = true
+			}
+		}
+		if measured, ok := strings.CutPrefix(line, "- Measured: "); ok {
+			provenance.Measured, found["measured"] = measured, true
+		}
+		if commit, ok := strings.CutPrefix(line, "- Commit: "); ok {
+			provenance.Commit, found["commit"] = strings.Trim(commit, "`"), true
+		}
+		if run, ok := strings.CutPrefix(line, "- Run: ["); ok {
+			id, address, linked := strings.Cut(run, "](")
+			if url, closed := strings.CutSuffix(address, ")"); linked && closed {
+				provenance.RunID, provenance.RunURL, found["run"] = id, url, true
+			}
+		}
+	}
+	for _, field := range []string{"tier", "measured", "commit", "run"} {
+		if !found[field] {
+			return 0, Provenance{}, fmt.Errorf("the status file states no %s", field)
+		}
+	}
+	return tier, provenance, nil
+}

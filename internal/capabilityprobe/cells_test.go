@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/capabilityline"
 	"ptah.run/internal/capabilityprobe"
+	"ptah.run/internal/eolcheck"
 )
 
 func TestCells_IsNotEmpty(t *testing.T) {
@@ -664,15 +665,26 @@ func TestCells_CertificationMatchesWhatContinuousIntegrationRuns(t *testing.T) {
 // than as a level nobody re-read. The previous test proves the rule; this one
 // records the current answer, which is the part a reader of the support matrix
 // is actually asking about.
+//
+// A line past its vendor's end of life is the usual way onto the list, and its
+// Unprobed reason already says so in the sentence the end-of-life check writes
+// (eolcheck.EndOfLife reads it back). Those lines are derived rather than
+// listed, so the pull request that check opens is complete on its own. A
+// best-effort line demoted for any other reason, or with a reason written in
+// any other shape, is not derived, and has to be named below with a sentence
+// saying why.
 func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 	c := qt.New(t)
 
-	unmeasured := slices.DeleteFunc(slices.Clone(capabilityprobe.Cells), func(cell capabilityprobe.Cell) bool {
-		return cell.Support != capability.BestEffort
-	})
-	bestEffort := make([]string, 0, len(unmeasured))
-	for _, cell := range unmeasured {
+	var bestEffort, endOfLife []string
+	for _, cell := range capabilityprobe.Cells {
+		if cell.Support != capability.BestEffort {
+			continue
+		}
 		bestEffort = append(bestEffort, capabilityprobe.CellID(cell))
+		if eolcheck.EndOfLife(cell) {
+			endOfLife = append(endOfLife, capabilityprobe.CellID(cell))
+		}
 	}
 
 	// ClickHouse 26.3 and 25.8 left this list in stokaro/ptah#916: the matrix
@@ -682,26 +694,8 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 	// did: the matrix gained a SQL Server launch recipe and a statement table,
 	// so each line starts its own server on every run of the tiered workflows
 	// (stokaro/ptah#3190).
-	c.Assert(bestEffort, qt.ContentEquals, []string{
-		// ClickHouse 25.8 came back, and by the other route: not a line that
-		// lost a recipe, but one whose vendor stopped patching it. Upstream
-		// support ended on 2026-08-29, and end of life lowers what Ptah
-		// promises about a line rather than removing it -- the cell keeps its
-		// preset, its image and its row, declares best-effort, and says in
-		// Unprobed why no job is spent on it.
-		"clickhouse-25-8",
-		// ClickHouse 26.7 took the same route: its vendor stopped patching it
-		// on 2026-10-24, and the integration suite starts other ClickHouse
-		// lines, so the probe was the only job measuring it.
-		"clickhouse-26-7",
-		// MySQL 26.7 too: upstream support ended on 2026-10-20, when 26.10
-		// was released, and the integration suite starts 26.10 in its place.
-		"mysql-26-7",
-		// PostgreSQL 14 as well: upstream support ended on 2026-11-12, and the
-		// integration suite starts PostgreSQL 19, so the probe was the only job
-		// measuring it.
-		"postgres-14",
-		// Oracle 21 is here by a third route: not a lost recipe and not an
+	c.Assert(bestEffort, qt.ContentEquals, append(endOfLife,
+		// Oracle 21 is here by another route: not a lost recipe and not an
 		// end-of-life date, but a release kind. Of Oracle Database's releases,
 		// Ptah tests only the long-term ones, and 21 is an Innovation Release
 		// with no extended support, so no job is spent on it
@@ -709,7 +703,24 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 		// this list: the tagged integration contour and the probe both start
 		// its image.
 		"oracle-21",
-	})
+	))
+}
+
+// TestCells_EndOfLifeLinesAreDerived keeps the derivation above from being
+// vacuous: some line's Unprobed reason reads as an end of life, and Oracle 21,
+// demoted for its release kind, is not one of them.
+func TestCells_EndOfLifeLinesAreDerived(t *testing.T) {
+	c := qt.New(t)
+
+	var endOfLife []string
+	for _, cell := range capabilityprobe.Cells {
+		if eolcheck.EndOfLife(cell) {
+			endOfLife = append(endOfLife, capabilityprobe.CellID(cell))
+		}
+	}
+
+	c.Assert(len(endOfLife) > 0, qt.IsTrue, qt.Commentf("no Unprobed reason reads as an end of life, so the derivation above is vacuous"))
+	c.Assert(endOfLife, qt.Not(qt.Contains), "oracle-21")
 }
 
 // TestCells_DeclareNoKnownIncompatibleLine records a fact rather than a rule.
