@@ -19,8 +19,8 @@ import (
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; and a table engine, a dictionary
 // source, a table setting that defines a disk or names a Keeper path
-// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE and INTO OUTFILE, which
-// move data across the server's edge.
+// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
+// OUTFILE, which move data across the server's edge.
 //
 // It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
 // ROLE, which change the replay's session; a query parameter, set or used
@@ -201,8 +201,9 @@ func isConfinedClickHouseEngine(engine string) bool {
 }
 
 // rejectClickHouseGlobalMutation refuses a statement by its first words. Under
-// [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot and a database-wide
-// TRUNCATE are not refused; see [validateClickHouseReplayStatement].
+// [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot, a FETCH
+// and a database-wide TRUNCATE are not refused; see
+// [validateClickHouseReplayStatement].
 func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) error {
 	first := replay.NormalizedIdentifier(tokens[0])
 	switch first {
@@ -217,8 +218,11 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 	case "ATTACH", "DETACH", "UNDROP", "RESTORE":
 		return replay.Refuse(platform.ClickHouse, first)
 	case "ALTER":
-		if clickHouseHasPersistentSnapshotAction(tokens) && !scope.TrustedSQL {
+		if clickHouseAlterTableAction(tokens, "FREEZE", "UNFREEZE") && !scope.TrustedSQL {
 			return replay.Refuse(platform.ClickHouse, "persistent table snapshot")
+		}
+		if clickHouseAlterTableAction(tokens, "FETCH") && !scope.TrustedSQL {
+			return fetchRefusal()
 		}
 	case "SET":
 		if clickHouseKeywordSequenceAt(tokens, 1, "ROLE") ||
@@ -235,7 +239,29 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 	return nil
 }
 
-func clickHouseHasPersistentSnapshotAction(tokens []lexer.Token) bool {
+// fetchRefusal refuses an ALTER TABLE ... FETCH PARTITION or FETCH PART. The
+// action reads the replicated table at the Keeper path FROM names and copies
+// its parts from that table's replicas into the altered table's detached
+// parts. Measured on 26.11 with Keeper, a FETCH PARTITION from a table of
+// another database into a replicated table left the source's Keeper nodes,
+// its log and its rows as they were and put the source's part in the target's
+// detached parts; a plain MergeTree table refuses the action (code 48). The
+// statement chooses the path, the class of path the replay confines for
+// CREATE, and the replay has nothing to confine it to: a fetch from a table of
+// the dev database copies nothing a migration needs.
+func fetchRefusal() error {
+	return &replay.Refusal{
+		Dialect:   platform.ClickHouse,
+		Operation: "ALTER TABLE ... FETCH",
+		Reason: "it reads the Keeper path it names, the path of a replicated table outside the dev " +
+			"database, and copies that table's parts from its replicas into the dev table",
+		Remedy: "write the rows the dev table needs with INSERT, or fetch outside the migrations",
+	}
+}
+
+// clickHouseAlterTableAction reports an ALTER TABLE statement with an action
+// that begins with one of words, among the actions its commas separate.
+func clickHouseAlterTableAction(tokens []lexer.Token, words ...string) bool {
 	if !clickHouseKeywordSequenceAt(tokens, 0, "ALTER", "TABLE") {
 		return false
 	}
@@ -254,9 +280,10 @@ func clickHouseHasPersistentSnapshotAction(tokens []lexer.Token) bool {
 		case depth == 0 && tokens[index].MatchOperatorValue(","):
 			expectAction = true
 		case depth == 0 && expectAction:
-			if clickHouseKeywordSequenceAt(tokens, index, "FREEZE") ||
-				clickHouseKeywordSequenceAt(tokens, index, "UNFREEZE") {
-				return true
+			for _, word := range words {
+				if clickHouseKeywordSequenceAt(tokens, index, word) {
+					return true
+				}
 			}
 			expectAction = false
 		}

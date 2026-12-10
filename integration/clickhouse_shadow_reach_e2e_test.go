@@ -400,3 +400,44 @@ func TestCheckpointShadowReplaysAStoredPlaceholderAndConfiguredStorageE2E(t *tes
 		})
 	}
 }
+
+// An ALTER TABLE ... FETCH PARTITION reads the replicated table at the Keeper
+// path it names and copies that table's parts from its replicas into the
+// altered table. On a shadow database it would read a production table's
+// path and pull its rows into the shadow. The replay refuses the statement
+// before the shadow runs it; the source table keeps its rows and the shadow
+// holds nothing. Measured with the refusal taken out, the fetch put the
+// source's part in the shadow table's detached parts and the checkpoint
+// passed.
+func TestCheckpointShadowRefusesAFetchE2E(t *testing.T) {
+	c := qt.New(t)
+	source := keeperDatabase(c, atomicDatabaseEngine)
+	sourcePath := "/clickhouse/tables/" + databaseNameOf(c, source) + "/prod"
+	conn := connectDevDialect(c, source)
+	for _, statement := range []string{
+		"CREATE TABLE prod (x Int32) ENGINE = ReplicatedMergeTree('" + sourcePath + "', '{replica}') ORDER BY x",
+		"INSERT INTO prod VALUES (1), (2)",
+	} {
+		_, err := conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	shadow := keeperDatabase(c, atomicDatabaseEngine)
+	history := [][]string{
+		{"CREATE TABLE events (x Int32) ENGINE = ReplicatedMergeTree ORDER BY x"},
+		{"ALTER TABLE events FETCH PARTITION tuple() FROM '" + sourcePath + "'"},
+	}
+
+	got := runPtahIn(c, "migrations", "checkpoint",
+		"--migrations-dir", writeStepDirectory(c, history),
+		"--shadow-db", shadow,
+		"--dry-run",
+	)
+
+	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+	c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects ALTER TABLE \.\.\. FETCH because .*`)
+	c.Assert(catalogReadBack(c, source, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+	c.Assert(catalogReadBack(c, shadow, []string{
+		heldTables,
+		"SELECT toString(count()) FROM system.detached_parts WHERE database = currentDatabase()",
+	}), qt.DeepEquals, [][]string{{}, {"0"}})
+}
