@@ -51,7 +51,7 @@ func WithDeclaredKeysOutOfScope(desired *schemamodel.Database, database *catalog
 	}
 	probe := *database
 	probe.Constraints = slices.Concat(database.Constraints, outOfScope)
-	declared, read := pairedConstraints(desired, &probe, dialect, semantics)
+	declared, read := pairedConstraints(desired, &probe, dialect, nil, semantics)
 	restored := make(map[keyRef]bool)
 	for key, constraint := range read {
 		if _, paired := declared[key]; paired && candidates[refOf(constraint)] {

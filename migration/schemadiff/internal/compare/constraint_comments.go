@@ -43,7 +43,7 @@ func ConstraintComments(
 		dialect = opts.Dialect
 	}
 	declared := declaredConstraintKeys(desired, database, dialect, semantics)
-	genConstraints, dbConstraints := pairedConstraints(desired, database, dialect, semantics)
+	genConstraints, dbConstraints := pairedConstraints(desired, database, dialect, checkExpressionsOf(opts), semantics)
 	var changes []difftypes.ConstraintCommentChange
 	for key, genConstraint := range genConstraints {
 		dbConstraint, exists := dbConstraints[key]

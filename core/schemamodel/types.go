@@ -536,9 +536,8 @@ type Constraint struct {
 	Type       string           // Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY
 	Table      string           // Table name (if different from struct name)
 
-	// NameDerived marks a FOREIGN KEY name, or the name of a CHECK written on
-	// a column, that Ptah chose because the declaration named none. See
-	// [Field.ForeignKeyNameDerived].
+	// NameDerived marks a FOREIGN KEY or CHECK name that Ptah chose because
+	// the declaration named none. See [Field.ForeignKeyNameDerived].
 	NameDerived bool
 
 	// UsingMethod is the index access method of a PRIMARY KEY.
