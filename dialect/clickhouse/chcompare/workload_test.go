@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chcompare"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -174,8 +175,12 @@ func TestWorkloadEntityService_FailurePath(t *testing.T) {
 				Current: currentEntities(c, nil),
 			})
 
+			// A completed refusal, not a failed comparison: callers that tell
+			// the two apart, such as the schema census, read it as a refusal.
+			var refusal *schemavalidation.RefusalError
+			c.Assert(err, qt.ErrorAs, &refusal)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse RESOURCE "io" cannot be declared on this server: `+
+			c.Assert(err, qt.ErrorMatches, `ClickHouse RESOURCE "io" cannot be declared on this server: `+
 				`ClickHouse holds workload entities from 24\.11 and this run plans for an earlier release; `+
 				`for a server on 24\.11 or newer, name its version with --server-version or plan against the server itself`)
 			c.Assert(result.Complete, qt.IsFalse)
@@ -222,7 +227,7 @@ func TestWorkloadEntityService_RefusesWithoutTheCapabilityWhenNothingDiffers(t *
 	})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse WORKLOAD "team" cannot be declared on this server: .*`)
+	c.Assert(err, qt.ErrorMatches, `ClickHouse WORKLOAD "team" cannot be declared on this server: .*`)
 	c.Assert(result.Complete, qt.IsFalse)
 }
 

@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 )
@@ -35,10 +36,11 @@ import (
 // did not establish is undecided rather than planned.
 //
 // A target without [capability.WorkloadEntities], such as a ClickHouse server
-// before 24.11, refuses every declared entity by name with
-// [ptaherr.ErrUnsupportedFeature]: planning nothing would report a synced
-// server that ignores the declaration. The zero capability set holds no key,
-// so a request that names no capabilities refuses a declared entity too.
+// before 24.11, refuses every declared entity by name with a
+// [schemavalidation.RefusalError] that matches [ptaherr.ErrUnsupportedFeature]:
+// planning nothing would report a synced server that ignores the declaration.
+// The zero capability set holds no key, so a request that names no
+// capabilities refuses a declared entity too.
 type WorkloadEntityService struct{}
 
 type workloadEntityState struct {
@@ -100,10 +102,13 @@ func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state work
 	result *schemaext.ObjectComparisonResult,
 ) error {
 	if state.desired != nil && !request.Capabilities.Has(capability.WorkloadEntities) {
-		return fmt.Errorf("%w: ClickHouse %s %q cannot be declared on this server: ClickHouse holds workload entities "+
-			"from 24.11 and this run plans for an earlier release; for a server on 24.11 or newer, name its version "+
-			"with --server-version or plan against the server itself",
-			ptaherr.ErrUnsupportedFeature, state.desired.Noun(), state.desiredRef.Name.Source)
+		return schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
+			Code: schemavalidation.UnsupportedFeature, Kind: string(chschema.WorkloadEntityKind),
+			Object: state.desiredRef.Name.Source, Feature: string(capability.WorkloadEntities),
+			Message: fmt.Sprintf("ClickHouse %s %q cannot be declared on this server: ClickHouse holds workload entities "+
+				"from 24.11 and this run plans for an earlier release; for a server on 24.11 or newer, name its version "+
+				"with --server-version or plan against the server itself", state.desired.Noun(), state.desiredRef.Name.Source),
+		}}}.Err(platform.ClickHouse)
 	}
 	switch {
 	case state.desired == nil:
