@@ -1849,8 +1849,17 @@ type Trigger struct {
 	Comment string           `json:"comment"` // Trigger comment/description
 
 	// When is the condition of the trigger's WHEN clause, without its
-	// parentheses, as the server prints it back. Empty means none.
+	// parentheses, as the server prints it back. Empty means none, unless
+	// WhenUnread is set.
 	When string `json:"when,omitempty"`
+	// WhenUnread reports that the read could not report the trigger's WHEN
+	// condition, so When is empty whatever the server holds: a CockroachDB
+	// release without pg_get_triggerdef, which the catalog_trigger_definitions
+	// capability describes. A comparison does not compare the condition of
+	// such a trigger, since comparing it would plan the declared one again on
+	// every run. A trigger a document states never sets it, so its condition
+	// is compared on every release line.
+	WhenUnread bool `json:"when_unread,omitempty"`
 	// OldTable and NewTable name the transition tables of a REFERENCING
 	// clause. Empty means the trigger declares none.
 	OldTable string `json:"old_table,omitempty"`

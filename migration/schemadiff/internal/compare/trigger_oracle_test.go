@@ -9,7 +9,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
@@ -160,19 +159,17 @@ func TestTriggerDefinitions_OracleChanges(t *testing.T) {
 }
 
 // TestTriggersWithSemanticsAndConditions_OracleComparesTheCondition compares
-// a WHEN condition on both Oracle lines, whose read takes it from
-// USER_TRIGGERS.WHEN_CLAUSE as written: a changed condition replaces the
-// trigger, and the same condition plans nothing.
+// a WHEN condition with an Oracle read, which takes it from
+// USER_TRIGGERS.WHEN_CLAUSE as written on every line: a changed condition
+// replaces the trigger, and the same condition plans nothing.
 func TestTriggersWithSemanticsAndConditions_OracleComparesTheCondition(t *testing.T) {
 	tests := []struct {
 		name      string
-		caps      capability.Capabilities
 		readWhen  string
 		wantCount int
 	}{
-		{name: "23, the same condition", caps: capability.Oracle23(), readWhen: "n.a > 0", wantCount: 0},
-		{name: "23, another condition", caps: capability.Oracle23(), readWhen: "n.a > 1", wantCount: 1},
-		{name: "21, another condition", caps: capability.Oracle21(), readWhen: "n.a > 1", wantCount: 1},
+		{name: "the same condition", readWhen: "n.a > 0", wantCount: 0},
+		{name: "another condition", readWhen: "n.a > 1", wantCount: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -184,7 +181,7 @@ func TestTriggersWithSemanticsAndConditions_OracleComparesTheCondition(t *testin
 			diff := &difftypes.SchemaDiff{}
 
 			compare.TriggersWithSemanticsAndConditions(desired, database, diff, platform.Oracle,
-				identifier.ForDialect(platform.Oracle), nil, test.caps)
+				identifier.ForDialect(platform.Oracle), nil)
 
 			c.Assert(diff.TriggersModified, qt.HasLen, test.wantCount)
 		})

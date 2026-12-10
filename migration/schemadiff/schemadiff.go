@@ -284,7 +284,7 @@ func compareReportingUndecidedAdditions(
 	}
 	// An index of a view whose query changes, where that change drops it.
 	compare.IndexesOfChangedViews(desired, database, diff, opts.Dialect, identifierSemantics)
-	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions, caps)
+	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions)
 
 	// Compare RLS policies (PostgreSQL-specific feature)
 	compare.RLSPoliciesWithSemantics(
