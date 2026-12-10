@@ -11,6 +11,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/ociartifact"
@@ -201,8 +202,20 @@ func resolve(ctx context.Context, raw string, opts Options) (Source, error) {
 	if strings.HasPrefix(raw, ociartifact.Scheme) {
 		return resolveOCI(ctx, raw, opts)
 	}
+	if artifactstore.IsReference(raw) {
+		// Read as a local path, the reference would be refused as a missing
+		// directory, which sends the reader looking for a typo.
+		return Source{}, fmt.Errorf(
+			"%w: %s names an artifact in object storage; pull it with \"ptah migrations pull\" and pass the directory it writes",
+			ErrObjectStorageSource, raw)
+	}
 	return resolveLocal(raw, opts, localOptionsFromContext(ctx, raw))
 }
+
+// ErrObjectStorageSource reports a migration directory given as an s3://,
+// gs:// or azureblob:// reference, which the consuming verbs do not read:
+// referrer metadata such as a deployment report needs an OCI registry.
+var ErrObjectStorageSource = errors.New("object storage is not a migration directory source")
 
 func sourceCheckFromContext(ctx context.Context) func(fs.FS) error {
 	if ctx == nil {

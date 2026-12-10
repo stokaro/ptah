@@ -219,3 +219,11 @@ func writeFile(c *qt.C, path, contents string) {
 	err := os.WriteFile(path, []byte(contents), 0o600)
 	c.Assert(err, qt.IsNil)
 }
+
+func TestResolve_ObjectStorageFailurePath(t *testing.T) {
+	c := qt.New(t)
+	source, err := migrationsource.Resolve(context.Background(), "s3://bucket/app:prod?region=us-east-1", migrationsource.Options{})
+	c.Assert(err, qt.ErrorIs, migrationsource.ErrObjectStorageSource)
+	c.Assert(err, qt.ErrorMatches, `.*s3://bucket/app:prod\?region=us-east-1 names an artifact in object storage; pull it with "ptah migrations pull".*`)
+	c.Assert(source.FileSystem, qt.IsNil)
+}
