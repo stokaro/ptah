@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -226,6 +227,11 @@ func TestIsUnavailable(t *testing.T) {
 		want bool
 	}{
 		{name: "a refused dial", err: &url.Error{Op: "Get", URL: "http://127.0.0.1:1/app", Err: errOutage}, want: true},
+		{
+			name: "a connection the server closed before the request was on it",
+			err:  &url.Error{Op: "Get", URL: "http://127.0.0.1:1/app", Err: errors.New("http: server closed idle connection")},
+			want: true,
+		},
 		{
 			name: "a reset read",
 			err:  &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
