@@ -359,6 +359,14 @@ func ApplyPlanWithOptions(
 	return applyPlanChanges(ctx, conn.Writer(), changes)
 }
 
+// ExecutionChanges returns the plan's changes in the order [ApplyPlan] runs
+// them, dependents before the objects they depend on, where [Plan.Changes] is
+// the alphabetical report. On ClickHouse it is the order the writer's reset
+// drops in too. The slice is a copy.
+func (p Plan) ExecutionChanges() []Change {
+	return slices.Clone(executableChanges(p))
+}
+
 func executableChanges(plan Plan) []Change {
 	if plan.executionChanges != nil {
 		return plan.executionChanges
@@ -1444,13 +1452,21 @@ func sortObjects(objects []Object) {
 // PostgreSQL view depth orders same-kind dependents before their dependencies.
 // MySQL and MariaDB use the same broad relation order but destroy stored
 // programs after tables, matching their cleanup writer.
+//
+// Where the catalog gives every object a depth, the depths are the whole
+// order and the kinds order nothing: ClickHouse's depths come from the loading
+// dependencies its reset drops by, which put a Dictionary-engine table before
+// the dictionary it reads and that dictionary before the table it reads.
 func sortExecutionObjects(
 	objects []Object,
 	dialect string,
 	executionDepths map[executionObjectIdentity]int,
 ) {
+	byDepthAlone := len(executionDepths) > 0 && !slices.ContainsFunc(objects, func(object Object) bool {
+		return executionDepths[objectExecutionIdentity(object)] == 0
+	})
 	slices.SortFunc(objects, func(a, b Object) int {
-		if cmp := executionPriority(dialect, a.Type) - executionPriority(dialect, b.Type); cmp != 0 {
+		if cmp := executionPriority(dialect, a.Type) - executionPriority(dialect, b.Type); cmp != 0 && !byDepthAlone {
 			return cmp
 		}
 		if cmp := executionDepths[objectExecutionIdentity(b)] -

@@ -62,3 +62,40 @@ func TestCleanupCatalogObjects_HappyPath(t *testing.T) {
 	})
 	assertClickHouseSQLMockComplete(c, db, queries, nil)
 }
+
+// TestCleanupCatalogViewDepths_HappyPath pins the depth the cleanup plan
+// orders every object by: the order DropAllTables drops in, the first with the
+// greatest depth. The Dictionary-engine table goes before the dictionary it
+// reads, and the dictionary before the table it reads, though a dictionary's
+// kind sorts before a table's.
+func TestCleanupCatalogViewDepths_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	args := []driver.NamedValue{{Ordinal: 1, Value: "ptah_test"}, {Ordinal: 2, Value: "ptah_test"}}
+	queries := []sqlMockQuery{{
+		sql:  cleanupObjectsQuery,
+		args: args,
+		result: dbtest.QueryResult{
+			Columns: cleanupObjectsColumns,
+			Rows: [][]driver.Value{
+				cleanupRow("lookup", "Dictionary", "CREATE DICTIONARY ptah_test.lookup (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'source')) LIFETIME(0) LAYOUT(FLAT())", "lookup_table"),
+				cleanupRow("lookup_table", "Dictionary", "CREATE TABLE ptah_test.lookup_table (id UInt64, v String) ENGINE = Dictionary(ptah_test.lookup)"),
+				cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"),
+				cleanupRow("source", "MergeTree", "CREATE TABLE ptah_test.source (id UInt64, v String) ENGINE = MergeTree ORDER BY id", "lookup"),
+				cleanupRow("v", "View", "CREATE VIEW ptah_test.v AS SELECT id FROM ptah_test.source"),
+			},
+		},
+	}}
+	db := openClickHouseSQLMock(t, c, queries, nil)
+
+	depths, err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").CleanupCatalog().ViewDepths(t.Context(), db.SQL, "ptah_test")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(depths, qt.DeepEquals, []dbreset.ViewDepth{
+		{Kind: "materialized_view", Name: "mv", Depth: 5},
+		{Kind: "view", Name: "v", Depth: 4},
+		{Kind: "table", Name: "lookup_table", Depth: 3},
+		{Kind: "dictionary", Name: "lookup", Depth: 2},
+		{Kind: "table", Name: "source", Depth: 1},
+	})
+	assertClickHouseSQLMockComplete(c, db, queries, nil)
+}

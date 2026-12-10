@@ -314,7 +314,8 @@ one object, with `DROP VIEW`, so its inner storage table leaves with it rather
 than being dropped out from under it. An object goes after the objects that
 need it to load, as the server requires: a dictionary before the table it
 reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
-that dictionary. Unlike the database-realm cleanup above, the reset does not
+that dictionary. `db drop-all --dry-run` lists the drops in that order. Unlike
+the database-realm cleanup above, the reset does not
 check other databases first, and it does not verify the database is empty
 afterwards.
 

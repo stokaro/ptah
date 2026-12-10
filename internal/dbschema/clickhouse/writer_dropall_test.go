@@ -13,15 +13,20 @@ import (
 
 // cleanupObjectsQuery is the one inventory DropAllTables takes, spelled out
 // here rather than imported so the test pins the SQL a reader would have to
-// change on purpose.
+// change on purpose. The cleanup plan's depths read it too, over a named
+// database.
 const cleanupObjectsQuery = `
 	SELECT database, name, engine, create_table_query,
 	       loading_dependent_database, loading_dependent_table
 	FROM system.tables
-	WHERE database = currentDatabase()
+	WHERE database = if(? = '', currentDatabase(), ?)
 	  AND is_temporary = 0
 	ORDER BY name
 `
+
+// currentDatabaseArgs are the arguments DropAllTables reads
+// cleanupObjectsQuery with: the connection's current database.
+var currentDatabaseArgs = []driver.NamedValue{{Ordinal: 1, Value: ""}, {Ordinal: 2, Value: ""}}
 
 // cleanupObjectsColumns are the columns of cleanupObjectsQuery.
 var cleanupObjectsColumns = []string{
@@ -53,7 +58,8 @@ func cleanupRow(name, engine, createSQL string, dependents ...string) []driver.V
 func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 	c := qt.New(t)
 	queries := []sqlMockQuery{{
-		sql: cleanupObjectsQuery,
+		sql:  cleanupObjectsQuery,
+		args: currentDatabaseArgs,
 		result: dbtest.QueryResult{
 			Columns: cleanupObjectsColumns,
 			Rows: [][]driver.Value{
@@ -99,7 +105,8 @@ func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 	c := qt.New(t)
 	queries := []sqlMockQuery{{
-		sql: cleanupObjectsQuery,
+		sql:  cleanupObjectsQuery,
+		args: currentDatabaseArgs,
 		result: dbtest.QueryResult{
 			Columns: cleanupObjectsColumns,
 			Rows: [][]driver.Value{
@@ -129,7 +136,8 @@ func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 	c := qt.New(t)
 	queries := []sqlMockQuery{{
-		sql: cleanupObjectsQuery,
+		sql:  cleanupObjectsQuery,
+		args: currentDatabaseArgs,
 		result: dbtest.QueryResult{
 			Columns: cleanupObjectsColumns,
 			Rows: [][]driver.Value{
@@ -156,7 +164,7 @@ func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 // stops the reset before any drop.
 func TestWriterDropAllTables_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	queries := []sqlMockQuery{{sql: cleanupObjectsQuery, err: errors.New("code 497: not enough privileges")}}
+	queries := []sqlMockQuery{{sql: cleanupObjectsQuery, args: currentDatabaseArgs, err: errors.New("code 497: not enough privileges")}}
 	db := openClickHouseSQLMock(t, c, queries, nil)
 
 	err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").DropAllTables(t.Context())

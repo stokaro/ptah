@@ -65,10 +65,23 @@ func (clickHouseCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, 
 	return objects, nil
 }
 
-// ViewDepths answers nothing: DropAllTables drops every view before the
-// tables, and a ClickHouse view holds nothing it reads.
-func (clickHouseCleanupCatalog) ViewDepths(context.Context, dbreset.Querier, string) ([]dbreset.ViewDepth, error) {
-	return nil, nil
+// ViewDepths answers a depth for every object of schema, views, dictionaries
+// and tables alike, in the order DropAllTables drops them ([cleanupDropOrder]):
+// the first it drops has the greatest depth. The plan then executes, and
+// db drop-all prints, the order the reset runs: a Dictionary-engine table
+// before the dictionary it reads, and a dictionary before the table it reads,
+// as the server's loading dependencies require (code 630).
+func (clickHouseCleanupCatalog) ViewDepths(ctx context.Context, q dbreset.Querier, schema string) ([]dbreset.ViewDepth, error) {
+	objects, err := readCleanupObjects(ctx, q, schema)
+	if err != nil {
+		return nil, err
+	}
+	ordered := cleanupDropOrder(objects)
+	depths := make([]dbreset.ViewDepth, 0, len(ordered))
+	for index, object := range ordered {
+		depths = append(depths, dbreset.ViewDepth{Kind: object.kind, Name: object.name, Depth: len(ordered) - index})
+	}
+	return depths, nil
 }
 
 // LockRelations takes no lock: ClickHouse runs no cleanup in a transaction.

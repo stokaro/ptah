@@ -2097,6 +2097,8 @@ unscoped cleanup rebuilds its statements from the live catalog; a scoped
 cleanup executes the reported `Cmd` values in a separate deterministic order
 that removes known dependents before their dependencies. PostgreSQL uses live
 catalog depth to order dependent views and materialized views of the same kind.
+ClickHouse orders every object by the loading dependencies its catalog reports,
+so a Dictionary-engine table goes before the dictionary it reads.
 Every PostgreSQL-family target retries selected dependencies after a `RESTRICT`
 refusal.
 

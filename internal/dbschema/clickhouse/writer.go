@@ -223,25 +223,29 @@ func (w *transactionWriter) Rollback() error {
 // IsDryRun reports whether dry-run mode is active.
 func (w *transactionWriter) IsDryRun() bool { return w.writer.IsDryRun() }
 
-// currentDatabaseCleanupObjectsQuery lists every persistent object of the
-// connection's current database that DropAllTables destroys, whatever its
-// engine, with what decides how and when it is dropped: the engine and the
-// creation statement say whether it is a view, a dictionary or a table, and the
-// loading dependents name the objects the server refuses to keep without it.
-// Both pinned lines, 24.10 and 26.11, carry the two loading_dependent columns.
-const currentDatabaseCleanupObjectsQuery = `
+// cleanupObjectsQuery lists every persistent object of a database that
+// DropAllTables destroys, whatever its engine, with what decides how and when
+// it is dropped: the engine and the creation statement say whether it is a
+// view, a dictionary or a table, and the loading dependents name the objects
+// the server refuses to keep without it. Both pinned lines, 24.10 and 26.11,
+// carry the two loading_dependent columns. An empty database parameter stands
+// for the connection's current database, which DropAllTables cleans.
+const cleanupObjectsQuery = `
 	SELECT database, name, engine, create_table_query,
 	       loading_dependent_database, loading_dependent_table
 	FROM system.tables
-	WHERE database = currentDatabase()
+	WHERE database = if(? = '', currentDatabase(), ?)
 	  AND is_temporary = 0
 	ORDER BY name
 `
 
-// cleanupObject is one row of [currentDatabaseCleanupObjectsQuery].
+// cleanupObject is one row of [cleanupObjectsQuery].
 type cleanupObject struct {
-	name       string
-	statement  string
+	name      string
+	statement string
+	// kind is the cleanup plan's name for the object's kind: view,
+	// materialized_view, dictionary or table.
+	kind       string
 	priority   int
 	dependents []string
 }
@@ -301,7 +305,7 @@ func (w *Writer) DropAllTables(ctx context.Context) error {
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
 	}
-	objects, err := w.listCleanupObjects(ctx)
+	objects, err := readCleanupObjects(ctx, w.db, "")
 	if err != nil {
 		return err
 	}
@@ -313,9 +317,10 @@ func (w *Writer) DropAllTables(ctx context.Context) error {
 	return nil
 }
 
-// listCleanupObjects reads [currentDatabaseCleanupObjectsQuery].
-func (w *Writer) listCleanupObjects(ctx context.Context) ([]cleanupObject, error) {
-	rows, err := w.db.QueryContext(ctx, currentDatabaseCleanupObjectsQuery)
+// readCleanupObjects reads [cleanupObjectsQuery] through q, over database, or
+// over the connection's current database where database is empty.
+func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string) ([]cleanupObject, error) {
+	rows, err := q.QueryContext(ctx, cleanupObjectsQuery, database, database)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: list objects to drop: %w", err)
 	}
@@ -332,6 +337,7 @@ func (w *Writer) listCleanupObjects(ctx context.Context) ([]cleanupObject, error
 		object := cleanupObject{
 			name:      name,
 			statement: "DROP " + dropKind + " IF EXISTS " + quoteIdent(name) + " SYNC",
+			kind:      cleanupPlanKind(engine, dropKind),
 			priority:  priority,
 		}
 		for index, dependent := range dependentNames {
@@ -362,6 +368,21 @@ func cleanupDropKind(engine, createSQL string) (string, int) {
 		return "TABLE", 1
 	default:
 		return "TABLE", 3
+	}
+}
+
+// cleanupPlanKind is the cleanup plan's name for the kind of an object of
+// engine that DROP dropKind drops.
+func cleanupPlanKind(engine, dropKind string) string {
+	switch {
+	case engine == "MaterializedView":
+		return "materialized_view"
+	case dropKind == "VIEW":
+		return "view"
+	case dropKind == "DICTIONARY":
+		return "dictionary"
+	default:
+		return "table"
 	}
 }
 

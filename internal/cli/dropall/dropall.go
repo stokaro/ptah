@@ -140,8 +140,10 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 	if err := serverClean.Refuse(conn.Info(), plan); err != nil {
 		return err
 	}
+	// The changes print in the order the drops run, so a dry run shows a
+	// dependent before what it depends on.
 	fmt.Fprintf(out, "Planned cleanup changes: %d\n", len(plan.Changes))
-	for _, change := range plan.Changes {
+	for _, change := range plan.ExecutionChanges() {
 		fmt.Fprintf(out, "- %s\n", change.Summary())
 	}
 	fmt.Fprintln(out)

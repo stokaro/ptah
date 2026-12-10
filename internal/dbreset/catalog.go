@@ -20,8 +20,11 @@ type CleanupCatalog interface {
 	// drops it where the engine names one.
 	Objects(ctx context.Context, q Querier, schema string) ([]CleanupObject, error)
 	// ViewDepths answers, for each view and materialized view of schema, how
-	// many views it reads through, so a plan drops the deepest first. Nil
-	// means the engine orders nothing beyond the plan's kinds.
+	// many views it reads through, so a plan drops the deepest first. An
+	// engine may answer a depth for every object of schema, whatever its
+	// kind, where its catalog orders the whole drop; ClickHouse's loading
+	// dependencies do. Nil means the engine orders nothing beyond the plan's
+	// kinds.
 	ViewDepths(ctx context.Context, q Querier, schema string) ([]ViewDepth, error)
 	// LockRelations takes, through executor, the locks a scoped cleanup holds
 	// on the tables it drops before it drops anything. It does nothing for
@@ -52,9 +55,11 @@ type CleanupObject struct {
 	Statement string
 }
 
-// ViewDepth is how many views one view reads through.
+// ViewDepth is how many views one view reads through, or, where the catalog
+// orders every object, how early the object is dropped.
 type ViewDepth struct {
-	// Kind is "view" or "materialized_view".
+	// Kind is the plan's name for the object's kind: "view" or
+	// "materialized_view", or any kind where the catalog orders every object.
 	Kind  string
 	Name  string
 	Depth int
