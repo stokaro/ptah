@@ -142,6 +142,7 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 		{name: "a column named disk", statement: "CREATE TABLE ptah_dev.t (disk String, x Int32) ENGINE = MergeTree ORDER BY x"},
 		{name: "a column named table_disk updated", statement: "ALTER TABLE ptah_dev.volumes UPDATE table_disk = 'hot' WHERE id = 1"},
 		{name: "a column named table_disk compared", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk = 'x'"},
+		{name: "a row of TSV text that reads as a setting", statement: "INSERT INTO ptah_dev.notes FORMAT TSV\nSETTINGS table_disk = 1"},
 		{
 			name:      "a column named remote_fs_zero_copy_zookeeper_path in a query",
 			statement: "INSERT INTO ptah_dev.paths SELECT remote_fs_zero_copy_zookeeper_path = '/x' FROM ptah_dev.src",
