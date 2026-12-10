@@ -209,6 +209,15 @@ func yugabyteDB() descriptor.Dialect {
 			AutoIncrementIdentity:     true,
 			DefaultSchemaUsage:        true,
 			DefaultSchemaComment:      "standard public schema",
+			// Measured in a database made by CREATE DATABASE: 2024.2.9.1
+			// installs pg_stat_statements 1.6-yb-1.0, and 2026.1.2 installs
+			// pg_stat_statements 1.10-yb-2.1 and postgres_fdw 1.1, each into
+			// pg_catalog and owned by postgres, as template1 holds them. On
+			// 2026.1.2 neither can be dropped: the gv$ foreign tables of the
+			// built-in yb_global_views_server depend on both, and DROP
+			// EXTENSION answers "cannot drop extension ... because other
+			// objects depend on it" (stokaro/ptah#3687, stokaro/ptah#3693).
+			ServerExtensions: []string{"pg_stat_statements", "postgres_fdw"},
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach

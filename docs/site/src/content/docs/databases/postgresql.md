@@ -1086,7 +1086,12 @@ with the declared comment.
 An extension's comment is compared only when the declaration states one.
 `CREATE EXTENSION` gives every extension the comment its control file carries,
 so a declaration without a comment is not read as asking for none. The version
-of an extension follows the same rule, and so does a schema's comment:
+of an extension follows the same rule. It holds in both directions: a schema
+file diffed to a database, as the `--from` side, that names neither an
+extension's version nor its comment compares equal to the version and the
+comment the database holds.
+
+A schema's comment follows the rule too:
 PostgreSQL creates every database with `public` commented
 `standard public schema`, and an Atlas HCL document declares
 `schema "public" {}` before any table can name it, so a schema declared

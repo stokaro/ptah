@@ -72,7 +72,8 @@ func column(name, columnType string) schemaext.DeclaredColumn {
 
 // TestCompareExtensions_LeavesWhatAgrees pins the declarations and reads that
 // plan nothing: an extension that agrees once the server's defaults are
-// resolved, one the run excludes, one a declared column's type needs, one a
+// resolved, a read against a document that leaves its version and comment to
+// the server, one the run excludes, one a declared column's type needs, one a
 // desired value requires, one the server installs everywhere, and one the
 // desired source did not describe.
 func TestCompareExtensions_LeavesWhatAgrees(t *testing.T) {
@@ -135,6 +136,11 @@ func TestCompareExtensions_LeavesWhatAgrees(t *testing.T) {
 			request.Required = requiring("timescaledb")
 			return request
 		}},
+		{name: "a read's version and comment against a document that names neither", request: func() schemaext.ObjectComparisonRequest {
+			return comparison([]schemaext.Object{declared("pg_stat_statements", pgextension.DesiredExtension{
+				Schema: "pg_catalog", Version: "1.10-yb-2.1", Comment: "track planning and execution statistics of all SQL statements executed",
+			})}, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog"})})
+		}},
 		{name: "an extension YugabyteDB installs everywhere", request: func() schemaext.ObjectComparisonRequest {
 			request := comparison(nil, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.10"})})
 			request.Target = "yugabytedb"
@@ -192,6 +198,29 @@ func TestCompareExtensions_FindsChanges(t *testing.T) {
 			request: func() schemaext.ObjectComparisonRequest {
 				return comparison([]schemaext.Object{declared("pg_trgm", pgextension.DesiredExtension{Comment: "trigrams"})}, []schemaext.Object{installed("pg_trgm", trgm())})
 			}},
+		{
+			name: "control: a comment a document states",
+			want: &pgextension.Change{
+				Before: &pgextension.ObservedExtension{Schema: "pg_catalog", Comment: new("statements")},
+				After:  &pgextension.DesiredExtension{Schema: "pg_catalog", Comment: "track statements"}, Comment: true,
+			},
+			request: func() schemaext.ObjectComparisonRequest {
+				return comparison([]schemaext.Object{declared("pg_stat_statements", pgextension.DesiredExtension{
+					Schema: "pg_catalog", Version: "1.10", Comment: "track statements",
+				})}, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog", Comment: new("statements")})})
+			},
+		},
+		{
+			name: "control: a version a document names",
+			want: &pgextension.Change{
+				Before: &pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.9"},
+				After:  &pgextension.DesiredExtension{Schema: "pg_catalog", Version: "1.10"},
+			},
+			request: func() schemaext.ObjectComparisonRequest {
+				return comparison([]schemaext.Object{declared("pg_stat_statements", pgextension.DesiredExtension{Schema: "pg_catalog", Version: "1.10"})},
+					[]schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.9"})})
+			},
+		},
 		{name: "control: YugabyteDB's everywhere-extension on PostgreSQL", want: &pgextension.Change{Before: &pgextension.ObservedExtension{Schema: "public", Version: "1.10"}},
 			request: func() schemaext.ObjectComparisonRequest {
 				return comparison(nil, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "public", Version: "1.10"})})

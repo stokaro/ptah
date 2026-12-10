@@ -33,6 +33,11 @@ import (
 // comment, because CREATE EXTENSION gives the extension the comment of its
 // control file.
 //
+// A current side that names no version is a schema document, which a catalog
+// never is (see [pgextension.ObservedExtension]). It means whatever the server
+// installs as well, so the version the desired side names, a read's included,
+// is no difference from it, and neither is a comment where it states none.
+//
 // The comparison plans nothing for an extension the run excludes, in either
 // direction, and reports nothing about it: the configuration decided. It
 // does not drop an extension a declared column's type needs (a column
@@ -123,13 +128,24 @@ func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonRe
 }
 
 // difference compares a surviving extension: the schema it is installed in,
-// the version the declaration names, and the comment it states.
+// the version the declaration names, and the comment it states. Against a
+// current side that names no version, the change moves to no version, and a
+// comment is compared only where that side states one.
 func (s comparisonScope) difference(pair pair) (*pgextension.Change, bool) {
 	change := &pgextension.Change{Before: pair.observed, After: pair.desired}
+	predicted := strings.TrimSpace(pair.observed.Version) == ""
+	if predicted && pair.desired.Version != "" {
+		after := pair.desired.Copy()
+		after.Version = ""
+		change.After = after
+	}
 	if to := s.schemaKey(pair.desired.Schema); to != s.schemaKey(pair.observed.Schema) {
 		change.Schema = to
 	}
 	declared := strings.TrimSpace(pair.desired.Comment)
+	if predicted && pair.observed.Comment == nil {
+		declared = ""
+	}
 	if declared != "" && s.request.Capabilities.Has(capability.ExtensionComments) {
 		held := ""
 		if pair.observed.Comment != nil {

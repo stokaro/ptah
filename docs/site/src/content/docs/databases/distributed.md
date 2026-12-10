@@ -544,7 +544,10 @@ on both, and YugabyteDB refuses `DROP EXTENSION` for either one.
 A comparison never plans the removal of these extensions, whatever the ignore
 list holds, so a declaration that does not name them applies. Only the removal
 is withheld: a declaration that names `postgres_fdw` creates it on a line that
-does not install it.
+does not install it. A schema file diffed to a database, as the `--from` side,
+is read with them, in `pg_catalog` at the version and with the comment the
+server gives, so the diff plans no `CREATE EXTENSION` for them. Measured on
+2024.2.9.1 and 2026.1.2.
 
 ## A column's size
 

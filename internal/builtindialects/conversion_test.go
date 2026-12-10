@@ -43,6 +43,11 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	cockroach := postgresFamily
 	cockroach.DefaultSchemaUsage = true
 	cockroach.DefaultSchemaCreate = true
+	// YugabyteDB installs extensions of its own in every database: measured
+	// on 2024.2.9.1, which installs pg_stat_statements, and 2026.1.2, which
+	// installs postgres_fdw as well.
+	yugabyte := postgres
+	yugabyte.ServerExtensions = []string{"pg_stat_statements", "postgres_fdw"}
 	mysqlFamily := descriptor.Conversion{
 		PropertyShortcuts:    true,
 		SerialForeignKeyType: "INT",
@@ -52,7 +57,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	want := map[string]descriptor.Conversion{
 		platform.Postgres:    postgres,
 		platform.CockroachDB: cockroach,
-		platform.YugabyteDB:  postgres,
+		platform.YugabyteDB:  yugabyte,
 		platform.MySQL:       mysqlFamily,
 		platform.MariaDB:     mysqlFamily,
 		platform.ClickHouse:  {RowPolicyOwned: true},

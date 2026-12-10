@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlaschange"
 	"ptah.run/internal/atlascheckform"
 	"ptah.run/internal/atlasfilter"
@@ -850,7 +851,10 @@ func diffResolvedStates(
 	}
 	to, toReport, toErr := toSide.schema, toSide.report, toSide.selectionErr
 	applyExtensionSupportCoverage(to, fromSide.selection, toSide.selection)
-	fromSide = withDocumentBaseline(fromState, fromSide, dialect)
+	fromSide, baselineErr := withDocumentBaseline(fromState, fromSide, dialect)
+	if baselineErr != nil {
+		return comparedDiff{}, baselineErr
+	}
 	if err := checkDiffSelections(fromErr, toErr, fromReport, toReport, opts); err != nil {
 		return comparedDiff{}, err
 	}
@@ -2020,11 +2024,28 @@ func withLiveKeys(scope atlasfilter.Scope, side, other atlassource.State) atlasf
 // for the database a server builds from the document, default schema
 // included. See [goschematodb.WithDefaultSchemaBaseline]. A side read from a
 // server already holds it.
-func withDocumentBaseline(state atlassource.State, side scopedDiffState, dialect string) scopedDiffState {
-	if state.DB == nil {
-		side.database = goschematodb.WithDefaultSchemaBaseline(side.database, side.schema, dialect)
+//
+// The extensions the server installs in every database are part of that
+// baseline too (see [pgextension.WithServerInstalled]), added here rather than
+// in goschematodb because a neutral package links the conversion and may not
+// link an owner.
+func withDocumentBaseline(state atlassource.State, side scopedDiffState, dialect string) (scopedDiffState, error) {
+	if state.DB != nil {
+		return side, nil
 	}
-	return side
+	side.database = goschematodb.WithDefaultSchemaBaseline(side.database, side.schema, dialect)
+	described, _ := platform.Lookup(dialect)
+	if side.database == nil || len(described.Conversion.ServerExtensions) == 0 {
+		return side, nil
+	}
+	objects, err := pgextension.WithServerInstalled(side.database.FeatureObjects, described.Conversion.ServerExtensions)
+	if err != nil {
+		return scopedDiffState{}, fmt.Errorf("add the extensions the server installs: %w", err)
+	}
+	database := *side.database
+	database.FeatureObjects = objects
+	side.database = &database
+	return side, nil
 }
 
 // plannedServer resolves the server a diff of desired with the --from side
@@ -2071,7 +2092,7 @@ func withDevCharsetFacts(
 	}
 	database.DatabasePath = side.database.DatabasePath
 	side.database = database
-	return withDocumentBaseline(state, side, dialect), nil
+	return withDocumentBaseline(state, side, dialect)
 }
 
 // scopeDiffState projects one resolved comparison side without asking either
