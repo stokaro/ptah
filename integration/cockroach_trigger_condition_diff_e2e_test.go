@@ -30,7 +30,10 @@ func cockroachTriggerFile(condition string) string {
 //
 // Continuous integration runs CockroachDB 26.4, where the dev server rows
 // hold on the server itself and the --server-version row holds the 25.4
-// capabilities. Pointed at a 25.4 server, every row is a 25.4 run.
+// capabilities. Pointed at a 25.4 server, every row is a 25.4 run. The plan's
+// form follows the release line: 26.x replaces the trigger in place with
+// CREATE OR REPLACE TRIGGER, 25.x drops it and creates it again, so the
+// assertion accepts either and pins the new condition.
 func TestCockroachDBTriggerConditionE2E_SchemaDiffOfTwoFilesComparesTheCondition(t *testing.T) {
 	c := qt.New(t)
 	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.CockroachDB), "DROP DATABASE IF EXISTS %s CASCADE", renameInPath)
@@ -48,6 +51,6 @@ func TestCockroachDBTriggerConditionE2E_SchemaDiffOfTwoFilesComparesTheCondition
 
 	for _, run := range runs {
 		c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
-		c.Assert(run.Stdout, qt.Matches, `(?s).*DROP TRIGGER.*touch_orders.*CREATE TRIGGER.*touch_orders.*\(NEW\)\.id > 1.*`)
+		c.Assert(run.Stdout, qt.Matches, `(?s).*(DROP TRIGGER.*touch_orders.*CREATE|CREATE OR REPLACE) TRIGGER.*touch_orders.*\(NEW\)\.id > 1.*`)
 	}
 }
