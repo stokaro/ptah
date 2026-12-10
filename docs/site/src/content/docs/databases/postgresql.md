@@ -1113,12 +1113,12 @@ An extension's comment is compared only when the declaration states one.
 `CREATE EXTENSION` gives every extension the comment its control file carries,
 so a declaration without a comment is not read as asking for none. The version
 of an extension follows the same rule. It holds in both directions: a schema
-file diffed to a database, as the `--from` side, that names neither an
-extension's version nor its comment compares equal to the version and the
-comment the database holds. The comparison cannot tell a version a `--to`
-schema file pins from the version a database reports, so between two schema
-files a `--to` version is not planned against a `--from` file that names none
-either. Diff from the database to plan it.
+file diffed to a database, as the `--from` side, that leaves an extension's
+version or comment out compares equal to the version and the comment the
+database holds. Between two schema files, a version or comment the `--to`
+file states is the author's and is planned, even where the `--from` file
+leaves it out: `ALTER EXTENSION ... UPDATE TO` the version a database already
+holds changes nothing.
 
 A schema's comment follows the rule too:
 PostgreSQL creates every database with `public` commented

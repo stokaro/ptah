@@ -104,7 +104,8 @@ func compareFeatures(ctx context.Context, desired *schemamodel.Database, current
 		DatabasePath: current.DatabasePath, DesiredLimits: desired.NotDescribed, CurrentLimits: current.NotDescribed,
 		Exclusions: opts.Exclusions(), DeclaredColumns: declaredColumns(desired, semantics),
 		DeclaredRoles:      declaredRoles(desired, semantics),
-		DesiredConstraints: declaredConstraints, CurrentConstraints: observedConstraints})
+		DesiredConstraints: declaredConstraints, CurrentConstraints: observedConstraints,
+		DesiredOrigin: opts.DesiredOrigin, CurrentOrigin: opts.CurrentOrigin})
 	if err != nil {
 		return schemaext.ComparisonResult{}, err
 	}

@@ -873,6 +873,7 @@ func diffResolvedStates(
 	// CREATE DATABASE and DROP DATABASE (stokaro/ptah#3789).
 	compareOpts.ServerSchemas = comparesTwoServers(fromState, toState)
 	compareOpts.DesiredGrantsComplete = desiredGrantsComplete(toState, opts)
+	compareOpts.DesiredOrigin, compareOpts.CurrentOrigin = stateOrigin(toState), stateOrigin(fromState)
 	compareOpts.DesiredReadGrants = desiredReadGrants(toState, opts)
 
 	// Offline comparisons have no live target metadata, so this adapter applies
@@ -2340,6 +2341,17 @@ func setDiffRoot(ctx context.Context, dialect, devURL string, current *catalog.D
 // migration directory is not one; see [DiffOptions.ToReplaysMigrations].
 func desiredGrantsComplete(toState atlassource.State, opts DiffOptions) bool {
 	return toState.Kind == atlassource.KindDatabase && !opts.ToReplaysMigrations
+}
+
+// stateOrigin is where a comparison side was read from: a database, which
+// includes a migration directory replayed on the dev database, or a schema
+// document, which carries no read ([atlassource.State.DB] is nil, as
+// [withDocumentBaseline] reads it).
+func stateOrigin(state atlassource.State) schemaext.Origin {
+	if state.DB != nil {
+		return schemaext.OriginRead
+	}
+	return schemaext.OriginDocument
 }
 
 // desiredReadGrants is the grants of the read behind a desired state that holds

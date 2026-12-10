@@ -48,6 +48,18 @@ func comparison(desired, current []schemaext.Object) schemaext.ObjectComparisonR
 	}
 }
 
+// originated states where each side of request was read from.
+func originated(request schemaext.ObjectComparisonRequest, desired, current schemaext.Origin) schemaext.ObjectComparisonRequest {
+	request.DesiredOrigin, request.CurrentOrigin = desired, current
+	return request
+}
+
+// crypto is pgcrypto 1.4 in public with the comment its control file gives,
+// as a read of PostgreSQL 18 reports it.
+func crypto() pgextension.ObservedExtension {
+	return pgextension.ObservedExtension{Schema: "public", Version: "1.4", Comment: new("cryptographic functions")}
+}
+
 func excluding(names ...string) []schemaext.Exclusion {
 	exclusions := make([]schemaext.Exclusion, 0, len(names))
 	for _, name := range names {
@@ -141,6 +153,47 @@ func TestCompareExtensions_LeavesWhatAgrees(t *testing.T) {
 				Schema: "pg_catalog", Version: "1.10-yb-2.1", Comment: "track planning and execution statistics of all SQL statements executed",
 			})}, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog"})})
 		}},
+		{
+			// schema diff --from doc.sql --to <db>: what the document leaves
+			// out is the server's, and the read states what its server gave.
+			name: "a read's version and comment against a document that names neither",
+			request: func() schemaext.ObjectComparisonRequest {
+				read := crypto()
+				return originated(comparison([]schemaext.Object{declared("pgcrypto", *read.Desired())},
+					[]schemaext.Object{installed("pgcrypto", pgextension.ObservedExtension{})}), schemaext.OriginRead, schemaext.OriginDocument)
+			},
+		},
+		{
+			name: "a read's comment against a document that names a version and no comment",
+			request: func() schemaext.ObjectComparisonRequest {
+				read := crypto()
+				return originated(comparison([]schemaext.Object{declared("pgcrypto", *read.Desired())},
+					[]schemaext.Object{installed("pgcrypto", pgextension.ObservedExtension{Version: "1.4"})}), schemaext.OriginRead, schemaext.OriginDocument)
+			},
+		},
+		{
+			// The reverse, schema diff --from <db> --to doc.sql: a declaration
+			// compares only what it states.
+			name: "a document that names neither against a read",
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pgcrypto", pgextension.DesiredExtension{})},
+					[]schemaext.Object{installed("pgcrypto", crypto())}), schemaext.OriginDocument, schemaext.OriginRead)
+			},
+		},
+		{
+			name: "a document that names the version and no comment against a read",
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pgcrypto", pgextension.DesiredExtension{Version: "1.4"})},
+					[]schemaext.Object{installed("pgcrypto", crypto())}), schemaext.OriginDocument, schemaext.OriginRead)
+			},
+		},
+		{
+			name: "two documents that name the same version and no comment",
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pgcrypto", pgextension.DesiredExtension{Version: "1.4"})},
+					[]schemaext.Object{installed("pgcrypto", pgextension.ObservedExtension{Version: "1.4"})}), schemaext.OriginDocument, schemaext.OriginDocument)
+			},
+		},
 		{name: "an extension YugabyteDB installs everywhere", request: func() schemaext.ObjectComparisonRequest {
 			request := comparison(nil, []schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.10"})})
 			request.Target = "yugabytedb"
@@ -219,6 +272,57 @@ func TestCompareExtensions_FindsChanges(t *testing.T) {
 			request: func() schemaext.ObjectComparisonRequest {
 				return comparison([]schemaext.Object{declared("pg_stat_statements", pgextension.DesiredExtension{Schema: "pg_catalog", Version: "1.10"})},
 					[]schemaext.Object{installed("pg_stat_statements", pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.9"})})
+			},
+		},
+		{
+			// A file-to-file schema diff whose --to pins a version the --from
+			// file leaves out (stokaro/ptah#7361).
+			name: "a version a document pins against a document that names none",
+			want: &pgextension.Change{Before: &pgextension.ObservedExtension{}, After: &pgextension.DesiredExtension{Version: "1.5"}},
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pg_trgm", pgextension.DesiredExtension{Version: "1.5"})},
+					[]schemaext.Object{installed("pg_trgm", pgextension.ObservedExtension{})}), schemaext.OriginDocument, schemaext.OriginDocument)
+			},
+		},
+		{
+			name: "a comment a document states against a document that states none",
+			want: &pgextension.Change{
+				Before: &pgextension.ObservedExtension{Version: "1.5"},
+				After:  &pgextension.DesiredExtension{Version: "1.5", Comment: "trigrams"}, Comment: true,
+			},
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pg_trgm", pgextension.DesiredExtension{Version: "1.5", Comment: "trigrams"})},
+					[]schemaext.Object{installed("pg_trgm", pgextension.ObservedExtension{Version: "1.5"})}), schemaext.OriginDocument, schemaext.OriginDocument)
+			},
+		},
+		{
+			name: "the reverse: a version a document pins against a read",
+			want: &pgextension.Change{Before: new(trgm()), After: &pgextension.DesiredExtension{Version: "1.6"}},
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pg_trgm", pgextension.DesiredExtension{Version: "1.6"})},
+					[]schemaext.Object{installed("pg_trgm", trgm())}), schemaext.OriginDocument, schemaext.OriginRead)
+			},
+		},
+		{
+			name: "the reverse: a comment a document states against a read without one",
+			want: &pgextension.Change{Before: new(trgm()), After: &pgextension.DesiredExtension{Comment: "trigrams"}, Comment: true},
+			request: func() schemaext.ObjectComparisonRequest {
+				return originated(comparison([]schemaext.Object{declared("pg_trgm", pgextension.DesiredExtension{Comment: "trigrams"})},
+					[]schemaext.Object{installed("pg_trgm", trgm())}), schemaext.OriginDocument, schemaext.OriginRead)
+			},
+		},
+		{
+			// Without origins a current side that names a version reads as a
+			// read, so its missing comment is compared.
+			name: "control: a read's comment against a version without a comment, origins unstated",
+			want: &pgextension.Change{
+				Before: &pgextension.ObservedExtension{Version: "1.4"},
+				After:  &pgextension.DesiredExtension{Schema: "public", Version: "1.4", Comment: "cryptographic functions", IfNotExists: true}, Comment: true,
+			},
+			request: func() schemaext.ObjectComparisonRequest {
+				read := crypto()
+				return comparison([]schemaext.Object{declared("pgcrypto", *read.Desired())},
+					[]schemaext.Object{installed("pgcrypto", pgextension.ObservedExtension{Version: "1.4"})})
 			},
 		},
 		{name: "control: YugabyteDB's everywhere-extension on PostgreSQL", want: &pgextension.Change{Before: &pgextension.ObservedExtension{Schema: "public", Version: "1.10"}},

@@ -353,6 +353,15 @@ type CompareOptions struct {
 	// accepts or reads is refused, as is any request on a comparison without a
 	// target dialect.
 	FeatureRequests []schemaext.ChangeRequest
+
+	// DesiredOrigin and CurrentOrigin say where each side of the comparison
+	// was read from, a schema document or a database, for the feature owners
+	// whose comparison depends on it (see
+	// [ptah.run/core/schemaext.ObjectComparisonRequest.DesiredOrigin]). An
+	// extension is the case: a version or comment a document leaves out is
+	// the server's, unknown to the comparison, where a read states both. The
+	// zero value states no origin.
+	DesiredOrigin, CurrentOrigin schemaext.Origin
 }
 
 // TriggerCondition is one trigger's WHEN condition in the target server's own
