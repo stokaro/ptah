@@ -152,7 +152,21 @@ func (p ApplyRuntimePlan) planOnDev(
 	if err := guardRehearsedUnits(plan.units, guard, devConn); err != nil {
 		return ApplyPlan{}, err
 	}
+	plan.units = rewriteRehearsedUnits(plan.units, guard.RewriteStatement)
 	return plan, nil
+}
+
+// rewriteRehearsedUnits returns a copy of units whose SQL units are passed
+// through rewrite, as [rewriteRehearsedStatements] passes a plan of SQL text.
+// A native operation is the owner's to confine and is kept as it is.
+func rewriteRehearsedUnits(units []renderer.Fragment, rewrite func(string) string) []renderer.Fragment {
+	rewritten := slices.Clone(units)
+	for i, unit := range rewritten {
+		if unit.Native == nil && strings.TrimSpace(unit.SQL) != "" {
+			rewritten[i].SQL = rewrite(unit.SQL)
+		}
+	}
+	return rewritten
 }
 
 // guardRehearsedUnits holds the SQL units of a rehearsed plan to the escape

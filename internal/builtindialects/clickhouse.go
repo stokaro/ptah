@@ -174,6 +174,11 @@ func clickHouse() descriptor.Dialect {
 			// heredoc tags; the descriptor field says which of them the rule
 			// reads.
 			HeredocDollarTags: true,
+			// 26.11 and 24.10 read `SELECT 1 /* /* */ , 2 */` as one column: a
+			// block comment holds block comments, each closed by its own */.
+			// A reader that ends the comment at the first */ sees text the
+			// server skips, and skips text the server runs.
+			NestedComments: true,
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

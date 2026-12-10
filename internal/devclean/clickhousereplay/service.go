@@ -13,6 +13,7 @@ package clickhousereplay
 
 import (
 	"context"
+	"slices"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
@@ -35,7 +36,11 @@ type guard struct{}
 // SQL lifts the refusals whose only reason is confinement, see
 // [validateClickHouseReplayStatement].
 func (guard) Validate(stmt string, scope replay.Scope) error {
-	return validateClickHouseReplayStatement(replay.Tokens(stmt, lexerOptions()), scope, keeperPlacement{})
+	tokens, err := statementTokens(stmt)
+	if err != nil {
+		return err
+	}
+	return validateClickHouseReplayStatement(tokens, scope, keeperPlacement{})
 }
 
 // ValidateSession reads where session places a table of a bare Replicated
@@ -55,7 +60,11 @@ type sessionGuard struct {
 // Validate is [guard.Validate] with the session's placement, which decides a
 // table of a Replicated MergeTree engine.
 func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
-	return validateClickHouseReplayStatement(replay.Tokens(stmt, lexerOptions()), scope, g.placement)
+	tokens, err := statementTokens(stmt)
+	if err != nil {
+		return err
+	}
+	return validateClickHouseReplayStatement(tokens, scope, g.placement)
 }
 
 // Rewrite gives a statement that creates a table of a Replicated MergeTree
@@ -77,6 +86,38 @@ func (guard) ConfineMetadataTable(stmt string) string {
 // not depend on the session.
 func (sessionGuard) ConfineMetadataTable(stmt string) string {
 	return confineMetadataTable(stmt)
+}
+
+// statementTokens returns the tokens of stmt the guard reads, and refuses a
+// statement whose tokens depend on whether a block comment nests.
+//
+// ClickHouse reads a block comment that holds /* as one comment that ends at
+// its matching */, and the lexer reads it that way too. A reader that ends
+// the comment at the first */ reads text the server skips: an engine name
+// followed by a commented-out argument list reads as a bare engine there,
+// while the server creates the table at the replica path the list names. The
+// guard does not decide such a statement on one reading, whatever it holds,
+// and a run that trusts its SQL is refused it too, since the refusal is about
+// what the statement says, not about where its effects land.
+func statementTokens(stmt string) ([]lexer.Token, error) {
+	tokens := replay.Tokens(stmt, lexerOptions())
+	flat := lexerOptions()
+	flat.NestedBlockComments = false
+	if !slices.EqualFunc(tokens, replay.Tokens(stmt, flat), sameToken) {
+		return nil, &replay.Refusal{
+			Dialect:   platform.ClickHouse,
+			Operation: "nested block comment",
+			Reason: "ClickHouse ends a block comment that holds /* at its matching */, " +
+				"and a reader that ends it at the first */ reads other statements and arguments",
+			Remedy: "remove the /* inside the comment",
+		}
+	}
+	return tokens, nil
+}
+
+// sameToken reports two tokens of the same type and text.
+func sameToken(a, b lexer.Token) bool {
+	return a.Type == b.Type && a.Value == b.Value
 }
 
 // lexerOptions reads backslash escapes in string literals, and the comment

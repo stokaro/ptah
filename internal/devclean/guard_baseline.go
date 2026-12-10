@@ -96,3 +96,10 @@ func (g *BaselineGuard) WithSurvivors(survivors func() replay.CleanupSurvivors) 
 func (g *BaselineGuard) ValidateStatement(stmt string) error {
 	return g.replay.ValidateStatement(stmt)
 }
+
+// RewriteStatement returns the statement the baseline sends for stmt, a
+// statement ValidateStatement accepted, as [ReplayGuard.RewriteStatement]
+// does.
+func (g *BaselineGuard) RewriteStatement(stmt string) string {
+	return g.replay.RewriteStatement(stmt)
+}

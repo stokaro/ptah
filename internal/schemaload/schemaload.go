@@ -222,7 +222,7 @@ func LoadResult(ctx context.Context, opts Options) (*Result, error) {
 
 // DeclaresObjects reports whether db declares any schema object: a schema, a
 // table or one of its parts, a type, a routine, a view, a policy, a role, a
-// grant, reference rows or an object a feature owner models. A nil db declares
+// grant, a revoke, a deny, reference rows or an object a feature owner models. A nil db declares
 // nothing.
 //
 // A desired schema that declares nothing is what a source with no entities in
@@ -250,6 +250,7 @@ func DeclaresObjects(db *schemamodel.Database) bool {
 		len(db.Roles) +
 		len(db.Grants) +
 		len(db.RevokedGrants) +
+		len(db.DeniedGrants) +
 		len(db.ManagedData) +
 		db.FeatureObjects.Len()
 	return objectCount > 0

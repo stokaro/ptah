@@ -155,7 +155,7 @@ note in place of each check; it permits both rounding and time-zone loss.`,
 	dbcli.RegisterTrustReplaySQLFlag(flags, new(bool))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
-	dbcli.RegisterMigrationsEngineFlag(flags, new(string))
+	dbcli.RegisterShadowMigrationsEngineFlag(flags, new(string))
 	tablerebuild.Register(cmd)
 	movedtables.Register(cmd)
 	checkscan.Register(cmd)

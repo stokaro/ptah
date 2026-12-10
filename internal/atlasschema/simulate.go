@@ -527,6 +527,7 @@ func rehearseStatementsOnDev(
 	if err := guardPlanRehearsal(statements, guard, devConn.Info()); err != nil {
 		return err
 	}
+	rewritten := rewriteRehearsedStatements(statements, guard.RewriteStatement)
 	// The dev database executes these statements for real, and they came from
 	// outside the operator's project, so the session carries every engine-level
 	// restriction its dialect supports. Taking the session through
@@ -534,7 +535,7 @@ func rehearseStatementsOnDev(
 	// impossible to write; the lint above is only a lint.
 	return devConn.WithUntrustedSQLSession(ctx, func(session *dbschema.DatabaseConnection) error {
 		seed := rehearsalOutside{target: outside, executed: statements}
-		return rehearseOnPreparedDev(ctx, session, baseline, current, seed, targetConn.Info(), txMode, statements, runtime)
+		return rehearseOnPreparedDev(ctx, session, baseline, current, seed, targetConn.Info(), txMode, rewritten, runtime)
 	})
 }
 
@@ -887,7 +888,8 @@ func seedBaseline(
 		if err := guardRehearsalBaseline(seeded.Statements, dev.guard, dev.info.Dialect); err != nil {
 			return seeded.Added, devseed.WithAdded(err, seeded.Added)
 		}
-		if err := executeApplyStatements(ctx, dev.executor, seeded.Statements); err != nil {
+		rewritten := rewriteRehearsedStatements(seeded.Statements, dev.guard.RewriteStatement)
+		if err := executeApplyStatements(ctx, dev.executor, rewritten); err != nil {
 			return seeded.Added, devseed.WithAdded(err, seeded.Added)
 		}
 	}

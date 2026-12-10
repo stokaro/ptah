@@ -274,6 +274,21 @@ func RegisterMigrationsEngineFlag(flags *pflag.FlagSet, target *string) {
 	RefuseEmptyValueEnv(flags, MigrationsEngineFlagName, OmittedMigrationsEngine)
 }
 
+// RegisterShadowMigrationsEngineFlag registers --migrations-engine on a command
+// that writes no revision table on its target and replays the migrations on a
+// shadow database, where the engine gives the replay's own revision table its
+// engine family; see [RegisterMigrationsEngineFlag]. The variable refuses an
+// empty value as it does there.
+func RegisterShadowMigrationsEngineFlag(flags *pflag.FlagSet, target *string) {
+	flags.StringVar(target, MigrationsEngineFlagName, "",
+		"Storage engine of the migration tracking tables the shadow database replay creates "+
+			"(ClickHouse; the engine the target's tracking tables use, such as ReplicatedMergeTree, "+
+			"which a shadow database of the Replicated engine requires). "+
+			"The replay removes the replica path and replica name, so each table takes a path keyed on its own UUID. "+
+			"This command writes no tracking table on the target. Empty uses the dialect default.")
+	RefuseEmptyValueEnv(flags, MigrationsEngineFlagName, OmittedMigrationsEngine)
+}
+
 // OmittedMigrationsEngine is what leaving --migrations-engine out does, in the
 // words the refusal of an empty PTAH_MIGRATIONS_ENGINE prints.
 const OmittedMigrationsEngine = "use the dialect's default engine"

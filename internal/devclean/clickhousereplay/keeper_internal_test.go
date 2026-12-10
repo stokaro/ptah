@@ -131,7 +131,15 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			name:      "materialized view inner table",
 			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
 			placement: atomicPlacement,
-			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a materialized view's inner table .*`,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a view's inner table .*`,
+		},
+		{
+			name: "window view engine without arguments after a local inner engine",
+			statement: "CREATE WINDOW VIEW wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = ReplicatedMergeTree ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w " +
+				"FROM events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a view's inner table .*`,
 		},
 		{
 			name:      "statement names its own UUID",
@@ -164,6 +172,20 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a database of engine Ordinary gives the table no fresh UUID.*`,
 		},
 		{
+			name: "replica path behind a nested comment that ends in a line comment",
+			statement: "CREATE TABLE events (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree /* /* */ -- */ " +
+				"('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "replica path behind a nested comment that hides a sorting key",
+			statement: "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree /* /* */ ORDER BY id */ " +
+				"('/clickhouse/tables/01/prod_events', 'r2') ORDER BY id",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
 			name:      "replacing table with a path of its own",
 			statement: "REPLACE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/events', '{replica}') ORDER BY id",
 			placement: atomicPlacement,
@@ -180,6 +202,66 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
+}
+
+// keeperlessPlacement is an Atomic database on a server with no Keeper
+// connection.
+var keeperlessPlacement = keeperPlacement{
+	read: true, databaseEngine: "Atomic", replicaPath: "/clickhouse/tables/{uuid}/{shard}", noKeeper: true,
+}
+
+// A server with no Keeper creates no table of a Replicated engine, and the
+// guard says so, naming the engine, on a run that trusts its SQL too: the
+// refusal is about what the server can do, not about where data lands. A
+// window view's second engine clause is read as well.
+func TestValidateReplicatedTable_FailurePathWithoutKeeper(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		trusted   bool
+		wantErr   string
+	}{
+		{
+			name:      "bare engine",
+			statement: "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id",
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection, and a table of a Replicated engine needs one; give the replay a database on a server with Keeper, or a --migrations-engine without Replicated when the engine is the revision table's`,
+		},
+		{
+			name:      "revision table engine on a run that trusts its SQL",
+			statement: "CREATE TABLE IF NOT EXISTS schema_migrations (version Int64) ENGINE = ReplicatedReplacingMergeTree(version) ORDER BY version",
+			trusted:   true,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDREPLACINGMERGETREE table engine because the server of the shadow or dev database has no Keeper connection.*`,
+		},
+		{
+			name: "window view engine after a local inner engine",
+			statement: "CREATE WINDOW VIEW wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id ENGINE = ReplicatedMergeTree ORDER BY w " +
+				"AS SELECT count() AS n, tumbleStart(w_id) AS w FROM events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection.*`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := validateClickHouseReplayStatement(
+				clickHouseReplayTokens(test.statement),
+				replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted},
+				keeperlessPlacement,
+			)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// Without Keeper the server still takes every engine that is not Replicated.
+func TestValidateReplicatedTable_HappyPathWithoutKeeper(t *testing.T) {
+	c := qt.New(t)
+	err := validateClickHouseReplayStatement(
+		clickHouseReplayTokens("CREATE TABLE IF NOT EXISTS schema_migrations (version Int64) ENGINE = MergeTree ORDER BY version"),
+		replay.Scope{Database: "ptah_dev"},
+		keeperlessPlacement,
+	)
+	c.Assert(err, qt.IsNil)
 }
 
 // REPLACE TABLE creates a table as CREATE TABLE does, so the engine guard reads

@@ -335,13 +335,37 @@ the replay accepts such a table only when the path is new to it:
   would have assigned anyway. The file's text, its checksum and the history are
   unchanged.
 - The statement names no UUID of its own, and the table is not the inner table
-  of a materialized view, whose UUID the replay does not assign.
+  of a materialized view or a window view, whose UUID the replay does not
+  assign.
 
 Any other database engine, a path without `{uuid}`, and a server whose
 `default_replica_path` could not be read are refused before the statement runs.
 The cleanup drops each table with `SYNC`, which removes its replica from Keeper
 before the run returns. `PTAH_TRUST_REPLAY_SQL=1` lifts the refusal, as it lifts
 the other refusals whose only reason is confinement.
+
+The replay reads every engine clause of a statement. A window view names two,
+`INNER ENGINE` first and then `ENGINE`, and the server creates a table with
+each, so an `ENGINE` that reaches past the shadow database, such as a fixed
+replica path or `Distributed`, is refused behind a local `INNER ENGINE` as it
+is alone.
+
+ClickHouse nests block comments: it ends a comment that holds `/*` at the
+matching `*/`, so `SELECT 1 /* /* */ , 2 */` returns one column. Ptah reads
+ClickHouse SQL the same way, and the replay refuses a statement that a reader
+ending the comment at the first `*/` would read differently, on every run.
+Such a reader sees a bare engine in
+`ReplicatedMergeTree /* /* */ -- */ ('/clickhouse/tables/01/events', 'r2')`,
+where the server reads the replica path after the comment:
+
+```text
+clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /* at its matching */, and a reader that ends it at the first */ reads other statements and arguments; remove the /* inside the comment
+```
+
+A server with no Keeper creates no table of a `Replicated` engine. The replay
+refuses one there before the statement runs, naming the engine, on every run,
+`PTAH_TRUST_REPLAY_SQL=1` included, since the reason is what the server can do
+rather than where the data lands.
 
 ## Tables and their engine clauses
 
@@ -2419,6 +2443,20 @@ target uses. The result is held to the rule a replayed table is held to
 ([Replicated tables in a replayed history](#replicated-tables-in-a-replayed-history)).
 A value whose replica path is not a string literal, such as one computed by
 `concat`, is refused there. The target keeps the value as written.
+
+A `Replicated` value needs a shadow on a server with Keeper. A shadow database
+Ptah starts from a `docker://` URL runs no Keeper, and neither does a server
+configured without one, so the run is refused before the shadow creates its
+revision table:
+
+```text
+error: baseline shadow check failed: replay migrations: failed to initialize migrations table: migrations engine "ReplicatedMergeTree('/clickhouse/tables/{shard}/schema_migrations', '{replica}')" is refused on this database: clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection, and a table of a Replicated engine needs one; give the replay a database on a server with Keeper, or a --migrations-engine without Replicated when the engine is the revision table's
+```
+
+Give the replay a shadow database on a server with Keeper, or leave
+`--migrations-engine` out of the replaying command when the history creates no
+`Replicated` table: the shadow's revision table is dropped with the shadow, and
+its engine decides nothing on the target.
 
 ## Atlas revision metadata
 

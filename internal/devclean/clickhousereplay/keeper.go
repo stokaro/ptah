@@ -35,8 +35,8 @@ import (
 //     table the same statement created wherever it ran before.
 //
 // Everything else stays refused: a path written without {uuid} or computed
-// from an expression, a materialized view's inner table, whose UUID the replay
-// does not assign, any other database engine, and a bare engine on a server
+// from an expression, the inner table of a materialized or window view, whose
+// UUID the replay does not assign, any other database engine, and a bare engine on a server
 // whose setting could not be read.
 
 // keeperPlacement is what the replay session says about where a bare
@@ -53,6 +53,11 @@ type keeperPlacement struct {
 	replicaPath string
 	// unread says why the values could not be read, when read is false.
 	unread string
+	// noKeeper reports that the server was read to have no Keeper
+	// connection, so it creates no table of a Replicated engine whatever its
+	// replica path. A read that failed leaves it false, and the server
+	// decides.
+	noKeeper bool
 }
 
 // unreadReason says why the placement decides nothing: the read that failed,
@@ -68,6 +73,12 @@ func (p keeperPlacement) unreadReason() string {
 const (
 	currentDatabaseEngineQuery = `SELECT engine FROM system.databases WHERE name = currentDatabase()`
 	defaultReplicaPathQuery    = `SELECT value FROM system.server_settings WHERE name = 'default_replica_path'`
+	// keeperConnectionTableQuery reports whether the server has the table
+	// keeperConnectionsQuery reads: 24.10 configured with no Keeper has none,
+	// and a query of it fails there as one of a table that does not exist.
+	keeperConnectionTableQuery = `SELECT count() FROM system.tables ` +
+		`WHERE database = 'system' AND name = 'zookeeper_connection'`
+	keeperConnectionsQuery = `SELECT count() FROM system.zookeeper_connection`
 	uuidMacro                  = "{uuid}"
 	atomicDatabaseEngine       = "Atomic"
 	replicatedDatabaseEngine   = "Replicated"
@@ -88,16 +99,120 @@ func readKeeperPlacement(ctx context.Context, session replay.Session) keeperPlac
 		return placement
 	}
 	placement.read = true
+	placement.noKeeper = readNoKeeper(ctx, session)
 	return placement
 }
 
-// replicatedTable is a statement that creates a table of a Replicated MergeTree
-// engine, as [readReplicatedTable] reads it.
+// readNoKeeper reports that session's server has no Keeper connection: no
+// system.zookeeper_connection table, or one with no row. A read that fails
+// reports false.
+func readNoKeeper(ctx context.Context, session replay.Session) bool {
+	var tables uint64
+	if err := session.QueryRowContext(ctx, keeperConnectionTableQuery).Scan(&tables); err != nil {
+		return false
+	}
+	if tables == 0 {
+		return true
+	}
+	var connections uint64
+	if err := session.QueryRowContext(ctx, keeperConnectionsQuery).Scan(&connections); err != nil {
+		return false
+	}
+	return connections == 0
+}
+
+// refuseReplicatedWithoutKeeper refuses a statement that gives a table a
+// Replicated MergeTree engine on a server placement read to have no Keeper
+// connection. The server refuses such a table too (code 225), but names
+// neither the database nor what chose the engine; this refusal is reached on
+// a run that trusts its SQL as well, since it is about what the server can
+// do, not about where a table's data lands. A shadow or dev database without
+// Keeper replays no history that creates a Replicated table, and takes no
+// Replicated --migrations-engine for its revision table.
+func refuseReplicatedWithoutKeeper(tokens []lexer.Token, engines []int, placement keeperPlacement) error {
+	if !placement.noKeeper {
+		return nil
+	}
+	for _, engineIndex := range engines {
+		engine := replay.NormalizedIdentifier(tokens[engineIndex])
+		if strings.HasPrefix(engine, "REPLICATED") {
+			return &replay.Refusal{
+				Dialect:   platform.ClickHouse,
+				Operation: engine + " table engine",
+				Reason: "the server of the shadow or dev database has no Keeper connection, " +
+					"and a table of a Replicated engine needs one",
+				Remedy: "give the replay a database on a server with Keeper, " +
+					"or a --migrations-engine without Replicated when the engine is the revision table's",
+			}
+		}
+	}
+	return nil
+}
+
+// createdObject is a statement that creates a table, or a view of a kind that
+// may name a table engine, as [readCreatedObject] reads it.
+type createdObject struct {
+	// kind is the object's kind, upper case: TABLE, MATERIALIZED, WINDOW or
+	// LIVE.
+	kind string
+	// afterName is the index of the first token after the object's name.
+	afterName int
+}
+
+// readCreatedObject reads tokens as a statement that creates a table or a
+// view, CREATE or REPLACE, and reports false for any other statement and for a
+// TEMPORARY object, which the guard refuses on its own.
+func readCreatedObject(tokens []lexer.Token) (createdObject, bool) {
+	if len(tokens) == 0 || !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) ||
+		replay.UsesTemporaryObject(tokens) {
+		return createdObject{}, false
+	}
+	kindIndex := replay.StatementObjectKindIndex(tokens)
+	if kindIndex == replay.MutationTargetNotFound {
+		return createdObject{}, false
+	}
+	kind := replay.NormalizedIdentifier(tokens[kindIndex])
+	if !isClickHouseTableLikeKind(kind) {
+		return createdObject{}, false
+	}
+	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
+	_, afterName := replay.QualifiedIdentifierAt(tokens, nameIndex)
+	if afterName <= nameIndex {
+		return createdObject{}, false
+	}
+	return createdObject{kind: kind, afterName: afterName}, true
+}
+
+// view reports that the object is a view, whose engine clauses give its inner
+// tables their engines.
+func (o createdObject) view() bool {
+	return o.kind != "TABLE"
+}
+
+// replicatedTable is the engine clause at engineIndex, a Replicated MergeTree
+// engine, as the statement o read gives it.
+func (o createdObject) replicatedTable(tokens []lexer.Token, engineIndex int) replicatedTable {
+	path, pathLiteral := literalPathArgument(tokens, engineIndex)
+	return replicatedTable{
+		engine:      replay.NormalizedIdentifier(tokens[engineIndex]),
+		view:        o.view(),
+		engineIndex: engineIndex,
+		namesPath:   engineNamesPath(tokens, engineIndex),
+		path:        path,
+		pathLiteral: pathLiteral,
+		ownUUID:     clickHouseKeywordSequenceAt(tokens, o.afterName, "UUID"),
+		insertAt:    tokens[o.afterName-1].End,
+	}
+}
+
+// replicatedTable is one engine clause of a Replicated MergeTree engine, in a
+// statement that creates a table or a view, as [readReplicatedTable] and
+// [createdObject.replicatedTable] read it.
 type replicatedTable struct {
 	// engine is the engine's name, upper case.
 	engine string
-	// view reports that the statement creates a materialized view, whose
-	// inner table takes the engine.
+	// view reports that the statement creates a view, a materialized view or
+	// a window view, whose inner table takes the engine.
 	view bool
 	// engineIndex is the index of the engine's name.
 	engineIndex int
@@ -116,45 +231,19 @@ type replicatedTable struct {
 }
 
 // readReplicatedTable reads tokens as a statement that creates a table or a
-// materialized view of a Replicated MergeTree engine, and reports false for
-// any other statement.
+// view with a Replicated MergeTree engine in one of its engine clauses, and
+// returns the first such clause. It reports false for any other statement.
 func readReplicatedTable(tokens []lexer.Token) (replicatedTable, bool) {
-	if len(tokens) == 0 || !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) ||
-		replay.UsesTemporaryObject(tokens) {
+	object, ok := readCreatedObject(tokens)
+	if !ok {
 		return replicatedTable{}, false
 	}
-	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound {
-		return replicatedTable{}, false
+	for _, engineIndex := range topLevelEngineNameIndexes(tokens, object.afterName) {
+		if isReplicatedClickHouseEngine(replay.NormalizedIdentifier(tokens[engineIndex])) {
+			return object.replicatedTable(tokens, engineIndex), true
+		}
 	}
-	kind := replay.NormalizedIdentifier(tokens[kindIndex])
-	if kind != "TABLE" && kind != "MATERIALIZED" {
-		return replicatedTable{}, false
-	}
-	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
-	_, afterName := replay.QualifiedIdentifierAt(tokens, nameIndex)
-	if afterName <= nameIndex {
-		return replicatedTable{}, false
-	}
-	engineIndex := topLevelEngineNameIndex(tokens, afterName)
-	if engineIndex == replay.MutationTargetNotFound {
-		return replicatedTable{}, false
-	}
-	engine := replay.NormalizedIdentifier(tokens[engineIndex])
-	if !isReplicatedClickHouseEngine(engine) {
-		return replicatedTable{}, false
-	}
-	path, pathLiteral := literalPathArgument(tokens, engineIndex)
-	return replicatedTable{
-		engine:      engine,
-		view:        kind == "MATERIALIZED",
-		engineIndex: engineIndex,
-		namesPath:   engineNamesPath(tokens, engineIndex),
-		path:        path,
-		pathLiteral: pathLiteral,
-		ownUUID:     clickHouseKeywordSequenceAt(tokens, afterName, "UUID"),
-		insertAt:    tokens[afterName-1].End,
-	}, true
+	return replicatedTable{}, false
 }
 
 // literalPathArgument returns the text of the engine's first argument when it
@@ -186,10 +275,18 @@ func isReplicatedClickHouseEngine(engine string) bool {
 	return replicated && strings.HasSuffix(base, "MERGETREE") && isConfinedClickHouseEngine(base)
 }
 
-// topLevelEngineNameIndex returns the index of the engine name of the ENGINE
-// clause at the top level after start, as replay.TopLevelValueAfterKeyword
-// finds its value, or replay.MutationTargetNotFound.
-func topLevelEngineNameIndex(tokens []lexer.Token, start int) int {
+// topLevelEngineNameIndexes returns the index of the engine name of every
+// engine clause at the top level after start, up to the SELECT of an AS
+// SELECT: a table's ENGINE, a view's, and a window view's INNER ENGINE, which
+// comes first there. A window view takes both, so reading the first clause
+// alone accepts a second one the server creates a table with.
+//
+// The keyword ENGINE is a clause unless it follows BY, KEY or a comma, where
+// the server reads it as a column of a sorting or partition key. The = after
+// it is optional, as it is to the server. A clause with no name after it
+// returns nothing.
+func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
+	var indexes []int
 	depth := 0
 	for index := max(start, 0); index < len(tokens); index++ {
 		switch {
@@ -197,20 +294,32 @@ func topLevelEngineNameIndex(tokens []lexer.Token, start int) int {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && replay.NormalizedIdentifier(tokens[index]) == "SELECT":
-			return replay.MutationTargetNotFound
-		case depth == 0 && clickHouseKeywordSequenceAt(tokens, index, "ENGINE"):
-			index++
-			if index < len(tokens) && tokens[index].MatchOperatorValue("=") {
-				index++
+		case depth > 0:
+		case clickHouseKeywordSequenceAt(tokens, index, "SELECT"):
+			return indexes
+		case clickHouseKeywordSequenceAt(tokens, index, "ENGINE") && !followsKeyColumnList(tokens, index):
+			name := index + 1
+			if name < len(tokens) && tokens[name].MatchOperatorValue("=") {
+				name++
 			}
-			if index < len(tokens) {
-				return index
+			if name < len(tokens) {
+				indexes = append(indexes, name)
 			}
-			return replay.MutationTargetNotFound
 		}
 	}
-	return replay.MutationTargetNotFound
+	return indexes
+}
+
+// followsKeyColumnList reports a token at index that follows BY, KEY or a
+// comma, where a word is a column of an ORDER BY, PARTITION BY, SAMPLE BY or
+// PRIMARY KEY list rather than a clause keyword.
+func followsKeyColumnList(tokens []lexer.Token, index int) bool {
+	if index == 0 {
+		return false
+	}
+	previous := tokens[index-1]
+	return previous.MatchOperatorValue(",") ||
+		clickHouseKeywordSequenceAt(tokens, index-1, "BY") || clickHouseKeywordSequenceAt(tokens, index-1, "KEY")
 }
 
 // engineNamesPath reports an engine name followed by arguments that begin with
@@ -270,7 +379,7 @@ func unconfinedReplicatedReason(table replicatedTable, placement keeperPlacement
 			"in any database joins that table's replica set; write the engine without arguments, "+
 			"so the server derives the path from the table's UUID", table.path, uuidMacro)
 	case table.view:
-		return "a materialized view's inner table takes a replica path from a UUID the replay does not assign"
+		return "a view's inner table takes a replica path from a UUID the replay does not assign"
 	case table.ownUUID:
 		return "the statement names the table's UUID, which the replica path is derived from, " +
 			"so the replayed table would register under the path of the table the same statement created before"

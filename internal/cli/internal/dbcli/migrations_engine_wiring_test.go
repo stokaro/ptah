@@ -32,7 +32,7 @@ const commandTree = "../.."
 func TestEveryPackageRegisteringTheEngineFlagAlsoAppliesIt(t *testing.T) {
 	c := qt.New(t)
 
-	registering := packagesMentioning(c, "RegisterMigrationsEngineFlag")
+	registering := packagesMentioning(c, registrars...)
 	applying := packagesMentioning(c, "WithMigrationsEngine", "MigrationsEngine:")
 	// The package that declares the registrar is not a caller of it. Found by
 	// what it declares rather than by name, so moving the registrar moves the
@@ -61,13 +61,18 @@ func TestEveryPackageRegisteringTheEngineFlagAlsoAppliesIt(t *testing.T) {
 func TestTheEngineFlagGuardSeesTheVerbsThatCarryIt(t *testing.T) {
 	c := qt.New(t)
 
-	registering := packagesMentioning(c, "RegisterMigrationsEngineFlag")
+	registering := packagesMentioning(c, registrars...)
 
-	for _, verb := range []string{"migrateup", "migratedown", "migratestatus", "internal/migratemaint"} {
+	for _, verb := range []string{"migrateup", "migratedown", "migratestatus", "internal/migratemaint", "migratecheckpoint", "migrate"} {
 		c.Assert(registering, qt.Contains, verb,
 			qt.Commentf("%s registers the flag but the walk did not see it", verb))
 	}
 }
+
+// registrars are the functions that register --migrations-engine: the one
+// for a command that writes a revision table on its target, and the one for a
+// command whose shadow replay alone reads the flag.
+var registrars = []string{"RegisterMigrationsEngineFlag", "RegisterShadowMigrationsEngineFlag"}
 
 // packagesMentioning returns the command packages whose non-test Go sources
 // contain any of the given strings, named relative to the command tree.

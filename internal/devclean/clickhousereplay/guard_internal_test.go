@@ -132,6 +132,20 @@ func TestValidateClickHouseReplayStatement_HappyPath(t *testing.T) {
 			name:      "start merges of a qualified local table",
 			statement: "SYSTEM START MERGES ptah_dev.`ptah_rebuild_events`",
 		},
+		{
+			name:      "engine named without an equals sign",
+			statement: "CREATE TABLE ptah_dev.events (id UInt64) ENGINE MergeTree ORDER BY id",
+		},
+		{
+			name: "column named engine in the sorting key",
+			statement: "CREATE TABLE ptah_dev.cars (engine String, id UInt64) ENGINE = MergeTree ORDER BY engine " +
+				"SETTINGS index_granularity = 8192",
+		},
+		{
+			name: "window view whose engine clauses both stay local",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = MergeTree ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+		},
 	}
 
 	for _, test := range tests {
@@ -309,6 +323,31 @@ func TestValidateClickHouseReplayStatement_EngineFailurePath(t *testing.T) {
 			name:      "replicated engine",
 			statement: "CREATE TABLE ptah_dev.events (id UInt64) ENGINE = ReplicatedMergeTree('/tables/events', '{replica}') ORDER BY id",
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine .*`,
+		},
+		{
+			name: "window view engine with a replica path after a local inner engine",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "window view engine that distributes after a local inner engine",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE = Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+		{
+			name: "window view engine named without an equals sign",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id " +
+				"ENGINE Distributed(c, prod, events) AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+		{
+			name: "window view inner engine with a replica path",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv TO ptah_dev.target " +
+				"INNER ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/01/prod_inner', 'r2') ORDER BY w_id " +
+				"AS SELECT count() AS n, tumbleStart(w_id) AS w FROM ptah_dev.events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDAGGREGATINGMERGETREE table engine because its replica path .*`,
 		},
 		{
 			name:      "unknown engine fails closed",

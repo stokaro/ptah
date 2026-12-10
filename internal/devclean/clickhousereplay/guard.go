@@ -61,50 +61,48 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	return validateClickHouseSecondaryTargets(scope.Database, tokens)
 }
 
-// refuseUnconfinedClickHouseEngine refuses a table engine whose storage reaches
-// past the dev database. A run that trusts its SQL refuses none.
+// refuseUnconfinedClickHouseEngine refuses a statement that creates a table or
+// a view, CREATE or REPLACE, when one of its engine clauses gives a table
+// storage that reaches past the dev database: every clause is read, a window
+// view's INNER ENGINE and its ENGINE alike. A table, or a materialized view
+// without TO, that names no engine takes the server's default, which the guard
+// cannot read, and is refused. A run that trusts its SQL refuses none of
+// these; a Replicated engine on a server without Keeper is refused on every
+// run, see [refuseReplicatedWithoutKeeper].
 func refuseUnconfinedClickHouseEngine(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
+	object, ok := readCreatedObject(tokens)
+	if !ok {
+		return nil
+	}
+	engines := topLevelEngineNameIndexes(tokens, object.afterName)
+	if err := refuseReplicatedWithoutKeeper(tokens, engines, placement); err != nil {
+		return err
+	}
 	if scope.TrustedSQL {
 		return nil
 	}
-	if table, replicated := readReplicatedTable(tokens); replicated {
-		return refuseUnconfinedReplicatedTable(table, placement)
+	if len(engines) == 0 {
+		if object.kind == "TABLE" || object.kind == "MATERIALIZED" && !replay.ContainsIdentifier(tokens, "TO") {
+			return replay.Refuse(platform.ClickHouse, "implicit/default table engine")
+		}
+		return nil
 	}
-	if engine := unconfinedClickHouseEngine(tokens); engine != "" {
-		return replay.Refuse(platform.ClickHouse, engine+" table engine")
+	for _, engineIndex := range engines {
+		engine := replay.NormalizedIdentifier(tokens[engineIndex])
+		if isReplicatedClickHouseEngine(engine) {
+			if err := refuseUnconfinedReplicatedTable(object.replicatedTable(tokens, engineIndex), placement); err != nil {
+				return err
+			}
+			continue
+		}
+		if engine == "" {
+			engine = tokens[engineIndex].Value
+		}
+		if !isConfinedClickHouseEngine(engine) {
+			return replay.Refuse(platform.ClickHouse, engine+" table engine")
+		}
 	}
 	return nil
-}
-
-// unconfinedClickHouseEngine names the engine of a statement that creates a
-// table, or replaces one with REPLACE TABLE, when the engine's storage is not
-// owned by the dev database, and is empty otherwise.
-func unconfinedClickHouseEngine(tokens []lexer.Token) string {
-	if !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) || replay.UsesTemporaryObject(tokens) {
-		return ""
-	}
-	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound ||
-		!isClickHouseTableLikeKind(replay.NormalizedIdentifier(tokens[kindIndex])) {
-		return ""
-	}
-	engine, assigned := replay.TopLevelValueAfterKeyword(
-		tokens,
-		"ENGINE",
-		replay.ObjectNameIndex(tokens, kindIndex)+1,
-	)
-	if !assigned || engine == "" {
-		if replay.NormalizedIdentifier(tokens[kindIndex]) == "TABLE" ||
-			replay.NormalizedIdentifier(tokens[kindIndex]) == "MATERIALIZED" &&
-				!replay.ContainsIdentifier(tokens, "TO") {
-			return "implicit/default"
-		}
-		return ""
-	}
-	if isConfinedClickHouseEngine(engine) {
-		return ""
-	}
-	return engine
 }
 
 func unsafeClickHouseDictionarySource(tokens []lexer.Token) string {

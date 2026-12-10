@@ -713,7 +713,8 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			valueRounding:    resolvedOpts.valueRounding,
 			providerOptions:  settings.providerOptions,
 			revisionFormat:   revisionFormat,
-			trust:            dbcli.ShadowReplayTrust(cmd.Context()), migrationsEngine: resolvedOpts.migrationsEngine,
+			trust:            dbcli.ShadowReplayTrust(cmd.Context()),
+			migrationsEngine: resolvedOpts.migrationsEngine,
 		}, emit); err != nil {
 			return err
 		}

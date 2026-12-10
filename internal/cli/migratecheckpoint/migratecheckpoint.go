@@ -113,7 +113,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringArrayVar(&opts.dataTables, dataTableFlag, nil, "Reference table whose rows the checkpoint carries, as table or schema.table (repeatable); the rows are read at the checkpoint's own version")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
+	dbcli.RegisterShadowMigrationsEngineFlag(flags, &opts.migrationsEngine)
 }
 
 func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) error {

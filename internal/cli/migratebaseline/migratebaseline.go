@@ -364,7 +364,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 	}
 	handler.kind = "drift"
 	if !schemaload.DeclaresObjects(result.Generated) {
-		return handler.handle(noEntitiesError(opts.rootDir, opts.schemas))
+		return handler.handle(noEntitiesError(opts.rootDir))
 	}
 	undecidednote.Report(ctx, opts.diagnostics, result.Undecided, "the database", "the entities")
 	return handler.handle(entityDriftError(result))
@@ -374,17 +374,13 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 // declares nothing. Compared with nothing, every object of the target reads as
 // removed, which says nothing about the target and looks like a schema defect.
 // It is what a directory of SQL migrations meets when no --shadow-db is set,
-// since --root-dir then reaches Go code without Ptah annotations, or none. A
-// --schemas list that selects none of the declared objects leaves the same
-// empty side and is named in the refusal.
-func noEntitiesError(rootDir string, schemas []string) error {
-	selected := ""
-	if len(schemas) != 0 {
-		selected = " in the schemas --" + dbcli.SchemasFlagName + " selects"
-	}
-	return fmt.Errorf("baseline drift verification has nothing to compare against: the Go entities under --%s %q declare no object%s; "+
+// since --root-dir then reaches Go code without Ptah annotations, or none.
+// --schemas chooses which schemas of the database are read and leaves the
+// entities whole, so it plays no part here.
+func noEntitiesError(rootDir string) error {
+	return fmt.Errorf("baseline drift verification has nothing to compare against: the Go entities under --%s %q declare no object; "+
 		"pass --%s to replay the migrations on a disposable database, or --%s to name the directory of Ptah-annotated Go entities",
-		rootDirFlag, rootDir, selected, shadowDBFlag, rootDirFlag)
+		rootDirFlag, rootDir, shadowDBFlag, rootDirFlag)
 }
 
 // entityDriftError is the answer of the entity drift verification: nil when

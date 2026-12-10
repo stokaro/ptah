@@ -16,8 +16,8 @@ import (
 // a MySQL or MariaDB server it runs as 'replay'@'%', an account no statement
 // below names, holding no role; on SQL Server it is in the database ptah_dev
 // and reaches every database a statement names; on ClickHouse its database is
-// an Atomic one, on a server whose default replica path names the table's
-// UUID. It answers each query a
+// an Atomic one, on a server with one Keeper connection whose default replica
+// path names the table's UUID. It answers each query a
 // session guard asks, which it tells apart by a word only that query holds.
 type replaySession struct{}
 
@@ -29,11 +29,12 @@ func (replaySession) QueryRowContext(_ context.Context, query string, _ ...any) 
 // replaySessionMarkers tell the session guards' queries apart: the setting
 // only the PostgreSQL family reads, the SQL Server guard's read of its
 // database, and its question whether a name is a database the session
-// reaches, then the ClickHouse guard's read of its database's engine and of
-// the server's default replica path. A query holding none of them is the
-// MySQL or MariaDB guard's.
+// reaches, then the ClickHouse guard's read of its database's engine, of
+// the server's default replica path and of its Keeper connections. A query
+// holding none of them is the MySQL or MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
+	"zookeeper_connection",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -55,6 +56,7 @@ var replaySessionAnswers = map[int]dataext.Row{
 	2: reachedDatabaseRow{},
 	3: replaySessionRow{"Atomic"},
 	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
+	5: countRow{},
 }
 
 type replaySessionRow []string
@@ -67,6 +69,17 @@ func (r replaySessionRow) Scan(dest ...any) error {
 }
 
 func (replaySessionRow) Err() error { return nil }
+
+// countRow is a count() answering 1: the table system.zookeeper_connection
+// exists, and holds one connection.
+type countRow struct{}
+
+func (countRow) Scan(dest ...any) error {
+	*dest[0].(*uint64) = 1
+	return nil
+}
+
+func (countRow) Err() error { return nil }
 
 // reachedDatabaseRow is HAS_DBACCESS answering 1.
 type reachedDatabaseRow struct{}

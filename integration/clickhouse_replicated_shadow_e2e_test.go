@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -308,12 +309,41 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 	}
 }
 
+// productionEvents is a production table at a fixed replica path, holding
+// one row: a table registered under the same path joins its replica set, and
+// a TRUNCATE there empties it.
+func productionEvents(c *qt.C) string {
+	c.Helper()
+	production := keeperDatabase(c, atomicDatabaseEngine)
+	conn := connectDevDialect(c, production)
+	for _, statement := range []string{
+		"CREATE TABLE events (w DateTime, n UInt64) " +
+			"ENGINE = ReplicatedMergeTree('/clickhouse/tables/ptah_named/prod_events', '{replica}') ORDER BY w",
+		"INSERT INTO events VALUES (now(), 1)",
+	} {
+		_, err := conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	return production
+}
+
+// productionUntouched reads what productionEvents holds and the Keeper nodes
+// under its path's parent: one row, one replica, and no other table path.
+var productionUntouched = []string{
+	"SELECT toString(count()) FROM events",
+	"SELECT name FROM system.zookeeper WHERE path = '/clickhouse/tables/ptah_named/prod_events/replicas'",
+	"SELECT name FROM system.zookeeper WHERE path = '/clickhouse/tables/ptah_named'",
+}
+
 // A replica path the statement names is a path another table may own, the
 // production table's included, and a table registered under it joins that
 // table's replica set. The replay refuses it before anything registers, both
 // in a migration and as the revision table's engine, where the path is
 // computed rather than written: the server evaluates concat to a fixed path,
-// and the replay has no literal to remove.
+// and the replay has no literal to remove. A path behind a block comment that
+// holds /* is refused too: the server ends such a comment at its matching */
+// and reads the path after it, where a reader that ends the comment at the
+// first */ reads a bare engine and a TRUNCATE that empties production.
 func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -335,11 +365,32 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 			engine:  "ReplicatedMergeTree(concat('/clickhouse/tables/ptah_named/', 'schema_migrations'), '{replica}')",
 			wantErr: `(?s).*migrations engine "ReplicatedMergeTree\(concat\('/clickhouse/tables/ptah_named/', 'schema_migrations'\), '\{replica\}'\)" is refused on this database: .*because its first argument is not one string literal.*`,
 		},
+		{
+			name: "nested comment that ends in a line comment hides the production path",
+			history: [][]string{
+				{"CREATE TABLE events (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree /* /* */ -- */ " +
+					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w"},
+				{"TRUNCATE TABLE events"},
+			},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /\* at its matching \*/.*`,
+		},
+		{
+			name: "nested comment that hides a sorting key hides the production path",
+			history: [][]string{
+				{"CREATE TABLE events (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree /* /* */ ORDER BY w */ " +
+					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w"},
+				{"TRUNCATE TABLE events"},
+			},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects nested block comment because ClickHouse ends a block comment that holds /\* at its matching \*/.*`,
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
+			production := productionEvents(c)
 			target := keeperDatabase(c, atomicDatabaseEngine)
 			shadow := keeperDatabase(c, atomicDatabaseEngine)
 
@@ -351,11 +402,143 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(catalogReadBack(c, production, productionUntouched), qt.DeepEquals,
+				[][]string{{"1"}, {"r1"}, {"prod_events"}})
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
-			c.Assert(catalogReadBack(c, target, []string{
-				heldTables,
-				"SELECT toString(count()) FROM system.zookeeper WHERE path = '/clickhouse/tables' AND name = 'ptah_named'",
-			}), qt.DeepEquals, [][]string{{}, {"0"}})
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// windowViewHistory creates a source table and a window view over it whose
+// INNER ENGINE is local and whose ENGINE is engine. The server gives a window
+// view two inner tables, one for each clause.
+func windowViewHistory(engine string) [][]string {
+	return [][]string{{
+		"CREATE TABLE events (ts DateTime, id UInt64) ENGINE = MergeTree ORDER BY ts",
+		"CREATE WINDOW VIEW wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id ENGINE = " + engine +
+			" AS SELECT count() AS n, tumbleStart(w_id) AS w FROM events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+	}}
+}
+
+// A window view names two engines, INNER ENGINE first, and the server creates
+// a table with each. The replay reads both: an ENGINE clause that reaches past
+// the shadow database is refused behind a local INNER ENGINE, as it is alone.
+// The 24.10 server runs no Keeper, and the replay refuses before it asks the
+// server for one.
+func TestBaselineShadowRefusesAWindowViewEngineE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		engine  string
+		wantErr string
+	}{
+		{
+			name:    "engine at the production replica path",
+			engine:  "ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY w",
+			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name:    "engine that writes to another database",
+			engine:  "Distributed(c, prod, events)",
+			wantErr: `(?s).*clickhouse migration replay rejects DISTRIBUTED table engine .*`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse2410)
+			target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, windowViewHistory(test.engine)),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The revision table engine is chosen for the target, and a shadow database
+// replays with it. A Replicated engine there needs a server with Keeper, which
+// a shadow Ptah starts from a docker:// URL is not, and neither is the
+// ClickHouse server of this suite, the Keeper server's release line without
+// its Keeper: the run is refused before the shadow creates anything, naming
+// the engine and the shadow, where the server's own refusal (code 225) names
+// neither.
+func TestBaselineShadowWithoutKeeperRefusesAReplicatedRevisionTableE2E(t *testing.T) {
+	c := qt.New(t)
+	history := [][]string{{"CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id"}}
+	target := keeperDatabase(c, atomicDatabaseEngine)
+	_, err := connectDevDialect(c, target).ExecContext(c.Context(), history[0][0])
+	c.Assert(err, qt.IsNil)
+	shadow := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+	got := runPtahIn(c, "migrations", "baseline",
+		"--db-url", target,
+		"--migrations-dir", writeStepDirectory(c, history),
+		"--shadow-db", shadow,
+		"--migrations-engine", fixedPathEngine,
+	)
+
+	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+	c.Assert(got.Stderr, qt.Matches, `(?s).*shadow.*migrations engine "ReplicatedMergeTree\('/clickhouse/tables/\{shard\}/schema_migrations', '\{replica\}'\)" is refused on this database: `+
+		`clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection.*`)
+	c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{"events MergeTree"}})
+	c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+}
+
+// A schema apply rehearses its plan on the dev database before it runs it on
+// the target. On a target of the Replicated database engine a bare Replicated
+// MergeTree table is how every table is written; on an Atomic dev database the
+// server takes the same statement only with a UUID it names, and the replay
+// guard gives it one. The rehearsal sends the statements the guard accepted,
+// with that addition, both the plan's and the ones that recreate what the
+// target already holds. The held table is written in the form the server
+// reports it in, with its default replica path spelled out.
+func TestSchemaApplyRehearsesABareReplicatedTableE2E(t *testing.T) {
+	tests := []struct {
+		name       string
+		held       []string
+		schema     string
+		wantTables []string
+	}{
+		{
+			name:       "plan creates the table",
+			schema:     "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;\n",
+			wantTables: []string{"events ReplicatedMergeTree"},
+		},
+		{
+			name: "target holds a table the rehearsal recreates",
+			held: []string{"CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id"},
+			schema: "CREATE TABLE events (id UInt64) " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id;\n" +
+				"CREATE TABLE totals (day Date, n UInt64) ENGINE = ReplicatedSummingMergeTree ORDER BY day;\n",
+			wantTables: []string{"events ReplicatedMergeTree", "totals ReplicatedSummingMergeTree"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := migratedTarget(c, [][]string{test.held})
+			dev := keeperDatabase(c, atomicDatabaseEngine)
+			dir := c.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(test.schema), 0o600), qt.IsNil)
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "schema", "apply",
+				"--db-url", target, "--schema-file", "schema.sql", "--dev-url", dev, "--auto-approve")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{heldTables + " ORDER BY name"}), qt.DeepEquals,
+				[][]string{test.wantTables})
+			c.Assert(catalogReadBack(c, dev, []string{heldTables, leakedReplicaPaths}), qt.DeepEquals,
+				[][]string{{}, {"0"}})
 		})
 	}
 }
