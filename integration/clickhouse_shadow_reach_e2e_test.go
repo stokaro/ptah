@@ -161,6 +161,27 @@ func TestCheckpointShadowRefusesAnExternalTableFunctionE2E(t *testing.T) {
 			history: func(string) []string { return []string{"SET dialect = 'kusto'", "print x = 1"} },
 			wantErr: `(?s).*clickhouse migration replay rejects SET dialect because .*`,
 		},
+		{
+			name: "url after DESCRIBE TABLE",
+			history: func(string) []string {
+				return []string{"DESCRIBE TABLE url('http://127.0.0.1:9/f.csv', CSV)"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name: "remote behind EXPLAIN PIPELINE INSERT INTO FUNCTION",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("EXPLAIN PIPELINE INSERT INTO FUNCTION remote('127.0.0.1:9', '%s', 'prod') SELECT 1", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects remote table function because .*`,
+		},
+		{
+			name: "url in a row of an escaped format name",
+			history: func(string) []string {
+				return []string{"INSERT INTO local_t FORMAT `V\\x61lues` ((SELECT toString(count()) FROM url('http://127.0.0.1:9/x.csv', CSV, 's String')))"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects url table function because .*`,
+		},
 	}
 	type row struct {
 		name    string
@@ -196,6 +217,76 @@ func TestCheckpointShadowRefusesAnExternalTableFunctionE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A session SET of a setting whose value is SQL text changes every later
+// statement of the replay, and the guard's own reads with it: with
+// additional_result_filter = '0' every later SELECT of the session returns
+// nothing, and a filter that calls url dials when the next statement reads.
+// The replay refuses the SET before the shadow runs it, on either line, on a
+// run that trusts its SQL too, and the shadow and the victim are as they were.
+func TestCheckpointShadowRefusesASessionReadSettingE2E(t *testing.T) {
+	histories := []struct {
+		name    string
+		history []string
+		env     []string
+	}{
+		{
+			name:    "a filter that empties every read",
+			history: []string{"SET additional_result_filter = '0'", "INSERT INTO local_t SELECT 'a'"},
+		},
+		{
+			name:    "a filter that empties every read on a trusted run",
+			history: []string{"SET additional_result_filter = '0'", "INSERT INTO local_t SELECT 'a'"},
+			env:     []string{"PTAH_TRUST_REPLAY_SQL=1"},
+		},
+		{
+			name: "a filter that calls url",
+			history: []string{
+				"SET additional_result_filter = '(SELECT count() FROM url(''http://127.0.0.1:9/x.csv'', CSV, ''s String'')) >= 0'",
+				"INSERT INTO local_t SELECT s FROM local_t",
+			},
+		},
+	}
+	type row struct {
+		name    string
+		engine  dbtarget.Engine
+		history []string
+		env     []string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.11 " + history.name, engine: dbtarget.ClickHouse, history: history.history, env: history.env},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, history: history.history, env: history.env},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history,
+			})
+
+			got := clirun.Run(c, clirun.Ptah,
+				clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout, Env: append(os.Environ(), test.env...)},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects additional_result_filter setting because .*`)
 			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})

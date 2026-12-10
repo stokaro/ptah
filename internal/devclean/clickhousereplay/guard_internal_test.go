@@ -541,19 +541,28 @@ func TestValidateClickHouseReplayStatement_InsertFailurePath(t *testing.T) {
 		},
 		{
 			name:      "table function",
-			statement: "INSERT INTO FUNCTION remote('prod:9000', production.audit) VALUES (1)",
+			statement: "INSERT INTO FUNCTION null('id UInt64') VALUES (1)",
 			wantErr:   `clickhouse migration replay rejects table-function write .*`,
 		},
 		{
 			name:      "table function with table keyword",
-			statement: "INSERT INTO TABLE FUNCTION file('audit.tsv', TSV, 'id UInt64') VALUES (1)",
+			statement: "INSERT INTO TABLE FUNCTION null('id UInt64') VALUES (1)",
 			wantErr:   `clickhouse migration replay rejects table-function write .*`,
 		},
 		{
-			name: "table function with cte",
-			statement: "WITH 1 AS id INSERT INTO TABLE FUNCTION " +
-				"remote('prod:9000', production.audit) SELECT id",
-			wantErr: `clickhouse migration replay rejects table-function write .*`,
+			name:      "table function with cte",
+			statement: "WITH 1 AS id INSERT INTO TABLE FUNCTION null('id UInt64') SELECT id",
+			wantErr:   `clickhouse migration replay rejects table-function write .*`,
+		},
+		{
+			name:      "insert behind explain",
+			statement: "EXPLAIN PIPELINE INSERT INTO production.audit SELECT 1",
+			wantErr:   `clickhouse migration replay rejects cross-database target "production.audit" .*`,
+		},
+		{
+			name:      "table function behind explain",
+			statement: "EXPLAIN PIPELINE INSERT INTO FUNCTION null('id UInt64') SELECT 1",
+			wantErr:   `clickhouse migration replay rejects table-function write .*`,
 		},
 	}
 

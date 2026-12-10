@@ -18,7 +18,8 @@ import (
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; a read through a table function that
-// reaches outside the server ([externalTableFunction]); and a table engine, a
+// reaches outside the server ([externalTableFunction]); a setting of a statement's
+// SETTINGS whose value is SQL text ([readSettingAssignment]); and a table engine, a
 // dictionary source, a table setting that defines a disk or names a Keeper
 // path ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
 // OUTFILE, which move data across the server's edge.
@@ -35,7 +36,10 @@ import (
 // realm cleanup sees; a TEMP object; PARALLEL WITH, whose statements run at
 // once and are read here as one; and a SET of the dialect setting to another
 // language ([foreignDialectSetting]), after which the guard would read the
-// session's statements as SQL they are not.
+// session's statements as SQL they are not; and a SET of a setting whose value
+// is SQL text, a map, or a limit on what later reads return
+// ([readSettingAssignment]), after which the session's reads, the guard's
+// included, return what the setting lets through.
 //
 // A table of a Replicated MergeTree engine is accepted where placement proves
 // that its Keeper replica path is new; see the note in keeper.go.
@@ -47,6 +51,9 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
 	}
 	if err := refuseForeignDialect(tokens); err != nil {
+		return err
+	}
+	if err := refuseReadSetting(tokens, scope); err != nil {
 		return err
 	}
 	if err := refuseQueryParameterSet(tokens); err != nil {
@@ -365,11 +372,16 @@ func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error
 	return rejectClickHouseCrossDatabaseTarget(database, target)
 }
 
+// clickHouseInsertIndex is the index of the INSERT of tokens: the first word,
+// or the top-level INSERT after WITH or EXPLAIN. EXPLAIN PIPELINE builds the
+// pipeline of the write, its sink included: measured on 26.11 and 24.10,
+// EXPLAIN PIPELINE INSERT INTO FUNCTION remote(...) dials the address. So the
+// target behind EXPLAIN is read as the target of the write.
 func clickHouseInsertIndex(tokens []lexer.Token) int {
 	if clickHouseKeywordSequenceAt(tokens, 0, "INSERT") {
 		return 0
 	}
-	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") {
+	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") && !clickHouseKeywordSequenceAt(tokens, 0, "EXPLAIN") {
 		return replay.MutationTargetNotFound
 	}
 	return findTopLevelClickHouseKeyword(tokens, "INSERT", 1)

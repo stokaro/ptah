@@ -557,20 +557,56 @@ call one in a subquery, and then every insert into its source table reaches
 out.
 
 The replay refuses a call to such a function anywhere in a
-statement, its name read in any letter case and quoted, and in the rows of
-`INSERT ... VALUES` and `FORMAT Values`, whose expressions the server
-evaluates. The functions that read only the server's own tables or generated
-rows replay: `numbers`, `generateRandom`, `merge`, `view`, `values`,
-`dictionary`, `input`, `null`, `zeros` and the other local functions both
-release lines list in `system.table_functions`. A name that neither line lists
-is refused where it stands as a table, after `FROM` or `JOIN`.
+statement, its name read in any letter case and quoted. That includes
+`DESCRIBE TABLE url(...)`, `INSERT INTO FUNCTION remote(...)` with or without
+`EXPLAIN` in front, and the rows of `INSERT ... VALUES` and `FORMAT Values`,
+whose expressions the server evaluates; the format name is read as the server
+reads it, so `` FORMAT `V\x61lues` `` is `Values` too. The functions that read
+only the server's own tables or generated rows replay: `numbers`,
+`generateRandom`, `merge`, `view`, `values`, `dictionary`, `input`, `null`,
+`zeros` and the other local functions both release lines list in
+`system.table_functions`.
+
+A name that neither line lists is refused where a table expression begins:
+after `FROM` and `JOIN`, after a comma in a `FROM` list, after `DESCRIBE`,
+after `TABLE` where `TABLE` does not name the statement's own object, after
+`AS` in `CREATE TABLE t AS ...`, after `ELSE` in `viewIfPermitted`, and inside
+`loop(...)`. Elsewhere a call is read as a scalar function, since refusing every
+unlisted call would also refuse the functions, data types and codecs a
+statement writes with a parenthesis.
 
 ```text
 clickhouse migration replay rejects url table function because it reads or writes through the dev server to a place outside it, a URL, an object store, a file, a program or another server, while the history replays; read from a table of the dev database instead, or replay on a run that trusts its SQL
 ```
 
-`PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this section, as it lifts the
+`PTAH_TRUST_REPLAY_SQL=1` lifts the table function refusal, as it lifts the
 other refusals whose only reason is confinement.
+
+Some settings hold SQL text, or the name of a table or a database, which the
+replay does not read: `additional_result_filter`, `additional_table_filters`,
+`parallel_replicas_custom_key`, `database`, and on 26.11 `filter`, `order`,
+`sort`, `select`, `implicit_table_at_top_level` and
+`cluster_table_function_pushed_down_filter`. Measured on both lines, a filter
+that calls `url` dials, in a statement's `SETTINGS` and after a `SET`, and
+`SET additional_result_filter = '0'` leaves every later read of the session
+empty, the replay's own reads included.
+
+The refusals differ in the runs they hold on:
+
+- a `SET` of one of them on every run, `PTAH_TRUST_REPLAY_SQL=1` included, and
+  the same setting in a statement's `SETTINGS` on a run that does not trust
+  its SQL;
+- on every run, a `SET` of `limit`, `offset` or an overflow mode other than
+  `'throw'`, which cut what every later read returns;
+- on every run, a setting whose value is a map, `{...}`, wherever it stands.
+
+A limit in one statement's `SETTINGS` replays, and so does `final`, which
+changes only what a read of a `ReplacingMergeTree` or `CollapsingMergeTree`
+table returns.
+
+```text
+clickhouse migration replay rejects additional_result_filter setting because the server reads its value as SQL, or as the name of a table or a database, and the guard does not read what that text does; leave the setting out of the migration
+```
 
 `SET dialect = 'kusto'` and `SET dialect = 'prql'` make the server read every
 later statement of the session in that language: measured on one connection,

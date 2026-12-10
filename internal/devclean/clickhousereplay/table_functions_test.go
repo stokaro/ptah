@@ -80,6 +80,61 @@ func TestGuardValidate_FailurePathExternalTableFunction(t *testing.T) {
 			statement: "INSERT INTO ptah_dev.t SELECT * FROM objectStorageQueue('http://127.0.0.1:9/b/')",
 			wantErr:   `clickhouse migration replay rejects objectStorageQueue table function because .*`,
 		},
+		{
+			name:      "url after DESCRIBE TABLE",
+			statement: "DESCRIBE TABLE url('http://127.0.0.1:9/f.csv', CSV)",
+			wantErr:   `clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name:      "remote after DESCRIBE TABLE",
+			statement: "DESCRIBE TABLE remote('127.0.0.1:9', 'prod', 'orders')",
+			wantErr:   `clickhouse migration replay rejects remote table function because .*`,
+		},
+		{
+			name:      "url after DESC",
+			statement: "desc url('http://127.0.0.1:9/f.csv', CSV)",
+			wantErr:   `clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name:      "remote behind INSERT INTO FUNCTION",
+			statement: "INSERT INTO FUNCTION remote('127.0.0.1:9', 'prod', 'orders') SELECT 1",
+			wantErr:   `clickhouse migration replay rejects remote table function because .*`,
+		},
+		{
+			name:      "remote behind EXPLAIN PIPELINE INSERT INTO FUNCTION",
+			statement: "EXPLAIN PIPELINE INSERT INTO FUNCTION remote('127.0.0.1:9','prod','orders') SELECT 1",
+			wantErr:   `clickhouse migration replay rejects remote table function because .*`,
+		},
+		{
+			name:      "a row of FORMAT values in lower case",
+			statement: "INSERT INTO ptah_dev.t FORMAT values ((SELECT toString(count()) FROM url('http://127.0.0.1:9/x.csv', CSV, 'a String')))",
+			wantErr:   `clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name:      "a row of a backticked format name with an escape",
+			statement: "INSERT INTO ptah_dev.t FORMAT `V\\x61lues` ((SELECT toString(count()) FROM url('http://127.0.0.1:9/x.csv', CSV, 'a String')))",
+			wantErr:   `clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name:      "a name no measured line lists, after a comma join",
+			statement: "INSERT INTO ptah_dev.t SELECT * FROM ptah_dev.a, objectStorageQueue('http://127.0.0.1:9/b/')",
+			wantErr:   `clickhouse migration replay rejects objectStorageQueue table function because .*`,
+		},
+		{
+			name:      "a name no measured line lists, after DESCRIBE",
+			statement: "DESCRIBE objectStorageQueue('http://127.0.0.1:9/b/')",
+			wantErr:   `clickhouse migration replay rejects objectStorageQueue table function because .*`,
+		},
+		{
+			name:      "a name no measured line lists, after ELSE in viewIfPermitted",
+			statement: "INSERT INTO ptah_dev.t SELECT * FROM viewIfPermitted(SELECT * FROM ptah_dev.a ELSE objectStorageQueue('http://127.0.0.1:9/b/'))",
+			wantErr:   `clickhouse migration replay rejects objectStorageQueue table function because .*`,
+		},
+		{
+			name:      "a name no measured line lists, inside loop",
+			statement: "INSERT INTO ptah_dev.t SELECT * FROM loop(objectStorageQueue('http://127.0.0.1:9/b/')) LIMIT 1",
+			wantErr:   `clickhouse migration replay rejects objectStorageQueue table function because .*`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -113,6 +168,12 @@ func TestGuardValidate_HappyPathTableFunction(t *testing.T) {
 		{name: "a projection named url", statement: "ALTER TABLE ptah_dev.t ADD PROJECTION url (SELECT * ORDER BY x)"},
 		{name: "a name in a string", statement: "INSERT INTO ptah_dev.t VALUES ('url(x)')"},
 		{name: "a CSV row", statement: "INSERT INTO ptah_dev.t FORMAT CSV\nurl(1)"},
+		{name: "a 26.11 ALTER of a table named url", statement: "ALTER TABLE ptah_dev.url\n    (ADD COLUMN `x` UInt8)"},
+		{name: "a scalar function after IN", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a WHERE x IN tuple(1, 2)"},
+		{name: "a scalar function in a FROM clause of extract", statement: "INSERT INTO ptah_dev.t SELECT extract(YEAR FROM toDate(d)) FROM ptah_dev.a"},
+		{name: "a scalar function after IS NOT DISTINCT FROM", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a WHERE x IS NOT DISTINCT FROM toInt32(1)"},
+		{name: "a scalar function in an ARRAY JOIN list", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a ARRAY JOIN range(3) AS r, arrayMap(v -> v, [1]) AS m"},
+		{name: "a scalar function after a sort direction", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a ORDER BY x DESC, toString(x)"},
 		{
 			name:      "url on a trusted run",
 			statement: "INSERT INTO ptah_dev.t SELECT * FROM url('http://127.0.0.1:9/x.csv', CSV, 'a String')",

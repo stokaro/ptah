@@ -20,9 +20,12 @@ import (
 // by `SELECT name FROM system.table_functions` on both lines. Every other name
 // those lists hold reaches outside the server, or does what the guard has not
 // measured, and is in externalTableFunctions. A name in neither list, such as
-// one a later release adds, is refused where it stands as a table, after FROM
-// or JOIN; elsewhere a name followed by ( is a function call the guard reads
-// as an ordinary one.
+// one a later release adds, is refused where a table expression begins
+// ([tablePositions]); elsewhere a name followed by ( is a function call the
+// guard reads as an ordinary one. Refusing every unlisted call instead would
+// need the server's list of scalar and aggregate functions, the combinators,
+// the data types, the codecs and the index types, every one of which a
+// statement writes with ( after it.
 var localTableFunctions = map[string]bool{
 	"sqlstandardvalues": true, "dictionary": true, "format": true, "fuzzjson": true, "fuzzquery": true,
 	"generaterandom": true, "generateseries": true, "generate_series": true, "input": true, "loop": true,
@@ -63,8 +66,13 @@ var externalTableFunctions = map[string]bool{
 // token before it puts in an object's place ([namesAnObject]) is that
 // object's name, so a table called url is not refused, and so is a name after
 // INDEX or PROJECTION; a name after ENGINE is a table engine, which
-// [refuseUnconfinedClickHouseEngine] reads; and a name after FUNCTION is the
-// target of INSERT INTO FUNCTION, which [validateClickHouseInsertTarget] reads.
+// [refuseUnconfinedClickHouseEngine] reads. TABLE puts a name in an object's
+// place only where the table is the statement's own object
+// ([tableNamesTheObject]): measured on 26.11 and 24.10, DESCRIBE TABLE
+// url(...) and DESCRIBE TABLE remote(...) dial the address. A name after
+// FUNCTION is a call too, so INSERT INTO FUNCTION behind EXPLAIN is read here
+// whatever finds the INSERT: EXPLAIN PIPELINE INSERT INTO FUNCTION remote(...)
+// dials on both lines.
 //
 // Both lines refuse a materialized view that reads FROM a table function (code
 // 397), and both create one that calls it in a subquery: measured with url()
@@ -74,21 +82,25 @@ var externalTableFunctions = map[string]bool{
 // The rows of an INSERT are scanned too where the server evaluates them:
 // measured on 26.11 and 24.10, `INSERT INTO t VALUES ((SELECT ... FROM
 // url(...)))` and a row calling file(...) run the call while the rows are
-// read, and so does FORMAT Values. Rows in any other format are data.
+// read, and so does FORMAT Values in any spelling of the format's name:
+// `values` and a backticked `V\x61lues` evaluate the rows on both lines. Rows
+// in any other format are data.
 func externalTableFunction(tokens []lexer.Token) string {
 	if end, ok := insertHeaderEnd(tokens); ok && !evaluatesRows(tokens, end) {
 		tokens = tokens[:end+1]
 	}
+	positions := tablePositions(tokens)
 	for index, token := range tokens {
 		if !isNameToken(token) || index+1 >= len(tokens) || !tokens[index+1].MatchOperatorValue("(") {
 			continue
 		}
-		if index > 0 && (namesAnObject(tokens[index-1]) || namesSomethingElse(tokens, index)) {
+		if index > 0 && positions[index] != tableExpression &&
+			(namesAnObject(tokens[index-1]) || namesSomethingElse(tokens, index)) {
 			continue
 		}
 		name := tokenText(token)
 		lower := strings.ToLower(name)
-		if externalTableFunctions[lower] || !localTableFunctions[lower] && index > 0 && standsAsATable(tokens[index-1]) {
+		if externalTableFunctions[lower] || !localTableFunctions[lower] && positions[index] == tableExpression {
 			return name
 		}
 	}
@@ -96,36 +108,21 @@ func externalTableFunction(tokens []lexer.Token) string {
 }
 
 // evaluatesRows reports an INSERT whose header ends at end with VALUES or
-// FORMAT Values, whose rows the server reads as expressions.
+// FORMAT Values, whose rows the server reads as expressions. The format's name
+// is compared as the server reads it, decoded and in any letter case.
 func evaluatesRows(tokens []lexer.Token, end int) bool {
-	return replay.NormalizedIdentifier(tokens[end]) == "VALUES"
+	return keywordAt(tokens, end, "VALUES") || strings.EqualFold(tokenText(tokens[end]), "values")
 }
 
 // namesSomethingElse reports a name at index that is not a table function
-// call: an index's or a projection's name, the engine after ENGINE or ENGINE
-// =, which another check reads, and the target after INSERT INTO FUNCTION,
-// which another check reads too.
+// call: an index's or a projection's name, and the engine after ENGINE or
+// ENGINE =, which another check reads.
 func namesSomethingElse(tokens []lexer.Token, index int) bool {
-	switch replay.NormalizedIdentifier(tokens[index-1]) {
-	case "ENGINE", "FUNCTION", "INDEX", "PROJECTION":
-		return tokens[index-1].Type == lexer.TokenIdentifier
-	}
-	return index > 1 && tokens[index-1].MatchOperatorValue("=") && tokens[index-2].Type == lexer.TokenIdentifier &&
-		replay.NormalizedIdentifier(tokens[index-2]) == "ENGINE"
-}
-
-// standsAsATable reports a token after which a call is a table function: FROM
-// and JOIN.
-func standsAsATable(token lexer.Token) bool {
-	if token.Type != lexer.TokenIdentifier {
-		return false
-	}
-	switch strings.ToUpper(token.Value) {
-	case "FROM", "JOIN":
+	if keywordAt(tokens, index-1, "ENGINE") || keywordAt(tokens, index-1, "INDEX") ||
+		keywordAt(tokens, index-1, "PROJECTION") {
 		return true
-	default:
-		return false
 	}
+	return index > 1 && tokens[index-1].MatchOperatorValue("=") && keywordAt(tokens, index-2, "ENGINE")
 }
 
 // refuseExternalTableFunction refuses a statement that calls a table function
