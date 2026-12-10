@@ -1,13 +1,15 @@
-// Package atlasregistry maps Atlas's logical `atlas://` references onto
-// ordinary OCI references.
+// Package atlasregistry maps Atlas's logical `atlas://` references onto the
+// storage an operator configures: an OCI registry, or an S3, Google Cloud
+// Storage or Azure Blob Storage bucket.
 //
 // `atlas://app?tag=prod` names a repository and a movable pointer, with no
 // registry host in it, because the vendor spelling assumes one hosted account.
 // Ptah has no hosted account and no private protocol to speak; what it has is
-// an OCI artifact model with tags, write-once tags and digests. So the
-// reference is resolved against a namespace the operator configures, and a run
-// with no namespace configured is refused rather than sent anywhere
-// (stokaro/ptah#1210).
+// an OCI artifact model with tags, write-once tags and digests, kept in a
+// registry or in a bucket (internal/artifactstore). So the reference is
+// resolved against storage the operator names -- the `url` of an atlas.hcl
+// `repo` block, or the PTAH_ATLAS_REGISTRY namespace -- and a run naming none
+// is refused rather than sent anywhere (stokaro/ptah#1210).
 package atlasregistry
 
 import (
@@ -16,6 +18,9 @@ import (
 	"os"
 	"strings"
 
+	"oras.land/oras-go/v2/registry"
+
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/envbool"
 )
 
@@ -46,11 +51,29 @@ const DefaultTag = "latest"
 // OCIScheme is the scheme every Ptah artifact API expects on a reference.
 const OCIScheme = "oci://"
 
+// Storage is where an atlas.hcl `repo` block says repositories live: its
+// `url` and `backup` attributes. Each is a storage root -- an oci://
+// namespace, or an s3://, gs:// or azureblob:// bucket with an optional path
+// -- and the repository an `atlas://` reference names is resolved beneath it.
+// The zero value names nothing, and a reference resolves against
+// PTAH_ATLAS_REGISTRY.
+type Storage struct {
+	// URL is the primary storage root. Empty means PTAH_ATLAS_REGISTRY.
+	URL string
+	// Backups are storage roots that mirror the primary, tried in order when
+	// it is unavailable.
+	Backups []string
+}
+
 // Reference is one resolved reference.
 type Reference struct {
-	// OCI is the ordinary reference the artifact is read through, carrying the
-	// oci:// scheme every Ptah artifact API expects.
-	OCI string
+	// Location is the reference the artifact is read through: an oci://
+	// reference, or an s3://, gs:// or azureblob:// one, as every Ptah
+	// artifact API accepts.
+	Location string
+	// Backups are the repositories that mirror Location, without a tag or a
+	// digest; the reader applies Location's selector to each.
+	Backups []string
 	// Repository is the logical name the atlas:// reference carried.
 	Repository string
 	// Tag is the resolved tag.
@@ -76,13 +99,26 @@ func IsOCIReference(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), OCIScheme)
 }
 
-// Resolve maps one `atlas://` reference onto an OCI reference.
+// Resolve maps one `atlas://` reference onto the PTAH_ATLAS_REGISTRY
+// namespace. It is [ResolveIn] with no storage declared.
+func Resolve(raw string) (Reference, error) {
+	return ResolveIn(raw, Storage{})
+}
+
+// ResolveIn maps one `atlas://` reference onto the storage an atlas.hcl
+// `repo` block declares, or onto the PTAH_ATLAS_REGISTRY namespace when it
+// declares none.
+//
+// Declaring storage and setting the variable is refused, not ranked. Either
+// one alone fully decides where an artifact is read from, so preferring one
+// would read migrations from a place the other one's author did not choose,
+// and say nothing about it.
 //
 // The three documented forms are supported and no others: a bare repository,
 // `?tag=`, and `?version=`. An undocumented query parameter is refused rather
 // than ignored, because ignoring one would resolve to a different artifact than
 // the reference asked for and say nothing.
-func Resolve(raw string) (Reference, error) {
+func ResolveIn(raw string, storage Storage) (Reference, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !IsReference(trimmed) {
 		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", raw, Scheme)
@@ -102,16 +138,126 @@ func Resolve(raw string) (Reference, error) {
 	if err != nil {
 		return Reference{}, err
 	}
-	namespace, err := Namespace()
+	root, err := primaryRoot(storage)
 	if err != nil {
 		return Reference{}, err
 	}
+	location, err := joinRoot(root, repository, tag)
+	if err != nil {
+		return Reference{}, err
+	}
+	// Backups stays nil when none are declared.
+	var backups []string
+	for _, backup := range storage.Backups {
+		joined, err := joinRoot(backup, repository, "")
+		if err != nil {
+			return Reference{}, err
+		}
+		backups = append(backups, joined)
+	}
 	return Reference{
-		OCI:        OCIScheme + namespace + "/" + repository + ":" + tag,
+		Location:   location,
+		Backups:    backups,
 		Repository: repository,
 		Tag:        tag,
 		Immutable:  immutable,
 	}, nil
+}
+
+// primaryRoot answers the storage root a reference resolves beneath.
+func primaryRoot(storage Storage) (string, error) {
+	if strings.TrimSpace(storage.URL) == "" {
+		namespace, err := Namespace()
+		if err != nil {
+			return "", err
+		}
+		return OCIScheme + namespace, nil
+	}
+	if namespace := strings.TrimSpace(os.Getenv(NamespaceEnvVar)); namespace != "" {
+		return "", fmt.Errorf(
+			"%s references resolve against one storage, and two are named: the atlas.hcl repo url %s and %s=%s; "+
+				"unset %s or remove the repo url",
+			Scheme, redactReference(storage.URL), NamespaceEnvVar, namespace, NamespaceEnvVar)
+	}
+	return strings.TrimSpace(storage.URL), nil
+}
+
+// ValidateStorage checks the roots a `repo` block names without contacting
+// anything, so a scheme Ptah cannot read is refused when the project file is
+// read rather than when a command first opens the directory.
+func ValidateStorage(storage Storage) error {
+	roots := storage.Backups
+	if strings.TrimSpace(storage.URL) != "" {
+		roots = append([]string{storage.URL}, roots...)
+	}
+	for _, root := range roots {
+		if _, err := joinRoot(root, "repository", ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinRoot resolves repository beneath one storage root, with selector when
+// it is not empty.
+func joinRoot(root, repository, selector string) (string, error) {
+	root = strings.TrimSpace(root)
+	switch {
+	case IsOCIReference(root):
+		return joinOCIRoot(root, repository, selector)
+	case artifactstore.IsReference(root):
+		parsed, err := artifactstore.ParseRoot(root)
+		if err != nil {
+			return "", err
+		}
+		joined, err := parsed.Join(repository)
+		if err != nil {
+			return "", err
+		}
+		if joined, err = joined.WithSelector(selector); err != nil {
+			return "", err
+		}
+		return joined.String(), nil
+	default:
+		scheme, _, found := strings.Cut(root, "://")
+		if !found {
+			scheme = root
+		}
+		return "", fmt.Errorf(
+			"the repository storage %q uses the scheme %q, which Ptah does not support; "+
+				"the supported schemes are oci://, s3://, gs:// and azureblob://",
+			redactReference(root), scheme)
+	}
+}
+
+// joinOCIRoot resolves repository beneath an oci:// namespace.
+//
+// Credentials written into the URL are refused rather than used: Ptah reads
+// registry credentials from its own chain, and a password in atlas.hcl would
+// reach every log that prints the reference.
+func joinOCIRoot(root, repository, selector string) (string, error) {
+	namespace := strings.Trim(root[len(OCIScheme):], "/")
+	if host, _, _ := strings.Cut(namespace, "/"); strings.Contains(host, "@") {
+		return "", fmt.Errorf(
+			"the repository storage %s carries credentials; Ptah reads registry credentials from "+
+				"\"ptah oci login\", PTAH_OCI_USERNAME and PTAH_OCI_PASSWORD, or Docker's configuration",
+			redactReference(root))
+	}
+	if strings.ContainsAny(namespace, "?#") {
+		return "", fmt.Errorf("the repository storage %s carries a query or a fragment, which an OCI namespace has no meaning for", root)
+	}
+	parsed, err := registry.ParseReference(namespace + "/" + repository)
+	if err != nil {
+		return "", fmt.Errorf("the repository storage %s does not name an OCI namespace: %w", root, err)
+	}
+	if parsed.Reference != "" {
+		return "", fmt.Errorf("the repository storage %s names a tag or a digest; it names where repositories live", root)
+	}
+	location := OCIScheme + namespace + "/" + repository
+	if selector != "" {
+		location += ":" + selector
+	}
+	return location, nil
 }
 
 // refuseUnusedReferenceParts rejects the URL components this scheme has no

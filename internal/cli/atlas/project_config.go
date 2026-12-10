@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasprojectpath"
+	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -181,7 +182,9 @@ func (p *atlasProject) resolveMigrationDirFlag(
 	reference := strings.TrimSpace(raw)
 	digest := sha256.Sum256([]byte(reference))
 	p.migrationDir = atlasargs.LocalDir{Path: fmt.Sprintf(".ptah-registry-dir-%x", digest)}
-	p.migrationFS = remotemigrationdir.Open(ctx, reference)
+	// The selected env's repo block decides where the flag's reference is
+	// read from, as it does for one the env's migration.dir names.
+	p.migrationFS = remotemigrationdir.Open(ctx, reference, repoStorage(p.Migration.Repo))
 	p.migrationDisplay = reference
 	p.migrationOrigin = reference
 	p.migrationVirtual = true
@@ -454,6 +457,10 @@ func atlasProjectLoadOptions(
 		// The community binary plans no table rebuild, so it applies no
 		// allow_recreate under any label.
 		IgnoreDialectDiffBlocks: policy.IsStrictCE(),
+		// The community binary reads only `name` from a migration repo
+		// block; the default surface reads the storage `url` and `backup`
+		// name for an atlas:// migration directory.
+		IgnoreRepoStorage: policy.IsStrictCE(),
 		// So a refusal about a for_each env names the command the operator
 		// ran (stokaro/ptah#1696). Empty where no command is in scope, which
 		// leaves the sentence general rather than wrong.
@@ -1869,4 +1876,13 @@ func atlasDiffSettings(values projectconfig.DialectDiffValues) atlasschema.DiffS
 		}
 	}
 	return settings
+}
+
+// repoStorage is the storage an env's migration.repo block names; a nil block
+// names none.
+func repoStorage(repo *projectconfig.MigrationRepoConfig) atlasregistry.Storage {
+	if repo == nil {
+		return atlasregistry.Storage{}
+	}
+	return atlasregistry.Storage{URL: repo.URL, Backups: repo.Backups}
 }

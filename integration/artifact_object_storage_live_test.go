@@ -55,8 +55,13 @@ func uniqueBucketName(c *qt.C) string {
 	return "ptah-" + hex.EncodeToString(suffix)
 }
 
-// s3TestRoot creates a bucket on the S3 emulator and returns the storage
-// root a reference into it starts with. It also gives the process the
+// s3TestBucket is the one bucket the S3 tests share; each test writes
+// beneath its own prefix. An emulator such as SeaweedFS reserves storage
+// per bucket, so a bucket per test exhausts it over a long run.
+const s3TestBucket = "ptah-test"
+
+// s3TestRoot returns a storage root beneath a fresh prefix of the shared
+// bucket, creating the bucket on first use. It also gives the process the
 // credentials the SDK's default chain reads, which the emulator accepts
 // whatever their value.
 func s3TestRoot(c *qt.C, endpoint string) string {
@@ -64,16 +69,24 @@ func s3TestRoot(c *qt.C, endpoint string) string {
 	c.Setenv("AWS_SECRET_ACCESS_KEY", "ptah-secret")
 	c.Setenv("AWS_REGION", "us-east-1")
 	c.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-	bucket := uniqueBucketName(c)
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	c.Assert(err, qt.IsNil)
 	client := s3.NewFromConfig(cfg, func(options *s3.Options) {
 		options.BaseEndpoint = aws.String(endpoint)
 		options.UsePathStyle = true
 	})
-	_, err = client.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	ensureS3Bucket(c, client)
+	return "s3://" + s3TestBucket + "/" + uniqueBucketName(c) + "/registry"
+}
+
+func ensureS3Bucket(c *qt.C, client *s3.Client) {
+	c.Helper()
+	_, err := client.HeadBucket(context.Background(), &s3.HeadBucketInput{Bucket: aws.String(s3TestBucket)})
+	if err == nil {
+		return
+	}
+	_, err = client.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(s3TestBucket)})
 	c.Assert(err, qt.IsNil)
-	return "s3://" + bucket + "/registry"
 }
 
 // s3Query is the parameter list a reference into the S3 emulator carries.

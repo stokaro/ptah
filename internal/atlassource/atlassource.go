@@ -876,7 +876,7 @@ func classifyAtlasReference(trimmed string) (Source, error) {
 	if err != nil {
 		return Source{}, err
 	}
-	return Source{Raw: trimmed, Kind: KindRemoteSchema, OCIReference: reference.OCI}, nil
+	return Source{Raw: trimmed, Kind: KindRemoteSchema, OCIReference: reference.Location}, nil
 }
 
 // EnvSourceIsLocal reports whether value, one of the desired-state sources an

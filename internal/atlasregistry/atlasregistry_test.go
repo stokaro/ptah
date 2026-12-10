@@ -40,7 +40,7 @@ func TestResolve_MapsTheThreeDocumentedForms(t *testing.T) {
 			resolved, err := atlasregistry.Resolve(test.raw)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(resolved.OCI, qt.Equals, test.wantOCI)
+			c.Assert(resolved.Location, qt.Equals, test.wantOCI)
 			c.Assert(resolved.Immutable, qt.Equals, test.wantImmutable)
 		})
 	}
@@ -58,7 +58,7 @@ func TestResolve_VersionIsImmutableAndTagIsNot(t *testing.T) {
 
 	c.Assert(tagErr, qt.IsNil)
 	c.Assert(versionErr, qt.IsNil)
-	c.Assert(tagged.OCI, qt.Equals, versioned.OCI)
+	c.Assert(tagged.Location, qt.Equals, versioned.Location)
 	c.Assert(tagged.Immutable, qt.IsFalse)
 	c.Assert(versioned.Immutable, qt.IsTrue)
 }
@@ -118,7 +118,7 @@ func TestResolve_TrimsNamespaceSlashes(t *testing.T) {
 	resolved, err := atlasregistry.Resolve("atlas://app")
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(resolved.OCI, qt.Equals, "oci://ghcr.io/acme/app:latest")
+	c.Assert(resolved.Location, qt.Equals, "oci://ghcr.io/acme/app:latest")
 }
 
 func TestIsReference_KeysOnTheScheme(t *testing.T) {

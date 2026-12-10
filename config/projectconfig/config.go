@@ -24,6 +24,7 @@ import (
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
+	"ptah.run/internal/atlasregistry"
 )
 
 const (
@@ -791,6 +792,33 @@ type MigrationConfig struct {
 	// Log is the append-only record of migration operations. It is a
 	// tri-state so an explicit false can turn off what is on by default.
 	Log ConfigBool
+	// Repo is the storage the env's atlas.hcl `migration.repo` block names
+	// for its `atlas://` migration directory. It is nil when the block names
+	// none, and an `atlas://` reference then resolves against
+	// PTAH_ATLAS_REGISTRY.
+	Repo *MigrationRepoConfig
+}
+
+// MigrationRepoConfig holds the `url` and `backup` attributes of an atlas.hcl
+// env.migration.repo block. A URL and PTAH_ATLAS_REGISTRY together are
+// refused when an `atlas://` reference is resolved, rather than one taking
+// precedence.
+type MigrationRepoConfig struct {
+	// URL is the storage root repositories are read from: an oci://
+	// namespace or an s3://, gs:// or azureblob:// bucket.
+	URL string
+	// Backups are storage roots read from, in order, when URL is
+	// unavailable.
+	Backups []string
+}
+
+// storage returns the repo block as the resolver reads it; a nil block
+// names no storage.
+func (c *MigrationRepoConfig) storage() atlasregistry.Storage {
+	if c == nil {
+		return atlasregistry.Storage{}
+	}
+	return atlasregistry.Storage{URL: c.URL, Backups: slices.Clone(c.Backups)}
 }
 
 // MigrationLogEnabled reports whether the project keeps the operation log. It
@@ -1437,6 +1465,9 @@ func mergeMigration(
 ) MigrationConfig {
 	result := base
 	result.Log = mergeBool(result.Log, override.Log)
+	if override.Repo != nil {
+		result.Repo = override.Repo
+	}
 	result.Dir = mergeStringValue(base.Dir, override.Dir, fieldMigrationDir, overridePresence, resultPresence)
 	result.Format = mergeStringValue(
 		base.Format,

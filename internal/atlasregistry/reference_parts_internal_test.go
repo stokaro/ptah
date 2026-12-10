@@ -60,9 +60,9 @@ func TestResolveAcceptsTheDocumentedForms(t *testing.T) {
 
 	bare, err := Resolve("atlas://app")
 	c.Assert(err, qt.IsNil)
-	c.Assert(bare.OCI, qt.Equals, "oci://registry.example/acme/app:latest")
+	c.Assert(bare.Location, qt.Equals, "oci://registry.example/acme/app:latest")
 
 	tagged, err := Resolve("atlas://app?tag=v1")
 	c.Assert(err, qt.IsNil)
-	c.Assert(tagged.OCI, qt.Equals, "oci://registry.example/acme/app:v1")
+	c.Assert(tagged.Location, qt.Equals, "oci://registry.example/acme/app:v1")
 }

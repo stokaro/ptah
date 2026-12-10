@@ -1,0 +1,130 @@
+package atlasregistry_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/atlasregistry"
+)
+
+// An atlas.hcl repo block names the storage an atlas:// reference resolves
+// beneath; PTAH_ATLAS_REGISTRY names it when the block does not.
+
+func TestResolveIn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		raw         string
+		storage     atlasregistry.Storage
+		wantLoc     string
+		wantBackups []string
+	}{
+		{
+			name:    "an S3 root keeps its parameters behind the tag",
+			raw:     "atlas://app?tag=prod",
+			storage: atlasregistry.Storage{URL: "s3://bucket/registry?region=us-east-1"},
+			wantLoc: "s3://bucket/registry/app:prod?region=us-east-1",
+		},
+		{
+			name:    "a version is the tag a bucket path takes",
+			raw:     "atlas://team/app?version=20260101",
+			storage: atlasregistry.Storage{URL: "gs://bucket"},
+			wantLoc: "gs://bucket/team/app:20260101",
+		},
+		{
+			name:    "an oci root maps onto the OCI push and pull",
+			raw:     "atlas://app",
+			storage: atlasregistry.Storage{URL: "oci://registry.example/acme/"},
+			wantLoc: "oci://registry.example/acme/app:latest",
+		},
+		{
+			name: "backups resolve the same repository without a selector",
+			raw:  "atlas://app?tag=prod",
+			storage: atlasregistry.Storage{
+				URL:     "s3://primary/registry?region=eu-west-1",
+				Backups: []string{"azureblob://backup/atlas?storage_account=acct", "oci://registry.example/mirror"},
+			},
+			wantLoc:     "s3://primary/registry/app:prod?region=eu-west-1",
+			wantBackups: []string{"azureblob://backup/atlas/app?storage_account=acct", "oci://registry.example/mirror/app"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv(atlasregistry.NamespaceEnvVar, "")
+			resolved, err := atlasregistry.ResolveIn(test.raw, test.storage)
+			c.Assert(err, qt.IsNil)
+			c.Assert(resolved.Location, qt.Equals, test.wantLoc)
+			c.Assert(resolved.Backups, qt.DeepEquals, test.wantBackups)
+		})
+	}
+}
+
+func TestResolveIn_BackupsMirrorTheNamespaceWhenNoURLIsDeclared(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+	resolved, err := atlasregistry.ResolveIn("atlas://app?tag=prod", atlasregistry.Storage{Backups: []string{"gs://backup"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved.Location, qt.Equals, "oci://ghcr.io/acme/app:prod")
+	c.Assert(resolved.Backups, qt.DeepEquals, []string{"gs://backup/app"})
+}
+
+func TestResolveIn_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+		storage   atlasregistry.Storage
+		wantErr   string
+	}{
+		{
+			name:      "a repo url beside PTAH_ATLAS_REGISTRY is refused, not ranked",
+			namespace: "ghcr.io/acme",
+			storage:   atlasregistry.Storage{URL: "s3://bucket/registry"},
+			wantErr:   `atlas:// references resolve against one storage, and two are named: the atlas.hcl repo url s3://bucket/registry and PTAH_ATLAS_REGISTRY=ghcr.io/acme; unset PTAH_ATLAS_REGISTRY or remove the repo url`,
+		},
+		{
+			name:    "an unsupported scheme",
+			storage: atlasregistry.Storage{URL: "ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry"},
+			wantErr: `the repository storage "ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry" uses the scheme "ecr", which Ptah does not support; the supported schemes are oci://, s3://, gs:// and azureblob://`,
+		},
+		{
+			name:    "an unsupported backup scheme",
+			storage: atlasregistry.Storage{URL: "gs://bucket", Backups: []string{"file:///backups"}},
+			wantErr: `the repository storage "file:///backups" uses the scheme "file", which Ptah does not support; .*`,
+		},
+		{
+			name:    "credentials in an oci root",
+			storage: atlasregistry.Storage{URL: "oci://deploy@ghcr.io/acme"},
+			wantErr: `the repository storage oci://redacted@ghcr.io/acme carries credentials; .*`,
+		},
+		{
+			name:    "a parameter the bucket scheme does not read",
+			storage: atlasregistry.Storage{URL: "gs://bucket?region=us"},
+			wantErr: `.*carries the parameter "region", which gs:// does not read.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv(atlasregistry.NamespaceEnvVar, test.namespace)
+			resolved, err := atlasregistry.ResolveIn("atlas://app", test.storage)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(resolved.Location, qt.Equals, "")
+		})
+	}
+}
+
+func TestValidateStorage_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	err := atlasregistry.ValidateStorage(atlasregistry.Storage{URL: "https://bucket.example/registry"})
+	c.Assert(err, qt.ErrorMatches, `the repository storage "https://bucket.example/registry" uses the scheme "https", which Ptah does not support; .*`)
+}
+
+func TestValidateStorage_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	err := atlasregistry.ValidateStorage(atlasregistry.Storage{
+		URL:     "azureblob://container/registry?storage_account=acct",
+		Backups: []string{"s3://bucket/backup?region=us-east-1"},
+	})
+	c.Assert(err, qt.IsNil)
+}

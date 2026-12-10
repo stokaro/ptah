@@ -913,9 +913,9 @@ func (p atlasParser) remoteDirectoryDataSource(block *hclsyntax.Block) (cty.Valu
 	if err != nil {
 		return cty.NilVal, err
 	}
-	artifact, err := p.pullMigrationArtifact(reference.OCI)
+	artifact, err := p.pullMigrationArtifact(reference.Location)
 	if err != nil {
-		return cty.NilVal, p.dataSourceError(block, "fetching remote directory", err, reference.OCI)
+		return cty.NilVal, p.dataSourceError(block, "fetching remote directory", err, reference.Location)
 	}
 	memURL := memDirectoryURL("/remote_dir", block.Labels[1])
 	p.migrationDirectories[memURL] = MigrationDirectorySource{
@@ -923,7 +923,7 @@ func (p atlasParser) remoteDirectoryDataSource(block *hclsyntax.Block) (cty.Valu
 		// The reference is carried for display, and ReadOnly is what keeps it
 		// out of a writer: it is not a local path, and joining it to the
 		// project root would create a directory named after it.
-		Path:     reference.OCI,
+		Path:     reference.Location,
 		ReadOnly: true,
 	}
 	return cty.ObjectVal(map[string]cty.Value{
@@ -965,10 +965,10 @@ func (p atlasParser) pullMigrationArtifact(reference string) (fs.FS, error) {
 // it, and joining a registry reference to the project root would create a
 // directory named after the reference and report success while the registry
 // stayed unchanged.
-func (p atlasParser) registerRemoteMigrationDir(reference string) string {
+func (p atlasParser) registerRemoteMigrationDir(reference string, storage atlasregistry.Storage) string {
 	memURL := memDirectoryURL("/migration_dir", reference)
 	p.migrationDirectories[memURL] = MigrationDirectorySource{
-		FileSystem: remotemigrationdir.Open(p.runContext, reference),
+		FileSystem: remotemigrationdir.Open(p.runContext, reference, storage),
 		// The reference the PROJECT wrote, not the one it resolves to: nothing
 		// has resolved yet, and a message naming `oci://` for a project that
 		// says `atlas://` sends the reader to the wrong line.
@@ -1011,9 +1011,9 @@ func (p atlasParser) remoteSchemaDataSource(block *hclsyntax.Block) (cty.Value, 
 		return cty.NilVal, err
 	}
 	return cty.ObjectVal(map[string]cty.Value{
-		// reference.OCI already carries the oci:// scheme, which is what every
+		// reference.Location already carries the oci:// scheme, which is what every
 		// Ptah artifact API expects.
-		"url": cty.StringVal(RemoteSchemaMarkerScheme + "://" + reference.OCI),
+		"url": cty.StringVal(RemoteSchemaMarkerScheme + "://" + reference.Location),
 	}), nil
 }
 

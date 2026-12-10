@@ -1,5 +1,5 @@
 // Package remotemigrationdir opens a migration directory that lives in an OCI
-// registry, named by the vendor `atlas://` spelling.
+// registry or in object storage, named by the vendor `atlas://` spelling.
 //
 // It exists so that the two places which accept such a reference -- an
 // `atlas.hcl` migration.dir and the `--dir` flag -- share one pull path. Two
@@ -38,9 +38,13 @@ func Names(raw string) bool {
 // The outcome is kept, error included: a verb that reads the directory twice
 // must not fetch twice, and must not succeed the second time after failing the
 // first.
-func Open(ctx context.Context, reference string) fs.FS {
+//
+// storage is what the selected env's `migration.repo` block declares; see
+// [atlasregistry.ResolveIn] for how it and PTAH_ATLAS_REGISTRY decide where
+// an `atlas://` reference is read from.
+func Open(ctx context.Context, reference string, storage atlasregistry.Storage) fs.FS {
 	return &lazyFS{
-		fetch: func() (fs.FS, error) { return pull(ctx, strings.TrimSpace(reference)) },
+		fetch: func() (fs.FS, error) { return pull(ctx, strings.TrimSpace(reference), storage) },
 	}
 }
 
@@ -52,20 +56,22 @@ func Open(ctx context.Context, reference string) fs.FS {
 // through anyway would either refuse it -- Resolve accepts only the vendor
 // scheme -- or, if it did not, prefix a namespace onto a registry the author
 // already named (stokaro/ptah#1215).
-func pull(ctx context.Context, reference string) (fs.FS, error) {
+func pull(ctx context.Context, reference string, storage atlasregistry.Storage) (fs.FS, error) {
 	location := strings.TrimSpace(reference)
+	var backups []string
 	if !atlasregistry.IsOCIReference(location) {
-		resolved, err := atlasregistry.Resolve(reference)
+		resolved, err := atlasregistry.ResolveIn(reference, storage)
 		if err != nil {
 			return nil, err
 		}
-		location = resolved.OCI
+		location = resolved.Location
+		backups = resolved.Backups
 	}
 	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
 	if err != nil {
 		return nil, fmt.Errorf("reading the registry transport setting: %w", err)
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP})
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP, Backups: backups})
 	if err != nil {
 		return nil, fmt.Errorf("opening the registry client: %w", err)
 	}
