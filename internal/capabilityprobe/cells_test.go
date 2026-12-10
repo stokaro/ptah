@@ -676,16 +676,8 @@ func TestCells_CertificationMatchesWhatContinuousIntegrationRuns(t *testing.T) {
 func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 	c := qt.New(t)
 
-	var bestEffort, endOfLife []string
-	for _, cell := range capabilityprobe.Cells {
-		if cell.Support != capability.BestEffort {
-			continue
-		}
-		bestEffort = append(bestEffort, capabilityprobe.CellID(cell))
-		if eolcheck.EndOfLife(cell) {
-			endOfLife = append(endOfLife, capabilityprobe.CellID(cell))
-		}
-	}
+	bestEffort := cellIDs(func(cell capabilityprobe.Cell) bool { return cell.Support == capability.BestEffort })
+	endOfLife := cellIDs(eolcheck.EndOfLife)
 
 	// ClickHouse 26.3 and 25.8 left this list in stokaro/ptah#916: the matrix
 	// gained a ClickHouse launch recipe, so both lines have a probe job now and
@@ -712,15 +704,21 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 func TestCells_EndOfLifeLinesAreDerived(t *testing.T) {
 	c := qt.New(t)
 
-	var endOfLife []string
-	for _, cell := range capabilityprobe.Cells {
-		if eolcheck.EndOfLife(cell) {
-			endOfLife = append(endOfLife, capabilityprobe.CellID(cell))
-		}
-	}
+	endOfLife := cellIDs(eolcheck.EndOfLife)
 
 	c.Assert(len(endOfLife) > 0, qt.IsTrue, qt.Commentf("no Unprobed reason reads as an end of life, so the derivation above is vacuous"))
 	c.Assert(endOfLife, qt.Not(qt.Contains), "oracle-21")
+}
+
+// cellIDs returns the ids of the declared cells keep accepts, in declaration
+// order.
+func cellIDs(keep func(capabilityprobe.Cell) bool) []string {
+	kept := slices.DeleteFunc(slices.Clone(capabilityprobe.Cells), func(cell capabilityprobe.Cell) bool { return !keep(cell) })
+	ids := make([]string, 0, len(kept))
+	for _, cell := range kept {
+		ids = append(ids, capabilityprobe.CellID(cell))
+	}
+	return ids
 }
 
 // TestCells_DeclareNoKnownIncompatibleLine records a fact rather than a rule.
