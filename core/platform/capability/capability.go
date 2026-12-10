@@ -1873,6 +1873,24 @@ const (
 	// needs (`data source pq doesn't exist`) until EnableExternalDataSources
 	// is on too, and then runs the query.
 	StreamingQueries Capability = "streaming_queries"
+
+	// WorkloadEntities marks a target on which Ptah declares, reads and plans
+	// ClickHouse's workload entities: resources (`CREATE RESOURCE`), which
+	// name the disks a workload schedules reads and writes on, and workloads
+	// (`CREATE WORKLOAD`), the hierarchy queries run in and its scheduling
+	// settings. Both belong to the whole server rather than to a database,
+	// and the read takes them from system.resources and system.workloads.
+	//
+	// Measured: 24.10.4.191 refuses CREATE WORKLOAD as a syntax error and has
+	// neither catalog; 24.11.5, 25.8.33 and 26.11.9 create, read back and
+	// drop both entities. Without the key, the ClickHouse comparison refuses
+	// a declared entity by name before any statement runs, because a plan
+	// that leaves it out would report a synced server that ignores the
+	// declaration.
+	//
+	// Only the ClickHouse comparison reads it. YDB's resource pools and SQL
+	// Server's workload groups are other objects; see [ResourcePools].
+	WorkloadEntities Capability = "workload_entities"
 	// AsyncReplication marks a target on which Ptah declares, reads and plans
 	// an asynchronous replication: YDB's `CREATE ASYNC REPLICATION <name> FOR
 	// <source> AS <replica> WITH (CONNECTION_STRING = ...)`, which copies
@@ -2613,6 +2631,9 @@ var registry = map[Capability]spec{
 	StreamingQueries: {
 		doc: "Ptah declares, reads and plans a streaming query (YDB's CREATE STREAMING QUERY)",
 	},
+	WorkloadEntities: {
+		doc: "Ptah declares, reads and plans resources and workloads (ClickHouse's CREATE RESOURCE and CREATE WORKLOAD, 24.11 and later)",
+	},
 	AsyncReplication: {
 		doc: "Ptah declares, reads and plans an async replication of another database's tables (YDB's CREATE ASYNC REPLICATION)",
 	},
@@ -3057,9 +3078,11 @@ func buildMySQL84() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -3409,9 +3432,11 @@ func buildMariaDB1011() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -3665,9 +3690,11 @@ func buildPostgres16() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -4068,9 +4095,12 @@ func buildClickHouse24() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads arrive in 24.11; [ClickHouse2411] turns
+		// the key on.
+		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -4107,8 +4137,8 @@ func buildClickHouse24() Capabilities {
 
 // ClickHouse2411 is the preset for ClickHouse 24.11 through 25.9.
 //
-// It differs from [ClickHouse24] in two keys, measured on the two lines the
-// matrix declares furthest apart. `CHECK GRANT SHOW DATABASES, SHOW TABLES ON
+// It differs from [ClickHouse24] in the keys below. Two were measured on the
+// two lines the matrix declares furthest apart. `CHECK GRANT SHOW DATABASES, SHOW TABLES ON
 // *.*` answers 1 on 26.7.3.19 and is `Syntax error` on 24.10.4.191, and that key
 // is the reason this dialect has a version ladder at all (stokaro/ptah#916 item
 // 1). MODIFY COLUMN from Nullable(Int32) to Int32 is accepted on 24.10 and
@@ -4116,7 +4146,9 @@ func buildClickHouse24() Capabilities {
 // Nullable(Int32) to non-nullable type Int32. Please specify DEFAULT expression
 // in ALTER MODIFY COLUMN statement`. The release in between that changed it is
 // unmeasured, so the lines from 24.11 are false on the conservative side.
-// [StoredNullSafeComparison] stays off, as on 24.10: 24.11.5, 25.3.14,
+// [WorkloadEntities] turns on: 24.11 is the release that adds CREATE RESOURCE,
+// CREATE WORKLOAD and their catalogs, and 24.10.4.191 refuses CREATE WORKLOAD
+// as a syntax error. [StoredNullSafeComparison] stays off, as on 24.10: 24.11.5, 25.3.14,
 // 25.8.33 and 25.9.7 accept a table that stores the comparison and refuse
 // every row, and [ClickHouse2510] is the step where it works. Every other
 // registered key answers identically on 24.10 and 26.7.
@@ -4128,6 +4160,7 @@ var presetClickHouse2411 = sync.OnceValue(buildClickHouse2411)
 func buildClickHouse2411() Capabilities {
 	return ClickHouse24().
 		With(CheckGrantStatement, true).
+		With(WorkloadEntities, true).
 		With(AlterColumnSetNotNull, false).
 		// Measured on 25.8.33.6, 26.3.39.7, 26.7.20.28, 26.8.16.41 and
 		// 26.9.8.3: a correlated EXISTS and `ON a.n < b.n` both run. The
@@ -4363,9 +4396,11 @@ func buildSQLite3() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -4708,9 +4743,11 @@ func buildSQLServer2022() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,
@@ -5366,9 +5403,11 @@ func buildOracle23() Capabilities {
 		TopicConsumerAvailabilityPeriod: false,
 		// Resource pools, backup collections and streaming queries are
 		// YDB's, so the three keys are false here.
-		ResourcePools:        false,
-		BackupCollections:    false,
-		StreamingQueries:     false,
+		ResourcePools:     false,
+		BackupCollections: false,
+		StreamingQueries:  false,
+		// Resources and workloads, the workload entities, are ClickHouse's.
+		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		DocumentTypeDefaults: false,

@@ -1718,8 +1718,9 @@ collections is refused so callers cannot lose concrete payload types.
 `dialect/clickhouse/chschema` owns the ClickHouse table-settings model and its
 versioned codecs. A desired setting distinguishes an unmanaged omission, a
 request for the target default, and an explicit value. An explicit empty value
-remains distinct from a default request. An observation requires every property,
-including empty optional values. Sorting and primary keys stay separate even
+remains distinct from a default request. An observation requires every clause,
+including empty optional values, and may carry `ReplicaDefaults`, a server fact
+with no declared counterpart. Sorting and primary keys stay separate even
 when their expressions agree. Codecs preserve expression text and order.
 
 Register `chschema.Codecs()` with the selected provider to encode table facets.
@@ -1753,7 +1754,11 @@ Existing-table comparison needs complete captured typed settings. The bundled
 reader supplies them with subject-level coverage. Keys compare without their
 outer grouping, and table settings compare as a set of `name = value` entries
 in which `index_granularity` that only the current table names is no
-difference.
+difference. A Replicated MergeTree engine declared without its Keeper path and
+replica name equals the table's engine when the table names the path and
+replica of `ObservedTable.ReplicaDefaults`, the server's defaults the bundled
+reader records for a replicated table. Without them engines compare as
+written.
 
 `chplan.Service` plans changes to the sorting key, sampling key, TTL rules and
 settings of a MergeTree table in place and assesses storage dependencies before
@@ -4381,8 +4386,12 @@ snapshot is refused rather than replaced by fallback name rules.
 `schemadiff.CompareReportingUndecidedAdditions` returns established changes,
 `schemadiff.Diagnostics`, and an error. The diagnostics retain common-object
 coverage limits and feature limits with structured subject identities and
-reasons. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions` provides
-the same report while resolving the connected catalog's identifier semantics.
+reasons. `schemadiff.CompareReportingUndecidedAdditionsFor` provides the same
+report for a target whose capabilities the caller states without a connection,
+such as a named server version or the server a dev database answers with; an
+empty set takes the dialect's default preset. `schemadiff.CompareWithDatabaseReportingUndecidedAdditions`
+provides the same report while resolving the connected catalog's identifier
+semantics.
 Callers presenting partial results must also report those limits. Non-reporting
 entry points refuse an incomplete comparison with `ErrIncompleteComparison`
 and return no diff; `errors.As` exposes the diagnostics through

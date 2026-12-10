@@ -60,7 +60,7 @@ func TestSkippingIndexReaderPreservesTypeParameters(t *testing.T) {
 	for _, indexType := range []string{"set(100)", "bloom_filter(0.01)", "tokenbf_v1(256, 2, 0)"} {
 		t.Run(indexType, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, parameterizedIndexQuery(indexType, 64))
+			db := dbtest.OpenOneConnection(t, parameterizedIndexQuery(indexType, 64))
 			reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 			schema, err := reader.ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
@@ -79,7 +79,7 @@ func TestSkippingIndexReaderPreservesTypeParameters(t *testing.T) {
 // expression left in the common columns and complete coverage for the kind.
 func TestSkippingIndexReaderAttachesOwnedSettings(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, parameterizedIndexQuery("minmax", math.MaxUint64))
+	db := dbtest.OpenOneConnection(t, parameterizedIndexQuery("minmax", math.MaxUint64))
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Indexes, qt.HasLen, 1)
@@ -108,7 +108,7 @@ func TestSkippingIndexReaderAttachesOwnedSettings(t *testing.T) {
 // server's missing catalog table from reading as "no index has settings".
 func TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, settingsReaderQuery("MergeTree ORDER BY id"))
+	db := dbtest.OpenOneConnection(t, settingsReaderQuery("MergeTree ORDER BY id"))
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Indexes, qt.HasLen, 0)
@@ -127,7 +127,7 @@ func TestSkippingIndexReaderRefusesAnIncompleteRow(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, parameterizedIndexQuery(test.indexType, test.granularity))
+			db := dbtest.OpenOneConnection(t, parameterizedIndexQuery(test.indexType, test.granularity))
 			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(schema, qt.IsNil)
@@ -141,7 +141,7 @@ func TestSkippingIndexReaderRefusesAnIncompleteRow(t *testing.T) {
 // read from it could neither rebuild an index nor compare its settings.
 func TestSkippingIndexReaderWithoutTheFullTypeColumn_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, withoutFullTypeQuery)
+	db := dbtest.OpenOneConnection(t, withoutFullTypeQuery)
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.ErrorIs, errNoFullType)
 	c.Assert(err, qt.ErrorMatches, `(?s).*type_full column, which every release line Ptah tests \(24\.10 through 26\.9\) has.*`)

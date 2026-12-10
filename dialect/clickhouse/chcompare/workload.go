@@ -8,8 +8,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 )
@@ -35,10 +37,12 @@ import (
 // object for it, and a declaration of an entity whose state the read did not
 // establish is undecided rather than planned.
 //
-// A server that cannot hold workload entities at all, which the read records
-// as the whole kind being unrepresentable, refuses every declared entity by
-// name with [ptaherr.ErrUnsupportedFeature]: planning nothing would report a
-// synced server that ignores the declaration.
+// A target without [capability.WorkloadEntities], such as a ClickHouse server
+// before 24.11, refuses every declared entity by name with a
+// [schemavalidation.RefusalError] that matches [ptaherr.ErrUnsupportedFeature]:
+// planning nothing would report a synced server that ignores the declaration.
+// The zero capability set holds no key, so a request that names no
+// capabilities refuses a declared entity too.
 type WorkloadEntityService struct{}
 
 type workloadEntityState struct {
@@ -83,18 +87,22 @@ func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemae
 }
 
 // compareWorkloadEntity compares one name. It refuses a declared entity on a
-// server that cannot hold one.
+// target without [capability.WorkloadEntities].
 func compareWorkloadEntity(request schemaext.ObjectComparisonRequest, state workloadEntityState, result *schemaext.ObjectComparisonResult) error {
+	if state.desired != nil && !request.Capabilities.Has(capability.WorkloadEntities) {
+		return schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
+			Code: schemavalidation.UnsupportedFeature, Kind: string(chschema.WorkloadEntityKind),
+			Object: state.desiredRef.Name.Source, Feature: string(capability.WorkloadEntities),
+			Message: fmt.Sprintf("ClickHouse %s %q cannot be declared on this server: workload entities need ClickHouse 24.11 "+
+				"or later, and the capabilities this run plans with lack %s", state.desired.Noun(), state.desiredRef.Name.Source,
+				capability.WorkloadEntities),
+		}}}.Err(platform.ClickHouse)
+	}
 	switch {
 	case state.desired == nil:
 		result.Unmanaged = append(result.Unmanaged, unmanagedWorkloadEntity(state.currentRef, state.current))
 	case state.current == nil:
 		knowledge := request.Current.Coverage.Lookup(chschema.WorkloadEntityKind, state.desiredRef)
-		_, subjectLevel := request.Current.Coverage.SubjectKnowledge(chschema.WorkloadEntityKind, state.desiredRef)
-		if knowledge.State == schemaext.Unrepresentable && !subjectLevel {
-			return fmt.Errorf("%w: ClickHouse %s %q cannot be declared on this server: %s",
-				ptaherr.ErrUnsupportedFeature, state.desired.Noun(), state.desiredRef.Name.Source, knowledge.Reason)
-		}
 		if unknownKnowledge(knowledge) {
 			undecidedWorkloadEntity(result, state.desiredRef, "the server's workload entity of this name, or its absence, was not established: "+knowledge.Reason)
 			return nil

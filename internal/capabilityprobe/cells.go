@@ -462,12 +462,12 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "mariadb:10.11",
 	},
 
-	// ClickHouse has a ladder of three steps: CHECK GRANT arrived in 24.11,
-	// 25.10 is the first release that evaluates the null-safe comparison in a
-	// table's stored expressions, and 26.11 the first that keeps a quoted not
-	// quoted in a stored definition. 24.10 receives ClickHouse24, 25.8
-	// ClickHouse2411, every line from 26.3 to 26.10 ClickHouse2510, and 26.11
-	// ClickHouse2611.
+	// ClickHouse has a ladder of three steps: CHECK GRANT and the workload
+	// entities arrived in 24.11, 25.10 is the first release that evaluates the
+	// null-safe comparison in a table's stored expressions, and 26.11 the
+	// first that keeps a quoted not quoted in a stored definition. 24.10
+	// receives ClickHouse24, 25.8 ClickHouse2411, every line from 26.3 to
+	// 26.10 ClickHouse2510, and 26.11 ClickHouse2611.
 	//
 	// The vendor states a duration rather than a date (docs: three latest
 	// stable releases are supported; LTS releases are supported for a year
@@ -489,8 +489,8 @@ var Cells = []Cell{
 		Preset: capability.ClickHouse2611, PresetName: "ClickHouse2611",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.11",
 		Note: "certified because .github/workflows/go-integration-tests.yml starts this server, which " +
-			"is what the level asserts. Measured on 26.11.9.22 against ClickHouse2611: 163 rows, 106 " +
-			"agreements, 0 disagreements, and this cell's floor of 106 met. ClickHouse2611 differs from " +
+			"is what the level asserts. Measured on 26.11.9.22 against ClickHouse2611: 166 rows, 107 " +
+			"agreements, 0 disagreements, and this cell's floor of 107 met. ClickHouse2611 differs from " +
 			"ClickHouse2510 in stored_quoted_not alone: 26.11.9 keeps `not` quoted in a sorting key it reads " +
 			"back, where 26.10.23 stores the bare word and fails SHOW CREATE TABLE. capabilityline names " +
 			"26.11 as the newest measured line on the strength of those measurements",

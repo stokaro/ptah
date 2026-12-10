@@ -9,7 +9,6 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/exprkey"
@@ -19,11 +18,12 @@ import (
 // clauseTrigger is one side's view of a trigger, reduced to the clauses these
 // tests vary.
 type clauseTrigger struct {
-	event    string
-	forEach  string
-	when     string
-	oldTable string
-	newTable string
+	event      string
+	forEach    string
+	when       string
+	whenUnread bool
+	oldTable   string
+	newTable   string
 }
 
 func (s clauseTrigger) declared() schemamodel.Trigger {
@@ -36,7 +36,7 @@ func (s clauseTrigger) declared() schemamodel.Trigger {
 func (s clauseTrigger) read() catalog.Trigger {
 	return catalog.Trigger{
 		Name: "trg", Table: "a", Timing: "AFTER", Event: s.event, ForEach: s.forEach,
-		When: s.when, OldTable: s.oldTable, NewTable: s.newTable, ExecuteFunction: "f",
+		When: s.when, WhenUnread: s.whenUnread, OldTable: s.oldTable, NewTable: s.newTable, ExecuteFunction: "f",
 	}
 }
 
@@ -181,7 +181,7 @@ func TestTriggersWithSemanticsAndConditions_UsesTheServerSpelling(t *testing.T) 
 			database := &catalog.Database{Triggers: []catalog.Trigger{read.read()}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.TriggersWithSemanticsAndConditions(desired, database, diff, platform.Postgres, semantics, test.conditions, capability.Postgres18())
+			compare.TriggersWithSemanticsAndConditions(desired, database, diff, platform.Postgres, semantics, test.conditions)
 
 			c.Assert(diff.TriggersModified, qt.HasLen, test.wantCount)
 		})
@@ -189,32 +189,33 @@ func TestTriggersWithSemanticsAndConditions_UsesTheServerSpelling(t *testing.T) 
 }
 
 // TestTriggersWithSemanticsAndConditions_ComparesOnlyAConditionTheReadReports
-// holds a declared condition against a read that could not report one. On a
-// target without pg_get_triggerdef the read has every trigger without its
-// condition, so comparing it would replace the trigger on every plan; on a
-// target with the function, a condition the server lacks is a change
-// (stokaro/ptah#3707).
+// holds a declared condition against a current trigger that states none. A
+// read that could not report the condition says so, as a CockroachDB release
+// without pg_get_triggerdef does, and comparing it would replace the trigger
+// on every plan (stokaro/ptah#3707). A current side that states no condition,
+// as a document or a read of a server with the function does, holds a trigger
+// without one, so the declared condition is a change on every release line
+// (stokaro/ptah#7341).
 func TestTriggersWithSemanticsAndConditions_ComparesOnlyAConditionTheReadReports(t *testing.T) {
 	declared := clauseTrigger{event: "UPDATE", forEach: "ROW", when: "(NEW).a > 0"}
-	read := clauseTrigger{event: "UPDATE", forEach: "ROW"}
 	tests := []struct {
 		name      string
-		caps      capability.Capabilities
+		current   clauseTrigger
 		wantCount int
 	}{
-		{name: "CockroachDB 25.4 reads no condition", caps: capability.CockroachDB25(), wantCount: 0},
-		{name: "CockroachDB 26.3 reads one", caps: capability.CockroachDB263(), wantCount: 1},
-		{name: "PostgreSQL 18 reads one", caps: capability.Postgres18(), wantCount: 1},
+		{name: "a read that could not report the condition", current: clauseTrigger{event: "UPDATE", forEach: "ROW", whenUnread: true}, wantCount: 0},
+		{name: "a current side that states no condition", current: clauseTrigger{event: "UPDATE", forEach: "ROW"}, wantCount: 1},
+		{name: "a current side that states another condition", current: clauseTrigger{event: "UPDATE", forEach: "ROW", when: "(NEW).a > 1"}, wantCount: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{declared.declared()}}
-			database := &catalog.Database{Triggers: []catalog.Trigger{read.read()}}
+			database := &catalog.Database{Triggers: []catalog.Trigger{test.current.read()}}
 			diff := &difftypes.SchemaDiff{}
 
 			compare.TriggersWithSemanticsAndConditions(
-				desired, database, diff, platform.CockroachDB, identifier.ForDialect(platform.CockroachDB), nil, test.caps,
+				desired, database, diff, platform.CockroachDB, identifier.ForDialect(platform.CockroachDB), nil,
 			)
 
 			c.Assert(diff.TriggersModified, qt.HasLen, test.wantCount)

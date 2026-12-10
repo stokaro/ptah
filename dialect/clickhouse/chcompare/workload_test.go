@@ -2,14 +2,17 @@ package chcompare_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chcompare"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -54,7 +57,7 @@ func currentEntities(c *qt.C, entities map[string]chschema.WorkloadEntity, unrea
 func compareWorkloads(c *qt.C, desired schemaext.Objects, current schemaext.ObjectState) schemaext.ObjectComparisonResult {
 	c.Helper()
 	result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
-		Target: platform.ClickHouse, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+		Target: platform.ClickHouse, Capabilities: capability.ClickHouse2411(), Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
 		Desired: schemaext.ObjectState{Objects: desired}, Current: current,
 	})
 	c.Assert(err, qt.IsNil)
@@ -225,25 +228,34 @@ func TestWorkloadEntityService_FailurePath(t *testing.T) {
 		c.Assert(result.Undecided, qt.HasLen, 1)
 		c.Assert(result.Undecided[0].Reason, qt.Equals, "the server's workload entity of this name, or its absence, was not established: a CPU resource")
 	})
-	t.Run("server without workload entities", func(t *testing.T) {
-		c := qt.New(t)
-		coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed,
-			schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "ClickHouse 24.10.4.191 has no workload entities; they arrive in 24.11"}, nil)
-		c.Assert(err, qt.IsNil)
-		objects, err := schemaext.NewObjects()
-		c.Assert(err, qt.IsNil)
+	for _, test := range []struct {
+		name string
+		caps capability.Capabilities
+	}{
+		{name: "server without workload entities", caps: capability.ClickHouse24()},
+		{name: "no capabilities named", caps: capability.Capabilities{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-		result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
-			Target: platform.ClickHouse, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
-			Desired: schemaext.ObjectState{Objects: desiredEntities(c, map[string]chschema.WorkloadEntity{"team": workload("")})},
-			Current: schemaext.ObjectState{Objects: objects, Coverage: coverage},
+			result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+				Target: platform.ClickHouse, Capabilities: test.caps, Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+				Desired: schemaext.ObjectState{Objects: desiredEntities(c, map[string]chschema.WorkloadEntity{
+					"io": diskResource("default"), "team": workload(""),
+				})},
+				Current: currentEntities(c, nil),
+			})
+
+			// A completed refusal, not a failed comparison: callers that tell
+			// the two apart, such as the schema census, read it as a refusal.
+			var refusal *schemavalidation.RefusalError
+			c.Assert(err, qt.ErrorAs, &refusal)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `ClickHouse RESOURCE "io" cannot be declared on this server: `+
+				`workload entities need ClickHouse 24\.11 or later, and the capabilities this run plans with lack workload_entities`)
+			c.Assert(result.Complete, qt.IsFalse)
 		})
-
-		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-		c.Assert(err, qt.ErrorMatches, `unsupported feature: ClickHouse WORKLOAD "team" cannot be declared on this server: `+
-			`ClickHouse 24\.10\.4\.191 has no workload entities; they arrive in 24\.11`)
-		c.Assert(result.Complete, qt.IsFalse)
-	})
+	}
 	t.Run("wrong target", func(t *testing.T) {
 		c := qt.New(t)
 		result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
@@ -252,4 +264,70 @@ func TestWorkloadEntityService_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `.*ClickHouse workload entity comparison on "mysql"`)
 		c.Assert(result.Complete, qt.IsFalse)
 	})
+}
+
+// TestWorkloadEntityService_PlansWhereTheTargetHoldsThem is the control for
+// the refusal above: the same declaration against the same read, a server
+// whose entities were read completely and hold none, is planned once the
+// target carries capability.WorkloadEntities.
+func TestWorkloadEntityService_PlansWhereTheTargetHoldsThem(t *testing.T) {
+	c := qt.New(t)
+	desired := desiredEntities(c, map[string]chschema.WorkloadEntity{"io": diskResource("default"), "team": workload("")})
+
+	result := compareWorkloads(c, desired, currentEntities(c, nil))
+
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(summarize(result.Changes), qt.DeepEquals, []changeSummary{
+		{Name: "io", Before: "none", After: "RESOURCE"},
+		{Name: "team", Before: "none", After: "WORKLOAD"},
+	})
+}
+
+// TestWorkloadEntityService_RefusesWithoutTheCapabilityWhenNothingDiffers
+// shows that the refusal is about the target rather than a planned
+// statement: an entity declared on both sides of a comparison for a target
+// without capability.WorkloadEntities is refused as well.
+func TestWorkloadEntityService_RefusesWithoutTheCapabilityWhenNothingDiffers(t *testing.T) {
+	c := qt.New(t)
+
+	result, err := chcompare.WorkloadEntityService{}.CompareObjects(context.Background(), schemaext.ObjectComparisonRequest{
+		Target: platform.ClickHouse, Capabilities: capability.ClickHouse24(), Kinds: []schemaext.Kind{chschema.WorkloadEntityKind},
+		Desired: schemaext.ObjectState{Objects: desiredEntities(c, map[string]chschema.WorkloadEntity{"team": workload("")})},
+		Current: currentEntities(c, map[string]chschema.WorkloadEntity{"team": workload("")}),
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `ClickHouse WORKLOAD "team" cannot be declared on this server: .*`)
+	c.Assert(result.Complete, qt.IsFalse)
+}
+
+// TestWorkloadEntityService_LeavesADeclaredEntityUndecidedWhereNothingWasRead
+// compares a declaration with a server whose entities were not inspected,
+// as for an account that system.tables lists neither catalog to. The target
+// can hold entities, so nothing is refused, and the read established nothing
+// about either name, so nothing is planned: each declared entity is
+// undecided.
+func TestWorkloadEntityService_LeavesADeclaredEntityUndecidedWhereNothingWasRead(t *testing.T) {
+	c := qt.New(t)
+	coverage, err := chschema.WorkloadEntityCoverage(schemaext.Observed,
+		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account sees 0 of the catalogs"}, nil)
+	c.Assert(err, qt.IsNil)
+	desired := desiredEntities(c, map[string]chschema.WorkloadEntity{"io": diskResource("default"), "team": workload("")})
+
+	result := compareWorkloads(c, desired, schemaext.ObjectState{Coverage: coverage})
+
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(undecidedNames(result.Undecided), qt.DeepEquals, []string{"io", "team"})
+	c.Assert(result.Undecided[0].Reason, qt.Equals,
+		"the server's workload entity of this name, or its absence, was not established: the account sees 0 of the catalogs")
+}
+
+// undecidedNames is the name of each undecided subject, sorted.
+func undecidedNames(undecided []schemaext.UndecidedChange) []string {
+	names := make([]string, len(undecided))
+	for i, record := range undecided {
+		names[i] = record.Subject.Name.Source
+	}
+	slices.Sort(names)
+	return names
 }

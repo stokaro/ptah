@@ -410,6 +410,31 @@ prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, 
 refused by name: Ptah models no declared projection, so leave it out of the file.
 A plan leaves the projections a table holds as they are.
 
+A `Replicated*MergeTree` engine written without its Keeper path and replica
+name, such as `ENGINE = ReplicatedMergeTree` or
+`ENGINE = ReplicatedReplacingMergeTree(ver)`, takes the server's
+`default_replica_path` and `default_replica_name`. The server stores the table
+with the two filled in. Under the stock defaults it reports
+`ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')` for the
+first. Ptah reads both settings from `system.server_settings` and compares the
+bare engine with the engine the server would create from it, so a second apply
+of the same file plans nothing.
+
+On 24.10 and 26.11 that read needs `SELECT ON system.server_settings`. Both
+answer an account without it with code 497 (`ACCESS_DENIED`), and reading a
+database that holds a replicated table then fails, `ptah schema inspect`
+included.
+
+The server fills in `{database}` and `{table}` when it creates the table, and
+so does the comparison; other macros, such as `{uuid}`, compare as written. An
+engine that names a path or a replica compares as written: a path that differs
+from the table's is a change, and so is a bare engine on a table whose path or
+replica is not the server's default. A table renamed on a server whose defaults
+name `{database}` or `{table}` keeps the path of its old name, so a bare
+declaration of the new name is a change that the planner refuses for a
+replicated table. `ptah schema inspect` writes the engine as the server reports
+it, and that form compares equal as well.
+
 ### The NULL-safe comparison in a stored expression
 
 ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
@@ -2309,18 +2334,31 @@ too, so the output holds a reference it does not declare.
 
 ### Release lines, privileges and scope
 
-Workload entities arrive in ClickHouse 24.11. On 24.10 Ptah refuses a declared
-entity by name and applies nothing, because the server cannot hold it. The
-resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
+Workload entities arrive in ClickHouse 24.11, which the capability
+`workload_entities` records. A target without it, such as a 24.10 server,
+refuses a declared entity by name and applies nothing, because the server
+cannot hold it. A read of 24.10 records that the server holds no entity, so
+`ptah schema inspect` and the replay of the target on a dev database work there.
+
+`schema diff` of two files plans for the dev database's server, because that is
+the only server the run connects to. With a 24.10 dev server it refuses a
+declared entity, and with a dev server on 24.11 or later it reports the entity
+as not compared, because a file does not describe the target's entities. The
+native `ptah schema diff` takes `--server-version` to plan for another release:
+a version on 24.11 or later leaves the entity not compared, and an earlier one
+refuses it. `ptah-compat schema diff` has no such flag and always plans for the
+dev server. The resource forms differ by line: 24.11 has disk resources only, 25.8 adds CPU and query slot resources,
 and 26.11 adds memory resources. Lines before 26.x refuse a second root
 workload.
 
 The plan runs `CREATE WORKLOAD` and `CREATE RESOURCE`, and a migration may run
 `DROP WORKLOAD` and `DROP RESOURCE`, each a global privilege of its own outside
 the `DROP` group.
-The read queries `system.resources` and `system.workloads`; an
-account refused them leaves the entities not inspected, and nothing is planned
-for them. A selector `*[type=workload_entity]` leaves every entity out of a run
+The read queries `system.resources` and `system.workloads`.
+`system.tables` lists them only to an account granted them, so an account that
+does not see both, or is refused them, leaves the entities not inspected, and
+nothing is planned for them. A schema that `ptah schema inspect` writes from
+such a read starts with `ptah:not-described workload_entity`. A selector `*[type=workload_entity]` leaves every entity out of a run
 and keeps the read away from both tables.
 
 Ptah manages the entities of the server it connects to. Definitions in the

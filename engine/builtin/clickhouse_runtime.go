@@ -68,6 +68,11 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	// the server holds.
 	provider.CoverageLimits = append(provider.CoverageLimits,
 		schemaext.LimitMapping{Header: coverage.Policy, Model: chschema.RowPolicyKind, Names: rowPolicyNames})
+	// A read whose account could not inspect the server's workload entities
+	// records the owner's own kind for them, which a document exported from
+	// it carries in its header. No ClickHouse document claims to describe
+	// workload entities, so the record limits no claim and maps onto no model.
+	provider.CoverageKinds = append(provider.CoverageKinds, chschema.WorkloadEntityNotDescribed)
 	provider.Comparisons = []engine.ObjectComparison{
 		{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
 			ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}},

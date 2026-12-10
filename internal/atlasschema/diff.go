@@ -145,13 +145,20 @@ type DiffOptions struct {
 	// spelled differently.
 	NoteOneSchemaReads bool
 	// ServerVersion pins the server the plan targets, as `--server-version`
-	// spells it. Empty plans against the dialect's newest preset, which is
-	// what this command did before the field existed.
+	// spells it. Empty plans for the server a connection or the dev database
+	// answers with, and for the dialect's default preset where none answers;
+	// see [diffCapabilities].
 	//
 	// The string is resolved here rather than by the caller because the
 	// dialect is not known until the sources are classified: `schema diff`
 	// takes its dialect from --dev-url or from a source URL, not from a flag.
 	ServerVersion string
+	// ServerVersionFlag is how the caller's surface spells [ServerVersion],
+	// such as `--server-version`, and empty on a surface that has no such
+	// flag. A comparison that holds no connection and names no version, and
+	// is refused for a capability its target lacks, names the flag as the
+	// way to plan for another server.
+	ServerVersionFlag string
 	// Vars supplies values for HCL schema-file `variable` blocks, as `--var`
 	// spells them; see [ptah.run/internal/schemafile.Options].
 	Vars []string
@@ -357,6 +364,7 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 				}
 				return diffServer{
 					capabilities: diffCapabilities(target, opts.ServerVersion, conn, document.Capabilities),
+					plannedFor:   offlinePlannedFor(opts.ServerVersion, conn, document.Capabilities),
 					facts: goschematodb.ServerFacts{
 						CharsetDefaultCollations: document.CharsetDefaultCollations, CharsetAliases: document.CharsetAliases,
 					},
@@ -473,10 +481,47 @@ func diffCapabilities(
 // diffServer is what a schema diff plans for: the capability set, the
 // character set facts a --from document is projected with, and how the dev
 // server compares the names of two documents, nil where it was not asked.
+// plannedFor names the server the set describes where the run names no
+// version and holds no connection, as [offlinePlannedFor] says it, and is
+// empty otherwise.
 type diffServer struct {
 	capabilities capability.Capabilities
+	plannedFor   string
 	facts        goschematodb.ServerFacts
 	identifiers  *identifier.Semantics
+}
+
+// offlinePlannedFor names the server a comparison that holds no connection
+// and names no version plans for, as the remedy of a capability refusal says
+// it: the server the dev database answered with where documentCaps holds its
+// answer, and the default release line of the dialect otherwise. A run that
+// names a version or holds a connection plans for that server, and the answer
+// is empty.
+func offlinePlannedFor(version string, conn *dbschema.DatabaseConnection, documentCaps capability.Capabilities) string {
+	switch {
+	case version != "" || conn != nil:
+		return ""
+	case documentCaps.Len() != 0:
+		return "the server the dev database answered with"
+	default:
+		return "the default release line of its dialect"
+	}
+}
+
+// offlineCapabilityRefusal adds to err, a comparison's failure, the way to
+// plan for another server, where err refuses a declaration for a capability
+// the target lacks and the run could have named that server: plannedFor names
+// the server it planned for (see [offlinePlannedFor]), and its surface has a
+// flag for a version. Every other error comes back as it is. The refusal
+// stays reachable through errors.Is and errors.As.
+func offlineCapabilityRefusal(err error, opts DiffOptions, plannedFor string) error {
+	capErr, refused := errors.AsType[*ptaherr.CapabilityError](err)
+	if !refused || plannedFor == "" || opts.ServerVersionFlag == "" ||
+		!slices.Contains(capability.All(), capability.Capability(capErr.Feature)) {
+		return err
+	}
+	return fmt.Errorf("%w; the run plans for %s, and %s names the version of another server to plan for",
+		err, plannedFor, opts.ServerVersionFlag)
 }
 
 // documentIdentifiers asks a dev server how it compares the names a
@@ -861,9 +906,12 @@ func diffResolvedStates(
 		compareOpts.IdentifierSemantics = offlineDiffSemantics(toState, server.identifiers)
 	}
 	compareOpts.ReplayedCurrent = replaysCurrent(conn, fromState)
-	compared, undecided, err := compareDiffSides(ctx, conn, to, fromSide.database, compareOpts, opts.Runtime)
+	// The comparison plans for the server validation and rendering plan for;
+	// see [diffCapabilities]. A comparison on conn reads the connection's
+	// capabilities instead.
+	compared, undecided, err := compareDiffSides(ctx, conn, to, fromSide.database, compareOpts, capabilities, opts.Runtime)
 	if err != nil {
-		return comparedDiff{}, err
+		return comparedDiff{}, offlineCapabilityRefusal(err, opts, server.plannedFor)
 	}
 	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, compared); err != nil {
 		return comparedDiff{}, err
@@ -1168,16 +1216,21 @@ func nameDiffChanges(changes []atlasreport.SchemaChange, plan planner.RenderedPl
 // text while a --to file holds the author's. Compared offline, a diff between a
 // migration directory and the schema file it was written from drops and
 // re-creates every one of them (stokaro/ptah#3651).
+//
+// caps are what an offline comparison plans for, and the zero set takes the
+// dialect's default preset. A comparison on conn plans for the connection's
+// server and ignores them.
 func compareDiffSides(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	desired *schemamodel.Database,
 	current *catalog.Database,
 	opts *config.CompareOptions,
+	caps capability.Capabilities,
 	runtime schemadiff.DatabaseRuntime,
 ) (*difftypes.SchemaDiff, schemadiff.Diagnostics, error) {
 	if conn == nil {
-		return schemadiff.CompareReportingUndecidedAdditions(ctx, desired, current, opts, runtime)
+		return schemadiff.CompareReportingUndecidedAdditionsFor(ctx, desired, current, opts, caps, runtime)
 	}
 	compared, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, opts, runtime)
 	if err != nil {

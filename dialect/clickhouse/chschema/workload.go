@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -21,6 +22,14 @@ import (
 // reverse does too. So one model holds both, and a name identifies one entity
 // whichever it is.
 const WorkloadEntityKind schemaext.Kind = "ptah.run/clickhouse/workload-entity"
+
+// WorkloadEntityNotDescribed is the not-described coverage kind of workload
+// entities: `ptah:not-described workload_entity` in a document's header. A
+// read records it when the account could not inspect the server's entities,
+// so a document exported from that read says it leaves them out. No document
+// claims to describe workload entities, so the record limits no claim. The
+// spelling is the selector type that names the kind.
+const WorkloadEntityNotDescribed coverage.Kind = "workload_entity"
 
 // DiskAccess is the operation a disk resource schedules.
 type DiskAccess string

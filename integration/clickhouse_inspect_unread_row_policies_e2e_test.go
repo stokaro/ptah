@@ -57,7 +57,13 @@ func withoutPolicyLimit(document string) string {
 // each document, by an account that sees the policy, finds nothing to drop.
 // The control removes that header line from the SQL document, and the same
 // check then reports the policy's drop as destructive drift.
+//
+// The account sees neither workload entity catalog either, so on the current
+// line, where the server holds workload entities, each document also records
+// them as not described. ClickHouse 24.10 holds none, so the read describes
+// them completely and neither document carries the record.
 func TestClickHouseInspectWithoutRowPolicyAccessE2E(t *testing.T) {
+	workloadRecords := map[string]int{"current": 1, "24.10": 0}
 	for _, server := range clickHouseServers(qt.New(t)) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -76,10 +82,12 @@ func TestClickHouseInspectWithoutRowPolicyAccessE2E(t *testing.T) {
 			c.Assert(hcl.Stdout, qt.Contains, "// ptah:not-described policy")
 			c.Assert(hcl.Stdout, qt.Contains, `codec = sql("ZSTD(3)")`)
 			c.Assert(hcl.Stdout, qt.Not(qt.Contains), "row_policy")
+			c.Assert(strings.Count(hcl.Stdout, "// ptah:not-described workload_entity"), qt.Equals, workloadRecords[server.name])
 			c.Assert(sql.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", sql.Stdout, sql.Stderr))
 			c.Assert(sql.Stdout, qt.Contains, "-- ptah:not-described policy")
 			c.Assert(sql.Stdout, qt.Contains, "CODEC(ZSTD(3))")
 			c.Assert(sql.Stdout, qt.Not(qt.Contains), "ROW POLICY")
+			c.Assert(strings.Count(sql.Stdout, "-- ptah:not-described workload_entity"), qt.Equals, workloadRecords[server.name])
 
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.hcl"), []byte(hcl.Stdout), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(sql.Stdout), 0o600), qt.IsNil)

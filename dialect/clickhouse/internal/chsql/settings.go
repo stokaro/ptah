@@ -132,9 +132,16 @@ func sameSettings(current, declared string) bool {
 // Predicted returns the storage a table has after a change to declared: the
 // declared clauses, and index_granularity from current when the declared
 // settings leave it out, since the server keeps the value it records at
-// creation. A prediction is planning input, never an observation.
+// creation. The server keeps the engine too, so where the declared engine is
+// current's by [SameEngine] the prediction names current's, and it carries
+// current's replica defaults, a fact of the same server. A prediction is
+// planning input, never an observation.
 func Predicted(current, declared *chschema.ObservedTable) *chschema.ObservedTable {
 	result := *declared
+	result.ReplicaDefaults = current.ReplicaDefaults
+	if SameEngine(current, declared.Engine) {
+		result.Engine = current.Engine
+	}
 	old, err := parseSettings(current.Settings)
 	if err != nil {
 		return &result
