@@ -288,7 +288,7 @@ func TestWriteMigrateStatusFormat_JSONShape(t *testing.T) {
 
 	err := atlasreport.WriteMigrateStatusFormat(&out, `{{ json . }}`, atlasreport.MigrateStatusOptions{
 		Driver: "sqlite",
-		URL:    "sqlite://user:secret@db.sqlite?password=hidden&token=private",
+		URL:    "sqlite://user:secret@db.sqlite?password=pw-H1dd3n&token=s3cr3t-T0ken",
 		Dir:    "file://migrations?format=atlas",
 		FS:     fsys,
 		Status: &migrator.MigrationStatus{
