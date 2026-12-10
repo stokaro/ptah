@@ -112,6 +112,12 @@ anything is read, and is never inspected or planned as PostgreSQL.
   is refused as it is on PostgreSQL: YugabyteDB 2026.1 also stores the moment
   the table is created. CockroachDB keeps the string, so it is accepted
   there.
+  An unnamed `CHECK`, `UNIQUE` or foreign key takes the name PostgreSQL gives
+  it, numbered and cut the same way, so a SQL file read for YugabyteDB names
+  it as the server does and pairs with the constraint the server named; see
+  [Unnamed constraints in a SQL file](../postgresql/#unnamed-constraints-in-a-sql-file).
+  A `NOT NULL` takes no name, as on PostgreSQL 17 and earlier. Measured on
+  2025.2.9.1 and 2026.1.2.
 
 CockroachDB and YugabyteDB open a transaction around a migration body, and a
 schema statement does not wait for it to end. See

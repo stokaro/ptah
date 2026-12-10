@@ -131,6 +131,13 @@ func yugabyteDB() descriptor.Dialect {
 		// PostgreSQL.
 		Names:       descriptor.Names{Unquoted: "ascii_case_insensitive", PublicKeyword: true, RegclassConstants: true},
 		IndexNaming: descriptor.IndexNaming{PrimaryKeySuffix: "pkey"},
+		// Measured on 2026.1.2.0 and 2025.2.9.1 beside PostgreSQL 18.6: an
+		// unnamed CHECK over one column or several, a primary key, a UNIQUE
+		// over one column or two and a foreign key over one column or two take
+		// PostgreSQL's names, t2_y_check1 and t2_y_key1 where the plain name is
+		// taken, and the same name over a long column. A NOT NULL takes no
+		// name, as on PostgreSQL before 18.
+		ConstraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 		// A second CREATE EXTENSION of one extension is refused, measured on
 		// 2026.1.2.0: `extension "pgcrypto" already exists`.
 		//
