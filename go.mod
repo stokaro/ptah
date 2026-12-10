@@ -53,7 +53,7 @@ require (
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
-	golang.org/x/tools v0.53.1-0.20261209232227-840f0b128bba
+	golang.org/x/tools v0.54.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 	oras.land/oras-go/v2 v2.7.1
