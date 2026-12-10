@@ -177,7 +177,9 @@ func TestMigrationLintReportAtlasExplicitZeroAllowsExplicitGitSelectorE2E(t *tes
 		},
 	}, projectconfig.Config{})
 
-	c.Assert(err, qt.ErrorMatches, `find git repository root: .*`)
+	// Git's own text follows the prefix, and it is two lines when the
+	// temporary directory sits on another mount than its parent.
+	c.Assert(err, qt.ErrorMatches, `(?s)find git repository root: .*`)
 }
 
 func writeLatestZeroAtlasDir(c *qt.C) string {
