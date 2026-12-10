@@ -19,6 +19,7 @@ searchAliases:
 overlaps:
   - /operate/oci-registry/
 disposition: keep
+sourceMode: oci-artifact-only
 ---
 
 A bucket holds the same OCI artifact a registry does: the same manifest, the
