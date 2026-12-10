@@ -39,7 +39,7 @@ func TestReaderReadSchema_ViewScope(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, scopedViewQuery(test.body, test.body))
+			db := dbtest.OpenOneConnection(t, scopedViewQuery(test.body, test.body))
 
 			state, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -92,7 +92,7 @@ func TestReaderReadSchema_AmbiguousViewScope(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, scopedViewQuery(test.plain, test.materialized))
+			db := dbtest.OpenOneConnection(t, scopedViewQuery(test.plain, test.materialized))
 
 			state, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -113,7 +113,7 @@ func TestReaderReadSchema_QuotedDatabaseScope(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, scopedViewQuery(test.body, test.body))
+			db := dbtest.OpenOneConnection(t, scopedViewQuery(test.body, test.body))
 
 			state, err := clickhouse.NewClickHouseReader(db.SQL, test.database).ReadSchemaContext(t.Context())
 

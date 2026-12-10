@@ -90,8 +90,15 @@ func decodeDesired(data json.RawMessage) (schemaext.Payload, error) {
 
 func decodeObserved(data json.RawMessage) (schemaext.Payload, error) {
 	names := tablePropertyNames()
-	if _, err := wireObject(data, "table", names, names); err != nil {
+	fields, err := wireObject(data, "table", append(slices.Clone(names), replicaDefaultsProperty), names)
+	if err != nil {
 		return nil, err
+	}
+	if defaults, found := fields[replicaDefaultsProperty]; found {
+		replica := []string{"path", "name"}
+		if _, err := wireObject(defaults, "replica defaults", replica, replica); err != nil {
+			return nil, err
+		}
 	}
 	v, err := schemaext.DecodeJSON[*ObservedTable](data)
 	if err != nil {
@@ -102,6 +109,11 @@ func decodeObserved(data json.RawMessage) (schemaext.Payload, error) {
 	}
 	return v, nil
 }
+
+// replicaDefaultsProperty is the observed property no declaration has: the
+// server fact [ObservedTable.ReplicaDefaults], present only where a read
+// recorded one.
+const replicaDefaultsProperty = "replica_defaults"
 
 func tablePropertyNames() []string {
 	var names []string

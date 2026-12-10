@@ -133,7 +133,7 @@ func TestReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 	tableRows[1][7] = "CREATE TABLE default.table_01 (`id` UInt64, `payload` Nullable(String) DEFAULT 0 COMMENT 'c\\\\d' CODEC(ZSTD(3)) TTL toDateTime(id) + toIntervalDay(1) STATISTICS(tdigest), " +
 		"PROJECTION p (SELECT * ORDER BY payload)) ENGINE = MergeTree ORDER BY id"
 
-	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	db := dbtest.OpenOneConnection(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		switch {
 		case strings.Contains(query, "FROM system.columns"):
 			return dbtest.QueryResult{
@@ -181,7 +181,7 @@ func TestReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 // and no codecs, which a rebuild would then drop.
 func TestReaderReadTablesRefusesACreateTableItCannotRead(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, catalogServer(
+	db := dbtest.OpenOneConnection(t, catalogServer(
 		[][]driver.Value{{"t", "id", "UInt64", "", "", uint64(1), "", uint8(1)}},
 		[][]driver.Value{{"t", "", "id", "id", "MergeTree", "", "", "CREATE TABLE default.t (`id` UInt64"}},
 	))
@@ -237,7 +237,7 @@ func TestReaderReadTablesCarriesTheSortingKey(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			db := dbtest.Open(t, keyedTableServer(test.sortingKey, test.primaryKey, test.keyColumns))
+			db := dbtest.OpenOneConnection(t, keyedTableServer(test.sortingKey, test.primaryKey, test.keyColumns))
 			reader := NewClickHouseReader(db.SQL, "default")
 
 			tables, _, err := reader.readTables(t.Context(), "default")

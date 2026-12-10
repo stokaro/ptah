@@ -2,6 +2,8 @@ package descriptor
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -67,6 +69,21 @@ type RevisionTable struct {
 	// take no engine clause: {engine} expands to nothing, and a configured
 	// engine is refused before any statement runs.
 	EngineClause string `json:"engine_clause,omitempty"`
+	// DatabaseEngineQuery reads, as one string, the engine of the database
+	// the schema apply log is created in, with that database's name bound
+	// as its one argument, or an empty string for the database an
+	// unqualified name resolves to. Empty means the engine's databases do not
+	// decide a table's engine. It is stated together with
+	// DatabaseEngineClauses or not at all.
+	DatabaseEngineQuery string `json:"database_engine_query,omitempty"`
+	// DatabaseEngineClauses is what {engine} expands to in the schema apply
+	// log in place of EngineClause, keyed by the database engine
+	// DatabaseEngineQuery reports, for a database whose engine refuses or
+	// splits a table of EngineClause, such as ClickHouse's Replicated. A
+	// database engine it does not list keeps EngineClause. The other tables
+	// take the engine the caller names, else EngineClause, in every
+	// database. Each clause is non-empty, and the map needs EngineClause.
+	DatabaseEngineClauses map[string]string `json:"database_engine_clauses,omitempty"`
 	// RequiredEngine is the one table engine a configured engine may name,
 	// compared without regard to case, such as "InnoDB". Empty means any.
 	RequiredEngine string `json:"required_engine,omitempty"`
@@ -204,6 +221,17 @@ type RevisionTable struct {
 	AtlasSchema string `json:"atlas_schema,omitempty"`
 }
 
+// DatabaseEngineClause is what {engine} expands to in the schema apply log in
+// a database of engine, as DatabaseEngineQuery reports it: the clause
+// DatabaseEngineClauses states for engine, compared exactly, else
+// EngineClause.
+func (t RevisionTable) DatabaseEngineClause(engine string) string {
+	if clause, found := t.DatabaseEngineClauses[engine]; found {
+		return clause
+	}
+	return t.EngineClause
+}
+
 // repeatableUpdatePlaceholders are the placeholders a RepeatableUpdate
 // template must carry: without one, the statement updates another table,
 // sets nothing the attempt wrote, or updates every row.
@@ -228,6 +256,28 @@ func (d Dialect) validateRevisionTable() error {
 	if (table.QuerySizeLimit == "") != (table.QuerySizeSetting == "") {
 		return fmt.Errorf("%w: dialect %q: a query size limit and the setting it reads are stated together",
 			ErrInvalidDescriptor, d.Name)
+	}
+	return d.validateDatabaseEngineClauses()
+}
+
+// validateDatabaseEngineClauses refuses database engine clauses that no query
+// selects, a query that selects none, and a clause that would leave a table
+// with no engine where every other table has one.
+func (d Dialect) validateDatabaseEngineClauses() error {
+	table := d.RevisionTable
+	if (table.DatabaseEngineQuery == "") != (len(table.DatabaseEngineClauses) == 0) {
+		return fmt.Errorf("%w: dialect %q: a database engine query and the clauses it selects are stated together",
+			ErrInvalidDescriptor, d.Name)
+	}
+	if len(table.DatabaseEngineClauses) > 0 && table.EngineClause == "" {
+		return fmt.Errorf("%w: dialect %q: database engine clauses need an engine clause for the other databases",
+			ErrInvalidDescriptor, d.Name)
+	}
+	for _, engine := range slices.Sorted(maps.Keys(table.DatabaseEngineClauses)) {
+		if strings.TrimSpace(table.DatabaseEngineClauses[engine]) == "" {
+			return fmt.Errorf("%w: dialect %q: the database engine %q has an empty engine clause",
+				ErrInvalidDescriptor, d.Name, engine)
+		}
 	}
 	return nil
 }

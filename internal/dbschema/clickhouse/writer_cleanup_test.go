@@ -684,7 +684,7 @@ func openClickHouseSQLMock(
 ) *dbtest.DB {
 	var queryIndex atomic.Int64
 	var execIndex atomic.Int64
-	return dbtest.OpenWithExec(
+	return dbtest.OpenOneConnectionWithExec(
 		t,
 		func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 			expected := queries[queryIndex.Add(1)-1]

@@ -25,7 +25,7 @@ var errRowPolicyCatalogAsked = errors.New("the read asked system.row_policies")
 // record an export writes in its header.
 func TestReaderReadSchema_RowPolicyScope_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicies(nil, errRowPolicyCatalogAsked))
+	db := dbtest.OpenOneConnection(t, answerRowPolicies(nil, errRowPolicyCatalogAsked))
 	ctx := readscope.Without(c.Context(), readscope.Owned(chschema.RowPolicyKind))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(ctx)
@@ -45,7 +45,7 @@ func TestReaderReadSchema_RowPolicyScope_HappyPath(t *testing.T) {
 // answer fails the read.
 func TestReaderReadSchema_RowPolicyScope_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answerRowPolicies(nil, errRowPolicyCatalogAsked))
+	db := dbtest.OpenOneConnection(t, answerRowPolicies(nil, errRowPolicyCatalogAsked))
 	ctx := readscope.Without(c.Context(), readscope.Owned(chschema.RefreshKind))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(ctx)

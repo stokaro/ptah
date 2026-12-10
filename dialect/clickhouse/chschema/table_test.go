@@ -73,15 +73,24 @@ func TestTableIntentStaysDistinct(t *testing.T) {
 	c.Assert(string(canonical), qt.Equals, `{}`)
 }
 
+// clauseFields are the fields of an observation that hold a storage clause,
+// each with a declared counterpart. ReplicaDefaults is a server fact and has
+// none.
+func clauseFields() []reflect.StructField {
+	return slices.DeleteFunc(slices.Collect(reflect.TypeFor[chschema.ObservedTable]().Fields()), func(field reflect.StructField) bool {
+		return field.Name == "ReplicaDefaults"
+	})
+}
+
 // Derive the field census from the public model so a newly added property must
 // join conversion, independent cloning, validation, and the wire definition.
 func TestEveryTablePropertyParticipates(t *testing.T) {
-	observedType := reflect.TypeFor[chschema.ObservedTable]()
 	desiredType := reflect.TypeFor[chschema.DesiredTable]()
 	c := qt.New(t)
-	c.Assert(observedType.NumField(), qt.Equals, desiredType.NumField())
-	c.Assert(observedType.NumField() >= 7, qt.IsTrue)
-	for field := range observedType.Fields() {
+	c.Assert(reflect.TypeFor[chschema.ObservedTable]().NumField(), qt.Equals, desiredType.NumField()+1)
+	c.Assert(clauseFields(), qt.HasLen, desiredType.NumField())
+	c.Assert(desiredType.NumField() >= 7, qt.IsTrue)
+	for _, field := range clauseFields() {
 		t.Run(field.Name, func(t *testing.T) {
 			c := qt.New(t)
 			original := tableFixture()
@@ -130,7 +139,7 @@ func TestWireDefinitionCoversModelFields(t *testing.T) {
 	}
 	required := must.Must(schemaext.DecodeJSON[[]string](values["observed"][string(chschema.TableKind)]["required"]))
 	var expectedRequired []string
-	for _, field := range reflect.VisibleFields(reflect.TypeFor[chschema.ObservedTable]()) {
+	for _, field := range clauseFields() {
 		expectedRequired = append(expectedRequired, field.Tag.Get("json"))
 	}
 	c.Assert(required, qt.DeepEquals, expectedRequired)
@@ -161,7 +170,7 @@ func TestDesiredCodecRefusesMalformedIntent(t *testing.T) {
 }
 
 func TestObservedCodecRequiresEveryInspectedProperty(t *testing.T) {
-	for _, field := range reflect.VisibleFields(reflect.TypeFor[chschema.ObservedTable]()) {
+	for _, field := range clauseFields() {
 		name := field.Tag.Get("json")
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
@@ -204,6 +213,58 @@ func TestTableCodecRefusesWrongRepresentationAndInvalidValues(t *testing.T) {
 			clone, err := codec.Clone(test.value)
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(clone, qt.IsNil)
+		})
+	}
+}
+
+// replicatedFixture is a Replicated table as a read reports it, with the
+// server's replica defaults.
+func replicatedFixture() *chschema.ObservedTable {
+	return &chschema.ObservedTable{
+		Engine:  "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', version)",
+		OrderBy: "id", PrimaryKey: "id", Settings: "index_granularity = 8192",
+		ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+	}
+}
+
+// The replica defaults are a server fact: they survive the observed codec and
+// a clone, take part in equality, and have no declared counterpart, so the
+// declaration of a read keeps the engine as the server reported it.
+func TestObservedReplicaDefaults_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	value := replicatedFixture()
+	codec := chschema.Codecs()[1]
+	encoded, err := codec.Encode(value)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(encoded), qt.Contains, `"replica_defaults":{"path":"/clickhouse/tables/{uuid}/{shard}","name":"{replica}"}`)
+	decoded, err := codec.Decode(encoded)
+	c.Assert(err, qt.IsNil)
+	c.Assert(decoded, qt.DeepEquals, value)
+	clone := value.Clone().(*chschema.ObservedTable)
+	clone.ReplicaDefaults.Name = "r2"
+	c.Assert(value.Equal(clone), qt.IsFalse)
+	c.Assert(value, qt.DeepEquals, replicatedFixture())
+	c.Assert(value.Desired().Engine, qt.DeepEquals, chschema.Setting{State: chschema.Explicit, Value: value.Engine})
+	plain, err := codec.Encode(tableFixture())
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(plain), qt.Not(qt.Contains), "replica_defaults")
+}
+
+func TestObservedReplicaDefaults_FailurePath(t *testing.T) {
+	for _, test := range []struct{ name, defaults, wantErr string }{
+		{name: "null", defaults: `null`, wantErr: `.*property "replica_defaults" cannot be null`},
+		{name: "a missing name", defaults: `{"path": "/p"}`, wantErr: `.*missing ClickHouse replica defaults property "name"`},
+		{name: "an unknown property", defaults: `{"path": "/p", "name": "r", "shard": "01"}`, wantErr: `.*unknown ClickHouse replica defaults property "shard"`},
+		{name: "a NUL byte", defaults: `{"path": "/p\u0000", "name": "r"}`, wantErr: `.*replica_defaults: .*NUL byte`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			fields := must.Must(schemaext.DecodeJSON[map[string]json.RawMessage](must.Must(json.Marshal(tableFixture()))))
+			fields["replica_defaults"] = json.RawMessage(test.defaults)
+			value, err := chschema.Codecs()[1].Decode(must.Must(json.Marshal(fields)))
+			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(value, qt.IsNil)
 		})
 	}
 }
