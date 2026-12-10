@@ -343,7 +343,9 @@ var productionUntouched = []string{
 // and the replay has no literal to remove. A path behind a block comment that
 // holds /* is refused too: the server ends such a comment at its matching */
 // and reads the path after it, where a reader that ends the comment at the
-// first */ reads a bare engine and a TRUNCATE that empties production.
+// first */ reads a bare engine and a TRUNCATE that empties production. A path
+// behind a carriage return in a line comment is refused before the replay
+// starts: the server reads the rest of that line as comment text.
 func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -392,8 +394,9 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w -- */ ORDER BY w"},
 				{"TRUNCATE TABLE events"},
 			},
-			engine:  "ReplicatedMergeTree",
-			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/prod_events" does not contain \{uuid\}.*`,
+			engine: "ReplicatedMergeTree",
+			wantErr: `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: ` +
+				`a line comment holds a carriage return that no line feed follows at line 1, column 77: .*`,
 		},
 		{
 			name: "carriage return in a double slash comment hides the production path",
@@ -402,8 +405,9 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 					"('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w // */ ORDER BY w"},
 				{"TRUNCATE TABLE events"},
 			},
-			engine:  "ReplicatedMergeTree",
-			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/prod_events" does not contain \{uuid\}.*`,
+			engine: "ReplicatedMergeTree",
+			wantErr: `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: ` +
+				`a line comment holds a carriage return that no line feed follows at line 1, column 77: .*`,
 		},
 	}
 
@@ -517,6 +521,84 @@ func TestBaselineShadowRefusesAHeredocTagOnlyOlderServersReadE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects heredoc tag because ClickHouse 24\.10 reads a heredoc tag of any characters but a dollar sign, .*`)
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// Each statement below hides a URL engine from a reader that misses one
+// spelling the server reads: a nested block comment, a carriage return inside
+// a line comment, a heredoc tag, and a typographic quote around a string or a
+// name. The replay refuses each on either release line before the shadow runs
+// it. Ptah's lexer reads every one of these spellings as the server does, so
+// the replay guard refuses the statement, or the run refuses the file before
+// it starts, for the carriage return. The guard also reads each statement on
+// the shadow server, with formatQuery: with the lexer's readings of the four
+// spellings taken out, the server's reading refuses every row, as "statement
+// the server reads otherwise". The tag $a-b$ hides the engine on 24.10 alone, which reads it
+// as a heredoc tag where 26.11 does not.
+func TestBaselineShadowRefusesWhatTheServerReadsOtherwiseE2E(t *testing.T) {
+	const url = "ENGINE = URL('http://127.0.0.1:1/x', CSV)"
+	spellings := []struct {
+		name      string
+		statement string
+	}{
+		{
+			name:      "nested block comment",
+			statement: "CREATE TABLE events (id UInt64) /* /* */ -- */ " + url + " /*\nENGINE = Memory -- */",
+		},
+		{
+			name:      "carriage return in a line comment",
+			statement: "CREATE TABLE events (id UInt64) -- x\r/*\n" + url + " -- */ ENGINE = Memory",
+		},
+		{
+			name:      "heredoc tag that begins with a digit",
+			statement: "CREATE TABLE events (id UInt64, s String DEFAULT $1x$ /* $1x$) " + url + " -- */) ENGINE = Memory",
+		},
+		{
+			name:      "typographic quotes around a string",
+			statement: "CREATE TABLE events (id UInt64, s String DEFAULT \u2018/*\u2019) " + url + " -- */) ENGINE = Memory",
+		},
+		{
+			name:      "typographic quotes around a name",
+			statement: "CREATE TABLE events (\u201c/*\u201d String, y String) " + url + " -- */ ) ENGINE = Memory",
+		},
+	}
+	type row struct {
+		name      string
+		engine    dbtarget.Engine
+		statement string
+	}
+	var tests []row
+	for _, spelling := range spellings {
+		tests = append(tests,
+			row{name: "26.11 " + spelling.name, engine: dbtarget.ClickHouse, statement: spelling.statement},
+			row{name: "24.10 " + spelling.name, engine: dbtarget.ClickHouse2410, statement: spelling.statement},
+		)
+	}
+	tests = append(tests, row{
+		name:      "24.10 heredoc tag with a hyphen",
+		engine:    dbtarget.ClickHouse2410,
+		statement: "CREATE TABLE events (id UInt64, s String DEFAULT $a-b$ /* $a-b$) " + url + " -- */) ENGINE = Memory",
+	})
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, [][]string{{test.statement}}),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*(clickhouse migration replay rejects `+
+				`(URL table engine|nested block comment|heredoc tag|statement the server reads otherwise) because |`+
+				`a line comment holds a carriage return that no line feed follows ).*`)
 			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})
 	}

@@ -13,6 +13,14 @@ import (
 // notRead opens the message of a statement the parser could not tell from valid SQL.
 const notRead = "the SQL parser does not read this statement, which a server may still accept: "
 
+// openComment and openCommentRemedy surround the position in the message of a
+// file that ends inside a block comment.
+const (
+	openComment       = "the script ends inside a block comment that begins at "
+	openCommentRemedy = ": each /* inside a block comment opens a comment that needs a */ of its own, " +
+		"so the statements after it are comment text; close it, or take the /* out"
+)
+
 // A statement the parser refuses is reported at its place in the file, though the
 // parser read the statement alone, and the finding's message is the reason: the
 // position the finding states is the only one a reader sees.
@@ -79,6 +87,24 @@ func TestParseError_ReportsThePlaceInTheFile(t *testing.T) {
 			wantColumn: 14,
 			wantRule:   sqllint.RuleParseError,
 			wantText:   "expected table name: expected identifier, got Operator",
+		},
+		{
+			name:       "a block comment that swallows the statements after it",
+			dialect:    platform.Postgres,
+			sql:        "/* load logs/*.csv */\nCREATE TABLE a (id int);\nCREATE TABLE b (id int);",
+			wantLine:   1,
+			wantColumn: 1,
+			wantRule:   sqllint.RuleParseError,
+			wantText:   openComment + "line 1, column 1" + openCommentRemedy,
+		},
+		{
+			name:       "a block comment after a statement on ClickHouse",
+			dialect:    platform.ClickHouse,
+			sql:        "CREATE TABLE a (id UInt64) ENGINE = Memory;\n  /* backfill logs/*.csv */\nCREATE TABLE b (id UInt64) ENGINE = Memory;",
+			wantLine:   2,
+			wantColumn: 3,
+			wantRule:   sqllint.RuleParseError,
+			wantText:   openComment + "line 2, column 3" + openCommentRemedy,
 		},
 	}
 	for _, test := range tests {

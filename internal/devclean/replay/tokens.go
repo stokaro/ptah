@@ -27,6 +27,9 @@ func NormalizedIdentifier(token lexer.Token) string {
 	value := token.Value
 	switch token.Type {
 	case lexer.TokenIdentifier:
+		if name, quoted := typographicName(value); quoted {
+			return asciiUpper(name)
+		}
 	case lexer.TokenString:
 	default:
 		return ""
@@ -418,7 +421,11 @@ func QualifiedIdentifierAt(tokens []lexer.Token, index int) ([]string, int) {
 func IdentifierValue(token lexer.Token) string {
 	value := token.Value
 	switch token.Type {
-	case lexer.TokenIdentifier, lexer.TokenString:
+	case lexer.TokenIdentifier:
+		if name, quoted := typographicName(value); quoted {
+			return name
+		}
+	case lexer.TokenString:
 	default:
 		return ""
 	}
@@ -435,6 +442,14 @@ func IdentifierValue(token lexer.Token) string {
 	value = strings.ReplaceAll(value, "''", "'")
 	value = strings.ReplaceAll(value, "]]", "]")
 	return value
+}
+
+// typographicName returns the name between U+201C and U+201D, which a lexer
+// given lexer.Options.UnicodeQuotes reads as a quoted name with no escape
+// inside, and reports false for any other identifier.
+func typographicName(value string) (string, bool) {
+	name, quoted := strings.CutPrefix(value, "\u201c")
+	return strings.TrimSuffix(name, "\u201d"), quoted
 }
 
 // TokenSequenceAt reports whether the tokens from index on read as values, word

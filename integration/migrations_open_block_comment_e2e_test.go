@@ -15,10 +15,13 @@ import (
 // ClickHouse and the PostgreSQL family nest block comments, so a glob such as
 // logs/*.csv inside a comment opens a comment that needs a */ of its own, and
 // the outer one runs to the end of the file with every statement after it.
-// `migrations up` refuses such a file before its first statement, naming the
-// file and the line where the open comment begins, and records nothing: split
-// anyway, the statements after the comment are comment text, and the file
-// would be recorded as applied with only the statements before it run.
+// ClickHouse ends a line comment at a line feed alone, so in a file whose
+// lines end in a carriage return alone the first line comment runs to the end
+// of the file. `migrations up` refuses such a file before its first
+// statement, naming the file and the line where the comment text begins, and
+// records nothing: split anyway, the statements in the comment are comment
+// text, and the file would be recorded as applied with only the statements
+// before it run.
 func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -54,6 +57,16 @@ func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 			wantErr:  `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: the script ends inside a block comment that begins at line 2, column 1: .*`,
 		},
 		{
+			name:     "ClickHouse line comment in a file whose lines end in a carriage return",
+			engine:   dbtarget.ClickHouse,
+			drop:     "DROP DATABASE IF EXISTS %s SYNC",
+			up:       "-- create the table\rCREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\r",
+			tables:   "SELECT arrayStringConcat(groupArray(name), ' ') FROM (SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name)",
+			recorded: "SELECT toString(count()) FROM schema_migrations",
+			wantErr: `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: a line comment holds a carriage return ` +
+				`that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment.*`,
+		},
+		{
 			name:     "PostgreSQL comment between statements",
 			engine:   dbtarget.PostgreSQL,
 			drop:     "DROP DATABASE IF EXISTS %s WITH (FORCE)",
@@ -80,4 +93,23 @@ func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
 		})
 	}
+}
+
+// A typographic quote is a string literal on ClickHouse, and a glob inside it
+// opens no comment: `migrations up` applies the file and records it.
+func TestMigrationsUpAppliesAGlobInATypographicQuoteE2E(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := c.TempDir()
+	up := "SELECT \u2018logs/*.csv\u2019;\nCREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_step.up.sql"), []byte(up), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_step.down.sql"), []byte("DROP TABLE a;\n"), 0o600), qt.IsNil)
+
+	got := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+
+	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+	c.Assert(catalogReadBack(c, target, []string{
+		"SELECT toString(count()) FROM system.tables WHERE database = currentDatabase() AND name = 'a'",
+		"SELECT toString(count()) FROM schema_migrations",
+	}), qt.DeepEquals, [][]string{{"1"}, {"1"}})
 }

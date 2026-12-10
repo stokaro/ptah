@@ -405,6 +405,12 @@ func unconfinedReplicatedReason(table replicatedTable, placement keeperPlacement
 // statement names. A Replicated database expands it without one, and gets
 // none here.
 func rewriteReplicatedTable(stmt string, placement keeperPlacement) string {
+	return rewriteReplicatedTableWith(stmt, placement, freshUUID())
+}
+
+// rewriteReplicatedTableWith is [rewriteReplicatedTable] with uuid as the
+// table's UUID.
+func rewriteReplicatedTableWith(stmt string, placement keeperPlacement, uuid string) string {
 	if placement.databaseEngine != atomicDatabaseEngine {
 		return stmt
 	}
@@ -412,7 +418,7 @@ func rewriteReplicatedTable(stmt string, placement keeperPlacement) string {
 	if !ok || table.view || table.ownUUID {
 		return stmt
 	}
-	return stmt[:table.insertAt] + " UUID '" + freshUUID() + "'" + stmt[table.insertAt:]
+	return stmt[:table.insertAt] + " UUID '" + uuid + "'" + stmt[table.insertAt:]
 }
 
 // confineMetadataTable returns stmt, a statement that creates one of the

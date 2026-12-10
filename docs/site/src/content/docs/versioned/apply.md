@@ -1428,6 +1428,16 @@ migration of the run is applied:
 error: error running migrations: migration 2 cannot run up on clickhouse: 0000000002_backfill.up.sql: the script ends inside a block comment that begins at line 3, column 1: each /* inside a block comment opens a comment that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out
 ```
 
+On ClickHouse, MySQL and MariaDB a line comment ends at a line feed, and a
+carriage return inside it is part of the comment. A file whose lines end in a
+carriage return alone therefore reads as one comment from its first `--`, `#`
+or `//` to the end. Such a file stops the run before it starts too, with the
+line and column of the carriage return:
+
+```text illustration
+error: error running migrations: migration 1 cannot run up on clickhouse: 0000000001_create.up.sql: a line comment holds a carriage return that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment, up to the next line feed, so the statements there do not run; end the line with a line feed
+```
+
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see
 [Maintain migration history](../maintain-history/). A failed *rollback* records

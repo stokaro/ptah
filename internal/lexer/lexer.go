@@ -278,6 +278,14 @@ type Options struct {
 	// for a dialect whose descriptor states it, as ClickHouse's does.
 	DollarTags DollarTagRule
 
+	// UnicodeQuotes reads U+2018 as the opening quote of a string literal
+	// that ends at the first U+2019, and U+201C as the opening quote of a
+	// name that ends at the first U+201D, as ClickHouse reads them: nothing
+	// inside escapes the closing quote, so `‘a\’` is the string a\.
+	// One that is never closed runs to the end of the text. Unset, both are
+	// operator characters.
+	UnicodeQuotes bool
+
 	// ByteStringEscapes reads b'...' the way PostgreSQLEscapeStrings reads
 	// E'...', a backslash escaping the next character, as CockroachDB reads
 	// its byte strings. B'...' is a bit string there, as b'...' and B'...'
@@ -504,6 +512,8 @@ func (l *Lexer) scanSpecialToken(ch rune) (Token, bool) {
 		return l.scanBacktickedIdentifier(), true
 	case ch == '[' && l.opts.BracketIdentifiers:
 		return l.scanBracketedIdentifier(), true
+	case l.opts.UnicodeQuotes && (ch == leftSingleQuote || ch == leftDoubleQuote):
+		return l.scanUnicodeQuote(), true
 	case l.opts.LineCommentsDeclared && l.declaredCommentMarkerLen() > 0:
 		return l.scanMarkedLineComment(l.declaredCommentMarkerLen()), true
 	case ch == '#' && l.opts.DisableHashComments && isTemporaryIdentifierStart(l.peekNext()):
@@ -514,6 +524,30 @@ func (l *Lexer) scanSpecialToken(ch rune) (Token, bool) {
 		return l.scanAlternativeQuote(), true
 	default:
 		return Token{}, false
+	}
+}
+
+// The quotes [Options.UnicodeQuotes] reads: a left quote opens, and only its
+// right mate closes.
+const (
+	leftSingleQuote  = '\u2018'
+	rightSingleQuote = '\u2019'
+	leftDoubleQuote  = '\u201c'
+	rightDoubleQuote = '\u201d'
+)
+
+// scanUnicodeQuote scans a string literal that U+2018 opens or a name that
+// U+201C opens, up to and including the right mate of the opening quote, or
+// to the end of the text when there is none.
+func (l *Lexer) scanUnicodeQuote() Token {
+	tokenType, closing := TokenString, rightSingleQuote
+	if l.advance() == leftDoubleQuote {
+		tokenType, closing = TokenIdentifier, rightDoubleQuote
+	}
+	for {
+		if ch := l.advance(); ch == eof || ch == closing {
+			return l.emit(tokenType)
+		}
 	}
 }
 

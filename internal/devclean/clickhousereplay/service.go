@@ -7,8 +7,9 @@
 // replica path new, and on an Atomic database the guard gives it the fresh
 // UUID that path is derived from. The revision and log tables a replay creates
 // with an engine configured for the target lose the engine's fixed replica
-// path. internal/devclean asks it through the internal/devclean/replay
-// contract.
+// path. A statement the guard accepts is read on the dev server too, and
+// refused where the server reads it otherwise. internal/devclean asks it
+// through the internal/devclean/replay contract.
 package clickhousereplay
 
 import (
@@ -28,7 +29,9 @@ func Services() []replay.Service {
 
 // guard is the guard before a session is read. It refuses every table of a
 // Replicated MergeTree engine, since nothing it knows proves a replica path
-// new.
+// new, and reads a statement with the lexer alone: no server is there to read
+// it too. Every run that executes statements validates them with the guard
+// [guard.ValidateSession] returns.
 type guard struct{}
 
 // Validate refuses a statement whose effects cannot be confined to the dev
@@ -48,23 +51,32 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 // with that placement. It refuses no session: a value it cannot read leaves
 // that engine refused, with the reason.
 func (guard) ValidateSession(ctx context.Context, session replay.Session, _ replay.Scope) (replay.Guard, error) {
-	return sessionGuard{placement: readKeeperPlacement(ctx, session)}, nil
+	return sessionGuard{
+		placement: readKeeperPlacement(ctx, session),
+		server:    serverReader{ctx: ctx, session: session},
+	}, nil
 }
 
 // sessionGuard is the guard for the statements of a run on the session whose
-// placement it holds.
+// placement it holds, and which reads each statement it accepts on that
+// session too; see server_reading.go.
 type sessionGuard struct {
 	placement keeperPlacement
+	server    serverReader
 }
 
 // Validate is [guard.Validate] with the session's placement, which decides a
-// table of a Replicated MergeTree engine.
+// table of a Replicated MergeTree engine, and refuses a statement it accepts
+// when the server reads it otherwise.
 func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 	tokens, err := statementTokens(stmt)
 	if err != nil {
 		return err
 	}
-	return validateClickHouseReplayStatement(tokens, scope, g.placement)
+	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {
+		return err
+	}
+	return g.server.confirm(stmt, tokens, scope, g.placement)
 }
 
 // Rewrite gives a statement that creates a table of a Replicated MergeTree

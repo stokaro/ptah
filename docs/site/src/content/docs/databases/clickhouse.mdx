@@ -371,7 +371,15 @@ A line comment, whether `--`, `#` or `//`, ends at a line feed. A carriage
 return inside it is part of the comment, so
 `SELECT 1 AS a -- x\r/*\n, 2 AS b -- */` returns two columns on 26.11 and
 24.10. Ptah reads ClickHouse SQL the same way, so the replay reads an engine
-written after such a comment as the server does.
+written after such a comment as the server does. A migration file with a line
+comment that holds a carriage return no line feed follows, as in a file whose
+lines end in a carriage return alone, is refused before any of its statements
+runs: the statements after the comment are comment text to the server.
+
+ClickHouse reads `‘...’` as a string literal and `“...”` as a quoted name, with
+no escape inside either, so `SELECT ‘/*’` returns the text `/*`. Ptah reads
+both quotes the same way, when it splits a file and in the replay, so a `/*`
+inside one opens no comment.
 
 ClickHouse 24.10 reads a heredoc tag of any characters except a dollar sign,
 such as `$a-b$` and `$a b$`. 26.11 reads only letters, digits and underscores
@@ -382,6 +390,26 @@ differently, on every run and on either release line:
 ```text
 clickhouse migration replay rejects heredoc tag because ClickHouse 24.10 reads a heredoc tag of any characters but a dollar sign, such as $a-b$, where 26.11 reads only letters, digits and underscores, so the two read other statements and arguments; spell the heredoc tag with letters, digits and underscores only
 ```
+
+Ptah also asks the shadow or dev server how it reads each statement the replay
+accepts, before the statement runs. `formatQuery` parses the statement as the
+server parses one it runs, prints it back without comments and in one quoting,
+and runs nothing. The replay refuses a statement when it refuses the printed
+reading, or when the printed reading names another object, table UUID, engine
+clause, string argument of an engine or written-to table. This catches a
+spelling where Ptah's reading and the server's differ even when nobody has
+measured that spelling yet. The run still sends the statement as written, so
+the checksums and the recorded text stay the file's own. For an `INSERT`, the
+server is asked about the text up to its rows, which it reads with the input
+format. A statement the server cannot print back, such as a syntax error, is
+not run either:
+
+```text
+clickhouse migration replay rejects statement the server reads otherwise because ClickHouse prints it back without comments and in its own quoting, and in that reading the guard refuses URL table engine, because its effects cannot be confined to the dev database; write it without the comments, quotes or heredoc tags the two read apart, as formatQuery prints it back
+```
+
+`ptah migrations lint` reads a file without a server, so it reports only what
+Ptah's own reading finds.
 
 A server with no Keeper creates no table of a `Replicated` engine. The replay
 refuses one there before the statement runs, naming the engine, on every run,

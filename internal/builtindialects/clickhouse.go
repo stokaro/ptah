@@ -185,6 +185,12 @@ func clickHouse() descriptor.Dialect {
 			// reader that ends the comment at the carriage return reads a
 			// block comment the server never opens.
 			LineCommentsEndAtLineFeed: true,
+			// 26.11 and 24.10 read `SELECT ‘a\’ AS “x y”` as the string
+			// a\ under the name x y: no backslash or doubled quote escapes the
+			// closing quote, `’` and `”` open nothing, and an unclosed one
+			// is refused with code 62. A reader that takes the left quote for an
+			// operator reads `/*` inside it as a comment the server never opens.
+			UnicodeQuotes: true,
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

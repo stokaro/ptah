@@ -22,6 +22,8 @@ import (
 //   - `$tag$...$tag$`, whose text is taken exactly as written;
 //   - `"..."`, read like `'...'`. Whether a double-quoted token is a string at
 //     all is the dialect's question, which the caller has answered by asking;
+//   - `‘...’` when opts.UnicodeQuotes is set, whose text is what stands
+//     between the quotes, taken exactly as written;
 //   - `q'[...]'` and `nq'[...]'` when opts.AlternativeQuoting is set, whose
 //     text is what stands between the delimiter and its closing form, taken
 //     exactly as written.
@@ -48,6 +50,8 @@ func StringValue(token string, opts Options) (string, bool) {
 		read = continuedValue
 	}
 	switch {
+	case opts.UnicodeQuotes && strings.HasPrefix(token, string(leftSingleQuote)):
+		return unicodeQuotedValue(token)
 	case opts.AlternativeQuoting && alternativeQuoteIntroducer(token) > 0:
 		return alternativeQuotedValue(token)
 	case strings.HasPrefix(token, "$"):
@@ -434,4 +438,15 @@ func isHexDigit(character byte) bool {
 
 func isOctalDigit(character byte) bool {
 	return character >= '0' && character <= '7'
+}
+
+// unicodeQuotedValue answers the text of `‘...’`: what stands between the
+// quotes, with no escape, and false for a token whose closing quote is missing
+// or stands inside it, which the server would read as the end.
+func unicodeQuotedValue(token string) (string, bool) {
+	text, closed := strings.CutSuffix(strings.TrimPrefix(token, string(leftSingleQuote)), string(rightSingleQuote))
+	if !closed || strings.ContainsRune(text, rightSingleQuote) {
+		return "", false
+	}
+	return text, true
 }

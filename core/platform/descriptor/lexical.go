@@ -83,6 +83,12 @@ type Lexical struct {
 	// reads as CREATE TRIGGER. The shared lexer reads it. Unset, a carriage
 	// return ends a line comment too.
 	LineCommentsEndAtLineFeed bool `json:"line_comments_end_at_line_feed,omitempty"`
+	// UnicodeQuotes reports that U+2018 opens a string literal that ends at
+	// the first U+2019, and U+201C a quoted name that ends at the first
+	// U+201D, with no escape inside either, as on ClickHouse, where
+	// `SELECT ‘a’ AS “x y”` is the string a under the name x y. The
+	// shared lexer reads it. Unset, the four are operator characters.
+	UnicodeQuotes bool `json:"unicode_quotes,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
 	// and the host in root@$ are names, and on Oracle, where PL/SQL's

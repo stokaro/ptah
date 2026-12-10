@@ -227,8 +227,37 @@ func VerifyUnitsTerminated(sql, dialect string) error {
 // see [VerifyCommentsTerminated].
 var ErrUnterminatedComment = errors.New("the script ends inside a block comment")
 
-// VerifyCommentsTerminated returns an error wrapping [ErrUnterminatedComment]
-// when sql, read as [SplitSQLStatementsForDialect] reads it for dialect, ends
+// ErrCarriageReturnInLineComment reports a line comment that holds a carriage
+// return no line feed follows; see [VerifyLineCommentEnds].
+var ErrCarriageReturnInLineComment = errors.New("a line comment holds a carriage return that no line feed follows")
+
+// PositionError is the error [VerifyCommentsTerminated] and
+// [VerifyLineCommentEnds] return: the sentinel that says what is wrong, which
+// it matches with [errors.Is], and the line and column where it begins, each
+// counted from 1 as internal/sourcepos counts them.
+type PositionError struct {
+	// Err is [ErrUnterminatedComment] or [ErrCarriageReturnInLineComment].
+	Err error
+	// Line and Column locate the start of the open comment, or the carriage
+	// return.
+	Line, Column int
+	// remedy says how the script reads and how to change it.
+	remedy string
+}
+
+func (e *PositionError) Error() string {
+	at := " at"
+	if errors.Is(e.Err, ErrUnterminatedComment) {
+		at = " that begins at"
+	}
+	return fmt.Sprintf("%v%s line %d, column %d: %s", e.Err, at, e.Line, e.Column, e.remedy)
+}
+
+// Unwrap returns the sentinel e reports.
+func (e *PositionError) Unwrap() error { return e.Err }
+
+// VerifyCommentsTerminated returns a [*PositionError] wrapping
+// [ErrUnterminatedComment] when sql, read as [SplitSQLStatementsForDialect] reads it for dialect, ends
 // inside a block comment, for a dialect whose block comments nest: the
 // PostgreSQL family, ClickHouse and SQL Server. A block comment holds block
 // comments there, so a /* inside one, such as the glob in
@@ -259,9 +288,53 @@ func VerifyCommentsTerminated(sql, dialect string) error {
 		return nil
 	}
 	line, column := sourcepos.Locate(sql, script.Origins.Of(last.Start))
-	return fmt.Errorf("%w that begins at line %d, column %d: each /* inside a block comment opens a comment "+
-		"that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out",
-		ErrUnterminatedComment, line, column)
+	return &PositionError{
+		Err: ErrUnterminatedComment, Line: line, Column: column,
+		remedy: "each /* inside a block comment opens a comment that needs a */ of its own, " +
+			"so the statements after it are comment text; close it, or take the /* out",
+	}
+}
+
+// VerifyLineCommentEnds returns a [*PositionError] wrapping
+// [ErrCarriageReturnInLineComment] when sql, read as
+// [SplitSQLStatementsForDialect] reads it for dialect, holds a line comment
+// with a carriage return that no line feed follows, for a dialect whose line
+// comments end at a line feed alone: ClickHouse, MySQL and MariaDB. Such a
+// server reads the text after the carriage return as part of the comment, up
+// to the next line feed, so in a file whose lines end in a carriage return
+// alone, `-- create the table\rCREATE TABLE a ...;\r` is one comment: cut
+// anyway, nothing runs, and the script reads as run. A caller that runs a
+// script refuses it before the first statement instead. The error names the
+// line and column of the carriage return. VerifyLineCommentEnds returns nil
+// for a script whose every carriage return in a line comment ends a line with
+// the line feed after it, and for a dialect where a carriage return ends a
+// line comment.
+func VerifyLineCommentEnds(sql, dialect string) error {
+	dialect = lexicalDialect(dialect)
+	options := dialectlexer.Options(dialect)
+	if !options.LineCommentsEndAtLineFeed || options.Scanner != nil {
+		return nil
+	}
+	script := clientDelimitersFor(sql, dialect, capability.Capabilities{})
+	scanner := lexer.NewLexerWithOptions(script.Text, options)
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.Type != lexer.TokenComment || strings.HasPrefix(token.Value, "/*") {
+			continue
+		}
+		for offset, char := range []byte(token.Value) {
+			at := token.Start + offset
+			if char != '\r' || at+1 < len(script.Text) && script.Text[at+1] == '\n' {
+				continue
+			}
+			line, column := sourcepos.Locate(sql, script.Origins.Of(at))
+			return &PositionError{
+				Err: ErrCarriageReturnInLineComment, Line: line, Column: column,
+				remedy: "the server reads the text after it as part of the comment, up to the next line feed, " +
+					"so the statements there do not run; end the line with a line feed",
+			}
+		}
+	}
+	return nil
 }
 
 // cutSQLStatements is [splitSQLStatements], and also returns the text of a

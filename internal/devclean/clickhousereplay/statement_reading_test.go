@@ -162,3 +162,34 @@ func TestGuardValidate_FailurePathHeredocTagOnlyOlderServersRead(t *testing.T) {
 		})
 	}
 }
+
+// ClickHouse reads a left single quote as the start of a string literal that
+// ends at the first right single quote, and a left double quote as the start
+// of a name that ends at the first right double quote. The guard reads the
+// /* inside either as text, and the URL engine after it as the server does.
+func TestGuardValidate_FailurePathTypographicQuotes(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+	}{
+		{
+			name: "string literal",
+			statement: "CREATE TABLE ptah_dev.t (id UInt64, s String DEFAULT \u2018/*\u2019) " +
+				"ENGINE = URL('http://127.0.0.1:1/x', CSV) -- */) ENGINE = MergeTree ORDER BY id",
+		},
+		{
+			name: "name",
+			statement: "CREATE TABLE ptah_dev.t (\u201c/*\u201d String, y String) " +
+				"ENGINE = URL('http://127.0.0.1:1/x', CSV) -- */ ) ENGINE = MergeTree ORDER BY y",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, `clickhouse migration replay rejects URL table engine because .*`)
+		})
+	}
+}
