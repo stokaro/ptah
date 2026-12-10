@@ -357,3 +357,46 @@ func TestBaselineShadowReplaysMapRowsE2E(t *testing.T) {
 		})
 	}
 }
+
+// Two statements the server decides are confined: a plain view stores its
+// query with the placeholder in it, unsubstituted, and fills it in only when
+// the view is read; and a disk or a storage policy the server's configuration
+// declares keeps each table under its own path. The replay runs both, on
+// either line, and the checkpoint the shadow yields carries the view's query
+// as the server stored it and each table's setting.
+func TestCheckpointShadowReplaysAStoredPlaceholderAndConfiguredStorageE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	history := [][]string{
+		{"CREATE TABLE t2 (x UInt64) ENGINE = MergeTree ORDER BY x"},
+		{
+			"CREATE VIEW v AS SELECT x FROM {d:Identifier}.t2",
+			"CREATE TABLE on_disk (x UInt64) ENGINE = MergeTree ORDER BY x SETTINGS disk = 'default'",
+			"CREATE TABLE on_policy (x UInt64) ENGINE = MergeTree ORDER BY x SETTINGS storage_policy = 'default'",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", writeStepDirectory(c, history),
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "SELECT x FROM {d:Identifier}.t2")
+			c.Assert(got.Stdout, qt.Contains, "SETTINGS disk = 'default'")
+			c.Assert(got.Stdout, qt.Contains, "SETTINGS storage_policy = 'default'")
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
