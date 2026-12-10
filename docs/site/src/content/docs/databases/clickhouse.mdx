@@ -472,14 +472,13 @@ row without one.
 ### Disks and storage policies in a replayed history
 
 A MergeTree table can get storage outside the shadow database from its
-settings, with no engine clause that says so. The replay refuses these
-settings by name, bare or quoted, wherever a statement assigns a setting: after
-`SETTINGS` in `CREATE TABLE`, the inner engine of a view, `CREATE DATABASE` and
-a query, in `ALTER TABLE ... MODIFY SETTING` and in a session's
-`SET merge_tree_...`. A setting written with no value, which 26.11 reads as
-set to true, is refused by name too. A column with the same name, as in
-`ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`, is not a setting
-and replays.
+settings, with no engine clause that says so. The replay looks for these
+settings in the whole statement, but for the rows of an `INSERT`, and does not
+read where a settings list begins or ends. It refuses a `disk(...)` call
+anywhere, and the names below wherever no `IN`, `FROM` or comparison other
+than `=` follows them. A name is read bare, in backticks or in double quotes,
+and with the `merge_tree_` prefix a session's `SET` gives it. A setting written
+with no value, which 26.11 reads as set to true, is refused too.
 
 - `disk(...)` as a setting's value, a disk the statement defines, of any type.
   The server contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web`
@@ -503,20 +502,19 @@ with a local disk and an S3 disk: dropping a database with three such tables
 removed its objects, and a table of another database on the same disks kept
 its objects and its rows.
 
-The replay reads each settings list to its end. A value is an optional sign
-and one literal, or a `disk(...)` call, which is what both release lines take.
-Numbers are read as the server reads them, so `1e-100`, `0x2000`, `0b101` and
-`1_000` are one value each. A list that ends at anything other than the end of
-the statement or a clause the server reads after it, such as the `+` of
-`index_granularity = 1 + 1`, is refused, on a run that trusts its SQL too,
-because a setting after that point is one the replay did not read:
+Because the replay reads no list, a value such as `1e-100`, a name with no
+value or a clause that ends in a column called `key` cannot hide a setting
+after it. The cost is a column that shares one of these names. Where it is declared, assigned, compared with `=` or listed before a
+comma, the replay reads it as the setting and refuses the statement:
 
 ```text
-clickhouse migration replay rejects a SETTINGS list that ends at "+" because the guard reads a list as names, each with an optional = and a literal value, and a list it cannot read to its end can hold a setting it does not see; write each setting as name = value with a literal value, and quote a column or a table called settings in backticks
+clickhouse migration replay rejects table_disk setting because it gives a table storage the server reaches outside the dev database, a disk the statement defines, a Keeper path or a disk's root, which the cleanup does not remove; name a disk or a storage policy the server's configuration declares, or leave the setting out; a column of the same name is read as the setting unless IN, FROM or a comparison other than = follows it, and replays on a run that trusts its SQL
 ```
 
-A column or a table called `settings` opens no list where a name stands, as in
-`(id UInt64, settings String)` or `UPDATE settings = '{}'`.
+That is the refusal of `ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`.
+`SELECT table_disk FROM volumes` and
+`ALTER TABLE volumes DELETE WHERE table_disk IN ('hot')` replay. A history that assigns such a column replays with
+`PTAH_TRUST_REPLAY_SQL=1`.
 
 `ALTER TABLE ... FETCH PARTITION` and `FETCH PART` read the replicated table at
 the Keeper path the statement names and copy its parts from that table's

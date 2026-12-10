@@ -32,34 +32,95 @@ import (
 
 // externalStorageSetting names the setting of tokens that gives a table
 // storage outside the dev database, as the note above lists them, or returns
-// "" when none does. A setting is read where a statement lists one
-// ([settingListStarts]): by its name, bare or quoted, with or without the
-// merge_tree_ prefix a session spells it with, whether a value follows or
-// not, and by a disk(...) call as the value. A column of the same name, in an
-// UPDATE or a WHERE clause, is not a setting, and the rows of an INSERT are
-// data.
+// "" when none does. It does not read where a list of settings begins or ends.
+// It scans every token of the statement but the rows of an INSERT
+// ([sqlTokens]) for a disk(...) call and for a setting's name, read as the
+// server reads it, bare, in backticks or in double quotes, with escapes
+// decoded, and with or without the merge_tree_ prefix a session spells it
+// with ([isStorageSettingName]). A string literal is a value: measured on both
+// lines, the server takes neither a setting's name nor the disk call in single
+// quotes.
+//
+// The name is a setting unless the token after it makes it a column in an
+// expression ([isColumnFollower]). An equals sign does not: 26.11 and 24.10
+// read `table_disk == 1` as the setting too. Neither does the end of a list,
+// since 26.11 reads a setting written with no value, `SETTINGS table_disk`, as
+// set to true.
+//
+// A reader that follows the grammar of every list is only as strong as its
+// rules for the end of a list, and each rule it gets wrong hides the settings
+// after it: a number the lexer splits where the server does not, a name
+// written with no value, a clause the reader does not know. The scan reads no
+// such rule. Its cost is a column of the same name, refused where it is
+// declared, assigned, compared with an equals sign or listed before a comma,
+// and a run that trusts its SQL lifts the refusal.
 func externalStorageSetting(tokens []lexer.Token) string {
 	tokens = sqlTokens(tokens)
-	for _, start := range settingListStarts(tokens) {
-		items, _, _ := settingList(tokens, start.first)
-		for _, item := range items {
-			if item.value != noSettingValue && isInlineDisk(tokens, item.value) {
-				return "inline disk definition"
-			}
-			name := strings.TrimPrefix(strings.ToLower(tokenText(tokens[item.name])), "merge_tree_")
-			if name == "remote_fs_zero_copy_zookeeper_path" || name == "table_disk" {
-				return name + " setting"
-			}
+	for index, token := range tokens {
+		if !isNameToken(token) {
+			continue
+		}
+		name := strings.ToLower(tokenText(token))
+		followed := index+1 < len(tokens)
+		switch {
+		case name == "disk" && followed && tokens[index+1].MatchOperatorValue("("):
+			return "inline disk definition"
+		case isStorageSettingName(name) && (!followed || !isColumnFollower(tokens[index+1])):
+			return strings.TrimPrefix(name, "merge_tree_") + " setting"
 		}
 	}
 	return ""
 }
 
-// isInlineDisk reports a disk(...) call at index, the value that defines a
-// disk in the statement, its name bare or quoted.
-func isInlineDisk(tokens []lexer.Token, index int) bool {
-	return index+1 < len(tokens) && strings.EqualFold(tokenText(tokens[index]), "disk") &&
-		tokens[index+1].MatchOperatorValue("(")
+// isNameToken reports a token the server reads as a name: an identifier, bare
+// or in backticks, or a name in double quotes, which the lexer reads as a
+// string. A single-quoted string and a heredoc are literals.
+func isNameToken(token lexer.Token) bool {
+	return token.Type == lexer.TokenIdentifier ||
+		token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)
+}
+
+// isStorageSettingName reports the lower-case name of a setting the note above
+// lists, remote_fs_zero_copy_zookeeper_path or table_disk, with or without
+// the merge_tree_ prefix.
+func isStorageSettingName(name string) bool {
+	switch strings.TrimPrefix(name, "merge_tree_") {
+	case "remote_fs_zero_copy_zookeeper_path", "table_disk":
+		return true
+	default:
+		return false
+	}
+}
+
+// isColumnFollower reports a token after which a name is a column in an
+// expression, not a setting: a comparison other than equality, an arithmetic
+// or a concatenation operator, a subscript, a cast, the ternary operator, and
+// the words of IN, LIKE, BETWEEN, IS, AND, OR and FROM. Measured on 26.11,
+// which reads a setting written with no value, the server refuses each of them
+// after a name in the settings of CREATE TABLE, CREATE DATABASE, MODIFY
+// SETTING and SET; it takes FROM there only after the settings of an INSERT,
+// which create no table. Any other token leaves the name a setting, so a list
+// rule the scan does not know refuses rather than passes.
+func isColumnFollower(token lexer.Token) bool {
+	if token.Type == lexer.TokenOperator {
+		// The lexer reads an operator one character at a time, so these
+		// open !=, <>, <=, >=, || and :: too.
+		switch token.Value {
+		case "!", "<", ">", "+", "-", "*", "/", "%", "|", "[", ":", "?":
+			return true
+		default:
+			return false
+		}
+	}
+	if token.Type != lexer.TokenIdentifier {
+		return false
+	}
+	switch strings.ToUpper(token.Value) {
+	case "AND", "BETWEEN", "FROM", "GLOBAL", "ILIKE", "IN", "IS", "LIKE", "NOT", "OR":
+		return true
+	default:
+		return false
+	}
 }
 
 // refuseExternalStorageSetting refuses a statement whose settings give a
@@ -74,7 +135,9 @@ func refuseExternalStorageSetting(tokens []lexer.Token) error {
 		Operation: setting,
 		Reason: "it gives a table storage the server reaches outside the dev database, a disk the statement " +
 			"defines, a Keeper path or a disk's root, which the cleanup does not remove",
-		Remedy: "name a disk or a storage policy the server's configuration declares, or leave the setting out",
+		Remedy: "name a disk or a storage policy the server's configuration declares, or leave the setting out; " +
+			"a column of the same name is read as the setting unless IN, FROM or a comparison other than = " +
+			"follows it, and replays on a run that trusts its SQL",
 	}
 }
 

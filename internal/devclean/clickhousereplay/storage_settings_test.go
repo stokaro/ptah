@@ -11,8 +11,10 @@ import (
 
 // A setting that defines a disk in the statement, of any type, or that names
 // a Keeper path or a disk's root is refused by its name, bare or quoted,
-// wherever a statement assigns settings: a table's SETTINGS, a view's inner
-// engine, a database's SETTINGS, MODIFY SETTING and a session's SET.
+// wherever the statement holds it: a table's SETTINGS, a view's inner engine,
+// a database's SETTINGS, a projection's and a dictionary's, MODIFY SETTING and
+// a session's SET, after any clause and any other setting, and in a list the
+// server refuses as well.
 func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -102,6 +104,88 @@ func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
 		},
 		{
+			name:      "an inline local disk after ORDER BY a column called key",
+			statement: "CREATE TABLE ptah_dev.events (key UInt64) ENGINE = MergeTree ORDER BY key SETTINGS disk = disk(type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk after a bare name",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS ratio_of_defaults_for_sparse_serialization, disk = disk(type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a zero-copy Keeper path after a bare name in MODIFY SETTING",
+			statement: "ALTER TABLE ptah_dev.t MODIFY SETTING index_granularity, remote_fs_zero_copy_zookeeper_path = '/x'",
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+		{
+			name:      "a zero-copy Keeper path after a bare name in SET",
+			statement: "SET max_threads, merge_tree_remote_fs_zero_copy_zookeeper_path = '/x'",
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+		{
+			name:      "an inline disk after a parenthesized setting",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS (index_granularity = 1), disk = disk(type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk in parentheses after a value",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 1 (disk = disk(type = local, path = '/tmp/x/'))",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk after an expression",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 1 + 1, disk = disk(type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a double-quoted inline disk with escapes",
+			statement: `CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS "di\x73k" = "di\x73k"(type = local, path = '/tmp/x/')`,
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a backquoted table_disk with an escape",
+			statement: "ALTER TABLE ptah_dev.t MODIFY SETTING `table\\x5fdisk` = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "an inline disk in typographic quotes",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS \u201cdisk\u201d = \u201cdisk\u201d(type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a table_disk in typographic quotes",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS \u201ctable_disk\u201d = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "an inline disk after a comment",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = disk /* local */ (type = local, path = '/tmp/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a table_disk set with a double equals sign",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = 'web_disk', table_disk == 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name: "an inline disk in a projection's settings",
+			statement: "ALTER TABLE ptah_dev.t ADD PROJECTION p (SELECT x ORDER BY x) " +
+				"WITH SETTINGS (index_granularity = 1, disk = disk(type = local, path = '/tmp/x/'))",
+			wantErr: `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name: "an inline disk in a dictionary's settings",
+			statement: "CREATE DICTIONARY ptah_dev.d (k UInt64, v String) PRIMARY KEY k SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0) " +
+				"SETTINGS(disk = disk(type = local, path = '/tmp/x/'))",
+			wantErr: `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk in an INSERT's settings",
+			statement: "INSERT INTO ptah_dev.t SETTINGS disk = disk(type = local, path = '/tmp/x/') VALUES (1)",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
 			name:      "an EmbeddedRocksDB directory",
 			statement: "CREATE TABLE ptah_dev.r (k UInt64, v String) ENGINE = EmbeddedRocksDB(0, '/tmp/rocks') PRIMARY KEY k",
 			wantErr: `clickhouse migration replay rejects EmbeddedRocksDB directory because the table keeps its data in the ` +
@@ -122,9 +206,11 @@ func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 
 // A disk or a storage policy the server's configuration declares keeps each
 // table under its own path, so the guard accepts it, in a setting and in a
-// TTL move. A column that shares a setting's name is not a setting where no
-// statement assigns one. A run that trusts its SQL accepts an inline disk too,
-// as it accepts an engine that reaches past the dev database.
+// TTL move. A column that shares a setting's name is not a setting where the
+// token after it makes it part of an expression, and a string literal is not a
+// name. A run that trusts its SQL accepts an inline disk and a column the scan
+// reads as a setting too, as it accepts an engine that reaches past the dev
+// database.
 func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -141,16 +227,35 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 		{name: "a storage policy in MODIFY SETTING", statement: "ALTER TABLE ptah_dev.t MODIFY SETTING storage_policy = 'tiered'"},
 		{name: "EmbeddedRocksDB with a TTL alone", statement: "CREATE TABLE ptah_dev.r (k UInt64, v String) ENGINE = EmbeddedRocksDB(3600) PRIMARY KEY k"},
 		{name: "a column named disk", statement: "CREATE TABLE ptah_dev.t (disk String, x Int32) ENGINE = MergeTree ORDER BY x"},
-		{name: "a column named table_disk updated", statement: "ALTER TABLE ptah_dev.volumes UPDATE table_disk = 'hot' WHERE id = 1"},
-		{name: "a column named table_disk compared", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk = 'x'"},
+		{name: "a column named table_disk selected", statement: "INSERT INTO ptah_dev.paths SELECT table_disk FROM ptah_dev.src"},
+		{name: "a column named table_disk compared with IN", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk IN ('x', 'y')"},
+		{name: "a column named table_disk compared with NOT IN", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk NOT IN ('x')"},
+		{name: "a column named table_disk compared with !=", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk != 'x'"},
+		{name: "a column named table_disk compared with <=", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk <= 1"},
+		{name: "a column named table_disk cast", statement: "INSERT INTO ptah_dev.paths SELECT table_disk::String FROM ptah_dev.src"},
+		{name: "a column named table_disk tested for NULL", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk IS NULL AND id = 1"},
+		{
+			name:      "a column named remote_fs_zero_copy_zookeeper_path matched",
+			statement: "INSERT INTO ptah_dev.paths SELECT x FROM ptah_dev.src WHERE remote_fs_zero_copy_zookeeper_path LIKE '/x%'",
+		},
+		{name: "a setting's name in a string literal", statement: "ALTER TABLE ptah_dev.s DELETE WHERE 'table_disk' = name"},
 		{name: "a row of TSV text that reads as a setting", statement: "INSERT INTO ptah_dev.notes FORMAT TSV\nSETTINGS table_disk = 1"},
 		{
-			name:      "a column named remote_fs_zero_copy_zookeeper_path in a query",
-			statement: "INSERT INTO ptah_dev.paths SELECT remote_fs_zero_copy_zookeeper_path = '/x' FROM ptah_dev.src",
+			name:      "a configured disk after numbers",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS ratio_of_defaults_for_sparse_serialization = 1e-100, index_granularity = 0x2000, merge_with_ttl_timeout = 1_000, disk = 'local2'",
+		},
+		{
+			name:      "a configured disk after a fraction with no leading digit",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS ratio_of_defaults_for_sparse_serialization = .5, disk = 'local2'",
 		},
 		{
 			name:      "an inline disk on a trusted run",
 			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = disk(type = 'local', path = '/tmp/x/')",
+			trusted:   true,
+		},
+		{
+			name:      "a column named table_disk updated on a trusted run",
+			statement: "ALTER TABLE ptah_dev.volumes UPDATE table_disk = 'hot' WHERE id = 1",
 			trusted:   true,
 		},
 	}
@@ -165,12 +270,12 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 	}
 }
 
-// A setting after a number of any form ClickHouse reads is read as a setting:
-// 26.11 and 24.10 read 1e-100, 0x2000, 0b1, 1_000 and 1e9 as one number each,
-// and a reader that splits one ends the list at the second piece. Each row is
-// a list position and a refused setting after each number.
+// A setting after a number of any form ClickHouse reads is refused: 26.11 and
+// 24.10 read 1e-100, 0x2000, 0b1, 1_000, .5 and 1e9 as one number each, and
+// the lexer splits some of them, which the scan does not depend on. Each row
+// is a list position and a refused setting after each value.
 func TestGuardValidate_FailurePathSettingAfterANumber(t *testing.T) {
-	numbers := []string{"1e-100", "0x2000", "0b1", "1_000", "1e9", "1E+3", "-1e-100", "0x1.8p3"}
+	numbers := []string{"1e-100", "0x2000", "0b1", "1_000", "1e9", "1E+3", "-1e-100", "0x1.8p3", ".5", "-inf"}
 	positions := []struct {
 		name   string
 		format string
@@ -204,5 +309,145 @@ func TestGuardValidate_FailurePathSettingAfterANumber(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// 26.11 reads a setting written with no value as set to true, at the end of a
+// list, before a comma and before a clause, so a storage setting's name is
+// refused with no equals sign after it too.
+func TestGuardValidate_FailurePathBareStorageSetting(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		wantErr   string
+	}{
+		{
+			name:      "table_disk at the end of a table's settings",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = 'web_disk', table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "table_disk before another setting",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS table_disk, index_granularity = 8192",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "table_disk before a comment",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS table_disk COMMENT 'c'",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a zero-copy Keeper path with no value",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS remote_fs_zero_copy_zookeeper_path",
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+		{
+			name:      "table_disk in MODIFY SETTING",
+			statement: "ALTER TABLE ptah_dev.t MODIFY SETTING table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "table_disk in a database's settings",
+			statement: "CREATE DATABASE ptah_dev_2 ENGINE = Atomic SETTINGS table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "table_disk for the session",
+			statement: "SET merge_tree_table_disk",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a zero-copy Keeper path for the session after another setting",
+			statement: "SET max_threads, merge_tree_remote_fs_zero_copy_zookeeper_path",
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// A clause that ends in a column the settings follow, whatever the column is
+// called, leaves the settings refused: measured on 26.11 and 24.10, `ORDER BY
+// key SETTINGS disk = disk(...)` creates the table, and a word such as key,
+// ttl, view, alias or where is a column name there. Each row is a clause, a
+// column and a refused setting after them.
+func TestGuardValidate_FailurePathSettingAfterAKeywordColumn(t *testing.T) {
+	clauses := []string{"ORDER BY %[1]s", "ORDER BY %[1]s PRIMARY KEY %[1]s", "ORDER BY %[1]s SAMPLE BY %[1]s", "ORDER BY d TTL %[1]s"}
+	columns := []string{"key", "ttl", "view", "alias", "where"}
+	settings := []struct {
+		setting   string
+		operation string
+	}{
+		{setting: "disk = disk(type = local, path = '/tmp/x/')", operation: "inline disk definition"},
+		{setting: "table_disk = 1", operation: "table_disk setting"},
+		{setting: "remote_fs_zero_copy_zookeeper_path = '/x'", operation: "remote_fs_zero_copy_zookeeper_path setting"},
+	}
+	for _, clause := range clauses {
+		for _, column := range columns {
+			for _, setting := range settings {
+				t.Run(fmt.Sprintf(clause, column)+" "+setting.operation, func(t *testing.T) {
+					c := qt.New(t)
+
+					statement := fmt.Sprintf("CREATE TABLE ptah_dev.t (d DateTime, %[1]s UInt64) ENGINE = MergeTree ", column) +
+						fmt.Sprintf(clause, column) + " SETTINGS " + setting.setting
+					err := clickHouseGuard(c).Validate(statement, replay.Scope{Database: "ptah_dev"})
+
+					c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+					c.Assert(err, qt.ErrorMatches, `clickhouse migration replay rejects `+setting.operation+` because .*`)
+				})
+			}
+		}
+	}
+}
+
+// A column named like a storage setting is read as the setting where the
+// token after it does not make it part of an expression: where it is declared,
+// assigned, compared with an equals sign or listed before a comma. The guard
+// refuses it there rather than read which list it stands in; a run that
+// trusts its SQL replays it.
+func TestGuardValidate_FailurePathStorageSettingNameAsAColumn(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		wantErr   string
+	}{
+		{
+			name:      "declared",
+			statement: "CREATE TABLE ptah_dev.volumes (id UInt64, table_disk String) ENGINE = MergeTree ORDER BY id",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "updated",
+			statement: "ALTER TABLE ptah_dev.volumes UPDATE table_disk = 'hot' WHERE id = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "compared with an equals sign",
+			statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk = 'x'",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "selected before another column",
+			statement: "INSERT INTO ptah_dev.paths SELECT remote_fs_zero_copy_zookeeper_path, x FROM ptah_dev.src",
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
 	}
 }

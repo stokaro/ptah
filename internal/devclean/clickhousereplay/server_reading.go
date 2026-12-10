@@ -229,9 +229,11 @@ func printedRefusal(err error) reading {
 // The second reading catches a disagreement only where the printed text reads
 // differently: the guard reads it with the same lexer and the same readers, so
 // a token the lexer splits where the server does not is split in both readings
-// and the two agree. Such a split is closed where it arises, in the lexer
-// (lexer.Options.ExtendedNumbers) and in readers that refuse a list they
-// cannot read to its end ([refuseUnreadableSettingList]).
+// and the two agree. So no check may trust a boundary a split could move: the
+// storage settings are found by a scan of the whole statement
+// ([externalStorageSetting]), which reads no boundary between values, and an
+// INSERT header the guard cannot read to VALUES or FORMAT is read as SQL to
+// the end of the statement.
 func serverText(stmt string, tokens []lexer.Token) string {
 	if end, ok := insertHeaderEnd(tokens); ok {
 		return stmt[:tokens[end].End]

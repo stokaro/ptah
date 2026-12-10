@@ -1122,9 +1122,8 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so does a statement the server reads otherwise than the guard, or one with a
-settings list the guard cannot read to its end: the guard cannot say where such
-a statement acts.
+so does a statement the server reads otherwise than the guard: the guard
+cannot say where such a statement acts.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

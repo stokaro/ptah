@@ -49,9 +49,6 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if err := refuseQueryParameter(tokens); err != nil {
 		return err
 	}
-	if err := refuseUnreadableSettingList(tokens); err != nil {
-		return err
-	}
 	if err := rejectClickHouseGlobalMutation(tokens, scope); err != nil {
 		return err
 	}
