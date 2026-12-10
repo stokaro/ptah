@@ -1594,7 +1594,7 @@ func withMaterializedFromSource(
 // materializedState creates a declared state on the dev database, reads it
 // back and returns what was read, with the declaration's coverage record. A
 // declaration loaded for another dialect than the dev server's is loaded
-// again for the server's ([loadedForAnotherDialect]).
+// again for the server's ([LoadedForAnotherDialect]).
 func materializedState(
 	ctx context.Context,
 	service renderer.SchemaService,
@@ -1621,7 +1621,7 @@ func materializedState(
 	if err := devlock.EnsureDistinct(ctx, devConn, opts.Protected...); err != nil {
 		return atlassource.State{}, err
 	}
-	if server := devConn.Info().Dialect; loadedForAnotherDialect(opts.Dialect, server) {
+	if server := devConn.Info().Dialect; LoadedForAnotherDialect(opts.Dialect, server) {
 		reload := opts
 		reload.Dialect = server
 		declared, err = resolveDiffSource(ctx, set, reload)
