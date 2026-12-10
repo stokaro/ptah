@@ -133,44 +133,16 @@ const inlineDiskTimeout = 90 * time.Second
 // an s3 disk's endpoint while it creates the table: a replay that ran it would
 // reach whatever host the migration names. The replay refuses the statement by
 // the setting's name before the shadow runs it, on either line, and the target
-// and the shadow hold nothing. The setting is read after a number written with
-// an exponent, which formatQuery prints back as written on both lines, and on
-// 26.11 after a setting named with no value.
+// and the shadow hold nothing.
 func TestBaselineShadowRefusesAnInlineDiskE2E(t *testing.T) {
-	const disk = "disk = disk(type = 's3', endpoint = 'http://127.0.0.1:1/bucket/root/', access_key_id = 'a', secret_access_key = 'b')"
+	const statement = "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
+		"disk = disk(type = 's3', endpoint = 'http://127.0.0.1:9/bucket/root/', access_key_id = 'a', secret_access_key = 'b')"
 	tests := []struct {
-		name      string
-		engine    dbtarget.Engine
-		statement string
+		name   string
+		engine dbtarget.Engine
 	}{
-		{
-			name:      "26.11",
-			engine:    dbtarget.ClickHouse,
-			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " + disk,
-		},
-		{
-			name:      "24.10",
-			engine:    dbtarget.ClickHouse2410,
-			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " + disk,
-		},
-		{
-			name:   "26.11 after an exponent",
-			engine: dbtarget.ClickHouse,
-			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
-				"ratio_of_defaults_for_sparse_serialization = 1e-100, " + disk,
-		},
-		{
-			name:   "24.10 after an exponent",
-			engine: dbtarget.ClickHouse2410,
-			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
-				"ratio_of_defaults_for_sparse_serialization = 1e-100, " + disk,
-		},
-		{
-			name:   "26.11 after a setting with no value",
-			engine: dbtarget.ClickHouse,
-			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS " +
-				"ratio_of_defaults_for_sparse_serialization, " + disk,
-		},
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
 	}
 
 	for _, test := range tests {
@@ -183,12 +155,61 @@ func TestBaselineShadowRefusesAnInlineDiskE2E(t *testing.T) {
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
 				"migrations", "baseline",
 				"--db-url", target,
-				"--migrations-dir", writeStepDirectory(c, [][]string{{test.statement}}),
+				"--migrations-dir", writeStepDirectory(c, [][]string{{statement}}),
 				"--shadow-db", shadow,
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects inline disk definition because .*`)
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A local disk the statement defines names a directory on the server.
+// Measured on 24.10 with the refusal taken out, CREATE TABLE ... SETTINGS
+// disk = disk(type = local, path = ...) fails for want of
+// custom_local_disks_base_directory, yet registers a __tmp_internal_ disk at
+// the path and creates the directory, and both outlive DROP DATABASE; 26.11
+// refuses the disk itself. The replay refuses the statement before the shadow
+// runs it, after a sorting key in a column called key, after a number the
+// lexer splits, and on 26.11 after a setting written with no value, and the
+// server registers no disk at the path.
+func TestBaselineShadowRefusesALocalInlineDiskE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		before string
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 after an exponent", engine: dbtarget.ClickHouse, before: "ratio_of_defaults_for_sparse_serialization = 1e-100, "},
+		{name: "24.10 after an exponent", engine: dbtarget.ClickHouse2410, before: "ratio_of_defaults_for_sparse_serialization = 1e-100, "},
+		{name: "26.11 after a setting with no value", engine: dbtarget.ClickHouse, before: "ratio_of_defaults_for_sparse_serialization, "},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			path := "/var/lib/clickhouse/disks/" + databaseNameOf(c, shadow) + "/"
+			statement := "CREATE TABLE events (key UInt64) ENGINE = MergeTree ORDER BY key SETTINGS " + test.before +
+				"disk = disk(type = local, path = '" + path + "')"
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "baseline",
+				"--db-url", target,
+				"--migrations-dir", writeStepDirectory(c, [][]string{{statement}}),
+				"--shadow-db", shadow,
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects inline disk definition because .*`)
+			c.Assert(catalogReadBack(c, adminURL, []string{"SELECT name FROM system.disks WHERE path = '" + path + "'"}),
+				qt.DeepEquals, [][]string{{}})
 			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})
