@@ -69,7 +69,50 @@ func Open(ctx context.Context, url string) (profiling.Collector, error) {
 		"SELECT set_config('application_name', $1, false)", profiling.ObserverApplicationName); err != nil {
 		return nil, errors.Join(fmt.Errorf("name the profile observer session: %w", err), collector.Close())
 	}
+	if _, err := session.ExecContext(ctx, fingerprintSettings); err != nil {
+		return nil, errors.Join(fmt.Errorf("set the profile observer's output formats: %w", err), collector.Close())
+	}
 	return collector, nil
+}
+
+// fingerprintSettings fixes the text form the fingerprint hashes. A row's
+// text depends on the session's time zone, date and interval styles, float
+// digits and bytea output, so without these the same rows would fingerprint
+// differently on two servers configured differently.
+const fingerprintSettings = `SELECT set_config('TimeZone', 'UTC', false),
+	set_config('DateStyle', 'ISO, MDY', false),
+	set_config('IntervalStyle', 'postgres', false),
+	set_config('extra_float_digits', '1', false),
+	set_config('bytea_output', 'hex', false)`
+
+// CheckServer refuses a role that cannot create databases. A profiled run
+// creates one for each case, and without the privilege the first CREATE
+// DATABASE fails after the run has started. Role attributes are not
+// inherited through membership, so the role's own attributes decide.
+func CheckServer(ctx context.Context, url string) error {
+	connection, err := dbschema.ConnectToDatabase(ctx, url)
+	if err != nil {
+		return fmt.Errorf("connect to check the role: %w", err)
+	}
+	defer connection.Close()
+	var role string
+	var canCreate bool
+	if err := connection.QueryRowContext(ctx,
+		"SELECT current_user, rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user",
+	).Scan(&role, &canCreate); err != nil {
+		return fmt.Errorf("read the role's attributes: %w", err)
+	}
+	if !canCreate {
+		return &profiling.Refusal{Reason: fmt.Sprintf(
+			"role %q has neither CREATEDB nor SUPERUSER, and a profiled run creates a database for each case; "+
+				"grant it with ALTER ROLE %s CREATEDB", role, quoteIdent(role))}
+	}
+	return nil
+}
+
+// quoteIdent quotes name as a PostgreSQL identifier.
+func quoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 type collector struct {
@@ -266,14 +309,22 @@ func (c *collector) Relations(ctx context.Context) ([]profiling.Relation, error)
 	return relations, nil
 }
 
-func (c *collector) Fingerprint(ctx context.Context) ([]profiling.TableData, error) {
+func (c *collector) Fingerprint(ctx context.Context, exclude []string) (profiling.Fingerprints, error) {
+	excluded, err := c.resolve(ctx, exclude)
+	if err != nil {
+		return profiling.Fingerprints{}, err
+	}
 	relations, err := c.Relations(ctx)
 	if err != nil {
-		return nil, err
+		return profiling.Fingerprints{}, err
 	}
-	var tables []profiling.TableData
+	var result profiling.Fingerprints
 	for _, relation := range relations {
 		if relation.Kind != profiling.RelationTable {
+			continue
+		}
+		if excluded[relation.ID] {
+			result.Excluded = append(result.Excluded, relation.Name)
 			continue
 		}
 		// The name comes from quote_ident on the server, so it is safe to
@@ -285,14 +336,33 @@ func (c *collector) Fingerprint(ctx context.Context) ([]profiling.TableData, err
 		var rowCount int64
 		var digest string
 		if err := c.session.QueryRowContext(ctx, query).Scan(&rowCount, &digest); err != nil {
-			return nil, fmt.Errorf("fingerprint %s: %w", relation.Name, err)
+			return profiling.Fingerprints{}, fmt.Errorf("fingerprint %s: %w", relation.Name, err)
 		}
 		sum := sha256.Sum256([]byte(strconv.FormatInt(rowCount, 10) + ":" + digest))
-		tables = append(tables, profiling.TableData{
+		result.Tables = append(result.Tables, profiling.TableData{
 			Table: relation.Name, Rows: rowCount, Fingerprint: hex.EncodeToString(sum[:8]),
 		})
 	}
-	return tables, nil
+	slices.SortFunc(result.Tables, func(a, b profiling.TableData) int { return strings.Compare(a.Table, b.Table) })
+	slices.Sort(result.Excluded)
+	return result, nil
+}
+
+// resolve returns the IDs of the tables identifiers name. An identifier that
+// names no table yet is left out: the table it would name holds no rows.
+func (c *collector) resolve(ctx context.Context, identifiers []string) (map[uint32]bool, error) {
+	ids := make(map[uint32]bool)
+	for _, identifier := range identifiers {
+		var id uint32
+		if err := c.session.QueryRowContext(ctx,
+			"SELECT COALESCE(to_regclass($1)::oid, 0)", identifier).Scan(&id); err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", identifier, err)
+		}
+		if id != 0 {
+			ids[id] = true
+		}
+	}
+	return ids, nil
 }
 
 // locksQuery samples the locks of every session in this database except the

@@ -776,6 +776,11 @@ type runner struct {
 	// step, for a profile's record of how the data was prepared.
 	lastRowsAffected *int64
 	lastSeed         *seeder.Result
+	// revisionTables names the tables the migrator of the last migrate_to
+	// step keeps its history in, as the migrator quotes them. Their rows
+	// record when each migration was applied, so a profile's fingerprint of
+	// the prepared rows leaves them out.
+	revisionTables []string
 }
 
 // runProfiledCase runs a case, measuring its marked steps when profile is
@@ -992,6 +997,10 @@ func (r *runner) runMigrateTo(ctx context.Context, target string) (passed bool, 
 	if err != nil {
 		return false, fmt.Sprintf("build migrator: %v", err)
 	}
+	r.revisionTables = slices.DeleteFunc(
+		[]string{m.MigrationsTableIdentifier(), m.MigrationLogTableIdentifier()},
+		func(table string) bool { return table == "" },
+	)
 
 	normalized := strings.ToLower(strings.TrimSpace(target))
 	switch normalized {

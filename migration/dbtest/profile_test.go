@@ -191,9 +191,10 @@ func profiledReport() *dbtest.Report {
 				Settings: map[string]string{"work_mem": "4MB"},
 			},
 			Preparation: dbtest.ProfilePreparation{
-				Baseline:    "1",
-				TablesState: dbtest.MetricMeasured,
-				Tables:      []dbtest.TableFingerprint{{Table: "public.orders", Rows: 100, Fingerprint: "00ff"}},
+				Baseline:       "1",
+				TablesState:    dbtest.MetricMeasured,
+				Tables:         []dbtest.TableFingerprint{{Table: "public.orders", Rows: 100, Fingerprint: "00ff"}},
+				ExcludedTables: []string{"public.schema_migrations", "public.schema_migrations_log"},
 			},
 			Steps: []dbtest.StepProfile{{
 				Index: 2, Name: "change", Kind: "migrate_to", Outcome: "passed", ElapsedNS: 1_500_000_000,
@@ -223,18 +224,21 @@ func TestReport_Profile_HappyPath(t *testing.T) {
 		{format: "text", want: []string{
 			"FAIL  case \"widen\"",
 			"rewrites: unavailable (needs a superuser)",
+			"not fingerprinted, revision history: public.schema_migrations, public.schema_migrations_log",
 			"AccessExclusiveLock on public.orders held by pid 7, 140 sample(s), at least 1.4s, upper bound open",
 			"stored growth +1.0 MiB (not peak)",
 			`LIMIT    step 2 "change": require rewrites -- rewrites is unavailable: needs a superuser`,
 		}},
 		{format: "json", want: []string{
 			`"profile_failed": true`,
+			`"excluded_tables": [`,
 			`"state": "unavailable"`,
 			`"at_least_ns": 1400000000`,
 			`"rule": "require rewrites"`,
 		}},
 		{format: "html", want: []string{
 			`class="profile"`,
+			"not fingerprinted, revision history: public.schema_migrations, public.schema_migrations_log",
 			"rewrites: unavailable",
 			"at least 1.4s, upper bound open",
 			"LIMIT step 2 &#34;change&#34;: require rewrites",

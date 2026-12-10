@@ -77,6 +77,9 @@ func writePreparationText(b *strings.Builder, preparation ProfilePreparation) {
 	for _, table := range preparation.Tables {
 		fmt.Fprintf(b, "        table %s: %d row(s), fingerprint %s\n", table.Table, table.Rows, table.Fingerprint)
 	}
+	if len(preparation.ExcludedTables) > 0 {
+		fmt.Fprintf(b, "        not fingerprinted, revision history: %s\n", strings.Join(preparation.ExcludedTables, ", "))
+	}
 }
 
 func stepText(index int, name string) string {
@@ -238,6 +241,7 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 <table>{{range .Preparation.Steps}}<tr><td>{{steplabel .Index .Name}}</td><td>{{.Kind}}</td><td>{{if .SHA256}}sha256:{{short .SHA256}}{{end}}{{if .Env}}env {{.Env}}{{end}}{{- /* */ -}}
 {{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{end}}
 {{range .Preparation.Tables}}<tr><td>table {{.Table}}</td><td>{{.Rows}} row(s)</td><td>fingerprint {{.Fingerprint}}</td><td></td></tr>{{end}}</table>
+{{if .Preparation.ExcludedTables}}<div class="note">not fingerprinted, revision history: {{join .Preparation.ExcludedTables ", "}}</div>{{end}}
 {{if ne .Preparation.TablesState "measured"}}<div class="state">tables: {{.Preparation.TablesState}} -- {{.Preparation.TablesReason}}</div>{{end}}
 {{range .Steps}}<h3>{{steplabel .Index .Name}} ({{.Kind}}) {{.Outcome}} in {{duration .ElapsedNS}}</h3>
 {{if .Statements}}<table>{{range .Statements}}<tr><td>{{.Label}}</td><td>{{duration .ElapsedNS}}</td><td>{{.Error}}</td></tr>{{end}}</table>{{end}}

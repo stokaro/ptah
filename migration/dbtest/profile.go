@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ptah.run/internal/atlasurl"
+	"ptah.run/migration/internal/profiling"
 	"ptah.run/migration/internal/profiling/collectors"
 	"ptah.run/migration/internal/scratchdb"
 )
@@ -141,6 +142,11 @@ type ProfilePreparation struct {
 	// Tables holds the row count and fingerprint of every table, read after
 	// the preparation and before the first profiled step.
 	Tables []TableFingerprint `json:"tables"`
+	// ExcludedTables are the tables the fingerprint leaves out: the revision
+	// history a migrate_to step writes, whose rows record when each migration
+	// was applied and so differ on every run. A table is listed only when it
+	// exists.
+	ExcludedTables []string `json:"excluded_tables,omitempty"`
 	// TablesState is the state of the fingerprint read.
 	TablesState  MetricState `json:"tables_state"`
 	TablesReason string      `json:"tables_reason,omitempty"`
@@ -405,7 +411,9 @@ func (o *ProfileOptions) Check(dbURL string, cases []Case) error {
 // refuseUnprofilableRun refuses a profiled run before anything is
 // provisioned. Beyond [ProfileOptions.Check], it refuses a server where the run
 // cannot create a database, which leaves only the caller's database, and
-// profiling never instruments that one.
+// profiling never instruments that one. It connects to ask the server, so a
+// role without the privilege is refused by name before the first case rather
+// than failing when the first case's database is created.
 func refuseUnprofilableRun(ctx context.Context, profile *ProfileOptions, dbURL string, cases []Case) error {
 	if profile == nil {
 		return nil
@@ -415,6 +423,19 @@ func refuseUnprofilableRun(ctx context.Context, profile *ProfileOptions, dbURL s
 	}
 	if err := scratchdb.CanIsolate(ctx, dbURL); err != nil {
 		return fmt.Errorf("%w: %w", ErrProfileRefused, err)
+	}
+	dialect, err := atlasurl.DialectFromURL(dbURL)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrProfileRefused, err)
+	}
+	service, _ := collectors.Lookup(dialect)
+	err = service.CheckServer(ctx, dbURL)
+	var refusal *profiling.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		return fmt.Errorf("%w: %w", ErrProfileRefused, err)
+	case err != nil:
+		return fmt.Errorf("check the profiling server: %w", err)
 	}
 	return nil
 }

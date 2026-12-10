@@ -44,6 +44,9 @@ type caseProfiler struct {
 	// prepared is set once the first profiled step is about to run; steps
 	// before it are preparation and steps after it are neither.
 	prepared bool
+	// revisionTables are the revision history tables the preparation's
+	// migrate_to steps wrote, which the fingerprint leaves out.
+	revisionTables []string
 }
 
 // openCaseProfiler connects the observer to the case's database and installs
@@ -119,6 +122,7 @@ func (p *caseProfiler) recordPreparation(index int, step Step, passed bool, r *r
 		prepared.Files = fixtureFiles(r.lastSeed)
 	case step.MigrateTo != "":
 		p.profile.Preparation.Baseline = strings.TrimSpace(step.MigrateTo)
+		p.revisionTables = r.revisionTables
 	}
 	p.profile.Preparation.Steps = append(p.profile.Preparation.Steps, prepared)
 }
@@ -147,14 +151,15 @@ func (p *caseProfiler) finishPreparation(ctx context.Context) {
 		return
 	}
 	p.prepared = true
-	tables, err := p.collector.Fingerprint(ctx)
+	fingerprints, err := p.collector.Fingerprint(ctx, p.revisionTables)
 	if err != nil {
 		p.profile.Preparation.TablesState = MetricFailed
 		p.profile.Preparation.TablesReason = err.Error()
 		return
 	}
 	p.profile.Preparation.TablesState = MetricMeasured
-	for _, table := range tables {
+	p.profile.Preparation.ExcludedTables = fingerprints.Excluded
+	for _, table := range fingerprints.Tables {
 		p.profile.Preparation.Tables = append(p.profile.Preparation.Tables, TableFingerprint{
 			Table: table.Table, Rows: table.Rows, Fingerprint: table.Fingerprint,
 		})

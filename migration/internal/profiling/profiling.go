@@ -116,6 +116,15 @@ type TableData struct {
 	Fingerprint string
 }
 
+// Fingerprints identifies the rows of the test database's tables.
+type Fingerprints struct {
+	// Tables are the tables fingerprinted, ordered by name.
+	Tables []TableData
+	// Excluded are the qualified names of the tables left out, ordered by
+	// name. A table asked to be left out that does not exist is not listed.
+	Excluded []string
+}
+
 // RewriteEvent is one table rewrite the server announced.
 type RewriteEvent struct {
 	// Sequence orders the events.
@@ -139,6 +148,16 @@ type Rewrites struct {
 	Events []RewriteEvent
 }
 
+// Refusal is the error a collector returns when a server it reached cannot
+// host a profiled run, as opposed to one it could not reach or read.
+type Refusal struct {
+	// Reason says what the server lacks, in a sentence a user can act on.
+	Reason string
+}
+
+// Error returns the reason.
+func (r *Refusal) Error() string { return r.Reason }
+
 // Collector observes one test database through a session of its own.
 //
 // Calls are sequential: the profiling workflow never calls two methods at
@@ -156,8 +175,10 @@ type Collector interface {
 	RewritesSince(ctx context.Context, mark int64) (Rewrites, error)
 	// Relations lists the storage-bearing relations of the test database.
 	Relations(ctx context.Context) ([]Relation, error)
-	// Fingerprint identifies the rows of every table in the test database.
-	Fingerprint(ctx context.Context) ([]TableData, error)
+	// Fingerprint identifies the rows of every table in the test database
+	// except those exclude names. An exclude entry is an identifier in the
+	// engine's own quoting, resolved the way the server resolves it.
+	Fingerprint(ctx context.Context, exclude []string) (Fingerprints, error)
 	// Locks takes one lock sample.
 	Locks(ctx context.Context) ([]Lock, error)
 	// Close releases the observer session. It is safe to call more than once.
@@ -171,4 +192,8 @@ type Service struct {
 	Dialect string
 	// Open connects an observer session to the test database url names.
 	Open func(ctx context.Context, url string) (Collector, error)
+	// CheckServer connects to the server url names, before a profiled run
+	// creates anything, and returns a [*Refusal] when the account cannot do
+	// what the run needs.
+	CheckServer func(ctx context.Context, url string) error
 }

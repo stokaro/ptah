@@ -12,7 +12,7 @@ import (
 // All returns every built-in collector. Each call returns a new slice.
 func All() []profiling.Service {
 	return []profiling.Service{
-		{Dialect: pgprofile.Dialect, Open: pgprofile.Open},
+		{Dialect: pgprofile.Dialect, Open: pgprofile.Open, CheckServer: pgprofile.CheckServer},
 	}
 }
 

@@ -165,7 +165,7 @@ func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
 			serverURL := dbtarget.URL(c, server.engine)
-			marker := "p6338-blocked-" + randomHex(c)
+			marker := "ptah-profile-blocked-" + randomHex(c)
 
 			blocker := make(chan int, 1)
 			go holdLockUntilObservedWaiting(serverURL, marker, blocker)
@@ -323,21 +323,92 @@ func statementLabels(step dbtest.StepProfile) []string {
 	return labels
 }
 
-// TestProfile_FixtureFingerprintsRepeat prepares the same rows in two runs and
-// different rows in a third.
+// fingerprintMigration creates the table the fingerprint tests prepare. The
+// server fills id from a sequence and created from the clock when an insert
+// leaves them out.
+const fingerprintMigration = `CREATE TABLE t (
+	id      serial PRIMARY KEY,
+	k       integer NOT NULL UNIQUE,
+	v       text NOT NULL,
+	created timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+`
+
+// Inserts the fingerprint tests prepare rows with. Every value is written by
+// the insert, so the rows do not depend on when or where they were loaded.
+const (
+	explicitRows = `INSERT INTO t (id, k, v, created)
+		SELECT g, g, md5(g::text), timestamptz '2026-01-01 00:00:00+00' + g * interval '1 second'
+		FROM generate_series(1, 500) g`
+	otherRows = `INSERT INTO t (id, k, v, created)
+		SELECT g, g, md5((g * 2)::text), timestamptz '2026-01-01 00:00:00+00' + g * interval '1 second'
+		FROM generate_series(1, 500) g`
+)
+
+// TestProfile_FixtureFingerprintsRepeat prepares rows in two runs, each after
+// a baseline migration, and compares the fingerprints.
 //
-// Each run gets a database of its own, so the rows land in different physical
-// places; the fingerprint must not notice. The third row is the control that
-// makes agreement mean something: a fingerprint that ignored the rows would
-// agree there too.
+// The baseline writes revision rows that record when it ran, so they differ
+// on every run; the fingerprint leaves those tables out and lists them, in the
+// default revisions schema and in one the run names. Each run gets a database
+// of its own, so rows land in different physical places, and rows inserted in
+// another order land in another order; neither changes the fingerprint. A
+// sequence value an insert consumes without writing a row is consumed the same
+// way on every run.
+//
+// The rows that must differ are the controls. Different rows differ, which
+// makes agreement mean something. A timestamp the server fills from the clock
+// differs too: the fingerprint describes the stored rows, so a value the test
+// leaves to a non-deterministic default shows as a difference rather than
+// being hidden.
 func TestProfile_FixtureFingerprintsRepeat(t *testing.T) {
 	tests := []struct {
-		name      string
-		generator string
-		wantSame  bool
+		name            string
+		revisionsSchema string
+		first, second   []string
+		wantSame        bool
+		wantExcluded    []string
 	}{
-		{name: "same generator", generator: "md5(g::text)", wantSame: true},
-		{name: "different generator", generator: "md5((g * 2)::text)", wantSame: false},
+		{
+			name: "the same rows", first: []string{explicitRows}, second: []string{explicitRows}, wantSame: true,
+			wantExcluded: []string{"public.schema_migrations", "public.schema_migrations_log"},
+		},
+		{
+			name: "the same rows with the revision history in a schema of its own", revisionsSchema: "ptah_history",
+			first: []string{explicitRows}, second: []string{explicitRows}, wantSame: true,
+			wantExcluded: []string{"ptah_history.schema_migrations", "ptah_history.schema_migrations_log"},
+		},
+		{
+			name: "the same rows in another order", first: []string{explicitRows},
+			second: []string{explicitRows + " ORDER BY g DESC"}, wantSame: true,
+			wantExcluded: []string{"public.schema_migrations", "public.schema_migrations_log"},
+		},
+		{
+			name: "a sequence value consumed by a conflicting insert",
+			first: []string{
+				"INSERT INTO t (k, v, created) VALUES (1, 'a', '2026-01-01Z')",
+				"INSERT INTO t (k, v, created) VALUES (1, 'b', '2026-01-01Z') ON CONFLICT (k) DO NOTHING",
+				"INSERT INTO t (k, v, created) VALUES (2, 'c', '2026-01-01Z')",
+			},
+			second: []string{
+				"INSERT INTO t (k, v, created) VALUES (1, 'a', '2026-01-01Z')",
+				"INSERT INTO t (k, v, created) VALUES (1, 'b', '2026-01-01Z') ON CONFLICT (k) DO NOTHING",
+				"INSERT INTO t (k, v, created) VALUES (2, 'c', '2026-01-01Z')",
+			},
+			wantSame:     true,
+			wantExcluded: []string{"public.schema_migrations", "public.schema_migrations_log"},
+		},
+		{
+			name: "different rows", first: []string{explicitRows}, second: []string{otherRows}, wantSame: false,
+			wantExcluded: []string{"public.schema_migrations", "public.schema_migrations_log"},
+		},
+		{
+			name:         "a timestamp the server fills from the clock",
+			first:        []string{"INSERT INTO t (k, v) SELECT g, md5(g::text) FROM generate_series(1, 500) g"},
+			second:       []string{"INSERT INTO t (k, v) SELECT g, md5(g::text) FROM generate_series(1, 500) g"},
+			wantSame:     false,
+			wantExcluded: []string{"public.schema_migrations", "public.schema_migrations_log"},
+		},
 	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -346,28 +417,84 @@ func TestProfile_FixtureFingerprintsRepeat(t *testing.T) {
 					c := qt.New(t)
 					serverURL := dbtarget.URL(c, server.engine)
 
-					baseline := fingerprintOf(c, serverURL, "md5(g::text)")
-					got := fingerprintOf(c, serverURL, test.generator)
+					first := preparationOf(c, serverURL, test.revisionsSchema, test.first)
+					second := preparationOf(c, serverURL, test.revisionsSchema, test.second)
 
-					c.Assert(got.Rows, qt.Equals, int64(500))
-					c.Assert(got.Fingerprint == baseline.Fingerprint, qt.Equals, test.wantSame)
+					c.Assert(first.ExcludedTables, qt.DeepEquals, test.wantExcluded)
+					c.Assert(second.ExcludedTables, qt.DeepEquals, test.wantExcluded)
+					c.Assert(fingerprintedTables(second), qt.DeepEquals, []string{"public.t"})
+					c.Assert(slices.Equal(first.Tables, second.Tables), qt.Equals, test.wantSame,
+						qt.Commentf("first %v, second %v", first.Tables, second.Tables))
 				})
 			}
 		})
 	}
 }
 
-func fingerprintOf(c *qt.C, serverURL, generator string) dbtest.TableFingerprint {
-	report := runProfile(c, serverURL, &dbtest.ProfileOptions{}, dbtest.Case{Name: "fingerprint", Steps: []dbtest.Step{
-		{Exec: "CREATE TABLE t (id integer PRIMARY KEY, v text NOT NULL)"},
-		{Exec: "INSERT INTO t SELECT g, " + generator + " FROM generate_series(1, 500) g"},
-		{Exec: "ALTER TABLE t ADD COLUMN x integer", Profile: true},
-	}})
+// preparationOf migrates a fresh case database to the baseline, runs inserts,
+// and returns what the profile recorded about the prepared rows.
+func preparationOf(c *qt.C, serverURL, revisionsSchema string, inserts []string) dbtest.ProfilePreparation {
+	migrations := c.TempDir()
+	writeMigration(c, migrations, "0000000001_t.up.sql", fingerprintMigration)
+	writeMigration(c, migrations, "0000000001_t.down.sql", "DROP TABLE t;\n")
+	steps := []dbtest.Step{{Name: "baseline", MigrateTo: "1"}}
+	for _, insert := range inserts {
+		steps = append(steps, dbtest.Step{Exec: insert})
+	}
+	steps = append(steps, dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN x integer", Profile: true})
+
+	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
+		Runtime:         must.Must(builtin.New()),
+		DBURL:           serverURL,
+		MigrationsDir:   migrations,
+		RevisionsSchema: revisionsSchema,
+		Profile:         &dbtest.ProfileOptions{},
+		Cases:           []dbtest.Case{{Name: "fingerprint", Steps: steps}},
+	})
+	c.Assert(err, qt.IsNil)
 	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 	preparation := report.Cases[0].Profile.Preparation
 	c.Assert(preparation.TablesState, qt.Equals, dbtest.MetricMeasured)
-	c.Assert(preparation.Tables, qt.HasLen, 1)
-	return preparation.Tables[0]
+	return preparation
+}
+
+func fingerprintedTables(preparation dbtest.ProfilePreparation) []string {
+	var tables []string
+	for _, table := range preparation.Tables {
+		tables = append(tables, table.Table)
+	}
+	return tables
+}
+
+// TestProfile_ARoleThatCannotCreateDatabasesIsRefusedBeforeAnyCase runs a
+// profiled case as a role without CREATEDB. The run is refused by name before
+// it creates anything, rather than failing on the first case's CREATE
+// DATABASE. The tests below that run as a role with CREATEDB and without
+// SUPERUSER are the control: the refusal keys on the privilege, not on the
+// role being unprivileged.
+func TestProfile_ARoleThatCannotCreateDatabasesIsRefusedBeforeAnyCase(t *testing.T) {
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			serverURL := dbtarget.URL(c, server.engine)
+			role, roleURL := createRole(c, serverURL, "NOCREATEDB")
+			before := scratchDatabaseCount(c, serverURL)
+
+			report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
+				Runtime: must.Must(builtin.New()),
+				DBURL:   roleURL,
+				Profile: &dbtest.ProfileOptions{},
+				Cases:   []dbtest.Case{profiledCase("refused", dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN x integer"})},
+			})
+
+			c.Assert(err, qt.ErrorIs, dbtest.ErrProfileRefused)
+			c.Assert(err, qt.ErrorMatches, `cannot profile this run: role "`+role+
+				`" has neither CREATEDB nor SUPERUSER, and a profiled run creates a database for each case; `+
+				`grant it with ALTER ROLE "`+role+`" CREATEDB`)
+			c.Assert(report, qt.IsNil)
+			c.Assert(scratchDatabaseCount(c, serverURL), qt.Equals, before)
+		})
+	}
 }
 
 // TestProfile_UnavailableRewriteEvidenceIsNotAZero runs as a role that cannot
@@ -381,7 +508,7 @@ func TestProfile_UnavailableRewriteEvidenceIsNotAZero(t *testing.T) {
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
-			roleURL := unprivilegedRole(c, dbtarget.URL(c, server.engine))
+			_, roleURL := createRole(c, dbtarget.URL(c, server.engine), "CREATEDB")
 
 			report := runProfile(c, roleURL, &dbtest.ProfileOptions{}, profiledCase("rewrite",
 				dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT (random() * 10)::integer"}))
@@ -405,7 +532,7 @@ func TestProfile_ARequiredMetricThatIsUnavailableFailsTheCase(t *testing.T) {
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
-			roleURL := unprivilegedRole(c, dbtarget.URL(c, server.engine))
+			_, roleURL := createRole(c, dbtarget.URL(c, server.engine), "CREATEDB")
 
 			report := runProfile(c, roleURL,
 				&dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{dbtest.MetricRewrites}},
@@ -419,21 +546,22 @@ func TestProfile_ARequiredMetricThatIsUnavailableFailsTheCase(t *testing.T) {
 	}
 }
 
-// unprivilegedRole creates a role that can create databases and nothing more,
-// and returns serverURL connecting as it.
-func unprivilegedRole(c *qt.C, serverURL string) string {
+// createRole creates a login role that is not a superuser, with attributes
+// such as CREATEDB or NOCREATEDB, and returns its name and serverURL
+// connecting as it.
+func createRole(c *qt.C, serverURL, attributes string) (role, roleURL string) {
 	ctx := context.Background()
 	server := must.Must(dbschema.ConnectToDatabase(ctx, serverURL))
 	c.Cleanup(func() { _ = server.Close() })
-	role := "p6338_profiler_" + randomHex(c)
+	role = "ptah_profiler_" + randomHex(c)
 	password := randomHex(c)
-	_, err := server.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN CREATEDB PASSWORD '"+password+"'")
+	_, err := server.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER "+attributes+" PASSWORD '"+password+"'")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { _, _ = server.ExecContext(ctx, "DROP ROLE "+role) })
 	parsed, err := url.Parse(serverURL)
 	c.Assert(err, qt.IsNil)
 	parsed.User = url.UserPassword(role, password)
-	return parsed.String()
+	return role, parsed.String()
 }
 
 func violationRules(profile *dbtest.CaseProfile) []string {
@@ -570,7 +698,7 @@ func TestProfile_ACanceledRunLeavesNothingBehind(t *testing.T) {
 			c := qt.New(t)
 			serverURL := dbtarget.URL(c, server.engine)
 			before := scratchDatabaseCount(c, serverURL)
-			marker := "p6338-cancel-" + randomHex(c)
+			marker := "ptah-profile-cancel-" + randomHex(c)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			go cancelWhenRunning(serverURL, marker, cancel)
