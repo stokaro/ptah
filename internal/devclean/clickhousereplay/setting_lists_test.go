@@ -53,7 +53,9 @@ func TestGuardValidate_FailurePathSettingAfterABareName(t *testing.T) {
 // A settings list that ends where the server reads neither the end of the
 // statement nor a clause is refused, the setting after it unread, on a run
 // that trusts its SQL as well. The server refuses each of these lists: an
-// expression, a cast and two values in a row are not values to it.
+// expression, a cast and two values in a row are not values to it. An
+// implicit alias called settings stands where a list can and is refused too;
+// AS or backticks make it a name.
 func TestGuardValidate_FailurePathUnreadableSettingList(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -93,6 +95,16 @@ func TestGuardValidate_FailurePathUnreadableSettingList(t *testing.T) {
 				`names, each with an optional = and a literal value, and a list it cannot read to its end can hold a ` +
 				`setting it does not see; write each setting as name = value with a literal value, and quote a column ` +
 				`or a table called settings in backticks`,
+		},
+		{
+			name:      "a name with no value before a clause no list stands before",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS table_disk PRIMARY KEY x",
+			wantErr:   `clickhouse migration replay rejects a SETTINGS list that ends at "PRIMARY" because .*`,
+		},
+		{
+			name:      "an implicit alias called settings",
+			statement: "CREATE VIEW ptah_dev.v AS SELECT x FROM ptah_dev.t settings JOIN ptah_dev.u USING x",
+			wantErr:   `clickhouse migration replay rejects a SETTINGS list that ends at "ptah_dev" because .*`,
 		},
 		{
 			name:      "on a trusted run",
@@ -153,6 +165,11 @@ func TestGuardValidate_HappyPathSettingList(t *testing.T) {
 		{name: "a column called settings selected", statement: "CREATE VIEW ptah_dev.v AS SELECT settings FROM ptah_dev.users WHERE settings != ''"},
 		{name: "a table called settings", statement: "CREATE TABLE ptah_dev.settings (key String, value String) ENGINE = MergeTree ORDER BY key"},
 		{name: "rows into a table called settings", statement: "INSERT INTO ptah_dev.settings (key, value) VALUES ('a', 'b')"},
+		{
+			name:      "a column called settings as a default",
+			statement: "CREATE TABLE ptah_dev.t (settings String, y String DEFAULT settings, z UInt8) ENGINE = MergeTree ORDER BY z",
+		},
+		{name: "a subquery called settings", statement: "CREATE VIEW ptah_dev.v AS WITH settings AS (SELECT 1 AS x) SELECT x FROM settings"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

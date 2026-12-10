@@ -41,14 +41,17 @@ type settingListStart struct {
 }
 
 // settingListStarts returns where each list of settings in tokens begins: the
-// items of a SET statement, of MODIFY SETTING, and after each SETTINGS
+// items of a SET statement other than SET ROLE and SET DEFAULT ROLE, of MODIFY
+// SETTING, and after each SETTINGS
 // keyword, which a table, a column, a view's inner engine, a database, a
 // dictionary and a query take, its list parenthesized or not. SETTINGS where a
 // name stands is a column or a table called settings, and opens no list; see
-// [namePrecedes].
+// [namePrecedes]. An implicit alias called settings, as in `FROM t settings
+// JOIN u`, stands where a list can, and its list is refused.
 func settingListStarts(tokens []lexer.Token) []settingListStart {
 	var starts []settingListStart
-	if clickHouseKeywordSequenceAt(tokens, 0, "SET") {
+	if clickHouseKeywordSequenceAt(tokens, 0, "SET") && !clickHouseKeywordSequenceAt(tokens, 1, "ROLE") &&
+		!clickHouseKeywordSequenceAt(tokens, 1, "DEFAULT", "ROLE") {
 		starts = append(starts, settingListStart{opening: "SET", first: 1})
 	}
 	for index := range tokens {
@@ -82,10 +85,12 @@ func namePrecedes(token lexer.Token) bool {
 		return false
 	}
 	switch replay.NormalizedIdentifier(token) {
-	case "AND", "AS", "BETWEEN", "BY", "CASE", "COLUMN", "DATABASE", "DICTIONARY", "DISTINCT",
-		"ELSE", "EXISTS", "FROM", "HAVING", "ILIKE", "IN", "INDEX", "INTO", "IS", "JOIN", "LIKE",
-		"NOT", "ON", "OR", "PREWHERE", "PROJECTION", "SELECT", "TABLE", "THEN", "TO", "TTL",
-		"UPDATE", "USING", "VIEW", "WHEN", "WHERE":
+	case "ALIAS", "AND", "AS", "BETWEEN", "BY", "CASE", "CLUSTER", "COLUMN", "CONSTRAINT",
+		"DATABASE", "DEFAULT", "DICTIONARY", "DISTINCT", "ELSE", "EPHEMERAL", "EXISTS", "FROM",
+		"HAVING", "ILIKE", "IN", "INDEX", "INTO", "IS", "JOIN", "KEY", "LIKE", "MATERIALIZED",
+		"NOT", "ON", "OR", "PARTITION", "PREWHERE", "PROJECTION", "RECURSIVE", "SELECT",
+		"STATISTICS", "TABLE", "TABLES", "THEN", "TO", "TTL", "UPDATE", "USING", "VIEW", "WHEN",
+		"WHERE", "WITH":
 		return true
 	default:
 		return false
@@ -94,13 +99,12 @@ func namePrecedes(token lexer.Token) bool {
 
 // settingList reads the list of settings whose first name is at index and
 // returns its items with the index of the token after the list. It reports
-// false, and no items, where no list starts at index: the first token is not
-// a name, or the token after it is neither an equals sign, a comma nor a token
-// a list ends at ([endsSettingList]), as in `SELECT settings FROM t`.
+// false, and no items, where the token at index is not a name, since no list
+// the server reads starts there. A name followed by anything is read as an
+// item, so in `SETTINGS table_disk ORDER BY x` the list is table_disk alone
+// and ends at ORDER, which [refuseUnreadableSettingList] refuses.
 func settingList(tokens []lexer.Token, index int) ([]settingItem, int, bool) {
-	if !isSettingName(tokens, index) || !(index+1 >= len(tokens) ||
-		tokens[index+1].MatchOperatorValue("=") || tokens[index+1].MatchOperatorValue(",") ||
-		endsSettingList(tokens, index+1)) {
+	if !isSettingName(tokens, index) {
 		return nil, index, false
 	}
 	var items []settingItem
