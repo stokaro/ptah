@@ -408,8 +408,9 @@ reading, or when the printed reading names another object, table UUID, engine
 clause, string argument of an engine or written-to table. This catches a
 spelling where Ptah's reading and the server's differ even when nobody has
 measured that spelling yet. The run still sends the statement as written, so
-the checksums and the recorded text stay the file's own. For an `INSERT`, the
-server is asked about the text up to its rows, after any `SETTINGS` clause,
+the checksums and the recorded text stay the file's own.
+
+For an `INSERT`, the server is asked about the text up to its rows, after any `SETTINGS` clause,
 because it reads the rows with the input format. The question lifts
 `max_query_size` for itself and for the statement it asks about, so a
 statement the server would run is never refused for its size. A statement the

@@ -66,7 +66,7 @@ func StringValue(token string, opts Options) (string, bool) {
 		}
 		return text, true
 	case opts.ControlAndHexEscapes:
-		return quotedValue(token, controlAndHexEscape)
+		return quotedValue(token, ControlAndHexEscape)
 	case opts.BackslashEscapes:
 		return quotedValue(token, mysqlEscape)
 	default:
@@ -395,9 +395,13 @@ func mysqlEscape(text string) (string, int, bool) {
 	return text[:size], size, true
 }
 
-// controlAndHexEscape decodes a backslash escape as
-// [Options.ControlAndHexEscapes] reads it.
-func controlAndHexEscape(text string) (string, int, bool) {
+// ControlAndHexEscape decodes the backslash escape whose text, after the
+// backslash, begins text, as [Options.ControlAndHexEscapes] reads it, and
+// returns what it stands for and how many bytes of text it takes. It reports
+// false for a \x without two hexadecimal digits. text must not be empty.
+// A quoted ClickHouse name takes the same escapes, so a reader of names
+// decodes them with it too.
+func ControlAndHexEscape(text string) (string, int, bool) {
 	switch character := text[0]; character {
 	case 'x':
 		if len(text) < 3 || !isHexDigit(text[1]) || !isHexDigit(text[2]) {

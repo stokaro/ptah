@@ -19,13 +19,11 @@ import (
 // formatQuery prints printed back for every statement, or, where printed is
 // empty, the statement with its comments taken out, which is how the server
 // prints a statement every reader reads alike. sent records the texts
-// formatQuery was asked to print, and queries, where it is set, the queries
-// that asked.
+// formatQuery was asked to print.
 type printingServer struct {
 	printed string
 	err     error
 	sent    *[]string
-	queries *[]string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -33,9 +31,6 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 	case strings.Contains(query, "formatQuery"):
 		statement := args[0].(string)
 		*s.sent = append(*s.sent, statement)
-		if s.queries != nil {
-			*s.queries = append(*s.queries, query)
-		}
 		printed := s.printed
 		if printed == "" {
 			printed = strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))
@@ -165,53 +160,6 @@ func TestSessionGuardValidate_HappyPathServerReading(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sent, qt.DeepEquals, test.wantSent)
-		})
-	}
-}
-
-// The query that asks lifts max_query_size above twice the text it asks about,
-// since the bound literal escapes each backslash and quote, so a statement
-// the server runs is never refused for its size. An INSERT is asked about up
-// to its rows, whatever their size.
-func TestSessionGuardValidate_HappyPathQuerySize(t *testing.T) {
-	backslashes := "SELECT '" + strings.Repeat(`\\`, 75000) + "' AS s"
-	rows := strings.Repeat("(1), ", 80000) + "(1)"
-	tests := []struct {
-		name      string
-		statement string
-		wantSent  string
-		wantQuery string
-	}{
-		{
-			name:      "a short statement",
-			statement: "TRUNCATE TABLE events",
-			wantSent:  "TRUNCATE TABLE events",
-			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 262144",
-		},
-		{
-			name:      "a statement of 150 KB backslashes",
-			statement: backslashes,
-			wantSent:  backslashes,
-			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 301052",
-		},
-		{
-			name:      "an INSERT with settings and 400 KB of rows",
-			statement: "INSERT INTO events SETTINGS async_insert = 0 VALUES " + rows,
-			wantSent:  "INSERT INTO events SETTINGS async_insert = 0 VALUES",
-			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 262144",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			var sent, queries []string
-
-			err := sessionGuard(c, printingServer{sent: &sent, queries: &queries}).
-				Validate(test.statement, replay.Scope{Database: "ptah_dev"})
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(sent, qt.DeepEquals, []string{test.wantSent})
-			c.Assert(queries, qt.DeepEquals, []string{test.wantQuery})
 		})
 	}
 }

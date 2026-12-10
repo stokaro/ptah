@@ -1117,11 +1117,13 @@ the dev database cleanup cannot remove, such as an event trigger, a YugabyteDB
 publication or a SQL Server ledger table; a MySQL event or a SQL Server DDL
 trigger, which would run on their own during the rest of the command; a MySQL
 statement that acts on the whole server, such as `SHUTDOWN`, `KILL` or a
-replication change; a MySQL executable comment, which hides SQL from the
-guard; and on ClickHouse, a query parameter, set or used, and a statement the
-server reads otherwise than the guard, since the guard cannot say where such a
-statement acts. SQLite keeps
+replication change; and a MySQL executable comment, which hides SQL from the
+guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
+
+On ClickHouse, a query parameter, set or used, stays refused under trust, and
+so does a statement the server reads otherwise than the guard: the guard
+cannot say where such a statement acts.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

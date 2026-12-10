@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
+
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
@@ -47,16 +49,23 @@ const formatQueryStatement = "SELECT formatQuery(?)"
 // defaultMaxQuerySize is the max_query_size of 24.10 and 26.11, in bytes.
 const defaultMaxQuerySize = 262144
 
-// probeQuery asks the server for its reading of text with a max_query_size
-// that fits it. The bound literal escapes each backslash and quote of text, so
-// the query is at most twice as long as text and a few bytes more, and a
+// probeContext is ctx with a max_query_size that fits the question about
+// text. The bound literal escapes each backslash and quote of text, so the
+// question is at most twice as long as text and a few bytes more, and a
 // statement close to the server's limit, which the server runs, would not fit
-// in the query that asks about it. Measured on 24.10 and 26.11, the query's
-// own SETTINGS clause lifts the limit for the query and for the statement
-// formatQuery parses: a 200 KB statement of backslashes is refused "Max query
-// size exceeded" without it and printed with it.
-func probeQuery(text string) string {
-	return fmt.Sprintf("%s SETTINGS max_query_size = %d", formatQueryStatement, max(2*len(text)+1024, defaultMaxQuerySize))
+// in the question. The setting goes with the query rather than in a SETTINGS
+// clause, which the server reads only after it has parsed the question.
+// Measured on 24.10 and 26.11, the setting sent with the query lifts the limit
+// for the question and for the statement formatQuery parses: a 150 KB statement
+// of backslashes is refused "Max query size exceeded" without it and printed
+// with it. A question within the server's default limit goes as it is, so a
+// server whose profile forbids changing the setting still reads it.
+func probeContext(ctx context.Context, text string) context.Context {
+	size := 2*len(text) + 1024
+	if size <= defaultMaxQuerySize {
+		return ctx
+	}
+	return clickhousedriver.Context(ctx, clickhousedriver.WithSettings(clickhousedriver.Settings{"max_query_size": size}))
 }
 
 // emptyStatementProbe follows a statement the guard reads no token in, such as
@@ -81,7 +90,7 @@ type serverReader struct {
 // read returns the server's printed reading of stmt.
 func (r serverReader) read(stmt string) (string, error) {
 	var printed string
-	if err := r.session.QueryRowContext(r.ctx, probeQuery(stmt), stmt).Scan(&printed); err != nil {
+	if err := r.session.QueryRowContext(probeContext(r.ctx, stmt), formatQueryStatement, stmt).Scan(&printed); err != nil {
 		return "", err
 	}
 	return printed, nil

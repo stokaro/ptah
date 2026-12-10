@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,7 +169,9 @@ func TestBaselineShadowRefusesAnInlineDiskE2E(t *testing.T) {
 // formatQuery prints it as one. The replay reads the Merge engine's pattern
 // as the server does, so the two readings agree and the replay runs it, on
 // either line. A reader with MySQL's escapes reads x5f and refuses the
-// statement as one the server reads otherwise.
+// statement as one the server reads otherwise. The history drops the Merge
+// table itself, since the shadow's reset drops tables of the MergeTree, Memory
+// and Log families alone.
 func TestCheckpointShadowReplaysAHexEscapeE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -179,13 +182,69 @@ func TestCheckpointShadowReplaysAHexEscapeE2E(t *testing.T) {
 	}
 	history := [][]string{
 		{"CREATE TABLE fr_t (id UInt64) ENGINE = MergeTree ORDER BY id"},
-		{`CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^fr\x5ft$')`},
+		{`CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^fr\x5ft$')`, "DROP TABLE events SYNC"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", writeStepDirectory(c, history),
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The replay asks the server how it reads a statement by binding the
+// statement into SELECT formatQuery(?), whose literal escapes each backslash
+// and quote, so the question can be twice as long as the statement and over
+// the server's max_query_size of 256 KiB where the statement is not. The
+// question lifts the limit for itself, and an INSERT is asked about up to its
+// rows, after any SETTINGS clause. Measured with neither: both rows were
+// refused "Max query size exceeded" on 26.11 and 24.10, though the server runs
+// each statement.
+func TestCheckpointShadowReplaysAStatementNearTheQuerySizeLimitE2E(t *testing.T) {
+	statements := []struct {
+		name      string
+		statement string
+	}{
+		{
+			name:      "an INSERT with settings and 400 KB of rows",
+			statement: "INSERT INTO big SETTINGS async_insert = 0 VALUES " + strings.Repeat("(1, ''), ", 45000) + "(1, '')",
+		},
+		{
+			name:      "a default of 150 KB of backslashes",
+			statement: "ALTER TABLE big MODIFY COLUMN s String DEFAULT '" + strings.Repeat(`\\`, 75000) + "'",
+		},
+	}
+	type row struct {
+		name      string
+		engine    dbtarget.Engine
+		statement string
+	}
+	var tests []row
+	for _, statement := range statements {
+		tests = append(tests,
+			row{name: "26.11 " + statement.name, engine: dbtarget.ClickHouse, statement: statement.statement},
+			row{name: "24.10 " + statement.name, engine: dbtarget.ClickHouse2410, statement: statement.statement},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			history := [][]string{
+				{"CREATE TABLE big (id UInt64, s String) ENGINE = MergeTree ORDER BY id"},
+				{test.statement},
+			}
 
 			got := runPtahIn(c, "migrations", "checkpoint",
 				"--migrations-dir", writeStepDirectory(c, history),
