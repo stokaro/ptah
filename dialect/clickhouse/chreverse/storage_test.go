@@ -92,3 +92,25 @@ func TestStorageReversalRefusesAnInvalidChange(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(got, qt.IsNil)
 }
+
+// A declaration of the bare Replicated engine keeps the table's engine, so the
+// reverse of a TTL change on such a table restores the TTL in place, and its
+// operands name the engine the server reported and the server's replica
+// defaults.
+func TestStorageReversalKeepsABareReplicatedEngine(t *testing.T) {
+	c := qt.New(t)
+	before := &chschema.ObservedTable{
+		Engine: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')", OrderBy: "id", PrimaryKey: "id",
+		ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+	}
+	after := before.Desired()
+	after.Engine.Value, after.TTL.Value = "ReplicatedMergeTree", "t + toIntervalDay(1)"
+	got, err := (chreverse.Service{}).ReverseChanges(t.Context(), storageRequest(before, after))
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.HasLen, 1)
+	c.Assert(got[0].Strategy, qt.Equals, "restore the captured storage clauses in place")
+	predicted := got[0].Change.Value.(*chdiff.Table).Before
+	c.Assert(predicted.Engine, qt.Equals, before.Engine)
+	c.Assert(predicted.ReplicaDefaults, qt.Equals, before.ReplicaDefaults)
+	c.Assert(predicted.TTL, qt.Equals, "t + toIntervalDay(1)")
+}

@@ -419,6 +419,17 @@ func clickHouseRevisionTable() descriptor.RevisionTable {
 		CreateApplyLog: createApplyLog,
 		CreateSchema:   createSchema,
 		EngineClause:   " ENGINE = MergeTree",
+		// A Replicated database refuses a MergeTree table with code 56 under
+		// database_replicated_allow_only_replicated_engine, and without it
+		// keeps the table's rows on the replica that wrote them. The schema
+		// apply log there takes the bare replicated engine: the server gives
+		// it default_replica_path and default_replica_name, and refuses an
+		// explicit path or replica name with code 36. In any other database
+		// the bare engine is refused with code 36 under the stock
+		// default_replica_path, whose {uuid} only a Replicated database fills
+		// in. Measured on 24.10 and 26.11.
+		DatabaseEngineQuery:   "SELECT engine FROM system.databases WHERE name = coalesce(nullIf(?, ''), currentDatabase())",
+		DatabaseEngineClauses: map[string]string{"Replicated": " ENGINE = ReplicatedMergeTree"},
 		// ALTER TABLE ... ADD without COLUMN is a syntax error here.
 		AddColumn: "ADD COLUMN",
 		// ClickHouse 24.10 accepts trailing NULL in CREATE TABLE but rejects

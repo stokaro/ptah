@@ -36,7 +36,7 @@ func Changed(a, b *chschema.ObservedTable) []Clause {
 		name Clause
 		same bool
 	}{
-		{Engine, SameExpression(a.Engine, b.Engine)},
+		{Engine, SameEngine(a, b.Engine)},
 		{PartitionBy, SameKey(a.PartitionBy, b.PartitionBy)},
 		{PrimaryKey, SameKey(a.PrimaryKey, b.PrimaryKey)},
 		{OrderBy, SameKey(a.OrderBy, b.OrderBy)},

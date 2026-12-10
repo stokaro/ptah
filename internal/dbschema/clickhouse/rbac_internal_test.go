@@ -359,7 +359,7 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 // the given currentCatalog, plus every statement it sends, in order.
 func newRBACServer(c *qt.C, server rbacServer, caps capability.Capabilities) (*Reader, *[]string) {
 	var sent []string
-	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	db := dbtest.OpenOneConnection(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		sent = append(sent, query)
 		return answerClickHouse(query, args, server)
 	})
@@ -696,7 +696,7 @@ func newRBACServerFailing(
 	c *qt.C, server rbacServer, caps capability.Capabilities, currentCatalog string, failure error,
 ) (*Reader, *[]string) {
 	var sent []string
-	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	db := dbtest.OpenOneConnection(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		sent = append(sent, query)
 		if strings.Contains(query, currentCatalog) {
 			return dbtest.QueryResult{}, failure
